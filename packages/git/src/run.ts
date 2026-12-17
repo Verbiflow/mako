@@ -137,7 +137,8 @@ export const IDLE_READ_WAIT_MS = 5_000
  * 10-20 s, these 2-5 s, for about the same CPU).
  */
 const CHECKOUT_WORKERS = Math.min(onMac() ? 4 : 8, availableParallelism())
-export const PARALLEL_CHECKOUT = ["-c", `checkout.workers=${CHECKOUT_WORKERS}`, "-c", "checkout.thresholdForParallelism=100"]
+// Existing repositories may predate long-path support. Scope this to filling the managed worktree.
+export const PARALLEL_CHECKOUT = [...onWindows() ? ["-c", "core.longpaths=true"] : [], "-c", `checkout.workers=${CHECKOUT_WORKERS}`, "-c", "checkout.thresholdForParallelism=100"]
 
 /**
  * Every `git` process one owner runs, and the repositories it keeps open.

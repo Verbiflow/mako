@@ -1,4 +1,4 @@
-import { dirtyCheckout, init, LocalGit, source } from "./lib/synced-project.js"
+import { dirtyCheckout, init, linkedProject, localGit, LocalGit, source } from "./lib/synced-project.js"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os"
 import { join, resolve, win32 } from "node:path"
 import { z } from "zod"
-import { Git } from "@mako/git"
+import { Git, type RunOptions } from "@mako/git"
 import type { ProjectPreview } from "@mako/host/contracts/synced-project"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
 import { worktreeCheckout } from "@mako/host/contracts/thread-worktrees"
@@ -19,8 +19,7 @@ import { ThreadStore } from "@mako/host/threads/store"
 import { applyMoveCheckpoint, captureMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
 import { MoveCheckpointSchema } from "@mako/protocol/moves"
 
-// Only the checkpoint and the wire records cross systems. A second Mac job reopens
-// the first Mac's closed store to test the return after the sender has gone offline.
+// A second Mac job reopens the first Mac's store to test the return after the sender has gone offline.
 const leg = z.enum(["out", "back", "home"]).parse(process.argv[2])
 if (process.env.GITHUB_ACTIONS) assert.equal(process.platform, leg === "back" ? "win32" : "darwin")
 const exchange = resolve(z.string().min(1).parse(process.argv[3]))
@@ -103,6 +102,13 @@ async function syncedProject() {
       assert.equal(grouped.path, here)
       assert.equal(grouped.project, project)
       assert.equal(grouped.worktrees.length, 2)
+      if (native) {
+        // After a restart the project itself may no longer be open. The store returns one row per slot.
+        const reopened = new PlacedCheckouts({ git: local, projects, known: () => [work], worktrees: () => store.worktrees() })
+        const again = await projectHere(local, reopened, request, preview, async () => "here", read)
+        assert.deepEqual(again, { folder: destination })
+        assert.deepEqual(local.blocked, [], "reuse the registered project without network access")
+      }
       const back = returningProject(grouped.worktrees.toReversed(), members)
       assert.equal(back.here, here)
       assert.equal(back.project.folder, rows[0]!.path)
@@ -115,6 +121,102 @@ async function syncedProject() {
   }
   verifyWeb()
   verifyApi()
+}
+
+// Local bundles stand in for the three pushed default branches. Nothing from the linked
+// source's unpublished branch, staged files or Thread worktrees goes into them.
+async function freshStarts(base: string) {
+  const origins = join(outbound, "engine.json")
+  const deep = join(...Array<string>(3).fill("component-".repeat(9)))
+  const bundle = (repo: string) => join(outbound, repo + ".bundle")
+  if (leg === "out") {
+    const { main, linked, keep } = linkedProject(base)
+    for (const [name, cwd] of [["engine", main], ["api", join(root, "Trip Project", "api")], ["web", join(root, "Trip Project", "apps/web client")]] as const) {
+      localGit(cwd, "branch", "-m", "main")
+      mkdirSync(join(cwd, deep), { recursive: true })
+      writeFileSync(join(cwd, deep, "member"), name)
+      localGit(cwd, "add", join(deep, "member"))
+      localGit(cwd, "-c", "user.name=Example", "-c", "user.email=fixture@example.com", "commit", "-qm", "Published")
+      localGit(cwd, "bundle", "create", bundle(name), "HEAD", "refs/heads/main")
+    }
+    writeFileSync(origins, JSON.stringify(await projectOrigins(git, linked)))
+    assert.equal(localGit(linked, "branch", "--show-current").trim(), "design")
+    keep()
+    return
+  }
+  const projects = join(base, "Projects")
+  const cloned: string[] = []
+  const offline = new class extends Git {
+    override async run(options: RunOptions) {
+      const [command] = options.args
+      if (command !== "clone") {
+        assert.ok(command === "rev-parse" || command === "remote")
+        return super.run(options)
+      }
+      const url = options.args.at(-2)!
+      const to = options.args.at(-1)!
+      const name = /^https:\/\/github\.com\/example\/(api|web|engine)$/.exec(url)?.[1]
+      assert.ok(name)
+      cloned.push(name)
+      const result = await super.run({ ...options, args: [...options.args.slice(0, -2), bundle(name), to] })
+      localGit(to, "remote", "set-url", "origin", url)
+      return result
+    }
+  }()
+  const placed = new PlacedCheckouts({ git: offline, projects, known: () => [] })
+  const store = new ThreadStore(join(base, "fresh.sqlite"))
+  const service = new ThreadWorktreeService(git, join(base, "Threads"), store)
+  try {
+    for (const [folder, file, target] of [["Trip Project", "project.json", "Trip-Project"], ["Engine Project", "engine.json", "engine"]] as const) {
+      const request = { source: { ...source, thread: target, session: target, conversation: target }, folder: "/Users/someone/" + folder }
+      const open = (approval?: ProjectPreview) => projectHere(offline, placed, request, approval, async () => "here", async () => JSON.parse(readFileSync(join(outbound, file), "utf8")))
+      const before = cloned.length
+      const review = await open()
+      assert.ok("preview" in review)
+      assert.equal(cloned.length, before)
+      const cwd = join(projects, target)
+      const approved = () => open(review.preview)
+      assert.deepEqual(await Promise.all([approved(), approved()]), [{ folder: cwd }, { folder: cwd }])
+      assert.deepEqual(await approved(), { folder: cwd })
+      assert.equal(cloned.length - before, review.preview.repositories.length)
+      const thread = await service.prepare(randomUUID(), cwd, "Start " + target)
+      assert.notEqual(thread.cwd, cwd)
+      for (const { path, remote } of review.preview.repositories) {
+        const repo = join(cwd, path)
+        const checkout = join(thread.cwd, path)
+        assert.equal(localGit(repo, "remote", "get-url", "origin").trim(), remote)
+        assert.equal(localGit(repo, "branch", "--show-current").trim(), "main")
+        for (const path of [repo, checkout]) {
+          const member = join(path, deep, "member")
+          assert.ok(member.length > 260)
+          assert.equal(readFileSync(member, "utf8"), remote.split("/").at(-1))
+          if (process.platform === "win32") assert.equal(localGit(path, "config", "--local", "--get", "core.longpaths").trim(), "true")
+        }
+        assert.equal(localGit(checkout, "branch", "--show-current").trim(), thread.branch)
+        assert.equal(localGit(checkout, "rev-parse", "HEAD"), localGit(repo, "rev-parse", "origin/main"))
+        assert.equal(localGit(repo, "branch", "--list", "design", "owner", "second"), "")
+        assert.equal(localGit(checkout, "status", "--porcelain"), "")
+      }
+      // The checkout is now behind its recorded upstream, with independent edits.
+      // Start from the known newer commit without pulling or switching the local branch.
+      const stale = join(cwd, review.preview.repositories[0]!.path)
+      localGit(stale, "checkout", "-qb", "older", "HEAD^")
+      localGit(stale, "branch", "--set-upstream-to", "origin/main")
+      const prior = localGit(stale, "rev-parse", "HEAD")
+      const keep = dirtyCheckout(stale)
+      assert.deepEqual(await approved(), { folder: cwd })
+      const fresh = await service.prepare(randomUUID(), cwd, "Another " + target)
+      for (const { path } of review.preview.repositories)
+        assert.equal(localGit(join(fresh.cwd, path), "rev-parse", "HEAD"), localGit(join(cwd, path), "rev-parse", "origin/main"))
+      assert.equal(localGit(stale, "rev-parse", "HEAD"), prior)
+      assert.equal(localGit(stale, "branch", "--show-current").trim(), "older")
+      keep()
+    }
+    assert.deepEqual(cloned, ["api", "web", "engine"])
+  } finally {
+    await service.closeSummaries()
+    store.close()
+  }
 }
 
 async function send(store: ThreadStore, thread: ThreadId, target: ExecutionOwner, to: string, receipt?: z.infer<typeof ClaimReceiptSchema>) {
@@ -197,7 +299,11 @@ async function transfer() {
 
 try {
   await transfer()
-  if (leg !== "home") await syncedProject()
+  if (leg !== "home") {
+    await syncedProject()
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "local starts ")))
+    try { await freshStarts(base) } finally { rmSync(base, { recursive: true, force: true }) }
+  }
   console.log({ leg, platform: process.platform, ms: Math.round(performance.now() - start), peakKiB: process.resourceUsage().maxRSS })
 } finally {
   rmSync(root, { recursive: true, force: true })

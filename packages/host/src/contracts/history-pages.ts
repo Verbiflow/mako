@@ -8,7 +8,7 @@ import type { JsonObject, JsonValue } from "./json.js"
 import type { ContextManifest } from "./conversation-control.js"
 import { CHILDREN_BINDING, type ChildStateReading } from "./native-agents.js"
 import type { LiveSnapshot } from "./live-conversations.js"
-import { HISTORY_PARTS_IN_FLIGHT, PEER_PAGE_BYTES, PEER_PAGE_FRAMES, PROJECT_PAGE_FRAMES, type LiveHistoryRead, LIVE_HISTORY_CHUNK_CHARS, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryPage, type LiveHistorySnapshot } from "./live-history.js"
+import { HISTORY_PARTS_IN_FLIGHT, PEER_PAGE_BYTES, PEER_PAGE_FRAMES, PROJECT_PAGE_FRAMES, type FinPath, type LiveHistoryRead, LIVE_HISTORY_CHUNK_CHARS, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryPage, type LiveHistorySnapshot } from "./live-history.js"
 
 /**
  * How a view of a conversation's history goes to a window, whichever reader holds the view: a host's of its own
@@ -404,13 +404,18 @@ function peerStanding(state: ChildStateReading): ChildStateReading {
   }
 }
 
-/** Only the published identities and standing are needed to prove a roster. Preserve every
- * same-device edge, even an incomplete one that prevents the receiver confirming the set. */
-function peerHead(view: LiveSnapshot) {
+export type FinGrant = (thread: string, session: string, conversation: string, harness: string, nativeId?: string) =>
+  { generation: number; branch: boolean } | undefined
+
+/** Preserve every same-device edge, even an incomplete one that prevents the receiver
+ * confirming the set. An explicit null withdraws previously verified branch evidence. */
+function peerHead(view: LiveSnapshot, grant?: FinGrant) {
   const { session, sessionId, threadId, epoch, revision, nativeAgents } = view
   const agents = nativeAgents?.agents.filter(agent => agent.bindingId === CHILDREN_BINDING).map(agent => {
     const { bindingId, provider, title, startedAt, observedAt, settledAt, since, child } = agent
-    return { bindingId, provider, title, startedAt, observedAt, settledAt, since, child: child && {
+    const verified = grant && child?.session && child.conversation && !child.place
+      ? grant(child.thread, child.session, child.conversation, provider, child.nativeId) ?? null : undefined
+    return { bindingId, provider, title, startedAt, observedAt, settledAt, since, verified, child: child && {
       thread: child.thread, session: child.session, conversation: child.conversation, nativeId: child.nativeId,
       place: child.place, name: child.name, state: child.state && peerStanding(child.state),
     } }
@@ -445,7 +450,7 @@ export class HistoryRecords {
   readonly #records = new Map<string, HistoryRecord>()
   // A passive reader asks in order, never speculatively. Only the bounded, already serialized
   // remainder can outlive a call. A lost reply cannot pin a generator or its source snapshot.
-  readonly #pages = new Map<string, { id: string; parts: LiveHistoryChunk[]; used: number }>()
+  readonly #pages = new Map<string, { id: string; parts: LiveHistoryChunk[]; used: number; via?: string }>()
   #opening = 0
 
   holds(id: string, key: string): boolean {
@@ -453,9 +458,9 @@ export class HistoryRecords {
   }
 
   /** Reserve before awaiting a journal or native page. Parts already admitted always get through. */
-  async read(id: string, input: LiveHistoryRead, remote: boolean, load: (request: HistoryRequest) => Promise<HistoryValue>): Promise<{ frame: LiveHistoryChunk; value?: HistoryValue }> {
+  async read(id: string, input: LiveHistoryRead, remote: boolean, load: (request: HistoryRequest) => Promise<HistoryValue>, grant?: FinGrant): Promise<{ frame: LiveHistoryChunk; value?: HistoryValue }> {
     this.prune()
-    if (input.kind === "part") return { frame: this.part(id, input.record, input.offset) }
+    if (input.kind === "part") return { frame: this.part(id, input.record, input.offset, input.via) }
     const passive = input.kind === "snapshot" || input.kind === "earlier" ? input.passive : undefined
     const limit = remote || passive ? MAX_ACTIVE_READS - LOCAL_READS : MAX_ACTIVE_READS
     const active = this.#opening + [...this.#records.values()].filter(record => record.completed === undefined).length
@@ -471,16 +476,17 @@ export class HistoryRecords {
       // The window's requests and controls can outweigh its entire display budget. Project
       // after publication filtering and keep the original capture for cursors and output proof.
       const page = passive === "peer" && value && "blocks" in value && value.history ? value : undefined
-      const head = page && "session" in page ? peerHead(page) : undefined
+      const head = page && "session" in page ? peerHead(page, grant) : undefined
       const body = page ? { ...head, blocks: page.blocks, base: page.base && { entries: page.base.entries, start: page.base.start },
         history: page.history && { token: page.history.token, before: page.history.before,
           blockStart: page.history.blockStart, blockEnd: page.history.blockEnd } } : value
-      const frame = this.#page(id, historyJsonChunks(body, stride), passive)
+      const via = "via" in input ? input.via : undefined
+      const frame = this.#page(id, historyJsonChunks(body, stride), passive, via)
       if (frame) return { frame, value }
       // A single giant entry may still exceed the limit. A separate complete roster can
       // stand on its own, never as an empty transcript or a partial set of identities.
       if (head?.nativeAgents?.limited === false) {
-        const roster = this.#page(id, historyJsonChunks({ ...head, rosterOnly: true }, stride), passive)
+        const roster = this.#page(id, historyJsonChunks({ ...head, rosterOnly: true }, stride), passive, via)
         if (roster) return { frame: roster }
       }
       return { frame: { record: crypto.randomUUID(), offset: 0, data: "", total: 0, next: null } }
@@ -489,7 +495,7 @@ export class HistoryRecords {
     }
   }
 
-  #page(id: string, chunks: Generator<string>, kind: "peer" | "project"): LiveHistoryChunk | undefined {
+  #page(id: string, chunks: Generator<string>, kind: "peer" | "project", via?: FinPath): LiveHistoryChunk | undefined {
     const record = crypto.randomUUID()
     const limit = kind === "peer" ? PEER_PAGE_FRAMES : PROJECT_PAGE_FRAMES
     const parts: LiveHistoryChunk[] = []
@@ -512,7 +518,7 @@ export class HistoryRecords {
     last.total = offset
     const first = parts.shift()!
     if (parts.length) {
-      this.#pages.set(record, { id, parts, used: Date.now() })
+      this.#pages.set(record, { id, parts, used: Date.now(), via: JSON.stringify(via) })
       this.prune()
     }
     return first
@@ -531,9 +537,9 @@ export class HistoryRecords {
   }
 
   /** The part at `offset` of answer `key`, which conversation `id` was read for. */
-  part(id: string, key: string, offset: number): LiveHistoryChunk {
+  part(id: string, key: string, offset: number, via?: FinPath): LiveHistoryChunk {
     const page = this.#pages.get(key)
-    if (page?.id === id) {
+    if (page?.id === id && page.via === JSON.stringify(via)) {
       const frame = page.parts[0]
       if (frame?.offset !== offset) throw new Error("Invalid history read position")
       page.parts.shift()

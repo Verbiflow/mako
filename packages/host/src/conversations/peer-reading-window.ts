@@ -151,7 +151,7 @@ export class PeerReadingWindow {
       this.#prune = 0
     }
     const job: Job = existing && !changedScope ? existing :
-      { id, row, since: this.#issued, latest: existing?.latest, started: existing?.started }
+      { id, row, since: this.#issued, latest: existing?.latest, started: existing?.started, recheck: row.branch }
     if (row.busy && !row.rosterOnly) this.#working.add(id)
     else if (this.#working.delete(id)) this.#prune = 0
     if ((!existing || existing.row.activity !== row.activity) && this.#activity.size < ROWS) {
@@ -471,7 +471,7 @@ export class PeerReadingWindow {
         queue.delete(job)
         if (!this.#allowed(job) || due(job.row) <= now) continue
         if (job.row.rosterOnly) {
-          if (!this.#options.roster || job.row.parent || job.rosterRevision === readingRevision(job.row)) continue
+          if (!this.#options.roster || (job.row.parent && !job.row.branch) || job.rosterRevision === readingRevision(job.row)) continue
         } else {
           const held = this.#store.head(job.id)
           if (!job.earlier && !job.recheck && held?.complete && held.revision === readingRevision(job.row)) continue
@@ -497,11 +497,13 @@ export class PeerReadingWindow {
       job.opened = false
       job.headRead = this.beginRead()
     }
+    let multipart = false
     const admitted = () => !controller.signal.aborted && this.#allowed(job)
     const current = () => job.row === row && admitted()
     try {
       const page = await peerPage(row, earlier?.input, async (input) => {
         if (!admitted()) throw new Error("Peer no longer available")
+        if (input.kind === "part") multipart = true
         const frame = LiveHistoryChunkSchema.parse(await this.#options.read(row, input, controller.signal))
         const extra = frame.outputs ? Buffer.byteLength(JSON.stringify(frame.outputs)) : 0
         this.#next = Math.max(this.#next, Date.now()) + Math.ceil((Buffer.byteLength(frame.data) + extra) * 1000 / BYTES_PER_SECOND)
@@ -539,7 +541,7 @@ export class PeerReadingWindow {
           if (current()) this.refused(row, refusal)
         } else if (error instanceof RuntimeDisconnectedError) this.#paused.add(row.device)
         // A backlog can outlive the owner's view. Reacquire once, without restarting an operation.
-        else if (earlier && !job.reopened && error instanceof Error && isHistoryExpired(error)) {
+        else if ((earlier || multipart) && !job.reopened && error instanceof Error && isHistoryExpired(error)) {
           job.reopened = true
           job.earlier = undefined
           this.#queueHead(job)
@@ -581,15 +583,18 @@ export class PeerReadingWindow {
       if (!page.rosterOnly) this.confirmAccess(row)
       job.latest = { epoch, revision, read }
       if (foreground) {
-        job.recheck = false
+        // A foreground Fin snapshot proves its own contents only. Preserve a pending
+        // path check so opening the ancestor cannot cancel discovery of its children.
+        job.recheck = !!row.branch && (this.#heads.has(job) || !!job.running)
         job.running?.abort()
-        this.#heads.delete(job)
+        if (job.recheck) this.#queueHead(job)
+        else this.#heads.delete(job)
         this.#older.delete(job)
         job.earlier = undefined
       }
       // Owner evidence stands independently of the disk budget or a failed write. Reconciliation
       // may itself withdraw this route, so check it once more before touching its display pages.
-      if (page.roster) this.#options.roster?.(row, page.roster, job.latest)
+      if (page.roster && (!row.parent || row.branch && !foreground)) this.#options.roster?.(row, page.roster, job.latest)
       if (job.row !== row || !this.#allowed(job)) return
     }
     job.failed = false
@@ -607,7 +612,7 @@ export class PeerReadingWindow {
       job.failed = true
       return
     }
-    if (saved?.next) {
+    if (saved?.next && !job.recheck) {
       job.earlier = { input: saved.next, stamp: saved.stamp }
       this.#older.add(job)
     } else job.earlier = undefined

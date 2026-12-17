@@ -59,7 +59,7 @@ import type { OwnPrices } from "../contracts/own-prices.js"
 import { harnessCloud, harnessLabel, nativeRoutingReadings, resumes, type FinDefaultsStore, type HarnessProfiles, type Harnesses, type WriteHolds } from "../harnesses/index.js"
 import { PeerArtifacts } from "./peer-artifacts.js"
 import { publishedWork } from "./fin-window.js"
-import { peerLocation, readPeerHistory, type PeerHistoryAccess } from "./peer-history-access.js"
+import { peerLocation, readPeerChunk, readPeerHistory, type PeerHistoryAccess } from "./peer-history-access.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { decodeRuntimeValue, EncodedAnswer } from "../contracts/runtime-value.js"
 import { SessionHeldError, discardChatFolder, newChatFolder, standsForNoProject, type Threads, type ThreadLifecycle } from "../threads/index.js"
@@ -692,7 +692,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     desktop: deps.machineNotices ? undefined : deps.account,
     git: deps.git,
     projects: join(environment.userRoot, "projects"),
-    known: () => [...(threads.store?.worktrees().map((worktree) => worktree.repoRoot) ?? []), ...live.summaries().flatMap((summary) => summary.session.cwd ?? [])],
+    worktrees: () => threads.store?.worktrees() ?? [],
+    known: () => live.summaries().flatMap(summary => summary.session.cwd ?? []),
   })
   // The checks each repository's branches require, read once and kept: a pull request wait settles only once they ran.
   const requiredChecks = new RequiredChecks()
@@ -1424,11 +1425,12 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   )
   // A window showing the Thread asks once its turn settles; one turn is asked about once, whoever asks.
   methods.handle("mako:live-suggest", (id: string) => conversations.suggestions?.ask(id) ?? null)
-  methods.handle("mako:live-read", (id: string, input: LiveHistoryRead) =>
-    readPeerHistory(deps.peerHistory, id, published =>
-      history.read(id, LiveHistoryReadSchema.parse(input), () => live.windowSnapshot(id), () => live.coldView(id),
-        (view, known) => artifacts.offer(id, view, known), published))
-  )
+  methods.handle("mako:live-read", (id: string, request: LiveHistoryRead) => {
+    const input = LiveHistoryReadSchema.parse(request)
+    return readPeerChunk(deps.peerHistory, id, input, (published, grant) =>
+      history.read(id, input, () => live.windowSnapshot(id), () => live.coldView(id),
+        (view, known) => artifacts.offer(id, view, known), published, grant))
+  })
   methods.handle("mako:live-state", (id: string) => live.session(id) ?? null)
   methods.handle("mako:live-continue", async (id: string, bindingId: string,
     requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings) => {

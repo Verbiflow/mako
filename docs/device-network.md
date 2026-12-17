@@ -82,13 +82,21 @@ Unknown calls fail closed. The viewer never retries against a default folder.
 A definite refusal keeps the first message editable for that account, device and project. If the reply was
 lost, the desktop checks the original receipt, including after restart, before offering another send.
 
+For a new draft, if several Sessions list the same project on one device, the desk prefers a live
+answer to a listing alone. An existing draft stays bound to its chosen Session.
 **Start here** asks that device for the relative paths and GitHub origins of the published project’s repositories.
-The person reviews them before **Open here** can use a matching checkout or clone the pushed version. The desk
+A project can itself be a linked Git worktree. The owner checks its common repository and registration
+back to that exact folder. A Thread inside the project does not select its own branch for a new Thread.
+The person reviews the repositories before **Open here** can use a matching local checkout as it is or
+clone the default branch. A fresh clone must have a commit in every slot before it appears. The desk
 checks the project again before placement and checks every local origin before opening a blank composer.
 The original draft stays in its own tab with its chosen destination. Local edits stay intact and work in
 progress stays on the original device. Use Move to bring an existing Thread and its worktree. The blank local
 tab drops the previous device’s workspace when the person was reading a remote Thread. Opening a row or
-listing projects never asks Git to prepare a checkout.
+listing projects never asks Git to prepare a checkout. If sharing is withdrawn, the check stops at that
+Session. A second attempt requires an explicit choice. On Windows, new clones enable long paths in their
+own repository before checkout, including clones made with read-only GitHub access. Filling a managed
+worktree uses the same option for that command without editing an existing repository’s settings.
 
 On Free as well as paid plans, the desktop remembers up to 1,024 checkout locations from its own current
 Session list. Active work comes first, then the most recent week. It uses only HEAD and repository readings
@@ -96,10 +104,14 @@ already in memory. A different list or device enrollment invalidates these hints
 touching project files. A foreground request never waits for this preparation.
 
 When looking for a checkout, Mako tries its own clones first, then the folders its Threads use, in order.
-A positive hint can send a folder straight to Git. Otherwise Mako skips Git only when the folder and its
+A registered multi-repository worktree also names the project folder containing its repositories,
+so a restart does not require another clone. A positive hint can send a folder straight to Git. Otherwise Mako skips Git only when the folder and its
 physical parents have no `.git` marker. Sibling folders share parent checks during that lookup only.
 Git still verifies the common directory, origin and committed HEAD before reuse. A matching origin does
-not mean two checkouts have the same branch or edits.
+not mean two checkouts have the same branch or edits. Opening the project never pulls or switches
+branches. A new worktree uses the usual local starting point per repository, including a newer
+already-fetched upstream when the local branch is strictly behind. A project folder start uses the
+files already there. Neither guarantees the latest remote commit.
 
 Two simultaneous approvals for the same Session, placement and reviewed repositories share one checkout.
 A desktop read is available only to the matching account on this device. The host checks the placement after

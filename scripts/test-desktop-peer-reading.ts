@@ -28,7 +28,7 @@ import { TurnMedia } from "@mako/host/media/index"
 import { PeerArtifacts } from "@mako/host/conversations/peer-artifacts"
 import { verifyFilePreview } from "@mako/host/workspaces/file-previews"
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
-import { peerLocation, readPeerHistory, type PeerHistoryAccess } from "@mako/host/conversations/peer-history-access"
+import { peerLocation, readPeerChunk, type PeerHistoryAccess } from "@mako/host/conversations/peer-history-access"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import { AdmissionRefusedError, PEER_FILES_DENIED, PEER_REFUSALS } from "@mako/host/contracts/host-connection"
 import { QueuedPromptEditSchema } from "@mako/host/contracts/live-queue"
@@ -59,6 +59,7 @@ async function pair(t: TestContext, count = 1, options: {
   harness?: string
   olderRoster?: boolean
   largeTree?: boolean
+  smallTree?: boolean
   giantEntry?: boolean
   includeChildren?: boolean
   publishOutputs?: (media: TurnMedia, row: ListedSession, root: string, blocks: LiveSnapshot["blocks"]) => Promise<void>
@@ -73,17 +74,18 @@ async function pair(t: TestContext, count = 1, options: {
   const client = await gateway.connectClient({ kind: "client", client: "desktop", deviceId: windows })
   const last = Date.parse(at)
   const created = last - 2 * SYNC_WINDOW_MS
-  const children = (length: number) => finsAsChildren(Array.from({ length }, (_, i) => ({
-    thread: randomUUID(), name: "Reader " + i, harness: "claude", startedAt: options.oldChildren ? new Date(created).toISOString() : at,
-    state: options.oldChildren && i === 0 ? { kind: "working" as const }
-      : options.oldChildren && i === 1 ? { kind: "blocked" as const, on: "person" as const, question: "Keep going?" }
+  const children = (length: number, old = false) => finsAsChildren(Array.from({ length }, (_, i) => ({
+    thread: randomUUID(), name: "Reader " + i, harness: "claude", startedAt: old ? new Date(created).toISOString() : at,
+    state: old && i === 0 ? { kind: "working" as const }
+      : old && i === 1 ? { kind: "blocked" as const, on: "person" as const, question: "Keep going?" }
       : { kind: "idle" as const },
   }))).map((agent, i) => ({
     ...agent, child: { ...agent.child!, conversation: randomUUID(), session: randomUUID(), nativeId: "native-" + i },
   }))
-  const agents = children(count)
-  const nested = children(options.largeTree ? 45 : 0)
-  const third = children(options.largeTree ? 2 : 0)
+  const agents = children(count, options.oldChildren)
+  const nested = children(options.largeTree ? 45 : options.smallTree ? 1 : 0)
+  const third = children(nested.length ? 2 : 0)
+  if (nested.length) for (const { child } of [...agents, ...nested, ...third]) child.nativeId = randomUUID()
   const parent = randomUUID()
   const older = randomUUID()
   const thread = ThreadIdSchema.parse(randomUUID())
@@ -123,7 +125,7 @@ async function pair(t: TestContext, count = 1, options: {
   const catalog = new Map([["listed-parent", false]])
   const state = {
     requestBytes: 0, offeredBytes: 0, proofs: 0, catalog, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false,
-    unreachable: false, enrolled: true, allowed: true, devicesUnavailable: false, text: "first",
+    account: "a", unreachable: false, enrolled: true, allowed: true, devicesUnavailable: false, text: "first",
     published: !options.unpublished, beforeReply: async () => {},
     before: async (_id: string) => {}, beforeList: async () => {}, bytes: 0, failures: 0, epoch: "owner", revision: 1, mixed: options.mixed, cold: false, coldReads: 0,
   }
@@ -156,9 +158,9 @@ async function pair(t: TestContext, count = 1, options: {
   const prompts: unknown[][] = []
   const watched = new Set<string>()
   const account = (local: string): CloudAccount => ({
-    token: async () => undefined, gateway: () => new URL("https://example.com"), id: async () => state.enrolled ? "a" : undefined,
-    accountId: () => state.enrolled ? "a" : undefined, sessionEnrollment: () => state.enrolled ? local : undefined,
-    currentDevice: () => state.enrolled ? { account: "a", device: local, origin: "https://example.com", revision: 1 } : undefined,
+    token: async () => undefined, gateway: () => new URL("https://example.com"), id: async () => state.enrolled ? state.account : undefined,
+    accountId: () => state.enrolled ? state.account : undefined, sessionEnrollment: () => state.enrolled ? local : undefined,
+    currentDevice: () => state.enrolled ? { account: state.account, device: local, origin: "https://example.com", revision: 1 } : undefined,
     deviceId: async () => state.enrolled ? local : undefined, cloudBlocked: async () => "no-cloud",
     session: () => ({
       call: async (operation, signal) => {
@@ -264,14 +266,29 @@ async function pair(t: TestContext, count = 1, options: {
   }
   const publishing = options.publishOutputs && await output()
   const published = new Map<string, LiveSnapshot>()
-  if (options.largeTree) {
-    // Descendants belong to their immediate parent. None has an independent listing.
-    for (const [owner, roster] of [[agents.at(-1)!, nested], [nested.at(-1)!, third]] as const) {
-      const child = owner.child
-      const view = page({ ...row, thread: child.thread, session: child.session, conversation: child.conversation, harness: owner.provider })
-      view.nativeAgents = { agents: roster, limited: false }
-      published.set(child.conversation, view)
+  const parents = new Map<string, { parent: string; parentSession: string }>()
+  const rosters = new Map<string, typeof agents>()
+  const tree = new Map<string, LiveSnapshot>()
+  if (nested.length) {
+    // Only the root and its sibling have independent listings. The owner knows each local edge.
+    tree.set(parent, page(row))
+    for (const [owner, roster] of [[row, agents], [agents.at(-1)!.child, nested], [nested.at(-1)!.child, third]] as const) {
+      rosters.set(owner.thread, roster)
+      for (const { child, provider } of roster) {
+        parents.set(child.thread, { parent: owner.thread, parentSession: owner.session })
+        const view = page({ ...row, thread: child.thread, session: child.session, conversation: child.conversation, harness: provider })
+        view.session.nativeId = child.nativeId
+        published.set(child.conversation, view)
+        tree.set(child.conversation, view)
+      }
     }
+    for (const view of tree.values()) view.nativeAgents = { agents: rosters.get(view.threadId!) ?? [], limited: false }
+  }
+  const treePublication = {
+    conversations: new Set(tree.keys()), sessions: new Set([...tree.values()].map(view => view.sessionId!)),
+    threads: new Set([...tree.values()].map(view => view.threadId!)),
+    natives: new Map([...tree.values()].filter(view => view.session.nativeId).map(view =>
+      [view.session.harness + "\n" + view.session.nativeId, view.sessionId!])), review: false,
   }
   if (publishing && options.publishOutputs) {
     await options.publishOutputs(publishing.media, row, root, publishing.snapshot.blocks)
@@ -349,7 +366,17 @@ async function pair(t: TestContext, count = 1, options: {
       }
       if (channel === "mako:live-read") {
         if (state.mixed) return encodeRuntimeValue({ old: true })
-        const access = (): PeerHistoryAccess | undefined => value && state.enrolled ? {
+        const access = (): PeerHistoryAccess | undefined => value && state.enrolled ? tree.has(id) ? {
+          enrollment: mac, hidden, summary: target => tree.get(target), published: treePublication,
+          store: {
+            edges: () => ({ of: child => parents.get(child), children: owner => (rosters.get(owner) ?? []).map(({ child }) => ({ child: child.thread, parentSession: parents.get(child.thread)!.parentSession })) }),
+            journalPlacement: target => {
+              const view = tree.get(target)
+              return view && { thread: ThreadIdSchema.parse(view.threadId), session: SessionIdSchema.parse(view.sessionId) }
+            },
+            execution: () => undefined,
+          },
+        } : {
           enrollment: mac, hidden, summary: () => value,
           store: { journalPlacement: () => ({ thread: ThreadIdSchema.parse(value.threadId), session: SessionIdSchema.parse(value.sessionId) }),
             execution: () => undefined },
@@ -370,16 +397,17 @@ async function pair(t: TestContext, count = 1, options: {
           assert.ok(journal)
           return { journal, snapshot: { ...value, blocks: [] }, still: () => true }
         }
-        return readPeerHistory(access, id, async publication => {
-          const chunk = await reader.read(id, LiveHistoryReadSchema.parse(args[1]), async () => value ?? null, cold,
-            publishing && ((view, known) => publishing.artifacts.offer(id, view, known)), publication)
+        const input = LiveHistoryReadSchema.parse(args[1])
+        return encodeRuntimeValue(await readPeerChunk(access, id, input, async (publication, grant) => {
+          const chunk = await reader.read(id, input, async () => value ?? null, cold,
+            publishing && ((view, known) => publishing.artifacts.offer(id, view, known)), publication, grant)
           for (const file of chunk.outputs ?? []) {
             state.proofs++
             if (file.data) state.offeredBytes += Buffer.byteLength(file.data, "base64")
           }
           await state.before(id)
-          return encodeRuntimeValue(chunk)
-        })
+          return chunk
+        }))
       }
       return unexpected()
     }, history),
@@ -410,7 +438,7 @@ async function pair(t: TestContext, count = 1, options: {
     finally { db.close() }
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
-  return { home, nested, third, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+  return { home, nested, third, parents, treePublication, published, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
     batch: (epoch?: string, compact = false) => {
       const batch = { id: parent, epoch, revision: state.revision, updates: [] }
       const line = compact
@@ -644,7 +672,88 @@ test("free desktop opens unread parent, second Session and overflow Fin offline 
   assert.equal(d.calls.filter(channel => channel === "mako:live-fin").length, 0)
 })
 
-test("a large cold parent proves all direct Fins without extending its grant to nested work", async t => {
+test("a nested copy requires every ancestor and never accepts a send", async t => {
+  const d = await pair(t, 1, { smallTree: true })
+  await d.filled(6)
+  const direct = d.agents[0].child
+  const nested = d.nested[0].child
+  assert.equal((await d.bridge.remoteFin(d.row.conversation, direct.thread))?.sessionId, direct.session)
+  assert.equal((await d.bridge.remoteFin(direct.conversation, nested.thread))?.sessionId, nested.session)
+  assert.ok((await d.bridge.liveSnapshot(nested.conversation))?.copy)
+  await assert.rejects(d.bridge.livePrompt(nested.conversation, randomUUID(), "unsent", []), /no longer shared/)
+  assert.equal(d.prompts.length, 0)
+})
+
+test("a recent nested Fin survives an expired ancestor without renewing its transcript", async t => {
+  const d = await pair(t, 3, { smallTree: true, oldChildren: true })
+  const ancestor = d.agents.at(-1)!.child
+  assert.equal(ancestor.state?.kind, "idle")
+  await d.filled(7)
+  assert.ok(!d.saved().some(body => body.includes(ancestor.conversation)))
+  const nested = d.nested[0].child
+  assert.equal(d.ids.length, 8)
+  const view = d.published.get(nested.conversation)!
+  d.published.set(nested.conversation, { ...view, revision: view.revision + 1, blocks: [{ type: "text", text: "edited nested reply" }] })
+  d.state.rows = [{ ...d.row, listedAt: new Date(d.now).toISOString() }, d.sibling]
+  await d.restart()
+  await t.waitFor(() => assert.ok(d.saved().some(body => body.includes("edited nested reply"))), { timeout: 4000 })
+  await d.filled(7)
+  assert.ok(!d.saved().some(body => body.includes(ancestor.conversation)))
+  const calls = d.ids.length
+  await d.offline()
+  assert.equal((await d.bridge.remoteFin(d.row.conversation, ancestor.thread))?.sessionId, ancestor.session)
+  assert.equal((await d.bridge.remoteFin(ancestor.conversation, nested.thread))?.sessionId, nested.session)
+  const latest = await d.bridge.liveSnapshot(nested.conversation)
+  assert.ok(latest?.copy)
+  assert.ok(JSON.stringify(latest.base?.entries).includes("edited nested reply"))
+  assert.equal(d.ids.length, calls)
+  d.state.account = "other"
+  await d.restart()
+  assert.deepEqual(d.saved(), [])
+  assert.equal(d.router.has(nested.conversation), false)
+})
+
+for (const reason of ["denied", "moved"] as const) test(`a ${reason} ancestor retires its subtree during an owner read`, async t => {
+  const d = await pair(t, 1, { smallTree: true })
+  const direct = d.agents[0].child
+  const middle = d.nested[0].child
+  const leaf = d.third[0].child
+  d.state.before = async id => {
+    if (id !== leaf.conversation) return
+    if (reason === "denied") d.treePublication.sessions.delete(direct.session)
+    else d.parents.get(middle.thread)!.parentSession = randomUUID()
+  }
+  await t.waitFor(() => assert.equal(d.state.failures, 1), { timeout: 4000 })
+  await d.filled(2)
+  await d.offline()
+  assert.deepEqual(d.ids.filter(id => id === leaf.conversation), [leaf.conversation])
+  assert.ok(!d.saved().some(body => body.includes(direct.conversation) || body.includes(middle.conversation)))
+  assert.equal(d.router.has(leaf.conversation), false)
+})
+
+test("an independently listed ancestor retires open descendants and their saved routes", async t => {
+  const d = await pair(t, 1, { smallTree: true })
+  await d.filled(6)
+  await d.offline()
+  const direct = d.agents[0].child
+  const middle = d.nested[0].child
+  const leaf = d.third[0].child
+  await d.bridge.remoteFin(d.row.conversation, direct.thread)
+  await d.bridge.remoteFin(direct.conversation, middle.thread)
+  await d.bridge.remoteFin(middle.conversation, leaf.thread)
+  assert.ok((await d.bridge.liveSnapshot(leaf.conversation))?.copy)
+  const collision: ListedSession = { ...d.row, session: randomUUID(), thread: randomUUID(),
+    conversation: middle.conversation, fins: undefined, runsOn: { kind: "device", deviceId: randomUUID() } }
+  d.state.rows = [...d.state.rows, collision]
+  d.change({ type: "sessions-listed", sessions: [collision] })
+  assert.equal(d.router.has(leaf.conversation), false)
+  assert.ok(!d.saved().some(body => body.includes(leaf.conversation)))
+  assert.equal(await d.bridge.remoteFin(direct.conversation, middle.thread), null)
+  await d.restart()
+  assert.ok(!(await d.routes()).includes(leaf.conversation))
+})
+
+test("a large cold parent proves direct and nested Fins through depth three", async t => {
   const d = await pair(t, 158, { largeTree: true })
   const parent = d.row.conversation
   const overflow = d.agents.at(-1)!.child
@@ -658,11 +767,11 @@ test("a large cold parent proves all direct Fins without extending its grant to 
   assert.ok(preview.copy?.preview)
   assert.equal(preview.base?.entries.length, 5)
   assert.equal(d.ids.filter(id => id === parent).length, 1)
-  await d.filled()
+  await d.filled(207)
   t.diagnostic(JSON.stringify({ bytes, previewMs, wireBytes: d.state.bytes, saved: d.saved().length, failures: d.state.failures }))
   assert.equal(d.state.failures, 0)
   assert.equal(d.state.coldReads, 1)
-  assert.equal(d.ids.length, 160)
+  assert.equal(d.ids.length, 207)
   assert.ok(d.operations.every(op => op.passive && op.op === "host.live-read"))
   await d.offline()
   const routes = await d.routes()
@@ -671,14 +780,24 @@ test("a large cold parent proves all direct Fins without extending its grant to 
   assert.ok(offline?.copy)
   assert.equal(offline.base?.entries.length, 5)
   assert.equal((await d.bridge.remoteFin(parent, overflow.thread))?.sessionId, overflow.session)
-  assert.ok((await d.bridge.liveSnapshot(overflow.conversation))?.copy)
+  const branch = await d.bridge.liveSnapshot(overflow.conversation)
+  assert.ok(branch?.copy)
+  assert.equal(branch.fins?.length, 45)
   for (const { child } of d.agents) assert.ok(routes.includes(child.conversation))
-  for (const { child } of [...d.nested, ...d.third]) {
-    assert.ok(!routes.includes(child.conversation))
-    assert.ok(!d.ids.includes(child.conversation))
+  for (const { child } of [...d.nested, ...d.third]) assert.ok(routes.includes(child.conversation))
+  const middle = d.nested.at(-1)!.child
+  const leaf = d.third.at(-1)!.child
+  for (let i = 0; i < 10; i++) {
+    assert.equal((await d.bridge.remoteFin(overflow.conversation, middle.thread))?.sessionId, middle.session)
+    const saved = await d.bridge.liveSnapshot(middle.conversation)
+    assert.ok(saved?.copy)
+    assert.equal(saved.fins?.length, 2)
+    assert.equal((await d.bridge.remoteFin(middle.conversation, leaf.thread))?.sessionId, leaf.session)
+    assert.ok((await d.bridge.liveSnapshot(leaf.conversation))?.copy)
   }
-  assert.equal(await d.bridge.remoteFin(overflow.conversation, d.nested[0]!.child.thread), null)
-  assert.equal(d.ids.length, 160)
+  assert.equal(await d.bridge.remoteFin(overflow.conversation, leaf.thread), null)
+  assert.equal(new Set(d.ids).size, 207)
+  assert.equal(d.ids.length, 207)
   d.state.allowed = false
   await d.restart()
   assert.deepEqual(d.saved(), [])

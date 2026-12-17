@@ -1,7 +1,7 @@
 import type { ThreadMachineNotice } from "@mako/host/contracts/cloud-threads"
 import type { CloudMachineState } from "@mako/host/contracts/thread-app"
 import type { CheckoutRefreshView } from "@mako/host/contracts/checkout-refresh"
-import type { CloudMachineTimeView, CloudThreadMachineView } from "@mako/host/contracts/cloud-machines"
+import type { CloudThreadMachineView } from "@mako/host/contracts/cloud-machines"
 import { createHook, createStore } from "@/state/store"
 
 /**
@@ -14,8 +14,6 @@ import { createHook, createStore } from "@/state/store"
  *   that next turn: the word waits to see the Thread at rest first (`rested`).
  * - `machines`: asleep, waking or awake, from this Mac's host (`cloud-machine`) and the cloud's word when a window opens
  *   the machine's controls, and until when its person keeps it awake.
- * - `time`: the account's machine time by Thread over the week, read when the controls or Settings › Usage open; null
- *   from a cloud that doesn't say.
  */
 interface CloudMachinesState {
   notices: Record<string, { notice: ThreadMachineNotice; dismissed?: true; rested?: true; turned?: true }>
@@ -24,7 +22,6 @@ interface CloudMachinesState {
   keeping: Record<string, true>
   /** The recipe's setup on a cloud Thread's machine, by its folder: read as its controls open, and after a run. */
   setups: Record<string, MachineSetup>
-  time?: CloudMachineTimeView | null
 }
 
 /** `unread`: a machine on a Mako from before its setup was read says nothing of it. */
