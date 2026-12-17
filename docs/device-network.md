@@ -145,8 +145,20 @@ account, grant and placement evidence. When a member has a base, its paths list 
 reads unchanged eligible text from the exact local commit. The synchronous read handles only
 listed paths. A null version means deletion. A missing object, denied path or revoked lease fails
 the read. The base remains a dependency on local Git objects and does not guarantee a full
-offline checkout. A caller must close the reader and report withheld counts or unavailable files. The host's savedWorktree reader is separate from live Files
-and Changes. Preparing files never creates a checkout, moves a Thread or runs a second Session.
+offline checkout. A caller must close the reader and report withheld counts or unavailable files.
+When a paired computer is offline, the desktop viewing its saved transcript can show the worktree
+in Files and Changes. Files lists saved differences from the verified Git base and can open an
+unchanged file by its exact repository path. A standalone copy lists only the included paths.
+Changes shows the staged, unstaged and untracked edits. Select a file to compare HEAD, the index
+and the working tree. Each view labels its source, reports omissions and shows text only.
+The original computer remains the live owner. Reading never creates a checkout, moves a Thread,
+opens a terminal or starts a second Session.
+
+The desk-only `mako:saved-worktree` read binds each selection to the displayed placement and
+catalog digest. A live owner, refusal or invalid permission precludes a saved answer. The additive
+`saved-worktree-changed` notification clears open previews on policy and receipt changes and
+allows an early reader to retry after local verification. The remote protocol is unchanged.
+Older desks ignore the notification and an older host leaves the offline panel unavailable.
 
 A definite refusal keeps the first message editable for that account, device and project. If the reply was
 lost, the desktop checks the original receipt, including after restart, before offering another send.

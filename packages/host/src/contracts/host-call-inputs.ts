@@ -2394,8 +2394,34 @@ const inputs = {
   "mako:cloud-history": () =>
     z.tuple([
       z.union([
+        z.object({
+          kind: z.literal("find"),
+          surface: z.union([
+            z.literal("search"),
+            z.literal("history"),
+            z.literal("rail"),
+            z.literal("mention"),
+          ]),
+          folder: z.string().optional(),
+          term: z.string(),
+          after: z.string().optional(),
+        }),
+        z.object({
+          kind: z.literal("reference"),
+          id: z.string(),
+          harness: z.string(),
+          native: z
+            .object({ session: z.string(), thread: z.string() })
+            .optional(),
+        }),
+        z.object({ kind: z.literal("pick"), id: z.string() }),
+        z.object({ kind: z.literal("local"), id: z.string() }),
         z.object({ kind: z.literal("start"), folder: z.string().optional() }),
-        z.object({ kind: z.literal("more"), cursor: z.string() }),
+        z.object({
+          kind: z.literal("more"),
+          cursor: z.string(),
+          term: z.string().optional(),
+        }),
         z.object({ kind: z.literal("fins"), id: z.string() }),
         z.object({
           kind: z.literal("open"),
@@ -5286,6 +5312,34 @@ const inputs = {
     ]),
   "mako:rule-layers": () => z.tuple([z.string().optional()]),
   "mako:run-command": () => z.tuple([z.string(), z.string().optional()]),
+  "mako:saved-worktree": () =>
+    z.tuple([
+      z.object({
+        id: z.string(),
+        branch: z.string(),
+        file: z
+          .object({
+            revision: z.string(),
+            slot: z.string(),
+            path: z.string(),
+            layer: z.union([
+              z.literal("head"),
+              z.literal("index"),
+              z.literal("work"),
+            ]),
+          })
+          .optional(),
+        source: z.object({
+          account: z.string(),
+          device: z.string(),
+          generation: z.number(),
+          session: z.string(),
+          thread: z.string(),
+          conversation: z.string(),
+        }),
+        folder: z.string(),
+      }),
+    ]),
   "mako:search": () =>
     z.tuple([
       z.string(),
@@ -6669,6 +6723,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:routing-sent", "conversations"],
   ["mako:rule-layers", "conversations"],
   ["mako:run-command", "workspaces"],
+  ["mako:saved-worktree", "conversations"],
   ["mako:search", "workspaces"],
   ["mako:select-update-source", "application"],
   ["mako:session-reader-history", "threads"],

@@ -18,7 +18,7 @@ import { Divider } from "@/components/shell/divider"
 import { useSideSlide } from "@/components/shell/side-slide"
 import { useSwitchFade } from "@/components/ui/use-switch-fade"
 import { ErrorBoundary } from "@/components/shell/error-boundary"
-import { useSurfaces } from "@/extend/surfaces"
+import { useSurfaces, type SurfaceDefinition } from "@/extend/surfaces"
 import { APEX_COMPANION, shownCompanion, stage, useStage } from "@/state/stage"
 import { refreshingCopy, useRailAcp } from "@/state/acp-state"
 import { apexOnScreen } from "@/state/agents-offered"
@@ -49,6 +49,7 @@ import { PaneNotice } from "@/components/stage/pane-notice"
 import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { ChildBreadcrumb } from "@/components/stage/child-view"
 import { ThreadOriginCrumb } from "@/components/stage/thread-origin"
+import { SavedWorktree } from "@/components/files/saved-worktree"
 import { SideRail } from "@/components/stage/side-rail"
 import { useStageLayoutWatch } from "@/components/stage/use-stage-layout-watch"
 import type { TabStage } from "@/state/stage"
@@ -273,9 +274,7 @@ export function Stage() {
               ) : null}
               <SideRail surfaces={sideSurfaces} activeId={shownSide.id} />
               <div ref={companionBody} className="flex min-h-0 min-w-0 flex-1 flex-col">
-                <ErrorBoundary key={shownSide.id} surface={shownSide.label}>
-                  <CompanionBody render={shownSide.render} agents={shownSide.id === APEX_COMPANION} />
-                </ErrorBoundary>
+                <SideBody surface={shownSide} />
               </div>
             </div>
           </div>
@@ -344,11 +343,22 @@ const AgentSurface = memo(function AgentSurface({ session, composer, paneId }: A
   )
 })
 
+function SideBody({ surface }: { surface: SurfaceDefinition }) {
+  const focus = useWorkspaceFocus()
+  // A single offline catalog serves both panels. Live panels retain their own error boundaries.
+  const saved = focus.off && focus.peer && (surface.id === "files" || surface.id === "changes")
+  return (
+    <ErrorBoundary key={saved ? "saved-worktree" : surface.id} surface={surface.label}>
+      <CompanionBody render={surface.render} panel={surface.id} />
+    </ErrorBoundary>
+  )
+}
+
 const CompanionBody = memo(function CompanionBody({
   render: Render,
-  agents,
+  panel,
 }: {
-  agents?: boolean
+  panel?: string
   render: React.ComponentType<Record<never, never>>
 }) {
   const focus = useWorkspaceFocus()
@@ -369,7 +379,7 @@ const CompanionBody = memo(function CompanionBody({
   if (why === "refused") return <div data-access-closed><Blank title="Refresh the Thread once access returns" /></div>
   // The roster comes from the conversation, independently of its folder. Folding and opening a Fin
   // still work while the owner is off. The panel checks the roster's own owner before offering actions.
-  if (agents) return <><QuietPanelLine device={off} why={why} /><div className="min-h-0 flex-1"><Render /></div></>
+  if (panel === APEX_COMPANION) return <><QuietPanelLine device={off} why={why} /><div className="min-h-0 flex-1"><Render /></div></>
   if (kept)
     return (
       <div className="flex h-full min-h-0 flex-col">
@@ -381,11 +391,14 @@ const CompanionBody = memo(function CompanionBody({
       </div>
     )
   if (why === "refresh") return <div data-device-off><Blank title="Waiting for the Thread to refresh" /></div>
-  return (
+  const unavailable = (
     <div data-device-off className="h-full">
       <Blank icon={<MoonIcon />} title={quietTitle(off, why)} body={`${quietFix(off, why)} Its changes and files show here once it's back.`} action={<WakeOrContinue device={off} />} />
     </div>
   )
+  if (focus.peer && focus.elsewhere && (panel === "files" || panel === "changes"))
+    return <SavedWorktree id={focus.elsewhere} panel={panel} device={off} fallback={unavailable} />
+  return unavailable
 })
 
 /** Over a panel kept from a device that's off: that it's off, and as of when. Continue in the cloud is over the composer. */

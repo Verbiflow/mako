@@ -18,7 +18,7 @@ import { registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryInput
 import { primerText } from "@mako/host/contracts/primer"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
 import { ThreadStore } from "@mako/host/threads/store"
-import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
@@ -211,6 +211,34 @@ async function previews(snapshot: LiveSnapshot) {
     bundle: { live: async () => ({ file: "bundle" }), native: async () => null },
   })
   const ask = (input: ThreadHistoryInput) => history.answer(target.session.id, input)
+  const savedId = "saved-v1:" + randomUUID() + ":" + "a".repeat(64)
+  const token = "thread:" + ALPHA + ":" + encodeURIComponent(savedId)
+  const granted = writeMessage({ body: "Check it", items: [{ n: 1, kind: "conversation", attrs: { ref: token, harness: ALPHA }, body: "Saved copy" }] })
+  const caller = { account: "fixture", origin: "https://example.com", device: randomUUID(), generation: 1, revision: 1,
+    thread: ThreadIdSchema.parse(randomUUID()), session: SessionIdSchema.parse(randomUUID()) }
+  let calls = 0
+  let moved = false
+  const saved = threadHistoryTools({
+    conversations: () => [target], snapshot: async () => target, store: () => null, catalog,
+    dispatchCaller: () => ({ ...caller }),
+    saved: async (id, harness) => {
+      calls++
+      assert.equal(id, savedId)
+      assert.equal(harness, ALPHA)
+      if (moved) caller.generation++
+      return { title: "Release", lines: [{ type: "user", text: "Can we ship?" }, { type: "text", text: "Ready for review" }], earlier: true }
+    },
+  })
+  const read = () => saved.answer(target.session.id, { action: "read", thread: token })
+  await assert.rejects(read(), /missing or ambiguous/)
+  assert.equal(calls, 0)
+  target.requests = [request(randomUUID(), granted)]
+  assert.match(await read(), /may be partial[\s\S]*Ready for review/)
+  assert.match(await saved.answer(target.session.id, { action: "search", thread: token, query: "ship" }), /Can we «ship»/)
+  await assert.rejects(saved.answer(target.session.id, { action: "export", thread: token }), /only message text/)
+  moved = true
+  await assert.rejects(read(), /missing or ambiguous/)
+  target.requests = []
   const tail = async () => {
     const answer = await ask({ action: "payload", ref: "1.1/output", offset: 64_000 })
     assert.match(answer, /partial preview.*64,000 available.*thread_history read turns="1"/)

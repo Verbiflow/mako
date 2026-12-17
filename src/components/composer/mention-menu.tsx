@@ -1,3 +1,5 @@
+import { useCloudHistory } from "@/state/cloud-account"
+import { findHistory, useDiscovery } from "@/state/cloud-history"
 import { useGitPush } from "@/state/git-push"
 import { APEX_WORD } from "@mako/host/contracts/agents"
 import { apexPick, useApexList } from "@/state/apexes"
@@ -168,6 +170,28 @@ export function MentionMenu({
   const transcripts = useMemo(() => kind === "@"
     ? transcriptIndex(threads, (ref) => rowThread(ref, threadOf), folderMap)
     : [], [kind, threads, threadOf, folderMap])
+  const entitled = useCloudHistory()
+  const revision = useDiscovery(state => state.revision)
+  const [saved, setSaved] = useState<{ term: string; revision: number; rows: Row[] }>()
+  const term = kind === "@" && entitled ? query.trim() : ""
+  useEffect(() => {
+    if (term.length < 2) return
+    let current = true
+    const timer = setTimeout(() => {
+      void findHistory({ kind: "find", surface: "mention", term }).then(list => {
+        if (!current) return
+        const rows = list?.rows.flatMap(item => {
+          if (!item.mention || transcripts.some(row => row.ref.sessionId === item.session)) return []
+          const value = threadToken(item.harness, item.mention)
+          return [{ value, key: value, title: item.title ?? item.project ?? "Saved conversation", indices: [],
+            hint: [item.project, item.owner, new Date(item.activity).toLocaleDateString(), item.session.slice(0, 8)].filter(Boolean).join(" · "),
+            icon: <HarnessIcon harness={item.harness} className="size-3.5" /> }]
+        }) ?? []
+        setSaved({ term, revision, rows })
+      })
+    }, 180)
+    return () => { current = false; clearTimeout(timer) }
+  }, [term, revision, transcripts])
   const typed = handleCode(query)
   const appView = useComposerAppView()
   const { files } = useWorkspaceFiles(kind === "@")
@@ -445,8 +469,9 @@ export function MentionMenu({
   }, [commands, commandsHarness, kind, leading, query])
 
   const groups = useMemo(
-    () => (capabilities ? [...makoGroup, ...commandGroup, ...capabilityGroups] : kind === "#" ? pullGroups : [...finGroups, ...apexGroups, ...referenceGroups]),
-    [capabilities, kind, makoGroup, commandGroup, capabilityGroups, pullGroups, finGroups, apexGroups, referenceGroups]
+    () => (capabilities ? [...makoGroup, ...commandGroup, ...capabilityGroups] : kind === "#" ? pullGroups : [...finGroups, ...apexGroups, ...referenceGroups,
+      ...saved?.term === term && saved.revision === revision && saved.rows.length ? [{ label: "Saved Cloud copies", rows: saved.rows }] : []]),
+    [capabilities, kind, makoGroup, commandGroup, capabilityGroups, pullGroups, finGroups, apexGroups, referenceGroups, saved, term, revision]
   )
   const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups])
 

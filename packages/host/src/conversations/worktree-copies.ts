@@ -26,6 +26,7 @@ interface Options {
   folder: string
   allowed(target: WorktreeTarget): boolean
   fetch(request: PeerWorkspaceRead): Promise<SnapshotReply>
+  changed?(): void
   holds?(bytes: Buffer): boolean
   now?(): number
 }
@@ -35,11 +36,21 @@ function requestFor(target: WorktreeTarget, have: string[] = [], phase = "full")
   return { source, folder, cwd, channel: snapshotChannel, args: [grant, branch, activity, have, phase] }
 }
 
+type SavedFile = SnapshotReply["manifest"]["members"][number]["files"][number]
+
+function changes({ head, index, work }: SavedFile) {
+  const staged = head?.hash !== index?.hash || head?.mode !== index?.mode
+  const unstaged = !!index && (index.hash !== work?.hash || index.mode !== work?.mode)
+  return { staged, unstaged, untracked: !index && !!work, deleted: !work }
+}
+
 // Negotiating an older base can add committed paths, never a different live edit.
 function revision({ manifest }: SnapshotReply) {
   return sha(JSON.stringify(manifest.members.map(({ slot, head, origin, files }) => [
-    slot, head, origin, files.filter(file => file.head?.hash !== file.index?.hash ||
-      file.head?.mode !== file.index?.mode || file.index?.hash !== file.work?.hash || file.index?.mode !== file.work?.mode),
+    slot, head, origin, files.filter(file => {
+      const { staged, unstaged, untracked } = changes(file)
+      return staged || unstaged || untracked
+    }),
   ])))
 }
 
@@ -60,6 +71,9 @@ export class WorktreeCopies {
   readonly #pins = new Map<string, number>()
   readonly #wanted = new Map<string, WorktreeTarget>()
   readonly #attempted = new Map<string, number | "deferred">()
+  // At most one observation per admitted placement. A desk that opened during
+  // receipt verification gets a fresh read when it completes, without polling.
+  readonly #observed = new Map<string, "waiting" | "shown">()
   #projects?: { git: Git; links: WorktreeProjects; stop(): void }
   readonly #authorizations = new Map<string, { signal: AbortSignal; project?: LocalProject }>()
   #online: (device: string) => boolean = () => false
@@ -81,6 +95,7 @@ export class WorktreeCopies {
         this.#authorizations.delete(id)
         this.#attempted.delete(id)
         this.#wanted.set(id, { ...target })
+        this.#notify(id)
       }
       void this.#schedule()?.catch(() => undefined)
     })
@@ -88,7 +103,12 @@ export class WorktreeCopies {
     this.invalidate()
   }
 
+  #notify(id: string) {
+    if (this.#observed.delete(id)) this.#options.changed?.()
+  }
+
   invalidate() {
+    for (const id of this.#observed.keys()) this.#notify(id)
     this.#wanted.clear()
     this.#authorizations.clear()
     this.#attempted.clear()
@@ -111,6 +131,7 @@ export class WorktreeCopies {
       if (!linked || await missingBases(linked, savedCopy.manifest) || !current()) throw new Error(unavailable)
     }
     this.#authorizations.set(id, { signal, project: linked })
+    if (savedCopy && this.#observed.get(id) === "waiting") this.#notify(id)
     return linked
   }
 
@@ -174,6 +195,7 @@ export class WorktreeCopies {
       this.#wanted.set(id, old?.activity === target.activity && old.expires === target.expires ? old : target)
       if (this.#authorizations.get(id)?.signal.aborted) this.#attempted.delete(id)
     }
+    for (const id of this.#observed.keys()) if (prior.get(id) !== this.#wanted.get(id)) this.#notify(id)
     for (const id of this.#authorizations.keys()) if (!this.#wanted.has(id)) this.#authorizations.delete(id)
     return this.#schedule()
   }
@@ -348,10 +370,13 @@ export class WorktreeCopies {
   }
 
   /** No peer access here. Recheck authorization and integrity before every read, even on a pinned version. */
-  open(target: WorktreeTarget) {
+  open(target: WorktreeTarget, observe = false) {
     const id = identity(target)
     const lease = this.#wanted.get(id)
-    if (!lease || lease.activity !== target.activity || !this.#current(id, lease)) return
+    if (!lease || lease.activity !== target.activity) return
+    const authorized = this.#current(id, lease)
+    if (observe) this.#observed.set(id, authorized ? "shown" : "waiting")
+    if (!authorized) return
     const savedCopy = this.#saved(target, id)
     if (!savedCopy) return
     const { manifest, db, row } = savedCopy
@@ -377,6 +402,17 @@ export class WorktreeCopies {
       return screen(path, { bytes, mode: version.mode })
     }
     return {
+      revision: row.digest,
+      catalog: () => {
+        check()
+        return manifest.members.map(({ head, base, slot, withheld, files }) => {
+          if (this.#options.holds?.(Buffer.from(slot))) throw new Error(unavailable)
+          return { head, base, slot, withheld, files: files.map(file => {
+            if (this.#options.holds?.(Buffer.from(file.path))) throw new Error(unavailable)
+            return { path: file.path, ...changes(file) }
+          }) }
+        })
+      },
       members: manifest.members.map(({ head, base, slot, withheld, files }) => ({ head, base, slot, withheld, paths: files.map(file => file.path) })),
       read,
       readFile: async (slot: string, path: string, layer: "head" | "index" | "work") => {

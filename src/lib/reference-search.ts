@@ -1,3 +1,4 @@
+import { coldHistoryRow } from "@mako/host/contracts/thread-list"
 import { threadReferenceId } from "@mako/sessions/thread-references"
 import { fuzzyScore, mentionScorer } from "@/lib/fuzzy"
 import { handleProject, handleSearchKey } from "@/lib/thread-handle"
@@ -68,7 +69,7 @@ export function transcriptIndex(
   threadOf: (ref: ThreadRef) => string | undefined,
   folderMap: (path: string) => string | undefined,
 ): TranscriptRow[] {
-  return selectableTranscripts(refs).map((ref) => {
+  return selectableTranscripts(refs).filter(ref => !coldHistoryRow(ref)).map((ref) => {
     const id = threadOf(ref)
     const project = handleProject(ref, folderMap)
     const handle = id ? handleSearchKey(id, project) : ""

@@ -2,6 +2,15 @@ import type { CloudHistoryAnswer, CloudHistoryRequest, HistoryRow } from "@mako/
 import { getMako } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
 
+type Find = Extract<CloudHistoryRequest, { kind: "find" }>
+const discovery = createStore({ revision: 0 })
+export const useDiscovery = createHook(discovery)
+
+export async function findHistory(request: Find) {
+  const answer = await getMako().cloudHistory?.(request).catch(() => undefined)
+  return answer?.kind === "list" ? answer : undefined
+}
+
 type List = Extract<CloudHistoryAnswer, { kind: "list" }>
 type Page = Extract<CloudHistoryAnswer, { kind: "page" }>
 interface Browsing {
@@ -10,11 +19,12 @@ interface Browsing {
   list?: List
   selected?: HistoryRow
   page?: Page
+  origin?: Find["surface"]
   busy: boolean
   error?: string
 }
 
-const empty: Browsing = { parents: [], busy: false, folder: undefined, list: undefined, selected: undefined, page: undefined, error: undefined }
+const empty: Browsing = { parents: [], origin: undefined, busy: false, folder: undefined, list: undefined, selected: undefined, page: undefined, error: undefined }
 const state = createStore<Browsing>(empty)
 export const useHistoryBrowser = createHook(state)
 const pages = new Map<string, Page>()
@@ -40,7 +50,7 @@ async function ask(request: CloudHistoryRequest) {
   try {
     const answer = await getMako().cloudHistory(request)
     if (mine !== generation) return
-    if (answer?.kind === "list" || answer?.kind === "page" || answer?.kind === "current") return answer
+    if (answer?.kind === "list" || answer?.kind === "page" || answer?.kind === "current" || answer?.kind === "local") return answer
     if (answer?.kind === "unknown-project") fail("This folder has no shared repository key. Browse all Cloud history instead.")
     else if (answer?.kind === "changed") fail("Access or history changed. Refresh to see which copies are available.")
     else fail("Cloud history is unavailable. Check the account connection and update Mako, then refresh.")
@@ -49,7 +59,7 @@ async function ask(request: CloudHistoryRequest) {
   }
 }
 
-async function browse(parents: HistoryRow[], cursor?: string) {
+async function browse(parents: HistoryRow[], cursor?: string, term?: string) {
   const parent = parents.at(-1)
   const key = parent?.id ?? ""
   const previous = lists.get(key)
@@ -59,7 +69,7 @@ async function browse(parents: HistoryRow[], cursor?: string) {
     state.set({ busy: false })
     return
   }
-  const answer = await ask(cursor ? { kind: "more", cursor } :
+  const answer = await ask(cursor ? { kind: "more", cursor, term } :
     parent ? { kind: "fins", id: parent.id } : { kind: "start", folder: state.get().folder })
   if (answer?.kind !== "list") return
   const bySession = new Map((previous?.rows ?? []).map(row => [row.session, row]))
@@ -85,14 +95,47 @@ async function read(row: HistoryRow, earlier = false) {
 }
 
 export const historyBrowser = {
+  invalidate() {
+    discovery.set(s => ({ revision: s.revision + 1 }))
+  },
+  async pick(row: HistoryRow, origin: Find["surface"], folder?: string) {
+    reset()
+    state.set({ selected: row, folder, origin })
+    const answer = await ask({ kind: "pick", id: row.id })
+    if (answer?.kind !== "page") return
+    pages.set(row.id, answer)
+    state.set({ page: answer, busy: false })
+  },
+  async openLocal(row: HistoryRow) {
+    const answer = await ask({ kind: "local", id: row.id })
+    if (answer?.kind !== "local") return false
+    const { target } = answer
+    const mine = generation
+    if (target.kind === "native") {
+      const { threads } = await import("./threads")
+      if (generation !== mine) return false
+      if (target.ref.sessionId === row.session && target.ref.harness === row.harness) {
+        void threads.view(target.ref, "native")
+        return true
+      }
+    } else {
+      const { acp, acpStore } = await import("./acp")
+      if (generation !== mine) return false
+      const live = acpStore.get().conversations[target.conversation]
+      if (live?.kind === "live" && !live.elsewhere && live.sessionId === row.session &&
+          live.session.nativeId === target.nativeId && live.harness === row.harness && acp.open(live.key)) return true
+    }
+    fail("This Thread is no longer available here. Refresh to check the saved copy.")
+    return false
+  },
   start(folder?: string) {
     reset()
     state.set({ folder })
     return browse([])
   },
-  more() {
+  more(term?: string) {
     const { list, parents } = state.get()
-    if (list?.next) return browse(parents, list.next)
+    if (list?.next) return browse(parents, list.next, term)
   },
   fins(row: HistoryRow) { return browse([...state.get().parents, row]) },
   back() {

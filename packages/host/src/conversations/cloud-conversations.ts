@@ -4,10 +4,10 @@ import { peerGrant, type PeerHistoryAccess } from "./peer-history-access.js"
 import type { CarriedAuth } from "@mako/protocol/device-trust"
 import { peerWorkspaceRead, workspaceChanged, workspaceDigest } from "./peer-workspace.js"
 import type { Git } from "@mako/git"
-import { worktreeActivity } from "../contracts/sync-window.js"
+import { SYNC_WINDOW_MS, worktreeActivity } from "../contracts/sync-window.js"
 import { snapshotReply } from "./worktree-snapshot.js"
 import { WorktreeCopies, type WorktreeProjects, type WorktreeTarget } from "./worktree-copies.js"
-import type { PeerWorkspaceRead, ProjectRequest } from "../contracts/synced-project.js"
+import type { PeerWorkspaceRead, ProjectRequest, SavedWorktreeReply, SavedWorktreeRequest } from "../contracts/synced-project.js"
 import type { RecentProjects } from "./recent-projects.js"
 import type { LiveListing } from "../contracts/host-events-boot.js"
 import { HostCallInputs } from "../contracts/host-call-inputs.js"
@@ -269,6 +269,7 @@ const StoredSchema = z.lazy(() => z.object({ conversations: z.array(EntrySchema)
 const ControlActivityEventSchema = z.lazy(() => z.object({ type: z.literal("control-activity"), activity: ControlActivitySchema }))
 
 export type CloudConversationsOptions = {
+  savedWorktreeChanged?(): void
   holdsWorktreeValue?(bytes: Buffer): boolean
   workspaceKnown?(account: string, local: string): boolean
   workspaceGrant?(source: ProjectRequest["source"], local: string): { id: string; expires: number } | undefined
@@ -708,6 +709,7 @@ export class CloudConversations {
           current.source.thread === target.source.thread && current.source.conversation === target.source.conversation &&
           current.source.generation === target.source.generation && current.source.device === target.source.device
       },
+      changed: options.savedWorktreeChanged,
       holds: options.holdsWorktreeValue,
       fetch: request => this.#fetchWorktree(request),
     })
@@ -798,6 +800,42 @@ export class CloudConversations {
     const row = this.#list.sessions().get(session)
     const target = row && this.#worktreeTarget(row)
     return target && this.#copies?.open(target)
+  }
+
+  /** A local transcript copy can show saved text only while its original owner is unavailable. */
+  async readSavedWorktree({ id, source, folder, branch, file }: SavedWorktreeRequest): Promise<SavedWorktreeReply | null> {
+    const row = this.#list.sessions().get(source.session)
+    const entry = this.#entries.get(id)
+    const runtime = "d-" + source.device
+    const offline = () => {
+      const peer = this.#peers.get(runtime)
+      return entry && this.#entries.get(id) === entry && entry.runtime === runtime && !this.#workspaceReads.get(entry)?.refusal &&
+        !peer?.direct && this.#list.quietWhy(source.device) !== "sign-out" &&
+        (peer?.off || (peer ? this.#quietForRead(runtime, peer) : this.#list.quietSince(source.device)))
+    }
+    if (!row || this.#views.id(row) !== id || !offline()) return null
+    const target = this.#worktreeTarget(row)
+    if (!target || target.folder !== folder || target.branch !== branch ||
+        target.source.account !== source.account || target.source.device !== source.device ||
+        target.source.thread !== source.thread || target.source.generation !== source.generation ||
+        target.source.conversation !== source.conversation || target.source.session !== source.session) return null
+    const view = this.#copies?.open(target, !file)
+    if (!view) return null
+    try {
+      if (!file) return {
+        kind: "catalog", revision: view.revision, members: view.catalog(),
+        expires: Math.min(target.expires, target.activity + SYNC_WINDOW_MS + 1),
+      }
+      if (file.revision !== view.revision) return null
+      const value = await view.readFile(file.slot, file.path, file.layer)
+      if (!offline() || this.#list.sessions().get(source.session) !== row) return null
+      const saved = view.members.find(member => member.slot === file.slot)?.paths.includes(file.path)
+      return { kind: "file", from: saved ? "snapshot" : "base", text: value?.bytes.toString("utf8") ?? null, mode: value?.mode }
+    } catch {
+      return null
+    } finally {
+      view.close()
+    }
   }
 
   revoked(device: string): void {

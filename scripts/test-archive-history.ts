@@ -3,7 +3,9 @@ import { createHash, randomUUID } from "node:crypto"
 import { test } from "node:test"
 import { DeviceIdSchema } from "@mako/host/contracts/thread-execution"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
-import { ownedSessions, ReportWindow, type ReportSources } from "@mako/host/conversations/session-report"
+import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
+import { historyAccess } from "@mako/host/conversations/history-access"
+import { nativeConversation, ownedSessions, ReportWindow, type ReportSources } from "@mako/host/conversations/session-report"
 import { QuietSessions } from "@mako/host/conversations/quiet-sessions"
 import { uploadScope } from "@mako/host/conversations/session-uploads"
 import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
@@ -15,6 +17,54 @@ const account = randomUUID()
 const device = randomUUID()
 const reader = randomUUID()
 const harness = "test-alpha"
+
+test("verified kept rows stay discoverable without entering the uploader or overriding visibility", () => {
+  const session = SessionIdSchema.parse(randomUUID())
+  const thread = ThreadIdSchema.parse(randomUUID())
+  const nativeId = randomUUID()
+  const key = harness + "\n" + nativeId
+  const ref = { path: "/fixture/old", sessionId: session, threadId: thread, harness, nativeId, cold: true as const, archived: true }
+  const item = { thread, session, harness, nativeId, conversation: nativeConversation(session), generation: 1, kind: "native" as const, activity: 1 }
+  const window = new ReportWindow([ref])
+  assert.equal(window.path(harness, nativeId), undefined)
+  assert.equal(window.historyPath(harness, nativeId), ref.path)
+  assert.deepEqual(window.olderPaths(new Set([key])), new Set([ref.path]))
+  const older = ReportWindow.read({ recent: (_since, _paths, kept) => { kept?.set(key, ref.path); return [] } }, "")
+  assert.equal(older.path(harness, nativeId), undefined)
+  assert.equal(older.historyPath(harness, nativeId), ref.path)
+  assert.deepEqual(older.olderPaths(new Set([key])), new Set([ref.path]))
+  const hidden = new Set<string>()
+  const natives = new Map([[key, session]])
+  let current: Parameters<ReportWindow["update"]>[0] = ref
+  let moving = false
+  const access = historyAccess({
+    store: {
+      execution: () => ({ state: "here", owner: { kind: "device", device: DeviceIdSchema.parse(device) }, generation: 1 }),
+      sessionPlacement: () => ({ thread, session }), journalPlacement: () => undefined,
+      edges: () => ({ all: [], internalRuns: [], of: () => undefined, children: () => [], byOp: () => undefined,
+        byRun: () => undefined, childNative: () => false }),
+    },
+    published: { review: false, threads: new Set([thread]), sessions: new Set([session]), natives, conversations: new Set() },
+    hidden, summary: () => undefined, moving: () => moving, native: () => current,
+  })
+  assert.deepEqual(access(item), { kind: "native", ref })
+  for (const change of [{ generation: 2 }, { thread: randomUUID() }, { conversation: randomUUID() }, { nativeId: randomUUID() }])
+    assert.equal(access({ ...item, ...change }), undefined)
+  for (const change of [{ cold: undefined }, { copyOnly: true }, { nativeArchived: true }, { sessionId: randomUUID() }] as const) {
+    current = { ...ref, ...change }
+    assert.equal(access(item), undefined)
+  }
+  current = ref
+  moving = true
+  assert.equal(access(item), undefined)
+  moving = false
+  hidden.add(threadArchiveKey({ kind: "file", path: ref.path }))
+  assert.equal(access(item), undefined)
+  hidden.clear()
+  assert.ok(access(item))
+  natives.clear()
+  assert.equal(access(item), undefined)
+})
 
 test("a Cloud inventory precedes feed expiry and includes authorized nested Fins and a cold native Session", async () => {
   const now = Date.now()
@@ -151,9 +201,10 @@ test("a selected display copy reads backwards without pulling originals, and rev
     if (corrupt) picked[0] = { ...picked[0]!, body: Buffer.alloc(picked[0]!.size) }
     return new Response(encodeChunkPack(picked))
   })
+  let partial = false
   const cloud = {
     deviceId: async () => reader, signInEnrollment: () => enrollment, accountId: () => account,
-    archivePage: async () => ({ rows: selected ? [selected] : [], partial: false, through: 1 }),
+    archivePage: async () => ({ rows: selected ? [selected] : [], partial, through: 1 }),
     deviceRecords: async (owner: string) => {
       assert.equal(owner, device)
       return { id: "fixture", base: "https://example.com/records", authorization: "fixture" }
@@ -174,6 +225,9 @@ test("a selected display copy reads backwards without pulling originals, and rev
   }
   assert.deepEqual(all, entries)
   assert.equal(fetched, chunks.length)
+  partial = true
+  assert.equal(await open(), null)
+  partial = false
   selected = { ...item, through: 8 }
   assert.equal(await first.earlier(), null)
   selected = { ...item, generation: 2 }

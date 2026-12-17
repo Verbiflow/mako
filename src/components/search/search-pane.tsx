@@ -1,4 +1,4 @@
-import { CloudHistoryPane } from "./cloud-history"
+import { CloudHistoryPane, SavedSessions } from "./cloud-history"
 import { useCloudHistory } from "@/state/cloud-account"
 import { memo, useEffect, useMemo, useRef, useState } from "react"
 import { Action, Blank, IconAction, Keys } from "@/components/ui/kit"
@@ -174,6 +174,9 @@ function ProjectSearch() {
         </IconAction>
       </div>
 
+      {cloud && options.threads !== false && !options.regex && !options.caseSensitive && !options.wholeWord && query.trim().length >= 2 ? (
+        <SavedSessions key={query} surface="search" term={query.trim()} />
+      ) : null}
       <Summary results={results} running={running} query={query} />
 
       <div className="min-h-0 flex-1">
@@ -212,7 +215,7 @@ function ProjectSearch() {
         ) : running ? null : (
           <Blank
             icon={<SearchIcon />}
-            title="No matches"
+            title="No matches in this project"
             body={`Nothing in this project or its conversations contains “${query.trim()}”.`}
           />
         )}

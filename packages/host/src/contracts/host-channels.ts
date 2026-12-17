@@ -548,6 +548,7 @@ export const HOST_CHANNELS = [
   "mako:routing-sent",
   "mako:rule-layers",
   "mako:run-command",
+  "mako:saved-worktree",
   "mako:search",
   "mako:select-update-source",
   "mako:session-reader-history",

@@ -441,23 +441,61 @@ folder to the same repository and subfolder key used at publication. A matching 
 a path from another device never selects a folder. Use **All projects** for copies without
 a repository key. The owner can be asleep. The reader needs an account connection.
 
-This search starts only on request. It shows the newest saved Sessions first, including
-recent ones with a copy. A matching recent Session can supply a title. Otherwise the list
-uses repository, device, harness, time and a short Session identifier. The filter searches
-loaded labels, not message bodies. **Show older** follows the account cursor. A click can
-pass up to eight empty or filtered pages before offering another click. **Fins** lists the
-selected Thread and Session's saved children. A Fin can have Fins of its own.
+For a plain text search of at least two characters, Search also looks through older
+copies from this device. The project's **Older Cloud copies** button pages through
+the same local index, five at a time. A project match needs the exact local folder.
+The Cloud history filter searches that index twenty at a time and filters the
+account pages already open. Matching labels include the Thread name, project,
+device, harness, date and Session ID. Use the time and short ID to tell namesakes apart.
+
+**Show older** follows the account cursor. With a filter, **Search older** looks
+through up to eight more pages for a match. The query stays on the desktop and
+clearing it shows the intervening rows. There is no background walk of account
+history. Other devices can supply a title while a matching recent listing exists.
+After that only the account's saved coordinates and device name are available here.
+**Fins** lists the selected Thread and Session's saved children. A Fin can have
+Fins of its own.
 A saved Fin without a repository key can appear under its verified parent
 in project results. A Fin with a different key stays out of those results.
 
 Open a result to read saved message text. **Load earlier messages** prepends older text.
-Attachments, commands and file links are inert. Search never selects a live conversation,
-attaches a draft or permits a send. The seven-day desktop reader continues independently.
+Attachments, commands and file links are inert. Reading a copy grants no permission
+to execute. **Open local Thread** checks the saved head again and requires an existing
+local placement for the same Session. The normal local reader and resume path must
+restore any required records before a follow-up can run. Display text cannot start
+a replacement Thread, resume a harness or authorize a move.
 While Search stays open, the window keeps up to six message views. Returning to a view
 checks its exact account entry again without reading record chunks if it is unchanged.
 Closing Search discards the views. A changed placement, removed device or gap in account
 events can end a search. Refresh to discover what is still available. An older host without
 the desktop history method leaves regular Search available.
 
-Run `npx tsx scripts/test-desktop-cloud-history.ts` for desktop authorization and paging
-and `npm run test:account-threads-ui` for the mock desk.
+### How the owner finds a saved Session
+
+The desktop shares one `HistoryIndex` between `QuietSessions` and `DesktopHistory`.
+After an acknowledged inventory, it replaces `history-index-v1.json` atomically
+with older held Sessions and any ancestors they need. The enrollment and folder
+paths are hashed. The only local labels are masked Thread names and project folder
+names. A Session title can come from a first prompt, so it stays out of the index.
+Renaming a Thread updates the index on the next report without uploading its name.
+Nothing in the index counts as evidence that a record can be removed.
+
+`historyAccess` consults the current publication, local execution and generation,
+placement, archive state, moves and parent edges for each match. A retired native
+row needs the verified kept marker and an exact catalog row. `ReportWindow.historyPath`
+can resolve it without making it an upload source. An open or mention also checks the
+exact account head for the Session and each ancestor, up to eight Sessions in all.
+A missing parent, partial answer, changed enrollment or different owner stops the read.
+
+In the composer, type `@` and at least two characters to find saved copies. The
+composer checks the head on send and keeps the draft if verification fails. A mention
+in a draft from before retirement can be converted only with the full native identity,
+Thread and Session. A saved mention carries an exact reference and a label. It includes
+no transcript file. `thread_history` needs that grant in the caller's messages and
+rechecks the caller and saved Session around the read. Its `saved` callback uses
+`DesktopHistory.reference`. Concurrent reads of the same head share a bounded
+slice. Turns, read and search describe that slice only. Export and payload are unavailable.
+
+Run `npx tsx scripts/test-desktop-cloud-history.ts` and `npx tsx scripts/test-archive-history.ts`
+for desktop authorization and paging, `npm run test:thread-references` and
+`npm run test:thread-history` for mentions, and `npm run test:account-threads-ui` for the mock desk.

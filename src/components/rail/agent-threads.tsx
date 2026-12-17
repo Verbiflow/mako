@@ -1,3 +1,4 @@
+import { OlderProjectRows } from "@/components/search/cloud-history"
 import { useCloudHistory } from "@/state/cloud-account"
 import { search } from "@/state/search"
 import { useRailProjects, setProjectHidden, togglePinnedProject } from "@/state/rail-projects"
@@ -1551,6 +1552,7 @@ const FolderSection = memo(function FolderSection({
               Show less
             </button>
           ) : null}
+          {!more && project?.current && !hidden && !project.remote ? <OlderProjectRows key={project.cwd} folder={project.cwd} /> : null}
           {folded ? (
             <button
               type="button"

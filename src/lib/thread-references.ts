@@ -1,3 +1,5 @@
+import { savedReference } from "@mako/host/contracts/cloud-history"
+import { coldHistoryRow } from "@mako/host/contracts/thread-list"
 import { getMako } from "@/lib/bridge"
 import {
   parseThreadToken,
@@ -8,6 +10,7 @@ import { threadLabel } from "@/lib/chip-label"
 import {
   findThreadReference,
   prepareThreadTokens,
+  threadToken,
   type ConversationContext,
   type PreparedThreadReference,
   type ThreadTokenUse,
@@ -57,6 +60,10 @@ export function threadLabelKey(text: string, threads: ThreadRef[], loaded = true
   const pairs = new Map<string, string>()
   for (const segment of tokenize(text)) {
     if (segment.kind !== "thread" || pairs.has(segment.raw)) continue
+    if (savedReference(segment.id)) {
+      pairs.set(segment.raw, threadLabel("Saved copy · " + segment.id.slice(9, 17)))
+      continue
+    }
     const thread = findThreadReference(threads, segment.harness, segment.id)
     // Until the catalog has loaded, a restored draft's conversation is a chip
     // without its title, not 50 characters of id; once it has, a token that
@@ -113,23 +120,35 @@ export function parseThreadReferenceAppendix(text: string): ParsedThreadAppendix
 const pending = new WeakMap<ThreadRef, Promise<ConversationContext | null>>()
 
 function contextBatch(threads: ThreadRef[]): Promise<Array<ConversationContext | null>> {
-  const missing = threads.filter((thread) => !pending.has(thread))
+  const missing = threads.filter((thread) => !coldHistoryRow(thread) && !pending.has(thread))
   if (missing.length) {
     const request = getMako().threadContexts(missing.map((thread) => thread.path))
     missing.forEach((thread, index) => {
       pending.set(thread, request.then((items) => items[index] ?? null, () => null).finally(() => pending.delete(thread)))
     })
   }
-  return Promise.all(threads.map((thread) => pending.get(thread)!))
+  return Promise.all(threads.map((thread) => coldHistoryRow(thread) ? null : pending.get(thread)!))
 }
 
-/** A prefetch never resolves a token the catalog now finds ambiguous or no longer lists. */
+export interface PreparedReference extends PreparedThreadReference { savedTitle?: string; unavailable?: true }
+
 export async function prepareThreadReferences(
   text: string,
   threads: ThreadRef[],
   name?: (ref: ThreadRef) => string | undefined,
-): Promise<Map<string, PreparedThreadReference>> {
-  const prepared = await prepareThreadTokens(threadTokens(text), (harness, id) => findThreadReference(threads, harness, id), contextBatch)
+): Promise<Map<string, PreparedReference>> {
+  const tokens = threadTokens(text)
+  const prepared: Map<string, PreparedReference> = await prepareThreadTokens(tokens.filter(token => !savedReference(token.id)), (harness, id) => findThreadReference(threads, harness, id), contextBatch)
+  // Only a send checks the Cloud head. A draft or a hover should never fetch a transcript.
+  for (const [raw, { id, harness }] of new Map(tokens.map(token => [token.raw, token]))) {
+    const row = prepared.get(raw)?.thread
+    if (!savedReference(id) && !(row && coldHistoryRow(row))) continue
+    const native = row?.sessionId && row.threadId ? { session: row.sessionId, thread: row.threadId } : undefined
+    const answer = row && !native ? undefined : await getMako().cloudHistory?.({ kind: "reference", id, harness, native }).catch(() => undefined)
+    if (answer?.kind === "reference" && (!row || (answer.id && savedReference(answer.id)))) {
+      prepared.set(raw, { ref: threadToken(harness, answer.id ?? id).slice(1), context: null, savedTitle: answer.title })
+    } else prepared.set(raw, { ref: raw.slice(1), context: null, unavailable: true })
+  }
   // A rename can land during preparation. Only label what this catalog resolved.
   if (!name) return prepared
   for (const entry of prepared.values()) {
@@ -146,7 +165,8 @@ export function prefetchThreadReferences(
   text: string,
   threads: ThreadRef[]
 ): void {
-  void prepareThreadReferences(text, threads)
+  const local = threadTokens(text).filter(token => !savedReference(token.id))
+  if (local.length) void prepareThreadTokens(local, (harness, id) => findThreadReference(threads, harness, id), contextBatch)
 }
 
 export function stripThreadReferenceAppendix(text: string): string {

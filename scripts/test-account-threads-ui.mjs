@@ -29,7 +29,7 @@ if (process.versions.electron) {
     cacheDir: join(root, "cache"),
     define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true" },
     plugins: [manualDevUpdates()],
-    server: { host: "127.0.0.1", port: 0 },
+    server: { host: "127.0.0.1", port: Number(process.env.PORT) || 0, strictPort: true },
   })
   await server.listen()
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-account-threads-check", main: fileURLToPath(import.meta.url) }))
@@ -749,8 +749,20 @@ async function checkWindow() {
       window.mako.cloudHistory = async request => {
         historyCalls.push(request.kind)
         switch (request.kind) {
+          case "find": {
+            const older = Array.from({ length: 26 }, (_, i) => ({
+              ...row("saved-" + i, i + 21), title: i === 25 ? "Restore keyboard navigation" : "Review keyboard shortcuts " + (i + 1)
+            })).filter(item => item.title.toLowerCase().includes(request.term.toLowerCase()))
+            const start = older.findIndex(item => item.session === request.after) + 1
+            const rows = older.slice(start, start + 5)
+            return { kind: "list", rows, next: start + rows.length < older.length ? rows.at(-1).session : undefined }
+          }
+          case "pick": return { kind: "page", lines: [{ type: "text", text: "Saved keyboard navigation review for " + request.id }], version: "one", earlier: false }
           case "start": return { kind: "list", rows: [row("ca245bf1", 9), row("bbc12675", 14)], next: "next" }
-          case "more": return { kind: "list", rows: [row("bbc12675", 14), row("d3c4c596", 45)] }
+          case "more": {
+            window.historyTerm = request.term
+            return { kind: "list", rows: [row("bbc12675", 14), row("d3c4c596", 45)] }
+          }
           case "fins": return { kind: "list", rows: [row("ab992703", 10)] }
           case "open": return request.cached ? { kind: "current" } : { kind: "page", lines: [{ type: "text", text:
             request.id === "ab992703" ? "The contrast check passed for both themes." : "The new layout keeps keyboard focus on the selected result. Both themes passed the contrast check." }], version: "recent", earlier: true }
@@ -787,8 +799,37 @@ async function checkWindow() {
     await until("document.querySelector('[data-history-page]')?.innerText.includes('both themes')")
     await capture("history-fin")
     assert.deepEqual(await evaluate("historyCalls"), ["start", "more", "open", "earlier", "open", "fins", "open"])
+    await action("Refresh")
+    await until("document.querySelectorAll('[data-history-row]').length === 2")
+    await click('[aria-label="Filter saved conversations"]')
+    await page.insertText("d3c4c596")
+    await until("!document.querySelector('[data-history-row]')")
+    await action("Search older")
+    await until("document.querySelector('[data-history-row]')?.innerText.includes('d3c4c596')")
+    assert.equal(await evaluate("window.historyTerm"), "d3c4c596")
     await hostEvent({ type: "cloud-history-invalidated" })
     await until("!document.querySelector('[data-cloud-history]')")
+    // The 26th saved name can be found directly, with no remote page walk.
+    await evaluate(`import('/src/state/search.ts').then(({search}) => search.open("keyboard navigation"))`)
+    const match = '[data-saved-sessions="search"] [data-saved-session]'
+    await until(`document.querySelector('${match}')?.innerText.includes("Restore keyboard navigation")`)
+    await capture("history-search")
+    await click(match)
+    await until(`document.querySelector('[data-history-page]')?.innerText.includes("saved-25")`)
+    await capture("history-selected")
+    await click('[aria-label="Close history"]')
+    await until("document.querySelector('[data-older-project]')")
+    await evaluate("document.querySelector('[data-older-project]').click()")
+    const rail = '[data-saved-sessions="rail"]'
+    await until(`document.querySelectorAll('${rail} [data-saved-session]').length === 5`)
+    await evaluate(`[...document.querySelectorAll('${rail} button')].find(button => button.innerText === 'Older').click()`)
+    await until(`document.querySelector('${rail} [data-saved-session]')?.innerText.includes('shortcuts 6')`)
+    await evaluate(`document.querySelector('${rail}').scrollIntoView({block:'center'})`)
+    await capture("history-rail")
+    await click(rail + ' [data-saved-session]')
+    await until(`document.querySelector('[data-history-page]')?.innerText.includes("saved-5")`)
+    await click('[aria-label="Close history"]')
+    assert.equal(await evaluate('historyCalls.filter(call => call === "more").length'), 2, "only the two explicit account page requests")
     await evaluate(`(async () => { delete window.mako.cloudHistory; (await import('/src/state/search.ts')).search.history() })()`)
     await until(`document.querySelector('[data-cloud-history] [role=alert]')?.innerText.includes('refresh')`)
     console.log("Cloud history: on demand, exact Sessions, cached return, earlier messages, Fins, invalidation and older host")

@@ -4291,6 +4291,7 @@ export function installMockBridge() {
       return { ...mockTelemetry }
     },
     // Where the fixture's project moved to, for the way back and for a message waiting on its folder alike.
+    savedWorktree: async () => null,
     projectSync: async (_scope, enabled) => enabled ?? true,
     projectHints: async () => [],
     projectLink: async () => null,

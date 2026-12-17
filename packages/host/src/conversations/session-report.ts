@@ -10,7 +10,7 @@ import type { FinAsk, NativeAgent } from "../contracts/native-agents.js"
 import type { LifecycleWork } from "../contracts/app-lifecycle.js"
 import type { CheckoutHead } from "../contracts/checkout-heads.js"
 import { projectFolder } from "../contracts/worktree-paths.js"
-import { internalReviewSession, listedAsThread } from "../contracts/thread-list.js"
+import { coldHistoryRow, internalReviewSession, listedAsThread } from "../contracts/thread-list.js"
 import { nativeStartedAt } from "../contracts/worked-at.js"
 import { leadSession, threadName } from "../contracts/thread-names.js"
 import type { ExternalThreadActivity } from "../contracts/host-events-boot.js"
@@ -266,8 +266,8 @@ export function nextSyncChange(rows: readonly ReportedSession[], now: number, ti
   return at
 }
 
-export type ArchiveSource = Pick<ReportedSession, "session" | "thread" | "conversation" | "harness" | "nativeId" | "activityAt" | "generation" | "project"> &
-  Pick<ArchiveSession, "parent" | "kind">
+export type ArchiveSource = Pick<ReportedSession, "session" | "thread" | "conversation" | "harness" | "nativeId" | "activityAt" | "generation" | "project" | "threadTitle"> &
+  Pick<ArchiveSession, "parent" | "kind"> & { localFolder?: string }
 
 interface PlacedConversation {
   summary: LiveSummary
@@ -304,21 +304,26 @@ function archiveSources(sources: ReportSources, rows: ReportedSession[], childre
     for (const ref of archive.native(missing)) {
       const { harness, nativeId, path, updatedAt } = ref
       if (!ref.sessionId || seen.has(ref.sessionId) || publication.natives.get(`${harness}\n${nativeId}`) !== ref.sessionId ||
-        !updatedAt || opened.has(path) || ref.archived || ref.copyOnly || ref.nativeArchived || !listedAsThread(ref) ||
+        !updatedAt || opened.has(path) || (ref.archived && !coldHistoryRow(ref)) || ref.copyOnly || ref.nativeArchived || !listedAsThread(ref) ||
         hiddenNative(hidden, harness, nativeId, path)) continue
       const session = SessionIdSchema.safeParse(ref.sessionId)
       const thread = ThreadIdSchema.safeParse(ref.threadId)
       if (!session.success || !thread.success || sources.moving?.(thread.data) || sources.childThread?.(thread.data)) continue
+      const cwd = ref.workspace ?? ref.cwd
+      const project = cwd && (sources.worktree?.(cwd)?.project ?? projectFolder(ref.worktrees, cwd) ?? cwd)
       extra.set(session.data, { session: session.data, thread: thread.data, conversation: nativeConversation(session.data),
-        harness, nativeId, kind: "native", activityAt: updatedAt })
+        harness, nativeId, kind: "native", activityAt: updatedAt,
+        ...project && { localFolder: sources.origin?.(project) ?? project } })
     }
   }
   if (extra.size) {
     const executions = sources.executions([...extra.keys()])
+    const titles = sources.titles([...extra.values()].map(row => ThreadIdSchema.parse(row.thread)))
     for (const [session, row] of extra) {
       const execution = executions.get(session)
       if (execution?.state !== "here" || !publication.sessions.has(session) || !publication.threads.has(row.thread)) continue
-      result.push({ ...row, generation: execution.generation })
+      const title = titles.get(ThreadIdSchema.parse(row.thread))?.title
+      result.push({ ...row, generation: execution.generation, ...title && { threadTitle: line(title) } })
     }
   }
   return result
@@ -738,13 +743,16 @@ export class ReportWindow {
   readonly #threads = new Map<string, number[]>()
   readonly #natives = new Map<string, number>()
   readonly #olderPaths: ReadonlyMap<string, string> | undefined
+  readonly #kept: ReadonlyMap<string, string> | undefined
 
   static read(catalog: Pick<ThreadCatalog, "recent">, since: string): ReportWindow {
     const paths = new Map<string, string>()
-    return new ReportWindow(catalog.recent(since, paths), paths)
+    const kept = new Map<string, string>()
+    return new ReportWindow(catalog.recent(since, paths, kept), paths, kept)
   }
 
-  constructor(rows: ThreadRef[], olderPaths?: ReadonlyMap<string, string>) {
+  constructor(rows: ThreadRef[], olderPaths?: ReadonlyMap<string, string>, kept?: ReadonlyMap<string, string>) {
+    this.#kept = kept
     this.#olderPaths = olderPaths
     this.rows = rows
     for (const [index, ref] of rows.entries()) {
@@ -774,10 +782,19 @@ export class ReportWindow {
     return ref.archived || ref.nativeArchived || ref.copyOnly || internalReviewSession(ref) ? undefined : ref.path
   }
 
+  historyPath(harness: string, nativeId: string): string | undefined {
+    const ref = this.native(harness, nativeId)
+    if (ref) return coldHistoryRow(ref) && listedAsThread(ref) ? ref.path : this.path(harness, nativeId)
+    return this.path(harness, nativeId) ?? this.#kept?.get(`${harness}\n${nativeId}`)
+  }
+
   olderPaths(missing: ReadonlySet<string>): Set<string> {
     const paths = new Set<string>()
     for (const key of missing) {
-      const path = this.#olderPaths?.get(key)
+      const index = this.#natives.get(key)
+      const ref = index === undefined ? undefined : this.rows[index]
+      if (ref && coldHistoryRow(ref)) paths.add(ref.path)
+      const path = this.#olderPaths?.get(key) ?? this.#kept?.get(key)
       if (path && !this.#natives.has(key)) paths.add(path)
     }
     return paths

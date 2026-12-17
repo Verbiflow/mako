@@ -956,6 +956,10 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
         skills.resolve(text, harness, skillKey, liveCommands),
       ])
       if (pick && (!pick.current() || !(await pick.verify()) || !pick.current())) return
+      if ([...conversations.values()].some(item => item.unavailable)) {
+        toast.error("Couldn’t verify a saved conversation. Reconnect or replace the mention and send again. Your draft is saved.")
+        return
+      }
       if (resolvedSkills.failed !== undefined) {
         toast.error(
           `The skills in this message could not be resolved: ${resolvedSkills.failed.replace(/\.?$/, ".")} Your draft is saved.`

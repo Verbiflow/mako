@@ -98,7 +98,7 @@ import {
 import type { ExternalThreadActivity, HostEvent } from "../contracts/host-events-boot.js"
 import type { FileContents, FileReadPurpose } from "../contracts/git-workspace-search.js"
 import type { ThreadFileContext } from "../contracts/conversation-session.js"
-import { internalReviewSession, listedAsThread, THREAD_LIST_CAP, threadList, unlistedThreadSessions } from "../contracts/thread-list.js"
+import { coldHistoryRow, internalReviewSession, listedAsThread, THREAD_LIST_CAP, threadList, unlistedThreadSessions } from "../contracts/thread-list.js"
 import { listedUnderApex } from "../contracts/agents.js"
 
 const TEMPORARY_ROOTS = [
@@ -378,7 +378,7 @@ export interface ThreadCatalog {
    * Candidates for the owner list, including older siblings and local Fins. A journal can also need an older
    * singleton's path even though its native row doesn't qualify. Index those paths in the same pass.
    */
-  recent(since: string, paths?: Map<string, string>): ThreadRef[]
+  recent(since: string, paths?: Map<string, string>, kept?: Map<string, string>): ThreadRef[]
   /** A page of the copy another device keeps of a Session, at its records in the account (`SessionCatalog.copyPage`). */
   copyPage(link: RecordsLink, harness: string, nativeId: string, before: number | undefined, limit: number): Promise<CopyPage | null>
   /** Sends the sessions at `paths` to a remote store now and through to their newest, as a move hands them on (`SessionCatalog.sendRecords`). */
@@ -1640,7 +1640,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     return outcomes
   }
 
-  function recentThreads(since: string, paths?: Map<string, string>): ThreadRef[] {
+  function recentThreads(since: string, paths?: Map<string, string>, kept?: Map<string, string>): ThreadRef[] {
     const cutoff = Date.parse(since)
     const recent: ThreadRef[] = []
     const older: ThreadRef[] = []
@@ -1657,6 +1657,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     const companions: ThreadRef[] = []
     for (const ref of withPlacedThreads(older)) {
       if (ref.threadId && (groups.has(ref.threadId) || edges?.of(ref.threadId))) companions.push(ref)
+      else if (kept && coldHistoryRow(ref) && listedAsThread(ref)) kept.set(`${ref.harness}\n${ref.nativeId}`, ref.path)
       else if (paths && !ref.archived && !ref.copyOnly && !ref.nativeArchived && !internalReviewSession(ref)) {
         const key = `${ref.harness}\n${ref.nativeId}`
         if (!paths.has(key)) paths.set(key, ref.path)

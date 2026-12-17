@@ -3,7 +3,7 @@ import { projectKey } from "@mako/protocol/account-rules"
 import { HISTORY_WRITE_ROWS, ArchiveSessionSchema, type ArchiveSession } from "@mako/protocol/session-history"
 import type { ReportedSession } from "@mako/protocol/thread-listing"
 import { locateCheckout } from "../base/checkout-location.js"
-import type { CloudAccount } from "../usage/index.js"
+import type { CloudAccount, HistoryIndex } from "../usage/index.js"
 import type { CheckoutRepositories } from "./listed-repositories.js"
 import { SWEEP_MS, type ArchiveSource } from "./session-report.js"
 
@@ -33,6 +33,7 @@ interface Publication {
 export class QuietSessions {
   readonly #account: () => Owner | undefined
   readonly #project: (folder: string) => Promise<string | undefined>
+  readonly #index?: HistoryIndex
   readonly #now: () => number
   #owner?: { account: string; device: string; enrollment?: string }
   #sent?: Inventory
@@ -47,7 +48,8 @@ export class QuietSessions {
   #pending?: { account: string; rows: ReportedSession[]; archive?: ArchiveSource[]; preserve: boolean; enrollment?: string }
   #writing?: Promise<void>
 
-  constructor(account: () => Owner | undefined, project: (folder: string) => Promise<string | undefined>, now = Date.now) {
+  constructor(account: () => Owner | undefined, project: (folder: string) => Promise<string | undefined>, now = Date.now, index?: HistoryIndex) {
+    this.#index = index
     this.#account = account
     this.#project = project
     this.#now = now
@@ -100,7 +102,12 @@ export class QuietSessions {
       let inventory = await this.#prepare(this.#desktop && archive ? archive : rows)
       let retry = this.#interrupted
       const probeDue = this.#probeDue || due
-      if (!retry && inventory === this.#sent && !(probeDue && this.#missing.size) && !(due && archive && !this.#desktop)) continue
+      const save = () => enrollment && archive && this.#desktop && !changed()
+        ? this.#index?.replace(enrollment, inventory, this.#missing, archive) : undefined
+      if (!retry && inventory === this.#sent && !(probeDue && this.#missing.size) && !(due && archive && !this.#desktop)) {
+        await save()
+        continue
+      }
       if (changed()) continue
 
       // Check one rotating page on the regular slow sweep. A missing head never causes another upload.
@@ -169,6 +176,7 @@ export class QuietSessions {
         this.#sent = inventory
         this.#missing = work.missing
         this.#interrupted = undefined
+        await save()
       }
     }
   }
