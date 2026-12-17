@@ -25,3 +25,10 @@ export interface PeerWorkspaceRead extends ProjectRequest {
   channel: string
   args: import("./json.js").JsonValue[]
 }
+
+/** The project addresses visible under one heading on this signed-in desktop. */
+export interface ProjectSyncScope {
+  account: string
+  device: string
+  roots: Array<{ device: string; folder: string }>
+}

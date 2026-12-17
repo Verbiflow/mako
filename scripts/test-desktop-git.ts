@@ -34,6 +34,11 @@ test("an approved desktop clone uses only its temporary Git environment", { skip
   const wrapper = join(root, "git")
   await writeFile(wrapper, `#!/bin/sh
 set -e
+case "$*" in
+  *"ls-tree "*|*"read-tree "*|*"checkout-index "*)
+    test -z "$MAKO_GIT_HEADER" && test "$GIT_ALLOW_PROTOCOL" = file || exit 1
+    exec "${real}" "$@";;
+esac
 test -n "$MAKO_GIT_HEADER"
 test -z "$GIT_CONFIG_GLOBAL" && test -z "$GIT_CONFIG_PARAMETERS" || exit 1
 test "$GIT_ALLOW_PROTOCOL" = https
@@ -102,6 +107,9 @@ exec "${real}" -c "url.file://${root}/source.insteadOf=https://github.com/acme/s
   assert.equal(existsSync(tooLong), false)
   assert.equal(await desktopGitRead(input, access), true)
   assert.equal(revoked, 4)
+  const background = join(root, "background")
+  assert.equal(await desktopGitRead({ ...input, folder: background, signal: new AbortController().signal }, access), true)
+  assert.equal(revoked, 5, "an automatic read also releases its temporary grant")
   assert.equal(await desktopGitRead(input, access), false, "no reuse of an existing folder")
   process.env.PATH = original.PATH
   assert.equal(git("-C", folder, "rev-parse", "HEAD"), git("-C", "source", "rev-parse", "HEAD"))

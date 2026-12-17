@@ -1,6 +1,7 @@
+import { projectLinks } from "./project-links"
 import { projectListFits } from "@mako/host/contracts/rail-choices"
 import { prefsStore, setPref } from "@/state/prefs"
-import { currentProjects } from "@/state/rail-projects"
+import { currentProjects, projectHeading } from "@/state/rail-projects"
 import { createHook, createStore } from "@/state/store"
 
 /**
@@ -28,7 +29,8 @@ export function applyProjectOrder(order: readonly string[] | undefined): void {
 export const UNPLACED = ":"
 
 /** Reserve the desktop's local placements. Fill its other positions from the account in order. */
-export function combinedOrder(local: readonly string[], portable: readonly string[]): readonly string[] {
+export function combinedOrder(local: readonly string[], portable: readonly string[], linked: ReadonlyMap<string, string> = projectLinks.get().rows): readonly string[] {
+  if (linked.size) local = local.map(projectHeading)
   if (!local.length) return portable
   if (!portable.length) return local
   const shared = new Set(portable)

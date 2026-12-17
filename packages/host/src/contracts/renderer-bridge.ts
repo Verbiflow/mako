@@ -1,5 +1,5 @@
 import type { CloudHistoryAnswer, CloudHistoryRequest } from "./cloud-history.js"
-import type { ProjectHere, ProjectPreview, ProjectRequest } from "./synced-project.js"
+import type { ProjectHere, ProjectPreview, ProjectRequest, ProjectSyncScope } from "./synced-project.js"
 import type { DeviceMcpAct, DeviceMcpRow } from "./device-mcp.js"
 import type { WakeFacts, WakeWaited } from "@mako/protocol/wake"
 import type { BackupEntry, BackupRestore } from "./backup-history.js"
@@ -673,6 +673,9 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<CloudPrepareOutcome>("mako:cloud-prepare", cwd, composingMs, launch),
     /** What a cloud start of `folder` starts from and leaves here, read as Cloud is chosen and again as its Git changes. */
     cloudStartPlan: (folder: string) => invokeTrustedHost<CloudStartPlan>("mako:cloud-start-plan", folder),
+    projectHints: (scope: ProjectSyncScope) => invokeTrustedHost<number[]>("mako:project-hints", scope),
+    projectSync: (scope: ProjectSyncScope, enabled?: boolean) => invokeTrustedHost<boolean>("mako:project-sync", scope, enabled),
+    projectLink: (request: ProjectRequest, local: string) => invokeTrustedHost<string | null>("mako:project-link", request, local),
     projectHere: (request: ProjectRequest, approved?: ProjectPreview) => invokeTrustedHost<ProjectHere>("mako:project-here", request, approved),
     folderRemote: (folder: string) => invokeTrustedHost<string | null>("mako:folder-remote", folder),
     deviceHarnesses: (device: string) => invokeTrustedHost<PlaceHarnesses>("mako:device-harnesses", device),

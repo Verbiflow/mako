@@ -6,8 +6,9 @@ import { join } from "node:path"
 import { Git, type RunOptions } from "@mako/git"
 import { withHostClient } from "@mako/host/base/host-client"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
-import type { ProjectPreview } from "@mako/host/contracts/synced-project"
+import type { ProjectPreview, ProjectRequest } from "@mako/host/contracts/synced-project"
 import { CheckoutRepositories } from "@mako/host/conversations/listed-repositories"
+import { ProjectLinks } from "@mako/host/conversations/project-links"
 import { PlacedCheckouts } from "@mako/host/conversations/placed-checkouts"
 import { projectHere, projectOrigins, readProjectSource } from "@mako/host/conversations/synced-project"
 
@@ -176,7 +177,7 @@ try {
   }
 
   const approved: string[] = []
-  const projects = join(scratch, "approved")
+  const projects = join(scratch, "approved", "projects")
   let account = source.account
   let placed = true
   let afterRead: (() => void) | undefined
@@ -250,6 +251,69 @@ try {
   assert.deepEqual(readdirSync(projects), ["source"])
   assert.deepEqual(await check(expected), copies[0])
   assert.equal(localGit(join(projects, "source", "web"), "config", "--local", "--get-regexp", "^remote\\.origin\\.url").trim(), "remote.origin.url https://github.com/example/web")
+  // Each device computes its own evidence. Reversing the view cannot swap, skip or add a slot.
+  const original = new ProjectLinks(join(scratch, "original-host"))
+  const receiving = new ProjectLinks(join(scratch, "approved"))
+  const copy = join(projects, "source")
+  const reverse = { source: { ...source, device: "here" }, folder: copy }
+  const fromOriginal = () => original.identity(git, request.folder, false)
+  const fromCopy = () => receiving.identity(git, copy, true)
+  const match = (links: ProjectLinks, local: string, request: ProjectRequest, destination: typeof device, read: Parameters<ProjectLinks["resolve"]>[4]) =>
+    links.resolve(git, local, request, destination, read, () => [local]).then(folder => folder === local)
+  const forward = () => match(receiving, copy, request, device, fromOriginal)
+  const backward = () => match(original, request.folder, reverse, async () => source.device, fromCopy)
+  const before = git.calls
+  const began = performance.now()
+  assert.ok(await forward(), "a managed clone from before receipts")
+  assert.ok(await backward(), "the source sees the same pair")
+  assert.equal(git.calls - before, 8, "one origin per slot, per device and comparison")
+  console.log("Verified headings, both directions", (performance.now() - began).toFixed(1), "ms")
+  const unrelated = join(scratch, "unrelated", "source")
+  for (const member of ["api", "web"]) init(unrelated, member)
+  assert.equal(await match(original, unrelated, request, device, fromOriginal), false, "independent checkout with the same name and slots")
+  assert.equal(await receiving.automatic(request, "here", unrelated, expected.repositories), false)
+  assert.equal(await match(receiving, copy, request, device, read), false, "older peer gave no grouping evidence")
+  const prepared = join(projects, "renamed-2")
+  for (const name of ["web", "api"]) init(prepared, name)
+  const restart = new ProjectLinks(join(scratch, "approved"))
+  const scope = { account: source.account, device: "here", roots: [{ device: source.device, folder: request.folder }, { device: "here", folder: prepared }] }
+  await receiving.remember(request, expected, prepared, "123")
+  assert.deepEqual(await restart.hints(scope), [0])
+  assert.ok(await restart.approved(request, expected, "123"))
+  assert.equal(await restart.approved(request, expected, "456"), false)
+  assert.equal(await restart.approved(request, { ...expected, repositories: expected.repositories.slice(1) }, "123"), false)
+  assert.equal(await restart.resolve(git, "", request, device, fromOriginal, () => []), prepared, "no local Thread or matching name needed")
+  assert.equal(await original.resolve(git, "", { ...reverse, folder: prepared }, async () => source.device,
+    () => restart.identity(git, prepared, true), () => [unrelated, request.folder]), request.folder, "reverse ignores the independent clone")
+  assert.ok(await restart.sync(scope))
+  await receiving.sync(scope, false)
+  assert.equal(await restart.sync(scope), false)
+  assert.equal(await restart.enabled(source.account, "here", "here", prepared), false)
+  assert.ok(await restart.sync({ ...scope, account: "other" }))
+  assert.ok(await restart.sync({ ...scope, device: "other" }))
+  await restart.sync(scope, true)
+  assert.ok(await receiving.sync(scope))
+  assert.ok(await receiving.automatic(request, "here", copy, expected.repositories, "123"), "a verified replacement can have a suffix")
+  assert.equal(await receiving.automatic(request, "here", copy, expected.repositories, "456"), false)
+  await receiving.remember(request, expected, copy)
+  assert.ok(await forward())
+  assert.ok(await backward())
+  assert.equal(await match(receiving, copy, { ...request, source: { ...source, account: "other" } }, device, fromOriginal), false)
+  assert.equal(await match(receiving, copy, request, async () => "replacement", fromOriginal), false)
+  assert.equal(await match(receiving, copy, { ...request, folder: join(scratch, "unrelated", "source") }, device, fromOriginal), false)
+  let enrolled = true
+  assert.equal(await match(receiving, copy, request, async () => enrolled ? "here" : "other", () => {
+    enrolled = false
+    return fromOriginal()
+  }), false)
+  const member = join(copy, "api")
+  localGit(member, "remote", "set-url", "origin", "https://github.com/example/changed")
+  assert.equal(await forward(), false)
+  assert.equal(await backward(), false)
+  localGit(member, "remote", "set-url", "origin", "https://github.com/example/api")
+  const keepCopy = dirtyCheckout(member)
+  assert.ok(await forward())
+  keepCopy()
   localGit(web, "remote", "set-url", "origin", "https://github.com/example/changed")
   await assert.rejects(check(expected), /project changed/)
   assert.deepEqual(approved, expected.repositories.map(row => row.remote))

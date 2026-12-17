@@ -13,7 +13,7 @@ export class LocalGit extends Git {
   override async run(options: RunOptions) {
     this.calls += 1
     const [command = "", subcommand] = options.args
-    if (command !== "rev-parse" && !(command === "remote" && subcommand === "get-url")) {
+    if (options.args.join(" ") !== "config --local --get-all remote.origin.url" && command !== "rev-parse" && !(command === "remote" && subcommand === "get-url")) {
       this.blocked.push(command)
       throw new Error("Git is offline")
     }

@@ -130,7 +130,10 @@ function normalizedPath(path: string | undefined): string {
 }
 
 /** The project folder a Thread worktree's folder stands for, when it is one. */
-export type FolderMap = (path: string) => string | undefined
+export type FolderMap = ((path: string) => string | undefined) & {
+  /** Verified display aliases by conversation. Never rewrite the workspace the row runs in. */
+  linked?: ReadonlyMap<string, string>
+}
 
 const NO_FOLDERS: FolderMap = () => undefined
 
@@ -196,7 +199,7 @@ export function remoteProjectName(row: AcpPresence): string | undefined {
 }
 
 /** A session in a linked worktree files under the project it belongs to, as its host found. */
-export function threadFolderKey(ref: Pick<ThreadRef, "cwd" | "workspace" | "worktrees"> & Pick<AcpPresence, "elsewhere">, folderMap: FolderMap = currentFolderMap()): string {
+export function threadFolderKey(ref: Pick<ThreadRef, "cwd" | "workspace" | "worktrees"> & Pick<AcpPresence, "elsewhere"> & { key?: string }, folderMap: FolderMap = currentFolderMap()): string {
   // A row is one object while it stands, and the rail asks for every row's folder each time it groups them.
   let held = folderKeys.get(folderMap)
   if (!held) {
@@ -207,7 +210,8 @@ export function threadFolderKey(ref: Pick<ThreadRef, "cwd" | "workspace" | "work
   if (key === undefined) {
     const folder = ref.workspace ?? ref.cwd
     // Another computer owns this path. The local checkout at the same spelling may belong to a different project.
-    key = ref.elsewhere && folder ? filedUnder(folder, NO_FOLDERS) : folderPath(projectFolder(ref.worktrees, folder) ?? folder, folderMap)
+    const linked = ref.elsewhere && ref.key ? folderMap.linked?.get(ref.key) : undefined
+    key = linked ?? (ref.elsewhere && folder ? filedUnder(folder, NO_FOLDERS) : folderPath(projectFolder(ref.worktrees, folder) ?? folder, folderMap))
     held.set(ref, key)
   }
   return key
@@ -552,7 +556,7 @@ export function groupThreadFolders({
     const allEntries = allByCwd.get(key) ?? entries
     const listed = liveByCwd.get(key) ?? []
     // Pinning the last row leaves its heading behind. Its folder still belongs to the same device.
-    const remote = !allEntries.length && listed.length && listed.every((row) => row.elsewhere)
+    const remote = !allEntries.length && listed.length && listed.every((row) => row.elsewhere && !folderMap.linked?.has(row.key))
       ? listed.every((row) => row.elsewhere === listed[0]!.elsewhere) ? listed[0]!.elsewhere : "Other devices"
       : undefined
     const present = held.size ? listed.filter((row) => !held.has(row.key)) : listed

@@ -1,0 +1,276 @@
+import { REQUEST_SKEW_MS } from "@mako/protocol/device-trust"
+import type { ListedSession } from "@mako/protocol/thread-listing"
+import { absolutePath } from "../base/path-style.js"
+import type { ProjectRequest } from "../contracts/synced-project.js"
+import { SYNC_WINDOW_MS } from "./sync-window.js"
+
+interface Options {
+  /** Only a failed read before any writes may return "retry". Refusals and uncertain outcomes stop here. */
+  prepare(request: ProjectRequest, current: () => boolean, signal: AbortSignal): Promise<boolean | "retry">
+}
+
+interface Candidate {
+  request: ProjectRequest
+  activity: number
+  project: Project
+}
+
+interface Project {
+  key: string
+  rows: Map<string, Candidate>
+  newest?: Candidate
+  attempted?: Candidate
+  failures: number
+  since: number
+}
+
+interface Running {
+  row: Candidate
+  controller: AbortController
+}
+
+const RETRIES = [30_000, 120_000]
+const INTERVAL_MS = 500
+
+// A desktop can hear a prompt before its own clock reaches the owner's timestamp.
+// Keep the original time for ranking and expiry. A relist never extends the week.
+function recentActivity(activity: number, now: number): boolean {
+  return activity >= now - SYNC_WINDOW_MS && activity <= now + REQUEST_SKEW_MS
+}
+
+function samePlacement(a: ProjectRequest, b: ProjectRequest): boolean {
+  return a.folder === b.folder && a.source.account === b.source.account && a.source.device === b.source.device &&
+    a.source.generation === b.source.generation && a.source.session === b.source.session &&
+    a.source.conversation === b.source.conversation && a.source.thread === b.source.thread
+}
+
+function newest(rows: Iterable<Candidate>) {
+  let best: Candidate | undefined
+  for (const row of rows) if (!best || row.activity > best.activity ||
+      (row.activity === best.activity && row.request.source.session < best.request.source.session)) best = row
+  return best
+}
+
+/**
+ * A project is one folder on one owner in the current enrollment. Only the owner can name its repositories.
+ * Keep the exact Session as the proof for a running or completed lookup. A later listing alone never renews it.
+ */
+export class RecentProjects {
+  readonly #options: Options
+  readonly #projects = new Map<string, Project>()
+  readonly #conversations = new Map<string, Candidate[]>()
+  readonly #pending = new Set<Project>()
+  readonly #later = new Map<Project, number>()
+  #ranked?: Project[]
+  #account?: string
+  #device?: string
+  #allowed?: (request: ProjectRequest) => boolean
+  #running?: Running
+  #foreground = 0
+  #closed = false
+  #issued = 0
+  #after = 0
+  #timer?: ReturnType<typeof setTimeout>
+  #wakeAt?: number
+
+  constructor(options: Options) {
+    this.#options = options
+  }
+
+  /** Replace the verified roster, or just the conversations named by the owner's change, including removals. */
+  update(rows: Iterable<ListedSession>, account: string, device: string, only?: ReadonlySet<string>, allowed?: (request: ProjectRequest) => boolean): void {
+    if (this.#closed) return
+    if (!account || !device) return this.clear()
+    if (account !== this.#account || device !== this.#device) {
+      this.clear()
+      if (only) return
+      this.#account = account
+      this.#device = device
+    }
+    this.#allowed = allowed
+    const now = Date.now()
+    const changed = new Set<Project>()
+    for (const id of only ?? this.#conversations.keys()) {
+      for (const { project, request } of this.#conversations.get(id) ?? []) {
+        project.rows.delete(request.source.session)
+        changed.add(project)
+      }
+      this.#conversations.delete(id)
+    }
+    for (const row of rows) {
+      const { session, conversation, thread, generation, project: listed, runsOn } = row
+      if (only && !only.has(conversation)) continue
+      if (runsOn.kind !== "device" || runsOn.deviceId === device || !listed || row.move ||
+          row.capture || row.state === "moving" || !absolutePath(listed.folder)) continue
+      const activity = Math.max(Date.parse(row.activityAt), row.promptedAt ? Date.parse(row.promptedAt) : 0)
+      if (!recentActivity(activity, now)) continue
+      const folder = listed.folder
+      const key = runsOn.deviceId + "\n" + folder
+      let project = this.#projects.get(key)
+      if (!project) {
+        project = { key, rows: new Map(), failures: 0, since: this.#issued }
+        this.#projects.set(key, project)
+      }
+      const request = { source: { account, device: runsOn.deviceId, session, conversation, thread, generation }, folder }
+      const candidate = { request, activity, project }
+      project.rows.set(session, candidate)
+      const group = this.#conversations.get(conversation)
+      if (group) group.push(candidate)
+      else this.#conversations.set(conversation, [candidate])
+      changed.add(project)
+    }
+    for (const project of changed) {
+      const previous = project.newest
+      project.newest = newest(project.rows.values())
+      if (previous?.activity !== project.newest?.activity && this.#pending.has(project)) this.#ranked = undefined
+      if (project.attempted && !this.#current(project.attempted)) {
+        project.attempted = undefined
+        project.failures = 0
+        this.#later.delete(project)
+      }
+      if (!project.newest) {
+        this.#projects.delete(project.key)
+        this.#pending.delete(project)
+      } else if (!project.attempted && !this.#pending.has(project)) {
+        this.#pending.add(project)
+        this.#ranked = undefined
+      }
+    }
+    this.#schedule()
+  }
+
+  /** Interactive work never waits for background Git. Resume only after the last foreground operation ends. */
+  foreground(): () => void {
+    this.#foreground++
+    this.#running?.controller.abort()
+    this.#schedule()
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.#foreground--
+      this.#schedule()
+    }
+  }
+
+  clear(): void {
+    this.#account = this.#device = undefined
+    this.#allowed = undefined
+    this.#projects.clear()
+    this.#conversations.clear()
+    this.#pending.clear()
+    this.#later.clear()
+    this.#ranked = undefined
+    this.#running?.controller.abort()
+    this.#alarm()
+  }
+
+  close(): void {
+    this.#closed = true
+    this.clear()
+  }
+
+  #current(row: Candidate) {
+    const project = row.project
+    if (this.#projects.get(project.key) !== project) return
+    const held = project.rows.get(row.request.source.session)
+    if (!held || !samePlacement(held.request, row.request)) return
+    return recentActivity(held.activity, Date.now()) ? held : undefined
+  }
+
+  #alarm(at?: number): void {
+    if (this.#wakeAt === at) return
+    clearTimeout(this.#timer)
+    this.#wakeAt = at
+    if (at === undefined) return
+    this.#timer = setTimeout(() => {
+      this.#wakeAt = undefined
+      this.#schedule(true)
+    }, Math.max(0, at - Date.now())).unref()
+  }
+
+  #schedule(dispatch = false): void {
+    if (this.#closed || this.#foreground || !this.#account) return this.#alarm()
+    if (this.#running) {
+      const { row, controller } = this.#running
+      const held = this.#current(row)
+      if (held) return this.#alarm(held.activity + SYNC_WINDOW_MS + 1)
+      controller.abort()
+      // A newer Session may have joined this project while its original proof aged out.
+      const project = row.project
+      if (project.attempted === row && project.newest && this.#current(project.newest)) {
+        project.attempted = undefined
+        this.#pending.add(project)
+        this.#ranked = undefined
+      }
+      return this.#alarm()
+    }
+    const now = Date.now()
+    let wake: number | undefined
+    for (const [project, at] of this.#later) {
+      if (at > now) {
+        wake = Math.min(wake ?? at, at)
+        continue
+      }
+      this.#later.delete(project)
+      this.#pending.add(project)
+      this.#ranked = undefined
+    }
+    while (this.#pending.size) {
+      if (!dispatch || now < this.#after) return this.#alarm(this.#after)
+      const project = this.#next()
+      const row = project.newest
+      if (!row || !this.#current(row)) continue
+      const job = { row, controller: new AbortController() }
+      project.attempted = row
+      this.#running = job
+      this.#issued++
+      this.#alarm(row.activity + SYNC_WINDOW_MS + 1)
+      void this.#run(job)
+      return
+    }
+    this.#alarm(wake)
+  }
+
+  #next(): Project {
+    // New work may overtake an existing backlog. Give the oldest waiting batch a turn every eighth start.
+    const ranked = this.#ranked ??= [...this.#pending].sort((a, b) => a.newest!.activity - b.newest!.activity)
+    let index = ranked.length - 1
+    if (this.#issued % 8 === 7) {
+      for (let i = index - 1; i >= 0; i--) if (ranked[i]!.since < ranked[index]!.since) index = i
+    }
+    const project = ranked[index]!
+    ranked.splice(index, 1)
+    this.#pending.delete(project)
+    return project
+  }
+
+  async #run({ row, controller }: Running): Promise<void> {
+    const { project } = row
+    const current = () => !controller.signal.aborted && !!this.#current(row) && (this.#allowed?.(row.request) ?? true)
+    let result: boolean | "retry" | undefined
+    try {
+      if (!current()) {
+        project.attempted = undefined
+        return
+      }
+      result = await this.#options.prepare(row.request, current, controller.signal)
+    } catch {
+      // An unknown outcome is never a request to repeat a checkout.
+    } finally {
+      this.#running = undefined
+      this.#after = Date.now() + INTERVAL_MS
+      if (this.#current(row) && project.attempted === row) {
+        if (controller.signal.aborted && result === false) {
+          project.attempted = undefined
+          this.#pending.add(project)
+          this.#ranked = undefined
+        } else if (result === "retry") {
+          const delay = RETRIES[project.failures++]
+          if (delay !== undefined) this.#later.set(project, Date.now() + delay)
+        }
+      }
+      this.#schedule()
+    }
+  }
+}

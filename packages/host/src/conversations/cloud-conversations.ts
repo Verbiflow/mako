@@ -3,6 +3,7 @@ import { PlacedViews, viewAddress } from "./placed-views.js"
 import { peerGrant, type PeerHistoryAccess } from "./peer-history-access.js"
 import type { CarriedAuth } from "@mako/protocol/device-trust"
 import { peerWorkspaceRead, workspaceChanged, workspaceDigest } from "./peer-workspace.js"
+import type { RecentProjects } from "./recent-projects.js"
 import type { ProjectRequest } from "../contracts/synced-project.js"
 import { HostCallInputs } from "../contracts/host-call-inputs.js"
 import { prepareFiles, type UploadCall } from "./prompt-files.js"
@@ -539,6 +540,8 @@ export class CloudConversations {
   #listing: Promise<void> | undefined
   #repairThrough = 0
   #completeListing = false
+  #recent?: RecentProjects
+  #awaitingRoster = true
   /** The archived cloud Threads last told of (`archivedChanged`), by their account and IDs. */
   #archivedKey: string | undefined
   /** The account whose list was read last: its archived Threads are the ones told of. */
@@ -620,6 +623,16 @@ export class CloudConversations {
       },
       roster: (key, locations, stamp) => this.finRoster(key, locations, stamp),
       accessChanged: (id, readRefusal) => {
+        if (this.#recent) {
+          const session = this.#reading?.current(id)?.session
+          const row = session && this.#list.sessions().get(session)
+          if (row) {
+            const siblings = this.#views.active
+              ? [...this.#list.sessions().values()].filter(candidate => candidate.conversation === row.conversation)
+              : [row]
+            this.#recentRows(readRefusal ? siblings.filter(candidate => candidate !== row) : siblings, new Set([row.conversation]))
+          }
+        }
         if (readRefusal) {
           // A denied hop may be any ancestor. Drop the affected chain without
           // interpreting the refusal as evidence about unrelated direct Fins.
@@ -1353,6 +1366,7 @@ export class CloudConversations {
     peer.direct = direct
     if (direct === "removed") {
       this.#reading?.revoke(runtime.slice(2))
+      this.#recentRows()
       peer.off?.readers.clear()
       const displaced = new Set<string>()
       for (const entry of this.#entries.values()) {
@@ -1423,6 +1437,7 @@ export class CloudConversations {
 
   /** A reconnect can leave the list unchanged. Check once on the new link after reconciling its owners. */
   #gatewayBack(why: "linked" | "wake"): void {
+    this.#suspendProjects()
     for (const peer of this.#peers.values()) if (!peer.direct) {
       const reader = peer.answeredQuiet?.readers.keys().next().value
       if (reader) this.#deviceOff(reader, peer, peer.path)
@@ -1923,6 +1938,53 @@ export class CloudConversations {
     return encodeRuntimeValue(answer)
   }
 
+  /** Start with the verified list already here. Saved rail rows and a partial restore never authorize Git. */
+  watchRecentProjects(scheduler: RecentProjects): () => void {
+    this.#recent?.clear()
+    this.#recent = scheduler
+    this.#recentRows()
+    return () => {
+      if (this.#recent !== scheduler) return
+      this.#recent = undefined
+      scheduler.clear()
+    }
+  }
+
+  #suspendProjects(): void {
+    this.#awaitingRoster = true
+    this.#recent?.clear()
+  }
+
+  #recentRows(rows?: Iterable<ListedSession>, only?: ReadonlySet<string>): void {
+    if (!this.#recent) return
+    const account = this.#accountId
+    const device = this.#device
+    const reading = this.#reading
+    if (this.#closed || this.#awaitingRoster || !this.#completeListing || !account || !device ||
+        !reading?.sameProfile(account, device)) return this.#recent.clear()
+    const eligible: ListedSession[] = []
+    for (const row of rows ?? this.#list.sessions().values()) {
+      if (!row.project || row.runsOn.kind !== "device" || row.runsOn.deviceId === device ||
+          this.#list.sessions().get(row.session) !== row || this.#list.quietSince(row.runsOn.deviceId)) continue
+      const id = this.#views.id(row)
+      const owner = reading.current(id)
+      const source = this.#entries.get(id)?.summary?.rail?.source
+      if (owner?.online && owner.session === row.session && source?.session === row.session &&
+          source.thread === row.thread && source.generation === row.generation && source.account === account &&
+          source.device === row.runsOn.deviceId && source.conversation === row.conversation) eligible.push(row)
+    }
+    // The refusal store lives on disk. Consult it only for the chosen source, never for every row on a relist.
+    this.#recent.update(eligible, account, device, only, ({ source }) => {
+      const row = this.#list.sessions().get(source.session)
+      if (!row) return false
+      const id = this.#views.id(row)
+      const owner = reading.current(id)
+      return !!owner && owner.session === source.session && owner.generation === source.generation && owner.online &&
+        owner.device === source.device && owner.thread === source.thread && owner.account === source.account &&
+        reading.authorized(owner) && !reading.denied(id)
+    })
+  }
+
   /** The local device, while the account still lists this project on the chosen owner. */
   async projectDevice({ source, folder }: ProjectRequest, device = source.device): Promise<string> {
     const account = this.#options.account()
@@ -2041,6 +2103,8 @@ export class CloudConversations {
    */
   dispose(): Promise<void> {
     this.#closed = true
+    this.#suspendProjects()
+    this.#recent = undefined
     this.#intake.dispose()
     this.#resetDeferred()
     for (const { timer } of this.#expanded.values()) clearTimeout(timer)
@@ -3422,6 +3486,7 @@ export class CloudConversations {
         this.#accountId = undefined
         this.#repairThrough = 0
         this.#completeListing = false
+        this.#suspendProjects()
         this.#waitingChanges.clear()
         this.#reading?.account(current?.account, current?.device)
         this.#askedNames.clear()
@@ -3446,6 +3511,7 @@ export class CloudConversations {
         this.#options.readings?.listGap(heard.gap)
         if (this.#reading) this.#repairThrough = Math.max(this.#repairThrough, heard.gap.seq)
         this.#completeListing = false
+        this.#suspendProjects()
         this.#reading?.gap()
         this.#publishListings()
         this.#ownerCheck.away("gap")
@@ -3524,6 +3590,7 @@ export class CloudConversations {
         if (this.#closed) return
         if (this.#ownerCheck.behind(generation)) continue
         if (!account?.sessionListings || !accountId) {
+          this.#suspendProjects()
           if (account && !accountId) this.#reading?.account(undefined)
           return this.#ownerCheck.none()
         }
@@ -3566,6 +3633,10 @@ export class CloudConversations {
           this.#ownerCheck.read(generation, this.#heldQuiet())
           if (devices && devices.current === deviceId) {
             this.#reading?.reconnect()
+            if (this.#awaitingRoster && this.#completeListing) {
+              this.#awaitingRoster = false
+              this.#recentRows()
+            }
             this.#publishListings([], true)
             this.#resumeReaders()
           }
@@ -3851,6 +3922,7 @@ export class CloudConversations {
     this.#reading?.listed(everyRow, only, device => !!this.#list.quietSince(device), this.#views.active ? row => this.#views.project(row) : undefined)
     this.#reconcileFins()
     if (this.#list.known) this.#reading?.restored(everyRow, this.#completeListing && !this.#pendingCatalog.size && !undecided.size, this.#finIndex.suspended())
+    if (this.#recent && !this.#awaitingRoster) this.#recentRows(rows, only)
     // A Session that moved (another device's to the cloud, or back) is listed where it runs now, never unlisted on the way.
     const relisted = new Set(listed.map((summary) => summary.session.id))
     const gone = unlisted.filter((id) => !relisted.has(id))

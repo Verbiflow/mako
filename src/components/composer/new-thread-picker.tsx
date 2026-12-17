@@ -128,7 +128,7 @@ export function NewThreadPicker({ folder, cloud, away, blocked }: { folder: stri
           },
         }}
         rows={rows}
-        footer={project && !project.local && <ProjectCheckout key={JSON.stringify([project.tab, chosen])} choice={selected?.disabled ? undefined : choice} />}
+        footer={project && !project.local && <ProjectCheckout key={JSON.stringify([project.tab, chosen])} choice={selected?.disabled ? undefined : choice ?? (!chosen && owners?.length === 1 && available?.[0] ? owners[0] : undefined)} />}
         chosen={selected?.key ?? shown?.key}
         onChoose={(key) => {
           setOpen(false)

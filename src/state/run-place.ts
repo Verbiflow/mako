@@ -43,7 +43,7 @@ export function showTabPlace(tab: string, workspace?: string, project?: ProjectT
       if (previous) saved.delete(previous)
     }
     const account = resume ? resume.account : project.devices[0]?.source.account ?? accountId(cloudAccountStore.get()) ?? null
-    const device = resume ? resume.device : !project.local && project.devices.length === 1 ? project.devices[0]!.source.device : undefined
+    const device = resume?.device
     runPlaceStore.set({ ...here, device, cloud: resume?.cloud ?? false,
       project: { ...location, key: resume?.key ?? newDraftKey(), account, tab, workspace } })
   } else if (current.project || saved.has(tab)) runPlaceStore.set(saved.get(tab) ?? here)

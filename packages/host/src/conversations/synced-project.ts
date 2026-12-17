@@ -1,9 +1,9 @@
 import { lstat, realpath } from "node:fs/promises"
-import { dirname, join, relative, sep } from "node:path"
+import { dirname, join, normalize, relative, sep } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import type { Git } from "@mako/git"
 import { z } from "zod"
-import { checkoutFailure } from "../base/project-clone.js"
+import { checkoutFailure, projectOutput } from "../base/project-clone.js"
 import { locateCheckout } from "../base/checkout-location.js"
 import { onWindows } from "../base/platform.js"
 import type { Json } from "@mako/protocol"
@@ -19,7 +19,8 @@ import { discoverRepositories, MAX_PROJECT_REPOSITORIES } from "../git/index.js"
 import { verifyReturningWorktree } from "../workspaces/index.js"
 import type { ThreadStore } from "../threads/index.js"
 import { readPeerHistory, type PeerHistoryAccess } from "./peer-history-access.js"
-import type { PlacedCheckouts } from "./placed-checkouts.js"
+import { checkProjectSlots } from "./device-project.js"
+import type { ClonePermission, PlacedCheckouts } from "./placed-checkouts.js"
 
 const changed = "The project changed. Reopen it and check its repositories."
 const unavailable = "Start on the original device or choose a local folder. This project needs a GitHub origin for every repository to open here."
@@ -40,18 +41,25 @@ const Repositories = z.lazy(() => z.array(z.object({
   remote: z.string().transform(url => ({ url })).pipe(ProjectSlotSchema.pick({ url: true })).transform(member => member.url),
 }).strict()).min(1).max(MAX_PROJECT_REPOSITORIES).refine(rows => {
   const paths = rows.map(row => row.path.toLowerCase())
+  try {
+    checkProjectSlots(rows.filter(row => row.path).map(row => normalize(row.path)))
+  } catch {
+    return false
+  }
   return (!paths.includes("") || paths.length === 1) && new Set(rows.map(row => row.remote)).size === rows.length &&
     paths.every((path, at) => !paths.some((other, index) => index !== at && (path === other || path.startsWith(other + "/"))))
 }))
 
 /** Git's upward search must never turn a subfolder into the repository that surrounds it. */
-export async function projectOrigins(git: Git, folder: string, side: "source" | "destination" = "source"): Promise<ProjectPreview["repositories"]> {
+export async function projectOrigins(git: Git, folder: string, side: "source" | "destination" = "source", signal?: AbortSignal): Promise<ProjectPreview["repositories"]> {
   if (!linkableLocalFolder(folder, onWindows())) throw new Error(unavailable)
+  signal?.throwIfAborted()
   const base = await realpath(folder)
   const found = await discoverRepositories(base, { maxRepositories: MAX_PROJECT_REPOSITORIES })
   if (found.limited || !found.roots.length) throw new Error(unavailable)
   const members = []
   for (const root of found.roots) {
+    signal?.throwIfAborted()
     if (await realpath(root) !== root) throw new Error(unavailable)
     const marker = await lstat(join(root, ".git"))
     if (!marker.isDirectory()) {
@@ -65,8 +73,15 @@ export async function projectOrigins(git: Git, folder: string, side: "source" | 
       if (dirname(registration) !== join(main, ".git", "worktrees")) throw new Error(unavailable)
       await verifyReturningWorktree(git, root, main)
     }
-    const origin = await git.output(root, ["remote", "get-url", "origin"]).catch(() => "")
-    members.push({ path: relative(base, root).split(sep).join("/"), remote: githubRepositoryUrl(origin) })
+    const origin = await projectOutput(git, root, ["remote", "get-url", "--all", "origin"], signal).catch(() => "")
+    if (origin.includes("\n")) throw new Error(unavailable)
+    const remote = githubRepositoryUrl(origin)
+    if (signal) {
+      // A global URL rewrite cannot supply a different repository's approval.
+      const raw = await projectOutput(git, root, ["config", "--local", "--get-all", "remote.origin.url"], signal)
+      if (raw.includes("\n") || githubRepositoryUrl(raw)?.toLowerCase() !== remote?.toLowerCase()) throw new Error(changed)
+    }
+    members.push({ path: relative(base, root).split(sep).join("/"), remote })
   }
   const result = Repositories.safeParse(members)
   if (!result.success) throw new Error(unavailable)
@@ -104,20 +119,64 @@ export function readProjectSource(git: Git, access: () => PeerHistoryAccess | un
   return withPublishedProject(access, store, request, () => projectOrigins(git, request.folder))
 }
 
-export async function projectHere(git: Git, checkouts: PlacedCheckouts, request: ProjectRequest, approved: ProjectPreview | undefined,
-  destination: () => Promise<string>, read: () => Promise<Json | undefined>): Promise<ProjectHere> {
+type Destination = () => Promise<string>
+type Read = () => Promise<Json | undefined>
+type Approved = (preview: ProjectPreview) => Promise<ClonePermission>
+
+async function inspect(checkouts: PlacedCheckouts, request: ProjectRequest, destination: Destination, read: Read, signal?: AbortSignal) {
   if (hostClient().startsWith("gateway:") || hostSocketCall()?.sessionProof) throw new Error(changed)
+  signal?.throwIfAborted()
   const device = await destination()
+  if (!device || device === request.source.device) throw new Error(changed)
+  signal?.throwIfAborted()
   const result = Repositories.safeParse(await read())
   if (!result.success || await destination() !== device) throw new Error(changed)
-  const repositories = result.data
-  const preview = { device, repositories, github: checkouts.canRead(request.source.account) }
-  if (!approved) return { preview }
-  if (!isDeepStrictEqual(approved, preview)) throw new Error(changed)
+  signal?.throwIfAborted()
+  return { device, repositories: result.data, github: checkouts.canRead(request.source.account) }
+}
+
+async function place(git: Git, checkouts: PlacedCheckouts, request: ProjectRequest, preview: ProjectPreview,
+  destination: Destination, read: Read, approved: Approved, signal?: AbortSignal) {
+  const { device, repositories } = preview
   const name = nameOf(request.folder)
   if (repositories[0]!.path && !portable(name)) throw new Error(unavailable)
-  const found = await checkouts.openProject(request, preview, name, async () => await destination() === device)
+  const canClone = await approved(preview)
+  const current = async () => !signal?.aborted && await destination() === device &&
+    (!canClone || await approved(preview) === canClone) && !signal?.aborted
+  const verify = async (folder: string) => {
+    if (!isDeepStrictEqual(await projectOrigins(git, folder, "destination", signal), repositories)) throw new Error(changed)
+  }
+  const found = await checkouts.openProject(request, preview, name, current, {
+    signal, canClone,
+    verify: async folder => {
+      // A long clone may outlive the published Session or its repository selection.
+      if (!isDeepStrictEqual(await inspect(checkouts, request, destination, read, signal), preview)) throw new Error(changed)
+      await verify(folder)
+    },
+  })
   if ("refused" in found) throw new Error(checkoutFailure(found.refused) ?? "Git couldn’t open every repository here. Check access or start on the original device.")
-  if (!isDeepStrictEqual(await projectOrigins(git, found.folder, "destination"), repositories) || await destination() !== device) throw new Error(changed)
+  await verify(found.folder)
+  if (!await current() || checkouts.canRead(request.source.account) !== preview.github) throw new Error(changed)
   return found
+}
+
+/** A recent project can reuse an exact local checkout without permission to create another.
+ * First sync and a later explicit approval are separate choices. A refusal leaves the explicit review available. */
+export async function prepareSyncedProject(git: Git, checkouts: PlacedCheckouts, request: ProjectRequest,
+  destination: Destination, read: Read, approved: Approved, signal: AbortSignal = new AbortController().signal) {
+  try {
+    const preview = await inspect(checkouts, request, destination, read, signal)
+    const { folder } = await place(git, checkouts, request, preview, destination, read, approved, signal)
+    return { folder, repositories: preview.repositories }
+  } catch {
+    return undefined
+  }
+}
+
+export async function projectHere(git: Git, checkouts: PlacedCheckouts, request: ProjectRequest, approved: ProjectPreview | undefined,
+  destination: Destination, read: Read): Promise<ProjectHere> {
+  const preview = await inspect(checkouts, request, destination, read)
+  if (!approved) return { preview }
+  if (!isDeepStrictEqual(approved, preview)) throw new Error(changed)
+  return place(git, checkouts, request, preview, destination, read, async () => preview.github ? "github" : "public")
 }

@@ -1,6 +1,6 @@
 import { search } from "@/state/search"
 import type { ProjectPreview } from "@mako/host/contracts/synced-project"
-import { availableProject, listedProject, prepareRecentProjects, type ProjectDevice } from "./synced-project"
+import { availableProject, listedProject, prepareRecentProjects, refreshProjectLinks, type ProjectDevice } from "./synced-project"
 import { windowRoutesStore } from "@/state/window-routes"
 import { cloudHold, holdCloud } from "./cloud-recovery"
 import { deviceTrust } from "@/state/device-trust"
@@ -537,6 +537,7 @@ function apply(event: HostEvent) {
     finDefaultsStore.set({ reading: event.reading, failed: false })
     return
   }
+  if (event.type === "project-sync-changed") return refreshProjectLinks(event.conversation)
   if (event.type === "cloud-history-invalidated") {
     search.closeHistory()
     return
@@ -1380,19 +1381,31 @@ export const actions = {
     return openThreadTab(chosen, { folder: chosen, local: chosen, devices: [] })
   },
 
-  /** Only an explicit local choice can prepare a checkout. Opening one still leaves a blank composer. */
+  async projectSync(folder: string, remote: boolean, enabled?: boolean) {
+    const state = cloudAccountStore.get().account?.state
+    if (state?.status !== "signed-in") return
+    const listed = listedProject(folder)
+    const roots = listed?.devices.map(place => ({ device: place.source.device, folder: place.folder })) ?? []
+    if (!remote) roots.push({ device: state.device.id, folder: listed?.local ?? folder })
+    if (!roots.length) return
+    return getMako().projectSync({ account: state.account.id, device: state.device.id, roots }, enabled)
+  },
+
+  /** Start here never retargets a draft that already has a destination. */
   async projectHere(choice: ProjectDevice, approved?: ProjectPreview) {
     const { source, folder } = choice
     const place = runPlaceStore.get()
-    if (place.device !== source.device || !availableProject(choice, acpStore.get(), cloudAccountStore.get().account?.state))
+    const before = cloudAccountStore.get().account?.state
+    const proposed = place.device ?? (place.project?.devices.length === 1 && !place.project.local && place.project.devices[0]?.source.device)
+    if (before?.status !== "signed-in" || proposed !== source.device || !availableProject(choice, acpStore.get(), cloudAccountStore.get().account?.state))
       throw new Error("Reopen the project and check the device.")
     const result = await getMako().projectHere({ source, folder }, approved)
     const state = cloudAccountStore.get().account?.state
-    const device = "preview" in result ? result.preview.device : approved?.device
+    const device = "preview" in result ? result.preview.device : approved?.device ?? before.device.id
     if (place !== runPlaceStore.get() || !availableProject(choice, acpStore.get(), state) || state?.status !== "signed-in" || device !== state.device.id)
       throw new Error("Reopen the project and check the device.")
     if ("preview" in result) return result.preview
-    if (!approved || !result.folder || !await actions.startHere(result.folder)) throw new Error("Choose the local folder to open this project.")
+    if (!result.folder || !await actions.startHere(result.folder)) throw new Error("Choose the local folder to open this project.")
   },
 
   async newSession() {
