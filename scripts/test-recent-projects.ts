@@ -98,7 +98,7 @@ test("foreground work preempts immediately, but the next project waits for cance
     signal.addEventListener("abort", () => { cancelled = !current() })
     if (starts.length === 1) await running.promise
     live--
-    return current()
+    return current() || "retry"
   } })
   t.after(() => recent.close())
   const older = row("/old", 2 * hour)
@@ -121,6 +121,25 @@ test("foreground work preempts immediately, but the next project waits for cance
   for (let n = 0; n < 4; n++) await tick(500)
   assert.equal(most, 1)
   assert.deepEqual(starts, ["/first", "/new", "/first", "/old"])
+})
+
+test("foreground cancellation after a possible write never repeats that checkout", async t => {
+  const tick = clock(t)
+  let attempts = 0
+  const recent = new RecentProjects({ prepare: async (_request, _current, signal) => {
+    attempts++
+    await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve()))
+    return false
+  } })
+  t.after(() => recent.close())
+  const held = row("/project", 0)
+  recent.update([held], account, local)
+  await tick()
+  recent.foreground()()
+  await turn()
+  recent.update([held], account, local)
+  await tick(hour)
+  assert.equal(attempts, 1)
 })
 
 test("unlisting, changing placement or enrollment and crossing the inclusive week fence retire held work", async t => {

@@ -261,7 +261,8 @@ export class RecentProjects {
       this.#running = undefined
       this.#after = Date.now() + INTERVAL_MS
       if (this.#current(row) && project.attempted === row) {
-        if (controller.signal.aborted && result === false) {
+        // Foreground interruption alone cannot tell us whether the checkout already wrote files.
+        if (controller.signal.aborted && result === "retry") {
           project.attempted = undefined
           this.#pending.add(project)
           this.#ranked = undefined

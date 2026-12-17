@@ -1,10 +1,10 @@
 import { copyRefusals } from "../contracts/copy-history.js"
 import { readPeerWorkspace, type WorkspacePermission } from "./peer-workspace.js"
 import type { PeerWorkspaceRead, ProjectPreview, ProjectRequest, ProjectSyncScope, SavedWorktreeReply, SavedWorktreeRequest } from "../contracts/synced-project.js"
-import type { ProjectSync } from "./project-sync.js"
-export { ProjectSync } from "./project-sync.js"
+import { desktopProjectSource, type ProjectSync } from "./project-sync.js"
+export { ProjectSync, publishedProject } from "./project-sync.js"
 import { ProjectLinks } from "./project-links.js"
-import { projectHere, readProjectSource, withPublishedProject } from "./synced-project.js"
+import { projectHere } from "./synced-project.js"
 import type { PromptUpload } from "../contracts/prompt-attachments.js"
 import type { JsonValue } from "../contracts/json.js"
 import { cloudFinLimits } from "./fin-capacity.js"
@@ -1595,20 +1595,12 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (!project || !deps.workspacePermission || !deps.peerHistory || !threads.store) throw new Error("Open this project on its computer.")
     return readPeerWorkspace(request, proof, {
       git: project.git, files, store: threads.store, access: deps.peerHistory, permission: deps.workspacePermission,
-      current: async () => await project.current(request, request.cwd) && live.session(request.source.conversation)?.cwd === request.cwd,
+      current: async () => await project.current(request, request.cwd) === true && live.session(request.source.conversation)?.cwd === request.cwd,
     })
   })
   methods.handle("mako:project-source", async (request: ProjectRequest, identity?: "candidate" | "paired" | "sync") => {
-    if (!project || !await project.current(request) || !deps.peerHistory || !threads.store) throw new Error("The project is no longer available.")
-    const enabled = () => conversations.projectLinks.enabled(request.source.account, request.source.device, request.source.device, request.folder)
-    if (identity === "sync" && !await enabled()) return null
-    const members = identity && identity !== "sync"
-      ? await withPublishedProject(deps.peerHistory, threads.store, request, () =>
-        conversations.projectLinks.identity(project.git, request.folder, identity === "candidate"))
-      : await readProjectSource(project.git, deps.peerHistory, threads.store, request)
-    if (!await project.current(request)) throw new Error("The project’s device changed.")
-    if (identity === "sync") return await enabled() ? { sync: members } : null
-    return members
+    if (!project || !deps.peerHistory || !threads.store) throw new Error("The project is no longer available.")
+    return desktopProjectSource(project, conversations.projectLinks, deps.peerHistory, threads.store, request, identity)
   })
   const desktopOnly = () => !hostClient().startsWith("gateway:") && !hostSocketCall()?.sessionProof
   methods.handle("mako:saved-worktree", async (request: SavedWorktreeRequest) =>

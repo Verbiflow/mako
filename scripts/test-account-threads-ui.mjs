@@ -166,8 +166,15 @@ async function checkWindow() {
     const group = '[data-project-section="/Users/you/api"]'
     const headings = 'document.querySelectorAll(\'[data-project-name="api"]\').length'
     await until(`${headings} === 2 && Boolean(window.confirmLink)`, "separate roots until confirmed")
+    await evaluate("window.confirmLink(null)")
+    await settle()
+    assert.equal(await evaluate(headings), 2, "no pairing evidence yet")
+    const remoteRow = `[...document.querySelectorAll('[data-thread-row]')].filter(node => node.innerText.includes("Verify the Windows build"))`
+    assert.equal(await evaluate(`${remoteRow}.length`), 1, "a pending link keeps the remote Thread")
     await capture("separate", ["[data-project-name=api]"])
     assert.deepEqual(await evaluate("window.linkReads"), [[folder, "/Users/you/api"]])
+    await hostEvent({ type: "project-sync-changed", conversation: source.conversation })
+    await until("window.linkReads.length === 2", "the prepared checkout is checked again")
     await evaluate('window.confirmLink("/Users/you/api")')
     await until(`${headings} === 1 && Boolean(document.querySelector('${group} [data-elsewhere=device]'))`, "one heading with owner badge")
     await settle()
@@ -192,7 +199,7 @@ async function checkWindow() {
     assert.equal(await evaluate(`import('/src/state/run-place.ts').then(({runPlaceStore}) => runPlaceStore.get().device)`), undefined)
     assert.equal(route.folder, folder)
     assert.deepEqual(route.source, source)
-    assert.equal(await evaluate("window.linkReads.length"), 1)
+    assert.equal(await evaluate("window.linkReads.length"), 2)
     console.log("Project heading verified, correct device badge and both original destinations")
   }
 
