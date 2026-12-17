@@ -22,7 +22,8 @@ import { OwnedFiles, ownerFileRead } from "@mako/host/workspaces/owned-files"
  * another host on this Mac each sign their URLs with a secret of their own, which this host can't verify. The owner
  * here is a process of its own (`lib/owned-files-owner.ts`), so its secret is truly another's.
  */
-const root = await realpath(await mkdtemp(join(tmpdir(), "mako-owned-files-")))
+// Keep room for owner.sock within macOS's 103-byte path limit on nested test homes.
+const root = await realpath(await mkdtemp(join(tmpdir(), "own-")))
 after(() => rm(root, { recursive: true, force: true }))
 const PNG_1x1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXZkAAAAASUVORK5CYII=", "base64")
 const files = join(root, "owner")
