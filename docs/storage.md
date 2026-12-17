@@ -131,17 +131,25 @@ Grouped Sessions, forks, linked or remote Fins, moved, archived, imported, incom
 local. Review checks the existing catalog beyond the rail limit, the Thread store and the journal metadata.
 It asks the harness reader for the current record when review opens and again for the selected records
 on confirmation. A database entry needs its own identity and revision. Review also checks the physical files
-the reader follows, including write logs. A missing or ambiguous record stays local. If an observed file
-changes, even for another Session in a shared database, reopen review before confirming. Closing review
-before confirmation changes nothing.
+the reader follows, including write logs. A missing or ambiguous record stays local. Each read needs
+stable files through its final check. Between review and confirmation, Codex can update another
+Session in its shared index. When the index uniquely names the selected rollout, review compares
+the whole selected row, the identities of the index and write log and the full rollout file stamp.
+A changed row, replacement file or conflicting path invalidates the selection. Without a matching
+row, or when the database itself holds the conversation, the full file stamps must still match.
+One stale choice cancels the whole batch. Closing review before confirmation changes nothing.
 
 A Fin reporting progress can advance its parent's journal revision while the parent is idle.
 For local review the live host remembers the revision before a continuous run of changes to the
 Fin roster alone. It can reuse that revision only for the same in-memory snapshots and unchanged
-provider work. The journal must still be current with the live summary. A parent edit, even a
+provider work. Before taking the write lock, review waits for the writer to finish revisions
+already queued for the selected journals. The journal must still be current with the live summary. A parent edit, even a
 queued message or a streaming update before its next flush, invalidates the selection. No permission
 or exception is stored on disk. If confirmation fails, reopen Review and check the selection again.
-The host log records the stage that refused it without naming the account or Session.
+The host log records the stage that refused it. For up to five minutes the host can also say
+which checks changed, such as the window, journal or native record. This comparison keeps only
+keyed digests for at most 256 choices in memory. It grants no access. Neither the digests nor
+the account or Session details enter the log.
 
 The person confirms the selected Sessions for the named account, including future updates. This permanently
 attributes them on this computer. The normal account and sync checks still govern metadata, reading copies,

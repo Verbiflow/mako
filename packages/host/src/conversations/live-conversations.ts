@@ -2874,6 +2874,11 @@ export class LiveConversations {
     return true
   }
 
+  /** Only resident conversations can have pending writes. Never load one for review. */
+  waitForReview(id: string): Promise<void> | undefined {
+    return this.records.get(id)?.journal.waitForWrites()
+  }
+
   /** The revision a local review can bind to. A pending edit might not yet have
    * changed the listing or the journal. Refuse it even if both still agree. */
   reviewRevision(summary: LiveSummary): number | undefined {
