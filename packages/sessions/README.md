@@ -34,7 +34,9 @@ Native `ThreadRef.settings` holds the latest bounded observation. An empty snaps
 
 ## Retiring local records
 
-The host selects eligible sessions and supplies `beforeMs`, the installed runtime reading and the current sync inventory. Its `enrollment` identifies one account and device enrollment across credential renewals. The inventory must keep the exact native identity and both destinations while the session is cold. A preview uses local information only. Retirement checks every original version and chunk against the account and reads the current reading copy before releasing local records. Sessions over 4,096 versions or 2,048 chunk references stay local to bound the final SQLite transaction.
+The host selects eligible sessions and supplies `beforeMs`, the installed runtime reading and the current sync inventory. Its `enrollment` identifies one account and device enrollment across credential renewals. The inventory must keep the exact native identity and both destinations while the session is cold. A preview uses local information only. Retirement checks every original version and chunk against the account and reads the current reading copy before releasing local records.
+
+Retirement defers if a single unit exceeds 4,096 versions or 2,048 chunk references, or if the session has more than 128 path and child bindings combined. The store atomically replaces the local session with a recovery record and reserves its old number. Routine repacking resumes cleanup in batches and preserves units still shared by other sessions. New private SQLite restores publish only after the staged database closes. Existing and shared databases keep one transaction.
 
 Providers that remove native files implement both `retireCold` and `warmCold`. Verify the native store against an isolated restore and check `proof.current()` under the provider's lock just before writing. Return true for confirmed success, false when nothing changed, and throw if the result is unknown. A pending retirement retains the capture. An unconfirmed provider write is never automatically repeated.
 

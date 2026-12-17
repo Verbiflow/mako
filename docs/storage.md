@@ -223,6 +223,14 @@ The owner also requests a reading copy for each eligible Session it can still lo
 Both forms require the same native Session claim and the matching destination. An original without a
 readable path can still go. Settings › Maintenance shows progress for originals.
 
+A journal can have several native bindings. Its history listing names the current one.
+The owner also queues earlier bindings by their own last activity when the catalog
+confirms the same Session, Thread and parent. The current account must claim each
+identity separately. An archive, a move, a changed path or a retired record cannot
+supply an earlier binding for upload. A display file without a captured version is
+drawn again. The writer checks each page against the number of entries it requested
+before publishing a new copy.
+
 Live work goes first, then the rest of the window. Older work follows in activity order, newest first.
 Capturing an old transcript today leaves its place unchanged. Originals without activity evidence follow
 dated work. A new capture during a background push lets the rest of that pass go before it goes again.
@@ -309,16 +317,23 @@ The [sync daemon](daemons.md) verifies the enrolled account's original records
 and reading copy again before retirement. It checks versions and downloads the
 chunks to verify their contents. An upload receipt alone cannot authorize
 removal. A pending recovery record commits before any provider changes. The
-same transaction that drops Mako's records confirms that their recovery record
-and path index survive. Repacking later frees unused space in the packs.
+same transaction that removes a Session from the live catalog preserves its
+recovery record, paths and a cleanup job. The next routine repack collects
+detached records in small transactions. It checks for other Sessions using each
+record before releasing it and resumes interrupted work after a restart.
 
 A provider can remove its own original only if it supports restoring the same
 Session. The Cursor SDK path checks the installed runtime against recorded
 writer evidence and compares an isolated reconstruction with the live store
-under locks. Busy, ambiguous or unsupported stores stay in place. Shared Devin
-databases and Mako's own conversation journals stay local. Verification can
-defer a Session above 4,096 versions or 2,048 chunk references to bound the
-final database write.
+under locks. A worker compares checkpoints. An agent whose own reconstructed
+index exceeds 8 MiB stays local to limit the time spent changing the shared
+index. This limit does not apply to restoring an agent. Busy, ambiguous or
+unsupported stores stay in place. Shared Devin databases and Mako's own
+conversation journals stay local.
+
+Large Sessions can span many cleanup batches. Cleanup defers if any one unit
+has more than 4,096 versions or 2,048 chunk references, or if a Session has
+more than 128 path and child bindings combined. Recovery can still read them.
 
 The local listing keeps the Session identity after cleanup. Reading a saved
 Session can pull verified records on demand. Continuing it first restores the

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { copyFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -11,6 +12,8 @@ import { CursorProvider } from "../dist/providers/cursor.js"
 import { coolCursorSdkAgent, warmCursorSdkAgent } from "../dist/providers/cursor-sdk-cold.js"
 import { cursorSdkStateRoot, cursorSdkIndexPath, cursorSdkStorePath } from "../dist/providers/cursor-sdk-paths.js"
 
+// Run with --large to exercise both directions over 4,096 checkpoints and 4,096 events.
+const large = process.argv.includes("--large")
 const home = mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "cursor-cold-"))
 const stateRoot = cursorSdkStateRoot(join(home, ".mako"))
 const recoveredRoot = cursorSdkStateRoot(join(home, "recovered"))
@@ -53,11 +56,19 @@ async function seed(sdk, id, size) {
     const prompt = await put(Buffer.from(JSON.stringify({ role: "user", content: "question " + turnNumber })))
     const answer = await put(Buffer.from(JSON.stringify({ role: "assistant", content: [{ type: "text", text: "answer " + "a".repeat(size) + turnNumber }] })))
     messages.push(field(prompt), field(answer))
+    if (large && id === agentId) {
+      for (let i = 0; i < 2048; ++i) {
+        const text = turnNumber + "-" + i + "x".repeat(40 * 1024)
+        messages.push(field(await put(Buffer.from(JSON.stringify({ role: "assistant", content: text })))))
+      }
+    }
     const rootBlobId = await put(Buffer.concat(messages))
     latest = { rootBlobId, schemaVersion: 1 }
     await sdk.runs.create({ run: { agentId: id, runId, turnNumber, status: "finished", createdAt: old, startedAt: old, endedAt: old, updatedAt: old, startCheckpointRef, latestCheckpointRef: latest } })
-    for (let seq = 1; seq <= 3; seq++)
-      await sdk.runEvents.append({ runId, eventType: "run_stream_event", payload: { type: "sdk_message", message: { type: "assistant", text: "step " + seq } } })
+    const events = large && id === agentId ? 2048 : 3
+    const payload = events > 3 ? "e".repeat(768) : ""
+    for (let seq = 1; seq <= events; seq++)
+      await sdk.runEvents.append({ runId, eventType: "run_stream_event", payload: { type: "sdk_message", message: { type: "assistant", text: "step " + seq + payload } } })
   }
   await sdk.agents.update({ agent: { agentId: id, cwd: home, status: "idle", createdAt: old, updatedAt: old, latestCheckpoint: latest } })
   return latest
@@ -72,9 +83,35 @@ function snapshot(id) {
   ])
   const blobs = database(cursorSdkStorePath(stateRoot, id), (db) => {
     rows.push(db.prepare("SELECT * FROM meta ORDER BY key").all())
-    return db.prepare("SELECT * FROM blobs ORDER BY id").all().map(({ id, data }) => [id, hash(data)])
+    return Array.from(db.prepare("SELECT * FROM blobs ORDER BY id").iterate(), ({ id, data }) => [id, hash(data)])
   })
   return hash(JSON.stringify([rows, blobs]))
+}
+
+async function measure(label, run) {
+  const start = performance.now()
+  const initial = process.memoryUsage.rss()
+  let peak = initial
+  let last = start
+  let pause = 0
+  let beats = 0
+  const tick = () => {
+    const now = performance.now()
+    peak = Math.max(peak, process.memoryUsage.rss())
+    pause = Math.max(pause, now - last)
+    last = now
+    beats++
+  }
+  const timer = setInterval(tick, 5)
+  try {
+    const value = await run()
+    tick()
+    console.log({ label, elapsedMs: Math.round(last - start), longestIntervalMs: Math.round(pause), peakMiB: Math.round(peak / 2 ** 20), growthMiB: Math.round((peak - initial) / 2 ** 20), beats })
+    if (large) assert.ok(beats > 2, "the daemon can answer while the comparison runs")
+    return value
+  } finally {
+    clearInterval(timer)
+  }
 }
 
 async function exercise() {
@@ -117,9 +154,14 @@ async function exercise() {
       { current: () => false }, { installed: undefined }, { fingerprint: "changed" }, { capture: 0 }, { installed: "1.0.0" },
     ]) assert.equal(await provider.retireCold({ ...retire, ...override }), false)
     noStage()
-    const retireAt = performance.now()
-    assert.equal(await provider.retireCold(retire), true)
-    const stagedColdMs = performance.now() - retireAt
+    const retiring = measure("retire with staging", () => provider.retireCold(retire))
+    // Another request must wait for cleanup, then get its own live check before it can stage.
+    const queued = provider.warmCold({ ...warm, current: () => {
+      noStage()
+      assert.equal(existsSync(path), false)
+      return false
+    } })
+    assert.deepEqual(await Promise.all([retiring, queued]), [true, false])
     noStage()
     assert.equal(existsSync(path), false)
     assert.equal(await provider.warmCold({ ...warm, installed: "1.0.0" }), false)
@@ -127,103 +169,157 @@ async function exercise() {
     assert.equal(await provider.warmCold({ ...warm, installed: undefined }), false)
     assert.equal(existsSync(path), false)
     noStage()
-    const warmAt = performance.now()
-    assert.equal(await provider.warmCold(warm), true)
-    const stagedWarmMs = performance.now() - warmAt
+    assert.equal(await measure("warm with staging", () => provider.warmCold(warm)), true)
     noStage()
     assert.equal(snapshot(agentId), original)
     assert.equal(snapshot(other), sibling)
     assert.equal((await provider.peek(await provider.stat(path)))?.nativeId, agentId)
     quiet()
-    console.log({ stagedColdMs, stagedWarmMs })
   } finally {
     await capture.close()
   }
   const original = snapshot(agentId)
   const sibling = snapshot(other)
-  const input = { agentId, path, stateRoot, recoveredRoot, stores, records, beforeMs, verify: () => true }
+  const input = { agentId, path, stateRoot, recoveredRoot, stores, records: async () => records, beforeMs, verify: () => true }
   const cool = (overrides = {}) => coolCursorSdkAgent({ ...input, ...overrides })
-  const warm = (overrides = {}) => {
+  const warm = async (overrides = {}) => {
     const stage = mkdtempSync(join(home, "stage-"))
     try {
       const store = cursorSdkStorePath(stage, agentId)
       mkdirSync(dirname(store), { recursive: true })
-      copyFileSync(proof, store)
-      copyFileSync(recovered, cursorSdkIndexPath(stage))
-      return warmCursorSdkAgent({ ...input, recoveredRoot: stage, ...overrides })
+      await copyFile(proof, store)
+      await copyFile(recovered, cursorSdkIndexPath(stage))
+      return await warmCursorSdkAgent({ ...input, recoveredRoot: stage, ...overrides })
     } finally {
       rmSync(stage, { recursive: true, force: true })
     }
   }
-  const kept = (overrides = {}) => {
-    const outcome = cool(overrides)
+  if (large) {
+    const nativeBytes = statSync(path).size
+    assert.ok(nativeBytes > 160 * 1024 * 1024)
+    console.log({ nativeBytes, indexBytes: statSync(index).size })
+    assert.deepEqual(await measure("retire", cool), { outcome: "removed", bytes: nativeBytes })
+    assert.equal(existsSync(path), false)
+    assert.equal(snapshot(other), sibling)
+    assert.equal((await measure("warm", () => warmCursorSdkAgent(input))).outcome, "restored")
+    rmSync(recoveredRoot, { recursive: true })
+    assert.equal(snapshot(agentId), original)
+    assert.equal(snapshot(other), sibling)
+    const reopened = await SqliteLocalAgentStore.open({ workspaceRef: home, stateRoot })
+    try {
+      assert.deepEqual((await reopened.agents.get({ agentId })).latestCheckpoint, latest)
+      assert.equal(hash(await reopened.checkpoints.get({ agentId, blobId: latest.rootBlobId })), latest.rootBlobId)
+    } finally {
+      await reopened.dispose()
+    }
+    return
+  }
+  const kept = async (overrides = {}) => {
+    const outcome = await cool(overrides)
     assert.equal(outcome.outcome, "kept")
     assert.equal(snapshot(agentId), original)
     assert.equal(snapshot(other), sibling)
     return outcome.reason
   }
-  kept({ verify: () => false })
+  await kept({ verify: () => false })
   let calls = 0
-  assert.equal(kept({ verify: () => ++calls === 1 }), "Recovery changed", "the final proof is mandatory")
+  assert.equal(await kept({ verify: () => ++calls === 1 }), "Recovery changed", "the final proof is mandatory")
   assert.equal(calls, 2)
   calls = 0
-  assert.equal(kept({ verify: () => ++calls < 3 }), "Recovery changed before commit", "the transaction rolls back after deletion")
-  kept({ stores: new NativeStores(true) })
-  kept({ path: cursorSdkStorePath(stateRoot, other) })
-  kept({ records: { ...records, children: [proof] } })
-  kept({ records: { ...records, databases: records.databases.slice(0, 1) } })
-  kept({ beforeMs: old })
-  kept({ recoveredRoot: stateRoot })
-  kept({ recoveredRoot: join(home, "missing") })
+  assert.equal(await kept({ verify: () => ++calls < 3 }), "Recovery changed before commit", "the transaction rolls back after deletion")
+  await kept({ stores: new NativeStores(true) })
+  await kept({ path: cursorSdkStorePath(stateRoot, other) })
+  await kept({ records: async () => ({ ...records, children: [proof] }) })
+  await kept({ records: async () => ({ ...records, databases: records.databases.slice(0, 1) }) })
+  await kept({ beforeMs: old })
+  await kept({ recoveredRoot: stateRoot })
+  await kept({ recoveredRoot: join(home, "missing") })
   const extra = join(dirname(path), "unexpected")
   writeFileSync(extra, "unmanaged")
-  kept()
+  await kept()
   rmSync(extra)
   linkSync(path, join(home, "alias"))
-  kept()
+  await kept()
   rmSync(join(home, "alias"))
   utimesSync(path, new Date(), new Date())
-  assert.equal(kept(), "Missing or recent store")
+  assert.equal(await kept(), "Missing or recent store")
   quiet()
   for (const file of [index, path]) {
-    database(file, (db) => {
+    const db = new DatabaseSync(file)
+    try {
       db.exec("BEGIN IMMEDIATE")
-      try {
-        assert.equal(cool().outcome, "kept", "the SDK owns the write lock")
-      } finally {
-        db.exec("ROLLBACK")
-      }
-    })
+      assert.equal((await cool()).outcome, "kept", "the SDK owns the write lock")
+    } finally {
+      db.close()
+    }
     assert.equal(snapshot(agentId), original)
   }
+  // A read that is still open when SQLite promotes the checkpoint snapshot must block removal.
+  const reader = new DatabaseSync(path, { readOnly: true })
+  try {
+    reader.exec("BEGIN; SELECT key FROM meta")
+    assert.equal((await cool()).outcome, "kept")
+  } finally {
+    reader.close()
+  }
+  database(path, db => db.exec("PRAGMA journal_mode = WAL"))
+  quiet()
+  // The writer commits while the worker is comparing. Restoring the same values does not
+  // authorize retirement of a different snapshot, even if the worker saw those exact values.
+  for (const [file, sql] of [
+    [index, "UPDATE agents SET status = 'RUNNING'; UPDATE agents SET status = 'IDLE'"],
+    [path, "INSERT INTO blobs VALUES ('racing', x'01'); DELETE FROM blobs WHERE id = 'racing'"],
+  ]) {
+    const pending = cool()
+    database(file, (db) => db.exec(sql))
+    assert.equal((await pending).outcome, "kept")
+    assert.equal(snapshot(agentId), original)
+    assert.equal(snapshot(other), sibling)
+    quiet()
+  }
+  let valid = true
+  const pending = cool({ verify: () => valid })
+  await new Promise(resolve => setImmediate(resolve))
+  valid = false
+  assert.equal((await pending).outcome, "kept")
+  assert.equal(snapshot(agentId), original)
+  const checking = cool()
+  writeFileSync(recovered + "-journal", "open")
+  try {
+    assert.equal((await checking).outcome, "kept")
+    assert.equal(snapshot(agentId), original)
+  } finally {
+    rmSync(recovered + "-journal")
+  }
   // Swap in a broken recovery and put its unmodified database back after each check.
-  const change = (file, sql, reason) => {
+  const change = async (file, sql, reason) => {
     const originalFile = file === recovered ? join(home, "save-index") : join(home, "save-store")
     renameSync(file, originalFile)
     try {
       database(originalFile, (db) => db.prepare("VACUUM INTO ?").run(file))
       database(file, (db) => db.exec(sql))
-      assert.equal(kept(), reason)
+      assert.equal(await kept(), reason)
     } finally {
       rmSync(file)
       renameSync(originalFile, file)
     }
   }
-  change(recovered, "DELETE FROM run_events WHERE seq = 2", "Incomplete run events")
-  change(recovered, "UPDATE run_events SET payload_json = '{}' WHERE seq = 2", "The recovered rows differ")
-  change(recovered, "UPDATE run_events SET payload_ref = 'outside'", "Incomplete run events")
-  change(recovered, "UPDATE run_events SET created_at = '2025-01-06T00:00:00.000Z' WHERE seq = 2", "Recent or undated activity")
-  change(recovered, `UPDATE run_events SET payload_json = '{"message":{"name":"task"}}'`, "Referenced child")
-  change(recovered, "UPDATE runs SET status = 'QUEUED' WHERE turn_number = 1", "Incomplete or active runs")
-  change(recovered, "UPDATE agents SET active_run_id = 'held'", "Missing or active agent")
-  change(recovered, `UPDATE agents SET metadata_json = '{"makoImport":{}}'`, "Imported or related agent")
-  change(recovered, "UPDATE runs SET start_checkpoint_ref_json = NULL WHERE turn_number = 2", "Broken checkpoint chain")
-  change(proof, "DELETE FROM blobs WHERE substr(data, 1, 1) = x'7B'", "Missing or unreadable checkpoint")
-  change(proof, "UPDATE blobs SET data = x'7b7d' WHERE substr(data, 1, 1) = x'7B'", "Corrupt checkpoint bytes")
-  change(proof, "DROP TABLE meta", "Unrecognized SDK schema")
-  change(proof, "CREATE TABLE other (id TEXT)", "Unrecognized SDK schema")
+  await change(recovered, "UPDATE run_events SET payload_json = hex(zeroblob(800000))", "Large agent index")
+  await change(recovered, "DELETE FROM run_events WHERE seq = 2", "Incomplete run events")
+  await change(recovered, "UPDATE run_events SET payload_json = '{}' WHERE seq = 2", "The recovered rows differ")
+  await change(recovered, "UPDATE run_events SET payload_ref = 'outside'", "Incomplete run events")
+  await change(recovered, "UPDATE run_events SET created_at = '2025-01-06T00:00:00.000Z' WHERE seq = 2", "Recent or undated activity")
+  await change(recovered, `UPDATE run_events SET payload_json = '{"message":{"name":"task"}}'`, "Referenced child")
+  await change(recovered, "UPDATE runs SET status = 'QUEUED' WHERE turn_number = 1", "Incomplete or active runs")
+  await change(recovered, "UPDATE agents SET active_run_id = 'held'", "Missing or active agent")
+  await change(recovered, `UPDATE agents SET metadata_json = '{"makoImport":{}}'`, "Imported or related agent")
+  await change(recovered, "UPDATE runs SET start_checkpoint_ref_json = NULL WHERE turn_number = 2", "Broken checkpoint chain")
+  await change(proof, "DELETE FROM blobs WHERE substr(data, 1, 1) = x'7B'", "Missing or unreadable checkpoint")
+  await change(proof, "UPDATE blobs SET data = x'7b7d' WHERE substr(data, 1, 1) = x'7B'", "Corrupt checkpoint bytes")
+  await change(proof, "DROP TABLE meta", "Unrecognized SDK schema")
+  await change(proof, "CREATE TABLE other (id TEXT)", "Unrecognized SDK schema")
   database(index, (db) => db.exec("CREATE TRIGGER related AFTER DELETE ON agents BEGIN DELETE FROM runs; END"))
-  assert.equal(kept(), "Unrecognized SDK schema")
+  assert.equal(await kept(), "Unrecognized SDK schema")
   database(index, (db) => db.exec("DROP TRIGGER related"))
 
   // The SDK cannot discover the agent before the index transaction commits. Either interrupted direction
@@ -234,15 +330,15 @@ async function exercise() {
     db.prepare("DELETE FROM agents WHERE agent_id = ?").run(agentId)
   })
   database(path, (db) => db.exec("INSERT INTO blobs VALUES ('unseen', x'01')"))
-  assert.equal(warm().outcome, "kept")
+  assert.equal((await warm()).outcome, "kept")
   database(path, (db) => assert.equal(db.prepare("DELETE FROM blobs WHERE id = 'unseen'").run().changes, 1))
-  assert.deepEqual(warm(), { outcome: "restored", bytes: 0 })
+  assert.deepEqual(await warm(), { outcome: "restored", bytes: 0 })
   assert.equal(snapshot(agentId), original)
   quiet()
 
   const nativeBytes = statSync(path).size
   const started = performance.now()
-  const removed = cool()
+  const removed = await cool()
   const coldMs = performance.now() - started
   assert.deepEqual(removed, { outcome: "removed", bytes: nativeBytes })
   assert.equal(existsSync(path), false)
@@ -251,29 +347,29 @@ async function exercise() {
     for (const table of ["agents", "runs", "run_events"])
       assert.equal(db.prepare("SELECT count(*) AS n FROM " + table).get().n, { agents: 1, runs: 2, run_events: 6 }[table])
   })
-  assert.equal(cool().outcome, "kept")
-  assert.equal(warm({ verify: () => false }).outcome, "kept")
+  assert.equal((await cool()).outcome, "kept")
+  assert.equal((await warm({ verify: () => false })).outcome, "kept")
   assert.equal(existsSync(path), false)
   database(index, (db) => db.prepare("INSERT INTO run_events (run_id, seq, offset, event_type, payload_json, created_at) VALUES (?, 99, '99', 'unexpected', '{}', ?)").run(agentId + "-1", new Date(old).toISOString()))
-  assert.equal(warm().outcome, "kept", "an orphan event also blocks the restore")
+  assert.equal((await warm()).outcome, "kept", "an orphan event also blocks the restore")
   assert.equal(existsSync(path), false)
   database(index, (db) => db.prepare("DELETE FROM run_events WHERE run_id = ? AND seq = 99").run(agentId + "-1"))
   // A failure after publishing the checkpoint file but before committing the index is uncertain.
   calls = 0
-  assert.throws(() => warm({ verify: () => ++calls < 3 }), /interrupted/)
+  await assert.rejects(() => warm({ verify: () => ++calls < 3 }), /interrupted/)
   assert.equal(existsSync(path), true)
   database(index, (db) => assert.equal(db.prepare("SELECT 1 FROM agents WHERE agent_id = ?").get(agentId), undefined))
-  assert.deepEqual(warm(), { outcome: "restored", bytes: 0 })
+  assert.deepEqual(await warm(), { outcome: "restored", bytes: 0 })
   assert.equal(snapshot(agentId), original)
   quiet()
-  assert.equal(cool().outcome, "removed")
+  assert.equal((await cool()).outcome, "removed")
   const restoreAt = performance.now()
-  const restored = warm()
+  const restored = await warm()
   const warmMs = performance.now() - restoreAt
   assert.equal(restored.outcome, "restored", JSON.stringify(restored))
   assert.equal(snapshot(agentId), original)
   assert.equal(snapshot(other), sibling)
-  assert.equal(warm().outcome, "present")
+  assert.equal((await warm()).outcome, "present")
   const reopened = await SqliteLocalAgentStore.open({ workspaceRef: home, stateRoot })
   try {
     const agent = await reopened.agents.get({ agentId })
