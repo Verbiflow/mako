@@ -1,4 +1,3 @@
-import { sessionPathBelow } from "../linked-paths.js"
 import { readdir, stat } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { z } from "zod"
@@ -83,9 +82,8 @@ export class CursorChildren {
 
   /** The agent a plain transcript belongs to, when `path` is one. */
   transcriptChild(path: string): { parentId: string; agentId: string } | null {
-    const below = sessionPathBelow(this.roots.projects, path)
-    if (!below) return null
-    const match = /\/agent-transcripts\/([^/]+)\/subagents\/([^/]+)\.jsonl$/.exec(below)
+    if (!path.startsWith(`${this.roots.projects}/`)) return null
+    const match = /\/agent-transcripts\/([^/]+)\/subagents\/([^/]+)\.jsonl$/.exec(path)
     return match?.[1] && match[2] ? { parentId: match[1], agentId: match[2] } : null
   }
 

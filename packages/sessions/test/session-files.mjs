@@ -4,16 +4,9 @@ import files, { mkdir, mkdtemp, open, readdir, rm, utimes, writeFile } from "nod
 import { syncBuiltinESMExports } from "node:module"
 import { DatabaseSync } from "node:sqlite"
 import { tmpdir } from "node:os"
-import { basename, join, sep, win32 } from "node:path"
+import { basename, join } from "node:path"
 import { mock } from "node:test"
 import { NativeStores } from "../dist/read-only-sqlite.js"
-import { sessionPathBelow } from "../dist/linked-paths.js"
-import { RootPlaces } from "../dist/record-roots.js"
-import { ClaudeProvider } from "../dist/providers/claude.js"
-import { claudeChildPath } from "../dist/providers/claude-children.js"
-import { CodexRollouts } from "../dist/providers/codex-rollouts.js"
-import { CursorChildren } from "../dist/providers/cursor-children.js"
-import { GrokProvider } from "../dist/providers/grok.js"
 import { ReadingCopies } from "../dist/reading-copies.js"
 import { RecordStore } from "../dist/record-store.js"
 import { RecordSync } from "../dist/record-sync.js"
@@ -33,7 +26,6 @@ const writer = new ViewCache(folder, build)
 const reader = new ViewCache(folder, build)
 try {
   await mkdir(home)
-  await checkSessionPaths(home)
   await writeFile(path, JSON.stringify(first) + "\n")
   const store = new RecordStore(join(root, "store"), new NativeStores(false))
   try {
@@ -151,61 +143,4 @@ try {
   writer.close()
   reader.close()
   await rm(root, { recursive: true, force: true })
-}
-
-async function checkSessionPaths(home) {
-  const root = win32.join("C:\\", "Users", "someone", "projects")
-  assert.equal(sessionPathBelow(root, win32.join(root, "repo", "main.jsonl"), win32.sep), "repo/main.jsonl")
-  assert.equal(sessionPathBelow(root, root + "/repo\\main.jsonl", win32.sep), "repo/main.jsonl")
-  assert.equal(sessionPathBelow(root, root + "-copy\\main.jsonl", win32.sep), undefined)
-  assert.equal(sessionPathBelow(root, root + "\\repo/../main.jsonl", win32.sep), undefined)
-  assert.equal(sessionPathBelow(root, root, win32.sep), undefined)
-  for (const origin of [win32.dirname(root), "/home/someone"]) {
-    const from = origin.startsWith("/") ? origin + "/.config/sessions" : win32.join(origin, ".config", "sessions")
-    const places = new RootPlaces({ home: origin, roots: new Map([["example", from]]) }, { home })
-    const expected = join(home, ".config", "sessions", "repo", "main.jsonl")
-    assert.equal(places.place("example:repo/main.jsonl"), expected)
-    assert.equal(places.moved("C:\\Users\\someone\\.config\\sessions\\repo\\main.jsonl"), expected)
-    assert.equal(places.moved("/home/someone/.config/sessions/repo/main.jsonl"), expected)
-    assert.equal(places.moved(from + "/../other"), from + "/../other")
-    assert.equal(places.moved(from + "-copy"), from + "-copy")
-  }
-  const claude = new ClaudeProvider(home)
-  const projects = join(home, ".claude", "projects")
-  const parent = join(projects, "repo", "main.jsonl")
-  const agents = join(projects, "repo", "main", "subagents")
-  const child = join(agents, "agent-one.jsonl")
-  await mkdir(agents, { recursive: true })
-  await writeFile(parent, "{}\n")
-  await writeFile(child, "{}\n")
-  assert.deepEqual(claudeChildPath(child, [projects]), { parentPath: parent, sessionId: "main", agentId: "one" })
-  assert.deepEqual((await claude.records(parent))?.children, [child])
-  const sibling = join(home, ".claude", "projects-copy")
-  await mkdir(sibling)
-  const other = join(sibling, "main.jsonl")
-  await writeFile(other, "{}\n")
-  for (const outside of [other, [projects, "..", "projects-copy", "main.jsonl"].join(sep)]) {
-    assert.equal(await claude.records(outside), null)
-    assert.equal(await claude.remove(outside), false)
-  }
-  assert.ok(fs.existsSync(other))
-  const link = join(projects, "linked")
-  await files.symlink(sibling, link, "junction")
-  assert.equal(await claude.records(join(link, "main.jsonl")), null)
-  assert.equal(await claude.remove(join(link, "main.jsonl")), false)
-  assert.ok(fs.existsSync(other))
-  assert.equal(await claude.remove(parent), true)
-  assert.ok(!fs.existsSync(child) && !fs.existsSync(parent))
-
-  const rollouts = new CodexRollouts([projects])
-  assert.equal(rollouts.holds(parent + ".zst"), true)
-  assert.equal(rollouts.holds(other), false)
-  const cursor = new CursorChildren(new NativeStores(false), { projects })
-  assert.deepEqual(cursor.transcriptChild(join(projects, "repo", "agent-transcripts", "main", "subagents", "one.jsonl")),
-    { parentId: "main", agentId: "one" })
-  const grok = new GrokProvider(home)
-  const session = join(grok.roots()[0], "repo", "main")
-  await mkdir(session, { recursive: true })
-  await writeFile(join(session, "updates.jsonl"), "{}\n")
-  assert.equal(grok.watchTarget(join(session, "summary.json")), join(session, "updates.jsonl"))
 }

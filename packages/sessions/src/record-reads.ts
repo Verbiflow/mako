@@ -1,4 +1,3 @@
-import { sessionPathBelow } from "./linked-paths.js"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
@@ -256,7 +255,7 @@ export class RecordReads {
       if (this.readersAt.size <= READERS_KEPT) break
       this.readersAt.delete(stale)
     }
-    const provider = providers.find((candidate) => candidate.roots().some((root) => path === root || sessionPathBelow(root, path) !== undefined))
+    const provider = providers.find((candidate) => candidate.roots().some((root) => path === root || path.startsWith(`${root}/`)))
     return provider ? { provider, path, home } : null
   }
 }

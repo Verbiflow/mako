@@ -29,7 +29,6 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path"
 import {
   parseCache,
   CATALOG_CACHE_VERSION,
-  nativeTranscriptPath,
   type CacheEntry,
 } from "./catalog-cache.js"
 import { translatorBuilds } from "./translator.js"
@@ -75,7 +74,7 @@ import { FAILURES_SAID, HISTORY_PACE, HistoryLane, LASTING_MS, ScopedUploads, up
 import { otherWorkBusy } from "./machine-busy.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
 import { onLinux } from "./platform.js"
-import { sessionPathBelow, underRoots } from "./linked-paths.js"
+import { underRoots } from "./linked-paths.js"
 import { UploadBudget } from "./upload-budget.js"
 import { moveRecords, MOVE_RECORD_BASE } from "./move-records.js"
 import { RecordPushes, RecordSync, RecordsLinkRefusedError, type LinkForm, type PushStatus, type ReceivedRecords, type ReceivingSession, type RecordsLink, type SentRecords, type StagedRecords, type SyncReport } from "./record-sync.js"
@@ -2639,8 +2638,7 @@ export class SessionCatalog {
    * here, so the session is the one listed, held, sent and restored under the root's name. A path already under a root,
    * or one under none read through its links, stays as it is.
    */
-  private listedPath(asked: string): string {
-    const path = nativeTranscriptPath(asked)
+  private listedPath(path: string): string {
     if (this.ownerOf(path)) return path
     return underRoots(path, this.providers.flatMap((provider) => provider.roots())) ?? path
   }
@@ -2650,7 +2648,7 @@ export class SessionCatalog {
       if (
         provider
           .roots()
-          .some((root) => sessionPathBelow(root, path) !== undefined || path === root)
+          .some((root) => path.startsWith(`${root}/`) || path === root)
       ) {
         return provider
       }

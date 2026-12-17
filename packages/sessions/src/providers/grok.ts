@@ -1,4 +1,3 @@
-import { sessionPathBelow } from "../linked-paths.js"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
 import type { WriterEvidenceLookups } from "../record-evidence.js"
 import type { WriterEvidence } from "../record-writers.js"
@@ -814,8 +813,14 @@ export class GrokProvider implements SessionProvider {
   }
 
   private sessionDirectory(path: string): string | null {
-    const parts = sessionPathBelow(this.root, path)?.split("/")
-    if (!parts || parts.length < 3) return null
+    const prefix = `${this.root}/`
+    if (path === this.root || !path.startsWith(prefix)) return null
+    const parts = path.slice(prefix.length).split("/")
+    if (
+      parts.length < 3 ||
+      parts.some((part) => part === "" || part === "." || part === "..")
+    )
+      return null
     return join(this.root, parts[0]!, parts[1]!)
   }
 

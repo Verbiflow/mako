@@ -1,4 +1,3 @@
-import { sessionPathBelow } from "../linked-paths.js"
 import { readPromptAttachments, legacyTextAttachment, type PromptAttachmentProjection } from "../prompt-attachments.js"
 import {
   claudeCommandPrompt,
@@ -42,7 +41,7 @@ import { liveEvent, liveToolEntry } from "../live-entries.js"
 import { homedir } from "node:os"
 import { existsSync, realpathSync } from "node:fs"
 import { claudeTranscriptRoots } from "./claude-location.js"
-import { lstat, realpath, stat, rm } from "node:fs/promises"
+import { stat, rm } from "node:fs/promises"
 import { titleFrom, type DecodedBlock, type Thread, type DecodedEntry, type ThreadRef, type ThreadTail, type UnreadRecord } from "../format.js"
 import {
   createJsonlFollower,
@@ -608,7 +607,7 @@ export class ClaudeProvider implements SessionProvider {
 
   /** Its subagents, from the transcripts beside it and the calls that started them. */
   async children(path: string): Promise<ChildTranscript[] | null> {
-    if (!path.endsWith(".jsonl") || claudeChildPath(path, this.roots()) || !this.roots().some((root) => sessionPathBelow(root, path))) return null
+    if (!path.endsWith(".jsonl") || claudeChildPath(path, this.roots()) || !this.roots().some((root) => path.startsWith(`${root}/`))) return null
     return this.childLinks.list(path)
   }
 
@@ -628,22 +627,10 @@ export class ClaudeProvider implements SessionProvider {
     return [{ name: "claude", path: basename(root) === "projects" ? dirname(root) : root }]
   }
 
-  private async transcript(path: string) {
-    if (!path.endsWith(".jsonl")) return null
-    const id = basename(path, ".jsonl")
-    if (!id || id === "." || id === "..") return null
-    const root = this.roots().find(candidate => sessionPathBelow(candidate, path))
-    if (!root) return null
-    // Account roots can be links. A nested link cannot claim another store's transcripts.
-    const [home, parent] = await Promise.all([root, dirname(path)].map(folder => realpath(folder).catch(() => null)))
-    if (!home || !parent || (home !== parent && !sessionPathBelow(home, parent))) return null
-    return { root, id }
-  }
-
   async records(path: string): Promise<SessionRecords | null> {
-    const transcript = await this.transcript(path)
-    if (!transcript || !(await lstat(path).catch(() => null))?.isFile()) return null
-    const { id, root } = transcript
+    const root = this.roots().find((candidate) => path.startsWith(`${candidate}/`))
+    if (!root || !path.endsWith(".jsonl") || !(await stat(path).catch(() => null))?.isFile()) return null
+    const id = basename(path, ".jsonl")
     const files = [path, ...await filesUnder(path.slice(0, -".jsonl".length))]
     const config = basename(root) === "projects" ? dirname(root) : root
     if (config !== root) {
@@ -657,12 +644,15 @@ export class ClaudeProvider implements SessionProvider {
 
   /** Remove a session file; Claude Code keeps no index that names it. */
   async remove(path: string): Promise<boolean> {
-    const transcript = await this.transcript(path)
-    if (!transcript) return false
+    if (
+      !this.roots().some((root) => path.startsWith(`${root}/`)) ||
+      !path.endsWith(".jsonl")
+    )
+      return false
     await rm(path, { force: true })
     // The folder beside it named for the session is the session's own: its subagents' transcripts and the tool
     // results Claude Code kept out of the transcript. Left behind, nothing lists or removes them.
-    await rm(join(dirname(path), transcript.id), { recursive: true, force: true })
+    await rm(join(dirname(path), basename(path, ".jsonl")), { recursive: true, force: true })
     return true
   }
 

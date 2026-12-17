@@ -1,15 +1,5 @@
 import { realpathSync } from "node:fs"
-import { basename, dirname, join, sep } from "node:path"
-
-/** Match local Session paths on component boundaries. Only the suffix used for
- * pattern matching uses slashes. The catalog keeps the exact native path. */
-export function sessionPathBelow(root: string, path: string, separator = sep): string | undefined {
-  if (!path.startsWith(root) || (path[root.length] !== separator && path[root.length] !== "/")) return
-  const rest = path.slice(root.length + 1)
-  const below = separator === "/" ? rest : rest.replaceAll(separator, "/")
-  if (!below || below.startsWith("/") || below.endsWith("/") || below.includes("//") || /(?:^|\/)\.{1,2}(?:\/|$)/.test(below)) return
-  return below
-}
+import { basename, dirname, join } from "node:path"
 
 /**
  * `path` read through every link on its way, as far as it exists: the longest part of it that exists resolved
@@ -42,9 +32,9 @@ export function throughLinks(path: string): string {
 export function underRoots(path: string, roots: readonly string[]): string | undefined {
   const real = throughLinks(path)
   for (const root of roots) {
-    if (real === root || sessionPathBelow(root, real)) return real
+    if (real === root || real.startsWith(`${root}/`)) return real
     const realRoot = throughLinks(root)
-    if (realRoot !== root && (real === realRoot || sessionPathBelow(realRoot, real))) return root + real.slice(realRoot.length)
+    if (realRoot !== root && (real === realRoot || real.startsWith(`${realRoot}/`))) return root + real.slice(realRoot.length)
   }
   return undefined
 }

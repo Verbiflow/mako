@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto"
-import { isAbsolute, join, posix, relative, sep, win32 } from "node:path"
-import { sessionPathBelow } from "./linked-paths.js"
+import { isAbsolute, join, relative, sep } from "node:path"
 import type { RecordRoot } from "./harness-records.js"
 
 /**
@@ -47,7 +46,7 @@ export function splitQualified(qualified: string) {
   const root = qualified.slice(0, colon)
   const below = qualified.slice(colon + 1)
   const parts = below.split("/")
-  if (colon < 1 || !ROOT_NAME.test(root) || !below || isAbsolute(below) || (sep === "\\" && below.includes("\\")) || parts.some((part) => part === ".." || part === "." || part === ""))
+  if (colon < 1 || !ROOT_NAME.test(root) || !below || isAbsolute(below) || parts.some((part) => part === ".." || part === "." || part === ""))
     throw new Error(`${qualified} isn't a path inside a record root`)
   return { root, below }
 }
@@ -87,19 +86,16 @@ export class RootPlaces {
 
   constructor(source: { home: string; roots: ReadonlyMap<string, string> }, destination: { home: string; roots?: readonly RecordRoot[] }) {
     const named = rootFolders(destination.roots ?? [])
-    // Layouts can arrive from another OS. Interpret the source before joining on this machine.
-    const origin = source.home.startsWith("/") ? posix : win32
     for (const [name, from] of source.roots) {
-      const relativePath = origin.relative(source.home, from)
-      const below = relativePath.split(origin.sep).join("/")
-      const underHome = below !== ".." && !below.startsWith("../") && !origin.isAbsolute(relativePath) && !below.includes("\\")
+      const below = relative(source.home, from)
+      const underHome = below !== ".." && !below.startsWith(`..${sep}`) && !isAbsolute(below)
       const to = named.get(name) ?? (underHome ? join(destination.home, below) : undefined)
       if (to === undefined) {
         this.missing.push({ root: name, reason: `The session's ${name} records were kept at ${from}, outside its home ${source.home}, and the restore names no folder for them` })
         continue
       }
       this.folders.set(name, to)
-      if (to !== from) this.moves.push({ from: from.split(origin.sep).join("/"), to })
+      if (to !== from) this.moves.push({ from, to })
       if (underHome && below !== "") this.homed.push({ below, to })
     }
     // A root the destination names has its place there, whether or not the session's layout kept it.
@@ -114,21 +110,18 @@ export class RootPlaces {
 
   /** A path into the source's own records, as it is in the destination; any other value is left as it is. */
   moved(value: string): string {
-    const path = value.startsWith("/") ? value : win32.isAbsolute(value) ? value.replaceAll("\\", "/") : undefined
-    if (!path || (sep === "\\" && path.includes("\\"))) return value
     for (const { from, to } of this.moves) {
-      if (path === from) return to
-      const suffix = sessionPathBelow(from, path, "/")
-      if (suffix) return join(to, suffix)
+      if (value === from) return to
+      if (value.startsWith(`${from}/`)) return `${to}${value.slice(from.length)}`
     }
     // Written in another home: the root's place under it, after an absolute home.
+    if (!isAbsolute(value)) return value
     for (const { below, to } of this.homed) {
-      const at = path.indexOf("/" + below)
+      const at = value.indexOf(`${sep}${below}`)
       if (at <= 0) continue
-      const root = path.slice(0, at + 1 + below.length)
-      if (path === root) return to
-      const suffix = sessionPathBelow(root, path, "/")
-      if (suffix) return join(to, suffix)
+      const after = value.slice(at + 1 + below.length)
+      if (after !== "" && !after.startsWith(sep)) continue
+      return `${to}${after}`
     }
     return value
   }
