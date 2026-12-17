@@ -8,7 +8,7 @@ import { hostLog } from "../base/host-log.js"
 import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { boundTreeOf } from "./api-runs.js"
 import { publishFileSync, publisherFile } from "../base/published-files.js"
-import { sameFolder } from "../base/real-folders.js"
+import { realPath, sameFolder } from "../base/real-folders.js"
 import { sessionAccessTier, type AccessTier } from "../contracts/access.js"
 import { ACCESS_LADDER, APEX_WORD, FIN_WORD, type AgentCaller, type ThreadParent } from "../contracts/agents.js"
 import type { RoleRules } from "../contracts/fin-tuning.js"
@@ -103,7 +103,7 @@ import type { NativeAgent } from "../contracts/native-agents.js"
 import { threadHandle } from "../contracts/thread-handles.js"
 import { placeWords, sentBackMail, type AccountApex } from "./apex-mail.js"
 import { SessionIdSchema, ThreadIdSchema, type Actor } from "../contracts/thread-identity.js"
-import { projectFolder } from "../contracts/worktree-paths.js"
+import { projectFolder, projectFolderOf, worktreeIn } from "../contracts/worktree-paths.js"
 import { APEX_DECIDE, PROOF_OF_DONE } from "../contracts/children.js"
 import type { PlaceDevice } from "./agent-places.js"
 import type { RuleProposals } from "./rule-proposals.js"
@@ -1611,12 +1611,27 @@ export class Apexes {
       const folder = MemorySchema.safeParse(raw).data?.folder
       if (folder) folders.add(folder)
     }
+    // Keep every spelling the file names. Many Sessions can share a project, so resolve each additional spelling
+    // just once in this pass. The account's next check must see any worktree or symlink that moved meanwhile.
     const worktrees = this.store()?.worktrees()
+    const candidates = new Set<string>()
     for (const summary of this.deps.live.listed()) {
-      const folder = summary.elsewhere ? undefined : projectFolder(worktrees, summary.session.cwd) ?? summary.session.cwd
-      if (folder && ![...folders].some((known) => sameFolder(known, folder))) folders.add(folder)
+      if (summary.elsewhere) continue
+      const cwd = summary.session.cwd
+      const found = worktreeIn(worktrees, cwd)
+      const folder = found ? projectFolderOf(found, cwd, worktrees) : cwd
+      if (folder && !folders.has(folder)) candidates.add(folder)
     }
-    return [...folders]
+    const result = [...folders]
+    if (!candidates.size) return result
+    const known = new Set(result.map(realPath))
+    for (const folder of candidates) {
+      const path = realPath(folder)
+      if (known.has(path)) continue
+      known.add(path)
+      result.push(folder)
+    }
+    return result
   }
 
   /** The person's own layers for a folder, as Settings edits them. */
