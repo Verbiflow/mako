@@ -68,8 +68,13 @@ workspace protects its parents and children on every platform.
 
 Built so far: **worktrees** (`workspaces/cold-worktrees.ts`) and **records** (`usage/cold-records.ts`, below).
 
-Each hour Mako checks up to four eligible worktrees. Records have a separate queue.
-Each background slice checks up to 24 Threads and takes up to three for verification.
+Each hour Mako reads the worktree registry once to find quiet checkouts and yields
+between groups of age checks. It checks up to 16 candidates for open files and
+active processes, stopping when it finds four to try. The next pass continues
+with the remaining candidates. An explicit storage review still shows all checkouts.
+
+Records have a separate queue. Each background slice checks up to 24 Threads and
+takes up to three for verification.
 If a backup or verification fails, Mako keeps that copy locally and gives the rest of the
 list a turn before retrying. Every pass checks activity again. A restart begins a fresh
 round with the oldest eligible items.

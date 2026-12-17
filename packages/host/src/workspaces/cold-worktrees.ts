@@ -1,8 +1,8 @@
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
 import { join, relative, sep } from "node:path"
+import { setImmediate } from "node:timers/promises"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { localWords } from "@mako/protocol/computer-words"
-import { ColdBatch } from "../base/cold-batch.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { ReclaimItem } from "../contracts/storage.js"
 import type { ThreadId } from "../contracts/thread-identity.js"
@@ -10,6 +10,8 @@ import { worktreeCheckout, type ThreadWorktree, type WorktreeRetentionSettings }
 
 /** How many checkouts one of Mako's own passes takes to the account: each is a capture and an upload. */
 const PASS_CHECKOUTS = 4
+/** Bound process and filesystem probes even when every old checkout is busy. */
+const PASS_PROBES = 16
 
 /** The account, as cold worktrees reach it: this device's checkpoints, kept by their hash. */
 export interface ColdAccount {
@@ -62,7 +64,7 @@ export class ColdWorktrees {
   readonly store = "cold"
   readonly #deps: Deps
   #pass: Promise<number> | undefined
-  readonly #batch = new ColdBatch()
+  #remaining = new Set<string>()
 
   constructor(deps: Deps) { this.#deps = deps }
 
@@ -101,15 +103,17 @@ export class ColdWorktrees {
    */
   async reclaim(items: readonly ReclaimItem[]): Promise<Map<string, true | string>> {
     const outcome = new Map<string, true | string>()
-    for (const item of items) {
-      try {
-        await this.#takeToAccount(item.path)
-        outcome.set(item.id, true)
-      } catch (error) {
-        outcome.set(item.id, error instanceof Error ? error.message : "It couldn't go to the account; it stays.")
-      }
-    }
+    for (const item of items) outcome.set(item.id, await this.#takeResult(item.path))
     return outcome
+  }
+
+  async #takeResult(path: string): Promise<true | string> {
+    try {
+      await this.#takeToAccount(path)
+      return true
+    } catch (error) {
+      return error instanceof Error ? error.message : "It couldn't go to the account; it stays."
+    }
   }
 
   /** Mako's own pass: a few cold checkouts at a time, oldest first. How many went. */
@@ -119,38 +123,117 @@ export class ColdWorktrees {
   }
 
   async #run(): Promise<number> {
-    const batch = this.#batch.take(await this.items(), PASS_CHECKOUTS)
-    const outcome = await this.reclaim(batch)
-    let went = 0
-    for (const [id, result] of outcome) {
-      if (result === true) went += 1
-      else hostLog("storage", "a cold worktree stayed", { id, why: result })
+    const start = performance.now()
+    const account = this.#deps.account()
+    if (!account || await account.unavailable()) {
+      this.#remaining.clear()
+      return 0
     }
+    const settings = await this.#deps.settings()
+    const scan = performance.now()
+    const rows = this.#deps.worktrees()
+    const candidates: Array<{ path: string; thread: ThreadId; at: number }> = []
+    // Establish age once, without building Maintenance rows. Looking up quiet time can
+    // touch several journals synchronously. Even a pass that finds nothing must yield.
+    let count = 0, started = scan
+    for (const [path, members] of this.#checkouts(rows)) {
+      if (++count > 8 || performance.now() - started >= 4) {
+        await setImmediate()
+        started = performance.now()
+        count = 1
+      }
+      const [first] = members
+      if (!first) continue
+      try {
+        const at = this.#cold(path, first.thread, settings)
+        if (at !== undefined) candidates.push({ path, thread: first.thread, at })
+      } catch { /* Unknown or explicitly kept. */ }
+    }
+    candidates.sort((a, b) => a.at - b.at)
+    // As with cold records, finish the previous round before retrying failures.
+    // Only paths survive the pass. A blocked probe also gives the next path a turn.
+    const left = candidates.filter(item => this.#remaining.has(item.path))
+    const round = left.length ? left : candidates
+    const probe = performance.now()
+    let files: Promise<string[]> | undefined
+    const openFiles = () => files ??= this.#backgroundFiles()
+    const batch: string[] = []
+    let inspected = 0
+    for (const { path, thread } of round) {
+      if (inspected === PASS_PROBES || batch.length === PASS_CHECKOUTS) break
+      inspected++
+      try {
+        await this.#available(path, thread, openFiles, rows)
+        batch.push(path)
+      } catch { /* A busy or unverifiable checkout stays. */ }
+    }
+    this.#remaining = new Set(round.slice(inspected).map(item => item.path))
+    const capture = performance.now()
+    let went = 0
+    for (const path of batch) {
+      const result = await this.#takeResult(path)
+      if (result === true) went++
+      else hostLog("storage", "a cold worktree stayed", { id: `cold:${path}`, why: result })
+    }
+    if (rows.length) hostLog("storage", "checked quiet worktrees", {
+      candidates: candidates.length, inspected, attempted: batch.length, retired: went,
+      setupMs: Math.round(scan - start), scanMs: Math.round(probe - scan),
+      probeMs: Math.round(capture - probe), transferMs: Math.round(performance.now() - capture),
+    })
     return went
   }
 
-  #checkouts(): Map<string, ThreadWorktree[]> {
+  // Most open files are outside the worktrees root. Discard them once for the
+  // preview only. Capture and retirement each read a fresh, complete list.
+  async #backgroundFiles(): Promise<string[]> {
+    const relevant: string[] = []
+    for (const [index, file] of (await this.#deps.openFiles()).entries()) {
+      if (index && index % 512 === 0) await setImmediate()
+      if (inside(this.#deps.root, file)) relevant.push(file)
+    }
+    return relevant
+  }
+
+  #checkouts(rows = this.#deps.worktrees()): Map<string, ThreadWorktree[]> {
     const groups = new Map<string, ThreadWorktree[]>()
-    for (const row of this.#deps.worktrees()) {
+    for (const row of rows) {
       const path = worktreeCheckout(row)
-      groups.set(path, [...groups.get(path) ?? [], row])
+      const group = groups.get(path)
+      if (group) group.push(row)
+      else groups.set(path, [row])
     }
     return groups
+  }
+
+  #cold(path: string, thread: ThreadId, settings: Retention) {
+    const quietAt = this.#deps.quietAt(thread)
+    if (quietAt === undefined || this.#now() - quietAt < settings.days * 86_400_000 || this.#deps.leadsOpenFins(thread)) return
+    if (settings.kept.some(kept => kept === path || inside(kept, path)) ||
+        (settings.finishedFins === false && this.#deps.closedFinished(thread))) throw new Kept("Explicitly kept.")
+    return quietAt
   }
 
   /** Why it stays (`HOT` for a hot Thread), or "" when it may go. */
   async #verdict(path: string, members: readonly ThreadWorktree[], settings: Retention, openFiles = () => this.#deps.openFiles()): Promise<string> {
     const [first] = members
     if (!first) throw new Kept("It has no repository.")
-    const quietAt = this.#deps.quietAt(first.thread)
-    if (quietAt === undefined || this.#now() - quietAt < settings.days * 86_400_000 || this.#deps.leadsOpenFins(first.thread)) return HOT
-    if (settings.kept.some(kept => kept === path || inside(kept, path)) || (settings.finishedFins === false && this.#deps.closedFinished(first.thread))) throw new Kept("Explicitly kept.")
+    if (this.#cold(path, first.thread, settings) === undefined) return HOT
+    await this.#available(path, first.thread, openFiles)
+    return ""
+  }
+
+  /** Only a preliminary background probe can reuse the initial registry. */
+  async #available(path: string, thread: ThreadId, openFiles: () => Promise<string[]>, preview?: readonly ThreadWorktree[]) {
     if (!inside(this.#deps.root, path) || (await realpath(path).catch(() => "")) !== path) throw new Kept("The checkout is outside Mako's worktrees or uses a link.")
-    if (this.#deps.worktrees().some((row) => row.thread !== first.thread && (worktreeCheckout(row) === path || inside(path, row.path)))) throw new Kept("Shared with another Thread.")
+    if ((preview ?? this.#deps.worktrees()).some((row) => row.thread !== thread && (worktreeCheckout(row) === path || inside(path, row.path)))) throw new Kept("Shared with another Thread.")
     const open = await openFiles().catch(() => null)
     if (!open) throw new Kept("Open-file state is unavailable.")
-    if (open.some((file) => file === path || inside(path, file)) || (await this.#deps.using(path)).length) throw new Kept("A process, provider, terminal or app has the checkout open.")
-    return ""
+    const occupied = "A process, provider, terminal or app has the checkout open."
+    for (const [index, file] of open.entries()) {
+      if (preview && index && index % 512 === 0) await setImmediate()
+      if (file === path || inside(path, file)) throw new Kept(occupied)
+    }
+    if ((await this.#deps.using(path)).length) throw new Kept(occupied)
   }
 
   async #takeToAccount(path: string): Promise<void> {
