@@ -168,9 +168,14 @@ test("retirement verifies both destinations and restores by exact identity only 
     } finally {
       await lock.release()
     }
+    const automatic = [{ ...ask(1)[0], background: true }]
+    const paused = scope()
+    paused.inventory.history = "paused"
+    catalog.scopeSync(paused)
+    assert.equal((await catalog.evictCold(automatic, true))[0].state, "kept")
+    catalog.scopeSync(scope())
     catalog.uploadBudget.shed(true)
     try {
-      const automatic = [{ ...ask(1)[0], background: true }]
       assert.equal((await catalog.evictCold(automatic, true))[0].state, "kept")
       assert.equal(account.calls.length, beforeBusy)
     } finally {

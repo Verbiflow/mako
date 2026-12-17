@@ -2115,7 +2115,7 @@ export class SessionCatalog {
     if (!evict) return { harness, nativeId, state: "ready", bytes: head.bytes }
 
     // Yield between requests, until the irreversible part begins. After that, finish the durable handoff.
-    const available = () => !session.background || !(this.syncScope?.paused || this.uploadBudget.shedding ||
+    const available = () => !session.background || !(this.syncScope?.paused || this.syncScope?.inventory?.history !== "on" || this.uploadBudget.shedding ||
       this.coldPulls.size || this.historyUploads().busy)
     if (!available()) return kept("Other work takes priority.", head.bytes)
     const checking = () => available() && current()
