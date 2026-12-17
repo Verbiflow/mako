@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import sharp from "sharp"
 import { createHash, randomUUID } from "node:crypto"
-import { link, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises"
+import { link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test, type TestContext } from "node:test"
 import { LINK_VERSION, Payload, PROTOCOL_VERSION, problem } from "@mako/protocol"
@@ -803,6 +803,22 @@ test("a previously paged tool image rechecks one old journal row, never treating
   }
 })
 
+// Keep the exact recorded path and bytes. Windows allows a directory junction without Developer Mode.
+async function withLinkedEvidence(path: string, check: () => Promise<void>) {
+  const windows = process.platform === "win32"
+  const original = windows ? dirname(path) : path
+  const saved = original + "-saved"
+  await rename(original, saved)
+  await symlink(saved, original, windows ? "junction" : "file")
+  try {
+    assert.notEqual(await realpath(path), path)
+    await check()
+  } finally {
+    await unlink(original)
+    await rename(saved, original)
+  }
+}
+
 test("only verified inline tool results can leave their conversation", async t => {
   const d = await pair(t)
   const { root, snapshot, read, artifacts } = await d.output()
@@ -835,10 +851,8 @@ test("only verified inline tool results can leave their conversation", async t =
   const other = join(root, "unrelated")
   await link(path, other)
   assert.ok((await lookup()).withheld)
-  await rm(path)
-  await symlink(other, path)
-  assert.ok((await lookup()).withheld)
-  await rm(path)
+  await unlink(other)
+  await withLinkedEvidence(path, async () => assert.ok((await lookup()).withheld))
   await writeFile(path, Buffer.concat([bytes, bytes]))
   assert.ok((await lookup()).withheld)
   await writeFile(path, bytes)
@@ -1545,6 +1559,13 @@ test("live desktop files use signed reads only after transcript evidence falls s
   assert.match(JSON.stringify(await d.bridge.liveFilesFind(id, "work")), /work/)
   assert.ok((await d.bridge.liveFilesGrep(id, "dirty")).total)
   assert.equal(reads(), before + 5)
+  // Folders returns while Git is still reading this checkout. The full list waits for status and untracked files.
+  const workspace = await d.router.folder(id, d.row.folder!)
+  assert.ok(workspace)
+  const listing = await workspace.call("mako:list-files", [])
+  assert.ok(listing !== "here")
+  assert.deepEqual(decodeRuntimeValue(listing.value), [{ path: "new", changed: true }, { path: "work", changed: true }])
+  assert.equal(reads(), before + 6)
   snapshot.unpair()
   await assert.rejects(d.bridge.readLiveFile(id, path), /File access denied/)
   await assert.rejects(d.bridge.liveFilesFind(id, "work"), /File access denied/)
@@ -2970,8 +2991,10 @@ test("a reported document requires the exact local Fin, both grants, its data ro
   })
   assert.ok((await d.bridge.readLiveFile(id, picture)).previewUrl?.endsWith(bytes.toString("base64")))
   const nested = join(data(child.thread), "nested")
-  await symlink(root, nested, "dir")
-  await writeFile(join(root, "report.md"), "first")
+  const outside = join(root, "outside")
+  await mkdir(outside)
+  await symlink(outside, nested, process.platform === "win32" ? "junction" : "dir")
+  await writeFile(join(outside, "report.md"), "first")
   artifact.ref = join(nested, "report.md")
   assert.ok((await d.bridge.readLiveFile(id, artifact.ref)).withheld)
   artifact.ref = path
@@ -2985,14 +3008,11 @@ test("a reported document requires the exact local Fin, both grants, its data ro
   assert.ok((await d.bridge.readLiveFile(id, path)).withheld)
   const target = join(root, "other.md")
   await writeFile(target, "first")
-  await rm(path)
-  await symlink(target, path)
-  assert.ok((await d.bridge.readLiveFile(id, path)).withheld)
+  await writeFile(path, "first")
+  await withLinkedEvidence(path, async () => assert.ok((await d.bridge.readLiveFile(id, path)).withheld))
   artifact.ref = target
   assert.ok((await d.bridge.readLiveFile(id, target)).withheld)
   artifact.ref = path
-  await rm(path)
-  await writeFile(path, "first")
   assert.equal((await d.bridge.readLiveFile(id, path)).contents, "first")
   await d.offline()
   assert.equal((await d.bridge.readLiveFile(id, path)).contents, "first")
