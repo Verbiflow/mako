@@ -92,6 +92,7 @@ export class Updates {
   private lifecycle: AutoUpdateLifecycle | null = null
   /** A locally signed install building and installing the upstream by itself, once `start` has made it. */
   private auto: LocalAutoUpdates | null = null
+  private stopped = false
 
   constructor({ environment, git, emit, desktop, writers, prefetch, linux, idleSeconds }: UpdatesOptions) {
     this.linux = linux
@@ -210,6 +211,7 @@ export class Updates {
     const local = new LocalUpdates(this.git, join(this.environment.dataRoot, "updates"), identity, () => this.installationChanged(), this.environment.build.makoBuild ?? null, this.writers ? { writers: this.writers } : {})
     this.local = local
     void local.load().then(() => {
+      if (this.stopped) return
       this.startAutomatic(local)
       this.installationChanged()
       // Where the checkout stands, from what it last fetched; Settings › Maintenance fetches when it opens.
@@ -304,7 +306,14 @@ export class Updates {
     return Promise.race([linux.check(), new Promise<UpdateState>((resolve) => setTimeout(() => resolve(linux.state()), LINUX_ANSWER_MS).unref())])
   }
 
+  /** Quitting closes the work store the installer reads to decide whether the Mac is quiet. */
+  async stop(): Promise<void> {
+    this.stopped = true
+    await this.auto?.stop()
+  }
+
   private installationChanged(): void {
+    if (this.stopped) return
     this.fetchNextBuilds()
     this.auto?.builderChanged()
     this.emit({ type: "installation", installation: this.installation() })

@@ -379,7 +379,9 @@ For local follow-ups, `agents_send` returns the request ID and, when known, how 
 continued. `reuse` uses the running session, `reopen` resumes it and `fresh` starts a session with
 the Thread's transcript. A queued or uncertain delivery can still be pending. Check the Fin's report
 before sending more work. If the session cannot open, the refusal explains why. Stop on a Fin row
-applies only to the attempt shown when the press began.
+applies only to the attempt shown when the press began. If its device is unreachable,
+Mako keeps one pending stop across restarts. Further attempts leave that record
+unchanged until the device answers.
 
 When a local supervisor finishes, the nearest surviving Thread sees its helpers' unanswered
 decisions at the next prompt. Use the helper's exact Thread ID as `to` and the report ID as

@@ -8657,8 +8657,11 @@ export class Agents implements AgentOperations, ConversationChildren {
       // Its device answered that it won't: there's nothing to keep.
       if (answer.refused !== "place-unavailable" && answer.refused !== "unavailable") return { refused: answer.refused, why: answer.why }
       const name = edge.placed ? placeName(edge.placed.target) : "its device"
-      store.keepPlaced(edge.child, { stop: edge.placed?.stop ?? { at: this.now(), why: why.slice(0, 2_000) } })
-      hostLog("agents", "stop kept", { op: edge.op, child: edge.child, place: edge.asked.place ?? "", refused: answer.refused })
+      // A retry while the owner is away must not rewrite the same edge and invalidate the Session inventory.
+      if (!edge.placed?.stop) {
+        store.keepPlaced(edge.child, { stop: { at: this.now(), why: why.slice(0, 2_000) } })
+        hostLog("agents", "stop kept", { op: edge.op, child: edge.child, place: edge.asked.place ?? "", refused: answer.refused })
+      }
       return { pending: `${name} can't be reached now, so ${edge.name} isn't stopped yet and may be at work there. The stop is kept: it goes once ${name} answers. ${answer.why}` }
     }
     const shut = edge.closedAt === undefined ? store.keepEdge({ ...edge, closedAt: this.now(), closedReason: stopReason(why) }) : edge

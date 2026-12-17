@@ -590,7 +590,14 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
     clearTimeout(agentViewsIdle)
     guardDeskNavigation(window.webContents, isDeskUrl, (url) => hostLog("desktop", "blocked agent view navigation", { url }))
   } else {
-    if (taskbar) window.setAppDetails(taskbar.details)
+    if (taskbar) {
+      window.setAppDetails(taskbar.details)
+      // Only this desk has caption buttons. Hidden agent views use the same preload without an overlay.
+      window.webContents.ipc.on("mako:window-theme", (_event: IpcMainEvent, ...raw: unknown[]) => {
+        const theme = WindowThemeSchema.safeParse(raw)
+        if (theme.success && !window.isDestroyed()) window.setTitleBarOverlay({ ...DESK_TITLE_BAR_OVERLAY[theme.data[0]] })
+      })
+    }
     watchRendererHealth(window, crashes, { closing: () => shuttingDown || closingLocally || shutdownAction !== null })
     trackCover(window)
   }
@@ -735,12 +742,6 @@ async function start() {
         hostWarn("desktop", "could not register for sign-in", { reason: error instanceof Error ? error.message : String(error) })
       }
     }
-    // The caption buttons follow the renderer's theme, which the preload reports (`electron/preload.ts`).
-    ipcMain.on("mako:window-theme", (event: IpcMainEvent, ...raw: unknown[]) => {
-      const window = BrowserWindow.fromWebContents(event.sender)
-      const theme = WindowThemeSchema.safeParse(raw)
-      if (window && !window.isDestroyed() && theme.success) window.setTitleBarOverlay({ ...DESK_TITLE_BAR_OVERLAY[theme.data[0]] })
-    })
     if (link) openDeepLink(link)
   }
   app.on("browser-window-focus", (_event, window) => { if (!agentViews.has(window.webContents.id)) lastPersonWindow = window.webContents.id })
