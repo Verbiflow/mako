@@ -155,7 +155,10 @@ The optional listed source stays on the requesting desktop and is removed from t
 
 Opening the rail menu for a Thread on another device reads its controls from the owner. The account
 list keeps supplying status and attention for an unopened Session. Opening the conversation starts
-its live stream. Switching away releases the focus lease used for Fin results while the stream keeps
+its live stream. While that stream is active, the host marks sidebar updates so changes to a
+Thread’s title or list of Fins leave the confirmed transcript in place. Repeated listings can
+still indicate new queued messages. The open view checks those in the background, combining
+changes during a read into one follow-up. A reconnect or a change of owner requires a fresh read. Switching away releases the focus lease used for Fin results while the stream keeps
 delivering background updates.
 
 After a move, a desktop can still ask the previous owner for history or prompt versions. The previous

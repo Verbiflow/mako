@@ -144,6 +144,27 @@ async function check() {
     await until("!document.querySelector('[data-sonner-toast]')")
     await evaluate(`(async()=>{const {hydrateLive}=await import('/src/state/live-recovery.ts');for(let i=0;i<5;i++)await hydrateLive(window.refreshFixture[0].session.id)})()`)
     assert.equal(await evaluate("document.querySelectorAll('[data-sonner-toast]').length"),0)
+    // A sidebar update and a pending queue refresh must both leave the first answer readable.
+    await evaluate(`(async()=>{
+      const {acpStore}=await import('/src/state/acp-state.ts')
+      const {applyLiveSnapshot,listLive}=await import('/src/state/live-recovery.ts')
+      const fixture=window.refreshFixture[1]
+      const source={account:'account',device:'peer',session:'session',thread:'thread',conversation:fixture.session.id,generation:1}
+      const row={...fixture,threadId:source.thread,sessionId:source.session,rail:{source},accountListed:true,elsewhere:'Studio',
+        session:{...fixture.session,connection:'connected',status:'ready'},revision:10}
+      listLive([row])
+      acpStore.set({activeKey:row.session.id})
+      const answer={...row,blocks:[{type:'text',text:'The saved result is ready.'}],
+        history:{token:'view',blockStart:0,blockEnd:1,turnStart:0,earlierRequests:[],before:null}}
+      applyLiveSnapshot(answer)
+      window.mako.liveSnapshot=()=>new Promise(resolve=>{window.finishRefresh=()=>resolve(answer)})
+      listLive([{...row,railOnly:true,epoch:undefined,revision:0,threadTitle:'Updated project'}])
+      listLive([row])
+    })()`)
+    await until("!!window.finishRefresh && document.body.innerText.includes('The saved result is ready.')")
+    await capture('reading-during-refresh.png')
+    assert.equal(await evaluate("document.body.innerText.includes('Loading history from')"),false)
+    await evaluate('window.finishRefresh()')
     console.log('PASS: all-six outages create zero restore toasts; one shared banner, successful restoration, genuine size error once, no per-batch refetch and dismissal preserved')
   } finally { clearTimeout(timer);w.destroy();app.quit() }
 }
