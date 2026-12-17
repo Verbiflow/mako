@@ -609,9 +609,15 @@ async function main() {
 
     // A grant whose binding isn't running a turn reads nothing.
     const stale = await connect(bB, idB)
-    const denied = Result.parse(await stale.callTool({ name: "thread_history", arguments: { action: "turns" } }))
-    assert.ok(denied.isError && /no longer owns an active turn/.test(denied.content[0]!.text), "a grant without a running turn is refused")
-    await stale.close()
+    try {
+      await assert.rejects(
+        stale.callTool({ name: "thread_history", arguments: { action: "turns" } }),
+        /no longer owns an active turn/,
+        "a stale grant is refused before the history tool runs",
+      )
+    } finally {
+      await stale.close()
+    }
 
     // Bad input says what it takes.
     const badRange = await call({ action: "read", turns: "9" })
