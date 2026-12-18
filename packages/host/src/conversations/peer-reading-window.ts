@@ -887,6 +887,12 @@ export class PeerReadingWindow {
     const saved = this.#store.save(job.id, row, page, Date.now(), job.earlier, outputs, attempt.stats, prefix)
     if (confirmed && saved?.headBytes)
       job.prefix = { stamp: saved.stamp, token, pages: saved.pages, headBytes: saved.headBytes, mask, enrollment }
+    // A listing can catch up to a revision we have already saved. Keep our
+    // own proof only if the owner returned that exact token again and no
+    // other writer advanced the saved span. Never adopt one from disk.
+    else if (confirmed && saved && prior && prior.token === token && prior.mask === mask && prior.enrollment === enrollment &&
+        saved.stamp === prior.stamp && saved.pages === prior.pages)
+      job.prefix = prior
     else if (saved && prior && job.earlier?.input.token === prior.token && saved.pages === prior.pages + 1 && saved.stamp === prior.stamp)
       job.prefix = { ...prior, pages: saved.pages }
     return saved

@@ -299,6 +299,12 @@ old head. The viewer checks its own contiguous span, the exact displacement of a
 most one full page and the current owner cursor. Both ends check that their masking
 rules still match. Normal access and roster checks still apply.
 
+A memory sweep retires the owner's proof when it replaces an entry with one
+backed by the journal. Visiting an inline entry or an already paged entry changes
+nothing. When a listing catches up to a revision the viewer has already saved,
+the viewer can keep its own proof only if the owner confirms the same token and
+the saved generation and page count still match. A disk hit alone cannot do this.
+
 A single transaction replaces the newest page, saves any displaced entries and
 retires all file references and open readers. Older bodies keep their physical
 positions. A writable SQLite view translates them to end-relative offsets for
