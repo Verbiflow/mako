@@ -263,3 +263,75 @@ test("an owner proof miss keeps its own correlation after routine head suppressi
   assert.equal(f.lines.filter(item => item.proofMiss === "paged").length, 3)
   assert.ok(!JSON.stringify(f.lines).includes(first.prefix.token))
 })
+
+for (const pressure of ["foreground", "memory"] as const)
+  test(`a fresh owner can certify an unchanged span after ${pressure} pressure without reopening an expired cursor`, async t => {
+    const f = fixture(t)
+    const first = await f.read({ ...head, prefix: true })
+    assert.ok(first.prefix)
+    const token = first.prefix.token
+    if (pressure === "memory") {
+      // Count a heavy snapshot using one shared allocation, outside its returned head.
+      const entry = { type: "text" as const, text: "x".repeat(1024 * 1024) }
+      f.reader.capture({ ...f.view, session: { ...f.view.session, id: randomUUID() },
+        blocks: [...Array.from({ length: 65 }, () => entry), ...f.view.blocks] })
+    }
+    for (let i = 0; i < 12; i++) {
+      const before = { ...f.view }
+      f.view.revision++
+      f.view.blocks = before.blocks.with(-1, { type: "text", text: String(i) })
+      advancePrefix(before, f.view, before.blocks.length - 1)
+      if (pressure === "foreground" && i < 4) f.reader.capture({ ...f.view })
+    }
+    const expired = { kind: "earlier", passive: "peer", token, before: { blocks: 85, base: 0 } } as const
+    await assert.rejects(f.read(expired), { message: HISTORY_VIEW_EXPIRED })
+    assert.equal(f.lines.at(-1)?.reason, pressure === "memory" ? "memory" : "replaced")
+    const reply = await f.read({ ...head, prefix: token })
+    assert.equal(reply.prefix?.prior, token)
+    assert.equal(f.lines.find(line => line.proofFrom)?.proofFrom, pressure === "memory" ? "memory" : "replaced")
+    await assert.rejects(f.read(expired), { message: HISTORY_VIEW_EXPIRED })
+  })
+
+for (const [event, why] of [
+  ["page", "paged"], ["release", "released"], ["reload", "loaded"], ["hidden", "changed"],
+  ["gap", "untracked"], ["epoch", "identity"], ["grant", "scope"], ["device", "scope"],
+  ["base", "base"], ["idle", "idle"], ["other reader", "missing"], ["mark limit", "mark-lost"],
+] as const) test(`eviction leaves no usable proof across ${event}`, async t => {
+  const f = fixture(t)
+  const first = await f.read({ ...head, prefix: true })
+  assert.ok(first.prefix)
+  const input = { ...head, prefix: first.prefix.token }
+  const revise = () => {
+    const before = { ...f.view }
+    const at = event === "hidden" ? 45 : before.blocks.length - 1
+    f.view.revision++
+    f.view.blocks = before.blocks.with(at, { type: "text", text: "revision" })
+    if (event !== "gap") advancePrefix(before, f.view, at)
+  }
+  for (let i = 0; i < 4; i++) {
+    revise()
+    if (event === "mark limit") await f.read({ ...head, prefix: true })
+    else f.reader.capture({ ...f.view })
+  }
+  await assert.rejects(f.read({ kind: "earlier", token: first.prefix.token, before: { blocks: 85, base: 0 } }),
+    { message: HISTORY_VIEW_EXPIRED })
+  if (event === "page") f.reader.paged(f.id)
+  if (event === "release") f.reader.released(f.id)
+  if (event === "reload") f.reader.loaded(f.id)
+  if (event === "epoch") f.view.epoch = randomUUID()
+  if (event === "grant") f.owner.enrollment = "changed"
+  if (event === "base") f.view.baseCoveredBlocks = 1
+  if (event === "idle") {
+    const later = Date.now() + 610_000
+    t.mock.method(Date, "now", () => later)
+  }
+  revise()
+  const correlation = randomUUID()
+  const reader = event === "other reader" ? new LiveHistoryReader() : f.reader
+  const result = await withHostClient("gateway:desktop:" + (event === "device" ? "other" : privateText),
+    () => readPeerChunk(f.access, f.id, input, (published, grant, scope) =>
+      reader.read(f.id, input, async () => ({ ...f.view }), undefined, undefined, published, grant, scope)), true, correlation)
+  assert.ok(result.prefix)
+  assert.equal(result.prefix.prior, undefined)
+  assert.equal(f.lines.find(line => line.correlationId === correlation)?.proofMiss, why)
+})

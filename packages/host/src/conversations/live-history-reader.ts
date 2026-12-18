@@ -46,7 +46,44 @@ interface View {
   mergedBytes?: number
   recheck?: ColdView["recheck"]
   prior?: string[]
-  prefix?: false | { mark: ReturnType<typeof markPrefix>; scope: string; mask: WrittenMask; token: string }
+  prefix?: false | PrefixProof
+}
+
+// A journal mark can outlive its display view. Never pin the snapshot, its
+// native history or a mask through this binding. A collected object cannot
+// match a missing one. Only the owning reader can look up its tokens.
+interface PrefixProof {
+  mark: ReturnType<typeof markPrefix>
+  token: string
+  scope: string
+  mask: WeakRef<object> | "unmasked"
+  id: string
+  epoch: LiveSnapshot["epoch"]
+  threadId: LiveSnapshot["threadId"]
+  sessionId: LiveSnapshot["sessionId"]
+  harness: LiveSnapshot["session"]["harness"]
+  nativeId: LiveSnapshot["session"]["nativeId"]
+  base: WeakRef<object> | null
+  baseSource?: WeakRef<object>
+  baseCoveredBlocks?: number
+  baseLiveStart?: number
+}
+
+function sameMask(proof: PrefixProof, mask: WrittenMask): boolean {
+  return (proof.mask === "unmasked" ? proof.mask : proof.mask.deref()) === mask
+}
+
+function sameBase(proof: PrefixProof, snapshot: LiveSnapshot): boolean {
+  return (proof.base ? !!snapshot.base && proof.base.deref() === snapshot.base : snapshot.base === null) &&
+    (proof.baseSource ? !!snapshot.baseSource && proof.baseSource.deref() === snapshot.baseSource : snapshot.baseSource === undefined) &&
+    proof.baseCoveredBlocks === snapshot.baseCoveredBlocks && proof.baseLiveStart === snapshot.baseLiveStart
+}
+
+interface LostView {
+  why: ViewLoss
+  at: number
+  proof?: PrefixProof & { used: number }
+  invalidated?: ProofMiss
 }
 
 /** A parent can gain or lose Fins without another journal write, including while it stays cold. */
@@ -139,7 +176,7 @@ export class LiveHistoryReader {
   private readonly held?: (id: string) => LiveSnapshot | undefined
   /** The last cold view of conversation `id`'s journal file `key` was let go (`JournalReclaims.released`). */
   private readonly coldReleased?: (key: string, id: string) => void
-  private readonly gone = new Map<string, { why: ViewLoss; at: number }>()
+  private readonly gone = new Map<string, LostView>()
   private pruned = 0
   /** A weighing of the views a capture asked for, still to run (`pruneSoon`). */
   private pruneDue?: ReturnType<typeof setImmediate>
@@ -158,6 +195,7 @@ export class LiveHistoryReader {
    * what memory keeps of the conversation, not its whole history again.
    */
   paged(id: string): void {
+    this.invalidateProofs(id, "paged")
     const held = this.held?.(id)
     for (const view of this.views.values()) {
       if (view.id !== id) continue
@@ -173,6 +211,7 @@ export class LiveHistoryReader {
    * written, and a window reading one reads the conversation again, from memory.
    */
   loaded(id: string): void {
+    this.invalidateProofs(id, "loaded")
     for (const [token, view] of Array.from(this.views)) if (view.id === id && view.cold) this.letGo(token, view, "loaded")
   }
 
@@ -212,6 +251,7 @@ export class LiveHistoryReader {
 
   /** Conversation `id` was let go: its views go with it, and a window reading one reads the conversation again. */
   released(id: string): void {
+    this.invalidateProofs(id, "released")
     for (const [token, view] of Array.from(this.views)) if (view.id === id) this.letGo(token, view, "released")
   }
 
@@ -341,13 +381,20 @@ export class LiveHistoryReader {
     if (view.cold) return miss("cold")
     const snapshot = view.snapshot
     const mark = markPrefix(snapshot, blockStart)
-    view.prefix ??= { mark, scope, mask, token }
+    view.prefix ??= {
+      mark, scope, token, mask: mask === "unmasked" ? mask : new WeakRef(mask),
+      id: view.id, epoch: snapshot.epoch, threadId: snapshot.threadId, sessionId: snapshot.sessionId,
+      harness: snapshot.session.harness, nativeId: snapshot.session.nativeId,
+      base: snapshot.base && new WeakRef(snapshot.base), baseSource: snapshot.baseSource && new WeakRef(snapshot.baseSource),
+      baseCoveredBlocks: snapshot.baseCoveredBlocks, baseLiveStart: snapshot.baseLiveStart,
+    }
     const proof = view.prefix
     if (!proof) return miss("paged")
-    if (proof.mask !== mask) return miss("mask")
+    if (!sameMask(proof, mask)) return miss("mask")
     if (proof.scope !== scope) return miss("scope")
     if (proof.token !== token) return miss("roster-replaced")
     if (proof.mark !== mark) return miss("mark-lost")
+    if (!sameBase(proof, snapshot)) return miss("base")
     const fresh = { prefix: { token } }
     if (asked === true || asked === token) return fresh
     const gap = (why: ProofMiss) => {
@@ -355,22 +402,23 @@ export class LiveHistoryReader {
       return fresh
     }
     const prior = this.views.get(asked)
-    if (!prior) return gap(this.gone.get(asked)?.why ?? "missing")
-    if (!prior.prefix) return gap(prior.prefix === false ? "paged" : "missing")
-    const old = prior.snapshot
-    if (prior.prefix.token !== asked) return gap("roster-replaced")
-    if (prior.prefix.scope !== scope) return gap("scope")
-    if (prior.prefix.mask !== mask) return gap("mask")
-    if (Date.now() - prior.used > IDLE_MS) return gap("idle")
-    if (prior.id !== view.id || old.epoch !== snapshot.epoch || old.threadId !== snapshot.threadId ||
-        old.sessionId !== snapshot.sessionId || old.session.harness !== snapshot.session.harness ||
-        old.session.nativeId !== snapshot.session.nativeId) return gap("identity")
-    if (old.revision >= snapshot.revision) return gap("revision")
-    if (old.base !== snapshot.base || old.baseSource !== snapshot.baseSource ||
-        old.baseCoveredBlocks !== snapshot.baseCoveredBlocks || old.baseLiveStart !== snapshot.baseLiveStart) return gap("base")
-    const reason = prefixGap(snapshot, prior.prefix.mark, blockStart)
+    const loss = prior ? undefined : this.gone.get(asked)
+    const old = prior?.prefix ?? loss?.proof
+    if (!old) return gap(old === false ? "paged" : loss?.invalidated ?? loss?.why ?? "missing")
+    if (old.token !== asked) return gap("roster-replaced")
+    if (old.scope !== scope) return gap("scope")
+    if (!sameMask(old, mask)) return gap("mask")
+    const used = prior?.used ?? loss?.proof?.used
+    if (used === undefined || Date.now() - used > IDLE_MS) return gap("idle")
+    if (old.id !== view.id || old.epoch !== snapshot.epoch || old.threadId !== snapshot.threadId ||
+        old.sessionId !== snapshot.sessionId || old.harness !== snapshot.session.harness ||
+        old.nativeId !== snapshot.session.nativeId) return gap("identity")
+    if (old.mark.born >= snapshot.revision) return gap("revision")
+    if (!sameBase(old, snapshot) || (prior && !sameBase(old, prior.snapshot))) return gap("base")
+    const reason = prefixGap(snapshot, old.mark, blockStart)
     if (reason) return gap(reason)
-    const count = blockStart - prior.prefix.mark.start
+    if (loss) path.proofFrom = loss.why
+    const count = blockStart - old.mark.start
     // Never give a fixed-boundary reader a shifted proof.
     return count ? { shift: [asked, count] } : { prefix: { token, prior: asked } }
   }
@@ -553,12 +601,25 @@ export class LiveHistoryReader {
       if (!this.holds(view.cold.key)) this.coldReleased?.(view.cold.key, view.id)
     }
     for (const alias of view.prior ?? []) this.rememberLoss(alias, why)
-    this.rememberLoss(token, why)
+    this.rememberLoss(token, why, view)
   }
 
-  /** Keep only enough local evidence to explain a subsequent failed read. */
-  private rememberLoss(token: string, why: ViewLoss): void {
-    this.gone.set(token, { why, at: Date.now() })
+  private invalidateProofs(id: string, reason: "paged" | "loaded" | "released"): void {
+    for (const loss of this.gone.values()) {
+      if (loss.proof?.id !== id) continue
+      loss.proof = undefined
+      loss.invalidated = reason
+    }
+  }
+
+  // Reuse the bounded loss index. Only display pressure may leave a proof,
+  // never an alias or a cursor that could read the discarded snapshot.
+  private rememberLoss(token: string, why: ViewLoss, view?: View): void {
+    const loss: LostView = { why, at: Date.now() }
+    if ((why === "memory" || why === "replaced") && view && !view.cold && view.prefix &&
+        view.prefix.token === token && loss.at - view.used <= IDLE_MS && sameBase(view.prefix, view.snapshot))
+      loss.proof = { ...view.prefix, used: view.used }
+    this.gone.set(token, loss)
     if (this.gone.size > GONE_KEPT) this.gone.delete(this.gone.keys().next().value!)
   }
 

@@ -15,6 +15,7 @@ export type ProofMiss = ViewLoss | "scope" | "mask" | "boundary" | "cold" | "cur
   "untracked" | "mark-lost" | "changed" | "identity" | "base" | "revision" | "multipart" | "ineligible"
 export interface HistorySource {
   proofMiss?: ProofMiss
+  proofFrom?: ViewLoss
   source?: "resident" | "cold" | "rechecked" | "retained" | "prior-roster" | "native"
 }
 
@@ -64,7 +65,7 @@ export function historyReading(owner: Owner, input: LiveHistoryRead, started: nu
   }
   const lane = [route, page, mode, depth > 0].join("/")
   const recovered = success && bucket.failed.delete(lane)
-  const key = [lane, reading.stage, reading.source, reading.outcome, reading.reason, recovered].join("/")
+  const key = [lane, reading.stage, reading.source, reading.outcome, reading.reason, reading.proofFrom, recovered].join("/")
   // Reserve four of the twelve ready lines for the exact calls that could
   // lose older pages, even when ordinary heads have already coalesced.
   if (success && reading.proofMiss) {
@@ -87,7 +88,8 @@ export function historyReading(owner: Owner, input: LiveHistoryRead, started: nu
   hostLog("history", "owner history", {
     op: "host.live-read",
     route, page, mode, depth, stage: reading.stage, outcome: reading.outcome, reason: reading.reason,
-    source: reading.source, proofMiss: reading.proofMiss, items: reading.items, goneMs: reading.goneMs, elapsedMs: Math.round(now - started),
+    source: reading.source, proofMiss: reading.proofMiss, proofFrom: reading.proofFrom,
+    items: reading.items, goneMs: reading.goneMs, elapsedMs: Math.round(now - started),
     ...recovered && { afterFailure: true },
     suppressed: bucket.suppressed,
   })
