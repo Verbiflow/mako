@@ -45,6 +45,13 @@ Each pass checks eligibility again and leaves anything needing approval alone.
 | Rewind checkpoints | The oldest settled ones past the 8 GiB budget. This includes checkpoints of removed worktrees and moved branches. Looked at ten minutes after Mako starts, hourly, after turns settle and before each checkpoint; a store over its budget is brought under it in passes seconds apart. | |
 | Update builds | A private build copy no build used for two weeks. | |
 
+The worktree plan checks the quiet days before asking Git. A recent Thread, checkout or file
+can already explain why a checkout stays. The default background pass leaves a recently
+finished Thread's installs alone and skips walking its folder. A preview still checks for
+installs, and the settings that remove packages can reclaim them independently.
+The plan shares one open-file list when needed. Each removal checks open files again,
+and checkout removal repeats the Git and quiet-day checks.
+
 A retired worktree comes back by itself: the next message to its Thread makes it again at its path.
 It returns on its branch, or at its commit if the branch was deleted.
 A checkout of several repositories comes back all or nothing.
