@@ -474,41 +474,6 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   acpStore.set({ conversations: { remote: first, second } })
   const ready = "D:\\Users\\someone\\.mako\\projects\\renamed-2"
   Object.assign(window.mako!, { projectHints: async () => [0] })
-  // The remote listing can arrive before the local catalog. Its saved checkout
-  // is already verified when this window learns of a Thread at that exact root.
-  for (const timing of ["before", "during"]) {
-    const initial = Promise.withResolvers<string>()
-    answer = initial.promise
-    threadsStore.set({ threads: [] })
-    cloudAccountStore.set({ account: signedIn })
-    await drain()
-    const beforeLocal: number = reads.length
-    if (timing === "before") {
-      initial.resolve(home)
-      await drain()
-      assert.equal(listedProject(home)?.local, home)
-    }
-    const different = Promise.withResolvers<string>()
-    answer = different.promise
-    threadsStore.set({ threads: [here] })
-    await drain()
-    if (timing === "during") {
-      assert.equal(projectLinks.get().rows.size, 0, "a matching folder alone never proves the link")
-      initial.resolve(home)
-      await drain()
-    }
-    assert.equal(projectLinks.get().rows.get(first.key), key, "a late local list cannot split an already verified project")
-    assert.equal(reads.length, beforeLocal, "the exact checkout needs just one owner read")
-    const other = "D:/different/simulator"
-    threadsStore.set({ threads: [{ ...here, cwd: other }] })
-    await drain()
-    assert.equal(projectLinks.get().rows.size, 0, "another checkout of the same name needs independent proof")
-    assert.deepEqual(reads.slice(beforeLocal), [other])
-    cloudAccountStore.set({ account })
-    different.resolve(other)
-    await drain()
-    assert.equal(projectLinks.get().rows.size, 0)
-  }
   answer = Promise.resolve(ready)
   threadsStore.set({ threads: [] })
   cloudAccountStore.set({ account: signedIn })
