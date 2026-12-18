@@ -378,6 +378,11 @@ identifier, cursor, revision value, page content or exception text is needed.
 
 ## Opening files generated on another desktop
 
+A transcript link names a file on the owner. On any viewing desktop, drive-letter links,
+backticked paths and plain media paths accept either slash. A local file URL such as
+`file:///D:/Review/report.md` addresses `D:\Review\report.md`. The viewer passes the
+drive path to the usual file checks. It never substitutes its own project root.
+
 An absolute link can point outside a project, including to a temporary file the owner has removed.
 A personal desktop first checks the usual folder and attachment permissions. If those fail, the
 owner can answer from an exact `show` copy or a completed whole-document write in the conversation.

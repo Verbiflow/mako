@@ -188,6 +188,9 @@ for (const literal of [
 ])
   assert.equal(inlineFileTarget(literal), null, literal)
 const { markdownMedia } = await import("../src/lib/transcript-media.ts")
+const drivePicture = markdownMedia("D:%5CReview%5Cproof.png")
+assert.deepEqual(drivePicture.source, { kind: "file", path: "D:\\Review\\proof.png" })
+assert.equal(drivePicture.name, "proof.png")
 assert.equal(markdownMedia("/work/proof.mp3").mimeType, "audio/mpeg")
 assert.equal(markdownMedia("file:///work/proof.png").source.kind, "file")
 console.log(
