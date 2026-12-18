@@ -232,6 +232,15 @@ export type FileReadPurpose = "preview"
 /** Small personal-device outputs fit in the existing file read. */
 export const INLINE_OUTPUT_BYTES = 256 * 1024
 
+export const NO_TRANSCRIPT_COPY = "This Thread has no saved copy of this file. Open the original on the computer running the Thread."
+export const LINKED_EVIDENCE = "Open this linked file on the computer running the Thread."
+export const MISSING_FILE = "This file was not found on the computer running the Thread."
+export const OFFLINE_FILE = "This file isn’t saved here. Open it again when the other computer is online."
+
+export function withheldFile(path: string, withheld: string): FileContents {
+  return { path, contents: "", size: 0, binary: false, truncated: false, withheld }
+}
+
 /** One workspace file, opened for reading. */
 export interface FileContents {
   /**

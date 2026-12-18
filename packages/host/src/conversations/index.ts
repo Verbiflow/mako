@@ -1596,7 +1596,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:peer-workspace", async (request: PeerWorkspaceRead, proof?: JsonValue) => {
     if (!project || !deps.workspacePermission || !deps.peerHistory || !threads.store) throw new Error("Open this project on its computer.")
     return readPeerWorkspace(request, proof, {
-      git: project.git, files, store: threads.store, access: deps.peerHistory, permission: deps.workspacePermission,
+      git: project.git, files, artifacts, store: threads.store, access: deps.peerHistory, permission: deps.workspacePermission,
       current: async () => await project.current(request, request.cwd) === true && live.session(request.source.conversation)?.cwd === request.cwd,
     })
   })

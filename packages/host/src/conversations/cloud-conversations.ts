@@ -1,11 +1,12 @@
 import { absolutePath, insideOf } from "../base/path-style.js"
 import { pathInside, plainPath } from "../contracts/worktree-paths.js"
+import { LINKED_EVIDENCE, NO_TRANSCRIPT_COPY, OFFLINE_FILE, withheldFile } from "../contracts/git-workspace-search.js"
 import { assetDigest, PEER_IMAGE } from "../contracts/retained-image.js"
 import { placedView, journalId, VIEW_PREFIX } from "../contracts/placed-view.js"
 import { PlacedViews, viewAddress } from "./placed-views.js"
 import { peerGrant, type PeerHistoryAccess } from "./peer-history-access.js"
 import type { CarriedAuth } from "@mako/protocol/device-trust"
-import { peerWorkspaceRead, workspaceChanged, workspaceDigest } from "./peer-workspace.js"
+import { peerWorkspaceRead, workspaceChanged, workspaceDigest, workspaceFilePath } from "./peer-workspace.js"
 import type { Git } from "@mako/git"
 import { SYNC_WINDOW_MS, worktreeActivity } from "../contracts/sync-window.js"
 import { snapshotReply } from "./worktree-snapshot.js"
@@ -1193,14 +1194,26 @@ export class CloudConversations {
         path = peer.path
         value = await this.#call(entry, channel, args)
       }
-      // Ask for an exact transcript copy first. Only an intentional open may request desktop file access.
-      if (viewer && peer && channel === "mako:read-live-file" && entry.summary?.rail?.source &&
-          LooseObjectSchema.safeParse(decodeRuntimeValue(value)).data?.withheld === PEER_FILES_DENIED) {
-        const [, path, purpose] = this.#inputs.of(channel).parse(args)
-        const cwd = entry.summary.session.cwd
-        if (!purpose && cwd && !assetDigest(path) && (!absolutePath(path) || pathInside(cwd, path))) {
-          const relative = absolutePath(path) ? insideOf(plainPath(cwd), plainPath(path)) : path
-          return this.#liveWorkspace(entry, "mako:read-file", [relative])
+      if (viewer && peer && channel === "mako:read-live-file") {
+        const withheld = LooseObjectSchema.safeParse(decodeRuntimeValue(value)).data?.withheld
+        // Older owners returned Settings advice on every transcript miss. Actual refusals throw.
+        if (withheld === NO_TRANSCRIPT_COPY || withheld === PEER_FILES_DENIED || withheld === LINKED_EVIDENCE) {
+          const [, path, purpose] = this.#inputs.of(channel).parse(args)
+          const source = entry.summary?.rail?.source
+          const cwd = source && this.#list.sessions().get(source.session)?.folder
+          if (!purpose && cwd && !assetDigest(path)) {
+            if (withheld === LINKED_EVIDENCE && absolutePath(path))
+              return this.#liveWorkspace(entry, "mako:read-file", [path])
+            const absolute = absolutePath(path)
+            const relative = absolute ? pathInside(cwd, path) && insideOf(plainPath(cwd), plainPath(path)) : path
+            if (relative && workspaceFilePath(relative)) {
+              // A missing absolute link must not fall back to a basename elsewhere in the project.
+              return this.#liveWorkspace(entry, "mako:read-file", [absolute ? "./" + relative : relative])
+            }
+            return { handled: true, value: encodeRuntimeValue(withheldFile(path,
+              "This path can’t be opened from the shared workspace and has no saved copy. Open it on the computer running the Thread.")) }
+          }
+          return { handled: true, value: encodeRuntimeValue(withheldFile(path, NO_TRANSCRIPT_COPY)) }
         }
       }
       if (newest) this.#reading?.resumed(id, hostClient(), channel, value)
@@ -1711,7 +1724,7 @@ export class CloudConversations {
       const [, path, purpose] = this.#inputs.of(channel).parse(args)
       const file = this.#reading?.output(row, path, undefined, !!purpose)
       if (file) return encodeRuntimeValue(file)
-      throw new Error("This file isn’t saved here. Open it again when the other computer is online.")
+      throw new Error(OFFLINE_FILE)
     }
     const answer = await this.#copyHistory.call(channel, args, this.#copyCall(entry, interrupted))
     this.#reading?.checkRefusal(entry.conversationId)

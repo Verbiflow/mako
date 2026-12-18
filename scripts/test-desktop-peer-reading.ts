@@ -59,6 +59,9 @@ import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { serveHostThroughGateway } from "@mako/host/transport/gateway"
 import type { AccountListNotice, CloudAccount } from "@mako/host/usage/cloud-account-methods"
+import { withheldFile } from "@mako/host/contracts/git-workspace-search"
+import { viewer, viewerStore } from "../src/state/viewer"
+import { readTranscriptFile, forgetTranscriptFiles } from "../src/state/transcript-media"
 import { transcriptOwner } from "../src/state/transcript-owner"
 import { acpStore } from "../src/state/acp-state"
 import { continueNoticeChoice } from "../src/state/cloud-continues"
@@ -259,10 +262,11 @@ async function pair(t: TestContext, count = 1, options: {
   let readOutput: (id: string, path: string, purpose?: "preview") => ReturnType<ConversationFiles["read"]> = unexpected
   // Register before the pair's cleanup, even when the test opens the media database later.
   let outputMedia: TurnMedia | undefined
+  let outputArtifacts: PeerArtifacts | undefined
   t.after(() => outputMedia?.close())
   const output = async (beforeSnapshot?: () => Promise<void>) => {
     const cwd = join(root, "project")
-    const data = (thread: string) => join(root, "evidence", thread)
+    const data = (thread: string) => join(root, ".mako", "thread-data", "owned", thread, "data")
     await mkdir(cwd)
     let at = Date.now()
     const media = new TurnMedia(join(root, "media"), () => at++)
@@ -295,6 +299,7 @@ async function pair(t: TestContext, count = 1, options: {
     })
     const read = async (id: string, path: string, purpose?: "preview") =>
       files.read(cwd, path, undefined, purpose, "transcript", undefined, artifacts.lookup(id, path, purpose))
+    outputArtifacts = artifacts
     readOutput = read
     return { snapshot, media, data, read, root, artifacts, checked }
   }
@@ -390,7 +395,7 @@ async function pair(t: TestContext, count = 1, options: {
       }
       if (channel === "mako:peer-workspace") {
         const [request, proof] = hostCallSchema(channel).parse(args)
-        if (snapshot) return encodeRuntimeValue(await snapshot.read(request, proof))
+        if (snapshot) return encodeRuntimeValue(await snapshot.read(request, proof, outputArtifacts))
         const listing = state.rows.find(item => item.session === request.source.session)
         assert.ok(listing)
         assert.equal(request.source.thread, listing.thread)
@@ -1671,7 +1676,7 @@ test("live desktop files use signed reads only after transcript evidence falls s
   await withHostClient("gateway:desktop:" + d.windows, () => assert.rejects(snapshot.read(unsigned), /File access denied/))
   await withHostClient("gateway:desktop:", () => assert.rejects(snapshot.read(unsigned), /Check file access/))
   const before = reads()
-  assert.equal((await d.bridge.readLiveFile(id, path, "preview")).withheld, PEER_FILES_DENIED)
+  assert.match((await d.bridge.readLiveFile(id, path, "preview")).withheld ?? "", /saved copy/)
   const shown = join(d.row.folder!, "shown.png")
   await writeFile(shown, await sharp({ create: { width: 1, height: 1, channels: 3, background: "red" } }).png().toBuffer())
   await output.media.show(shown, { conversation: id })
@@ -1695,6 +1700,120 @@ test("live desktop files use signed reads only after transcript evidence falls s
   await assert.rejects(d.bridge.readLiveFile(id, path), /File access denied/)
   await assert.rejects(d.bridge.liveFilesFind(id, "work"), /File access denied/)
   assert.ok((await d.bridge.readLiveFile(id, shown)).previewUrl, "the shared gallery survives unpairing")
+})
+
+test("an older owner’s successful Settings reply is a transcript miss on either path style", async t => {
+  const cwd = "/Users/someone/Project"
+  const d = await pair(t, 1, { checkout: cwd })
+  const { artifacts } = await d.output()
+  const id = d.row.conversation
+  await d.filled()
+  t.mock.method(artifacts, "lookup", (_id: string, path: string) => async () => withheldFile(path, PEER_FILES_DENIED))
+  const reads = () => d.calls.filter(channel => channel === "mako:peer-workspace").length
+  const before = reads()
+  for (const path of ["C:\\Users\\someone\\Project\\work", cwd + "-other/work", cwd + "/../work", "~/work"]) {
+    assert.match((await d.bridge.readLiveFile(id, path)).withheld ?? "", /saved copy/)
+  }
+  assert.match((await d.bridge.readLiveFile(id, cwd + "/work", "preview")).withheld ?? "", /saved copy/)
+  assert.equal(reads(), before)
+  await d.bridge.readLiveFile(id, cwd + "/work")
+  assert.equal(reads(), before + 1)
+})
+
+test("the viewer requests workspace access for a click, never an inline load or automatic refresh", async t => {
+  const d = await pair(t, 1, { snapshot: true })
+  await d.filled()
+  const { snapshot } = await d.output()
+  const id = d.row.conversation
+  const path = join(d.row.folder!, "work")
+  const before = viewerStore.get()
+  listLive(d.router.summaries())
+  const mako = { ...d.bridge, unwatchFile: async () => {} }
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako } })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window")
+    viewerStore.set(before)
+    forgetTranscriptFiles()
+    unlistLive([id, d.sibling.conversation])
+  })
+  const reads = () => d.calls.filter(channel => channel === "mako:peer-workspace").length
+  const count = reads()
+  assert.ok((await readTranscriptFile({ liveId: id, path })).withheld)
+  assert.equal(reads(), count)
+  await viewer.open(path, 7, undefined, id)
+  assert.equal(viewerStore.get().file?.contents, "dirty")
+  assert.equal(viewerStore.get().line, 7)
+  await viewer.refresh(path)
+  assert.equal(reads(), count + 1)
+  const recorded = join(d.row.folder!, "note.md")
+  snapshot.blocks.push({ type: "tool", id: "record", status: "completed", effects: [{ kind: "write", path: recorded, content: "original" }] })
+  await viewer.open(recorded, undefined, undefined, id)
+  assert.equal(viewerStore.get().file?.contents, "original")
+  assert.equal(reads(), count + 1)
+  const nested = join(d.row.folder!, "nested")
+  await mkdir(nested)
+  try {
+    await writeFile(join(nested, "absent"), "a different file")
+    await viewer.open(join(d.row.folder!, "absent"), undefined, undefined, id)
+    assert.match(viewerStore.get().file?.withheld ?? "", /not found/)
+  } finally {
+    await rm(nested, { recursive: true })
+  }
+  await viewer.open(path, undefined, undefined, id)
+  d.state.before = async () => { throw new Error(PEER_FILES_DENIED) }
+  await viewer.open(path, undefined, undefined, id)
+  assert.equal(viewerStore.get().file?.withheld, PEER_FILES_DENIED)
+  d.state.before = async () => {}
+  await d.offline()
+  await viewer.open(path, undefined, undefined, id)
+  assert.match(viewerStore.get().file?.withheld ?? "", /online/)
+})
+
+test("only a deliberate signed open reads a linked file in this Thread’s data folder", async t => {
+  const d = await pair(t, 1, { snapshot: true })
+  const { snapshot, data, root } = await d.output()
+  const id = d.row.conversation
+  const folder = data(d.row.thread)
+  await mkdir(folder, { recursive: true })
+  const path = join(folder, "review.md")
+  const sibling = join(folder, "other.md")
+  const missing = join(folder, "gone.md")
+  const external = join(root, "external.md")
+  const child = join(data(d.agents[0]!.child.thread), "report.md")
+  await writeFile(path, "review")
+  await writeFile(sibling, "unrelated")
+  await writeFile(external, "outside")
+  snapshot.blocks.push({ type: "text", text: `[Review](${path}) [Missing](${missing}) [Outside](${external}) [Child](${child}) ${sibling}` })
+  await d.filled()
+  const reads = () => d.calls.filter(channel => channel === "mako:peer-workspace").length
+  const before = reads()
+  for (const file of [sibling, external, child]) {
+    const reply = await d.bridge.readLiveFile(id, file)
+    assert.match(reply.withheld ?? "", /outside|saved copy/i)
+    assert.equal(reply.contents, "")
+  }
+  assert.ok((await d.bridge.readLiveFile(id, path, "preview")).withheld)
+  assert.equal(reads(), before)
+  const workspace = await d.router.folder(id)
+  assert.ok(workspace)
+  const signed = await workspace.call("mako:read-file", [sibling])
+  assert.ok(signed !== "here")
+  assert.partialDeepStrictEqual(decodeRuntimeValue(signed.value), { contents: "" }, "the owner independently checks the exact link")
+  const opened = await d.bridge.readLiveFile(id, path)
+  assert.equal(opened.contents, "review")
+  assert.equal(opened.generatedSha256, undefined)
+  assert.equal(reads(), before + 2)
+  assert.match((await d.bridge.readLiveFile(id, missing)).withheld ?? "", /no longer|not found/i)
+  await withLinkedEvidence(path, async () => assert.ok((await d.bridge.readLiveFile(id, path)).withheld))
+  await writeFile(path, "private marker")
+  assert.ok((await d.bridge.readLiveFile(id, path)).withheld)
+  await writeFile(path, "x".repeat(256 * 1024 + 1))
+  assert.ok((await d.bridge.readLiveFile(id, path)).withheld)
+  await writeFile(path, "edited")
+  d.snapshot!.unpair()
+  await assert.rejects(d.bridge.readLiveFile(id, path), /File access denied/)
+  await d.offline()
+  await assert.rejects(d.bridge.readLiveFile(id, path), /isn’t saved/)
 })
 
 test("concurrent peer status reads agree on the first member and respect explicit selection", async t => {
