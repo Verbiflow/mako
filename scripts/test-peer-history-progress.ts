@@ -858,8 +858,8 @@ test("full offline history across upgrade and restart", async t => {
   source.base = { ref: { harness: "fixture", path: "base", nativeId: "base" }, start: 0, total: 1076, hasEarlier: false,
     entries: Array.from({ length: 1076 }, (_, i) => ({ type: "user", text: "Prior " + i })) }
 
-  // Reach the legacy boundary through real page writes. Only the obsolete
-  // stop flag is seeded on the closed SQLite file. Keep the listing identical.
+  // Reach the legacy boundary through real page writes. Simulate the old
+  // database version and stop flag at rest. Keep the listing identical.
   using first = new DisposableStack()
   const old = replay(t, first, source, undefined, load)
   for (let i = 0; i < 4000 && Number(old.copy.get(old.key)?.pages ?? 0) < 64; i++) {
@@ -873,6 +873,7 @@ test("full offline history across upgrade and restart", async t => {
   old.finish()
   const db = new DatabaseSync(join(original.folder, "peer-reading.db"))
   try {
+    db.exec("PRAGMA user_version=0")
     assert.equal(db.prepare("UPDATE copies SET bounded=1 WHERE id=?").run(old.key).changes, 1)
   } finally { db.close() }
   using second = new DisposableStack()

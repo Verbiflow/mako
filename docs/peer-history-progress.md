@@ -104,7 +104,7 @@ one step on top of the round trip.
 
 1. The unopened parent has 25,545 live entries and 1,076 saved base entries.
    The desktop fills 64 pages through real owner reads and closes. The test
-   sets the legacy stop flag in this disposable SQLite file. The `upgrade`
+   sets the legacy database version and stop flag in this file. The `upgrade`
    line shows the result of reopening with the same listing. A stuck flag,
    restarted depth or inability to advance past the old limit fails the test.
 2. After a new page lands, the owner releases its view. The desktop must
@@ -132,8 +132,8 @@ that page, pagination and comparisons. Cold means a fresh desktop with a
 new SQLite connection. The OS file cache can still be warm. With exposed GC,
 `retainedHeap` estimates the change in JS heap bytes across the offline pass
 after collection. Both the heap and timings include test overhead. The
-fixture simulates the old flag on real pages and restarts the desktop reader
-in process. It does not require a prior executable or a network.
+fixture simulates the legacy database version and flag on real pages. It
+restarts the desktop reader in process without a prior executable or a network.
 
 ## Comparing capacity
 
