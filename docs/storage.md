@@ -225,6 +225,14 @@ It asks the harness reader for the current record when review opens and again fo
 on confirmation. A database entry needs its own identity and revision. Review also checks the physical files
 the reader follows, including write logs. A missing or ambiguous record stays local.
 
+A local start can retain two paths for one native record. Review still requires a single current
+catalog entry that matches the journal binding exactly. Both paths must belong to this device,
+Session and native identity, with at least one recorded by the journal. A directory alias must
+resolve to the same physical file under the same harness root. For a Codex rollout, the other path
+can instead be its absent plain or compressed name when the index proves the current file.
+Review checks both paths again on confirmation. Competing files, unrelated missing paths and
+additional locators stay ineligible. This exception does not cover imports, forks or their originals.
+
 Each pass checks identities across the whole catalog, including other devices. The host looks up
 locators by Session and batches the checks for discoveries, tab allocations, parent membership and
 execution. It repeats the checks under the Thread store write lock on confirmation. A new conflict
