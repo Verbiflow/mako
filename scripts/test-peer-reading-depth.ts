@@ -212,6 +212,24 @@ test("one long history leaves shared capacity for other copies and continues whe
   const held = store.head(long.id)!
   assert.deepEqual([held.bounded, held.complete], [0, 0])
   assert.ok(held.blocks && !store.room(true, held))
+  // The global test alone would dispatch another page for this copy.
+  assert.ok(store.room(true))
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() })
+  const fresh = new LiveHistoryReader()
+  const calls: string[] = []
+  const cache = new PeerReadingWindow({ folder: path, authorized: () => true, read: async (_, input) => {
+    calls.push(input.kind)
+    return fresh.read(long.row.conversation, input, async () => long.source)
+  } })
+  cache.account(long.row.account)
+  cache.update(long.row)
+  for (let i = 0; i < 5; i++) {
+    t.mock.timers.tick(2000)
+    await turn()
+  }
+  assert.deepEqual(calls.filter(kind => kind !== "part"), ["snapshot"])
+  cache.close()
+  t.mock.timers.reset()
   assert.ok(store.room(true, store.head(other.id)))
   assert.ok(await other.next(store))
   assert.ok(await fixture(1, "new").next(store))
@@ -221,5 +239,42 @@ test("one long history leaves shared capacity for other copies and continues whe
   assert.ok(await long.next(store))
   assert.equal(store.head(long.id)?.total, held.total + 1)
   t.diagnostic(JSON.stringify({ bytes: held.bytes, pages: held.pages, remaining: held.blocks }))
+  store.close()
+})
+
+test("a certified live span at zero keeps every page until a native base appears", async t => {
+  const store = new PeerReadingStore(folder(t))
+  const { id, row, source, next } = fixture(4800, "line")
+  const first = await next(store)
+  assert.ok(first?.headBytes)
+  for (let i = 1; i < 60; i++) assert.ok(await next(store))
+  const full = store.head(id)!
+  assert.deepEqual([full.blocks, full.base, full.complete, full.total], [0, 0, 1, 4800])
+  const reader = new LiveHistoryReader()
+  const read = (input: LiveHistoryRead) => reader.read(row.conversation, input, async () => source)
+  source.revision++
+  source.blocks = source.blocks.with(-1, { type: "text", id: "4799", text: "edited" })
+  const latest = await peerPage(row, undefined, read)
+  assert.ok(latest)
+  const refreshed = store.save(id, row, latest, Date.now(), undefined, undefined, undefined,
+    { stamp: full.stamp, pages: full.pages, headBytes: first.headBytes })
+  assert.ok(refreshed?.headBytes && !refreshed.next)
+  const kept = store.head(id)!
+  assert.deepEqual([kept.blocks, kept.base, kept.complete, kept.total], [0, 0, 1, 4800])
+  assert.deepEqual(store.page(id, row, kept, 4800, 1)?.entries, source.blocks.slice(-1))
+  assert.equal(store.page(id, row, full, 1, 1), null)
+
+  // Even a matching live prefix cannot certify a newly visible native message.
+  source.revision++
+  source.base = { ref: { harness: row.harness, path: "base", nativeId: "base" }, entries: [
+    { type: "user", text: "Earlier" },
+  ], start: 0, total: 1, hasEarlier: false }
+  const changed = await peerPage(row, undefined, read)
+  assert.ok(changed)
+  const reset = store.save(id, row, changed, Date.now(), undefined, undefined, undefined,
+    { stamp: kept.stamp, pages: kept.pages, headBytes: refreshed.headBytes })
+  assert.deepEqual(reset?.next?.before, { blocks: 4720, base: 1 })
+  assert.equal(store.head(id)?.complete, 0)
+  assert.equal(store.head(id)?.total, 80)
   store.close()
 })

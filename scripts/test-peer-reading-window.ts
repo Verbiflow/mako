@@ -3242,9 +3242,20 @@ test("a growing owner saves displaced messages past 64 pages and continues at th
   for (let i = 0; i < 19; i++) await advance(500)
   assert.equal(await verify(), source.blocks.length)
   const full = source.blocks.length
+  const reads = calls.length
+  const inserts = count()
+  for (let i = 0; i < 3; i++) {
+    commit(source.blocks.with(-1, { type: "text", text: "streaming " + i }))
+    await advance(10_000)
+    assert.equal(await verify(), full)
+    assert.equal(calls.length, reads + i + 1)
+    assert.equal(count(), inserts)
+  }
   assert.equal(await append(1), full + 1)
   assert.equal((await capture(cache, current()))?.snapshot.copy?.partial, undefined)
   assert.equal(await append(81), 80)
+  for (let i = 0; i < 12; i++) await advance(1)
+  assert.equal(db.prepare("SELECT count(*) AS n FROM discarded").get()?.n, 0)
   await advance(500)
   // An edit at the first displaced position, even if undone before the next head,
   // invalidates the owner's proof for the whole intervening run.

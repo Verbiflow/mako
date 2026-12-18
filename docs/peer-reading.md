@@ -408,8 +408,11 @@ retires all file references and open readers. Older bodies keep their physical
 positions. A writable SQLite view translates them to end-relative offsets for
 older builds after a table rename. The viewer can combine a short adjacent page
 with displaced entries or drop one oldest page to stay within the existing limits.
-Only the new token can continue from the resulting cursor. A restart across
-revisions, gap, hidden edit, missing commit, cold view, native page or another
+Only the new token can continue from the resulting cursor. The same checks apply
+when a live history has reached the beginning. A certified edit of the newest
+page or an append preserves completion if no older page was dropped. A newly
+visible native base requires a fresh copy. A restart across revisions, gap, hidden
+edit, missing commit, cold view, native page or another
 writer advancing the cursor costs a fresh first page. Identical newest text alone
 cannot prove that older messages stayed the same.
 
