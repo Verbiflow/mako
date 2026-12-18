@@ -85,7 +85,11 @@ Add a model, a second of the same harness included. Its order is the harness
 order: a harness counts at its first row for the harness Mako picks and the
 next one work moves to when a model runs out, and the first five rows the
 person can use are ⌃⌘1–5 and the picker's first rows. A harness that isn't
-signed in keeps its rows, out of sight. It's kept as `harnessOrder`, which every
+signed in keeps its rows, out of sight. One signed in whose models didn't load
+(`HarnessProfile.listingFailed`: the host found a sign-in when its listing
+failed) stays in sight with why and Try again, and the composer's harness row
+says Couldn't load · Retry rather than Set up: setting it up again wouldn't
+help, and once said OpenCode on Windows wasn't set up while its sign-in worked. It's kept as `harnessOrder`, which every
 build reads, and `models.order`, the whole list, only while a row is pinned;
 every writer writes both (`savedModelOrder`), and where an older build changed
 the harness order alone, the list is read regrouped by it (`modelOrder`). A

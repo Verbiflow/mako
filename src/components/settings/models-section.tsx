@@ -197,6 +197,10 @@ function YourModelRow({
         ) : (
           <PinnedPicker entry={{ harness: entry.harness, model: entry.model }} label={availability.label} profile={profile} />
         )
+      ) : availability.kind === "unavailable" && availability.retry ? (
+        <Action size="xs" onClick={() => void providers.refreshAccount(entry.harness).catch(() => {})}>
+          Try again
+        </Action>
       ) : (
         <span className="truncate text-ui text-muted-foreground">{availability.label}</span>
       )}

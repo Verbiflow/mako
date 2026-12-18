@@ -55,9 +55,9 @@ export interface ModelRow {
   slot: number | undefined
 }
 
-/** Signed in, or still being asked: a slow start never hides a row. */
+/** Signed in, or still being asked: a slow start never hides a row, and neither does a listing that failed. */
 function shown(profile: HarnessProfile | undefined): boolean {
-  return Boolean(profile && (profile.pending || profile.available))
+  return Boolean(profile && (profile.pending || profile.available || profile.listingFailed))
 }
 
 export function modelRows(list: readonly ModelEntry[], profiles: Record<string, HarnessProfile>): ModelRow[] {
@@ -89,7 +89,8 @@ export function entryModel(entry: ModelEntry, profile: HarnessProfile | undefine
 
 export type RowAvailability =
   | { kind: "loading"; label: string; reason: string }
-  | { kind: "unavailable"; label: string; reason: string }
+  /** `retry`: signed in, and its models didn't load; asking again is the one thing to do. */
+  | { kind: "unavailable"; label: string; reason: string; retry?: true }
   /** `model`: none where the harness starts on its own default and hasn't said which. */
   | { kind: "ready"; label: string; model: string | undefined }
 
@@ -99,6 +100,7 @@ export function rowAvailability(entry: ModelEntry, profile: HarnessProfile | und
   const model = modelByIdentity(profile.models, id)
   const label = model?.label ?? id ?? "Its own default"
   // A catalog whose defaults went unreported still sends, so it still switches.
+  if (!profile.available && profile.listingFailed) return { kind: "unavailable", label, reason: `Its models didn't load. ${profile.error ?? ""}`.trim(), retry: true }
   if (!profile.available) return { kind: "unavailable", label, reason: profile.error ?? "Not signed in." }
   if (entry.model !== undefined && !model) return { kind: "unavailable", label, reason: "No longer offered. Choose another model or remove this one." }
   if (model?.unavailable) return { kind: "unavailable", label, reason: model.unavailable }
