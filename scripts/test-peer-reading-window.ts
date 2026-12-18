@@ -130,6 +130,40 @@ test("refusals deduplicate across restart and leave with the exact placement or 
   assert.equal(count(), 0)
 })
 
+test("bulk listing refusals match exact reads across restart, pending withdrawals and restoration", t => {
+  const path = folder(t)
+  const one = listed()
+  const two = listed()
+  const other = { ...one, device: "different" }
+  const ids = [one, ...Array.from({ length: 1024 }, listed), other, { ...one, generation: 2 }, { ...one, account: "other" }, two].map(readingId)
+  const first = new PeerReadingStore(path)
+  first.refuse(one, "sharing")
+  first.refuse(two, "placement")
+  first.close()
+  const store = new PeerReadingStore(path)
+  cleanup(t).defer(() => store.close())
+  const check = () => {
+    const expected = new Map()
+    for (const row of [one, two]) {
+      const reason = store.refusal(row)
+      if (reason) expected.set(readingId(row), reason)
+    }
+    assert.deepEqual(store.refusals(ids), expected)
+  }
+  check()
+  using lock = new DatabaseSync(join(path, "peer-reading.db"))
+  lock.exec("BEGIN IMMEDIATE")
+  store.refuse(one, "placement")
+  store.confirmed(readingId(two))
+  assert.equal(store.refusal(two), undefined, "a pending NULL supersedes the stored refusal")
+  check()
+  lock.exec("COMMIT")
+  store.recover()
+  check()
+  store.remove(readingId(one))
+  assert.equal(store.refusals(ids).size, 0)
+})
+
 test("a passive reader keeps only the display page, and the disk cursor survives backfill and restart", async (t) => {
   const row = listed()
   const source = snapshot(row, 81)

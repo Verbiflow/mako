@@ -274,6 +274,10 @@ export class PeerReadingWindow {
     if (this.#store.confirmed(readingId(row))) this.#options.accessChanged?.(row, null)
   }
 
+  refusals(ids: readonly string[]): Map<string, PeerRefusal> {
+    return this.#store.refusals(ids)
+  }
+
   refusal(key: PeerReadingKey) {
     return this.#store.refusal(key)
   }
