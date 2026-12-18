@@ -104,8 +104,8 @@ export function checkProjectLinks() {
   let hintRead: { key: string; result: Promise<number[]> } | undefined
   let previous = ""
   const prepared = new Set<string>()
-  const answers = new Map<string, Promise<string | null>>()
-  const address = ({ local, place }: Connection) => JSON.stringify([local, place.folder, place.source])
+  const answers = new Map<string, { hint: string; read: Promise<string | null>; verified?: string }>()
+  const address = ({ place }: Connection) => JSON.stringify([place.folder, place.source])
   const heading = ({ local, place }: Connection) => JSON.stringify([local, place.folder, place.source.device])
   // Batch simultaneous results. Always read the current roster here, so a
   // withdrawal between two replies also takes effect before publication.
@@ -178,8 +178,11 @@ export function checkProjectLinks() {
       previous = stamp
       active = pairs
       const mine = ++epoch
-      const keep = new Set(pairs.map(address))
-      for (const key of answers.keys()) if (!keep.has(key)) answers.delete(key)
+      const keep = new Map(answers.size ? pairs.map(pair => [address(pair), pair.local]) : [])
+      for (const [key, answer] of answers) {
+        const hint = keep.get(key)
+        if (hint === undefined || (answer.hint && answer.hint !== hint)) answers.delete(key)
+      }
       // Only an unmatched root needs a receipt hint. A managed peer can name
       // our original checkout and a matched local candidate already needs proof.
       const ready = pairs.filter(pair => pair.local)
@@ -201,19 +204,35 @@ export function checkProjectLinks() {
         return indices
       }
       const present = new Set(pairs.map(heading))
-      for (const key of shown.keys()) if (!present.has(key)) {
+      for (const [key, proof] of shown) if (!present.has(key)) {
         shown.delete(key)
-        update()
+        // A saved checkout may be confirmed before the local Thread catalog
+        // arrives. Keep that heading when the catalog adds exactly its root.
+        const source = address(proof)
+        if (keep.get(source) === proof.local && answers.get(source)?.verified === proof.local) shown.set(heading(proof), proof)
+        else update()
       }
       const compare = async (pair: Connection) => {
         const key = address(pair)
         const { folder, source } = pair.place
-        const read = answers.get(key) ?? getMako().projectLink({ folder, source }, pair.local).catch(() => null)
-        answers.set(key, read)
-        const linked = await read
+        let answer = answers.get(key)
+        if (answer && answer.hint !== pair.local) {
+          // Only the empty hint can acquire a candidate. Join an outstanding
+          // comparison, but never transfer its proof to a different checkout.
+          const verified = await answer.read
+          if (epoch !== mine) return
+          if (verified === pair.local) answer.hint = pair.local
+          else answer = undefined
+        }
+        if (!answer) {
+          answer = { hint: pair.local, read: getMako().projectLink({ folder, source }, pair.local).catch(() => null) }
+          answers.set(key, answer)
+        }
+        const linked = await answer.read
         if (epoch !== mine) return
         const group = heading(pair)
         if (linked) {
+          answer.verified = linked
           const held = shown.get(group)
           const result = { ...pair, local: linked }
           if (held && JSON.stringify(held) === JSON.stringify(result)) return
