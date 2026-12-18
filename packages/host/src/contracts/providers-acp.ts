@@ -199,6 +199,12 @@ export interface LiveSessionState {
   currentMode: string | null
   /** The access level a launch-only harness's process runs under, whatever native mode, such as Plan, it is in now. */
   launchMode?: string
+  /**
+   * While the session is in Plan, the mode Plan replaced: approving the plan or leaving Plan returns to it. The host
+   * keeps it across every report and relaunch (`carriedPlanReturn`), so a session that hibernated or a host that
+   * restarted still knows it; a driver says it only to correct it.
+   */
+  planReturn?: string
   /** Slash commands the provider advertised for this session, when it does. */
   commands?: LiveSessionCommand[]
   /** Exact context reading the provider last reported; absent until it does. */

@@ -1,4 +1,5 @@
 import { PROMPT_FILE_BYTES, type PromptUpload } from "../contracts/prompt-attachments.js"
+import { carriedPlanReturn } from "../contracts/access.js"
 import { bindAttachments } from "./prompt-chips.js"
 import type { WaitingMessage } from "@mako/protocol/waiting"
 import type { DeviceReceipt } from "@mako/protocol/device-control"
@@ -185,6 +186,19 @@ function limitReset(request: LiveRequest, requests: readonly LiveRequest[]): { u
   if (hold?.kind !== "until" || hold.wake.after === DIGEST_WAITS) return undefined
   const after = hold.wake.after
   return requests.find((each) => each.id === after)?.failure === "rate-limited" ? { until: hold.wake.at, since: request.createdAt ?? hold.wake.at } : undefined
+}
+
+/**
+ * `next` with the mode Plan replaced kept from `previous` (`carriedPlanReturn`): a driver's report replaces the session
+ * whole, and only the host keeps that mode across a hibernation, a restart or a report that doesn't say it.
+ */
+function withPlanReturn(previous: LiveSessionState, next: LiveSessionState): LiveSessionState {
+  const planReturn = carriedPlanReturn(previous, next)
+  if (planReturn === next.planReturn) return next
+  const kept = { ...next }
+  if (planReturn === undefined) delete kept.planReturn
+  else kept.planReturn = planReturn
+  return kept
 }
 
 /** A conversation read cold for a search, or why it isn't (`LiveConversations.coldSearch`). */
@@ -3255,7 +3269,7 @@ export class LiveConversations {
     const updates = delivery.updates
     const snapshot = {
       ...sharedFields(previous, resident.snapshot),
-      session: sharedSession(previous.session, resident.snapshot.session),
+      session: sharedSession(previous.session, withPlanReturn(previous.session, resident.snapshot.session)),
       blocks: delivery.blocks,
       revision: resident.snapshot.revision + 1,
       activityAt: resident.activityAt,

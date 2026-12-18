@@ -681,7 +681,8 @@ export class LiveHibernation {
         title: resident.snapshot.session.title,
         tuning,
         modeId,
-        launchModeId: resident.snapshot.session.launchMode,
+        // The level the process launches at, else the one Plan returns to, which the driver can only learn here.
+        launchModeId: resident.snapshot.session.launchMode ?? resident.snapshot.session.planReturn,
         emit: this.access.driverEvents(resident, binding.id),
         mcpSnapshot: dependencies.mcpSnapshot
           ? () =>

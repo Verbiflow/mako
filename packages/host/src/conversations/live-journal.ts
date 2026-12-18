@@ -325,6 +325,7 @@ const MetadataSchema = z.lazy(() => z.object({
     ),
     currentMode: z.string().nullable(),
     launchMode: z.string().optional(),
+    planReturn: z.string().optional(),
     configOptions: z.array(ModelOptionSchema),
     settings: SessionSettingsSchema.optional(),
     lastStop: z.string().optional(),

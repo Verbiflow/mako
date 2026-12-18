@@ -469,7 +469,15 @@ only while plan mode is on, and clicking it turns plan mode off:
   each report or the chip turns itself off after one turn.
 - A **mode**: the access mode whose tier is `plan` (Claude, OpenCode, Devin,
   Grok). Entering it replaces the access level; leaving returns to the one
-  remembered on entry. Grok's access tiers are launch-only, but its Plan is
+  it replaced. The host keeps that one as the session's `planReturn`
+  (`carriedPlanReturn`, applied as each change is written): taken from the
+  mode left, or from a start's `launchModeId` beside Plan, kept while the
+  session plans and dropped once it's in any other mode. A wake passes it as
+  `launchModeId`, so a driver that keeps it only in its process (Claude's
+  `planReturn`, sent as `setMode` when `ExitPlanMode` is approved) still has
+  it after a hibernation or a restart; before, approving the plan then left
+  Claude at `default` and every edit asked. `scripts/test-plan-return.ts`
+  covers it. Grok's access tiers are launch-only, but its Plan is
   set live, and approving a plan returns it to the launch tier
   (`current_mode_update` to `default`). Devin reports the chosen build mode
   the same way. `npm run test:grok-modes-live` drives real Grok against a
