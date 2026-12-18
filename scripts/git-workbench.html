@@ -1,2 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><title>Mako Git workbench check</title></head><body><div id="root"></div><script type="module" src="/src/dev/git-workbench-check.tsx"></script></body></html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><title>Mako Git workbench check</title></head><body><div id="root"></div><script>
+  // Load the exact URL the check imports. Vite can timestamp a script src after an edit and mount two desks.
+  window.addEventListener("DOMContentLoaded", () => import("/src/dev/git-workbench-check.tsx"))
+</script></body></html>

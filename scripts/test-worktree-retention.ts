@@ -175,6 +175,17 @@ try {
   rows.push({ ...rows[0]!, thread: other })
   assert.match((await plan()).skip ?? "", /Shared/)
   rows.pop()
+  if (process.platform === "win32") {
+    const alias = path.toUpperCase().replaceAll("\\", "/")
+    rows.push({ ...rows[0]!, thread: other, path: alias })
+    const shared = (await retention.preview()).checkouts
+    assert.equal(shared.length, 2)
+    assert.match(shared.find(row => row.path === path)?.skip ?? "", /Shared/, "another spelling still holds the native checkout")
+    assert.match(shared.find(row => row.path === alias)?.skip ?? "", /Shared|outside its owned root or uses a link/, "the alias is also held")
+    rows.pop()
+    await retention.configure({ mode: "packages", days: 7, kept: [alias] })
+    assert.match((await plan()).skip ?? "", /Explicitly kept/)
+  }
   await retention.configure({ mode: "packages", days: 7, kept: [path] })
   assert.match((await plan()).skip ?? "", /Explicitly kept/)
   await configure("packages")

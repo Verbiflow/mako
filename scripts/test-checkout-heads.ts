@@ -2,9 +2,11 @@ import "./lib/scratch-git.mjs"
 import { Git } from "@mako/git"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import fs, { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, normalize } from "node:path"
+import { mock } from "node:test"
 import { CheckoutHeadService } from "@mako/host/workspaces/checkout-heads"
 import { locateCheckout } from "@mako/host/base/checkout-location"
 import type { CheckoutHead, CheckoutHeads } from "@mako/host/contracts/checkout-heads"
@@ -97,7 +99,7 @@ try {
   // One Mako made for another Thread (a Fin started in its Apex's) is a checkout the Session moves out of.
   const borrowed = await moveablePlace(gitRunner, { ...noWorktrees, shares: async () => undefined, otherThreadWorktree: async () => ({ path: worktree, branch: "mako/fix-redirect", thread: "apex" }) }, "conversation", join(worktree, "web"))
   assert.ok(!("refused" in borrowed), JSON.stringify(borrowed))
-  assert.equal(borrowed.project, worktree, "made from that worktree, as a Fin's start from its Apex's is")
+  assert.equal(normalize(borrowed.project), worktree, "Git can name the borrowed worktree with forward slashes on Windows")
   await expectEvent(worktree, () => git(worktree, "checkout", "-q", "--detach"),
     (head) => head?.kind === "detached", "detaching a linked worktree")
   assert.deepEqual((await heads.read([repo]))[repo], { kind: "branch", name: "feature/login" }, "the main checkout is unaffected")
@@ -129,6 +131,27 @@ try {
   await expectEvent(repo, () => git(repo, "checkout", "-q", "main"),
     (head) => head?.kind === "branch" && head.name === "main", "the next switch")
   assert.equal(events.length, before + 1, "index writes announce nothing")
+
+  // Windows can report just an error when the directory containing HEAD disappears.
+  // Watch an untouched folder so no ordinary change event can mask that path.
+  const checkout = join(root, "error-only")
+  const marker = join(checkout, ".git", "HEAD")
+  mkdirSync(join(checkout, ".git"), { recursive: true })
+  writeFileSync(marker, "ref: refs/heads/topic\n")
+  const watcher = fs.watch(plain, { persistent: false })
+  const watch = mock.method(fs, "watch", () => watcher)
+  syncBuiltinESMExports()
+  try {
+    assert.equal((await heads.read([checkout]))[checkout]?.kind, "branch")
+  } finally {
+    watch.mock.restore()
+    syncBuiltinESMExports()
+  }
+  rmSync(marker)
+  await expectEvent(checkout, () => watcher.emit("error", new Error("EPERM")), head => head === null, "only an error on removal")
+  assert.equal(heads.known(checkout), undefined)
+  writeFileSync(marker, "ref: refs/heads/recreated\n")
+  assert.deepEqual((await heads.read([checkout]))[checkout], { kind: "branch", name: "recreated" })
 
   heads.close()
   git(repo, "checkout", "-q", "-b", "after-close")

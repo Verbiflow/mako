@@ -12,7 +12,7 @@ import { CloudGitHubAccess } from "./cloud-github-access"
 import { useOnScreen } from "@/state/thread-sessions"
 import { useThreads } from "@/state/threads"
 import { prefsStore, setPref } from "@/state/prefs"
-import { refreshWorktreeSummaries, useWorktrees, worktreeAt } from "@/state/worktrees"
+import { refreshWorktreeSummaries, useRepositoryWorktree } from "@/state/worktrees"
 import { summarizeChecks } from "@/lib/pull-requests"
 import { cn } from "@/lib/utils"
 import type { GitHubStatus, PullRequest as Pull } from "@/lib/types"
@@ -44,8 +44,8 @@ export function PullRequestCard() {
   const ahead = useSession((state) => state.git?.ahead ?? 0)
   const upstream = useSession((state) => state.git?.upstream)
   const behind = useSession((state) => state.git?.behind ?? 0)
-  const repository = useSession((state) => state.git?.root)
-  const worktree = useWorktrees((state) => worktreeAt(state.worktrees, repository)?.worktree)
+  const repository = useSession((state) => state.elsewhere ? undefined : state.git?.root)
+  const worktree = useRepositoryWorktree(repository)
   const composing = usePullComposer(branchPull?.root)
 
   if (!branchPull) return null

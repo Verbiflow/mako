@@ -1,10 +1,9 @@
 import { dirname, sep } from "node:path"
+import { checkoutKey } from "../contracts/worktree-paths.js"
 import type { ChildWatchBackend, WatchListener } from "./watch-backend.js"
 
 /** Past this many paths in one delivery, it's taken as "anything under the root": a build or a checkout, not an edit. */
 const NAMED_PATHS = 64
-
-const plain = (path: string) => (path.startsWith("/private/") ? path.slice("/private".length) : path)
 
 /**
  * The folders the host's tree watches hear now, and what they hear, for whoever wants to know that files under a
@@ -29,7 +28,7 @@ export class WatchedTrees {
 
   /** Whether a tree watch that is delivering covers `path`: an edit there would be heard. */
   covers(path: string): boolean {
-    for (let folder = plain(path); ; folder = dirname(folder)) {
+    for (let folder = checkoutKey(path); ; folder = dirname(folder)) {
       const root = this.roots.get(folder)
       if (root && root.watches > root.deaf) return true
       if (folder === sep || dirname(folder) === folder) return false
@@ -40,9 +39,9 @@ export class WatchedTrees {
   over(inner: ChildWatchBackend): ChildWatchBackend {
     const watch: ChildWatchBackend = Object.assign(async (root: string, ignore: readonly string[], listener: WatchListener, native?: Parameters<ChildWatchBackend>[3]) => {
       if (native) return inner(root, ignore, listener, native)
-      const at = plain(root)
+      const at = checkoutKey(root)
       let deaf = false
-      const heard = (paths: readonly string[] | undefined) => this.listener?.(at, paths)
+      const heard = (paths: readonly string[] | undefined) => this.listener?.(root, paths)
       const hearing = (muted: boolean) => {
         const held = this.roots.get(at)
         if (!held || muted === deaf) return
@@ -51,7 +50,7 @@ export class WatchedTrees {
       }
       const subscription = await inner(root, ignore, {
         events: (events) => {
-          heard(events.length > NAMED_PATHS ? undefined : events.map((event) => plain(event.path)))
+          heard(events.length > NAMED_PATHS ? undefined : events.map((event) => event.path))
           listener.events(events)
         },
         dropped: (reason) => {

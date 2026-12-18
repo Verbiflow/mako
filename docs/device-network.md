@@ -279,6 +279,9 @@ This never opens the refused Thread or redirects its messages, Files, Changes or
 
 **By project** groups a published project and its verified local checkout under the local heading.
 One available Session can confirm the heading for the same device and project folder.
+The desk prefers a Session that completed setup, then one with a live answer. Reordering
+the list keeps an equally eligible choice. Removing an unrelated placement does not
+repeat an earlier comparison. Each replacement still needs its own owner confirmation.
 Listed Threads with a saved page or a sharing refusal keep that heading but cannot confirm
 the link or use a sibling's permissions. Each Thread keeps its device badge, worktree and
 destination for Files and Changes. **+** starts a

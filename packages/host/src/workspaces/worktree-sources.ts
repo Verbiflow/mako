@@ -1,15 +1,11 @@
 import { lstat, realpath, readFile } from "node:fs/promises"
-import { dirname, join, normalize, resolve } from "node:path"
+import { join, normalize, resolve } from "node:path"
 import type { Git } from "@mako/git"
 import { sameFolder } from "../base/real-folders.js"
 import { worktreeCheckout, type RetiredWorktree, type ThreadWorktree } from "../contracts/thread-worktrees.js"
-import { plainPath, worktreePathKey } from "../contracts/worktree-paths.js"
+import { checkoutKey, nearestCheckout } from "../contracts/worktree-paths.js"
 import type { ThreadStore } from "../threads/index.js"
 import { verifyReturningWorktree } from "./move-checkpoint.js"
-
-function key(path: string): string {
-  return plainPath(worktreePathKey(path))
-}
 
 /** A parent can be a single checkout or one slot of a project. Keep the edges
  * while a child is retired too. Lookup never searches the disk for candidates. */
@@ -31,8 +27,8 @@ export class WorktreeSources {
     this.active.clear()
     this.retired.clear()
     for (const row of this.threads.retiredWorktrees()) {
-      this.retired.set(key(row.path), row)
-      for (const member of row.repositories ?? []) this.retired.set(key(member.path), row)
+      this.retired.set(checkoutKey(row.path), row)
+      for (const member of row.repositories ?? []) this.retired.set(checkoutKey(member.path), row)
     }
     this.version = version
   }
@@ -42,16 +38,16 @@ export class WorktreeSources {
     if (!this.used) {
       const used = new Set<string>()
       for (const row of this.threads.worktrees()) {
-        const path = key(worktreeCheckout(row))
+        const path = checkoutKey(worktreeCheckout(row))
         const group = this.active.get(path)
         if (group) group.push(row)
         else this.active.set(path, [row])
-        used.add(key(row.repoRoot))
-        used.add(key(row.project))
+        used.add(checkoutKey(row.repoRoot))
+        used.add(checkoutKey(row.project))
       }
       for (const row of new Set(this.retired.values())) {
-        used.add(key(row.project))
-        for (const member of row.repositories ?? [row]) used.add(key(member.repoRoot))
+        used.add(checkoutKey(row.project))
+        for (const member of row.repositories ?? [row]) used.add(checkoutKey(member.repoRoot))
       }
       this.used = used
     }
@@ -60,22 +56,19 @@ export class WorktreeSources {
 
   registered(checkout: string): readonly ThreadWorktree[] {
     this.index()
-    return this.active.get(key(checkout)) ?? []
+    return this.active.get(checkoutKey(checkout)) ?? []
   }
 
   dependency(checkout: string, members: readonly { path: string }[]): string | undefined {
     const used = this.index()
-    if (used.has(key(checkout)) || members.some(member => used.has(key(member.path))))
+    if (used.has(checkoutKey(checkout)) || members.some(member => used.has(checkoutKey(member.path))))
       return "Another Thread needs this checkout as its project. Keep it until that Thread no longer depends on it."
     return undefined
   }
 
   retiredAt(folder: string): RetiredWorktree | undefined {
     this.refresh()
-    for (let path = normalize(folder); ; path = dirname(path)) {
-      const found = this.retired.get(key(path))
-      if (found || dirname(path) === path) return found
-    }
+    return nearestCheckout(this.retired, normalize(folder))
   }
 }
 
@@ -83,7 +76,7 @@ export class WorktreeSources {
  * different checkout of the same repository. None can vouch for ignored files. */
 export async function sourcePresent(git: Git, folder: string): Promise<boolean> {
   const physical = await realpath(folder).catch(() => undefined)
-  if (!physical || key(physical) !== key(folder) || !await lstat(join(folder, ".git")).then(info => !info.isSymbolicLink(), () => false)) return false
+  if (!physical || checkoutKey(physical) !== checkoutKey(folder) || !await lstat(join(folder, ".git")).then(info => !info.isSymbolicLink(), () => false)) return false
   const [root, dir, common, head] = (await git.readOutput(folder,
     ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir", "--verify", "--quiet", "HEAD^{commit}"]).catch(() => "")).split("\n")
   if (!dir || !common || !head || !sameFolder(root, folder)) return false
@@ -96,7 +89,7 @@ export class UnavailableSource extends Error {}
 
 export async function verifySource(git: Git, member: { path: string; repoRoot: string }): Promise<void> {
   const { path, repoRoot } = member
-  if (sameFolder(path, repoRoot) || key(await realpath(path)) !== key(path) || !await sourcePresent(git, repoRoot))
+  if (sameFolder(path, repoRoot) || checkoutKey(await realpath(path)) !== checkoutKey(path) || !await sourcePresent(git, repoRoot))
     throw new UnavailableSource(`Restore the original project at ${repoRoot} before retiring this checkout.`)
   await verifyReturningWorktree(git, path, repoRoot)
 }

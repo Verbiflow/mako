@@ -46,7 +46,7 @@ import { changedTurnRows, steppedTurn, turnChoices, turnStepping, type TurnChoic
 import { actions, useSession } from "@/state/session"
 import { createHook, createStore } from "@/state/store"
 import { viewer } from "@/state/viewer"
-import { readWorktreeReview, useWorktrees, worktreeAt } from "@/state/worktrees"
+import { readWorktreeReview, useRepositoryWorktree } from "@/state/worktrees"
 
 /** Past this many changed lines a file starts folded, as GitHub's review does. */
 const LARGE_LINES = 800
@@ -438,9 +438,9 @@ export function ScopePicker({ scope, workspace, onChoose, turnsOnly = false }: {
   /** Only the conversation's turns: a review of a Session whose checkout isn't this window's has no Git of its own here. */
   turnsOnly?: boolean
 }) {
-  const repository = useSession((state) => state.git?.root)
+  const repository = useSession((state) => state.elsewhere ? undefined : state.git?.root)
   const branch = useSession((state) => state.git?.branch)
-  const worktree = useWorktrees((state) => worktreeAt(state.worktrees, repository)?.worktree)
+  const worktree = useRepositoryWorktree(repository)
   const hosted = useGitHub((state) => state.status?.defaultBranch)
   const turns = useTurns(workspace)
   const lastTurn = turns[0]?.scope ?? null

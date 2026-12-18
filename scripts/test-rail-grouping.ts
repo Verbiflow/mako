@@ -4,7 +4,7 @@ import type { LinkedCheckout } from "@mako/host/contracts/checkout-heads"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { threadList, withListedRef } from "@mako/host/contracts/thread-list"
 import type { WorktreeSummary } from "@mako/host/contracts/thread-worktrees"
-import { pathInside, plainPath, projectEnd, projectFolder, projectFolderOf, worktreePathKey, worktreeAt as worktreeByPass, worktreeIn } from "@mako/host/contracts/worktree-paths"
+import { checkoutKey, checkoutSuffix, nearestCheckout, pathInside, plainPath, projectEnd, projectFolder, projectFolderOf, worktreePathKey, worktreeAt as worktreeByPass, worktreeIn } from "@mako/host/contracts/worktree-paths"
 import { workspaceName } from "../src/lib/format"
 import { coldBefore, folderIsCold, groupThreadFolders, listedThreadFolders, threadFolderKey, visibleThreadFolders, type FolderMap, type ThreadFolder, type ThreadFolderActivity } from "../src/lib/thread-folders"
 import type { ThreadRef } from "../src/lib/types"
@@ -221,6 +221,28 @@ threadsStore.set({ threads: refs })
 worktreesStore.set({ ...worktreesStore.get(), worktrees: made })
 // A head read is what rebuilds the folder map over the worktrees now listed.
 applyCheckoutHeads({ [claudeTree.path]: { kind: "branch", name: "worktree-fix-cart", linked: claudeTree } })
+
+test("the owner and the window agree on checkout roots and keep the requested suffix", () => {
+  const parent = "C:\\Projects\\Shop"
+  const member = "c:/projects/shop/Web"
+  const roots = new Map([[checkoutKey(parent), parent], [checkoutKey(member), member]])
+  for (const request of ["C:/Projects/shop/WEB/src/Index.ts", "c:\\projects\\Shop\\Web\\src/Index.ts"]) {
+    assert.equal(nearestCheckout(roots, request), member)
+    assert.equal(pathInside(member, request), true)
+    assert.equal(checkoutSuffix(member, request), request.slice(member.length))
+    assert.equal(worktreeIn([{ path: member }], request)?.inside, request.slice(member.length))
+  }
+  assert.equal(nearestCheckout(roots, "c:/projects/shop/web-other"), parent)
+  for (const path of ["c:/projects/shop-other", "D:/Projects/Shop", "\\\\?\\C:\\Projects\\Shop", "//?/C:/Projects/Shop", "\\\\server\\share\\Projects\\Shop"])
+    assert.equal(nearestCheckout(roots, path), undefined)
+  assert.equal(checkoutKey("/private/tmp/shop"), checkoutKey("/tmp/shop"))
+  assert.notEqual(checkoutKey("/tmp/A"), checkoutKey("/tmp/a"))
+  assert.notEqual(checkoutKey("/tmp/a\\b"), checkoutKey("/tmp/a/b"))
+  const dotted = [{ path: "C:\\\u0130" }]
+  assert.equal(worktreeIn(dotted, "c:/i\u0307/Src")?.inside, "/Src")
+  assert.equal(worktreeByPass(dotted, "c:/i\u0307/Src")?.inside, "/Src")
+  assert.equal(worktreeIn(dotted, "c:/i\u0307")?.inside, "")
+})
 
 test("an indexed worktree lookup answers as a pass over the list did", () => {
   const { worktrees, outside } = worktreesStore.get()

@@ -1425,12 +1425,21 @@ export class LiveJournal implements Sleeper {
    * Pages `blocks[from, to)` in place, as far as `until` (a `performance.now()`
    * deadline) lets it: each block's content is read back from its row from
    * then on. The caller holds that the rows hold these blocks as they are:
-   * this journal's last commit wrote them. Returns where it stopped.
+   * this journal's last commit wrote them. Report both progress and actual
+   * replacements. A sweep can visit short entries without changing any.
    */
-  pageBlocks(blocks: Entry[], from: number, to: number, until: number, inlineChars?: number): number {
+  pageBlocks(blocks: Entry[], from: number, to: number, until: number, inlineChars?: number) {
+    let changed = false
     let at = from
-    for (; at < to && performance.now() < until; at++) blocks[at] = this.pager.page(blocks[at]!, "blocks", at, inlineChars)
-    return at
+    for (; at < to && performance.now() < until; at++) {
+      const entry = blocks[at]!
+      const paged = this.pager.page(entry, "blocks", at, inlineChars)
+      if (paged !== entry) {
+        blocks[at] = paged
+        changed = true
+      }
+    }
+    return { at, changed }
   }
 
   /**
@@ -1438,21 +1447,22 @@ export class LiveJournal implements Sleeper {
    * as `pageBlocks` does. Until a turn needs a copy, the sweep can page
    * long fields of a restored history without growing the journal.
    */
-  pageBase(entries: Entry[], from: number, to: number, until: number, inlineChars?: number): number {
+  pageBase(entries: Entry[], from: number, to: number, until: number, inlineChars?: number) {
+    let changed = false
     let at = from
     for (; at < to && performance.now() < until; at++) {
       const entry = entries[at]!
       if (this.closed) break
-      if (this.baseRows[at] !== entry) {
-        if (this.rowsNamed === false && !this.staging && !this.baseRowsCut && !this.baseRows.length)
-          entries[at] = this.pager.page(entry, "temporary", at, inlineChars)
-        continue
+      const held = this.baseRows[at] === entry
+      if (!held && (this.rowsNamed !== false || this.staging || this.baseRowsCut || this.baseRows.length)) continue
+      const paged = this.pager.page(entry, held ? "base" : "temporary", at, inlineChars)
+      if (paged !== entry) {
+        entries[at] = paged
+        if (held) this.baseRows[at] = paged
+        changed = true
       }
-      const paged = this.pager.page(entry, "base", at, inlineChars)
-      entries[at] = paged
-      this.baseRows[at] = paged
     }
-    return at
+    return { at, changed }
   }
 
   /** How many entries this journal paged are still in memory somewhere: what a closed journal waits on before its rows written ahead go. */

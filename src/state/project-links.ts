@@ -40,9 +40,9 @@ function publish(confirmed: Connection[]) {
 const candidateName = (path: string) => looksLikePersonalRuns(path) ? "Mako/Chats/Automations" : workspaceName(path).toLowerCase()
 
 /** Narrow the idle pass to plausible pairs. A name can rule out work, never prove identity. */
-function candidates(prepared: ReadonlySet<string>) {
+function candidates(prepared: ReadonlySet<string>, selected: ReadonlySet<string>) {
   const locals = new Map<string, string>()
-  const peers = new Map<string, { place: ProjectDevice; rows: string[] }>()
+  const peers = new Map<string, { place: ProjectDevice; rows: string[]; priority: number }>()
   const ambiguous = new Set<string>()
   const byPath = new Map<string, string>()
   const names = new Set<string>()
@@ -55,7 +55,7 @@ function candidates(prepared: ReadonlySet<string>) {
       else if (projectPathKey(held) !== projectPathKey(path)) locals.set(name, "")
       else if (windowsDevicePath(held) && !windowsDevicePath(path)) locals.set(name, path)
     },
-    listed(place: ProjectDevice, id: string) {
+    listed(place: ProjectDevice, id: string, live: boolean) {
       const path = projectPathKey(place.folder)
       const key = JSON.stringify([place.source.device, path])
       const other = byPath.get(path)
@@ -64,16 +64,20 @@ function candidates(prepared: ReadonlySet<string>) {
         ambiguous.add(key)
       }
       byPath.set(path, key)
+      // A saved page may join a group but cannot confirm it. Prefer the prepared
+      // Session, then a live answer. Keep a tie stable when the list reorders.
+      const priority = place.offline ? 0 : prepared.has(place.source.conversation) ? 3 : live ? 2 : 1
       const held = peers.get(key)
       if (!held) {
         const name = JSON.stringify([place.source.device, candidateName(path)])
         if (names.has(name)) repeated.add(name)
         names.add(name)
-        peers.set(key, { place, rows: [id] })
+        peers.set(key, { place, rows: [id], priority })
       } else {
-        // The listing identifies the project even when this window holds a
-        // saved page or a refusal. Only a live sibling can confirm the link.
-        if (!place.offline && (held.place.offline || prepared.has(place.source.conversation))) held.place = place
+        if (priority > held.priority || (priority === held.priority && selected.has(id))) {
+          held.place = place
+          held.priority = priority
+        }
         held.rows.push(id)
       }
     },
@@ -83,7 +87,7 @@ function candidates(prepared: ReadonlySet<string>) {
         if (ambiguous.has(key) || item.place.offline) continue
         const name = candidateName(item.place.folder)
         const local = repeated.has(JSON.stringify([item.place.source.device, name])) ? "" : locals.get(name) ?? ""
-        result.push({ local, ...item })
+        result.push({ local, place: item.place, rows: item.rows })
       }
       return result
     },
@@ -96,6 +100,7 @@ export type ProjectCandidates = ReturnType<typeof candidates>
 export function checkProjectLinks() {
   let epoch = 0
   let active: Connection[] = []
+  let shown: Connection[] = []
   let previous = ""
   const prepared = new Set<string>()
   const answers = new Map<string, Promise<string | null>>()
@@ -106,11 +111,12 @@ export function checkProjectLinks() {
     active = []
     prepared.clear()
     answers.clear()
-    publish([])
+    shown = []
+    publish(shown)
   }
   return {
     clear,
-    candidates: () => candidates(prepared),
+    candidates: () => candidates(prepared, new Set(active.map(({ place }) => place.view ?? place.source.conversation))),
     recheck(conversation?: string) {
       epoch++
       previous = ""
@@ -124,7 +130,27 @@ export function checkProjectLinks() {
         prepared.add(conversation)
       }
     },
-    current: (test: (place: ProjectDevice) => boolean) => active.every(item => test(item.place)),
+    retain(test: (place: ProjectDevice) => boolean) {
+      // One placement leaving must revoke its own proof immediately, without
+      // repeating unrelated refusals or forgetting other prepared Sessions.
+      const kept = active.filter(pair => {
+        if (test(pair.place)) return true
+        answers.delete(address(pair))
+        prepared.delete(pair.place.source.conversation)
+        return false
+      })
+      if (kept.length !== active.length) {
+        active = kept
+        previous = ""
+        ++epoch
+      }
+      // A new comparison can still be pending while the old result is on screen.
+      const visible = shown.filter(pair => test(pair.place))
+      if (visible.length !== shown.length) {
+        shown = visible
+        publish(shown)
+      }
+    },
     async check(device: string, pairs: Connection[]) {
       if (!hasBridge() || !getMako().projectLink || !pairs.length) return clear()
       // Retain at most one preference per active project, scoped to this enrollment.
@@ -141,22 +167,30 @@ export function checkProjectLinks() {
       const keys = pairs.map(address)
       const keep = new Set(keys)
       for (const key of answers.keys()) if (!keep.has(key)) answers.delete(key)
-      // A receipt can point to a folder with a different name, or no local Thread yet.
-      const scope = { account: pairs[0]!.place.source.account, device, roots: pairs.map(({ place }) => ({ device: place.source.device, folder: place.folder })) }
-      const hints = new Set(await getMako().projectHints?.(scope).catch(() => []))
-      if (epoch !== mine) return
+      // Only an unmatched root needs a receipt hint. A managed peer can name
+      // our original checkout and a matched local candidate already needs proof.
+      const unknown = pairs.filter(({ local, place }) => !local && !/[\\/]\.mako[\\/]projects[\\/]/i.test(place.folder))
+      const missing = new Set(unknown)
+      if (unknown.length) {
+        const roots = unknown.map(({ place }) => ({ device: place.source.device, folder: place.folder }))
+        const scope = { account: pairs[0]!.place.source.account, device, roots }
+        const hints = await getMako().projectHints?.(scope).catch(() => [])
+        if (epoch !== mine) return
+        for (const index of hints ?? []) missing.delete(unknown[index]!)
+      }
       const confirmed: Connection[] = []
       for (const [index, pair] of pairs.entries()) {
         const key = keys[index]!
         const { folder, source } = pair.place
-        if (!pair.local && !hints.has(index) && !/[\\/]\.mako[\\/]projects[\\/]/i.test(folder)) continue
+        if (missing.has(pair)) continue
         const read = answers.get(key) ?? getMako().projectLink({ folder, source }, pair.local).catch(() => null)
         answers.set(key, read)
         const linked = await read
         if (epoch !== mine) return
         if (linked) confirmed.push({ ...pair, local: linked })
       }
-      publish(confirmed)
+      shown = confirmed
+      publish(shown)
     },
   }
 }

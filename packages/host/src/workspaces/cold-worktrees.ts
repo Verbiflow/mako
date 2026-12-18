@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
-import { isAbsolute, join, relative, sep } from "node:path"
+import { join, sep } from "node:path"
+import { relativeInFolder, strictlyInside } from "../base/real-folders.js"
 import { setImmediate } from "node:timers/promises"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { localWords } from "@mako/protocol/computer-words"
@@ -236,7 +237,7 @@ export class ColdWorktrees {
     const relevant: string[] = []
     for (const [index, file] of (await this.#deps.openFiles()).entries()) {
       if (index && index % 512 === 0) await setImmediate()
-      if (inside(this.#deps.root, file)) relevant.push(file)
+      if (strictlyInside(this.#deps.root, file)) relevant.push(file)
     }
     return relevant
   }
@@ -255,7 +256,7 @@ export class ColdWorktrees {
   #cold(path: string, thread: ThreadId, settings: Retention) {
     const quietAt = this.#deps.quietAt(thread)
     if (quietAt === undefined || this.#now() - quietAt < settings.days * 86_400_000 || this.#deps.leadsOpenFins(thread)) return
-    if (settings.kept.some(kept => kept === path || inside(kept, path)) ||
+    if (settings.kept.some(kept => relativeInFolder(kept, path) !== undefined) ||
         (settings.finishedFins === false && this.#deps.closedFinished(thread))) throw new Kept("Explicitly kept.")
     return quietAt
   }
@@ -280,14 +281,14 @@ export class ColdWorktrees {
 
   /** Only a preliminary background probe can reuse the initial registry. */
   async #available(path: string, thread: ThreadId, openFiles: () => Promise<string[]>, preview?: readonly ThreadWorktree[]) {
-    if (!inside(this.#deps.root, path) || (await realpath(path).catch(() => "")) !== path) throw new Kept("The checkout is outside Mako's worktrees or uses a link.")
-    if ((preview ?? this.#deps.worktrees()).some((row) => row.thread !== thread && (worktreeCheckout(row) === path || inside(path, row.path) || inside(worktreeCheckout(row), path)))) throw new Kept("Shared with another Thread.")
+    if (!strictlyInside(this.#deps.root, path) || (await realpath(path).catch(() => "")) !== path) throw new Kept("The checkout is outside Mako's worktrees or uses a link.")
+    if ((preview ?? this.#deps.worktrees()).some((row) => row.thread !== thread && (relativeInFolder(path, row.path) !== undefined || relativeInFolder(worktreeCheckout(row), path) !== undefined))) throw new Kept("Shared with another Thread.")
     const open = await openFiles().catch(() => null)
     if (!open) throw new Kept("Open-file state is unavailable.")
     const occupied = "A process, provider, terminal or app has the checkout open."
     for (const [index, file] of open.entries()) {
       if (preview && index && index % 512 === 0) await setImmediate()
-      if (file === path || inside(path, file)) throw new Kept(occupied)
+      if (relativeInFolder(path, file) !== undefined) throw new Kept(occupied)
     }
     if ((await this.#deps.using(path)).length) throw new Kept(occupied)
   }
@@ -343,8 +344,3 @@ export class ColdWorktrees {
 
 /** A verdict that isn't the cold tier's: the Thread is hot. */
 const HOT = "hot"
-
-function inside(root: string, path: string): boolean {
-  const part = relative(root, path)
-  return part !== "" && part !== ".." && !part.startsWith(`..${sep}`) && !isAbsolute(part)
-}

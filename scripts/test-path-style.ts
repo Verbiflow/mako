@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
+import { join, resolve } from "node:path"
 import { test } from "node:test"
+import { relativeInFolder, strictlyInside } from "@mako/host/base/real-folders"
 import { AbsolutePathSchema, keptPath } from "@mako/protocol/attribution"
 import { absoluteFrom, absolutePath, folderOf, insideOf, joined, nameOf, normalizedPath, partsOf, under, within } from "@mako/host/base/path-style"
 import { absolutePath as callPath } from "@mako/sessions/tool-effect-reading"
@@ -8,6 +10,19 @@ import { otherAppsData } from "@mako/host/base/other-apps-data"
 // Paths in the record of changes on a Mac, Linux and Windows (`base/path-style.ts`). Each path says its own style, so
 // these run the same on every system: a Windows path is handled as Windows writes it on a Mac too, and a path from `/`
 // comes out byte for byte as it went in.
+
+test("native checkout cleanup distinguishes the root, a child and a different drive", () => {
+  const root = resolve("shop")
+  assert.equal(relativeInFolder(root, root), "")
+  assert.equal(strictlyInside(root, root), false)
+  assert.ok(strictlyInside(root, join(root, "..draft", "web")))
+  assert.equal(relativeInFolder(root, resolve("shop-other")), undefined)
+  assert.equal(relativeInFolder(root, join(root, "..")), undefined)
+  if (process.platform === "win32") {
+    assert.equal(relativeInFolder("C:/Shop", "c:\\shop\\web"), "web")
+    assert.equal(strictlyInside("C:/Shop", "D:/Shop/web"), false)
+  }
+})
 
 test("a path from / is kept, joined, split and compared exactly as before", () => {
   for (const path of ["/Users/ana/site", "/", "//server/share/x", "/a b/c\\d", "/tmp/x/"]) assert.equal(keptPath(path), path)
