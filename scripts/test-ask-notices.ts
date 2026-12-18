@@ -611,6 +611,27 @@ async function run(seed: number, steps: number): Promise<Record<string, number>>
     acpStore.set({ activeKey: null })
   }
 
+  // Approvals a harness asks together are answered in turn: the card shows the first and counts the rest, so the person
+  // knows more follow (before, only the first was ever visible).
+  {
+    const key = "asked-together", epoch = "g1.togetherroot.a"
+    fresh()
+    // SAFETY: approvals as the window reads them.
+    const asking = (id: string) => ({ id, observationId: "o", sessionId: "s", title: "Run", options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] }) as never
+    const second = asking("approve-2"), third = asking("approve-3")
+    applyLiveSnapshot(state(key, epoch, 1, [fin], [approval, second]))
+    const behind = () => { const conversation = acpStore.get().conversations[key]; return conversation?.kind === "live" ? conversation.approvalsBehind : -1 }
+    assert.equal(approvalShown(key), "approve")
+    assert.equal(behind(), 1, "a snapshot counts the approvals behind the card")
+    applyLiveBatch({ id: key, revision: 2, epoch, updates: [], permissions: [approval, second, third] })
+    assert.equal(behind(), 2, "a batch recounts them")
+    applyLiveBatch({ id: key, revision: 3, epoch, updates: [] })
+    assert.equal(behind(), 2, "a batch that doesn't list approvals keeps the count")
+    applyLiveBatch({ id: key, revision: 4, epoch, updates: [], permissions: [third] })
+    assert.equal(approvalShown(key), "approve-3")
+    assert.equal(behind(), undefined, "the last one waits alone")
+  }
+
   // A reply of a start between the one held and a newer one whose batch waits on it is taken, and the newer start's
   // batch still goes on after it, never dropped.
   {

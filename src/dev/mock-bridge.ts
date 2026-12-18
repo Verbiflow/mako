@@ -2889,7 +2889,7 @@ export function installMockBridge() {
         sessionId: options.session ?? SessionIdSchema.parse(crypto.randomUUID()),
         threadPath: options.threadPath,
         base,
-        permissions: reply?.permission ? [reply.permission] : [],
+        permissions: reply?.permission ? [reply.permission, ...reply.alsoAsked ?? []] : [],
         requests: request ? [request] : [],
         blocks: request && reply ? reduceLiveUpdates([], withHarness(session.harness, framed(session.id, session.harness, reply.updates))) : [],
       }
@@ -3515,7 +3515,7 @@ export function installMockBridge() {
         status: permission || /keep working/i.test(text) ? "running" : "ready",
       }
       if (/in the background/i.test(text)) session.backgroundTasks = 1
-      const permissions = permission ? [permission] : []
+      const permissions = permission ? [permission, ...reply.alsoAsked ?? []] : []
       const next = {
         ...snapshot,
         session,
@@ -3544,9 +3544,11 @@ export function installMockBridge() {
       const asked = snapshot?.permissions.find((permission) => permission.id === requestId)
       if (!snapshot || !asked) return
       const approved = response.kind === "choice" && response.optionId === asked.implementsPlan?.approve
+      // Approvals asked together wait behind the one answered; the turn runs on until the last.
+      const permissions = snapshot.permissions.filter((permission) => permission.id !== requestId)
       const session: LiveSessionState = {
         ...snapshot.session,
-        status: "ready",
+        status: permissions.length ? "running" : "ready",
         currentMode: approved ? (MOCK_PLAN_APPROVALS.get(snapshot.session.harness)?.after ?? null) : snapshot.session.currentMode,
       }
       const updates: LiveUpdate[] = asked.implementsPlan
@@ -3554,10 +3556,10 @@ export function installMockBridge() {
         : response.kind === "answers"
           ? [{ kind: "text", text: `Thanks. Going with ${Object.values(response.answers).map((values) => values.join(" and ")).join("; ")}.` }]
           : []
-      const next = { ...snapshot, session, permissions: [], revision: snapshot.revision + 1, blocks: reduceLiveUpdates(snapshot.blocks, withHarness(snapshot.session.harness, updates)) }
+      const next = { ...snapshot, session, permissions, revision: snapshot.revision + 1, blocks: reduceLiveUpdates(snapshot.blocks, withHarness(snapshot.session.harness, updates)) }
       liveSnapshots.set(id, next)
       acpSessions.set(id, session)
-      emit({ type: "live-batch", batch: { id, revision: next.revision, updates, session, permissions: [] } })
+      emit({ type: "live-batch", batch: { id, revision: next.revision, updates, session, permissions } })
       // As the host does: approving a plan builds it in this conversation.
       if (approved && asked.implementsPlan)
         await window.mako!.recordPlanBuild(asked.implementsPlan.plan, { at: Date.now(), conversation: id })
@@ -4642,6 +4644,8 @@ function mockAskedForm(session: LiveSessionState, request: LiveRequest, title: s
 interface MockReply {
   updates: LiveUpdate[]
   permission?: LivePermissionRequest
+  /** Approvals asked with `permission`, as parallel tool calls ask them; answered in turn after it. */
+  alsoAsked?: LivePermissionRequest[]
   /** The reply edited files: its request gets checkpoints either side, as the host saves them, for `liveTurnChanges`. */
   changed?: boolean
 }
@@ -4742,6 +4746,20 @@ function mockReply(
     return { updates: [user, { kind: "text", text: "Three decisions before I write the wake barrier." }], permission: mockAskedForm(session, request, WAKE_QUESTIONS_TITLE, WAKE_QUESTIONS) }
   if (/ask me one question/i.test(request.text))
     return { updates: [user, { kind: "text", text: "One thing first." }], permission: mockAskedForm(session, request, "Claude has a question", PORT_QUESTION) }
+  if (/ask to open a link/i.test(request.text))
+    return {
+      updates: [user, { kind: "text", text: "The docs server needs you to sign in on its page." }],
+      permission: {
+        id: `approval-${request.id}`, sessionId: session.id, title: "docs: Sign in to the docs server", kind: "fetch",
+        link: { url: "https://example.com/sign-in", opens: "open" },
+        options: [{ optionId: "open", name: "Open link", kind: "allow_once" }, { optionId: "decline", name: "Decline", kind: "reject_once" }],
+      },
+    }
+  if (/ask three at once/i.test(request.text)) {
+    const options = [{ optionId: "allow", name: "Allow once", kind: "allow_once" as const }, { optionId: "deny", name: "Deny", kind: "reject_once" as const }]
+    const [permission, ...alsoAsked] = ["npm test -- --run src/net", "npm run lint", "git diff --stat"].map((title, index) => ({ id: `approval-${request.id}-${index}`, sessionId: session.id, title, kind: "execute" as const, options }))
+    return { updates: [user, { kind: "text", text: "Checking three things in parallel." }], permission, alsoAsked }
+  }
   if (/ask before running/i.test(request.text))
     return {
       updates: [user, { kind: "text", text: "I'll run the suite to check the retry change." }],

@@ -8,6 +8,7 @@ import { acknowledgeComposerSettings } from "@/state/composer-settings"
 import { playFeedback } from "@/state/feedback"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type { ContinuationResolution, LiveAction, LiveBatch, LiveSnapshot, LiveSummary } from "@/lib/types"
+import type { LivePermissionRequest } from "@mako/host/contracts/providers-acp"
 import { acpStore, admitAcpConversations, awaitingPeerHistory, carriedFailureSeen, removeAcpConversation, replaceAcpConversation, updateAcpConversation, type AcpConversation, type LiveAcpConversation } from "@/state/acp-state"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { noteFinAsks, noteListedOutcome, syncThreadStatus } from "@/state/acp-live"
@@ -365,7 +366,7 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
     copy: snapshot.copy,
     hydrated: true,
     projection: projectLive(snapshot, existing?.projection ?? existing?.behind, pendingPrompts),
-    permission: snapshot.copy ? null : (snapshot.permissions[0] ?? null),
+    ...shownApprovals(snapshot.copy ? undefined : snapshot.permissions),
     queued: snapshot.requests.filter(
       (request) => request.status === "queued" || request.status === "held"
     ),
@@ -721,9 +722,14 @@ function batchRoster(batch: LiveBatch, current: LiveAcpConversation) {
   return { nativeAgents, children: undefined, fins: current.fins?.length === 0 ? current.fins : [] }
 }
 
-function batchPermission(batch: LiveBatch, current: LiveAcpConversation) {
-  if (current.copy || current.quietSince !== undefined) return null
-  return batch.permissions ? (batch.permissions[0] ?? null) : current.permission
+function batchApprovals(batch: LiveBatch, current: LiveAcpConversation): Pick<LiveAcpConversation, "permission" | "approvalsBehind"> {
+  if (current.copy || current.quietSince !== undefined) return shownApprovals(undefined)
+  return batch.permissions ? shownApprovals(batch.permissions) : { permission: current.permission, approvalsBehind: current.approvalsBehind }
+}
+
+/** The first approval is the card; the rest wait behind it, counted so the person knows more are coming. */
+function shownApprovals(permissions: readonly LivePermissionRequest[] | undefined): Pick<LiveAcpConversation, "permission" | "approvalsBehind"> {
+  return { permission: permissions?.[0] ?? null, approvalsBehind: permissions && permissions.length > 1 ? permissions.length - 1 : undefined }
 }
 
 function batchNativeActivity(batch: LiveBatch, current: { nativeActivity?: LiveSnapshot["nativeActivity"] }): LiveSnapshot["nativeActivity"] {
@@ -884,7 +890,7 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
       // end never counted as the last, and its "finished" was never said (`noteLiveOutcome`).
       queued: requests ? requests.filter((request) => request.status === "queued" || request.status === "held") : current.queued,
       promptedAt: promptedAfter(current.promptedAt, batch),
-      permission: batchPermission(batch, current),
+      ...batchApprovals(batch, current),
       threadPath:
         batch.threadPath === undefined
           ? current.threadPath
@@ -1006,7 +1012,7 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
         : (batch.threadPath ?? undefined),
     sending: changesSession(batch) || (pendingPrompts?.length ?? 0) < (current.pendingPrompts?.length ?? 0)
       ? false : current.sending,
-    permission: batchPermission(batch, current),
+    ...batchApprovals(batch, current),
     queued: changedRequests
       ? changedRequests.filter(
           (request) => request.status === "queued" || request.status === "held"

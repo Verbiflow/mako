@@ -497,6 +497,7 @@ function AgentAskCard({ ask, conversation, harness }: { ask: AgentAsk; conversat
 function ApprovalCard({ permission, conversation, harness }: { permission: LivePermissionRequest; conversation: string; harness: string }) {
   const [chosen, setChosen] = useState<string | undefined>(undefined)
   const inFlight = useAcp((state) => Boolean(activeLiveAcp(state)?.control?.approvalResponses?.some((receipt) => receipt.id === permission.id)))
+  const behind = useAcp((state) => activeLiveAcp(state)?.approvalsBehind)
   const tool = identifyTool({ acpKind: permission.kind, title: permission.title })
   const makoTool = tool.server === "mako" && tool.kind === "mcp" ? tool.label : undefined
   const title = makoTool ?? bareCommand(permission.title)
@@ -515,7 +516,10 @@ function ApprovalCard({ permission, conversation, harness }: { permission: LiveP
   const busy = chosen !== undefined || inFlight
   return (
     <div className="web-ask-body" aria-busy={busy || undefined} data-busy={busy || undefined}>
-      <p className="web-ask-asker">{permission.kind === "authentication" ? `${harness} asks you to sign in` : `${harness} asks to run`}</p>
+      <p className="web-ask-asker">
+        {permission.kind === "authentication" ? `${harness} asks you to sign in` : `${harness} asks to run`}
+        {behind ? <span data-approvals-behind={behind}>{` · ${behind} more waiting`}</span> : null}
+      </p>
       <p className="web-ask-title">
         {permission.kind ? <ToolGlyph kind={tool.kind} className="size-4 shrink-0 text-attention" /> : <ShieldQuestionIcon className="size-4 shrink-0 text-attention" />}
         <span className={cn("min-w-0 break-words", !makoTool && !permission.detail && "font-mono")}>{title}</span>

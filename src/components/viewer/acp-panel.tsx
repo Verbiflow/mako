@@ -632,6 +632,13 @@ export function GonePermission({ permission }: { permission: LivePermissionReque
   )
 }
 
+/** Approvals the harness asked together are answered in turn; the count says more follow this one. */
+function ApprovalsBehind() {
+  const behind = useAcp((state) => activeLiveAcp(state)?.approvalsBehind)
+  if (!behind) return null
+  return <span data-approvals-behind={behind} className="tabular shrink-0 text-label text-faint">{behind} more waiting</span>
+}
+
 function PermissionInput({ permission }: { permission: LivePermissionRequest }) {
   const answer = (option: string | null, answers?: Record<string, string[]>) => {
     if (activeLiveAcp(acpStore.get())?.permission !== permission) return
@@ -650,6 +657,7 @@ function PermissionInput({ permission }: { permission: LivePermissionRequest }) 
       askKey={`permission:${permission.id}`}
       data-permission={permission.id}
       summary={`Waiting for your answer: ${asked}`}
+      nav={<ApprovalsBehind />}
       head={
         <>
           {permission.kind ? (

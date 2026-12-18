@@ -64,6 +64,12 @@ only an `http` or `https` page is offered. Before, Codex offered only
 Decline and Cancel for both, so the tool call failed
 (`scripts/test-codex-protocol.ts`).
 
+A harness can ask several approvals at once (parallel tool calls). The card
+shows the first and says how many more wait behind it (`approvalsBehind`, on
+the desk and the web dock); each answer brings up the next. Before, the rest
+were invisible until the first was answered
+(`scripts/test-ask-notices.ts`).
+
 Answering a card hides it at once, and the live step names the call that now
 runs. That handover has an end (`APPROVAL_DELIVERY_MS`, 30 seconds): every
 harness takes an answer in a moment, so one that hasn't by then is hung, and
