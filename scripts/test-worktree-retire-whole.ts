@@ -113,6 +113,33 @@ async function nestedSources() {
     assert.equal((await service.restoreRetired(child))?.kind, "failed")
     assert.equal(await git.output(repo, ["rev-parse", ref]), newer, "a write during download wins")
     assert.equal(store.retiredWorktrees().length, 1)
+
+    // A move can finish after Git loses the reply. A replacement at the public
+    // path belongs to the writer. Neither copy can be automatically removed.
+    const third = await add(parent, join(folder, "third"), "third")
+    const draft = join(third.path, "draft")
+    await writeFile(draft, "saved")
+    const thirdCapture = await service.coldCapture(third, await mkdtemp(join(folder, "capture-")))
+    const output = git.output.bind(git)
+    let aside = ""
+    const uncertain = mock.method(git, "output", async (cwd: string, args: readonly string[], background?: boolean) => {
+      const result = await output(cwd, args, background)
+      if (args[1] === "move" && args[2] === third.path) {
+        aside = args[3]!
+        await mkdir(third.path)
+        await writeFile(draft, "replacement")
+        throw new Error("lost reply")
+      }
+      return result
+    })
+    await assert.rejects(service.remove(third.path, "finished", new Map([[third.path, thirdCapture.checkpoint]])), /saved files/)
+    uncertain.mock.restore()
+    const restarted = new ThreadWorktreeService(git, folder, store)
+    assert.equal((await restarted.restoreRetired(third.path))?.kind, "failed")
+    await assert.rejects(restarted.coldCapture(third, folder), /unfinished/)
+    assert.equal(await readFile(join(aside, "draft"), "utf8"), "saved")
+    assert.equal(await readFile(draft, "utf8"), "replacement")
+    assert.equal(store.retiredWorktrees().length, 2)
   } finally {
     store.close()
   }
@@ -272,6 +299,39 @@ try {
     const capture = async (path: string) => service.coldCapture(world.store.worktrees().find((row) => row.path === path)!, await mkdtemp(join(root, "capture-")))
     const app = await capture(members.app), api = await capture(members.api)
     const checkpoints = new Map([[members.app, app.checkpoint], [members.api, api.checkpoint]])
+    const loose = join(checkout, "outside")
+    await writeFile(loose, "keep")
+    await assert.rejects(service.remove(members.app, "finished", checkpoints), /outside/)
+    assert.equal(await readFile(loose, "utf8"), "keep")
+    await rm(loose)
+    const lateMove = mock.method(git, "output", async (cwd: string, args: readonly string[], background?: boolean) => {
+      const result = await output(cwd, args, background)
+      if (args[1] === "move" && args[2] === members.api) {
+        await writeFile(join(args[3]!, "README.md"), "after upload")
+        await writeFile(join(args[3]!, "loose"), "new")
+        await service.list()
+        assert.equal((await service.restoreRetired(checkout))?.kind, "failed")
+      }
+      return result
+    })
+    await assert.rejects(service.remove(members.app, "finished", checkpoints), /changed/)
+    lateMove.mock.restore()
+    assert.equal(await readFile(join(members.api, "README.md"), "utf8"), "after upload")
+    assert.equal(await readFile(join(members.api, "loose"), "utf8"), "new")
+    assert.equal(await readFile(join(members.app, "notes.md"), "utf8"), "checkpoint ignored")
+    assert.equal(world.store.worktrees().filter(row => row.thread === thread).length, 2)
+    assert.deepEqual(world.store.retiredWorktrees(), [])
+    await output(members.api, ["restore", "README.md"])
+    await rm(join(members.api, "loose"))
+
+    // A reservation in one repository cannot overwrite a prior ref in another.
+    await output(repos.api, ["update-ref", retiredRef(thread), heads.api, ""])
+    await assert.rejects(service.remove(members.app, "finished", checkpoints))
+    assert.equal(await git.succeeds(repos.app, ["show-ref", "--verify", "--quiet", retiredRef(thread)]), false)
+    assert.equal(await output(repos.api, ["rev-parse", retiredRef(thread)]), heads.api)
+    assert.deepEqual(world.store.retiredWorktrees(), [])
+    await output(repos.api, ["update-ref", "-d", retiredRef(thread), heads.api])
+
     await service.remove(members.app, "finished", checkpoints)
     const coldRecord = world.store.retiredWorktrees()
     for (const file of ["README.md", "new.txt", "notes.md", "staged.md"]) {
@@ -357,7 +417,12 @@ try {
     assert.equal(await readFile(join(members.app, "notes.md"), "utf8"), "checkpoint ignored")
     assert.equal(await readFile(join(members.app, "nested", "draft file.md"), "utf8"), "checkpoint untracked")
     assert.equal(await output(members.app, ["show", ":staged.md"]), "checkpoint stage")
-    await service.remove(members.app, "finished", checkpoints)
+    // A restored checkout has a new identity. Old proofs cannot authorize it.
+    await assert.rejects(service.remove(members.app, "finished", checkpoints))
+    const nextApp = await capture(members.app), nextApi = await capture(members.api)
+    service.followColdCheckpoints((hash, target) => copyFile(hash === nextApp.checkpoint.sha256 ? nextApp.file : nextApi.file, target))
+    const fresh = new Map([[members.app, nextApp.checkpoint], [members.api, nextApi.checkpoint]])
+    await service.remove(members.app, "finished", fresh)
 
     // A repository gone: nothing is half made, the record waits.
     await rm(repos.api, { recursive: true })

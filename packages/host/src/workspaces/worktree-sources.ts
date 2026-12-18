@@ -2,7 +2,7 @@ import { lstat, realpath, readFile } from "node:fs/promises"
 import { dirname, join, normalize, resolve } from "node:path"
 import type { Git } from "@mako/git"
 import { sameFolder } from "../base/real-folders.js"
-import type { RetiredWorktree } from "../contracts/thread-worktrees.js"
+import { worktreeCheckout, type RetiredWorktree, type ThreadWorktree } from "../contracts/thread-worktrees.js"
 import { plainPath, worktreePathKey } from "../contracts/worktree-paths.js"
 import type { ThreadStore } from "../threads/index.js"
 import { verifyReturningWorktree } from "./move-checkpoint.js"
@@ -17,13 +17,18 @@ export class WorktreeSources {
   private version?: string
   private used?: Set<string>
   private readonly retired = new Map<string, RetiredWorktree>()
+  private readonly active = new Map<string, ThreadWorktree[]>()
+  private readonly threads: ThreadStore
 
-  constructor(private readonly threads: ThreadStore) {}
+  constructor(threads: ThreadStore) {
+    this.threads = threads
+  }
 
   private refresh(): void {
     const version = this.threads.version()
     if (version === this.version) return
     this.used = undefined
+    this.active.clear()
     this.retired.clear()
     for (const row of this.threads.retiredWorktrees()) {
       this.retired.set(key(row.path), row)
@@ -32,11 +37,15 @@ export class WorktreeSources {
     this.version = version
   }
 
-  dependency(checkout: string, members: readonly { path: string }[]): string | undefined {
+  private index(): Set<string> {
     this.refresh()
     if (!this.used) {
       const used = new Set<string>()
       for (const row of this.threads.worktrees()) {
+        const path = key(worktreeCheckout(row))
+        const group = this.active.get(path)
+        if (group) group.push(row)
+        else this.active.set(path, [row])
         used.add(key(row.repoRoot))
         used.add(key(row.project))
       }
@@ -46,7 +55,16 @@ export class WorktreeSources {
       }
       this.used = used
     }
-    const used = this.used
+    return this.used
+  }
+
+  registered(checkout: string): readonly ThreadWorktree[] {
+    this.index()
+    return this.active.get(key(checkout)) ?? []
+  }
+
+  dependency(checkout: string, members: readonly { path: string }[]): string | undefined {
+    const used = this.index()
     if (used.has(key(checkout)) || members.some(member => used.has(key(member.path))))
       return "Another Thread needs this checkout as its project. Keep it until that Thread no longer depends on it."
     return undefined
