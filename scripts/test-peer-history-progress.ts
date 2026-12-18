@@ -22,7 +22,8 @@ import { advancePrefix } from "@mako/host/conversations/peer-history-prefix"
 import { readingId } from "@mako/host/conversations/peer-reading-store"
 
 // Keep four ordinary older reads in contention after each wave of short Fin heads.
-// The only difference between cases is whether the parent also receives live batches.
+// Compare the same listings with and without live batches, then delay the listing
+// long enough to save an earlier page before the first head refresh.
 const deepFins = 4, workingFins = 13
 const start = 1_800_000_000_000
 const epoch = "one"
@@ -49,7 +50,9 @@ function next(old: LiveSnapshot) {
   return updated
 }
 
-for (const streaming of [false, true]) test(streaming ? "stream plus delayed listing" : "listing only", async t => {
+for (const label of ["passive", "stream", "late"] as const) test(`unopened history under Fin pressure (${label})`, async t => {
+  const streaming = label !== "passive"
+  const arrival = label === "late" ? 9500 : 5000
   const began = performance.now()
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: start })
   const folder = mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "peer-progress-"))
@@ -143,10 +146,9 @@ for (const streaming of [false, true]) test(streaming ? "stream plus delayed lis
   const children = disk.prepare("SELECT count(*) AS n,sum(pages) AS pages FROM copies WHERE id<>? AND retired=0")
   let finPages = 0, advances = 0
   let previousLeft = parent.blocks.length
-  const label = streaming ? "stream" : "passive"
   for (let ms = 0; ms < 240_000; ms += 100) {
     // Like CloudConversations, apply each batch version even for an unopened
-    // conversation. A listing arrives independently one second after sampling.
+    // conversation. A listing arrives independently after sampling.
     if (ms && ms % 4000 === 0) {
       parent = next(parent)
       if (streaming) {
@@ -155,7 +157,7 @@ for (const streaming of [false, true]) test(streaming ? "stream plus delayed lis
       }
     }
     if (ms % 10_000 === 4000) pending = listing()
-    if (ms % 10_000 === 5000) relist()
+    if (ms % 10_000 === arrival) relist()
     if (ms && ms % 10_000 === 0) for (let i = deepFins; i < fins.length; i++) {
       const fin = fins[i] = next(fins[i]!)
       desktop.live(fin.session.id, epoch, fin.revision)
@@ -181,7 +183,7 @@ for (const streaming of [false, true]) test(streaming ? "stream plus delayed lis
       previousLeft = left
     }
   }
-  desktop.close() // Flush the last partial progress window too.
+  cleanup.dispose() // Close the desktop and flush the last progress window before checking totals.
   console.log(`${label} live=${live} foreground=${foreground} queued=${queued} missed=${missed} earlier=${earlier} saved=${saved}`,
     `priorCovered=${covered}/${asked} replaced=${replaced} resets=${reset} expired=${expired} elapsedMs=${Math.round(performance.now() - began)}`)
   assert.equal(foreground, 0)

@@ -290,6 +290,10 @@ Disk updates run separately from the live view. If text arrives faster than a pa
 can finish, the desktop may save the verified page it just received while the next read
 stays scheduled. That page cannot restore access, change the Fin roster or supply files.
 
+If the first live update follows a passive read, the viewer keeps the previous
+token for the next owner check only when both have the same epoch. The update
+alone cannot confirm any saved pages.
+
 While the same listing streams updates from the same owner epoch, one older page can
 finish against that saved view before its next refresh. It needs the original owner token
 and the saved generation and cursor must still match at dispatch and at the disk write.

@@ -6,11 +6,12 @@ With workspace dependencies built, run this from the repository root.
 npx tsx --tsconfig tsconfig.scripts.json scripts/test-peer-history-progress.ts
 ```
 
-Both cases simulate four minutes on a virtual clock. A busy parent changes its last
-entry every four seconds. Each ten-second listing arrives one second after sampling.
+Each case simulates four minutes on a virtual clock. A busy parent changes its last
+entry every four seconds. The desktop samples the listing every ten seconds.
 Thirteen working Fins refresh in waves on the same desktop while four idle Fins
-have older pages to save. Only the second case also delivers the parent's live
-batch versions. Neither opens the conversation.
+have older pages to save. The first two cases deliver the listing one second later,
+without and with live updates. The third delivers live updates and delays the listing
+by 5.5 seconds to expose a depth reset on the first refresh. All leave the Thread unopened.
 
 The fixture starts at the desktop reader's listing and live inputs. It uses the
 production Fin index, scheduler, operation encoding, owner history reader, prefix

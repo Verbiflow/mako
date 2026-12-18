@@ -3004,7 +3004,8 @@ for (const fence of ["Fin", "epoch", "unwatched", "part", "grant", "second repor
     assert.equal((await capture(cache, row))?.snapshot.base?.total, 80)
   })
 
-for (const added of [0, 1]) for (const change of ["head", "revision", "hidden", "untracked", "base", "epoch", "unknown", "old owner",
+for (const added of [0, 1]) for (const change of ["head", "revision", "first stream", "first stream after restart",
+  "hidden", "untracked", "base", "epoch", "unknown", "old owner",
   "wrong token", "restart", "refused", "grant", "mask", "skipped commit", "paged", "concurrent", "gap", "expired"] as const)
   test(`owner-certified prefix with ${change}${added ? " and an append" : ""}`, async t => {
     const advance = clock(t)
@@ -3013,7 +3014,8 @@ for (const added of [0, 1]) for (const change of ["head", "revision", "hidden", 
     let mask = {}
     host.masked = text => text
     host.maskVersion = () => mask
-    const row = { ...listed(), busy: true as const, displayRevision: 1, live: { epoch: "first", revision: 1 } }
+    const firstStream = change === "first stream" || change === "first stream after restart"
+    const row = { ...listed(), busy: true as const, displayRevision: 1, live: firstStream ? undefined : { epoch: "first", revision: 1 } }
     let source = snapshot(row, 521)
     const owner = new LiveHistoryReader()
     const calls: LiveHistoryRead[] = []
@@ -3066,7 +3068,7 @@ for (const added of [0, 1]) for (const change of ["head", "revision", "hidden", 
       const blocks = source.blocks
       source = { ...source, revision: 2 }
       if (change === "base") source.baseCoveredBlocks = 1
-      if (change === "epoch") source.epoch = "second"
+      if (change === "epoch" || change === "first stream after restart") source.epoch = "second"
       if (change === "head" || change === "untracked" || change === "hidden")
         source.blocks = blocks.with(change === "hidden" ? -81 : -1, { type: "text", text: "edited" })
       if (added) source.blocks = [...source.blocks, { type: "text", text: "append" }]
@@ -3076,7 +3078,12 @@ for (const added of [0, 1]) for (const change of ["head", "revision", "hidden", 
       cache.update(next)
       await advance(change === "expired" ? 610_000 : 9500)
       const view = await capture(cache, next)
-      const verified = change === "head" || change === "revision"
+      const verified = change === "head" || change === "revision" || change === "first stream"
+      if (firstStream) {
+        const earlier = calls[1], request = calls.at(-1)
+        assert.ok(earlier?.kind === "earlier" && request?.kind === "snapshot")
+        assert.equal(request.prefix, verified ? earlier.token : true)
+      }
       assert.equal(view?.snapshot.base?.total, verified ? 160 + added : 80)
       assert.equal(await old.source.page(80, 1), null)
       assert.deepEqual(calls.map(call => call.kind), ["snapshot", "earlier", "snapshot"])

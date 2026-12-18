@@ -76,7 +76,7 @@ interface Job {
   failed?: "read" | "expiredEarlier"
   recheck?: boolean
   reopened?: "earlier" | "head"
-  prefix?: SavedPrefix & { token: string; mask: WrittenMask; enrollment: string }
+  prefix?: SavedPrefix & { epoch: string; token: string; mask: WrittenMask; enrollment: string }
   latest?: Stamp
   rosterRevision?: string
 }
@@ -213,8 +213,11 @@ export class PeerReadingWindow {
     }
     job.reopened = undefined
     job.pendingHeads = undefined
+    // The first stream frame can arrive after several passive pages. Keep
+    // their proof for the next owner check only within the same epoch.
+    const epochChanged = live ? live.epoch !== row.live?.epoch : row.live && row.live.epoch !== job.prefix?.epoch
     if (!row.online || !row.busy || row.conversation !== job.row.conversation ||
-        row.live?.epoch !== live?.epoch || row.displayRevision === undefined ||
+        epochChanged || row.displayRevision === undefined ||
         job.row.revision !== row.revision && row.displayRevision <= (job.row.displayRevision ?? Infinity)) job.prefix = undefined
     const previous = job.row
     job.row = row
@@ -971,8 +974,10 @@ export class PeerReadingWindow {
     const prior = job.prefix
     const mask = writtenMaskVersion()
     const token = page.next?.token
-    const confirmed = proof && token && proof.token === token && page.identity?.epoch &&
-      page.identity.revision >= (row.displayRevision ?? Infinity) && enrollment && mask && this.#options.authorized(row) && !this.#store.refusal(row)
+    const identity = page.identity
+    const epoch = identity?.epoch
+    const confirmed = proof && token && proof.token === token && epoch &&
+      identity.revision >= (row.displayRevision ?? Infinity) && enrollment && mask && this.#options.authorized(row) && !this.#store.refusal(row)
     const prefix = confirmed && prior && proof.prior === prior.token && prior.mask === mask && prior.enrollment === enrollment
       ? { stamp: prior.stamp, pages: prior.pages, headBytes: prior.headBytes, displaced: proof.displaced } : undefined
     attempt.priorCovered = !!prefix
@@ -980,7 +985,7 @@ export class PeerReadingWindow {
     const outputs = job.row === row && !job.opened && page.outputs?.length ? enrollment : undefined
     const saved = this.#store.save(job.id, row, page, Date.now(), job.earlier, outputs, attempt.stats, prefix)
     if (confirmed && saved?.headBytes)
-      job.prefix = { stamp: saved.stamp, token, pages: saved.pages, headBytes: saved.headBytes, mask, enrollment }
+      job.prefix = { epoch, stamp: saved.stamp, token, pages: saved.pages, headBytes: saved.headBytes, mask, enrollment }
     // A listing can catch up to a revision we have already saved. Keep our
     // own proof only if the owner returned that exact token again and no
     // other writer advanced the saved span. Never adopt one from disk.
