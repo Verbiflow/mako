@@ -11,8 +11,6 @@ import {
 import { readJson, runDiscovery } from "../profile-transport.js"
 import type { DiscoveryProcesses } from "../discovery-process.js"
 import { grokHome } from "@mako/sessions"
-import { fileStamps } from "../sign-in-watch.js"
-import { grokAuthPath } from "./accounts.js"
 
 export function grokProfileLoader(processes: DiscoveryProcesses): ProviderProfileLoader {
   const loader: ProviderProfileLoader = {
@@ -23,10 +21,6 @@ export function grokProfileLoader(processes: DiscoveryProcesses): ProviderProfil
     },
     transport: "acp",
     cacheKey: (env) => `${env.GROK_HOME ?? ""}\0${env.GROK_AUTH_PATH ?? ""}`,
-    signIn: {
-      where: "Its `auth.json` (`GROK_AUTH_PATH`, else in `GROK_HOME`), by size and time.",
-      stamp: (env) => fileStamps([grokAuthPath(env)]),
-    },
     async load(env, cwd, context) {
       const executable = grokExecutable(env)
       if (!executable) throw new Error("Grok is not installed")

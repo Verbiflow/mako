@@ -290,10 +290,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
     const root = live.root
     if (live.catalogRefresh || !root || live.closed) return
     live.catalogRefresh = loadCatalog(live).then(async catalog => {
-      if (live.closed) return
-      // The picker's list was read by a discovery that may have ended before OpenCode loaded every provider.
-      dependencies.servers.listed(live.cwd, catalog.models)
-      if (!live.model) return
+      if (live.closed || !live.model) return
       // A default read from a catalog OpenCode has since refreshed may be a
       // model it no longer routes; the refreshed catalog's default replaces it.
       const offered = catalog.limits.has(openCodeLaunchId(live.model))

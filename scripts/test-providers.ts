@@ -494,7 +494,7 @@ try {
   const stored = cacheFileSchema.parse(JSON.parse(await readFile(cachePath, "utf8")))
   assert.deepEqual(Object.keys(stored.entries), [account], "thirty folders of an account are one entry")
   assert.equal(Object.keys(stored.snapshots).length, 1)
-  assert.equal(Object.keys(stored.folders).length, 16, "a harness keeps its newest sixteen folders' defaults")
+  assert.equal(Object.keys(stored.folders).length, 31)
 
   // A discovery that found what is kept writes nothing; an hour on it says the list was confirmed.
   const written = async () => (await stat(cachePath)).ino
@@ -536,9 +536,9 @@ try {
     version: 3,
     later: { kept: true },
     entries: {
-      "cursor:default:/work/old": { hash: "older", savedAt: cacheNow - 2, note: "kept" },
-      "cursor:default:/work/older": { hash: "oldest", savedAt: cacheNow - 3 },
-      "cursor:second:/work/old": { hash: "older", savedAt: cacheNow - 2, note: "kept" },
+      "cursor:default:/work/old": { hash: "older", savedAt: 1, note: "kept" },
+      "cursor:default:/work/older": { hash: "oldest", savedAt: 0 },
+      "cursor:second:/work/old": { hash: "older", savedAt: 1, note: "kept" },
     },
     snapshots: {
       older: { ...listed, settings: { model: "model-one" }, capabilities: ["start", "resume-acp"] },
@@ -552,7 +552,7 @@ try {
   const rewritten = z.object({ later: z.unknown(), entries: z.record(z.string(), z.unknown()), snapshots: z.record(z.string(), z.unknown()) })
     .parse(JSON.parse(await readFile(olderPath, "utf8")))
   assert.deepEqual(Object.keys(rewritten.entries).sort(), [account, "cursor:second:/work/old"], "the account's folders are folded into it; another account's stay")
-  assert.deepEqual(rewritten.entries["cursor:second:/work/old"], { hash: "older", savedAt: cacheNow - 2, note: "kept" }, "an entry's unknown field is written back")
+  assert.deepEqual(rewritten.entries["cursor:second:/work/old"], { hash: "older", savedAt: 1, note: "kept" }, "an entry's unknown field is written back")
   assert.deepEqual(rewritten.later, { kept: true }, "and the file's")
   assert.equal(Object.keys(rewritten.snapshots).length, 2)
   clock.mock.restore()

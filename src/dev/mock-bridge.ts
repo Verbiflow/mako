@@ -980,8 +980,6 @@ export function installMockBridge() {
       versions: { tested: "3000.10.23", standing: "tested" },
     },
   })
-  /** When each harness's account was last switched: its next asked discovery takes as long as a real one. */
-  const accountSwitchedAt = new Map<string, number>()
   // The host gives every profile Mako's default for new conversations.
   const profiles = () =>
     MOCK_PROFILES.map((profile) => ({ ...profile, settings: workDefault(fixtureHarnesses.find((entry) => entry.provider === profile.id)?.defaults, profile.models) ?? profile.settings })).map((profile) =>
@@ -2531,7 +2529,6 @@ export function installMockBridge() {
         captureAccount: async () => {},
         selectAccount: async (harness: string, name: string | null) => {
           await new Promise((resolve) => setTimeout(resolve, 250))
-          accountSwitchedAt.set(harness, Date.now())
           list = list
             .filter((account) => account.harness !== harness || !account.missing)
             .map((account) => account.harness === harness ? { ...account, active: account.name === (name ?? "default") } : account)
@@ -3894,17 +3891,14 @@ export function installMockBridge() {
       acpSessions.delete(id)
     },
     threadRun: async () => null,
-    harnessTuning: async (harness: string, _cwd?: string, force?: boolean) => {
-      // The new account's models take a discovery to list, a few seconds on a real host.
-      if (force && Date.now() - (accountSwitchedAt.get(harness) ?? 0) < 5_000) await new Promise((resolve) => setTimeout(resolve, 2_500))
-      return profiles().find((profile) => profile.id === harness) ?? {
+    harnessTuning: async (harness: string) =>
+      profiles().find((profile) => profile.id === harness) ?? {
         id: harness,
         label: harness,
         available: false,
         transport: "acp" as const,
         models: [],
-      }
-    },
+      },
     abortThreadRun: async () => {},
     usage: async () => fixtureUsageSummary(Date.now(), preferenceValues["usage.prices"]),
     ...automationMock.bridge,

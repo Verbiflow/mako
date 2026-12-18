@@ -168,7 +168,6 @@ export const CONTRACT_PROOFS = {
   outsideMako: (harness) => mentions(["test-usage.ts"], harness),
   accounts: (harness) => script(harness, "accounts") ?? mentions(["test-account-threads.ts", "test-account-profiles.ts"], harness),
   signIn: (harness) => script(harness, "connection", "sign-in", "login", "auth") ?? mentions(["test-sign-in-pause.ts", "test-acp-authentication.ts", "test-account-login.ts", "test-account-profiles.ts"], harness),
-  signInChanges: (harness) => mentions(["test-sign-in-watch.ts"], harness),
   severalAccounts: (harness) => proof(harness, "account-switch") ?? mentions(["test-account-profiles.ts"], harness),
   accountContinuation: (harness) => proof(harness, "account-switch"),
   limitDetection: (harness) => mentions(["test-provider-failure.ts", "test-delivery-retry.ts", "test-account-usage.ts"], harness),

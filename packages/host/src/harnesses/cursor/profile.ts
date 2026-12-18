@@ -1,9 +1,5 @@
-import { homedir } from "node:os"
-import { join } from "node:path"
 import { normalizeCursorSdkModels } from "@mako/sessions"
 import type { SdkModelListItem } from "./sdk/wire.js"
-import { CURSOR_SDK_AUTH_FILE } from "./sdk/models.js"
-import { fileStamps } from "../sign-in-watch.js"
 import {
   availableProviderProfile,
   type ProviderProfileLoader,
@@ -32,10 +28,6 @@ export function createCursorProfileLoader(options: CursorProfileOptions): Provid
     },
     transport: "sdk",
     cacheKey: () => options.accountKey(),
-    signIn: {
-      where: "The sign-in file Cursor's SDK keeps (`~/.cursor/sdk/auth.json`), by size and time. A key added in Mako changes in Mako, which reads the models again itself.",
-      stamp: (env) => fileStamps([join(env.HOME ?? homedir(), CURSOR_SDK_AUTH_FILE)]),
-    },
     async load(env, cwd, context) {
       const catalog = normalizeCursorSdkModels(await options.sdkModels(env, cwd, context))
       return availableProviderProfile(loader, catalog)

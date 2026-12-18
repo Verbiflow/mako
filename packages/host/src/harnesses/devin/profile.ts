@@ -13,8 +13,6 @@ import { devinExecutable } from "./executable.js"
 import { devinDefaultModel } from "./settings.js"
 import { homedir } from "node:os"
 import { devinEnvironment } from "./environment.js"
-import { devinCredentialsPath } from "./accounts.js"
-import { fileStamps } from "../sign-in-watch.js"
 
 export function devinProfileLoader(stores: NativeStores, processes: DiscoveryProcesses): ProviderProfileLoader {
   const loader: ProviderProfileLoader = {
@@ -25,10 +23,6 @@ export function devinProfileLoader(stores: NativeStores, processes: DiscoveryPro
     },
     transport: "acp",
     cacheKey: (env) => JSON.stringify(["standalone", devinExecutable(), env.XDG_CONFIG_HOME ?? "", env.XDG_DATA_HOME ?? ""]),
-    signIn: {
-      where: "`devin/credentials.toml` in its data folder (`XDG_DATA_HOME`), by size and time.",
-      stamp: (env) => fileStamps([devinCredentialsPath(env)]),
-    },
     async load(base, cwd, context) {
       const env = devinEnvironment(base)
       const executable = devinExecutable()

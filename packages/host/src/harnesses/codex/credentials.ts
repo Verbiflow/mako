@@ -3,10 +3,7 @@ import { lstat, readFile, realpath } from "node:fs/promises"
 import { isAbsolute, join, resolve } from "node:path"
 import { parse, stringify } from "smol-toml"
 import { z } from "zod"
-import { keychainItemWrittenAt, readKeychain } from "../accounts-common.js"
-import { fileStamps } from "../sign-in-watch.js"
-import type { SignInStores } from "../profile-loader.js"
-import { homedir } from "node:os"
+import { readKeychain } from "../accounts-common.js"
 import { onMac, onWindows } from "../../base/platform.js"
 import { publishFile } from "../../base/published-files.js"
 const AuthConfig = z.lazy(() => z.object({
@@ -45,21 +42,6 @@ export async function codexCredentialStore(home: string): Promise<CodexCredentia
   const account = `cli|${createHash("sha256").update(canonical).digest("hex").slice(0, 16)}`
   // `auto` reads the Keychain item first and the file when there is none.
   return store === "auto" ? { kind: "keychain", service: "Codex Auth", account, fallback: join(home, "auth.json") } : { kind: "keychain", service: "Codex Auth", account }
-}
-
-/**
- * Where Codex keeps the sign-in `env` runs on, for a `codex login` or `codex logout` made in a terminal
- * (`SignInWatch`): its home's `auth.json`, by size and time, and the Keychain item its config names instead, by write
- * date. `config.toml` is in it too, since it says which of them holds the sign-in.
- */
-export const codexSignInStores: SignInStores = {
-  where: "`auth.json` and `config.toml` in its `CODEX_HOME`, by size and time, and the Keychain item `config.toml` names instead (`Codex Auth`), by its write date.",
-  async stamp(env) {
-    const home = env.CODEX_HOME || join(homedir(), ".codex")
-    const store = await codexCredentialStore(home).catch(() => null)
-    const keychain = store?.kind === "keychain" ? await keychainItemWrittenAt(store.service, store.account) : null
-    return JSON.stringify([await fileStamps([join(home, "auth.json"), join(home, "config.toml")]), keychain])
-  },
 }
 
 export async function readCodexCredentials(home: string): Promise<string | null> {

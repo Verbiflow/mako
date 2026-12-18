@@ -11,7 +11,6 @@ import { withDiscoveryRpc } from "../profile-transport.js"
 import type { DiscoveryProcesses } from "../discovery-process.js"
 import { z } from "zod"
 import { CodexConfigSchema, codexConfiguredSettings } from "./settings.js"
-import { codexSignInStores } from "./credentials.js"
 
 const ModelPageSchema = z.lazy(() => z.object({
   data: z.array(
@@ -55,7 +54,6 @@ export function codexProfileLoader(processes: DiscoveryProcesses, executables?: 
     },
     transport: "app-server",
     cacheKey: (env) => `${env.CODEX_HOME ?? ""}\0${env.CODEX_EXECUTABLE ?? ""}`,
-    signIn: codexSignInStores,
     // `config/read` layers the project's file over the person's, under Codex's own trust and profile rules, so only
     // Codex resolves it: nothing here parses it.
     folder: { files: [".codex/config.toml"], configuredModel: true },

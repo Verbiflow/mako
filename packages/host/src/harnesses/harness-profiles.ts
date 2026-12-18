@@ -5,7 +5,7 @@ import { commonDirOf } from "@mako/git"
 import { workDefault } from "../contracts/harness-defaults.js"
 import { carriedTuning, resolveHarnessTuning, withCatalogDefaults } from "./harness-models.js"
 import type { NativeRunOptions } from "./native-runner.js"
-import { modelByIdentity, type SessionModel, type SessionSettings } from "@mako/sessions/settings"
+import { modelByIdentity, type SessionSettings } from "@mako/sessions/settings"
 import type { ProviderHost } from "./host.js"
 import {
   pendingProviderProfile,
@@ -20,19 +20,6 @@ import { accountCatalog, type FolderDefaults, type ProviderProfileCache } from "
 import type { Foreground } from "../base/foreground.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { drainOwnedWork, ownedWorkCompletion } from "../base/owned-work.js"
-
-/**
- * Whether a held answer says the harness isn't signed in: it listed nothing for want of a sign-in, or it couldn't be
- * read and has no sign-in here. One that has a sign-in and failed to list (`listingFailed`) keeps its own hold.
- */
-function signedOut(profile: HarnessProfile): boolean {
-  return profile.signInRequired === true || (!profile.available && !profile.pending && !profile.listingFailed)
-}
-
-function sameModelIds(left: readonly SessionModel[], right: readonly SessionModel[]): boolean {
-  const ids = new Set(left.map((model) => model.id))
-  return left.length === right.length && right.every((model) => ids.has(model.id))
-}
 
 /** The checkout `folder` is in: the nearest folder above it, or itself, that Git keeps a `.git` in. */
 function checkoutRoot(folder: string): string | undefined {
@@ -199,21 +186,11 @@ export class HarnessProfiles {
   private readonly store: ProviderProfileCache
   /** Held while a person waits on a start: a discovery nobody waits for starts once it is free. */
   private readonly foreground: Pick<Foreground, "idle" | "busy"> | undefined
-  /**
-   * Harnesses whose sign-in store moved since their last discovery (`signInChanged`): a failure then is the sign-in's
-   * answer, not a passing one, and the list from before it no longer stands.
-   */
-  private readonly signInMoved = new Set<string>()
-  /** How many times in a row `recheck` asked each harness, which spaces its asks. */
-  private readonly rechecks = new Map<string, number>()
-  private readonly unlisten: (() => void)[] = []
 
   constructor(host: Pick<ProviderHost, "profiles" | "accounts">, store: ProviderProfileCache, foreground?: Pick<Foreground, "idle" | "busy">) {
     this.host = host
     this.store = store
     this.foreground = foreground
-    for (const loader of host.profiles.list())
-      if (loader.listed) this.unlisten.push(loader.listed((cwd, models) => void this.noticeListed(loader.provider, cwd, models).catch(() => undefined)))
   }
 
   onProfile(listener: (event: HarnessProfileEvent) => void): () => void {
@@ -285,60 +262,10 @@ export class HarnessProfiles {
     await this.loadProfile(harness, this.lastFolder.get(harness), "refresh").catch(() => undefined)
   }
 
-  /**
-   * A store `harness` keeps its sign-in in moved outside Mako (`SignInWatch`): a login, a logout, another account, or
-   * only a token renewed in place. Its models are read again; a discovery that fails now says the harness isn't
-   * signed in rather than answering with the list from before.
-   */
-  async signInChanged(harness: string): Promise<void> {
-    this.signInMoved.add(harness)
-    await this.refresh(harness)
-  }
-
-  /**
-   * Reads `harness` again behind what is held when its account's answer says it isn't signed in (or couldn't be read
-   * and it has no sign-in) and is at least `everyMs` old, twice that after one such ask, and so on up to five times. Such an answer was otherwise held for `DISPLAY_TTL_MS`, or
-   * its failure's growing hold, so a sign-in made in a terminal waited for the picker to be opened.
-   */
-  async recheck(harness: string, everyMs: number): Promise<void> {
-    if (this.closing) return
-    const loader = this.host.profiles.get(harness)
-    if (!loader) return
-    const revision = this.revision(harness)
-    const scope = await this.scopeOf(loader, this.lastFolder.get(harness), revision)
-    const held = await this.answer(scope)
-    this.assertRevision(harness, revision)
-    if (!held || !signedOut(held.profile)) {
-      this.rechecks.delete(harness)
-      return
-    }
-    // Each ask starts the harness's CLI, so one left signed out is asked less often, down to every five `everyMs`.
-    const asked = this.rechecks.get(harness) ?? 0
-    if (Date.now() - held.loadedAt < everyMs * Math.min(2 ** asked, 5)) return
-    if (this.discovering.get(scope.account) || this.loading.has(scope.key)) return
-    hostLog("discovery", "a harness that isn't signed in is asked again", { harness })
-    this.rechecks.set(harness, asked + 1)
-    this.startLoad(scope, true)
-  }
-
-  /**
-   * Something else that reads `harness`'s catalog in `cwd` (a running session's server) listed `models`: when they
-   * aren't what is held there, the folder is read again behind what answers, so a list that grew after discovery
-   * (OpenCode's providers load after its server starts) reaches the picker.
-   */
-  private async noticeListed(harness: string, cwd: string, models: readonly SessionModel[]): Promise<void> {
-    if (this.closing) return
-    const held = await this.loadProfile(harness, cwd, "held")
-    if (held.pending || sameModelIds(held.models, models)) return
-    hostLog("discovery", "a running session listed other models", { harness, held: held.models.length, listed: models.length })
-    await this.loadProfile(harness, cwd, "refresh")
-  }
-
   /** Join even superseded queries removed from the display/send maps. Their
    * native cleanup must finish before the host disposes its backing stores. */
   stop(timeoutMs = 30_000): Promise<void> {
     this.closing = true
-    for (const unlisten of this.unlisten.splice(0)) unlisten()
     if (this.stopping) return this.stopping
     const owned = [...this.discoveryOwners.entries()]
     const startedAt = performance.now()
@@ -643,13 +570,6 @@ export class HarnessProfiles {
     return held?.profile.available && held.profile.models.length ? held.profile : null
   }
 
-  /** Drops every list held for `scope`'s account, here and on disk, but `scope`'s own answer, about to be replaced. */
-  private async forgetAccount(scope: ProfileScope): Promise<void> {
-    this.catalogs.delete(scope.account)
-    for (const [key, entry] of this.cache) if (entry.account === scope.account && key !== scope.key) this.cache.delete(key)
-    await this.store.clear(scope.account).catch(() => {})
-  }
-
   /** A saved snapshot with this release's defaults; an earlier release saved its own. */
   private current(profile: HarnessProfile): HarnessProfile {
     const loader = this.host.profiles.get(profile.id)
@@ -726,18 +646,13 @@ export class HarnessProfiles {
         const message = error instanceof Error ? error.message : String(error)
         // The models an account had a minute ago are still its models; the
         // picker keeps them and says the refresh failed, and a send validates
-        // against them while the refresh is retried behind it. Not once its
-        // sign-in moved: a logout in a terminal then read as a failed refresh
-        // of the account it ended.
-        const moved = this.signInMoved.has(loader.provider)
-        const last = moved ? null : await this.lastDiscoveredProfile(scope)
-        if (moved) await this.forgetAccount(scope)
+        // against them while the refresh is retried behind it.
+        const last = await this.lastDiscoveredProfile(scope)
         // With none, whether the harness has a sign-in here says what the person can do: sign in, or ask again.
         profile = last
           ? { ...last, pending: false, configurationError: `${message} Showing the last discovered settings.` }
           : unavailableProviderProfile(loader, message, await this.host.accounts.signedIn(loader.provider).catch(() => false))
       }
-      this.signInMoved.delete(loader.provider)
       this.assertRevision(loader.provider, revision)
       const loadedAt = Date.now()
       if (failed) {

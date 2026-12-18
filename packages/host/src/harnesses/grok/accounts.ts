@@ -45,8 +45,7 @@ const GrokPrincipal = z.lazy(() => z.record(z.string(), z.object({
   oidc_issuer: z.string().optional(),
 }).transform(({ key, refresh_token, ...principal }) => refresh_token === undefined ? { ...principal, key } : principal)))
 
-/** The file Grok keeps the sign-in `env` runs on in: `GROK_AUTH_PATH`, else `auth.json` in its home. */
-export function grokAuthPath(env: NodeJS.ProcessEnv): string {
+function authPath(env: NodeJS.ProcessEnv): string {
   return (
     env.GROK_AUTH_PATH ??
     join(grokHome(env), "auth.json")
@@ -277,7 +276,7 @@ async function accountUsage(root: AccountRoot, processes: DiscoveryProcesses, na
     return { status: "unavailable", detail: "Install Grok to see its usage" }
   let env: NodeJS.ProcessEnv
   if (name === "default") {
-    if ((await fileLogin(grokAuthPath(process.env)))?.email === undefined) return { status: "missing-credentials" }
+    if ((await fileLogin(authPath(process.env)))?.email === undefined) return { status: "missing-credentials" }
     env = base
   } else {
     if (!existsSync(accountAuthPath(root, name))) return { status: "missing-credentials" }
@@ -338,11 +337,11 @@ const grokMirror: CloudSignInMirror = {
     const entries = xaiEntries(objectValue(payload.auth) ?? {})
     return entries.length === 1 ? (entries[0]?.entry.user_id ?? entries[0]?.entry.email ?? null) : null
   },
-  hold: (env, work, waitMs) => withFlock(`${grokAuthPath(env)}.lock`, work, waitMs),
+  hold: (env, work, waitMs) => withFlock(`${authPath(env)}.lock`, work, waitMs),
   async write(env, chain, expected) {
     const given = xaiEntries(objectValue(chain.payload.auth) ?? {})
     if (given.length !== 1 || !grokRefreshToken(chain.payload)) throw new Error("Grok's sign-in from Mako Cloud has no single x.ai entry")
-    const path = grokAuthPath(env)
+    const path = authPath(env)
     const contents = await readOptionalFile(path)
     const current = contents === null ? {} : (objectValue(JSON.parse(contents)) ?? {})
     if (xaiEntries(current).length > 1) return false
@@ -358,7 +357,7 @@ const grokMirror: CloudSignInMirror = {
 export const grokCloudSignIn: CloudSignInCapability = {
   mirror: grokMirror,
   async export(env) {
-    const path = grokAuthPath(env)
+    const path = authPath(env)
     const contents = await readOptionalFile(path)
     if (contents === null) return null
     const entries: Record<string, JsonValue> = {}
@@ -375,7 +374,7 @@ export const grokCloudSignIn: CloudSignInCapability = {
     return { label: parseGrokAccounts(contents, path)[0]?.email ?? null, expiresAt, payload: { auth: entries } }
   },
   async chain(env) {
-    const path = grokAuthPath(env)
+    const path = authPath(env)
     const contents = await readOptionalFile(path)
     if (contents === null) return null
     // The cloud refreshes x.ai's sign-in alone; another issuer's entry stays here.
@@ -402,7 +401,7 @@ export function grokAccountCapability(root: AccountRoot, processes: DiscoveryPro
     keyModels: { url: "https://api.x.ai/v1", auth: "bearer" },
     loginCommand: "grok login",
     async listAccounts(selection) {
-      const path = grokAuthPath(process.env)
+      const path = authPath(process.env)
       const own = await readFile(path, "utf8")
         .then((contents) => parseGrokAccounts(contents, path))
         .catch(() => [])
@@ -419,9 +418,9 @@ export function grokAccountCapability(root: AccountRoot, processes: DiscoveryPro
       await rm(root.dir("grok", name), { recursive: true, force: true })
       return {}
     },
-    selectedAccount: (selection, env) => ({ name: selection ?? "default", dir: grokAuthPath(env) }),
+    selectedAccount: (selection, env) => ({ name: selection ?? "default", dir: authPath(env) }),
     credentialRevision: async (name, env = process.env) =>
-      principalFingerprint(await readOptionalFile(name === "default" ? grokAuthPath(env) : accountAuthPath(root, name)), GrokPrincipal),
+      principalFingerprint(await readOptionalFile(name === "default" ? authPath(env) : accountAuthPath(root, name)), GrokPrincipal),
     accountUsage: (name) => accountUsage(root, processes, name),
     shownReads: { everyMs: 5 * 60_000, reason: "Each read of its billing starts a Grok agent and opens a session on it." },
     cloudSignIn: grokCloudSignIn,

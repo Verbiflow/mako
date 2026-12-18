@@ -1,5 +1,4 @@
 import type { OpenCode } from "@opencode/client"
-import type { SessionModel } from "@mako/sessions/settings"
 
 /** What the probe asks of a server's API: the sessions it has running. */
 export interface OpenCodeServerApi {
@@ -22,18 +21,6 @@ export interface OpenCodeServer {
  */
 export class OpenCodeServers {
   private readonly running = new Map<number, OpenCodeServerApi | undefined>()
-  private readonly listeners = new Set<(cwd: string, models: readonly SessionModel[]) => void>()
-
-  /** A conversation's server read its catalog in `cwd` again, as OpenCode said it changed. */
-  listed(cwd: string, models: readonly SessionModel[]): void {
-    for (const listener of this.listeners) listener(cwd, models)
-  }
-
-  /** Hears `listed`; the model discovery compares it with what it read (`ProviderProfileLoader.listed`). */
-  onListed(listener: (cwd: string, models: readonly SessionModel[]) => void): () => void {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
-  }
 
   /** A server from its spawn until it exits; it answers for itself once its API is up. */
   add(pid: number): OpenCodeServer {

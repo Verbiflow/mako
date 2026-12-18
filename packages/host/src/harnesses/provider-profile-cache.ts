@@ -45,16 +45,10 @@ type Entry = z.infer<typeof entrySchema>
 type Folder = z.infer<typeof folderSchema>
 
 const EMPTY: CacheFile = { version: 3, entries: {}, snapshots: {} }
-/**
- * Accounts kept of each harness: one entry each, so a handful in practice. Counted per harness so one harness can't
- * push another's only entry out: a Claude key that changed with every host start once made 31 of the 64 entries the
- * whole file kept, and a quieter harness lost its list to them.
- */
-const MAX_ENTRIES_PER_HARNESS = 8
-/** Folders of each harness whose own defaults are kept; each is a line, not a catalog. */
-const MAX_FOLDERS_PER_HARNESS = 16
-/** An entry no host confirmed for this long is dropped: an account gone, or a key an earlier build made. */
-export const UNCONFIRMED_DROPPED_MS = 30 * 24 * 60 * 60_000
+/** Accounts kept: one entry each, so a handful in practice. */
+const MAX_ENTRIES = 64
+/** Folders whose own defaults are kept; each is a line, not a catalog. */
+const MAX_FOLDERS = 64
 /**
  * An unchanged catalog is written again only to say it was confirmed, and no more often than this: the next host
  * reads how old a snapshot is from `savedAt`, and a discovery that found nothing new otherwise writes nothing.
@@ -106,21 +100,6 @@ function folderFields(from: FolderDefaults): FolderDefaults {
 
 const sameFolder = (left: Folder | undefined, right: ReturnType<typeof folderFields>) =>
   left !== undefined && JSON.stringify(folderFields(left)) === JSON.stringify(right)
-
-/**
- * The newest `limit` of each harness's entries (a key begins `<harness>:`), none older than `UNCONFIRMED_DROPPED_MS`.
- */
-function latestPerHarness<T extends { savedAt: number }>(all: Record<string, T>, limit: number) {
-  const oldest = Date.now() - UNCONFIRMED_DROPPED_MS
-  const counted = new Map<string, number>()
-  return Object.fromEntries(Object.entries(all).sort(([, left], [, right]) => right.savedAt - left.savedAt).filter(([key, entry]) => {
-    const harness = key.slice(0, key.indexOf(":"))
-    const count = counted.get(harness) ?? 0
-    if (entry.savedAt < oldest || count >= limit) return false
-    counted.set(harness, count + 1)
-    return true
-  }))
-}
 
 /** An earlier build's entry for one of the account's folders: the account's key, then the folder's path. */
 const folderEntryOf = (account: string, key: string) =>
@@ -308,7 +287,9 @@ export class ProviderProfileCache {
       const folder = newer(`folder:${key}`, disk.folders?.[key], mine.folders?.[key])
       if (folder) folders[key] = folder
     }
-    const kept = latestPerHarness(entries, MAX_ENTRIES_PER_HARNESS)
+    const latest = <T extends { savedAt: number }>(all: Record<string, T>, limit: number) =>
+      Object.fromEntries(Object.entries(all).sort(([, left], [, right]) => right.savedAt - left.savedAt).slice(0, limit))
+    const kept = latest(entries, MAX_ENTRIES)
     const retained = new Set(Object.values(kept).map((entry) => entry.hash))
     // The file's own fields over this host's copy of them, so one a newer Mako added is written back as it stands.
     this.file = {
@@ -316,7 +297,7 @@ export class ProviderProfileCache {
       ...disk,
       entries: kept,
       snapshots: Object.fromEntries(Object.entries({ ...disk.snapshots, ...mine.snapshots }).filter(([hash]) => retained.has(hash))),
-      folders: latestPerHarness(folders, MAX_FOLDERS_PER_HARNESS),
+      folders: latest(folders, MAX_FOLDERS),
     }
   }
 

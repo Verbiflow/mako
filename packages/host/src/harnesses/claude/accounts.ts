@@ -1,6 +1,4 @@
 import { unheld, type CredentialHold } from "../credential-revisions.js"
-import { fileStamps } from "../sign-in-watch.js"
-import type { SignInStores } from "../profile-loader.js"
 import { HostFailureError } from "../../contracts/provider-failure.js"
 import { hostFetch } from "../../base/host-stopping.js"
 import { z } from "zod"
@@ -39,7 +37,6 @@ import {
   shareEntries,
   jsonFields,
   keychainUnchangedSince,
-  keychainItemWrittenAt,
   keychainWrittenAt,
   numberValue,
   parseUsageReset,
@@ -395,19 +392,6 @@ function credentialScope(env: NodeJS.ProcessEnv): CredentialScope {
     account: /^[a-zA-Z0-9._-]+$/.test(username) ? username : "claude-code-user",
     scoped: Boolean(configured),
   }
-}
-
-/**
- * Where Claude Code keeps the sign-in `env` runs on, for a login or logout made in a terminal (`SignInWatch`): its
- * Keychain item on a Mac, by the item's write date, and `.credentials.json` in the config folder elsewhere, by its
- * size and time. A token Claude Code renews in place moves them too, which reads the models once more.
- */
-export const claudeSignInStores: SignInStores = {
-  where: "Its Keychain item (`Claude Code-credentials`, or the config folder's own) on a Mac, by its write date, and `.credentials.json` in its config folder, by size and time.",
-  async stamp(env) {
-    const scope = credentialScope(env)
-    return JSON.stringify([await keychainItemWrittenAt(scope.service, scope.account), await fileStamps([join(scope.dir, ".credentials.json")])])
-  },
 }
 
 /** Follow native secure-storage precedence; a stale file must not shadow Keychain. */

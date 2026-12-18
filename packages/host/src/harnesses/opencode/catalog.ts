@@ -3,7 +3,6 @@ import { normalizeOpenCodeModels } from "@mako/sessions/model-catalog"
 import type { SessionModel, SessionSettings } from "@mako/sessions/settings"
 import type { LiveSessionCommand } from "../../contracts/providers-acp.js"
 import { readFile } from "node:fs/promises"
-import { setTimeout as sleep } from "node:timers/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -32,29 +31,6 @@ export interface OpenCodeCatalog {
 export async function awaitOpenCodePlugins(client: OpenCodeClient, directory: string, activated: Promise<void>, signal: AbortSignal): Promise<void> {
   const plugins = await client.plugin.list({ location: { directory } }, { signal })
   if (!plugins.data.length) await activated
-}
-
-/** OpenCode's answer that a folder's plugins are still activating (a 503), which a moment later it no longer gives. */
-const PluginsActivating = z.lazy(() => z.object({ _tag: z.literal("ServiceUnavailableError"), service: z.literal("plugin") }))
-/** How long a read refused while a cold server's plugins activate is tried again; OpenCode 2.2 refuses for about a minute. */
-export const PLUGIN_ACTIVATION_DEADLINE_MS = 60_000
-const PLUGIN_ACTIVATION_RETRY_MS = 1_000
-
-/**
- * `read`, tried again each second while OpenCode answers that the folder's plugins are still activating, until
- * `deadlineMs` has passed; any other failure, or that one past the deadline, is thrown. Each try is a read of its own,
- * so a startup watch around one sees it answer.
- */
-export async function whilePluginsActivate<T>(read: () => Promise<T>, signal: AbortSignal, deadlineMs = PLUGIN_ACTIVATION_DEADLINE_MS): Promise<T> {
-  const deadline = Date.now() + deadlineMs
-  for (;;) {
-    try {
-      return await read()
-    } catch (error) {
-      if (!PluginsActivating.safeParse(error).success || Date.now() + PLUGIN_ACTIVATION_RETRY_MS > deadline) throw error
-      await sleep(PLUGIN_ACTIVATION_RETRY_MS, undefined, { signal })
-    }
-  }
 }
 
 /** OpenCode's own default variant is its unnamed configuration, not a value to choose. */

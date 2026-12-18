@@ -38,17 +38,6 @@ export interface FolderConfiguration {
   read?(env: NodeJS.ProcessEnv, cwd: string, models: readonly SessionModel[]): Promise<FolderDefaults | undefined>
 }
 
-/**
- * Where a harness keeps its sign-in, so one made or ended outside Mako (a terminal login, another app) reaches the
- * picker without anyone opening it (`SignInWatch`). `stamp` describes those stores by their metadata alone (a file's
- * size and last write, a Keychain item's write date), never by what they hold; it throws where a store can't be told.
- * `where` names them, for the harness contract.
- */
-export interface SignInStores {
-  where: string
-  stamp(env: NodeJS.ProcessEnv): Promise<string>
-}
-
 export interface ProviderProfileLoader extends ProviderCapability {
   /** The harness's name wherever Mako shows it. */
   label: string
@@ -56,20 +45,7 @@ export interface ProviderProfileLoader extends ProviderCapability {
   defaults: HarnessDefaults
   transport: HarnessProfile["transport"]
   nativeModelIds?: true
-  /**
-   * Names the account and endpoint a discovery reads, and nothing else: the key of its list in the cache every host of
-   * the person shares (`provider-profiles.json`). The same account under another host's environment must give the
-   * same key, or each host start lists it anew; so it is built from what selects the account (a config folder, an
-   * endpoint, whether a key is set), never a secret's value, a salted fingerprint or the whole environment.
-   */
   cacheKey(env: NodeJS.ProcessEnv): string
-  /** Where it keeps a sign-in, watched for one made outside Mako. */
-  signIn?: SignInStores
-  /**
-   * Hears the harness list other models than discovery read, from somewhere else that reads its catalog (a running
-   * session's server), in `cwd`. Returns the unsubscribe.
-   */
-  listed?(listener: (cwd: string, models: readonly SessionModel[]) => void): () => void
   /**
    * What names the runtime a discovery reads, for a harness whose answers about each model are costly and change
    * only with it: the same stamp and account hand the next discovery what the last one read (`ProfileLoadContext.kept`).

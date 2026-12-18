@@ -55,11 +55,6 @@ const admitted = new Map<string, number>()
 const loadedAt = new Map<string, number>()
 const generations = new Map<string, number>()
 const scopes = new Map<string, { provider: string; cwd: string }>()
-/**
- * Keys whose profile is the account switched away from (`refreshAccount`), kept on show until the new account's lands.
- * A failure then is the new account's: the old list never stands in for it.
- */
-const previousAccount = new Set<string>()
 interface DiscoveryRetry {
   provider: string
   cwd: string
@@ -152,10 +147,8 @@ function admit(profile: HarnessProfile, cwd: string): void {
   // workspace's own report if that has already landed.
   if (profile.pending && previous && !previous.pending) return
   const failed = !profile.available || Boolean(profile.configurationError)
-  const replacing = previousAccount.has(key)
-  if (!profile.pending) previousAccount.delete(key)
   const observed =
-    previous?.available && failed && !replacing
+    previous?.available && failed
       ? {
           ...previous,
           configurationError: `${profile.configurationError ?? profile.error ?? "Settings refresh failed."} Showing the last reported settings.`,
@@ -179,27 +172,15 @@ export function admitRuntimeUpdates(updates: HarnessUpdates): void {
 }
 
 export const providers = {
-  /**
-   * The harness's account changed (a switch, a sign-in, a removal): every folder of it is asked again. What each showed
-   * stays on show, marked stale, until the new account's answer replaces it: a picker blanked to "Checking…" for the
-   * seconds a discovery takes, which is no better than the list it had. One with nothing to show is pending.
-   */
   async refreshAccount(provider: string): Promise<void> {
     generations.set(provider, (generations.get(provider) ?? 0) + 1)
     const contexts = { ...providerStore.get().contexts }
     const contextErrors = { ...providerStore.get().contextErrors }
     const workspaces = new Set<string>()
-    const outgoing = (profile: HarnessProfile): HarnessProfile => profile.available && profile.models.length
-      ? { ...profile, stale: true }
-      : { id: profile.id, label: profile.label, transport: profile.transport, models: [], available: false, pending: true }
     for (const [key, scope] of scopes) {
       if (scope.provider !== provider) continue
       workspaces.add(scope.cwd)
-      const shown = contexts[key]
-      if (shown) {
-        contexts[key] = outgoing(shown)
-        previousAccount.add(key)
-      }
+      delete contexts[key]
       delete contextErrors[key]
       loadedAt.delete(key)
       requests.delete(key)
@@ -207,7 +188,10 @@ export const providers = {
     }
     const profiles = { ...providerStore.get().profiles }
     const previous = profiles[provider]
-    if (previous) profiles[provider] = outgoing(previous)
+    if (previous) profiles[provider] = {
+      id: previous.id, label: previous.label, transport: previous.transport,
+      models: [], available: false, pending: true,
+    }
     providerStore.set({ profiles, contexts, contextErrors })
     if (!workspaces.size) workspaces.add("")
     await Promise.all(

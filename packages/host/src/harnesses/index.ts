@@ -16,7 +16,6 @@ import { ReleaseTimelines } from "./release-timelines.js"
 import { nativeHarnesses } from "./native-runner.js"
 import { HarnessProfiles } from "./harness-profiles.js"
 import { ProviderProfileCache, providerProfilesPath } from "./provider-profile-cache.js"
-import { SIGN_IN_CHECK_MS, SignInWatch } from "./sign-in-watch.js"
 import type { HarnessAccounts } from "./accounts.js"
 import type { AccountHarness, AccountLoginKind, AccountProvider } from "../contracts/accounts.js"
 import { accountRemovalSessions, type AccountSessions } from "./account-removal-sessions.js"
@@ -166,18 +165,6 @@ export function openHarnesses({ host, appRoot, userRoot, catalog, live, emit, jo
   const usageViewers = new UsageViewers(usageShown, windowStream)
   accounts.watchShown(jobs, usageViewers, usageShown)
   profiles.onProfile(({ profile, cwd }) => emit({ type: "harness-profile", profile, cwd }))
-  const installed = () => new Set([
-    ...nativeHarnesses(host.nativeRunners),
-    ...host.liveDrivers.list().filter((driver) => driver.available(appRoot)).map((driver) => driver.provider),
-  ])
-  // A sign-in or sign-out made in a terminal reaches the picker while a window is open (`SignInWatch`).
-  const signIns = new SignInWatch({
-    loaders: () => host.profiles.list(),
-    env: (harness) => accounts.env(harness, process.env),
-    installed: (harness) => installed().has(harness),
-    profiles,
-  })
-  jobs.every("harness-sign-ins", SIGN_IN_CHECK_MS, () => signIns.check(), { needs: [subscribed] })
   return {
     host,
     updates,
@@ -198,7 +185,15 @@ export function openHarnesses({ host, appRoot, userRoot, catalog, live, emit, jo
       return assessProviderResume(binding, host.liveDrivers.get(binding.provider), makoProcesses)
     },
     descriptors,
-    installed: () => [...installed()],
+    installed: () => [
+      ...new Set([
+        ...nativeHarnesses(host.nativeRunners),
+        ...host.liveDrivers
+          .list()
+          .filter((driver) => driver.available(appRoot))
+          .map((driver) => driver.provider),
+      ]),
+    ],
     tools: toolHarnesses(host),
   }
 }
