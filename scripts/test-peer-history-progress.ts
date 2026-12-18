@@ -118,7 +118,11 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
   let asked = 0, covered = 0, replaced = 0
   let streamSeen = false, superseded = 0, noProof = 0, certified = false
   let headCall: string | undefined, missedCall: string | undefined, resetCall: string | undefined
+  let earlierCall: string | undefined
   const expirations: Record<string, number> = {}
+  const expiredQueue: number[] = [], recheckWait: number[] = []
+  let rechecking: { at: number; finReads: number } | undefined
+  let duringRecheck = 0
   let storageOnly = false
   let proofMiss = "-", proofFrom = "-", resetCause = "-"
   cleanup.defer(followHostLog(({ scope, fields }) => {
@@ -136,7 +140,13 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
       resetCause = String(fields.resetCause)
       resetCall = String(fields.correlationId)
     }
+    if (scope === "peer-reading" && fields?.outcome === "expired" && fields.page === "earlier") {
+      expiredQueue.push(Number(fields.queueMs))
+      if (earlierCall && fields.reason === "recheck" && fields.correlationId === earlierCall)
+        rechecking = { at: Date.now(), finReads: traffic.finHeads + traffic.finEarlier }
+    }
     if (scope === "peer-reading" && fields?.stage === "window" && load) {
+      traffic.rechecks += Number(fields.recheck ?? 0)
       traffic.priority += Number(fields.priorityDispatch ?? 0)
       traffic.chargeMs += Number(fields.byteMs ?? 0)
       traffic.overdue += Number(fields.overdueHeads ?? 0)
@@ -156,7 +166,7 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
   }))
   // The operation, page, owner capture and prefix evidence are real. Only the
   // connection, grants and round trip are fixtures. All calls share one device.
-  const traffic = { calls: 0, bytes: 0, requestBytes: 0, openBytes: 0, finHeads: 0, finEarlier: 0, priority: 0, chargeMs: 0, overdue: 0 }
+  const traffic = { calls: 0, rechecks: 0, bytes: 0, requestBytes: 0, openBytes: 0, finHeads: 0, finEarlier: 0, priority: 0, chargeMs: 0, overdue: 0 }
   const finWaits: number[] = []
   const pending = new Map<string, { at: number; version: number }>()
   const received = new Map<string, number>()
@@ -179,8 +189,16 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
       if (target === id && input.kind === "snapshot") {
         heads++
         headCall = operation.correlationId
+        if (rechecking) {
+          recheckWait.push(Date.now() - rechecking.at)
+          duringRecheck += traffic.finHeads + traffic.finEarlier - rechecking.finReads
+          rechecking = undefined
+        }
       }
-      if (target === id && input.kind === "earlier") earlier++
+      if (target === id && input.kind === "earlier") {
+        earlier++
+        earlierCall = operation.correlationId
+      }
       // A refused or expired read is still a reply. Throwing here would
       // simulate the device disconnecting when a competing Fin loses a view.
       const reply = await withHostClient("gateway:desktop:" + viewer, () =>
@@ -240,7 +258,7 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
   cleanup.defer(() => disk.close())
   const key = readingId(desktop.current(id)!)
   const copy = disk.prepare("SELECT pages,total,blocks,version,bounded,base,complete,bytes FROM copies WHERE id=? AND retired=0")
-  const bodies = disk.prepare("SELECT sum(json_array_length(body)) AS entries FROM page_bodies WHERE id=?")
+  const bodies = disk.prepare("SELECT sum(json_array_length(body)) AS entries FROM pages WHERE id=?")
   const children = disk.prepare("SELECT count(*) AS n,sum(pages) AS pages FROM copies WHERE id<>? AND retired=0")
   // Every working Fin starts at version one and advances once per pulse.
   // A foreground save can cover several pulses without a passive response.
@@ -268,6 +286,8 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
       }
       const ages = fins.map(fin => firstFin.get(fin.session.id) ?? (Date.now() - listedAt))
       return { firstFinP95: p95(ages), firstFinPending: fins.length - firstFin.size,
+        expiredSamples: expiredQueue.length, expiredQueueP95: p95(expiredQueue), duringRecheck,
+        recheckSamples: recheckWait.length, recheckP95: p95(recheckWait), recheckPendingMs: rechecking ? Date.now() - rechecking.at : 0,
         finInclusiveP95: p95([...waits, ...unfinished]), pulsesPending: unfinished.length, oldestFin: Math.max(0, ...unfinished) }
     },
     checkReplies() {
@@ -447,7 +467,7 @@ for (const { label, captures, supersede, edit } of gaps) test(`passive depth aft
   if (after.total === 80) {
     await until(() => saved()?.total === 160)
     if (edit) {
-      const fresh = run.disk.prepare("SELECT json_extract(body, '$[40]') AS entry FROM page_bodies WHERE id=? ORDER BY tail DESC LIMIT 1")
+      const fresh = run.disk.prepare("SELECT json_extract(body, '$[40]') AS entry FROM pages WHERE id=? ORDER BY tail DESC LIMIT 1")
       assert.equal(fresh.get(run.key)?.entry, JSON.stringify(run.parent.blocks.at(-120)), "the new page must include the hidden edit")
     }
   }
@@ -544,7 +564,7 @@ for (const mode of sweeps) test(`passive history during a journal sweep (${mode}
   journal.commit(parent, previous)
   records.add(resident)
   const saved = () => run.copy.get(run.key)!
-  const pages = run.disk.prepare("SELECT body FROM page_bodies WHERE id=? ORDER BY tail DESC")
+  const pages = run.disk.prepare("SELECT body FROM pages WHERE id=? ORDER BY tail DESC")
   function verify(count = 3) {
     const rows = pages.all(run.key)
     assert.equal(rows.length, count)
@@ -756,6 +776,38 @@ for (const load of [
     assert.ok(run.finWaits.length && Math.max(p95(run.finWaits), delays.finInclusiveP95) <= (load.rtt > 400 ? 26_000 : 15_000))
     if (load.mode !== "interrupt") assert.ok(p95(ages) <= 16_000)
   }
+})
+
+// A zero cursor is complete. A new tail may keep the proved earlier span,
+// but an edit outside the newest page must force a fresh generation.
+for (const edit of [false, true]) test("complete history refresh " + (edit ? "hidden edit" : "tail only"), async t => {
+  using cleanup = new DisposableStack()
+  const run = replay(t, cleanup, snapshot(4800), undefined, { quiet: 6, working: 3, rtt: 100 })
+  const saved = () => run.copy.get(run.key)
+  await run.until(() => !!saved()?.complete)
+  const before = saved()!
+  assert.equal(before.total, 4800)
+  const reads = run.earlier
+  const startPages = run.children.get(run.key)!.pages
+  run.commit(edit ? 120 : 1, true)
+  await run.until(() => saved()?.version === run.parent.revision)
+  const after = saved()!
+  assert.equal(after.total, run.bodies.get(run.key)?.entries)
+  const finPages = run.children.get(run.key)!.pages
+  if (edit) await run.until(() => Number(saved()?.total) >= 160)
+  const rows = run.disk.prepare("SELECT body FROM pages WHERE id=? ORDER BY tail LIMIT 2").all(run.key)
+  const { certified, reset, resetCause, covered, asked, foreground } = run.finish()
+  console.log(`complete edit=${edit} entries=${before.total}→${after.total} left=${after.blocks}`,
+    `priorCovered=${covered}/${asked} reset=${reset} cause=${resetCause} finPages=${startPages}→${finPages}`)
+  assert.equal(foreground, 0)
+  assert.equal(certified, !edit)
+  assert.equal(after.complete, Number(!edit))
+  assert.equal(after.total, edit ? 80 : before.total)
+  assert.equal(reset, Number(edit))
+  if (!edit) assert.equal(run.earlier, reads)
+  assert.deepEqual(rows.map(row => row.body), [
+    JSON.stringify(run.parent.blocks.slice(-80)), JSON.stringify(run.parent.blocks.slice(-160, -80)),
+  ])
 })
 
 // Read through the offline desktop and the same cursor interface as the window.
