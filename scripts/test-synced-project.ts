@@ -125,6 +125,11 @@ try {
     assert.equal(await match(personal, async () => answer, []), null)
     assert.equal(await runs.resolve(git, personal, { source, folder: "/work/Automations" },
       device, async () => answer, () => [personal]), null)
+    const runsAlias = join(scratch, "linked-runs")
+    symlinkSync(personal, runsAlias, "junction")
+    init(personal, "private")
+    await assert.rejects(projectOrigins(git, runsAlias), /original device/)
+    assert.equal(git.calls, 0, "a link to personal runs never advertises nested repositories")
     mkdirSync(join(personal, ".git"))
     assert.equal(await match(personal, async () => answer), null, "a repository is not a personal runs folder")
     assert.equal(await runs.identity(git, personal, true), null)

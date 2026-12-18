@@ -291,7 +291,8 @@ openings only a unique matching pair with one checkout in Mako’s managed proje
 An ambiguous match, unavailable source or older peer leaves separate headings. Linking does not
 prepare a checkout, transfer files or change a Thread’s permissions.
 
-Personal automation runs have a separate rule. Each desktop checks its own
+Personal automation runs have a separate rule. A link to the personal runs folder also
+stays out of repository discovery. Each desktop checks its own
 `~/Mako/Chats/Automations` against the published folder, including the physical path and
 absence of a Git marker. A live owner can confirm its built-in location in the existing
 candidate reply. Older readers reject this reply as an unknown project proof. An older

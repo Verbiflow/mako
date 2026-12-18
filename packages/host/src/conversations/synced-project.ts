@@ -7,7 +7,7 @@ import { z } from "zod"
 import type { SignerWait } from "./recent-projects.js"
 import { UnlistedProjectSigner, checkoutFailure, projectOutput } from "../base/project-clone.js"
 import { chatsRoot } from "../base/chats.js"
-import { personalRunsFolder } from "../contracts/chat-folders.js"
+import { CHATS_FOLDER, personalRunsFolder } from "../contracts/chat-folders.js"
 import { locateCheckout } from "../base/checkout-location.js"
 import { onWindows } from "../base/platform.js"
 import type { Json } from "@mako/protocol"
@@ -64,7 +64,8 @@ export async function projectOrigins(git: Git, folder: string, side: "source" | 
   const home = homedir()
   if (isProjectContainer(folder) || personalRunsFolder(folder, chatsRoot()) || !linkableLocalFolder(home, onWindows())) throw new Error(unavailable)
   const [base, personal] = await Promise.all([realpath(folder), realpath(home)])
-  if (!relative(personal, base) || dirname(base) === base) throw new Error(unavailable)
+  if (!relative(personal, base) || dirname(base) === base || personalRunsFolder(base, join(personal, ...CHATS_FOLDER)))
+    throw new Error(unavailable)
   const found = await discoverRepositories(base, { maxRepositories: MAX_PROJECT_REPOSITORIES })
   if (found.limited || !found.roots.length) throw new Error(unavailable)
   const members = []
