@@ -105,8 +105,8 @@ export async function grokPersonCode(launch: { executable: string; env: NodeJS.P
  * checkpoint holds the workspace, as Grok itself says (`grok inspect --json`): a folder it doesn't trust, where it
  * reports nothing of what would load once trusted; any hook, plugin, MCP server or LSP server it loads there. An MCP
  * server of the launch's that's the person's and runs as a process counts too, and so does an answer that fails or
- * that Mako can't read. A launch where this is true holds no writes; its message waits for the checkpoint
- * (`WriteHolds.attend`).
+ * that Mako can't read. A launch where this is true holds no writes; its message still goes at once, and its first
+ * reported tool decides whether the checkpoint was in time (`LiveCheckpoints.begin`).
  */
 export async function grokPersonCodeRuns(inspect: () => Promise<string>, launch: GrokLaunch, unsure?: () => void): Promise<boolean> {
   if (launch.servers.some((server) => server.process)) return true
