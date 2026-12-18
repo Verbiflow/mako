@@ -908,8 +908,9 @@ export const acp = {
     if (!current || !hasBridge()) return
     // Shown from now; the host's answer keeps it or puts it back (`live-mode.ts`).
     const change = await switchLiveMode(current.key, modeId)
-    if (change.kind === "taken") chooseProviderMode(current.harness, modeId)
-    else toast.error("The access wasn't changed", { description: change.reason })
+    if (change.kind !== "taken") toast.error("The access wasn't changed", { description: change.reason })
+    // Plan is this session's alone: the next one starts where the person's access was, not in Plan.
+    else if (current.session.modes.find((mode) => mode.id === modeId)?.access !== "plan") chooseProviderMode(current.harness, modeId)
   },
 
   async unqueue(): Promise<void> {

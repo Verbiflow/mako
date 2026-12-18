@@ -30,7 +30,7 @@ import { ACTION_PX, commitDistance, swipeRelease } from "../src/web-client/row-g
 import { isUnread, markSeen, markUnread, noteListed, readStore } from "../src/web-client/read-state"
 import { shouldOffer } from "../src/web-client/install"
 import { HeldPreviews, type Picked } from "../src/web-client/attachments"
-import { accessInEffect, chooseAccess, orderedModes, readAccessChoices, startAccess, type Ladder } from "../src/web-client/access"
+import { accessInEffect, chooseAccess, orderedModes, readAccessChoices, startAccess, startingModes, type Ladder } from "../src/web-client/access"
 import { AccessChoosingSchema, type AccessChoices } from "@mako/protocol/access-choices"
 import { delayedStatusDeadline, stepDelayedStatus, type DelayedStatus } from "../src/web-client/delayed-status"
 import { returnKind } from "../src/web-client/resume"
@@ -669,8 +669,12 @@ test("a start runs in the access the person chose for its harness, the one their
   assert.equal(accessInEffect("codex", choices, undefined).label, "Default access")
   // A one-mode harness runs in its one level; plan reads as what it allows.
   assert.deepEqual(accessInEffect("cursor", {}, cursor), { tier: "full", label: "Full access" })
-  assert.equal(accessInEffect("claude", { claude: { mode: "plan" } }, claude).label, "Read-only")
+  // Plan is one session's, never where new ones start: one an older build saved starts as the harness's own
+  // configuration says, and the New sheet doesn't offer it.
+  assert.equal(accessInEffect("claude", { claude: { mode: "plan" } }, claude).label, "Default access")
+  assert.equal(accessInEffect("claude", { claude: { mode: "plan", access: "plan" } }, undefined).label, "Default access")
   assert.deepEqual(orderedModes(claude.modes).map((mode) => mode.id), ["plan", "default", "bypassPermissions"])
+  assert.deepEqual(startingModes(claude.modes).map((mode) => mode.id), ["default", "bypassPermissions"])
 
   // A Thread's `+` starts in the mode its conversation runs in, as the desk's New Thread here does, over the account's
   // choice; on another harness, or with a mode the harness no longer offers, the account's choice decides.

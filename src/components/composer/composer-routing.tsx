@@ -10,6 +10,8 @@ import { scopedAcp, useConversationScope } from "@/state/conversation-scope"
 import { useThreads } from "@/state/threads"
 import { settingsTargetKey } from "@/state/composer-settings"
 import { setPendingPlan, usePlanChoice } from "@/state/plan-choice"
+import { planContextFor } from "@/state/plan-mode"
+import { flipPlan } from "./plan-actions"
 
 /**
  * The composer's control row: who answers the next message (harness, model and its reasoning) and whether it plans
@@ -72,6 +74,7 @@ export function ComposerPlace() {
         <NextSessionModePicker
           planned={plannedMode}
           onChoose={() => setPendingPlan(settings.target, null)}
+          onPlan={() => flipPlan(planContextFor(settings.target))}
         />
       )}
     </>

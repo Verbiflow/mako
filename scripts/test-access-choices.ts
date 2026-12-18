@@ -14,9 +14,10 @@ import type { AccessChoices } from "@mako/host/contracts/access-choices"
 import type { LiveSessionMode } from "@mako/host/contracts/providers-acp"
 
 const LADDERS = new Map<string, LiveSessionMode[]>([
-  ["claude", [{ id: "default", name: "Default", access: "ask" }, { id: "acceptEdits", name: "Accept edits", access: "edits" }, { id: "bypassPermissions", name: "Bypass", access: "full" }]],
+  ["claude", [{ id: "plan", name: "Plan", access: "plan" }, { id: "default", name: "Default", access: "ask" }, { id: "acceptEdits", name: "Accept edits", access: "edits" }, { id: "bypassPermissions", name: "Bypass", access: "full" }]],
   ["codex", [{ id: "access:ask", name: "Ask", access: "ask" }, { id: "access:full", name: "Full", access: "full" }]],
   ["cursor", [{ id: "full-access", name: "Full access", access: "full" }]],
+  ["opencode", [{ id: "plan", name: "Plan", access: "plan" }, { id: "access:ask", name: "Ask", access: "ask" }]],
 ])
 /** What the host keeps in its file, as far as these checks read it. */
 const KeptSchema = z.object({ unsent: z.object({}).loose(), offered: z.object({}).loose(), revision: z.number(), account: z.string() })
@@ -86,6 +87,11 @@ try {
   store.heard({ account: "account-a", choices: { claude: { mode: "planless" } }, revision: 8 })
   assert.equal(store.mode("claude"), undefined)
   assert.equal(store.mode("codex"), undefined)
+  // Plan is one session's, never where a new one starts: choosing it is refused, and one an older build saved, or a
+  // window's old copy, starts nothing in Plan.
+  await assert.rejects(store.choose("claude", "plan"), /Plan is chosen for one session/)
+  store.heard({ account: "account-a", choices: { claude: { mode: "plan", access: "plan" } }, revision: 8 })
+  assert.equal(store.mode("claude"), undefined)
   // A tier this build doesn't know is left out, the mode kept.
   store.heard({ account: "account-a", choices: { claude: { mode: "bypassPermissions", access: "unheard-of" } }, revision: 9 })
   assert.deepEqual(store.current(), { claude: { mode: "bypassPermissions" } })

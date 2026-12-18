@@ -148,10 +148,13 @@ function ModePicker() {
 export function NextSessionModePicker({
   planned,
   onChoose,
+  onPlan,
 }: {
   /** The plan mode chosen for the next session, which outranks the saved level. */
   planned?: string
   onChoose?: () => void
+  /** Plan picked: the plan control's, since Plan is the session's alone and never the level saved for the next. */
+  onPlan?: () => void
 }) {
   const scope = useConversationScope()
   const scopedRef = scope?.kind === "history" ? scope.ref : undefined
@@ -180,6 +183,7 @@ export function NextSessionModePicker({
       harness={harness}
       heading={thread ? "Access when this thread continues" : "Access for the next session"}
       onSelect={(value) => {
+        if (onPlan && modes.find((mode) => mode.id === value)?.access === "plan") return onPlan()
         onChoose?.()
         if (thread) chooseThreadMode(thread, value)
         else if (besideDraft) chooseDraftAccess(besideDraft, harness, value)

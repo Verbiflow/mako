@@ -16,6 +16,7 @@ Object.assign(globalThis, {
 const { chooseProviderMode, providerAccessModes, providerDefaultMode, savedProviderMode } =
   await import("../src/state/provider-access.ts")
 const { accessChoicesStore } = await import("../src/state/access-choices.ts")
+const { threadsStore } = await import("../src/state/thread-store.ts")
 const { fixtureDeclarations } = await import("../src/dev/harness-fixtures.ts")
 type LiveSessionMode = import("../src/lib/types.ts").LiveSessionMode
 
@@ -52,9 +53,15 @@ assert.equal(providerDefaultMode(state, modes, "grok"), null)
 assert.equal(providerDefaultMode(state, [], "cursor"), null)
 
 // Choosing saves per provider and leaves the others alone.
-chooseProviderMode("cursor", "plan")
+threadsStore.set({ descriptors: state.descriptors })
+chooseProviderMode("cursor", "agent")
 chooseProviderMode("codex", "access:edits")
-assert.deepEqual(accessChoicesStore.get().modes, { cursor: "plan", codex: "access:edits" })
+assert.deepEqual(accessChoicesStore.get().modes, { cursor: "agent", codex: "access:edits" })
+// Plan is one session's: picking it never becomes where the provider's next session starts, and one saved before that
+// was held starts nothing in Plan.
+chooseProviderMode("cursor", "plan")
+assert.deepEqual(accessChoicesStore.get().modes, { cursor: "agent", codex: "access:edits" })
+assert.equal(savedProviderMode({ cursor: "plan" }, modes, "cursor"), null)
 chooseProviderMode("cursor", "access:full")
 assert.deepEqual(accessChoicesStore.get().modes, { cursor: "access:full", codex: "access:edits" })
 assert.equal(savedProviderMode(accessChoicesStore.get().modes, modes, "cursor"), "access:full")

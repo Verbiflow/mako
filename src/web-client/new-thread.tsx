@@ -20,7 +20,7 @@ import { cn } from "@/lib/utils"
 import { activeLiveAcp, useAcp } from "@/state/acp"
 import { titleFromPrompt } from "@/state/acp-start"
 import { accessTierInfo } from "@mako/host/contracts/access"
-import { chooseAccess, macLadders, orderedModes, readAccessChoices, startAccess, type AccessChoices, type AccessInEffect, type CarriedAccess, type Ladder } from "./access"
+import { chooseAccess, macLadders, readAccessChoices, startAccess, startingModes, type AccessChoices, type AccessInEffect, type CarriedAccess, type Ladder } from "./access"
 import { accountProjects, cloudHarnesses, typedRepository } from "./account"
 import type { AddingTo } from "./threads"
 import { useAccountList } from "./account-list"
@@ -707,11 +707,11 @@ function AccessSheet({ anchor, open, onDismiss, harness, ladder, access, onPick 
       <p className="web-sheet-note">Every new {name} session starts with it, on any of your devices.</p>
       <SheetScroll className="flex flex-col px-2 pb-[calc(env(safe-area-inset-bottom)+12px)]">
         {ladder ? (
-          orderedModes(ladder.modes).map((mode) => (
+          startingModes(ladder.modes).map((mode) => (
             <Choice key={mode.id} chosen={access?.mode === mode.id} onClick={() => onPick(mode)} detail={mode.access && mode.name !== accessTierInfo(mode.access).label ? mode.name : undefined}>
               {mode.access === "full" ? <ShieldAlertIcon className="size-[18px] shrink-0 text-caution" /> : <ShieldIcon className="size-[18px] shrink-0 text-muted-foreground" />}
               <span className="flex min-w-0 flex-col">
-                <span className="truncate">{mode.access ? (mode.access === "plan" ? "Read-only" : accessTierInfo(mode.access).label) : mode.name}</span>
+                <span className="truncate">{mode.access ? accessTierInfo(mode.access).label : mode.name}</span>
                 {mode.access ? <span className="truncate text-label text-faint">{accessTierInfo(mode.access).summary}</span> : null}
               </span>
             </Choice>

@@ -481,7 +481,7 @@ function NewSessions({ harness, modes, thread, asked }: { harness: string; modes
       <p className="min-w-0 flex-1 text-label text-muted-foreground">
         New {name} sessions, on every device: <span className="text-foreground">{forNew ? forNew.label : "…"}</span>
       </p>
-      {thread && forNew && forNew.mode !== thread.id ? (
+      {thread && thread.access !== "plan" && forNew && forNew.mode !== thread.id ? (
         <button
           type="button"
           disabled={saving}

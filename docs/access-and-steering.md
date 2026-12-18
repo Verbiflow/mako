@@ -131,7 +131,14 @@ machine acts for no account. A window's old `providerModes` preference is
 handed to the host once (`mako:access-adopt`), taken only for harnesses with
 no choice yet. A move to the cloud carries each session's mode, and a return
 remembers the mode it ran in there (`rememberMode`).
-`scripts/test-access-choices.ts` covers the store.
+Plan is never a choice: it's one session's, and a Plan saved as the default
+opened every new Thread and Fin of that harness read-only. The store refuses
+it (`AccessChoiceStore.choose`), reads one an older build saved as no choice
+(`mode`, the desk's `savedProviderMode`, the web's `accessInEffect`), a live
+Plan pick isn't saved (`chooseProviderMode`), the next-session picker hands a
+Plan pick to the plan control, and the web's New sheet doesn't offer it.
+`scripts/test-access-choices.ts` covers the store,
+`scripts/test-provider-access.ts` the desk's side.
 
 The person's preferences that follow them across Macs, the web and the phone
 have the same one owner, the account (`@mako/protocol/preferences`,

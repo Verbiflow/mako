@@ -3,7 +3,7 @@ import { getMako, hasBridge } from "@/lib/bridge"
 import type { LiveSessionMode, ThreadRef } from "@/lib/types"
 import { chooseAccess } from "@/state/access-choices"
 import type { ThreadsState } from "@/state/thread-state"
-
+import { threadsStore } from "@/state/thread-store"
 import { descriptorFor } from "@/state/descriptors"
 
 const NO_MODES: LiveSessionMode[] = []
@@ -20,14 +20,17 @@ export function providerAccessModes(
   return descriptorFor(state, harness)?.modes ?? NO_MODES
 }
 
-/** The saved choice for `harness`, only while the provider still offers it. */
+/**
+ * The saved choice for `harness`, only while the provider still offers it. Plan is never where a session starts by
+ * default: one saved before that was held reads as no choice.
+ */
 export function savedProviderMode(
   saved: Readonly<Record<string, string>>,
   modes: readonly LiveSessionMode[],
   harness: string
 ): string | null {
   const id = saved[harness]
-  return id && modes.some((mode) => mode.id === id) ? id : null
+  return id && modes.some((mode) => mode.id === id && mode.access !== "plan") ? id : null
 }
 
 /**
@@ -62,9 +65,11 @@ export function threadAccessMode(
  * Save the access level the provider's next session starts with, for the
  * person's account: every window, the web app and a phone start there too. A
  * live session records its own switch here too, so the next session starts
- * where the last one was left.
+ * where the last one was left. Plan is the session's alone, never saved: a
+ * new Thread or Fin would otherwise open read-only in Plan.
  */
 export function chooseProviderMode(harness: string, modeId: string): void {
+  if (providerAccessModes(threadsStore.get(), harness).some((mode) => mode.id === modeId && mode.access === "plan")) return
   chooseAccess(harness, modeId)
 }
 
