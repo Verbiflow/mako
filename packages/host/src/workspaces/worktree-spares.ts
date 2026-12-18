@@ -133,6 +133,7 @@ export class WorktreeSpares {
   private readonly queued = new Set<string>()
   /** Trash folders being deleted now, so a sweep doesn't start a second delete of one. */
   private readonly emptying = new Set<string>()
+  private readonly waitingForTrash = new Set<() => void>()
 
   constructor(git: Git, root: string, projectFolder: (repoRoot: string) => string, setup?: CheckoutSetup) {
     this.git = git
@@ -150,12 +151,20 @@ export class WorktreeSpares {
     this.filling = this.filling.then(() => this.fill(repoRoot)).catch(() => {})
   }
 
-  /** Resolves once every requested fill has finished, and every install this host started or follows has ended. */
+  private emptied(path: string): void {
+    this.emptying.delete(path)
+    if (this.emptying.size) return
+    for (const resolve of this.waitingForTrash) resolve()
+    this.waitingForTrash.clear()
+  }
+
+  /** A project can move once fills, installs and background Git removals have released it. */
   async settled(): Promise<void> {
     await this.filling
     for (let installs = this.installs; ; installs = this.installs) {
       await installs
-      if (installs === this.installs) return
+      if (this.emptying.size) await new Promise<void>((resolve) => this.waitingForTrash.add(resolve))
+      if (installs === this.installs && !this.emptying.size) return
     }
   }
 
@@ -613,7 +622,7 @@ export class WorktreeSpares {
       await removeBelowAgents(path)
       for (const common of repositories) await this.git.output(common, ["worktree", "prune"]).catch(() => {})
       await rm(claimFile(path), { force: true })
-    })().finally(() => this.emptying.delete(path))
+    })().finally(() => this.emptied(path))
   }
 
   /** A claim whose folder is gone and whose process is too: nothing will remove it otherwise. */
@@ -638,25 +647,28 @@ export class WorktreeSpares {
       await claim(aside)
     } catch (error) {
       // A claim that couldn't be written moves nothing: the folder isn't left marked as being emptied.
-      this.emptying.delete(aside)
+      this.emptied(aside)
       throw error
     }
     const moved = await this.git.output(repoRoot, ["worktree", "move", "-f", "-f", path, aside]).then(() => true, () => false)
     if (!moved) {
-      this.emptying.delete(aside)
-      await rm(claimFile(aside), { force: true })
+      try {
+        await rm(claimFile(aside), { force: true })
+        this.emptying.add(path)
+      } finally {
+        this.emptied(aside)
+      }
     }
     const target = moved ? aside : path
     // Frees its branch now rather than when the delete finishes, so it can be checked out elsewhere at once.
     const commit = await this.git.output(target, ["rev-parse", "--verify", "--quiet", "HEAD"]).catch(() => "")
     if (commit) await this.git.output(target, ["update-ref", "--no-deref", "HEAD", commit]).catch(() => {})
-    this.emptying.add(target)
     void this.git.output(repoRoot, ["worktree", "remove", "-f", "-f", target], true)
       .catch(() => removeBelowAgents(target).then(() => this.git.output(repoRoot, ["worktree", "prune"])))
       .catch(() => {})
       .then(() => rm(claimFile(target), { force: true }))
       .catch(() => {})
-      .finally(() => this.emptying.delete(target))
+      .finally(() => this.emptied(target))
   }
 
   /**
@@ -673,7 +685,7 @@ export class WorktreeSpares {
       await claim(aside)
       await rename(spare.path, aside)
     } catch (error) {
-      this.emptying.delete(aside)
+      this.emptied(aside)
       await rm(claimFile(aside), { force: true })
       throw error
     }
@@ -688,7 +700,7 @@ export class WorktreeSpares {
       .catch(() => {})
       .then(() => rm(claimFile(aside), { force: true }))
       .catch(() => {})
-      .finally(() => this.emptying.delete(aside))
+      .finally(() => this.emptied(aside))
   }
 
   private async save(spare: Spare): Promise<void> {

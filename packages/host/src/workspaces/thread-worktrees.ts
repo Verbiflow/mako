@@ -1078,7 +1078,7 @@ export class ThreadWorktreeService {
     for (const repoRoot of repositories) await pruneBackups(this.git, repoRoot).catch(() => 0)
   }
 
-  /** Resolves once spares being made and outputs being cloned are in place. */
+  /** Waits for spares, background Git removals, output copies and summary work. */
   async settled(): Promise<void> {
     await Promise.all([...this.wanting, ...this.carrying.values()])
     await this.spares.settled()

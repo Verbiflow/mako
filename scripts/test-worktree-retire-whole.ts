@@ -223,6 +223,7 @@ try {
     await rm(join(members.app, "notes.md"))
 
     await service.remove(members.app, "finished")
+    await service.settled()
     assert.equal(existsSync(checkout), false, "the whole checkout goes")
     assert.deepEqual(world.store.worktrees().filter((row) => row.thread === thread), [], "with its rows")
     const [record] = world.store.retiredWorktrees()
@@ -251,6 +252,7 @@ try {
     assert.equal(await service.restoreRetired(checkout), undefined, "made again once")
 
     await service.remove(members.app, "finished")
+    await service.settled()
     // A second host wins the last add after we checked the folder. The failed restore owns neither its files nor the surrounding folder.
     const output = git.output.bind(git)
     let winner = ""
@@ -447,6 +449,6 @@ try {
   }
   console.log("whole checkouts: retired with every repository kept, unpushed commits pinned through branch deletion and GC, made again whole, nothing half made")
 } finally {
-  git.close()
+  await git.close()
   await rm(root, { recursive: true, force: true })
 }

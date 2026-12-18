@@ -1,7 +1,7 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
@@ -248,6 +248,7 @@ try {
     const attach = () => world.store.attachWorktree({ path: worktree, thread, repoRoot: repo, project: repo, branch: "fin/labels", base })
     const retire = async () => {
       await service.remove(worktree, "finished")
+      await service.settled()
       assert.equal(existsSync(worktree), false, "the folder is gone")
       assert.deepEqual(world.store.worktrees(), [], "and its row")
     }
@@ -300,6 +301,7 @@ try {
     // Its project gone: said exactly, nothing changed, the record kept; back once the project is.
     await git.output(worktree, ["checkout", "-q", "fin/labels"])
     await retire()
+    assert.deepEqual(await readdir(join(root, "worktree", "mako", "trash")), [], "Git has released the project before it moves")
     await rename(repo, `${repo}.moved`)
     const gone = await service.restoreRetired(worktree)
     assert.deepEqual(gone, { kind: "failed", path: worktree, why: localWords(`its project, ${repo}, isn't a repository on this Mac anymore: it was moved or deleted.`), project: repo })
@@ -365,6 +367,7 @@ try {
       // The next host's store, and its worktrees over it.
       service = new ThreadWorktreeService(git, join(root, "fin", "mako"), world.store)
       await service.remove(worktree, "finished")
+      await service.settled()
       assert.equal(existsSync(worktree), false)
       assert.equal(world.live.session(fin)?.cwd, worktree, "its conversation still names its own folder, never the project's")
     }
@@ -406,7 +409,7 @@ try {
   }
   console.log("the Fin: its Apex's message and the person's own each found its worktree made again first, in the same session; one that couldn't be was still delivered, saying why")
 } finally {
-  git.close()
+  await git.close()
   await rm(root, { recursive: true, force: true })
 }
 console.log("finished Fins' worktrees: ok")
