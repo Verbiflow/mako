@@ -114,15 +114,16 @@ try {
     envs.set("codex", { HOME: home, CODEX_HOME: join(root, "codex-work") })
     await watch.check()
     assert.deepEqual(changed, [], "a switch in Mako isn't a sign-in made elsewhere")
+    const unread: string[] = []
     const unreadable = new SignInWatch({
       loaders: () => [{ ...host.profiles.get("grok")!, signIn: { where: "", stamp: async () => { throw new Error("unreadable") } } }],
       env: async () => envOf("grok"),
       installed: () => true,
-      profiles: { signInChanged: async (harness) => { changed.push(harness) }, recheck: async () => {} },
+      profiles: { signInChanged: async (harness) => { unread.push(harness) }, recheck: async () => {} },
     })
     await unreadable.check()
     await unreadable.check()
-    assert.deepEqual(changed, [], "a store that can't be told isn't taken as changed")
+    assert.deepEqual(unread, [], "a store that can't be told isn't taken as changed")
     const absent = new SignInWatch({
       loaders: () => host.profiles.list(),
       env: async (harness) => envOf(harness),
