@@ -332,7 +332,15 @@ try {
     assert.deepEqual(world.store.retiredWorktrees(), [])
     await output(repos.api, ["update-ref", "-d", retiredRef(thread), heads.api])
 
+    const forget = service.borrowing.forget.bind(service.borrowing)
+    const finishing = mock.method(service.borrowing, "forget", async (path: string) => {
+      assert.equal(existsSync(checkout), false)
+      assert.equal((await service.restoreRetired(checkout))?.kind, "failed", "restore waits until the old rows have gone")
+      await forget(path)
+    })
     await service.remove(members.app, "finished", checkpoints)
+    assert.equal(finishing.mock.callCount(), 1)
+    finishing.mock.restore()
     const coldRecord = world.store.retiredWorktrees()
     for (const file of ["README.md", "new.txt", "notes.md", "staged.md"]) {
       service.followColdCheckpoints(async (hash, target) => {

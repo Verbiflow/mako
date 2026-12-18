@@ -37,6 +37,7 @@ interface Checks {
   undo(): void
   verify(member: RetiredRepository, aside: string): Promise<void>
   current(): boolean
+  finish(): Promise<void>
 }
 
 /**
@@ -101,6 +102,10 @@ export async function removeCold(git: Git, record: RetiredWorktree, project: str
       await unlink(marker)
       await rmdir(shell)
     }
+    // A restore must not attach fresh rows while the old rows are being
+    // detached. Release the guard only when the entire handoff has finished.
+    if (!await absent(path) || !checks.current()) throw new Error(interrupted)
+    await checks.finish()
     if (!await absent(path)) throw new Error(interrupted)
     await rmdir(hold)
   } catch (failure) {

@@ -2389,6 +2389,18 @@ export class ThreadWorktreeService {
     const dependency = this.sources.dependency(checkout, together)
     if (dependency) throw new Error(dependency)
     for (const member of together) if (retirement || existsSync(member.path)) await verifySource(this.git, member)
+    const finish = async () => {
+      await this.borrowing.forget(checkout)
+      if (attached) {
+        for (const worktree of together) this.threads.detachWorktree(worktree.path)
+        // Automatic worktree retirement never runs a project's arbitrary cleanup or deletes Thread data.
+        if (!retirement) await this.environment?.discard(attached.thread, checkout)
+      }
+      for (const { id } of receipts) {
+        this.untold.delete(id)
+        await rm(join(this.receipts(), `${id}.json`), { force: true })
+      }
+    }
     if (retirement === "finished") {
       if (!attached) throw new Error("Only a Thread's own worktree is made again by itself; this checkout was kept.")
       // Each repository's worktree as it is, and its commits that are on no remote kept by a ref of Mako's, before any goes.
@@ -2408,6 +2420,7 @@ export class ThreadWorktreeService {
           throw new Error("The checkout changed while its work was being saved.")
         const reserved = () => isDeepStrictEqual(this.retiredAt(checkout), record)
         await removeCold(this.git, record, this.homeOf(home), {
+          finish,
           reserve: () => {
             if (this.retiredAt(checkout)) throw new Error("A retirement already holds this checkout.")
             this.threads.retireWorktree(record)
@@ -2429,7 +2442,9 @@ export class ThreadWorktreeService {
             }
           },
         })
-      } else this.threads.retireWorktree(record)
+        return this.list()
+      }
+      this.threads.retireWorktree(record)
     } else {
       const stayed = await this.conversations?.leave(checkout, home) ?? []
       if (stayed.length) throw new Error(inUseBy(checkout, stayed))
@@ -2438,23 +2453,12 @@ export class ThreadWorktreeService {
       await this.environment?.stop(attached.thread)
       if (existsSync(checkout)) await this.environment?.cleanup?.(attached.thread, checkout)
     }
-    if (!checkpoints) {
-      for (const worktree of together) {
-        if (existsSync(worktree.path)) await this.spares.setAside(worktree.repoRoot, worktree.path)
-        else await this.git.output(worktree.repoRoot, ["worktree", "prune"]).catch(() => {})
-      }
-      if (checkout !== path) await this.trashFolder(checkout)
+    for (const worktree of together) {
+      if (existsSync(worktree.path)) await this.spares.setAside(worktree.repoRoot, worktree.path)
+      else await this.git.output(worktree.repoRoot, ["worktree", "prune"]).catch(() => {})
     }
-    await this.borrowing.forget(checkout)
-    if (attached) {
-      for (const worktree of together) this.threads.detachWorktree(worktree.path)
-      // Automatic worktree retirement never runs a project's arbitrary cleanup or deletes Thread data.
-      if (!retirement) await this.environment?.discard(attached.thread, checkout)
-    }
-    for (const { id } of receipts) {
-      this.untold.delete(id)
-      await rm(join(this.receipts(), `${id}.json`), { force: true })
-    }
+    if (checkout !== path) await this.trashFolder(checkout)
+    await finish()
     return this.list()
   }
 
