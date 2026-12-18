@@ -266,6 +266,10 @@ export interface LivePromptSuggestions {
   launches(conversation: string): Promise<boolean>
   /** Its harness suggested `text` after a turn. */
   harnessSuggested(conversation: string, text: string): void
+  /** A turn of the conversation started: an ask still out for the turn before is dropped. */
+  turnStarted(conversation: string): void
+  /** A turn of the conversation ended: a harness Mako asks is asked now if a window shows the Thread. */
+  turnEnded(conversation: string): void
 }
 
 /** A launch's `ProviderStartOptions.promptSuggestions`: read as the harness starts, so a Fin's launch is never asked. */

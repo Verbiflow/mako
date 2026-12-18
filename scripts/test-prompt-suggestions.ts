@@ -4,21 +4,24 @@ import { PrincipalIdSchema, SessionIdSchema, type Actor } from "@mako/host/contr
 import type { HelperRun } from "@mako/host/contracts/usage-ledger"
 import { HELPER_PURPOSE_LABELS } from "@mako/host/contracts/usage-ledger"
 import {
-  SUGGESTION_MAX_CHARS, SUGGESTION_PROMPT_CHARS, SUGGESTION_REPLY_CHARS, suggestionPrompt, suggestionText, suggestionTurn,
+  SUGGESTION_INSTRUCTIONS, SUGGESTION_MAX_CHARS, SUGGESTION_PROMPT_CHARS, SUGGESTION_REPLY_CHARS, suggestionPrompt, suggestionText, suggestionTurn,
   type PromptSuggestion,
 } from "@mako/host/contracts/prompt-suggestions"
-import { lastExchange, PromptSuggestions, type SuggestedConversation, type SuggestionModel } from "@mako/host/conversations/prompt-suggestions"
-import { threadSampleText } from "@mako/host/harnesses/codex-app-protocol"
+import { echoesMako, lastExchange, offerable, PromptSuggestions, type SuggestedConversation } from "@mako/host/conversations/prompt-suggestions"
+import { BRIEF_AGAIN, DIGEST_AGAIN, FROM_AGENTS, apexNote, fromAgent } from "@mako/host/contracts/children"
+import { threadSample } from "@mako/host/harnesses/codex-app-protocol"
+import type { HelperModel } from "@mako/host/harnesses/one-shot-routes"
 import type { PromptSuggestionsCapability } from "@mako/host/harnesses/live-driver"
 
 /**
- * Next-prompt suggestions (`conversations/prompt-suggestions.ts`), with a utility model that answers from a script and
+ * Next-prompt suggestions (`conversations/prompt-suggestions.ts`), with a one-shot model that answers from a script and
  * never a network. Claude Code's own `prompt_suggestion` is replayed through its driver in `test-claude-sdk.ts`; here,
  * Codex's `thread/sample` answer, which turn a suggestion follows and which it never does (a Fin, a failed or stopped
  * turn, an agent's message, a queued one), the reply's way to a suggestion, one utility call a turn however many
- * windows ask, the re-check that drops an answer whose turn is no longer the latest, the switch, and the spend.
+ * windows ask, the re-check that drops an answer whose turn is no longer the latest, the switch, the spend, the
+ * replies that only echo Mako's own words, Codex asked as a shown Thread's turn ends, and an ask a newer turn drops.
  * Claude Code (`pushed`) and Codex (`asked`) suggest their own; Cursor, OpenCode, Grok, Devin and Antigravity declare
- * none, with why, and the person's utility model suggests for them.
+ * none, with why, and a one-shot call (`OneShotRoutes`, `test-one-shot.ts`) suggests for them.
  */
 
 const person: Actor = { kind: "person", principal: PrincipalIdSchema.parse(randomUUID()) }
@@ -71,15 +74,35 @@ function conversation(requests: Request[] = [request()], overrides: Partial<Sugg
   assert.equal(suggestionText("x".repeat(SUGGESTION_MAX_CHARS + 1)), undefined, "one too long to be a prompt is none")
 }
 
-// --- Codex's own: `thread/sample` (0.173.0) --------------------------------------------------------------------
+// --- Replies that only echo Mako's own words -------------------------------------------------------------------
 {
-  assert.equal(threadSampleText({ sourceTurnId: "t1", responseId: "r1", text: "Open a pull request", inputTokens: 10 }), "Open a pull request")
-  assert.equal(threadSampleText({ sourceTurnId: "t1", responseId: "r1", text: null }), null, "a sample that tried a tool or wrote nothing")
-  assert.equal(threadSampleText({ sourceTurnId: "t1" }), null, "an older answer without the field")
-  assert.equal(threadSampleText("nope"), undefined, "not that shape")
+  const echoes = [
+    FROM_AGENTS, `${fromAgent("fin:tests")} The suite passes.`, "[mako · from your Fins, not the person] tests: done",
+    apexNote("Payments"), "<mako-note>Local Control is on</mako-note>", "<system-reminder>be brief</system-reminder>",
+    BRIEF_AGAIN, DIGEST_AGAIN, "Attached files, read their content before answering:",
+    "screenshot.png: /Users/someone/Desktop/screenshot.png", "diagram.png: inline image/png attachment",
+    "[mako · automation run] Nightly sweep",
+  ]
+  for (const text of echoes) {
+    assert.equal(echoesMako(text), true, `${JSON.stringify(text)} echoes Mako`)
+    assert.equal(offerable(text), undefined, `and isn't offered: ${JSON.stringify(text)}`)
+  }
+  for (const text of ["Run the full suite", "Fix the failing test in charges.test.ts", "Open a pull request: title it Retry charges", "Merge it"])
+    assert.equal(offerable(text), text, `${JSON.stringify(text)} is the person's kind of message`)
+  assert.ok(SUGGESTION_INSTRUCTIONS.includes("Never mimic automatic notifications"), "the one-shot prompt says it")
 }
 
-// --- What a utility call carries -------------------------------------------------------------------------------
+// --- Codex's own: `thread/sample` (0.173.0) --------------------------------------------------------------------
+{
+  // Its tokens as Codex counts them (input includes what the cache supplied), in Mako's terms.
+  assert.deepEqual(threadSample({ sourceTurnId: "t1", responseId: "r1", text: "Open a pull request", inputTokens: 1_000, cachedInputTokens: 900, outputTokens: 12 }),
+    { text: "Open a pull request", tokens: { input: 100, cacheRead: 900, cacheWrite: 0, output: 12 } })
+  assert.deepEqual(threadSample({ sourceTurnId: "t1", responseId: "r1", text: null }), { text: null }, "a sample that tried a tool or wrote nothing")
+  assert.deepEqual(threadSample({ sourceTurnId: "t1" }), { text: null }, "an older answer without the fields")
+  assert.equal(threadSample("nope"), undefined, "not that shape")
+}
+
+// --- What a one-shot call carries -------------------------------------------------------------------------------
 {
   const held = conversation()
   const after = held.requests[0]!.id
@@ -104,7 +127,7 @@ interface Desk {
   asked: string[]
   sampled: { id: string; run: string }[]
   runs: HelperRun[]
-  state: { on: boolean; connected: boolean; fins: Set<string>; native?: PromptSuggestionsCapability; reply: string | Error; gate?: Promise<void> }
+  state: { on: boolean; connected: boolean; shown: boolean; fins: Set<string>; native?: PromptSuggestionsCapability; reply: string | Error; gate?: Promise<void> }
 }
 
 function desk(): Desk {
@@ -113,12 +136,13 @@ function desk(): Desk {
   const asked: string[] = []
   const sampled: Desk["sampled"] = []
   const runs: HelperRun[] = []
-  const state: Desk["state"] = { on: true, connected: true, fins: new Set(), reply: "Run the full suite" }
-  const model: SuggestionModel = {
+  const state: Desk["state"] = { on: true, connected: true, shown: false, fins: new Set(), reply: "Run the full suite" }
+  const model: HelperModel = {
     id: "openai/gpt-utility",
-    async complete(request) {
+    async complete(request, signal) {
       asked.push(request.prompt)
       await state.gate
+      signal.throwIfAborted()
       if (state.reply instanceof Error) throw state.reply
       return state.reply
     },
@@ -128,6 +152,7 @@ function desk(): Desk {
     personal: (id) => !state.fins.has(id),
     enabled: async () => state.on,
     native: () => state.native,
+    shown: () => state.shown,
     model: async (onUsage) => {
       if (!state.connected) return undefined
       return { id: model.id, complete: async (request, signal) => {
@@ -150,7 +175,7 @@ function desk(): Desk {
 }
 
 {
-  // A shown Thread's finished turn: one utility call, however many windows ask, at once or later.
+  // A shown Thread's finished turn: one one-shot call, however many windows ask, at once or later.
   const d = desk()
   d.held.set("c1", conversation())
   const after = d.held.get("c1")!.requests[0]!.id
@@ -195,7 +220,7 @@ function desk(): Desk {
   assert.equal(await d.suggestions.launches("fin"), false, "a Fin's Claude Code is never asked for suggestions")
   d.suggestions.harnessSuggested("fin", "Merge it")
   await new Promise((done) => setTimeout(done, 5))
-  assert.equal(d.asked.length, 0, "no utility call for a Fin")
+  assert.equal(d.asked.length, 0, "no one-shot call for a Fin")
   assert.equal(d.offered.size, 0, "and nothing offered")
   assert.equal(await d.suggestions.launches("person"), true, "the person's own Thread is")
 }
@@ -211,7 +236,7 @@ function desk(): Desk {
   await new Promise((done) => setTimeout(done, 5))
   assert.equal(d.asked.length + d.offered.size, 0)
 
-  // No utility connection: nothing, quietly.
+  // Nothing that can answer: nothing, quietly.
   const bare = desk()
   bare.state.connected = false
   bare.held.set("c", conversation())
@@ -252,7 +277,7 @@ function desk(): Desk {
 }
 
 {
-  // A harness that suggests by itself (Claude Code, `pushed`): what it sends is offered, and no utility call is made.
+  // A harness that suggests by itself (Claude Code, `pushed`): what it sends is offered, and no one-shot call is made.
   const d = desk()
   d.state.native = { kind: "pushed", via: "test" }
   const turn = request()
@@ -261,7 +286,7 @@ function desk(): Desk {
   d.suggestions.harnessSuggested("c", "  \"Add a test for the backoff\"  ")
   await new Promise((done) => setTimeout(done, 5))
   assert.deepEqual(d.offered.get("c"), { text: "Add a test for the backoff", after: turn.id, by: "harness" })
-  assert.equal(d.asked.length, 0, "the person's utility model isn't asked")
+  assert.equal(d.asked.length, 0, "no one-shot call is made")
 
   // One that arrives for a turn no longer the latest is dropped.
   const late = desk()
@@ -273,13 +298,14 @@ function desk(): Desk {
 }
 
 {
-  // A harness Mako asks (Codex's `thread/sample`, `asked`): asked for the turn's own run, once, never the utility model.
+  // A harness Mako asks (Codex's `thread/sample`, `asked`): asked for the turn's own run, once, never a one-shot call;
+  // what it spent is a helper run on the Thread's model.
   const d = desk()
   d.state.native = {
     kind: "asked", via: "test",
     ask: async (id, run) => {
       d.sampled.push({ id, run })
-      return "Open a pull request"
+      return { text: "Open a pull request", model: "gpt-6-sol", tokens: { input: 40, cacheRead: 9_000, cacheWrite: 0, output: 9 } }
     },
   }
   const turn = request({ nativeRun: { bindingId: "b", runId: "turn-7" } })
@@ -287,7 +313,71 @@ function desk(): Desk {
   assert.deepEqual(await d.suggestions.ask("c"), { text: "Open a pull request", after: turn.id, by: "harness" })
   await d.suggestions.ask("c")
   assert.deepEqual(d.sampled, [{ id: "b", run: "turn-7" }], "one sample, of the turn that finished, on the process that ran it")
-  assert.equal(d.asked.length + d.runs.length, 0, "no utility call and no Mako spend: it's on the person's Codex plan")
+  assert.equal(d.asked.length, 0, "no one-shot call")
+  assert.equal(d.runs.length, 1, "the sample is a helper run")
+  assert.deepEqual({ ...d.runs[0], id: "", at: 0, durationMs: 0 }, {
+    id: "", at: 0, durationMs: 0, purpose: "prompt-suggestion", trigger: "A turn's end, its Thread on screen", connection: "codex/gpt-6-sol",
+    cwd: "/w", outcome: "completed", calls: 1, tokens: { input: 40, cacheRead: 9_000, cacheWrite: 0, output: 9 },
+  })
+
+  // An echo of Mako's own words from the harness is dropped, and still counted.
+  const echo = desk()
+  echo.state.native = { kind: "asked", via: "test", ask: async () => ({ text: FROM_AGENTS }) }
+  echo.held.set("c", conversation([request({ nativeRun: { bindingId: "b", runId: "t" } })], { session: { status: "ready", harness: "codex", cwd: "/w" } }))
+  assert.equal(await echo.suggestions.ask("c"), null)
+  assert.equal(echo.offered.size, 0)
+  assert.equal(echo.runs[0]?.connection, "codex", "a harness that didn't name its model is named alone")
 }
 
-console.log("PASS: next-prompt suggestions: which turn, never a Fin, one call a turn, the re-check, the switch, Claude's and Codex's own")
+{
+  // Asked as the turn ends while a window shows the Thread, so it's there when the person looks; not when none does.
+  const sampler = (d: Desk): PromptSuggestionsCapability => ({ kind: "asked", via: "test", ask: async (id, run) => {
+    d.sampled.push({ id, run })
+    return { text: "Open a pull request" }
+  } })
+  const codex = { session: { status: "ready", harness: "codex", cwd: "/w" } }
+  const shown = desk()
+  shown.state.native = sampler(shown)
+  shown.state.shown = true
+  const turn = request({ nativeRun: { bindingId: "b", runId: "turn-1" } })
+  shown.held.set("c", conversation([turn], codex))
+  shown.suggestions.turnEnded("c")
+  await new Promise((done) => setTimeout(done, 5))
+  assert.deepEqual(shown.offered.get("c"), { text: "Open a pull request", after: turn.id, by: "harness" }, "ready before any window asks")
+  assert.deepEqual(await shown.suggestions.ask("c"), shown.offered.get("c"), "and the window's ask is answered without a second sample")
+  assert.equal(shown.sampled.length, 1)
+
+  const hidden = desk()
+  hidden.state.native = sampler(hidden)
+  hidden.held.set("c", conversation([request({ nativeRun: { bindingId: "b", runId: "turn-1" } })], codex))
+  hidden.suggestions.turnEnded("c")
+  await new Promise((done) => setTimeout(done, 5))
+  assert.equal(hidden.sampled.length, 0, "nobody looking: left for the lazy ask")
+  assert.ok(await hidden.suggestions.ask("c"), "which a window showing it makes")
+
+  // A one-shot harness isn't asked eagerly: its call waits for a window.
+  const oneShot = desk()
+  oneShot.state.shown = true
+  oneShot.held.set("c", conversation())
+  oneShot.suggestions.turnEnded("c")
+  await new Promise((done) => setTimeout(done, 5))
+  assert.equal(oneShot.asked.length, 0)
+}
+
+{
+  // A newer turn's start drops an ask still out for the turn before: its late answer never lands, and it's cancelled.
+  const d = desk()
+  const first = request()
+  d.held.set("c", conversation([first]))
+  let release!: () => void
+  d.state.gate = new Promise((done) => (release = done))
+  const asking = d.suggestions.ask("c")
+  await new Promise((done) => setTimeout(done, 5))
+  d.suggestions.turnStarted("c")
+  release()
+  assert.equal(await asking, null)
+  assert.equal(d.offered.size, 0)
+  assert.equal(d.runs[0]?.outcome, "cancelled", "the dropped ask is recorded as cancelled")
+}
+
+console.log("PASS: next-prompt suggestions: which turn, never a Fin, one call a turn, the re-check, the switch, echoes, Claude's and Codex's own, eager and stale samples")

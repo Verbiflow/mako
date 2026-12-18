@@ -74,6 +74,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Resume in another folder | The same session going on in another folder, as a Thread's move into its worktree needs; without it the move forks the conversation with its history. | `live.resume.elsewhere`, or `live.resume.staysPut` where it was measured not to | a `test-<harness>-relocate-live.ts` run, named in `elsewhere.verified` or `staysPut.verified` | proven | proven | proven | proven | proven | proven | none |
 | Resume on another device | A Thread moving between a device and a cloud machine, its session's records carried and resumed there; where the build there may not read them, its conversation goes on from Mako's transcript in a new session of the harness. | `live.resume` with `accounts.cloudSignIn`; the builds each side runs are `records`' entries | `npm run test:shared-continuation`; `scripts/test-arrival-transcript.ts`; the cloud moves proof (`moves-e2e`) | proven | proven | proven | proven | proven | proven | proven |
 | Process death mid-turn | When a prompt counts as accepted and how a process death reaches the host, so a turn whose process died is continued once. | `live.turnRecovery` | the tests `turnRecovery.tests` names; session flows `killed-turn` | proven | proven | proven | proven | proven | proven | proven |
+| Session title | The Thread's generated title given to the harness's own session, so its own list shows the same name. | `live.sessionTitle` | `scripts/test-one-shot.ts` | **gap** | proven | none | **gap** | none | none | none |
 
 ### Turn control
 
@@ -86,7 +87,8 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Background work | Work the agent leaves running past its turn, and how Stop ends it. | `live.backgroundStop` | session flows `background-stop`; decode pairs `still-running`, `monitor-event` | proven | proven | default | proven | proven | proven | proven |
 | Roster | The subagents and background tasks at work, in the Agents panel, each stopped alone where the harness can. | `live.nativeAgents`, `live.stopNativeAgent` | session flows `subagent`, `background-stop`; decode pairs `subagent`, `subagent-wake` | proven | proven | proven | proven | proven | proven | proven |
 | Compaction | Compacting the conversation's context: started by Mako, or the harness's own as the window fills. | `live.compaction` | session flows `compaction`; decode pairs `compaction` | proven | proven | default | proven | proven | proven | proven |
-| Next-prompt suggestion | Its own suggestion of the person's next prompt once a turn they sent completes, offered in the empty composer; without one, the person's utility model suggests it. | `live.promptSuggestions` | `scripts/test-prompt-suggestions.ts` | proven | proven | none | none | **gap** | none | none |
+| Next-prompt suggestion | Its own suggestion of the person's next prompt once a turn they sent completes, offered in the empty composer; without one, a one-shot on the person's own sign-in suggests it (`oneShot`). | `live.promptSuggestions` | `scripts/test-prompt-suggestions.ts` | proven | proven | none | none | **gap** | none | none |
+| One-shot call | A small tool-free completion on the person's own sign-in, keeping no session: what titles a Thread and suggests a next prompt where the harness has none of its own, so no other provider sees the material. Without one, another signed-in harness's or the person's API key answers. | `oneShot` | `scripts/test-one-shot.ts` | proven | proven | **gap** | **gap** | **gap** | **gap** | **gap** |
 
 ### Streaming and rendering
 
@@ -201,6 +203,7 @@ The definition's capability families, each registered with the host. `lacks(reas
 | `connection` | A sign-in Mako drives from Settings. | none | none | yes | none | yes | none | none |
 | `processProbe` | Matches the harness's own processes to its sessions, so Mako never reopens a session another process holds. | yes | yes | yes | yes | yes | yes | yes |
 | `nativeRunner` | Headless runs outside a live conversation. | yes | yes | yes | yes | yes | yes | **gap** |
+| `oneShot` | A small tool-free completion on the person's own sign-in, which titles Threads and suggests next prompts. | yes | yes | **gap** | **gap** | **gap** | **gap** | **gap** |
 | `mcp` | The MCP servers the harness reads, for the MCP registry. | yes | yes | yes | yes | yes | yes | yes |
 | `skills` | The skills the harness reads, for the skill registry and for handing skills over. | yes | yes | yes | yes | yes | yes | yes |
 | `hooks` | Its hooks in every file it reads them from, created, edited, turned off and removed from Settings, each change previewed as a diff. | yes | yes | yes | yes | yes | yes | **gap** |

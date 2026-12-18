@@ -241,6 +241,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** `title: null` drops the Thread's name, its own or a generated one: the row shows its first Session's title. */
     renameThread: (operationId: string, thread: string, title: string | null, original?: string) =>
       invokeTrustedHost<ThreadTitleEntry>("mako:thread-rename", operationId, thread, title, original),
+    /** Asks the Thread's generated title again, never over a name somebody chose; null when none came back. */
+    regenerateThreadTitle: (thread: string) => invokeTrustedHost<ThreadTitleEntry | null>("mako:thread-title-regenerate", thread),
     threadMarks: () => invokeTrustedHost<ThreadMarkEntry[]>("mako:thread-marks"),
     /** A Thread's workflow status (`status: null` clears it) or Mark as unread; `operationId` makes a repeat change nothing again. */
     markThread: (operationId: string, thread: string, change: ThreadMarkChange) =>

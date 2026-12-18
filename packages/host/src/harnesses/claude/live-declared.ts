@@ -93,6 +93,7 @@ export function claudeLiveDeclared(dependencies: Pick<ClaudeSdkDependencies, "wr
       kind: "pushed",
       via: "The Agent SDK's `promptSuggestions` option, set as the session launches: Claude Code sends one `prompt_suggestion` after a turn's `result`, from that turn's prompt cache. It sends none on a session's first turn, in plan mode, after an API error or near the plan's limit.",
     },
+    sessionTitle: { kind: "not-built", reason: "The Agent SDK names a running session only through a control request it doesn't expose (`rename_session`); its `renameSession` appends to the session's file beside the process writing it." },
     review: {
       kind: "native",
       via: "Its `/code-review` command as a message, the target as its argument. Launched with `CLAUDE_CODE_REPORT_FINDINGS`, it reviews inline and reports through `ReportFindings`.",

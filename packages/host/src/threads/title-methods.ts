@@ -2,7 +2,7 @@ import { z } from "zod"
 import type { MethodTable } from "../base/methods.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { ThreadTitleEntry } from "../contracts/thread-titles.js"
-import { ThreadIdSchema } from "../contracts/thread-identity.js"
+import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import type { ThreadStore } from "./store.js"
 
 const TitleSchema = z.string().max(400)
@@ -18,6 +18,8 @@ const ImportSchema = z.lazy(() => z.array(z.object({ thread: ThreadIdSchema, tit
 export function declareThreadTitleMethods(methods: MethodTable, input: {
   store: ThreadStore | null
   emit(event: HostEvent): void
+  /** Asks the Thread's generated title again (`ThreadTitler.regenerate`); the entry written, which it tells every window itself. */
+  regenerate?(thread: ThreadId): Promise<ThreadTitleEntry | undefined>
 }) {
   const { store, emit } = input
   const tell = (titles: ThreadTitleEntry[]) => {
@@ -35,6 +37,11 @@ export function declareThreadTitleMethods(methods: MethodTable, input: {
     if (!entry) throw new Error("That Thread no longer exists")
     tell([entry])
     return entry
+  })
+  // The person asks for a new generated title: never over a name somebody chose. Null when none came back.
+  methods.handle("mako:thread-title-regenerate", async (thread: string): Promise<ThreadTitleEntry | null> => {
+    if (!input.regenerate) throw new Error("This Mako doesn't generate titles.")
+    return (await input.regenerate(ThreadIdSchema.parse(thread))) ?? null
   })
   methods.handle("mako:thread-titles-import", (entries: ReadonlyArray<{ thread: string; title: string }>): ThreadTitleEntry[] => {
     if (!store) return []

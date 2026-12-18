@@ -95,6 +95,7 @@ const seventh: HarnessDefinition = {
   accounts: lacks("synthetic"),
   acp: lacks("synthetic"),
   nativeRunner: lacks("synthetic"),
+  oneShot: lacks("synthetic"),
   processProbe: lacks("synthetic"),
   mcp: lacks("synthetic"),
   skills: lacks("synthetic"),

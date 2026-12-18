@@ -120,6 +120,8 @@ try {
     helpers.record(run("draft", "commit-message", { tokens: tokens(5_000, 0, 400) }))
     helpers.record(run("check", "connection-check", { trigger: "Connect a model", calls: 1, tokens: tokens(12, 0, 2) }))
     helpers.record(run("failed", "commit-message", { outcome: "failed", calls: 1 }))
+    // A harness's own work for Mako, Codex's next-prompt sample on the person's sign-in, counts as its own source too.
+    helpers.record(run("sample", "prompt-suggestion", { trigger: "A turn's end, its Thread on screen", connection: "codex/gpt-6-sol", calls: 1, tokens: tokens(40, 9_000, 9) }))
     // A file older than ninety days goes when the next run is written.
     await helpers.flushed()
     await writeFile(join(root, "usage", "helper-runs", "2020-01.jsonl"), "")
@@ -129,13 +131,15 @@ try {
     await helpers.flushed()
     assert.deepEqual((await readdir(join(root, "usage", "helper-runs"))).sort(), [`${new Date(at).toISOString().slice(0, 7)}.jsonl`])
     const listed = await helpers.list()
-    assert.deepEqual(listed.map((entry) => entry.id), ["older", "later", "failed", "check", "draft"])
+    assert.deepEqual(listed.map((entry) => entry.id), ["older", "later", "sample", "failed", "check", "draft"])
     assert.equal(listed.find((entry) => entry.id === "draft")?.estimate?.table, CURRENT_PRICE_TABLE.id, "priced from the table current when it was written")
     assert.equal(listed.find((entry) => entry.id === "failed")?.estimate, undefined, "a run with no tokens reported has no price")
     const summary = usageWindow(await usageSummary([], join(root, "mako"), join(root, "home"), undefined, { helperRuns: join(root, "usage", "helper-runs"), env: {} }), "month")
-    assert.deepEqual(summary.sources.map((source) => source.source).sort(), ["Mako: Commit messages", "Mako: Model connection checks"])
+    assert.deepEqual(summary.sources.map((source) => source.source).sort(), ["Mako: Commit messages", "Mako: Model connection checks", "Mako: Next-prompt suggestions"])
+    const sampled = summary.sources.find((source) => source.source === "Mako: Next-prompt suggestions")
+    assert.deepEqual(sampled && { input: sampled.input, cacheRead: sampled.cacheRead, output: sampled.output, messages: sampled.messages }, { input: 40, cacheRead: 9_000, output: 9, messages: 1 }, "Codex's sample spend is in the ledger")
     assert.equal(summary.sessions, 0, "helper runs are no sessions")
-    assert.equal(summary.total.messages, 4, "a run with no tokens adds no event")
+    assert.equal(summary.total.messages, 5, "a run with no tokens adds no event")
     assert.deepEqual(summary.priceTables, ["2026-01-01", CURRENT_PRICE_TABLE.id].sort())
     const priced = listed.filter((entry) => entry.estimate).reduce((sum, entry) => sum + entry.estimate!.amount, 0)
     assert.ok(Math.abs((summary.total.estimatedCost ?? 0) - priced) < 1e-9, "the summary adds the estimates as recorded, the older one at its own table")
@@ -145,4 +149,4 @@ try {
   await rm(root, { recursive: true, force: true })
 }
 
-console.log("Usage attribution: occupancy, spend and the harness's own total apart; turns priced once with their table; triggers from the request's record; utility calls metered per call; helper runs priced, listed, pruned and summed as their own sources; an unmeasured compaction reopens unmeasured")
+console.log("Usage attribution: occupancy, spend and the harness's own total apart; turns priced once with their table; triggers from the request's record; utility calls metered per call; helper runs priced, listed, pruned and summed as their own sources, a harness's sample among them; an unmeasured compaction reopens unmeasured")

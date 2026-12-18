@@ -77,7 +77,7 @@ export class UtilityWork {
         reason: found.kind === "unavailable" ? found.reason : undefined,
       }
     }
-    return { commit: state("commit"), titles: choices.titles === true, suggestions: choices.suggestions !== false }
+    return { commit: state("commit"), titles: choices.titles !== false, suggestions: choices.suggestions !== false }
   }
 
   /** Whether next-prompt suggestions are on (`PROMPT_SUGGESTIONS`): on unless the person turned them off. */
@@ -85,9 +85,9 @@ export class UtilityWork {
     return (await this.options.models.choices()).suggestions !== false
   }
 
-  /** Whether the person turned generated Thread titles on (`THREAD_TITLES`). */
+  /** Whether generated Thread titles are on (`THREAD_TITLES`): on unless the person turned them off. */
   async namesThreads(): Promise<boolean> {
-    return (await this.options.models.choices()).titles === true
+    return (await this.options.models.choices()).titles !== false
   }
 
   /** Save what does `task`: `auto`, or one of the connections Settings lists now. */

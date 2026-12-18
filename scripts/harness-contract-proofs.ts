@@ -145,6 +145,8 @@ export const CONTRACT_PROOFS = {
   roster: (harness) => pair(harness, "subagent") ?? script(harness, "subagents"),
   compaction: (harness) => pair(harness, "compaction"),
   promptSuggestions: (harness) => mentions(["test-prompt-suggestions.ts"], harness),
+  sessionTitle: (harness) => mentions(["test-one-shot.ts"], harness),
+  oneShot: (harness) => mentions(["test-one-shot.ts"], harness),
   text: recorded("text"),
   thinking: recorded("thinking"),
   tools: recorded("tools"),

@@ -1,6 +1,6 @@
 import { devinPinnedBuild } from "./pinned-build.js"
 import { createAcpLiveDriver } from "../acp-live-driver.js"
-import { installHarness, lacks } from "../harness-definition.js"
+import { installHarness, lacks, notBuilt } from "../harness-definition.js"
 import { createDevinHooks, createDevinMcpEditing } from "./authoring.js"
 import type { ProviderModule } from "../host.js"
 import { byDefault, harnessLacks, implemented, makoLacks } from "../live-capabilities.js"
@@ -88,6 +88,7 @@ export const installDevin: ProviderModule = (host, context) => {
     accounts: createDevinAccountCapability(host.accounts.root),
     acp,
     nativeRunner: devinNativeRunner,
+    oneShot: notBuilt("Its headless mode runs the agent with its tools; Mako has no tool-free call on it yet. Its Threads are titled, and suggested a next prompt, through another harness's one-shot or the person's API key."),
     processProbe: createDevinProcessProbe(),
     mcp: devinMcpSource,
     skills: devinSkillSource,

@@ -24,6 +24,7 @@ import type { ProviderHost } from "./host.js"
 import { validateLiveDriver, type ProviderLiveDriver } from "./live-driver.js"
 import { liveCapabilities, type LiveCapabilities } from "./live-capabilities.js"
 import type { NativeRunner } from "./native-runner.js"
+import type { OneShotCapability } from "./one-shot.js"
 import type { ProviderProcessProbe } from "../threads/index.js"
 import type { ProviderProfileLoader } from "./profile-loader.js"
 import type { ProviderRegistry, ProviderCapability } from "./registry.js"
@@ -96,6 +97,7 @@ export interface HarnessDefinition {
   accounts: ProviderAccountCapability | Absent
   acp: ProviderAcpSource | Absent
   nativeRunner: NativeRunner | Absent
+  oneShot: OneShotCapability | Absent
   processProbe: ProviderProcessProbe | Absent
   mcp: ProviderMcpSource | Absent
   skills: ProviderSkillSource | Absent
@@ -117,6 +119,7 @@ export const HARNESS_FAMILIES = {
   connection: "A sign-in Mako drives from Settings.",
   processProbe: "Matches the harness's own processes to its sessions, so Mako never reopens a session another process holds.",
   nativeRunner: "Headless runs outside a live conversation.",
+  oneShot: "A small tool-free completion on the person's own sign-in, which titles Threads and suggests next prompts.",
   mcp: "The MCP servers the harness reads, for the MCP registry.",
   skills: "The skills the harness reads, for the skill registry and for handing skills over.",
   hooks: "Its hooks in every file it reads them from, created, edited, turned off and removed from Settings, each change previewed as a diff.",
@@ -397,6 +400,7 @@ export function installHarness(host: ProviderHost, harness: HarnessDefinition): 
   install(host.accountCapabilities, "accounts", harness.accounts)
   install(host.acpSources, "acp", harness.acp)
   install(host.nativeRunners, "nativeRunner", harness.nativeRunner)
+  install(host.oneShots, "oneShot", harness.oneShot)
   install(host.processProbes, "processProbe", harness.processProbe)
   install(host.mcpSources, "mcp", harness.mcp)
   install(host.skillSources, "skills", harness.skills)

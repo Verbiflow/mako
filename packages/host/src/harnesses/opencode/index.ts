@@ -1,4 +1,4 @@
-import { installHarness, lacks } from "../harness-definition.js"
+import { installHarness, lacks, notBuilt } from "../harness-definition.js"
 import { createOpenCodeCommands, createOpenCodeMcpEditing, createOpenCodePlugins } from "./authoring.js"
 import { approvalRoot, type ProviderModule } from "../host.js"
 import { stagedAttachmentsFolder } from "../../base/host-environment.js"
@@ -103,6 +103,7 @@ export const installOpenCode: ProviderModule = (host, context) => {
     accounts: openCodeAccountCapability(context.stores),
     acp: lacks("Runs on OpenCode’s native API"),
     nativeRunner: openCodeNativeRunner(context.stores, versions),
+    oneShot: notBuilt("`opencode run` keeps a session and runs its tools, and its own sessions title themselves. Its Threads are titled, and suggested a next prompt, through another harness's one-shot or the person's API key."),
     processProbe: openCodeProcessProbeFor(servers),
     mcp: openCodeMcpSource,
     skills: openCodeSkillSource,

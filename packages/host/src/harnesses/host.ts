@@ -9,6 +9,7 @@ import type { ProviderConnectionCapability } from "./connection-capability.js"
 import type { DecoderLoader } from "./decoder-source.js"
 import type { HarnessRecord } from "./harness-definition.js"
 import type { NativeRunner } from "./native-runner.js"
+import type { OneShotCapability } from "./one-shot.js"
 import type { ProviderProcessProbe } from "../threads/index.js"
 import type { ProviderProfileLoader } from "./profile-loader.js"
 import type { ProviderUpdateSource } from "./update-source.js"
@@ -40,6 +41,8 @@ export interface ProviderHost {
   /** Each harness's native-event decoder, for fixtures and the decode tool. */
   decoders: ProviderRegistry<DecoderLoader>
   nativeRunners: ProviderRegistry<NativeRunner>
+  /** Each harness's small tool-free completion, for titles and suggestions (`one-shot.ts`). */
+  oneShots: ProviderRegistry<OneShotCapability>
   acpSources: ProviderRegistry<ProviderAcpSource>
   profiles: ProviderRegistry<ProviderProfileLoader>
   processProbes: ProviderRegistry<ProviderProcessProbe>
@@ -151,6 +154,7 @@ export function createProviderHost({ userRoot, secrets = detachedSecrets(), work
     liveDrivers,
     decoders: new ProviderRegistry(),
     nativeRunners: new ProviderRegistry(),
+    oneShots: new ProviderRegistry(),
     acpSources: new ProviderRegistry(),
     profiles,
     processProbes: new ProviderRegistry(),
