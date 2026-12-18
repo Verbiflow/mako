@@ -147,6 +147,28 @@ console.log(
   "ACP startup: silence, not a fixed budget, fails a step; output extends it; a hard cap and process exit still end it; JSON-RPC error data reaches the message"
 )
 
+// A machine that sleeps inside the silence window gave the process none of that time: its silence counts again from the
+// wake, and a process still silent after that fails, its quiet measured from the wake rather than across the sleep.
+// Counted across it, two Codex resumes failed as 957 s and 1,053 s silent.
+{
+  let slept = 0
+  const child = new FakeProcess()
+  const watch = new ProviderStartupWatch(child, { harness: "codex", silenceMs: 100, totalMs: 5_000, now: () => Date.now() + slept, awake: () => performance.now() })
+  const answer = Promise.withResolvers<string>()
+  const resumed = watch.step("thread/resume", answer.promise)
+  await sleep(40)
+  slept = 957_000
+  await sleep(120)
+  child.stdout.emit("data", "progress")
+  answer.resolve("resumed")
+  assert.equal(await resumed, "resumed", "a sleep inside the window isn't silence")
+  const silent = watch.step("thread/start", new Promise<never>(() => {}))
+  await sleep(40)
+  slept += 600_000
+  await assert.rejects(silent, (error: Error) => /produced no output for 0\.\d s during thread\/start/.test(error.message), "silence after the wake still fails, measured from the wake")
+  watch.dispose()
+}
+
 // Every process-backed adapter receives the same progress and cleanup behavior.
 for (const harness of registeredHarnessIds()) {
   const child = new FakeProcess()

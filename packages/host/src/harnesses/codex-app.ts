@@ -879,7 +879,7 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
       codexMcpConfig(live.mcpSnapshot, live.makoServers),
       { ...live.layerConfig(), ...codexCallsConfig(live.id, live.callGate) }
     )
-    const open = () => {
+    const open = async () => {
       if (fork)
         return trace.step("session-fork", () => watch.step("thread/fork", rpcRequest(live, "thread/fork", {
           threadId: fork.nativeId,
@@ -891,16 +891,17 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
         return trace.step("session-open", () => watch.step("thread/start", rpcRequest(live, "thread/start", { cwd: live.cwd, ...tuning })))
       // An archived native thread is never unarchived to make recovery pass.
       live.stream?.opening()
-      return trace.step("session-resume", () => watch.step("thread/resume", rpcRequest(live, "thread/resume", { threadId: resume, cwd: live.cwd, ...tuning }))).then((response) => {
+      try {
+        const response = await trace.step("session-resume", () => watch.step("thread/resume", rpcRequest(live, "thread/resume", { threadId: resume, cwd: live.cwd, ...tuning })))
         live.stream?.record({ replay: response })
         live.stream?.opened()
         return response
-      }, (error: unknown) => {
+      } catch (error) {
         // Codex's own writer lock: another Codex process (a terminal's, another app's) is writing the thread. It is the
         // refusal Mako relies on instead of a probe (`refusesSecondWriter`), and the message waits for it to let go.
         if (SECOND_WRITER.test(errorMessage({ error }))) throw new SessionBusyError("another Codex process")
         throw error
-      })
+      }
     }
     const [response] = await Promise.all([open(), identityObservation])
     return response

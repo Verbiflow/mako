@@ -10,7 +10,7 @@ import {
   nativeCheckpoint,
   resumeVerdict,
 } from "@mako/host/harnesses/native-continuation"
-import { resumable, type ProviderBinding } from "@mako/host/contracts/conversation-control"
+import type { ProviderBinding } from "@mako/host/contracts/conversation-control"
 import type { ProviderProcessProbe } from "@mako/host/threads/harnesses"
 import { assessProviderResume, verifyRecoveredSession } from "@mako/host/harnesses/provider-recovery"
 import { launchContext } from "@mako/host/base/execution-context"
@@ -22,6 +22,8 @@ import { claudeSessionCheckpoint } from "@mako/host/harnesses/claude/session-che
 import { grokSessionCheckpoint } from "@mako/host/harnesses/grok/session-checkpoint"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+
+const PACKAGE_SCRIPTS = z.object({ scripts: z.record(z.string(), z.string()) })
 
 const nativeStores = new NativeStores(false)
 
@@ -106,7 +108,7 @@ try {
   assert.equal((await resumeVerdict(binding, idle)).kind, "unavailable")
   assert.equal(await nativeCheckpoint(root), undefined)
   // A harness goes on in another folder only on a test against the real harness that a suite runs.
-  const suites = Object.values(z.object({ scripts: z.record(z.string(), z.string()) }).parse(JSON.parse(await readFile("package.json", "utf8"))).scripts).join(" ")
+  const suites = Object.values(PACKAGE_SCRIPTS.parse(JSON.parse(await readFile("package.json", "utf8"))).scripts).join(" ")
   for (const driver of providerHost.liveDrivers.list()) {
     const elsewhere = driver.resume.kind === "native" ? driver.resume.elsewhere : undefined
     if (!elsewhere) continue

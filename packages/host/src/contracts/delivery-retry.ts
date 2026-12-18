@@ -79,7 +79,7 @@ export const BUSY_STEPS_MS = [2_000, 5_000, 10_000, 30_000, 60_000] as const
  */
 export const VERIFYING_STEPS_MS = [2_000, 5_000, 15_000, 30_000, 60_000] as const
 
-const STEPS_MS: Record<RetryCause, readonly number[]> = {
+const STEPS_MS = {
   "rate-limited": RETRY_STEPS_MS,
   "provider-unavailable": RETRY_STEPS_MS,
   network: RETRY_STEPS_MS,
@@ -87,7 +87,7 @@ const STEPS_MS: Record<RetryCause, readonly number[]> = {
   busy: BUSY_STEPS_MS,
   keychain: KEYCHAIN_STEPS_MS,
   verifying: VERIFYING_STEPS_MS,
-}
+} as const satisfies Record<RetryCause, readonly number[]>
 
 /**
  * How long each cause is waited out before Mako stops and the message fails with its card. A plan's limit is never

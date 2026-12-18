@@ -23,7 +23,7 @@ async function until(test: () => boolean, message: string) {
   }
 }
 
-async function check(provider: string, fault: "identity" | "probe" | "mismatch" | "read", stop = false) {
+async function check(provider: string, fault: "identity" | "held" | "unanswered" | "mismatch" | "read", stop = false) {
   const root = mkdtempSync(join(tmpdir(), "mako-verification-retry-"))
   const id = randomUUID()
   const reply = randomUUID()
@@ -73,7 +73,9 @@ async function check(provider: string, fault: "identity" | "probe" | "mismatch" 
     root: join(root, "journals"), appPath: root, driver: () => driver, history: async () => null, emit: () => {},
     resumeVerdict: (binding) => fault === "read" ? assessProviderResume(binding, driver) : resumeVerdict(binding, {
       provider,
-      probe: async () => fault === "probe" && !healthy ? { kind: "unavailable", reason: "failed" } : { kind: "available", sessions: [] },
+      probe: async () => fault === "unanswered" ? { kind: "unavailable", reason: "failed" }
+        : fault === "held" && !healthy ? { kind: "available", sessions: [{ nativeId: "native-saved", status: "open", detail: "another fixture process" }] }
+          : { kind: "available", sessions: [] },
     }, async () => ({ kind: "available", checkpoint: "fixture-checkpoint" })),
   })
   try {
@@ -84,6 +86,13 @@ async function check(provider: string, fault: "identity" | "probe" | "mismatch" 
     await until(() => owner.snapshot(id)?.session.connection === "hibernated", "the seed session did not hibernate")
     owner.submit(id, reply, "Continue the saved work")
     const request = () => owner.snapshot(id)!.requests.find((row) => row.id === reply)!
+    if (fault === "unanswered") {
+      // A check that couldn't answer is no evidence that another program has the session: the input goes at once.
+      await until(() => request().status === "completed", "an unanswered ownership check held the input")
+      assert.equal(request().retry, undefined)
+      assert.deepEqual(sent, ["Seed the saved conversation", "Continue the saved work"])
+      return
+    }
     await until(() => request().status === "held" || request().status === "failed", "the verification refusal did not settle")
     assert.equal(sent.length, 1, "no unverified input reaches the native process")
     if (fault === "mismatch") {
@@ -95,7 +104,14 @@ async function check(provider: string, fault: "identity" | "probe" | "mismatch" 
     const retry = request().retry!
     assert.ok(retry)
     assert.notEqual(retry.cause, "rate-limited", "identity/ownership verification is not a quota")
-    assert.equal(retryWords(retry, "the agent"), "Mako couldn’t verify that the agent can resume this session")
+    if (fault === "held") {
+      assert.equal(retry.cause, "busy", "a holder seen holds as busy")
+      assert.equal(retryWords(retry, "Codex"), "another program has this Codex session open")
+    } else {
+      assert.equal(retry.cause, "verifying", "it waits as a session being confirmed, never as a stalled start")
+      assert.equal(retryWords(retry, "the agent"), "Mako is confirming the agent reopened this session as it was saved")
+    }
+    assert.ok(retry.at - retry.since <= 2_000, "and is asked again in seconds")
     assert.equal(retry.until, undefined, "verification never waits for an account reset")
     assert.ok(retry.at - retry.since <= 30_000, "the first re-verification is prompt")
     if (stop) await owner.cancel(id)
@@ -119,7 +135,8 @@ async function check(provider: string, fault: "identity" | "probe" | "mismatch" 
 assert.equal(retryWords({ cause: "launch-stalled", reason: "startup timeout" }, "Agent"), "Agent went quiet while starting")
 for (const harness of registeredHarnessIds()) {
   await check(harness, "identity")
-  await check(harness, "probe")
+  await check(harness, "held")
+  await check(harness, "unanswered")
 }
 await check("codex", "read")
 await check("codex", "read", true)

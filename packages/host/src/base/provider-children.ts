@@ -148,7 +148,7 @@ export class ProviderChildren {
     if (!this.records.some((entry) => entry.pid === info.pid && entry.owner !== info.owner)) return
     this.records = this.records.map((entry) => (entry.pid === info.pid ? { ...entry, owner: info.owner } : entry))
     this.write()
-    for (const check of [...this.exits]) check()
+    for (const check of this.exits) check()
   }
 
   /** The session a recorded process holds from now on: a session it opened, or none. */
@@ -254,7 +254,7 @@ export class ProviderChildren {
     if (!this.records.some((entry) => entry.pid === pid)) return
     this.records = this.records.filter((entry) => entry.pid !== pid)
     this.write()
-    for (const check of [...this.exits]) check()
+    for (const check of this.exits) check()
   }
 
   /**
