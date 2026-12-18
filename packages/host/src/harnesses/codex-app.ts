@@ -24,7 +24,7 @@ import type {
   ProviderSteerResult,
 } from "./live-driver.js"
 import { codexLaunch, resolveCodexExecutable, type CodexExecutables } from "./codex/executable.js"
-import { SHUTDOWN_GRACE_MS, type AdmittedStartOptions, type DriverGoalCommand, type DriverSideQuestion } from "./live-driver.js"
+import { SHUTDOWN_GRACE_MS, type AdmittedStartOptions, type AskedSuggestion, type DriverGoalCommand, type DriverSideQuestion } from "./live-driver.js"
 import { codexGoalObservation } from "./codex/goals.js"
 import { reviewDisplayText, type ReviewTarget } from "../contracts/live-reviews.js"
 import type { ReviewTarget as CodexReviewTarget } from "./codex/generated/v2/ReviewTarget.js"
@@ -180,7 +180,7 @@ function codexReviewTarget(target: ReviewTarget): CodexReviewTarget {
  * Measured on 0.173.0 against the scripted model (`scripts/prove-codex-account-switch.ts`).
  */
 /** What `thread/sample` is asked for a next prompt, as Codex's own clients word it. */
-const CODEX_SUGGESTION_PROMPT = "Predict the next message the user will send in this conversation. Reply with only that message, written as the user would type it, in under 20 words. Do not use tools. If there is no clear next step, reply with nothing."
+const CODEX_SUGGESTION_PROMPT = "Predict the next message the user will send in this conversation. Reply with only that message, written as the user would type it, in under 20 words. Never mimic automatic notifications or text the app added around their messages. Do not use tools. If there is no clear next step, reply with nothing."
 const CODEX_APP_SERVER_ARGS = ["app-server", "-c", "thread_unload_delay_secs=0"]
 const CODEX_INITIALIZE = {
   clientInfo: { name: "mako", title: "Mako", version: "0.0.1" },
@@ -706,11 +706,13 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
 
   /**
    * A next prompt for the turn `turnId` finished (`promptSuggestions`), from `thread/sample`: a tool-free completion
-   * over the thread as it stands, which joins nothing to its history. Undefined when the session is gone or at work.
+   * over the thread as it stands, which joins nothing to its history, on the thread's own model, and what it spent
+   * where the app-server says. Undefined when the session is gone or at work.
    */
-  async function codexAppSample(id: string, turnId: string, signal: AbortSignal): Promise<string | undefined> {
+  async function codexAppSample(id: string, turnId: string, signal: AbortSignal): Promise<AskedSuggestion | undefined> {
     const live = sessions.get(id)
     if (!live?.threadId || live.exited || closingSessions.has(id) || isRunning(live)) return undefined
+    const { model } = codexWireSettings(live.state.settings ?? live.tuning)
     const sampled = rpcRequest(live, "thread/sample", { threadId: live.threadId, expectedTurnId: turnId, prompt: CODEX_SUGGESTION_PROMPT, effort: "low" })
     // A late answer is let go: the app-server finishes the sample, and nothing waits on it past `signal`.
     const gaveUp = new Promise<undefined>((done) => {
@@ -720,7 +722,14 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
     // Its failure is the caller's to hear while it waits; one after `signal` is nobody's.
     sampled.catch(() => {})
     const answer = await Promise.race([sampled, gaveUp])
-    return signal.aborted ? undefined : (answer?.text ?? undefined)
+    return signal.aborted || !answer ? undefined : { text: answer.text ?? undefined, ...(model && { model }), ...(answer.tokens && { tokens: answer.tokens }) }
+  }
+
+  /** Names the session's thread (`sessionTitle`); a session gone or not started yet is left as it is. */
+  async function codexAppNameThread(id: string, title: string): Promise<void> {
+    const live = sessions.get(id)
+    if (!live?.threadId || live.exited || closingSessions.has(id)) return
+    await rpcRequest(live, "thread/name/set", { threadId: live.threadId, name: title })
   }
 
   async function codexAppCloseSide(id: string, side: string): Promise<void> {
@@ -1037,6 +1046,7 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
     review: codexAppReview,
     sideQuestion: codexAppSideQuestion,
     sample: codexAppSample,
+    nameThread: codexAppNameThread,
     closeSide: codexAppCloseSide,
     close: codexAppClose,
     stop,

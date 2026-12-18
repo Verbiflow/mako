@@ -239,6 +239,20 @@ export const HARNESS_CONTRACT = {
       return own.kind === "pushed" || own.kind === "asked" ? implemented(own.via) : driverAbsent(own)
     },
   },
+  sessionTitle: {
+    area: "sessions", label: "Session title",
+    asks: "The Thread's generated title given to the harness's own session, so its own list shows the same name.",
+    declared: "`live.sessionTitle`",
+    proof: "`scripts/test-one-shot.ts`",
+    read: ({ definition: { live } }) => live.sessionTitle.kind === "native" ? implemented(live.sessionTitle.via) : driverAbsent(live.sessionTitle),
+  },
+  oneShot: {
+    area: "turns", label: "One-shot call",
+    asks: "A small tool-free completion on the person's own sign-in, keeping no session: what titles a Thread and suggests a next prompt where the harness has none of its own, so no other provider sees the material. Without one, another signed-in harness's or the person's API key answers.",
+    declared: "`oneShot`",
+    proof: "`scripts/test-one-shot.ts`",
+    read: ({ definition }) => family(definition.oneShot, (oneShot) => implemented(oneShot.via)),
+  },
 
   // ── Streaming and rendering
   text: {

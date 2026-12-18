@@ -7,7 +7,7 @@ import type { AttachmentContent, LineAssembler } from "@mako/sessions"
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import type { JsonRpcId } from "../base/json-values.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
-import type { LiveSessionState } from "../contracts/providers-acp.js"
+import type { LiveSessionState, TokenCounts } from "../contracts/providers-acp.js"
 import type { LiveUpdate } from "@mako/sessions/live-content"
 import type { TurnStartParams } from "./codex/generated/v2/TurnStartParams.js"
 import type { ReviewStartParams } from "./codex/generated/v2/ReviewStartParams.js"
@@ -163,6 +163,8 @@ export type RpcParams = {
   "thread/unsubscribe": ThreadUnsubscribeParams
   /** A tool-free completion over the thread's context for its latest finished turn (0.173.0, experimental). */
   "thread/sample": { threadId: string; expectedTurnId: string; prompt: string; effort: "low" }
+  /** The thread's own name, which `codex resume` and Codex's app list it by. */
+  "thread/name/set": { threadId: string; name: string }
 }
 
 export type RpcResults = {
@@ -188,7 +190,8 @@ export type RpcResults = {
   "plugin/installed": JsonObject
   "thread/inject_items": JsonObject
   "thread/unsubscribe": ThreadUnsubscribeResponse
-  "thread/sample": { text: string | null }
+  "thread/sample": { text: string | null; tokens?: TokenCounts }
+  "thread/name/set": JsonObject
 }
 
 export type RpcMethod = keyof RpcParams

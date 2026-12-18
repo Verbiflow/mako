@@ -128,6 +128,7 @@ export function openCodeLiveDeclared(dependencies: OpenCodeDriverDependencies & 
       start: { via: "message", text: openCodeReviewCommand },
     },
     promptSuggestions: { kind: "unavailable", reason: "Its server (2.4.4) sends no next prompt. The `promptSuggestions` its build holds is the Claude Agent SDK it bundles." },
+    sessionTitle: { kind: "not-built", reason: "Its server takes a session's title (`session.update`), and titles its sessions itself; Mako doesn't send it the Thread's yet." },
     fork: { kind: "native", point: "run", via: "`session.fork` at a message.", declines: (source) => openCodeForkDeclined(stores, source) },
     resume: {
       kind: "native",

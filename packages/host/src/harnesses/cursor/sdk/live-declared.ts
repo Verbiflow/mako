@@ -71,6 +71,7 @@ export function cursorLiveDeclared(dependencies: Pick<CursorSdkDriverDependencie
     goals: { kind: "mako", reason: "SDK 1.2.0 has no goal to set or read; Cursor's own goal tools stay inside its agent." },
     review: { kind: "mako", reason: "Cursor's SDK has no review; Bugbot reviews pull requests on Cursor's servers." },
     promptSuggestions: { kind: "unavailable", reason: "SDK 1.2.0 has no next-prompt suggestion." },
+    sessionTitle: { kind: "unavailable", reason: "SDK 1.2.0 has no call that names an agent." },
     approvalEvidence: { kind: "no-interactive-requests", reason: "Local SDK runs expose no interactive approval request or answer method. Native tool availability and workspace hooks enforce access." },
     planning: { via: "setting", option: CURSOR_PLAN_OPTION.id, proposal: "createPlan's `plan` argument, built by a message that asks for the implementation",
       feedback: { kind: "next-message", reason: "createPlan asks nothing, so the turn ends with the plan." } },

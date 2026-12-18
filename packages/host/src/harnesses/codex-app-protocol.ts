@@ -45,6 +45,8 @@ export type {
   Turn,
 } from "./codex-app-types.js"
 import { writeChildInput } from "@mako/sessions/child-input"
+import { codexTokens } from "@mako/sessions/harnesses"
+import type { TokenCounts } from "../contracts/providers-acp.js"
 
 const RPC_TIMEOUT_MS = 30_000
 export const MAX_STDOUT_BUFFER = 8 * 1024 * 1024
@@ -57,15 +59,32 @@ const LoadedThreadsSchema = z.lazy(() => z.object({
   nextCursor: z.string().nullish(),
 }))
 const UnsubscribeSchema = z.lazy(() => z.object({ status: z.enum(["notLoaded", "notSubscribed", "unsubscribed"]) }))
-/** `thread/sample`'s answer: the model's text, or null where it tried a tool or wrote none. */
-const ThreadSampleSchema = z.lazy(() => z.looseObject({ text: z.string().nullable().optional() }))
+const sampleCount = z.number().int().nonnegative().nullish()
+/**
+ * `thread/sample`'s answer: the model's text, or null where it tried a tool or wrote none, and what the sample spent
+ * where the app-server says (input counting what the cache supplied, as Codex counts it); an older one leaves it out.
+ */
+const ThreadSampleSchema = z.lazy(() => z.looseObject({
+  text: z.string().nullable().optional(),
+  inputTokens: sampleCount,
+  cachedInputTokens: sampleCount,
+  cacheWriteInputTokens: sampleCount,
+  outputTokens: sampleCount,
+  reasoningOutputTokens: sampleCount,
+}))
 /** Codex unloaded a thread (`thread/closed`): one a process let go of for another account's waits on it (`releaseThread`). */
 const ThreadClosedSchema = z.lazy(() => z.object({ threadId: z.string() }).loose())
 
-/** `thread/sample`'s answer as the app-server sends it (0.173.0): its `text`, null for none; undefined when it isn't that shape. */
-export function threadSampleText(value: JsonValue | undefined): string | null | undefined {
+/**
+ * `thread/sample`'s answer as the app-server sends it: its `text`, null for none, and its tokens when it counted
+ * them; undefined when it isn't that shape.
+ */
+export function threadSample(value: JsonValue | undefined): { text: string | null; tokens?: TokenCounts } | undefined {
   const parsed = ThreadSampleSchema.safeParse(value)
-  return parsed.success ? (parsed.data.text ?? null) : undefined
+  if (!parsed.success) return undefined
+  const { text, inputTokens, cachedInputTokens, cacheWriteInputTokens, outputTokens, reasoningOutputTokens } = parsed.data
+  if (inputTokens == null || outputTokens == null) return { text: text ?? null }
+  return { text: text ?? null, tokens: codexTokens({ input: inputTokens, cachedInput: cachedInputTokens ?? 0, cacheWrite: cacheWriteInputTokens ?? 0, output: outputTokens, reasoning: reasoningOutputTokens ?? 0 }) }
 }
 
 export { CodexDecoder } from "./codex/decoder.js"
@@ -574,6 +593,7 @@ export function rpcRequest(
     case "hooks/list":
     case "plugin/installed":
     case "thread/inject_items":
+    case "thread/name/set":
       return beginRpcRequest(context, method, params, parseObjectResult)
     case "thread/unsubscribe":
       return beginRpcRequest(context, method, params, (value) => {
@@ -583,8 +603,8 @@ export function rpcRequest(
       })
     case "thread/sample":
       return beginRpcRequest(context, method, params, (value) => {
-        const text = threadSampleText(value)
-        return text !== undefined ? { valid: true, value: { text } } : { valid: false, message: "Invalid sample response" }
+        const sample = threadSample(value)
+        return sample ? { valid: true, value: sample } : { valid: false, message: "Invalid sample response" }
       })
   }
 }

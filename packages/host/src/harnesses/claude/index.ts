@@ -10,6 +10,7 @@ import { withApiKeyAccounts } from "../api-key-accounts.js"
 import { claudeKeyEnvironment, claudeAccountCapability } from "./accounts.js"
 import { claudeMcpSource } from "./mcp.js"
 import { claudeNativeRunner } from "./native-runner.js"
+import { claudeOneShot } from "./one-shot.js"
 import { claudeProcessProbe } from "./process-probe.js"
 import { createClaudeProfileLoader } from "./profile.js"
 import { claudeSkillSource } from "./skills.js"
@@ -88,6 +89,7 @@ export const installClaude: ProviderModule = (host, context) => installHarness(h
   accounts: withApiKeyAccounts(claudeAccountCapability(host.accounts.root), host.accounts.root, context.secrets.secrets, claudeKeyEnvironment),
   acp: lacks("Runs on the Claude Agent SDK"),
   nativeRunner: claudeNativeRunner,
+  oneShot: claudeOneShot,
   processProbe: claudeProcessProbe,
   mcp: claudeMcpSource,
   skills: claudeSkillSource,

@@ -1,7 +1,7 @@
 import { cursorCanvasPreview } from "./canvas-preview.js"
 import { cursorSdkStateRoot, normalizeCursorSdkModels } from "@mako/sessions"
 import { childProcessEnv } from "../../base/child-environment.js"
-import { installHarness, lacks } from "../harness-definition.js"
+import { installHarness, lacks, notBuilt } from "../harness-definition.js"
 import { createCursorHooks, createCursorMcpEditing } from "./authoring.js"
 import { join } from "node:path"
 import { logsRoot } from "../../base/host-log.js"
@@ -147,6 +147,7 @@ export const installCursor: ProviderModule = (host, context) => {
       checkpoints,
       models: async (env) => normalizeCursorSdkModels(await modelCache(env, () => listCursorSdkModels({ env }))),
     }),
+    oneShot: notBuilt("Its SDK runs a whole agent with tools; Mako has no tool-free call on it yet. Its Threads are titled, and suggested a next prompt, through another harness's one-shot or the person's API key."),
     processProbe: cursorProcessProbe,
     mcp: cursorMcpSource,
     skills: cursorSkillSource,
