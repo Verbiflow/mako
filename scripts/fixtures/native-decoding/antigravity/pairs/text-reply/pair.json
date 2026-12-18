@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.32"
+    "version": "1.6.0"
   },
   "about": "Reply with the word amber. A reply of words alone: no reasoning and no tool.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/b8ade4a8-b7c1-4d12-bffd-d9097d28fafa.db",
+      "path": ".gemini/mako-antigravity-key/conversations/61bd7703-9f26-45b3-9dbc-630544609e3e.db",
       "known": []
     }
   ]

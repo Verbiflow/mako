@@ -76,7 +76,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.started",
-   "tool": "f1ffec43-8ad9-4301-b029-bb8cbb9f7bb1",
+   "tool": "47d6fb9b-8cd3-4751-8bad-f0451a7bfd6b",
    "name": "read_file",
    "kind": "read",
    "title": "File notes.md",
@@ -89,7 +89,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
-   "tool": "f1ffec43-8ad9-4301-b029-bb8cbb9f7bb1",
+   "tool": "47d6fb9b-8cd3-4751-8bad-f0451a7bfd6b",
    "name": "read_file",
    "kind": "read",
    "title": "File notes.md",
@@ -98,13 +98,33 @@
   },
   {
    "v": 1,
+   "seq": 36,
+   "at": "2026-12-07T12:00:35.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "36.3",
+   "text": "\n\nThe "
+  },
+  {
+   "v": 1,
+   "seq": 37,
+   "at": "2026-12-07T12:00:36.000Z",
+   "run": "thread-run",
+   "turn": "request-1",
+   "type": "message.delta",
+   "message": "36.3",
+   "text": "notes "
+  },
+  {
+   "v": 1,
    "seq": 39,
    "at": "2026-12-07T12:00:38.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "39.3",
-   "text": "\n\nThe "
+   "message": "36.3",
+   "text": "say "
   },
   {
    "v": 1,
@@ -113,8 +133,8 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "39.3",
-   "text": "notes "
+   "message": "36.3",
+   "text": "the "
   },
   {
    "v": 1,
@@ -123,8 +143,8 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "39.3",
-   "text": "say "
+   "message": "36.3",
+   "text": "release "
   },
   {
    "v": 1,
@@ -133,8 +153,8 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "39.3",
-   "text": "the "
+   "message": "36.3",
+   "text": "ships on "
   },
   {
    "v": 1,
@@ -143,8 +163,8 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "39.3",
-   "text": "release "
+   "message": "36.3",
+   "text": "Friday, "
   },
   {
    "v": 1,
@@ -153,8 +173,8 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "39.3",
-   "text": "ships "
+   "message": "36.3",
+   "text": "after "
   },
   {
    "v": 1,
@@ -163,8 +183,8 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "39.3",
-   "text": "on "
+   "message": "36.3",
+   "text": "QA "
   },
   {
    "v": 1,
@@ -173,8 +193,8 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "39.3",
-   "text": "Friday, "
+   "message": "36.3",
+   "text": "signs "
   },
   {
    "v": 1,
@@ -183,8 +203,8 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "39.3",
-   "text": "after "
+   "message": "36.3",
+   "text": "off "
   },
   {
    "v": 1,
@@ -193,8 +213,8 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "39.3",
-   "text": "QA "
+   "message": "36.3",
+   "text": "on "
   },
   {
    "v": 1,
@@ -203,53 +223,23 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.delta",
-   "message": "39.3",
-   "text": "signs "
-  },
-  {
-   "v": 1,
-   "seq": 52,
-   "at": "2026-12-07T12:00:51.000Z",
-   "run": "thread-run",
-   "turn": "request-1",
-   "type": "message.delta",
-   "message": "39.3",
-   "text": "off "
-  },
-  {
-   "v": 1,
-   "seq": 54,
-   "at": "2026-12-07T12:00:53.000Z",
-   "run": "thread-run",
-   "turn": "request-1",
-   "type": "message.delta",
-   "message": "39.3",
-   "text": "on "
-  },
-  {
-   "v": 1,
-   "seq": 55,
-   "at": "2026-12-07T12:00:54.000Z",
-   "run": "thread-run",
-   "turn": "request-1",
-   "type": "message.delta",
-   "message": "39.3",
+   "message": "36.3",
    "text": "Thursday."
   },
   {
    "v": 1,
-   "seq": 60,
-   "at": "2026-12-07T12:00:59.000Z",
+   "seq": 56,
+   "at": "2026-12-07T12:00:55.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "message.completed",
-   "message": "39.3",
+   "message": "36.3",
    "text": "\n\nThe notes say the release ships on Friday, after QA signs off on Thursday."
   },
   {
    "v": 1,
-   "seq": 60,
-   "at": "2026-12-07T12:00:59.000Z",
+   "seq": 56,
+   "at": "2026-12-07T12:00:55.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "turn.completed",
@@ -268,8 +258,8 @@
   },
   {
    "v": 1,
-   "seq": 60,
-   "at": "2026-12-07T12:00:59.000Z",
+   "seq": 56,
+   "at": "2026-12-07T12:00:55.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.result",
@@ -282,8 +272,8 @@
   },
   {
    "v": 1,
-   "seq": 60,
-   "at": "2026-12-07T12:00:59.000Z",
+   "seq": 56,
+   "at": "2026-12-07T12:00:55.000Z",
    "run": "thread-run",
    "turn": "request-1",
    "type": "run.status",

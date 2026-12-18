@@ -1,7 +1,7 @@
 {
   "harness": "antigravity",
-  "version": "1.5.32",
-  "on": "2026-12-16",
+  "version": "1.6.0",
+  "on": "2026-12-18",
   "searched": "agy",
   "probed": 8,
   "missing": []

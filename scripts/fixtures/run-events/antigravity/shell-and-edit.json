@@ -46,7 +46,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.opened",
-   "ask": "approval-2fd432e8-d803-43f0-8583-3853981ea091",
+   "ask": "approval-489974d8-c610-48d2-ab64-31608da0e13b",
    "kind": "approval",
    "title": "wc -l notes.md",
    "options": [
@@ -74,7 +74,7 @@
    "waiting": {
     "on": "answer",
     "detail": "wc -l notes.md",
-    "ask": "approval-2fd432e8-d803-43f0-8583-3853981ea091"
+    "ask": "approval-489974d8-c610-48d2-ab64-31608da0e13b"
    }
   },
   {
@@ -94,7 +94,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.started",
-   "tool": "2fd432e8-d803-43f0-8583-3853981ea091",
+   "tool": "489974d8-c610-48d2-ab64-31608da0e13b",
    "name": "run_command",
    "kind": "shell",
    "title": "wc -l notes.md",
@@ -107,7 +107,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.closed",
-   "ask": "approval-2fd432e8-d803-43f0-8583-3853981ea091",
+   "ask": "approval-489974d8-c610-48d2-ab64-31608da0e13b",
    "outcome": "answered"
   },
   {
@@ -126,7 +126,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
-   "tool": "2fd432e8-d803-43f0-8583-3853981ea091",
+   "tool": "489974d8-c610-48d2-ab64-31608da0e13b",
    "name": "run_command",
    "kind": "shell",
    "title": "wc -l notes.md",
@@ -140,7 +140,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.started",
-   "tool": "c2dd9033-3cf2-4a0f-9eb8-6e7408f3eeb4",
+   "tool": "e40c1791-05b4-44ce-b04a-d2c7068caca9",
    "name": "read_file",
    "kind": "read",
    "title": "File notes.md",
@@ -153,7 +153,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
-   "tool": "c2dd9033-3cf2-4a0f-9eb8-6e7408f3eeb4",
+   "tool": "e40c1791-05b4-44ce-b04a-d2c7068caca9",
    "name": "read_file",
    "kind": "read",
    "title": "File notes.md",
@@ -167,7 +167,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.opened",
-   "ask": "approval-14403576-1ad2-40ea-9672-bd2b82d35199",
+   "ask": "approval-adee7ea3-a1a1-42fc-b844-7b4ae1bd20ae",
    "kind": "approval",
    "title": "File notes.md",
    "options": [
@@ -195,7 +195,7 @@
    "waiting": {
     "on": "answer",
     "detail": "File notes.md",
-    "ask": "approval-14403576-1ad2-40ea-9672-bd2b82d35199"
+    "ask": "approval-adee7ea3-a1a1-42fc-b844-7b4ae1bd20ae"
    }
   },
   {
@@ -205,7 +205,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.started",
-   "tool": "14403576-1ad2-40ea-9672-bd2b82d35199",
+   "tool": "adee7ea3-a1a1-42fc-b844-7b4ae1bd20ae",
    "name": "edit_file",
    "kind": "edit",
    "title": "File notes.md",
@@ -218,7 +218,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "ask.closed",
-   "ask": "approval-14403576-1ad2-40ea-9672-bd2b82d35199",
+   "ask": "approval-adee7ea3-a1a1-42fc-b844-7b4ae1bd20ae",
    "outcome": "answered"
   },
   {
@@ -237,7 +237,7 @@
    "run": "thread-run",
    "turn": "request-1",
    "type": "tool.completed",
-   "tool": "14403576-1ad2-40ea-9672-bd2b82d35199",
+   "tool": "adee7ea3-a1a1-42fc-b844-7b4ae1bd20ae",
    "name": "edit_file",
    "kind": "edit",
    "title": "File notes.md",
