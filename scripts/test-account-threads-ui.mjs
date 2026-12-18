@@ -121,15 +121,6 @@ async function checkWindow() {
     await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railWidth: ${width}, theme: 'dark'}))`)
     await until(`Boolean(document.querySelector('[data-project-section]'))`, "By project applied")
   }
-  const checkProjectNew = async (count) => {
-    const buttons = await evaluate(`[...document.querySelectorAll('[data-project-name="api"] button[aria-label="New thread in api"]')].map(button => {
-      const box = button.getBoundingClientRect()
-      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
-      return box.width >= 24 && box.height >= 24 && button.contains(hit) &&
-        button.querySelector("svg")?.checkVisibility({ opacityProperty: true, visibilityProperty: true })
-    })`)
-    assert.deepEqual(buttons, Array(count).fill(true), "each project's plus is visible and takes a click without hovering first")
-  }
   // Older Sessions belong on later project pages. Reveal them before checking where they are filed.
   const showApiRows = async () => {
     const more = '[data-project-section="/Users/you/api"] [data-folder-more]'
@@ -171,11 +162,7 @@ async function checkWindow() {
       }
       return true
     })()`)
-    const sibling = { ...source, thread: crypto.randomUUID(), session: crypto.randomUUID(), conversation: crypto.randomUUID() }
-    const saved = { ...summary, threadId: sibling.thread, sessionId: sibling.session,
-      session: { ...session, id: sibling.conversation, title: "Review the release notes", status: "ready" },
-      rail: { ...summary.rail, source: sibling }, quietSince: Date.now() }
-    await hostEvent({ type: "live-listed", summaries: [saved, summary] })
+    await hostEvent({ type: "live-listed", summaries: [summary] })
     const group = '[data-project-section="/Users/you/api"]'
     const headings = 'document.querySelectorAll(\'[data-project-name="api"]\').length'
     await until(`${headings} === 2 && Boolean(window.confirmLink)`, "separate roots until confirmed")
@@ -185,7 +172,6 @@ async function checkWindow() {
     const remoteRow = `[...document.querySelectorAll('[data-thread-row]')].filter(node => node.innerText.includes("Verify the Windows build"))`
     assert.equal(await evaluate(`${remoteRow}.length`), 1, "a pending link keeps the remote Thread")
     await capture("separate", ["[data-project-name=api]"])
-    await checkProjectNew(2)
     assert.deepEqual(await evaluate("window.linkReads"), [[folder, "/Users/you/api"]])
     await hostEvent({ type: "project-sync-changed", conversation: source.conversation })
     await until("window.linkReads.length === 2", "the prepared checkout is checked again")
@@ -193,20 +179,8 @@ async function checkWindow() {
     await until(`${headings} === 1 && Boolean(document.querySelector('${group} [data-elsewhere=device]'))`, "one heading with owner badge")
     await settle()
     assert.match(await evaluate(`document.querySelector('${group}').innerText`), /Verify the Windows build/)
-    assert.match(await evaluate(`document.querySelector('${group}').innerText`), /Review the release notes/)
     assert.doesNotMatch(await evaluate(`document.querySelector('${group} [data-folder-toggle]').innerText`), /#1|Build box/)
-    // Windows can report no hover capability even as the pointer moves over the header.
-    await page.debugger.sendCommand("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 })
-    // The divider resizes the element directly. The saved width alone takes effect on a later render.
-    await evaluate(`document.querySelector('[data-rail]').style.width = "200px"`)
-    await settle()
-    assert.equal(await evaluate("matchMedia('(hover: hover)').matches"), false)
-    assert.equal(await evaluate("document.querySelector('[data-rail]').clientWidth"), 200)
-    await checkProjectNew(1)
-    await both("joined", [group])
-    await page.debugger.sendCommand("Emulation.setTouchEmulationEnabled", { enabled: false })
-    await evaluate(`document.querySelector('[data-rail]').style.width = "350px"`)
-    await settle()
+    await capture("joined", [group])
     const toggle = '[data-folder-action="sync"]'
     for (const [index, label] of ["off", "on"].entries()) {
       await click(group + " [data-folder-toggle]", "right")

@@ -64,11 +64,10 @@ function candidates(prepared: ReadonlySet<string>) {
         const name = JSON.stringify([place.source.device, leaf(path)])
         if (names.has(name)) repeated.add(name)
         names.add(name)
-        peers.set(key, { place, rows: [id] })
-      } else {
-        // The listing identifies the project even when this window holds a
-        // saved page or a refusal. Only a live sibling can confirm the link.
-        if (!place.offline && (held.place.offline || prepared.has(id))) held.place = place
+        peers.set(key, { place, rows: place.offline ? [] : [id] })
+      } else if (!place.offline) {
+        // The first rail row may be older than the Session the owner just verified.
+        if (held.place.offline || prepared.has(id)) held.place = place
         held.rows.push(id)
       }
     },

@@ -1226,6 +1226,15 @@ function HarnessFilter({
   )
 }
 
+/**
+ * One folder of conversations. Warm folders show a few rows; cold folders
+ * rest as a single line. "More" unfolds
+ * the tail in place — the grid-rows trick animates to unknown heights.
+ */
+/** `ROW_ACTIONS` for a folder header, whose group is `group/folder`. */
+const FOLDER_ACTIONS =
+  "pointer-events-none absolute inset-y-0 right-0 flex items-center pl-4 pr-0.5 opacity-0 transition-opacity duration-100 group-hover/folder:pointer-events-auto group-hover/folder:opacity-100 group-focus-visible/folder:pointer-events-auto group-focus-visible/folder:opacity-100 [.rail-folder:has(:focus-visible)_&]:pointer-events-auto [.rail-folder:has(:focus-visible)_&]:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100"
+
 /** The project's avatar (or the Chats glyph), which gives way to the chevron under the pointer or focus. */
 const FOLDER_MARK_HIDES =
   "transition-opacity duration-100 group-hover/folder:opacity-0 group-focus-visible/folder:opacity-0 [.rail-folder:has(:focus-visible)_&]:opacity-0"
@@ -1468,18 +1477,20 @@ const FolderSection = memo(function FolderSection({
           {hint && <span className="ml-2 text-label font-normal text-muted-foreground">{hint}</span>}
         </span>
         {/* Folded away, a project says only that something inside needs the person. */}
-        {closed && (folder.needsInput || folder.failed) ? <span data-folder-needs aria-label="Something here needs you" className="rail-attention-dot shrink-0" /> : null}
+        <span data-row-end className="flex shrink-0 items-center pr-1.5">
+          {closed && (folder.needsInput || folder.failed) ? <span data-folder-needs aria-label="Something here needs you" className="rail-attention-dot" /> : null}
+        </span>
       </button>
-      <span data-tip-quiet className="flex shrink-0 items-center pr-0.5">
+      <span data-tip-quiet className={cn("rail-row-actions", FOLDER_ACTIONS)}>
         {onNew ? (
           <button
             type="button"
             aria-label={`New thread in ${folder.name}`}
             title={`New thread in ${folder.name}`}
             onClick={onNew}
-            className="pressable flex size-6 shrink-0 items-center justify-center text-muted-foreground transition-colors duration-100 hover:bg-fill-hover hover:text-foreground"
+            className="pressable flex size-6 shrink-0 items-center justify-center text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-foreground"
           >
-            <PlusIcon className="size-4" />
+            <PlusIcon className="size-3.5" />
           </button>
         ) : null}
         {menuItems ? (

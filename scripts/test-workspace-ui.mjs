@@ -30,7 +30,7 @@ if (process.versions.electron) {
         })
       },
     }],
-    server: { host: "127.0.0.1", port: Number(process.env.PORT) || 0, strictPort: true },
+    server: { host: "127.0.0.1", port: 0 },
   })
   await server.listen()
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-workspace-check", main: fileURLToPath(import.meta.url) }))
@@ -280,12 +280,23 @@ async function checkWindow() {
   assert.equal(await preview.webContents.executeJavaScript(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.get().quitWithAgents)`), "keep")
   preview.destroy()
   await navigate(window, `${base}?mock`)
-  // Wait for the project rows. The navigation can appear before the first account snapshot.
-  await until(`Boolean(document.querySelector('[data-thread-row]'))`)
+  // The desk is up when its rail's top rows are (#337 replaced the "Thread view" group with them).
+  await until(`document.querySelector('nav[data-rail-top]') !== null`)
   assert.notEqual(await evaluate(`import('/src/state/session.ts').then(({store}) => store.get().meta?.cwd)`), "/Users/you/api")
   // A folder's actions are its header's, in the rail organised by project.
-  await evaluate(`import('/src/lib/bridge.ts').then(({getMako}) => getMako().setPreference('rail.grouping', 'project'))`)
-  await click('button[aria-label="New thread in api"]')
+  await evaluate(`import('/src/state/prefs.ts').then(({setPref}) => setPref('railGrouping', 'project'))`)
+  await until(`document.querySelector('[data-folder-toggle]') !== null`)
+  // A folder's actions join its row under the pointer, as they do for a person.
+  const newThreadIn = async (folder) => {
+    const action = `button[aria-label="New thread in ${folder}"]`
+    // Scrolled to, as a person would: under the rail's own rows a folder may sit below the setup bar at its foot.
+    await evaluate(`document.querySelector(${JSON.stringify(action)}).closest('[data-flip-key^="folder:"]').scrollIntoView({ block: "center" }), true`)
+    const row = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(action)}).closest('[data-flip-key^="folder:"]').getBoundingClientRect(); return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)} })()`)
+    await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...row })
+    await until(`document.querySelector(${JSON.stringify(action)}).getBoundingClientRect().width > 0`)
+    await click(action)
+  }
+  await newThreadIn("api")
   await until(`import('/src/state/session.ts').then(({store}) => store.get().meta?.cwd === '/Users/you/api')`)
   await until(`document.activeElement?.classList.contains('composer-input')`)
   assert.equal(await evaluate(`import('/src/state/tabs.ts').then(({tabsStore}) => { const s = tabsStore.get(); return s.tabs.length === 2 && s.activeId === s.tabs[1].id })`), true)
@@ -294,7 +305,7 @@ async function checkWindow() {
     window.mako.openTab = async () => { throw new Error("fixture: host refused the tab") };
   })()`)
   const beforeFailedOpen = await evaluate(`import('/src/state/session.ts').then(({store}) => store.get().meta?.cwd)`)
-  await click('button[aria-label="New thread in site"]')
+  await newThreadIn("site")
   await until(`document.body.textContent.includes('fixture: host refused the tab')`)
   assert.equal(await evaluate(`import('/src/state/session.ts').then(({store}) => store.get().meta?.cwd)`), beforeFailedOpen)
   assert.equal(await evaluate(`import('/src/state/tabs.ts').then(({tabsStore}) => tabsStore.get().tabs.length)`), 2)

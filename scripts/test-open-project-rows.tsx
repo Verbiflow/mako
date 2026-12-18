@@ -366,20 +366,6 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   assert.equal(joined?.local, home)
   assert.equal(joined?.devices[0]?.folder, foreign)
   assert.equal(joined?.devices.length, 1)
-  // The main window can hold a saved page or a refusal while a new window
-  // has only the listing. Both must file the same rows under the verified project.
-  for (const condition of [{ quietSince: 1 }, { copy: { at: 1, recovering: true } }, { readRefusal: "sharing" }]) {
-    // SAFETY: the rail only needs the listed source, status and availability flags.
-    const held = { ...first, kind: "live", session: { status: "ready" }, ...condition } as never
-    acpStore.set({ conversations: { remote: held, second } })
-    await drain()
-    assert.equal(projectLinks.get().rows.get(first.key), projectLinks.get().rows.get(second.key))
-    assert.equal(listedProject(home)?.devices[0]?.source.conversation, second.key)
-    assert.equal(availableProject({ ...joined.devices[0]!, source }, acpStore.get(), signedIn.state), false)
-  }
-  acpStore.set({ conversations: { remote: first, second } })
-  await drain()
-  assert.equal(reads.length, 2, "a sibling changing its reading state needs no additional owner query")
   const key = home.replaceAll("\\", "/").toLowerCase()
   const prefs = prefsStore.get()
   prefsStore.set({ pinnedProjects: [foreign], hiddenProjects: [foreign] })

@@ -604,13 +604,11 @@ and device, keeping the other computer’s full path out of the result.
 
 Only duplicate project headings add a short parent folder label. If those parents repeat or could show a
 home directory, a number distinguishes the rows instead. The hint is only for display.
-By project keeps the New thread (+) button and project menu visible beside each project name, even on
-devices without hover. Long names fade before the buttons. A folded project can still show its attention dot.
 
 A project row wears a 16 px avatar (`rail-avatars.tsx`): its GitHub owner's public picture when its `origin` is on
 GitHub (`repo-avatars.ts` asks `mako:repo-avatar` with the owner alone; the host fetches
 `https://github.com/<owner>.png` once and keeps it under `<dataRoot>/avatars`), else a monogram on one of eight hues
-hashed from the folder (`.rail-hue-*`). The latest message or steer in any Session ranks
+hashed from the folder (`.rail-hue-*`). Folded, a project shows only a 6 px attention dot. The latest message or steer in any Session ranks
 the folder, with each Session’s start as its fallback (`rail-ranks`). A project the person dragged (`project-drag.ts`, or Move up/down in its menu) holds the place
 it was dropped at while the rest go on moving around it. `rail.projectSlots` lists those places from the top,
 with `:` for each open place. A drag preserves the slots of projects the window doesn’t show. An old
