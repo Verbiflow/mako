@@ -18,7 +18,6 @@ import type { ProviderLiveDriver, ProviderStartOptions } from "@mako/host/harnes
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
 import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-identity"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
-import type { ResumeVerdict } from "@mako/host/contracts/conversation-control"
 import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts"
 
 const gitRunner = new Git()
@@ -56,7 +55,7 @@ class HeldSnapshots extends WorkspaceSnapshots {
 /** The Fins a move of their Apex carries (`Agents.carried`): they report through the account, so they go with it. */
 const carriedFins = new Set<string>()
 
-function fixture(provider: string, elsewhere: boolean, refuses?: string, projectFolderOfRemoved?: (cwd: string) => string | undefined, workspaceSnapshots?: WorkspaceSnapshots, hooks: { saveAgainMs?: number; children?: () => readonly NativeAgent[]; settled?: (id: string) => void; threads?: ThreadStore; backgroundStop?: ProviderLiveDriver["backgroundStop"]; verdict?: () => ResumeVerdict } = {}) {
+function fixture(provider: string, elsewhere: boolean, refuses?: string, projectFolderOfRemoved?: (cwd: string) => string | undefined, workspaceSnapshots?: WorkspaceSnapshots, hooks: { saveAgainMs?: number; children?: () => readonly NativeAgent[]; settled?: (id: string) => void; threads?: ThreadStore; backgroundStop?: ProviderLiveDriver["backgroundStop"] } = {}) {
   const settled: string[] = []
   const starts: { cwd: string; options: ProviderStartOptions }[] = []
   let closes = 0
@@ -94,7 +93,7 @@ function fixture(provider: string, elsewhere: boolean, refuses?: string, project
     root: join(root, `journals-${provider}`), appPath: root, driver: () => driver,
     history: async () => null, emit() {}, providerIdleMs: 60_000, providerWarmLimit: 10,
     checkpoint: async () => "checkpoint",
-    resumeVerdict: async () => hooks.verdict?.() ?? { kind: "resumable", record: "same" },
+    resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
     projectFolderOfRemoved, workspaceSnapshots,
     threads: hooks.threads, saveAgainMs: hooks.saveAgainMs,
     agents: hooks.children ? () => ({
@@ -266,27 +265,6 @@ try {
   refusing.owner.submit(refused, randomUUID(), "still usable where it was")
   await until(() => refusing.owner.snapshot(refused)?.requests[1]?.status === "completed")
   assert.equal(refusing.starts.at(-1)!.cwd, main, "and resumes in its own folder")
-
-  // Whether another process has the session open couldn't be checked yet (Windows before it could ask): that says
-  // nothing against the new folder, so the move stands and the next message checks again, with no fork.
-  let checked = false
-  const waiting = fixture("checks-later", true, undefined, undefined, undefined, {
-    verdict: () => checked ? { kind: "resumable", record: "same" } : { kind: "unavailable", retry: true, reason: "Whether another process has this session open could not be checked." },
-  })
-  owners.push(waiting.owner)
-  const checkLater = randomUUID()
-  await waiting.owner.start("checks-later", main, { conversationId: checkLater })
-  waiting.owner.submit(checkLater, randomUUID(), "seed")
-  await until(() => waiting.owner.snapshot(checkLater)?.requests[0]?.status === "completed" && waiting.owner.lifecycleWork().length === 0)
-  await delay(10)
-  assert.equal(await waiting.owner.relocate(checkLater, worktree), main)
-  assert.equal(await waiting.owner.resumeMoved(checkLater, main), undefined, "a check that couldn't finish yet doesn't refuse the move")
-  const moved = waiting.owner.session(checkLater)!
-  assert.deepEqual([moved.cwd, moved.connection, moved.status, moved.error], [worktree, "hibernated", "ready", undefined], "it stays in its new folder, asleep, with nothing shown against it")
-  checked = true
-  waiting.owner.submit(checkLater, randomUUID(), "goes on once the check can finish")
-  await until(() => waiting.owner.snapshot(checkLater)?.requests[1]?.status === "completed")
-  assert.equal(waiting.starts.at(-1)!.cwd, worktree, "and its next message resumes it there")
 
   const staying = fixture("stays-put", false)
   owners.push(staying.owner)

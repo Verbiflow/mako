@@ -3,7 +3,6 @@ import { hostProbe } from "../base/host-command.js"
 import type { ProviderActivityResult } from "../threads/index.js"
 import { onMac, onWindows } from "../base/platform.js"
 import { hostStopping, type RunningCommand } from "../base/host-stopping.js"
-import { windowsFileHolders, windowsProcessesNamed } from "../base/windows-processes.js"
 
 export type OpenFilesResult =
   | {
@@ -22,7 +21,6 @@ export async function probeOpenFiles({
   accept,
   sourcePath,
   runningIf,
-  processesOnly = false,
 }: {
   processNames: string[]
   /**
@@ -34,10 +32,9 @@ export async function probeOpenFiles({
   accept: (path: string) => boolean
   /** Query a source inode across processes; executable names are not reliable ownership evidence. */
   sourcePath?: string
-  /** Only which processes run by these names, not their files: on Windows, which reads no process's files, the names answer. */
-  processesOnly?: boolean
 }): Promise<OpenFilesResult> {
-  if (onWindows()) return windowsOpenFiles(processNames, signal, accept, sourcePath, processesOnly)
+  if (onWindows())
+    return { kind: "unavailable", reason: "unsupported" }
   // No process by any of these names, no lsof: what it would find is none (its exit 1). The idle host asked lsof for
   // each harness every 30 s; one read of the process names now answers them all.
   if (!sourcePath && !(await anyRunning(processNames, runningIf)))
@@ -66,38 +63,6 @@ export async function probeOpenFiles({
   if (!incomplete && !signal.aborted && !answer.stderr.trim() && (answer.code === 1 || (answer.code === 0 && pids.size > 0)))
     return { kind: "available", paths: [...paths], processFound: answer.code === 0, pids: [...pids], groups }
   return { kind: "unavailable", reason: signal.aborted ? "timeout" : "failed" }
-}
-
-/**
- * Windows has no lsof. Who holds one file is the Restart Manager's answer, and which processes run is CIM's. Which files
- * each process has open isn't read there, so a scan for them, with no file named, stays unsupported.
- */
-async function windowsOpenFiles(processNames: string[], signal: AbortSignal, accept: (path: string) => boolean, sourcePath: string | undefined, processesOnly: boolean): Promise<OpenFilesResult> {
-  if (sourcePath) {
-    const held = await windowsFileHolders(sourcePath, signal)
-    if (held.kind === "unknown") return { kind: "unavailable", reason: signal.aborted ? "timeout" : held.reason }
-    const paths = held.pids.length && accept(sourcePath) ? [sourcePath] : []
-    return { kind: "available", paths, processFound: held.pids.length > 0, pids: held.pids, groups: new Map() }
-  }
-  const names = processesOnly ? windowsNames(processNames) : undefined
-  if (!names) return { kind: "unavailable", reason: "unsupported" }
-  try {
-    const pids = (await windowsProcessesNamed(names, signal)).map((process) => process.pid)
-    return { kind: "available", paths: [], processFound: pids.length > 0, pids, groups: new Map() }
-  } catch {
-    return { kind: "unavailable", reason: signal.aborted ? "timeout" : "failed" }
-  }
-}
-
-/** `processNames` as Windows names the programs: `grok` and `/^grok$/` are `grok.exe`; another expression can't be named. */
-function windowsNames(processNames: readonly string[]): string[] | undefined {
-  const names: string[] = []
-  for (const name of processNames) {
-    const exact = /^\/\^([\w-]+)\$\/$/.exec(name)?.[1] ?? (/^[\w-]+$/.test(name) ? name : undefined)
-    if (!exact) return undefined
-    names.push(`${exact}.exe`)
-  }
-  return names
 }
 
 /** lsof's exit code and output; no code when it couldn't run or printed past the limit, which leaves the answer unknown. */

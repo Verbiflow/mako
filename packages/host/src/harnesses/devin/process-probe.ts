@@ -5,12 +5,10 @@ import { readdir, readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
 import type {
-  ProviderActivityResult,
   ProviderActivitySession,
   ProviderProcessProbe,
 } from "../../threads/index.js"
 import { onWindows } from "../../base/platform.js"
-import { windowsProcessesNamed } from "../../base/windows-processes.js"
 
 /** `ps` reports start times to the second. */
 const START_SLACK_MS = 2_000
@@ -70,20 +68,6 @@ function lockedBy(text: string): number | undefined {
 }
 
 /**
- * Where Devin keeps its locks on Windows hasn't been seen, so they aren't read there. With no `devin` running, nothing
- * holds a session; with one, which it holds can't be told, and its sessions wait.
- */
-async function windowsDevins(signal: AbortSignal): Promise<ProviderActivityResult> {
-  try {
-    return (await windowsProcessesNamed(["devin.exe"], signal)).length
-      ? { kind: "unavailable", reason: "unsupported" }
-      : { kind: "available", sessions: [] }
-  } catch {
-    return { kind: "unavailable", reason: signal.aborted ? "timeout" : "failed" }
-  }
-}
-
-/**
  * Devin writes the pid of the process that opens or loads a session to
  * `session_locks/<session id>.lock` and never removes it, so thousands of
  * stale locks accumulate (verified with Devin CLI 2026-10-01). A session is
@@ -104,7 +88,7 @@ export function createDevinProcessProbe({
     pollIntervalMs: 5_000,
     staleAfterMs: 15_000,
     async probe(signal) {
-      if (onWindows()) return windowsDevins(signal)
+      if (onWindows()) return { kind: "unavailable", reason: "unsupported" }
       try {
         const running = await processes(signal)
         if (!running.length) {

@@ -1,5 +1,8 @@
 import { grokHome } from "@mako/sessions"
 import { parentOfAncestor } from "../../base/path-style.js"
+import { hostCommand } from "../../base/host-command.js"
+import { onWindows } from "../../base/platform.js"
+import { windowsPowerShell } from "../../base/system-tools.js"
 import { readFile, stat } from "node:fs/promises"
 import { isAbsolute, join } from "node:path"
 import { z } from "zod"
@@ -21,6 +24,7 @@ const GrokActiveSessionSchema = z.lazy(() => z.object({
   pid: z.number().int().positive(),
 }))
 const GrokActiveSessionsSchema = z.lazy(() => z.array(GrokActiveSessionSchema).max(4_096))
+const OwnerPidsSchema = z.lazy(() => z.array(z.number().int().positive()).max(4_096))
 
 export function parseGrokActiveSessions<Value>(
   value: Value,
@@ -90,6 +94,21 @@ async function placedByMako(
   return holders
 }
 
+// An ACP client can own the session without a registry row. On Windows we need
+// the CLI process IDs, not open file names. Only a complete query can clear it.
+async function windowsOwners(signal: AbortSignal) {
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    `$owners = @(Get-CimInstance Win32_Process -Filter "Name='grok.exe' OR Name='grok-native.exe'" -Property ProcessId | ForEach-Object { $_.ProcessId })`,
+    "ConvertTo-Json -InputObject $owners -Compress",
+  ].join("\n")
+  const { stdout, stderr } = await hostCommand(windowsPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", script],
+    { maxBuffer: 64 * 1024, signal, windowsHide: true })
+  if (stderr.trim() || signal.aborted) throw new Error("Grok process inventory incomplete")
+  const pids = OwnerPidsSchema.parse(JSON.parse(stdout))
+  return { kind: "available" as const, pids, groups: new Map<number, number>() }
+}
+
 export const grokProcessProbe: ProviderProcessProbe = {
   provider: "grok",
   pollIntervalMs: 3_000,
@@ -119,7 +138,8 @@ export const grokProcessProbe: ProviderProcessProbe = {
       // lsof's plain -c is a prefix match: Grok also selects Grok Bot.app.
       // That unrelated desktop executable is not a CLI ownership record.
       // Grok 1.0.44 reports grok in ps but grok-native in lsof's command field.
-      const running = await probeOpenFiles({ processNames: ["/^grok$/", "/^grok-native$/", "/^Grok$/"], signal, accept: () => false, processesOnly: true })
+      const running = onWindows() ? await windowsOwners(signal)
+        : await probeOpenFiles({ processNames: ["/^grok$/", "/^grok-native$/", "/^Grok$/"], signal, accept: () => false })
       if (running.kind === "unavailable") return running
       const unplaced = running.pids.filter(pid => !registered.pids.has(pid))
       if (!unplaced.length) return { kind: "available", sessions: registered.sessions }
