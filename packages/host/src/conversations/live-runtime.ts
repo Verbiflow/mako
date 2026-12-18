@@ -565,6 +565,8 @@ export interface Dependencies {
   goalContinueDelayMs?: number
   /** Test override for `SAVE_AGAIN_MS`, how often Mako tries again to save a conversation it couldn't. */
   saveAgainMs?: number
+  /** Test override for `APPROVAL_DELIVERY_MS`, how long an answer's handover to the harness may take. */
+  approvalDeliveryMs?: number
   /** Test override for ready provider residency. */
   providerIdleMs?: number
   /** Test override for the number of ready transports retained for fast reuse: a fixed number in place of `warmLimit`. */

@@ -38,7 +38,16 @@ project's `permission.toml` (`grok/approval-observer.ts`,
 unconfirmed.
 
 Answering a card hides it at once, and the live step names the call that now
-runs. The host saves the answer as sending, then as handed over, and every
+runs. That handover has an end (`APPROVAL_DELIVERY_MS`, 30 seconds): every
+harness takes an answer in a moment, so one that hasn't by then is hung, and
+the answer is saved as uncertain with its card saying so rather than
+"sending" until the process dies. An answer whose request ended before the
+driver sent anything (`assertCurrent`) is saved as not sent
+(`not-submitted`, `request-ended`), not as unconfirmed. An uncertain answer
+no longer holds the process from its idle release: no harness says more of an
+answer once its turn has ended, and waiting for that word kept the process
+warm for as long as the conversation stayed open
+(`scripts/test-approval-delivery.ts`). The host saves the answer as sending, then as handed over, and every
 harness that asks hands it over in the same moment. The receipt's notice above
 the composer (`approval-status-notice.tsx`) therefore stays away while the
 answer is sending, unless that lasts past `APPROVAL_SENDING_SHOWN_AFTER_MS`;
@@ -1463,7 +1472,8 @@ signal protects the current draft through the idle window, including under
 memory pressure.
 
 The host checks the live Fin roster, including unanswered questions, and the
-queue, including messages still being admitted. A pending approval, uncertain
+queue, including messages still being admitted. A pending approval, an
+approval answer still on its way to the harness, an uncertain message
 delivery, provider task, checkout refresh, active machine shell, recent
 remote shell input or output, ownership check or move also holds idle
 cleanup. A host that cannot reclaim the native session on its ledger keeps

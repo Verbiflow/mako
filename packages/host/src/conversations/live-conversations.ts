@@ -1119,8 +1119,11 @@ export class LiveConversations {
       this.records.stopping() || this.dependencies.memory?.resumeRefusal() || resident.storageFault ||
       resident.starting || resident.cancelling || resident.modeChanging ||
       resident.accountSwitching || resident.signInResume || this.arrivals.has(id) || this.transfers.pending(resident) ||
+      // An answer on its way to the harness keeps its process. One left uncertain doesn't: idle release waits for a turn
+      // to end, after which no harness sends word of an answer from it, and holding for that word kept the process warm
+      // for as long as the conversation stayed open.
       snapshot.control?.approvalResponses?.some(answer => !answer.nativeDecision && answer.origin.bindingId === snapshot.control?.activeBindingId &&
-        (answer.state.kind === "dispatching" || answer.state.kind === "uncertain")) ||
+        answer.state.kind === "dispatching") ||
       this.actions.blocks(resident) || latestPendingQuestion(conversationControl(resident), snapshot.requests) ||
       snapshot.requests.some(request => request.status === "queued" || request.status === "uncertain" || holdOf(request)?.kind === "edit") ||
       this.finsAtWork(id) || this.dependencies.watchedElsewhere?.(id)
