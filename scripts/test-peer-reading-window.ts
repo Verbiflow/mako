@@ -3367,3 +3367,121 @@ for (const change of ["exact", "ahead", "unconfirmed", "enrollment", "mask", "se
         [1, 2, 1, 1])
     })
   })
+
+for (const change of ["fixed", "append", "earlier edit", "writer", "refresh", "offline", "gap", "withdrawn", "refusal", "grant", "mask"] as const)
+  test(`an unopened Thread missing two earlier turns competes with new Fins after ${change}`, async t => {
+    const advance = clock(t)
+    const path = folder(t)
+    const owner = new LiveHistoryReader()
+    const row = { ...listed(), busy: true as const }
+    const fin = { ...listed(), parent: row }
+    let source = snapshot(row, 521)
+    const current = () => ({ ...row, revision: String(source.revision), displayRevision: source.revision })
+    let authorized = true
+    let enrollment = "viewer"
+    let mask = {}
+    const calls: string[] = []
+    let token = ""
+    const host = new HostStopping()
+    host.masked = text => text
+    host.maskVersion = () => mask
+    await host.run(async () => {
+      const cache = open(t, path, {
+        authorized: key => key.thread === fin.thread || authorized, enrollment: () => enrollment,
+        read: async (key, input) => {
+          const child = key.thread === fin.thread
+          calls.push(child ? "fin" : input.kind)
+          if (input.kind === "earlier") assert.equal(input.token, token)
+          const frame = await owner.read(key.conversation, input, async () => child ? snapshot(fin) : source,
+            undefined, undefined, undefined, undefined, "scope")
+          if (!child && input.kind === "snapshot") token = peerSnapshot(row, JSON.parse(frame.data))?.next?.token ?? ""
+          return frame
+        },
+      })
+      cache.update(current())
+      await advance()
+      const refresh = () => {
+        const prior = source
+        const block = { type: "text" as const, text: String(prior.revision) }
+        const blocks = change === "append" ? [...prior.blocks, block]
+          : prior.blocks.with(change === "earlier edit" ? -81 : -1, block)
+        source = { ...prior, blocks, revision: prior.revision + 1 }
+        advancePrefix(prior, source, changedEntryStart(prior.blocks, blocks))
+        cache.update(current())
+      }
+      refresh()
+      await advance(10_000)
+      refresh()
+      cache.update(fin)
+      await advance(10_000)
+      assert.deepEqual(calls, ["snapshot", "snapshot", "snapshot"])
+      if (change === "writer") {
+        const store = new PeerReadingStore(path)
+        cleanup(t).defer(() => store.close())
+        const id = readingId(row)
+        const held = store.head(id)!
+        const input: Earlier = { kind: "earlier", token, before: { blocks: held.blocks, base: held.base } }
+        const page = await peerPage(row, input, part => owner.read(row.conversation, part, async () => source))
+        assert.ok(page && store.save(id, current(), page, Date.now(), { stamp: held.stamp, input }))
+      }
+      if (change === "refresh") refresh()
+      if (change === "offline") cache.update({ ...current(), online: false })
+      if (change === "gap") cache.reconnect()
+      if (change === "withdrawn") authorized = false
+      if (change === "refusal") cache.refused(row, "sharing")
+      if (change === "grant") enrollment = "other"
+      if (change === "mask") mask = {}
+      await advance(500)
+      if (change !== "fixed" && change !== "append") {
+        assert.deepEqual(calls.slice(3), ["fin"])
+        return
+      }
+      assert.deepEqual(calls.slice(3), ["earlier"])
+      const total = (await capture(cache, current()))?.snapshot.base?.total
+      assert.equal(total, change === "append" ? 162 : 160)
+      refresh()
+      await advance(500)
+      assert.deepEqual(calls.slice(3), ["earlier", "fin"])
+      await advance(9000)
+      assert.equal((await capture(cache, current()))?.snapshot.base?.total, total + (change === "append" ? 1 : 0))
+    })
+  })
+
+test("two busy Threads share one chance to precede new Fin heads per refresh interval", async t => {
+  const advance = clock(t)
+  const owner = new LiveHistoryReader()
+  const parents = [listed(), listed()]
+  const fin = { ...listed(), parent: parents[0] }
+  const sources = parents.map(row => snapshot(row, 401))
+  const calls: string[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true, enrollment: () => "viewer",
+    read: async (key, input) => {
+      const index = parents.findIndex(row => row.thread === key.thread)
+      calls.push(index < 0 ? "fin" : input.kind + index)
+      return owner.read(key.conversation, input, async () => sources[index] ?? snapshot(fin), undefined, undefined,
+        undefined, undefined, "scope")
+    },
+  })
+  for (let revision = 1; revision <= 3; revision++) {
+    parents.forEach((row, index) => {
+      const old = sources[index]!
+      if (revision > 1) {
+        const source = { ...old, revision, blocks: old.blocks.with(-1, { type: "text" as const, text: String(revision) }) }
+        advancePrefix(old, source, old.blocks.length - 1)
+        sources[index] = source
+      }
+      cache.update({ ...row, busy: true, displayRevision: revision, revision: String(revision) })
+    })
+    if (revision === 3) cache.update(fin)
+    await advance(10_000)
+    await advance(500)
+  }
+  await advance(500)
+  await advance(500)
+  await advance(500)
+  assert.deepEqual(calls, [
+    "snapshot0", "snapshot1", "snapshot0", "snapshot1", "snapshot0",
+    "earlier0", "snapshot1", "fin", "earlier1",
+  ])
+})

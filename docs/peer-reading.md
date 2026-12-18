@@ -71,11 +71,20 @@ cursor can expire again if it waits behind the entire backlog. On older turns, r
 cursors rotate ahead of ordinary backfill until complete or stopped by the same limits.
 
 When a newer head replaces a queued older page, the Session keeps its waiting turn.
-Only the turn number survives. The replacement needs its own validated head, token
+Only its place and a count of up to two misses survive. The replacement needs its own validated head, token
 and local generation. These missed turns alternate with ordinary backfill so that
 frequent updates cannot keep sending a working Thread to the back of a large Shiver
-or crowd out idle Sessions. A fresh head can still be the only saved page while
-the owner is busy or many other first pages are waiting.
+or crowd out idle Sessions.
+
+A burst of new Fins can take every available slot between a busy Thread's newest
+page and the next listing. After two such misses without an earlier dispatch, a
+busy Thread without a live stream can take one earlier turn ahead of pending
+first pages. The owner must have confirmed the prior span on the fresh head.
+The window allows this once per ten seconds across all Threads, within the
+existing page and byte budgets. Foreground work and the regular older turn
+after 32 heads still take precedence. This can delay a competing head by a
+page. A relist before dispatch still drops the waiting cursor. If every head
+is overtaken or the earlier content keeps changing, depth can stay at one page.
 
 Restart resumes a partial copy only when the epoch, revision and newest page still match.
 

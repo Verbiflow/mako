@@ -68,6 +68,7 @@ interface Job {
   since: number
   started?: number
   missedTurn?: number
+  misses?: number
   earlier?: { input: Earlier; stamp: string; turn: number; epoch?: string; finishing?: boolean }
   failed?: "read" | "expiredEarlier"
   recheck?: boolean
@@ -97,6 +98,10 @@ export class PeerReadingWindow {
   // Each refresh can replace its cursor before it reaches the front. Give a
   // missed turn another chance, alternating with ordinary backfill under load.
   #missed = new Set<Job>()
+  // One fresh missed turn may precede new heads per refresh interval. It
+  // remains in #missed so ordinary rotation can still serve it first.
+  readonly #opportunity = new Set<Job>()
+  #opportunityAfter = 0
   #rankMissed = false
   #preferOrdinary = false
   #turn = 0
@@ -463,6 +468,7 @@ export class PeerReadingWindow {
   #clear(): void {
     for (const job of this.#jobs.values()) this.#forget(job, this.#closed ? "close" : "account")
     this.#paused.clear()
+    this.#opportunityAfter = 0
     this.#suspended.clear()
     this.#activity.clear()
     this.#expiry = Infinity
@@ -540,9 +546,13 @@ export class PeerReadingWindow {
 
   // Only a waiting turn can follow a refresh. Discard its token and stamp.
   #dequeueOlder(job: Job, reason?: "refresh"): void {
-    if (!reason) job.missedTurn = undefined
-    else if (job.earlier && (this.#older.has(job) || this.#missed.has(job))) {
+    this.#opportunity.delete(job)
+    if (!reason) {
+      job.missedTurn = undefined
+      job.misses = undefined
+    } else if (job.earlier && (this.#older.has(job) || this.#missed.has(job))) {
       job.missedTurn = job.earlier.turn
+      job.misses = Math.min(2, (job.misses ?? 0) + 1)
       this.diagnostics.transition("missed", job, reason, job.olderQueued === undefined ? undefined : Math.max(0, Date.now() - job.olderQueued))
     }
     job.earlier = undefined
@@ -552,6 +562,7 @@ export class PeerReadingWindow {
   }
 
   #queueHead(job: Job, previous?: PeerReadingRow): void {
+    this.#opportunity.delete(job)
     if (!previous || !this.#heads.has(job) || previous.activity !== job.row.activity || previous.busy !== job.row.busy)
       this.#rankHeads = true
     if (!this.#heads.has(job)) {
@@ -622,6 +633,7 @@ export class PeerReadingWindow {
     const queues = this.#headsRead >= 32
       ? [this.#resuming, ...older, this.#heads]
       : [this.#heads, this.#resuming, ...older]
+    if (this.#opportunity.size && this.#heads.size && this.#headsRead < 32) queues.unshift(this.#opportunity)
     for (const queue of queues) {
       for (const job of queue) {
         const { device } = job.row
@@ -633,6 +645,16 @@ export class PeerReadingWindow {
         }
         if (++examined > 32) return this.#schedule()
         queue.delete(job)
+        const preferred = queue === this.#opportunity
+        if (!head) {
+          this.#opportunity.delete(job)
+          this.#missed.delete(job)
+          job.misses = undefined
+        }
+        if (preferred && (!job.prefix || job.prefix.mask !== writtenMaskVersion() || job.prefix.enrollment !== this.#options.enrollment?.())) {
+          this.#dequeueOlder(job)
+          continue
+        }
         if (!this.#allowed(job) || due(job.row) <= now) {
           this.diagnostics.transition("dropped", job, "scope")
           continue
@@ -657,11 +679,13 @@ export class PeerReadingWindow {
         }
         const headsRead = this.#headsRead
         if (queue === this.#older || queue === this.#missed) this.#preferOrdinary = queue === this.#missed
-        this.#headsRead = job.earlier ? 0 : this.#headsRead + 1
+        // Do not spend the regular older turn owed after 32 heads.
+        if (preferred) this.#opportunityAfter = now + REFRESH_MS
+        else this.#headsRead = job.earlier ? 0 : this.#headsRead + 1
         this.#busy.add(device)
         this.#next = now + PAGE_INTERVAL
         this.#schedule(this.#next)
-        void this.#read(job, queue === this.#resuming ? "renewed" : queue === this.#missed ? "missed" : head ? "head" : "ordinary", headsRead)
+        void this.#read(job, queue === this.#resuming ? "renewed" : preferred || queue === this.#missed ? "missed" : head ? "head" : "ordinary", headsRead)
         return
       }
     }
@@ -878,7 +902,15 @@ export class PeerReadingWindow {
     }
     // Once overtaken, finish just this turn. Never loop over a moving tail.
     if (this.#heads.has(job)) job.earlier = undefined
-    else this.#backfill(job, saved, page.identity?.epoch ?? job.earlier?.epoch)
+    else {
+      this.#backfill(job, saved, page.identity?.epoch ?? job.earlier?.epoch)
+      // A busy unopened Thread can lose every cursor to the next listing
+      // while Fins take the first slots. Only promote a freshly proved page.
+      if (job.misses === 2 && attempt.priorCovered && !row.live && !this.#opportunity.size &&
+          Date.now() >= this.#opportunityAfter && this.#missed.has(job) && job.earlier && job.prefix &&
+          job.prefix.stamp === job.earlier.stamp && job.prefix.token === job.earlier.input.token)
+        this.#opportunity.add(job)
+    }
   }
 
   #save(job: Job, row: PeerReadingRow, page: PeerPage, attempt: PageAttempt, proof?: PrefixProof) {
