@@ -51,10 +51,8 @@ import { COMPACT_LIVE_FORM } from "@mako/protocol/live-form"
 import { DeviceIdSchema, type ExecutionOwner, type SessionExecution } from "../contracts/thread-execution.js"
 import type { CloudMachineState, ThreadAppView } from "../contracts/thread-app.js"
 import { SessionIdSchema, type Actor as StoreActor, type SessionId, type ThreadPlacement } from "../contracts/thread-identity.js"
-import { OperationLog, gatewayHostCalls, type GatewayHostCallsOptions } from "../transport/index.js"
-import { safeCorrelation, sampledTrace } from "../contracts/correlation.js"
-import { hostOperationName, hostOperations } from "../contracts/host-operations.js"
-import { sendWithRepeats } from "../contracts/gateway-host-calls.js"
+import { gatewayHostCalls, type GatewayHostCallsOptions } from "../transport/index.js"
+import { sendWithRepeats, type GatewayCallLog } from "../contracts/gateway-host-calls.js"
 import type { CloudAccount, CloudThreadMaking } from "../usage/index.js"
 import { carryError, ownerFileRead, type ElsewhereFolder, type FileOwner } from "../workspaces/index.js"
 import { CloudControlPreviews } from "./cloud-control-previews.js"
@@ -93,6 +91,8 @@ const SAVE_MS = 1_000
  * device lists it within seconds of its start; past this, the list's word stands.
  */
 const STARTED_ON_LIST_MS = 5 * 60_000
+/** Where a routed call's repeats are said: this module's lines in the host's log. */
+const CALL_LOG: GatewayCallLog = { warn: (message, fields) => hostWarn("cloud-conversations", message, fields), info: (message, fields) => hostLog("cloud-conversations", message, fields) }
 /** A Thread made ahead is taken up only this soon after this Mac last asked: the cloud ends one unused 30 minutes on. */
 const PREPARED_KEPT_MS = 25 * 60_000
 /**
@@ -130,6 +130,7 @@ const LiveSummarySchema = z.custom<LiveSummary>((value) => SummaryIdentitySchema
 /** A cloud host's own `LiveBatch`, whole or compact, checked for the revision a summary follows. */
 const RevisionSchema = z.lazy(() => z.object({ revision: z.number() }).loose())
 const LiveBatchSchema = z.custom<HeardLiveBatch>((value) => RevisionSchema.safeParse(value).success)
+const ThreadIdSchema = z.lazy(() => z.object({ threadId: z.string() }).partial())
 const LooseObjectSchema = z.lazy(() => z.object({}).loose())
 /**
  * A live line's payload, made once: a zod schema built per batch compiles anew each time, and every batch a cloud
@@ -501,7 +502,6 @@ export async function folderRepository(git: { output(cwd: string, args: readonly
  */
 export class CloudConversations {
   readonly #inputs = new HostCallInputs()
-  readonly #routes = new OperationLog("cloud-conversations")
   readonly #options: CloudConversationsOptions
   #lookups = new WeakMap<Entry, Map<string, Promise<EncodedValue>>>()
   readonly #entries = new Map<string, Entry>()
@@ -757,31 +757,24 @@ export class CloudConversations {
     return () => enabled && !signal.aborted
   }
 
-  #workspaceSkip(stage: "listing" | "grant" | "sign" | "reply", reason: string): undefined {
-    this.#routes.info("workspace read skipped", { op: "host.peer-workspace", stage, outcome: "skipped", reason })
-  }
-
   #worktreeTarget(row: ListedSession): WorktreeTarget | undefined {
     const local = this.#device, account = this.#accountId, folder = row.project?.folder
     if (!local || !account || !folder || !row.worktree || !row.folder || row.move || row.capture ||
-        row.state === "moving" || this.#closed || this.#repairThrough || row.runsOn.kind !== "device" || !this.#reading) return this.#workspaceSkip("listing", "ineligible")
+        row.state === "moving" || this.#closed || this.#repairThrough || row.runsOn.kind !== "device" || !this.#reading) return
     const device = row.runsOn.deviceId, id = this.#views.id(row)
     const reading = this.#reading.current(id)
     if (!reading || !this.#reading.authorized(reading) || reading.parent || reading.device !== device ||
-        reading.session !== row.session || reading.generation !== row.generation || reading.thread !== row.thread) return this.#workspaceSkip("listing", "owner-mismatch")
-    try { this.#reading.checkRefusal(id) } catch { return this.#workspaceSkip("listing", "refused") }
+        reading.session !== row.session || reading.generation !== row.generation || reading.thread !== row.thread) return
+    try { this.#reading.checkRefusal(id) } catch { return }
     const source = { account, device, thread: row.thread, session: row.session, conversation: row.conversation, generation: row.generation }
     const grant = this.#options.workspaceGrant?.(source, local)
-    if (!grant) return this.#workspaceSkip("grant", "missing-grant")
-    return { source, local, folder, cwd: row.folder, activity: worktreeActivity(row), branch: row.worktree.branch, grant: grant.id, expires: grant.expires }
+    if (grant) return { source, local, folder, cwd: row.folder, activity: worktreeActivity(row), branch: row.worktree.branch, grant: grant.id, expires: grant.expires }
   }
 
   /** Listing and grant changes are the only scheduling edges. Quiet peers are never asked to wake. */
   refreshWorktrees(): void {
-    if (!this.#copies || this.#closed) return
-    if (!this.#list.known || this.#repairThrough) return this.#workspaceSkip("listing", "not-ready")
-    if (!this.#accountId || !this.#device || this.#options.workspaceKnown?.(this.#accountId, this.#device) === false)
-      return this.#workspaceSkip("grant", "not-ready")
+    if (!this.#copies || !this.#list.known || this.#closed || this.#repairThrough) return
+    if (!this.#accountId || !this.#device || this.#options.workspaceKnown?.(this.#accountId, this.#device) === false) return
     const targets = new Map<string, WorktreeTarget>()
     const counts = new Map<string, number>()
     for (const row of this.#list.sessions().values()) {
@@ -796,42 +789,25 @@ export class CloudConversations {
         targets.set(key, target)
     }
     const complete = this.#completeListing && !this.#pendingCatalog.size && ![...counts.values()].some(n => n >= LISTED_PER_OWNER)
-    this.#routes.info("workspace listing checked", { op: "host.peer-workspace", stage: "listing",
-      outcome: complete ? "complete" : "partial", targets: targets.size, owners: counts.size })
-    const deferred = () => this.#routes.warn("could not prepare recent worktrees", { op: "host.peer-workspace", stage: "listing", outcome: "failed" })
+    const deferred = () => hostWarn("cloud-conversations", "could not prepare recent worktrees")
     try {
       void this.#copies.listed([...targets.values()], complete, device => !this.#list.quietSince(device) && !this.#peers.get("d-" + device)?.off)?.catch(deferred)
     } catch { deferred() }
-  }
-
-  async #signWorkspace(request: PeerWorkspaceRead) {
-    const { source } = request
-    try {
-      return await this.#options.signWorkspace?.(source.device, { thread: source.thread, action: "mako:peer-workspace", digest: await workspaceDigest(request) })
-    } catch (error) {
-      this.#routes.warn("workspace signing failed", { op: "host.peer-workspace", stage: "sign", outcome: "failed" })
-      throw error
-    }
   }
 
   async #fetchWorktree(request: PeerWorkspaceRead) {
     const { source } = request
     const local = await this.projectDevice(request)
     const action = "mako:peer-workspace"
-    const proof = await this.#signWorkspace(request)
+    const proof = await this.#options.signWorkspace?.(source.device, { thread: source.thread, action, digest: await workspaceDigest(request) })
     const row = this.#list.sessions().get(source.session)
     const entry = row && this.#entries.get(this.#views.id(row))
     if (!entry || entry.runtime !== "d-" + source.device || !proof || (proof.hybrid ?? proof.auth)?.grant?.id !== request.args[0] ||
-        await this.projectDevice(request) !== local) {
-      this.#workspaceSkip("sign", !entry || entry.runtime !== "d-" + source.device ? "listing-changed" : !proof ? "unsigned" : "grant-changed")
-      throw new Error(workspaceChanged)
-    }
+        await this.projectDevice(request) !== local) throw new Error(workspaceChanged)
     const session = await this.#connected()
     const value = await this.#call(entry, action, [request, proof], true)
-    if (session !== this.#session || this.#entries.get(entry.conversationId) !== entry || await this.projectDevice(request) !== local) {
-      this.#workspaceSkip("reply", "listing-changed")
+    if (session !== this.#session || this.#entries.get(entry.conversationId) !== entry || await this.projectDevice(request) !== local)
       throw new Error(workspaceChanged)
-    }
     return snapshotReply.parse(decodeRuntimeValue(value))
   }
 
@@ -1624,7 +1600,7 @@ export class CloudConversations {
     if (!runtime) return
     if (!peer.off) {
       peer.off = { until: 0, readers: new Set() }
-      hostLog("cloud-conversations", "another device is off; its conversation is read from its copy", { stage: "route", route: "copy", outcome: "offline" })
+      hostLog("cloud-conversations", "another device is off; its conversation is read from its copy", { runtime })
     }
     for (const reader of peer.answeredQuiet?.readers.keys() ?? []) if (!reader.readerClosed) peer.off.readers.add(reader)
     delete peer.answeredQuiet
@@ -1666,7 +1642,7 @@ export class CloudConversations {
       peer.answeredQuiet?.readers.set(entry, "reading")
       summaries.push({ ...entry.summary, quietSince: undefined, quietWhy: undefined, cloudContinue: undefined })
     }
-    hostLog("cloud-conversations", "another device is back; its conversations are read there again", { stage: "route", outcome: "recovered", open: summaries.length })
+    hostLog("cloud-conversations", "another device is back; its conversations are read there again", { runtime, open: summaries.length })
     if (summaries.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries, ownerBack: true }))
   }
 
@@ -1743,7 +1719,7 @@ export class CloudConversations {
     } catch (error) {
       if (check.signal.aborted || peer.off !== off) return
       if (error instanceof OwnerUnavailableError && !error.unconfirmed) off.until = Date.now() + (this.#options.asleepMs ?? ASLEEP_MS)
-      else hostWarn("cloud-conversations", "couldn't ask whether another device is back", { stage: "probe", outcome: "failed" })
+      else hostWarn("cloud-conversations", "couldn't ask whether another device is back", { runtime, error: error instanceof Error ? error.message : String(error) })
     } finally {
       if (off.checking === check) off.checking = undefined
     }
@@ -1766,22 +1742,12 @@ export class CloudConversations {
       if (file) return encodeRuntimeValue(file)
       throw new Error(OFFLINE_FILE)
     }
-    const op = hostOperationName(channel)
-    const fallback = { op: hostOperations.has(op) ? op : "unknown", stage: "fallback", route: "copy", reason: interrupted ? "interrupted" : "offline" }
-    const began = performance.now()
-    let answer
-    try {
-      answer = await this.#copyHistory.call(channel, args, this.#copyCall(entry, interrupted))
-    } catch (error) {
-      this.#routes.info("saved copy unavailable", { ...fallback, outcome: "failed", elapsedMs: Math.round(performance.now() - began) })
-      throw error
-    }
+    const answer = await this.#copyHistory.call(channel, args, this.#copyCall(entry, interrupted))
     this.#reading?.checkRefusal(entry.conversationId)
     if (!valid()) {
       this.#copyHistory.released(entry.conversationId)
       throw new Error("This Session has changed. Open it again from its Thread.")
     }
-    this.#routes.info("saved copy answered", { ...fallback, outcome: "ok", elapsedMs: Math.round(performance.now() - began) })
     return encodeRuntimeValue(answer)
   }
 
@@ -1804,7 +1770,7 @@ export class CloudConversations {
         waiting: {
           wait: async (requestId, text) => {
             answer = await waitMessage.call(account, session, requestId, { conversation: journalId(entry.conversationId), text })
-            hostLog("cloud-conversations", "a message waits in the account for another device that's off", { op: "host.live-prompt", stage: "receipt", outcome: "waiting" })
+            hostLog("cloud-conversations", "a message waits in the account for another device that's off", { conversationId: entry.conversationId, session, requestId })
           },
           edit: async (requestId, expectedText, text) => {
             answer = await editWaiting.call(account, session, requestId, expectedText, text)
@@ -1980,7 +1946,7 @@ export class CloudConversations {
       return current() && this.#takesHere(message.session) && row?.conversation === message.conversation &&
         row.thread === listed.thread && row.generation === listed.generation
     }
-    const fields = { op: "host.live-prompt", stage: "receipt", outcome: "unconfirmed" }
+    const fields = { session: message.session, requestId: message.id }
     let held = recovery
     const settle = () => {
       if (!held) return
@@ -2059,7 +2025,7 @@ export class CloudConversations {
   async #capture(entry: Entry, path: string): Promise<void> {
     await this.#call(entry, "mako:live-capture", [entry.conversationId, path])
     if (entry.capture === path) delete entry.capture
-    hostLog("cloud-conversations", "a session another device's harness keeps was opened there", { op: "host.live-start", target: "device", stage: "start", outcome: "ok" })
+    hostLog("cloud-conversations", "a session another device's harness keeps was opened there", { conversationId: entry.conversationId, runtime: entry.runtime ?? "" })
   }
 
   /**
@@ -2113,7 +2079,7 @@ export class CloudConversations {
     entry.summary = summaryOf(started)
     this.#saveSoon()
     threads.adoptElsewhere({ operationId: namedUuid(`mako cloud tab\0${session}\0${entry.conversationId}`), conversationId: entry.conversationId, session, actor: threads.person() })
-    hostLog("cloud-conversations", "a new tab of a Thread in the cloud started on its machine", { op: "host.live-start", target: "cloud", stage: "start", outcome: "ok" })
+    hostLog("cloud-conversations", "a new tab of a Thread in the cloud started on its machine", { conversationId: entry.conversationId, threadId: entry.threadId, session, harness })
     return encodeRuntimeValue({ ...started, elsewhere: CLOUD_FOLDER_WHERE })
   }
 
@@ -2135,7 +2101,7 @@ export class CloudConversations {
     const kind = this.#deviceKinds.get(device)
     const runtime = `d-${device}`
     const id = options.conversationId
-    const how = { conversationId: id, runtime, correlationId: safeCorrelation(hostCorrelation()) ?? randomUUID() }
+    const how = { conversationId: id, runtime }
     const stream = sessionStream(runtime, id)
     const began = performance.now()
     let checkout
@@ -2153,10 +2119,7 @@ export class CloudConversations {
       if (error instanceof OwnerUnavailableError) throw new Error(`${name} is asleep or off, so the Thread didn't start there. Start it here or on another place.`, { cause: error })
       throw error
     }
-    if ("refused" in checkout) {
-      this.#routes.warn("checkout refused", { op: "host.place-checkout", stage: "start", target: "device", outcome: "refused", correlationId: how.correlationId })
-      throw new Error(checkout.refused)
-    }
+    if ("refused" in checkout) throw new Error(checkout.refused)
     // Followed from before its start, so the batches it sends as it starts come here; a list read meanwhile that
     // doesn't name it yet leaves it (`#startedOn`).
     const entry: Entry = { conversationId: id, threadId: stream, harness, createdAt: Date.now(), created: true, seq: 0, listed: true, runtime }
@@ -2186,7 +2149,7 @@ export class CloudConversations {
       if (listed.threadTitle) answer.threadTitle = listed.threadTitle
     }
     if (!listed || !olderLiveVersion(started, listed)) entry.summary = summaryOf(answer)
-    hostLog("cloud-conversations", "a new Thread started on another device", { op: "host.live-start", target: "device", stage: "start", outcome: "ok", correlationId: how.correlationId, elapsedMs: Math.round(performance.now() - began) })
+    hostLog("cloud-conversations", "a new Thread started on another device", { conversationId: id, device, harness, worktree: options.worktree === true, ms: Math.round(performance.now() - began) })
     return encodeRuntimeValue(answer)
   }
 
@@ -2247,10 +2210,8 @@ export class CloudConversations {
         source.device !== device || row?.runsOn.kind !== "device" || row.runsOn.deviceId !== device ||
         row.thread !== source.thread || row.conversation !== source.conversation || row.generation !== source.generation ||
         row.project?.folder !== folder || row.state === "moving" || row.move || this.#list.quietSince(device) ||
-        !this.#entries.get(this.#views.id(row))?.summary?.rail?.source || (this.#reading && !this.#reading.member(device))) {
-      this.#workspaceSkip("listing", "project-changed")
+        !this.#entries.get(this.#views.id(row))?.summary?.rail?.source || (this.#reading && !this.#reading.member(device)))
       throw new Error("The project or its device changed. Reopen the project and choose where to start.")
-    }
     this.#reading?.checkRefusal(this.#views.id(row))
     return this.#device
   }
@@ -2292,12 +2253,12 @@ export class CloudConversations {
       if (known && known.thread === placed.thread) {
         // A machine on an older image names the fork's Session itself, and once named one of the Thread's own (its
         // parent's, 2026-10-23): filed the same here, so both stores agree and it comes back with the Thread, and said.
-        hostWarn("cloud-conversations", "a fork in the cloud went into a Session its Thread already had; filed the same here", { stage: "fork", outcome: "existing", sameAsParent: session === placed.session })
+        hostWarn("cloud-conversations", "a fork in the cloud went into a Session its Thread already had; filed the same here", { conversationId: input.id, parent: entry.conversationId, parentSession: placed.session, session, sameAsParent: session === placed.session, machineThread: ThreadIdSchema.safeParse(decoded).data?.threadId, threadId: entry.threadId })
         threads.adoptElsewhere({ operationId: namedUuid(`mako cloud fork\0${input.id}`), conversationId: input.id, session, actor: threads.person() })
       } else {
-        if (session !== named) hostWarn("cloud-conversations", "the cloud machine named a fork's Session itself, as an older host does", { stage: "fork", outcome: "legacy" })
+        if (session !== named) hostWarn("cloud-conversations", "the cloud machine named a fork's Session itself, as an older host does", { conversationId: input.id, named, session })
         threads.adoptElsewhere({ operationId: namedUuid(`mako cloud fork\0${input.id}`), conversationId: input.id, forkOf: entry.conversationId, forkSession: session, actor: threads.person() })
-        hostLog("cloud-conversations", "a conversation in the cloud forked on its machine", { stage: "fork", outcome: "ok" })
+        hostLog("cloud-conversations", "a conversation in the cloud forked on its machine", { conversationId: input.id, parent: entry.conversationId, threadId: entry.threadId, session })
       }
     }
     if (!this.#entries.has(input.id)) {
@@ -2389,7 +2350,7 @@ export class CloudConversations {
     this.#session?.session.close()
     this.#session = undefined
     const written = held ? this.#save() : this.#writing
-    return written.catch(() => hostWarn("cloud-conversations", "couldn't remember the cloud conversations", { stage: "save", outcome: "failed" }))
+    return written.catch((error: Error) => hostWarn("cloud-conversations", "couldn't remember the cloud conversations", { error: error.message }))
   }
 
   /**
@@ -2438,16 +2399,16 @@ export class CloudConversations {
     if (!prepared) {
       prepared = { revision, owner, threadId: newThreadId(), repository, since: Date.now(), askedAt: Date.now(), ready: false, made: false }
       this.#prepared.set(key, prepared)
-      hostLog("cloud-conversations", "making a cloud Thread ahead of its first message", { stage: "prepare", outcome: "pending" })
+      hostLog("cloud-conversations", "making a cloud Thread ahead of its first message", { threadId: prepared.threadId, repository: repository.url })
       this.#options.turnOnChanged?.()
     }
     prepared.launch = launch
     try {
       await this.#askPrepared(account, prepared, launch)
-    } catch {
+    } catch (error) {
       // Never made: the next ask starts afresh. Made already, it stays for its next ask or its first message.
       if (!prepared.made && this.#prepared.get(key) === prepared) this.#discard(key)
-      hostWarn("cloud-conversations", "a cloud Thread wasn't made ahead", { stage: "prepare", outcome: "failed" })
+      hostWarn("cloud-conversations", "a cloud Thread wasn't made ahead", { threadId: prepared.threadId, error: error instanceof Error ? error.message : String(error) })
       return "none"
     }
     if (this.#prepared.get(key) !== prepared) return "none"
@@ -2489,8 +2450,8 @@ export class CloudConversations {
       try {
         if (!account || !(await this.#stillPreparing(prepared)) || prepared.ready || !prepared.launch || Date.now() > until) return
         await this.#askPrepared(account, prepared)
-      } catch {
-        return hostWarn("cloud-conversations", "a cloud Thread made ahead wasn't asked again", { stage: "prepare", outcome: "failed" })
+      } catch (error) {
+        return hostWarn("cloud-conversations", "a cloud Thread made ahead wasn't asked again", { threadId: prepared.threadId, error: error instanceof Error ? error.message : String(error) })
       }
       if (this.#prepared.get(key) !== prepared) return
       if (prepared.ready && prepared.launch) void this.#startAhead(prepared, prepared.launch)
@@ -2526,17 +2487,17 @@ export class CloudConversations {
       if (launch.modeId) options.modeId = launch.modeId
       if (launch.tuning) options.tuning = launch.tuning
       const starting = this.#callThread(threadId, "mako:live-start", [launch.harness, cwd, options], ahead).then(() => {
-        hostLog("cloud-conversations", "started a harness ahead of its first message", { stage: "start-ahead", outcome: "ok" })
+        hostLog("cloud-conversations", "started a harness ahead of its first message", { threadId, conversationId, harness: launch.harness })
         return true
-      }, () => {
+      }, (error: Error) => {
         if (prepared.started?.conversationId === conversationId) delete prepared.started
-        hostWarn("cloud-conversations", "a harness wasn't started ahead; the send starts it", { stage: "start-ahead", outcome: "failed" })
+        hostWarn("cloud-conversations", "a harness wasn't started ahead; the send starts it", { threadId, harness: launch.harness, error: error instanceof Error ? error.message : String(error) })
         return false
       })
       prepared.started = { conversationId, key, starting }
-    } catch {
+    } catch (error) {
       delete prepared.boot
-      hostWarn("cloud-conversations", "the folder wasn't ready for a start ahead", { stage: "start-ahead", outcome: "failed", reason: "folder" })
+      hostWarn("cloud-conversations", "the folder wasn't ready for a start ahead", { threadId, error: error instanceof Error ? error.message : String(error) })
     }
   }
 
@@ -2637,7 +2598,7 @@ export class CloudConversations {
     this.#discard(key)
     const unused = (this.#unused.get(key) ?? 0) + 1
     this.#unused.set(key, unused)
-    hostLog("cloud-conversations", "a cloud Thread made ahead went unused", { stage: "prepare", outcome: "unused", unused })
+    hostLog("cloud-conversations", "a cloud Thread made ahead went unused", { threadId: prepared.threadId, unused })
     return undefined
   }
 
@@ -2651,7 +2612,7 @@ export class CloudConversations {
     if (!prepared.made) await prepared.asking?.catch(() => undefined)
     if (!prepared.made || prepared.owner !== await preparationOwner(this.#options.account())) return undefined
     this.#unused.delete(key)
-    hostLog("cloud-conversations", "a new conversation takes up the cloud Thread made ahead", { stage: "prepare", outcome: "used", aheadMs: Date.now() - prepared.since, sinceAskedMs: Date.now() - prepared.askedAt, ready: prepared.ready })
+    hostLog("cloud-conversations", "a new conversation takes up the cloud Thread made ahead", { threadId: prepared.threadId, aheadMs: Date.now() - prepared.since, sinceAskedMs: Date.now() - prepared.askedAt, ready: prepared.ready })
     return prepared
   }
 
@@ -2669,7 +2630,7 @@ export class CloudConversations {
     }
     const closing = this.#closeAhead(prepared, started)
     if (options.cloud?.bring) await closing
-    hostLog("cloud-conversations", "the send's harness or settings changed since one was started ahead; it starts its own", { stage: "prepare", outcome: "changed" })
+    hostLog("cloud-conversations", "the send's harness or settings changed since one was started ahead; it starts its own", { threadId: prepared.threadId })
     return undefined
   }
 
@@ -2699,7 +2660,7 @@ export class CloudConversations {
     const placement = cloud?.of(harness)
     if (!cloud || placement?.kind !== "unavailable") return
     const nearest = nearestCloudHarness(cloud.order(), cloud.of, harness)
-    hostLog("cloud-conversations", "a harness a cloud machine doesn't run was refused for the cloud", { stage: "start", outcome: "refused", reason: "unavailable" })
+    hostLog("cloud-conversations", "a harness a cloud machine doesn't run was refused for the cloud", { harness, ...(nearest && { nearest }) })
     throw new Error(cloudStartRefusal(cloud.label(harness), placement, nearest && cloud.label(nearest)))
   }
 
@@ -2749,7 +2710,7 @@ export class CloudConversations {
       await account.createThread(entry.threadId, repository, { harness, ...(entry.desktop && { desktop: true as const }) })
       entry.created = true
       await this.#save()
-      hostLog("cloud-conversations", "made a cloud Thread", { op: "host.live-start", stage: "create", target: "cloud", outcome: "ok" })
+      hostLog("cloud-conversations", "made a cloud Thread", { threadId: entry.threadId, conversationId: entry.conversationId, harness, repository: repository.url })
     }
     // Made now, or taken up from one made ahead: this Mac's first cloud Thread may be this one.
     this.#options.turnOnChanged?.()
@@ -2788,7 +2749,7 @@ export class CloudConversations {
     await this.#call(entry, "mako:move-stage", [{ move: randomUUID(), folder: cwd, checkpoint: captured.checkpoint, sessions: [] }])
     entry.brought = captured.checkpoint.sha256
     await this.#save()
-    hostLog("cloud-conversations", "brought a folder's changes to its cloud Thread", { stage: "checkpoint", bytes: captured.checkpoint.bytes })
+    hostLog("cloud-conversations", "brought a folder's changes to its cloud Thread", { threadId: entry.threadId, bytes: captured.checkpoint.bytes, branch: captured.checkpoint.branch })
   }
 
   /**
@@ -2814,7 +2775,7 @@ export class CloudConversations {
     }
     await this.#save()
     this.#follow(entry)
-    hostLog("cloud-conversations", "a conversation of this Mac's moved to a cloud Thread", { stage: "move", target: "cloud", outcome: "adopted" })
+    hostLog("cloud-conversations", "a conversation of this Mac's moved to a cloud Thread", { conversationId: entry.conversationId, threadId: entry.threadId, harness: entry.harness, ...known && { took: known.listed ? "listed" : known.threadId } })
   }
 
   /**
@@ -2830,7 +2791,7 @@ export class CloudConversations {
     if (known) this.#forget(known)
     this.#entries.set(conversation.conversationId, { conversationId: conversation.conversationId, threadId: sessionStream(runtime, conversation.conversationId), harness: conversation.harness, createdAt: Date.now(), created: true, seq: 0, listed: true, runtime })
     await this.#save()
-    hostLog("cloud-conversations", "a conversation of this Mac's moved to another device", { stage: "move", target: "device", outcome: "adopted" })
+    hostLog("cloud-conversations", "a conversation of this Mac's moved to another device", { conversationId: conversation.conversationId, device: conversation.device })
   }
 
   /**
@@ -2862,7 +2823,7 @@ export class CloudConversations {
     if (!entry) return
     this.#forget(entry)
     await this.#save()
-    hostLog("cloud-conversations", "a conversation came back from its cloud Thread", { stage: "move", outcome: "returned" })
+    hostLog("cloud-conversations", "a conversation came back from its cloud Thread", { conversationId, threadId: entry.threadId })
   }
 
   /** No longer answered here, and its Thread no longer followed once none of its conversations is. */
@@ -3075,8 +3036,7 @@ export class CloudConversations {
             ...(target && git && { root: target }) }
           const read = async () => {
             const action = "mako:peer-workspace"
-            const proof = await this.#signWorkspace(request)
-            if (!proof) this.#routes.info("workspace call has no signature", { op: "host.peer-workspace", stage: "sign", outcome: "unsigned" })
+            const proof = await this.#options.signWorkspace?.(source.device, { thread: source.thread, action, digest: await workspaceDigest(request) })
             await current()
             const session = await this.#connected()
             let value: EncodedValue
@@ -3236,7 +3196,7 @@ export class CloudConversations {
     const threadId = await this.cloudThreadOf({ conversationId })
     if (!threadId) return undefined
     const said = await this.#account().threadDesktop?.(threadId, on)
-    if (on !== undefined && said) hostLog("cloud-conversations", "a cloud Thread's Desktop switch set", { on: said.on })
+    if (on !== undefined && said) hostLog("cloud-conversations", "a cloud Thread's Desktop switch set", { threadId, on: said.on })
     return said ?? undefined
   }
 
@@ -3274,7 +3234,7 @@ export class CloudConversations {
 
   #tellMachine(threadId: string, machine: CloudMachineState): void {
     const conversations = [...this.#entries.values()].filter((entry) => entry.threadId === threadId).map((entry) => entry.conversationId)
-    hostLog("cloud-conversations", MACHINE_WORDS[machine], { stage: "machine", outcome: machine, conversations: conversations.length })
+    hostLog("cloud-conversations", MACHINE_WORDS[machine], { threadId, conversations: conversations.length })
     this.#options.emit(encodeRuntimeEvent({ type: "cloud-machine", conversations, machine }))
   }
 
@@ -3287,7 +3247,7 @@ export class CloudConversations {
     if (entry.runtime && entry.finOf && (channel === "mako:live-read" || channel === "mako:live-snapshot")) passive = true
     const connection = await this.#connected()
     const peer = entry.runtime ? this.#peer(entry.runtime) : undefined
-    const correlationId = hostCorrelation()
+    const correlationId = desktopLookup(channel, entry.runtime) ? hostCorrelation() : undefined
     const ask = async (pending?: Map<string, Promise<EncodedValue>>) => {
       const path = peer?.path
       const off = peer?.off
@@ -3358,7 +3318,7 @@ export class CloudConversations {
       const owner: FileOwner = runtime ? { kind: "device", deviceId: runtime.slice("d-".length) } : { kind: "thread", threadId }
       return ownerFileRead(owner, value)
     }
-    if (correlationId && desktopLookup(channel, entry.runtime)) {
+    if (correlationId) {
       // A previous owner can forward a read after a move. Joining another request here can make
       // simultaneous readers wait on each other. Refuse only a return along the same incoming edge.
       const key = JSON.stringify([hostClient(), entry.runtime, correlationId, channel, hostHistoryPaging(), args])
@@ -3395,19 +3355,18 @@ export class CloudConversations {
     if (how.passive) calls.passive = true
     if (how.refuseUnstarted) calls.refuseUnstarted = true
     const gateway = gatewayHostCalls(session, calls)
-    const correlationId = safeCorrelation(how.correlationId ?? hostCorrelation()) ?? randomUUID()
     // An upload or reconnect can outlast the listing that admitted the call.
     const current = () => {
       if (how.entry?.listed && this.#entries.get(how.entry.conversationId) !== how.entry)
         throw new AdmissionRefusedError(PEER_REFUSALS.placement)
     }
     const upload: UploadCall = (op, parts) => {
-      const send = gateway.call(op, parts, correlationId)
+      const send = gateway.call(op, parts)
       return sendWithRepeats(op, attempt => {
         how.signal?.throwIfAborted()
         current()
         return send(attempt, how.signal)
-      }, { ...how, threadId, correlationId, log: this.#routes })
+      }, { ...how, threadId, log: CALL_LOG })
     }
     upload.destination = { session, key: JSON.stringify([deviceId, how.runtime, how.runtime ? undefined : threadId]) }
     if (channel === "mako:prepare-prompt-files") {
@@ -3420,7 +3379,7 @@ export class CloudConversations {
       return encodeRuntimeValue(files.map((file, index) => ({ ...file, path: staged[index]?.path })))
     }
     const outgoing = await remotePromptArgs(this.#inputs, channel, args, this.#options.staged, upload)
-    const send = gateway.call(channel, outgoing, correlationId)
+    const send = gateway.call(channel, outgoing, how.correlationId)
     // A call kept for the machine's next wake (a close) neither wakes it nor, answered by the cloud, says it's awake.
     const wakes = !deferredWhenAsleep.has(channel)
     const ended = wakes && !how.passive ? this.#calling(threadId) : undefined
@@ -3429,7 +3388,7 @@ export class CloudConversations {
       const value = await sendWithRepeats(channel, (attempt, deadline) => {
         current()
         return send(attempt, signal && deadline ? AbortSignal.any([signal, deadline]) : signal ?? deadline)
-      }, { ...how, threadId, correlationId, log: this.#routes })
+      }, { ...how, threadId, log: CALL_LOG })
       if (hostCallReplay(channel) === "read") current()
       if (wakes) this.#heardAwake(threadId)
       return value
@@ -3556,7 +3515,7 @@ export class CloudConversations {
           // Ended by its probe going unanswered, the link had gone silent; otherwise it closed, or couldn't be followed.
           readings?.followedAgain(!(error instanceof LinkClosedError) ? "failed" : probedAt !== undefined && performance.now() - probedAt < PROBE_ANSWER_MS * 2 ? "silent" : "closed")
           probedAt = undefined
-          if (!failing) hostWarn("cloud-conversations", "a cloud Thread's events stopped; following again", { stage: "follow", outcome: "retry", reason: error instanceof LinkClosedError ? "closed" : "failed" })
+          if (!failing) hostWarn("cloud-conversations", "a cloud Thread's events stopped; following again", { threadId: entry.threadId, error: error instanceof Error ? error.message : String(error) })
           failing = true
         }
         const woken = performance.now() - this.#wokeAt < WOKEN_MS
@@ -3585,7 +3544,7 @@ export class CloudConversations {
   #reread(entry: Entry): void {
     this.#reading?.gap(entry.conversationId)
     this.#lookups.delete(entry)
-    hostLog("cloud-conversations", "a watched conversation's stream can't be picked up where it was; its windows read it again", { stage: "follow", outcome: "reread" })
+    hostLog("cloud-conversations", "a watched conversation's stream can't be picked up where it was; its windows read it again", { conversation: entry.conversationId })
     this.#options.emit(encodeRuntimeEvent({ type: "live-stream-gap", id: entry.conversationId }))
   }
 
@@ -3639,8 +3598,7 @@ export class CloudConversations {
     }
     const compact = head.form === COMPACT_LIVE_FORM
     this.#options.readings?.follow(entry.runtime ? entry.threadId : threadStream(entry.threadId)).heard(batch.emittedAt, compact)
-    const trace = sampledTrace(batch.trace)
-    if (trace) hostLog("sync", "traced update heard", { trace, ...(batch.emittedAt !== undefined && { lagMs: Date.now() - batch.emittedAt }) })
+    if (batch.trace) hostLog("sync", "traced update heard", { trace: batch.trace, conversation: target.conversationId, ...(batch.emittedAt !== undefined && { lagMs: Date.now() - batch.emittedAt }) })
     if (batch.trace && batch.emittedAt !== undefined) this.#options.liveLag?.({ heardMs: Math.max(0, Date.now() - batch.emittedAt), prompt: (batch.requests?.length ?? 0) > 0, compact })
     const previous = target.summary
     const before = previous?.session.status
@@ -3719,7 +3677,7 @@ export class CloudConversations {
     if (!notice.success) return
     const conversationIds = [...this.#entries.values()].filter((each) => each.threadId === entry.threadId).map((each) => each.conversationId)
     if (!conversationIds.length) return
-    hostLog("cloud-conversations", "the cloud's word on a cloud Thread's work", { stage: "machine", state: notice.data.state, savedAt: notice.data.savedAt ?? -1 })
+    hostLog("cloud-conversations", "the cloud's word on a cloud Thread's work", { threadId: entry.threadId, state: notice.data.state, savedAt: notice.data.savedAt ?? -1, reason: notice.data.reason ?? "none" })
     this.#options.emit(encodeRuntimeEvent({ type: "cloud-machine-notice", conversationIds, notice: notice.data }))
   }
 
@@ -3922,8 +3880,8 @@ export class CloudConversations {
           for (const [runtime, peer] of this.#peers) {
             if (peer.off && !peer.direct) void this.#checkOwner(runtime, peer)
           }
-        } catch {
-          hostLog("cloud-conversations", "the account's Threads couldn't be listed; listed again when the account or the network changes", { stage: "listing", outcome: "failed" })
+        } catch (error) {
+          hostLog("cloud-conversations", "the account's Threads couldn't be listed; listed again when the account or the network changes", { error: error instanceof Error ? error.message : String(error) })
         }
         // A newer link or wake joined this read. Its own request is still due even when the old link failed.
         if (!this.#ownerCheck.behind(generation)) return
@@ -4353,7 +4311,7 @@ export class CloudConversations {
         if (entry && !entry.listed) this.#forget(entry)
       }
       this.#saveSoon()
-      hostLog("cloud-conversations", "a cloud Thread of this Mac's was taken by another device; it's followed as that device's", { stage: "move", outcome: "transferred", sessions: moved })
+      hostLog("cloud-conversations", "a cloud Thread of this Mac's was taken by another device; it's followed as that device's", { from: from.kind === "cloud" ? from.runtime : from.device, device: to.kind === "device" ? to.device : to.runtime, sessions: moved })
     }
     return this.#executions(rows)
   }
@@ -4381,7 +4339,7 @@ export class CloudConversations {
     })
     if (text !== undefined) {
       const stored = StoredSchema.safeParse(JSON.parse(text))
-      if (!stored.success) hostWarn("cloud-conversations", "the remembered cloud conversations couldn't be read; starting from none", { stage: "restore", outcome: "failed" })
+      if (!stored.success) hostWarn("cloud-conversations", "the remembered cloud conversations couldn't be read; starting from none", { file: this.#options.file })
       this.#views.restore(stored.data?.collisions)
       this.#finIndex.restore(stored.data?.finRoutes)
       for (const entry of stored.data?.conversations ?? []) this.#entries.set(entry.conversationId, entry)
@@ -4394,7 +4352,7 @@ export class CloudConversations {
     if (this.#saving) return
     this.#saving = setTimeout(() => {
       this.#saving = undefined
-      void this.#save().catch(() => hostWarn("cloud-conversations", "couldn't remember the cloud conversations", { stage: "save", outcome: "failed" }))
+      void this.#save().catch((error: Error) => hostWarn("cloud-conversations", "couldn't remember the cloud conversations", { error: error.message }))
     }, SAVE_MS)
     this.#saving.unref()
   }

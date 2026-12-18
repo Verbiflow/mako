@@ -175,29 +175,6 @@ catalog digest. A live owner, refusal or invalid permission precludes a saved an
 allows an early reader to retry after local verification. The remote protocol is unchanged.
 Older desks ignore the notification and an older host leaves the offline panel unavailable.
 
-#### Diagnosing a missing project, worktree or file
-
-Look for `workspace decision` in the host logs. Where a call carries a `correlationId`,
-match it to the transport log for that call. Background preparation can have no caller.
-The host folds the same operation, stage, outcome and reason for a minute. The next
-matching line reports the number suppressed. Counts and elapsed time describe the
-current decision. No path, grant, file contents or snapshot digest is needed.
-
-- `project-sync` separates an opt-out, a pending publication and a disconnected owner
-  from local checkout reuse, cloning and saving the project mapping. An unconfirmed
-  read leaves no proof that the owner received it.
-- On the owner, `worktree-snapshot` distinguishes a shared place, an ineligible journal,
-  a stale placement, missing permission, a busy capture and an unsupported checkout.
-  A successful capture can include a count of withheld items. With a Git base, a
-  withheld edit stops the capture.
-- On the viewer, `worktree-copy` reports queue limits and offline owners. An inventory
-  can verify successfully before the transfer fails. Only `install` with `outcome=ok`
-  confirms publication. `reused` counts blobs already available locally. A later
-  `reuse` records a verified saved copy opening.
-- `file-open` distinguishes a signed read, a retained transcript attachment, a workspace
-  read, saved text and an unchanged file from the local Git base. A withheld answer
-  can be a successful transport call.
-
 A definite refusal keeps the first message editable for that account, device and project. If the reply was
 lost, the desktop checks the original receipt, including after restart, before offering another send.
 

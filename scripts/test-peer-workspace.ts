@@ -116,7 +116,7 @@ async function verifyWorkspace(scratch: string) {
       await assert.rejects(read("mako:git-status", [], { source: { ...source, generation: 1 } }))
       await assert.rejects(read("mako:git-stage", [["new"]]))
       const refused: string[] = []
-      const stop = followHostLog(line => { if (line.scope === "peer-workspace") refused.push(String(line.fields?.reason)) })
+      const stop = followHostLog(line => { if (line.scope === "peer-workspace") refused.push(String(line.fields?.check)) })
       listed = false
       commands.length = 0
       for (const channel of ["mako:git-status", "mako:list-files"]) await assert.rejects(read(channel), /workspace changed/)
@@ -127,7 +127,7 @@ async function verifyWorkspace(scratch: string) {
       member.repoRoot = join(folder, "app")
       await assert.rejects(read("mako:git-status"), /workspace changed/)
       stop()
-      assert.deepEqual(refused, ["listing", "listing", "worktree-placement"])
+      assert.deepEqual(refused, ["listing", "listing", "worktree placement"])
       member.repoRoot = original
       const plain = join(scratch, "notes")
       await mkdir(plain)

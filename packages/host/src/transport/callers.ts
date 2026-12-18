@@ -61,9 +61,9 @@ export function callerOf(args: readonly unknown[], client: string, socket: Socke
 export function callerWords(caller: Caller, channel: string): string {
   switch (caller.kind) {
     case "desk": return "desk"
-    case "session": return caller.verified ? "session verified" : "session unverified"
-    case "apex": return "apex"
-    case "device": return caller.client === "web" ? "web" : caller.client === "desktop" ? "desktop" : "device"
+    case "session": return `session ${caller.session} ${caller.verified ? "verified" : "unverified"}`
+    case "apex": return `apex on device ${caller.device}`
+    case "device": return caller.client === "web" ? `web device ${caller.device}` : `${caller.client} ${caller.device}`
     case "machine": return "cloud machine"
     // The account relays a public API key's run as its own call (`mako:api-run-*`).
     case "account": return channel.startsWith("mako:api-run-") ? "api key" : "account"

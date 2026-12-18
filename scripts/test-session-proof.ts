@@ -71,11 +71,11 @@ try {
   assert.deepEqual(callerOf([apex], "web", undefined, checks), { kind: "session", session: "s-apex", verified: true }, "a Thread's own tools, called by the host's own code")
   assert.deepEqual(callerOf([{ kind: "agent", session: "s-gone" }], "web:1", carrying("s-gone"), checks), { kind: "session", session: "s-gone", verified: false }, "an archived or deleted Session's proof proves nothing")
   assert.equal(callerWords(callerOf([{ kind: "person" }], "web:1", undefined, checks), "mako:live-start"), "desk")
-  assert.equal(callerWords(callerOf([], "gateway:web:d-1", undefined, checks), "mako:live-start"), "web")
-  assert.equal(callerWords(callerOf([], "gateway:desktop:d-2", undefined, checks), "mako:live-start"), "desktop")
+  assert.equal(callerWords(callerOf([], "gateway:web:d-1", undefined, checks), "mako:live-start"), "web device d-1")
+  assert.equal(callerWords(callerOf([], "gateway:desktop:d-2", undefined, checks), "mako:live-start"), "desktop d-2")
   assert.equal(callerWords(callerOf([], "gateway:runtime:r-1", undefined, checks), "mako:live-start"), "cloud machine")
   assert.equal(callerWords(callerOf([], "gateway:runtime:gateway:t-1", undefined, checks), "mako:api-run-start"), "api key")
-  assert.equal(callerWords(callerOf([{ kind: "apex", device: "d-3", thread: "t", session: "s" }], "gateway:runtime:gateway:t-1", undefined, checks), "mako:agents-place"), "apex")
+  assert.equal(callerWords(callerOf([{ kind: "apex", device: "d-3", thread: "t", session: "s" }], "gateway:runtime:gateway:t-1", undefined, checks), "mako:agents-place"), "apex on device d-3")
   for (const channel of LEAD_ONLY) {
     assert.match(callerRefusal(channel, { kind: "session", session: "s-apex", verified: false }, "web:1") ?? "", /without its proof \(MAKO_SESSION_PROOF\)/, channel)
     assert.equal(callerRefusal(channel, { kind: "session", session: "s-apex", verified: true }, "web:1"), undefined)
@@ -102,7 +102,7 @@ try {
   const secret = "the brief's secret words"
   await assert.rejects(table.invoke("mako:agents-stop", [apex, { child: "other-fin", reason: secret }], "web:cli", false, undefined, {}), /without its proof/, "a Fin claiming its Apex can't stop the Apex's other Fins")
   assert.deepEqual(ran, [])
-  await table.invoke("mako:agents-stop", [apex, { child: "other-fin", reason: secret }], "web:cli", false, "9384d931-5cf3-46bc-87b5-7507a08a55a4", carrying("s-apex"))
+  await table.invoke("mako:agents-stop", [apex, { child: "other-fin", reason: secret }], "web:cli", false, "c-1", carrying("s-apex"))
   await table.invoke("mako:agents-send", [apex, { to: "fin", text: secret, clientKey: "k-1" }], "web:cli", false, undefined, {})
   await table.invoke("mako:agents-send", [apex, { to: "nobody", text: secret, clientKey: "k-2" }], "web:cli", false, undefined, carrying("s-apex"))
   await table.invoke("mako:agents-list", [apex, {}], "web:cli", false, undefined, {})
@@ -110,10 +110,10 @@ try {
   stopHearing()
   const said = lines.map(({ fields }) => fields)
   assert.deepEqual(said, [
-    { method: "mako:agents-stop", caller: "session unverified", outcome: "refused" },
-    { method: "mako:agents-stop", caller: "session verified", outcome: "done", correlationId: "9384d931-5cf3-46bc-87b5-7507a08a55a4" },
-    { method: "mako:agents-send", caller: "session unverified", outcome: "done" },
-    { method: "mako:agents-send", caller: "session verified", outcome: "refused" },
+    { method: "mako:agents-stop", caller: "session s-apex unverified", outcome: "refused" },
+    { method: "mako:agents-stop", caller: "session s-apex verified", outcome: "done", correlationId: "c-1" },
+    { method: "mako:agents-send", caller: "session s-apex unverified", outcome: "done" },
+    { method: "mako:agents-send", caller: "session s-apex verified", outcome: "refused" },
   ], "one line for each call that changes something, none for a read")
   const text = JSON.stringify(lines)
   assert.ok(!text.includes(secret) && !text.includes(keyed.prove("s-apex") ?? "-"), "never a value, never a proof")

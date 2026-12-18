@@ -49,7 +49,7 @@ routed = { handled: false }
 methods.handle("mako:live-cancel", () => { throw new Error("The conversation isn't open\nsecond line") })
 await assert.rejects(methods.invoke("mako:live-cancel", ["c"], "web", false), /isn't open/, "the caller still hears the failure")
 await assert.rejects(methods.invoke("mako:live-cancel", ["c"], "web", false))
-assert.deepEqual(said.map(({ message, channel, reason }) => [message, channel, reason]), [["a call failed", "mako:live-cancel", "failed"]], "said once, without exception text")
+assert.deepEqual(said.map(({ message, channel, reason }) => [message, channel, reason]), [["a call failed", "mako:live-cancel", "The conversation isn't open"]], "said once, by its first line")
 let now = 0
 const folded = new FailedCalls(() => now)
 folded.note("mako:x", { error: new Error("busy") })

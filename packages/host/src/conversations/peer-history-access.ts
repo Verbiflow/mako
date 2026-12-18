@@ -1,7 +1,6 @@
 import { FIN_PATH_LIMIT, type FinPath, type LiveHistoryChunk, type LiveHistoryRead } from "../contracts/live-history.js"
 import { NATIVE_AGENT_LIMIT } from "../contracts/native-agents.js"
 import type { FinGrant } from "../contracts/history-pages.js"
-import { historyReading, type GateReason } from "./owner-history-log.js"
 import { hostClient } from "../base/host-client.js"
 import { AdmissionRefusedError, PEER_REFUSALS } from "../contracts/host-connection.js"
 import type { LiveSummary } from "../contracts/live-conversations.js"
@@ -26,31 +25,20 @@ export interface PeerHistoryAccess {
 /** The compact list may omit an opted-out child alongside eligible overflow Fins. Check the
  * journal itself on its owner, even for details and subsequent parts of an already open view. */
 export function peerGrant(id: string, access: PeerHistoryAccess | undefined) {
-  const decision = grantFor(id, access)
-  return "reason" in decision ? undefined : decision
-}
-
-function withheld(reason: GateReason) {
-  return { reason }
-}
-
-// Never expose which publication check failed to the requesting device.
-function grantFor(id: string, access: PeerHistoryAccess | undefined) {
-  if (!access) return withheld("access-unavailable")
-  const { store, published, enrollment, hidden } = access
-  const placed = store.journalPlacement(id)
-  const summary = access.summary(id)
-  if (!placed) return withheld("unplaced")
-  if (!summary) return withheld("unlisted")
-  if (!published.threads.has(placed.thread)) return withheld("thread-unpublished")
-  if (!published.sessions.has(placed.session)) return withheld("session-unpublished")
-  if (!published.conversations.has(id) && id !== nativeConversation(placed.session)) return withheld("journal-unpublished")
-  if (archivedByKeys(liveArchiveKeys(summary), hidden, undefined)) return withheld("archived")
-  const { harness, nativeId } = summary.session
-  const execution = store.execution(placed.session)
-  if (execution && execution.state !== "here") return withheld("execution-away")
-  if (nativeId && published.natives.get(harness + "\n" + nativeId) !== placed.session) return withheld("native-owner")
-  return { enrollment, thread: placed.thread, session: placed.session, generation: execution?.generation, harness, nativeId }
+  if (access) {
+    const { store, published, enrollment, hidden } = access
+    const placed = store.journalPlacement(id)
+    const summary = access.summary(id)
+    if (placed && summary && published.threads.has(placed.thread) && published.sessions.has(placed.session) &&
+        (published.conversations.has(id) || id === nativeConversation(placed.session)) &&
+        !archivedByKeys(liveArchiveKeys(summary), hidden, undefined)) {
+      const { harness, nativeId } = summary.session
+      const execution = store.execution(placed.session)
+      if ((!execution || execution.state === "here") &&
+          (!nativeId || published.natives.get(harness + "\n" + nativeId) === placed.session))
+        return { enrollment, thread: placed.thread, session: placed.session, generation: execution?.generation, harness, nativeId }
+    }
+  }
 }
 
 /** A stale roster cannot authorize a child whose journal was withdrawn or moved. */
@@ -74,20 +62,15 @@ function sameEdge(access: PeerHistoryAccess, parent: { thread: string; session: 
   return edge && !edge.remote && !edge.placed && edge.parent === parent.thread && edge.parentSession === parent.session
 }
 
-type Denied = (stage: "owner.access" | "owner.recheck", reason: GateReason) => void
-
-function checkPath(access: PeerHistoryAccess | undefined, id: string, via: FinPath, refuse: (reason: GateReason, message: string) => never) {
-  const placement = PEER_REFUSALS.placement
-  if (!access || via.at(-1)?.conversation !== id) return refuse("path-target", placement)
+function checkPath(access: PeerHistoryAccess | undefined, id: string, via: FinPath) {
+  if (!access || via.at(-1)?.conversation !== id) throw new AdmissionRefusedError(PEER_REFUSALS.placement)
   const threads = new Set<string>()
   for (const [index, hop] of via.entries()) {
-    const actual = grantFor(hop.conversation, access)
-    if ("reason" in actual) return refuse(actual.reason, PEER_REFUSALS.sharing)
-    if (threads.has(hop.thread)) return refuse("path-loop", placement)
-    if (hop.thread !== actual.thread || hop.session !== actual.session) return refuse("path-placement", placement)
-    if (hop.harness !== actual.harness || hop.nativeId !== actual.nativeId) return refuse("path-identity", placement)
-    if (hop.generation !== (actual.generation ?? 1)) return refuse("path-generation", placement)
-    if (index > 0 && !sameEdge(access, via[index - 1], hop.thread)) return refuse("path-edge", placement)
+    const actual = peerGrant(hop.conversation, access)
+    if (!actual) throw new AdmissionRefusedError(PEER_REFUSALS.sharing)
+    if (threads.has(hop.thread) || hop.thread !== actual.thread || hop.session !== actual.session ||
+        hop.harness !== actual.harness || hop.nativeId !== actual.nativeId || hop.generation !== (actual.generation ?? 1) ||
+        index > 0 && !sameEdge(access, via[index - 1], hop.thread)) throw new AdmissionRefusedError(PEER_REFUSALS.placement)
     threads.add(hop.thread)
   }
 }
@@ -98,12 +81,8 @@ export async function readPeerChunk(access: (() => PeerHistoryAccess | undefined
   read: (published?: SessionPublication, grant?: FinGrant) => Promise<LiveHistoryChunk>): Promise<LiveHistoryChunk> {
   const via = "via" in input ? input.via : undefined
   if (!access || !hostClient().startsWith("gateway:desktop:")) return read()
-  const started = performance.now()
-  const denied: Denied = (stage, reason) => historyReading(access, input, started, { stage, outcome: "refused", reason })
-  if (via && input.kind !== "part" && (!("passive" in input) || input.passive !== "peer")) {
-    denied("owner.access", "path-mode")
+  if (via && input.kind !== "part" && (!("passive" in input) || input.passive !== "peer"))
     throw new AdmissionRefusedError(PEER_REFUSALS.placement)
-  }
   const frame = await readPeerHistory(access, id, (published, current) => {
     if (!current || input.kind !== "snapshot" || input.passive !== "peer" || (via?.length ?? 1) >= FIN_PATH_LIMIT) return read(published)
     const parent = current.store.journalPlacement(id)
@@ -117,30 +96,21 @@ export async function readPeerChunk(access: (() => PeerHistoryAccess | undefined
       if (grant && grant.thread === thread && grant.session === session && grant.harness === harness && grant.nativeId === nativeId)
         return { generation: grant.generation ?? 1, branch }
     })
-  }, via, denied)
-  if (input.kind !== "part" && frame.data.length) historyReading(access, input, started, {
-    stage: "owner.delivery", outcome: "returned", reason: frame.next === null ? "single" : "multipart",
-  })
+  }, via)
   return via ? { ...frame, verifiedPath: true } : frame
 }
 
-export async function readPeerHistory<T>(access: (() => PeerHistoryAccess | undefined) | undefined, id: string, read: (published?: SessionPublication, current?: PeerHistoryAccess) => Promise<T>, via?: FinPath, denied?: Denied): Promise<T> {
+export async function readPeerHistory<T>(access: (() => PeerHistoryAccess | undefined) | undefined, id: string, read: (published?: SessionPublication, current?: PeerHistoryAccess) => Promise<T>, via?: FinPath): Promise<T> {
   if (!access || !hostClient().startsWith("gateway:desktop:")) return read()
-  let stage: Parameters<Denied>[0] = "owner.access"
-  const refuse = (reason: GateReason, message: string): never => {
-    denied?.(stage, reason)
-    throw new AdmissionRefusedError(message)
-  }
   const current = access()
-  const before = grantFor(id, current)
-  if ("reason" in before) return refuse(before.reason, PEER_REFUSALS.sharing)
-  if (via) checkPath(current, id, via, refuse)
+  const before = peerGrant(id, current)
+  if (!before) throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
+  if (via) checkPath(current, id, via)
   const answer = await read(current?.published, current)
-  stage = "owner.recheck"
   const latest = access()
-  if (via) checkPath(latest, id, via, refuse)
-  const after = grantFor(id, latest)
-  if ("reason" in after) return refuse(after.reason, PEER_REFUSALS.sharing)
-  if (JSON.stringify(before) !== JSON.stringify(after)) return refuse("grant-changed", "This conversation moved. Open it again from its Thread.")
+  if (via) checkPath(latest, id, via)
+  const after = peerGrant(id, latest)
+  if (!after) throw new AdmissionRefusedError("This conversation is no longer shared by this device.")
+  if (JSON.stringify(before) !== JSON.stringify(after)) throw new AdmissionRefusedError("This conversation moved. Open it again from its Thread.")
   return answer
 }

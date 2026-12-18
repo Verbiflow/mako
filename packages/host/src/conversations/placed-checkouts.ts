@@ -13,7 +13,7 @@ import { checkName, nameKey } from "../base/portable-names.js"
 import { absolutePath, insideOf, kept, separatorOf, within } from "../base/path-style.js"
 import { errorMessage } from "../base/error-message.js"
 import { UnlistedProjectSigner, checkoutFailure, isolatedProjectGit, populateProjectClone, projectClone, projectOutput, projectSpace } from "../base/project-clone.js"
-import { workspaceLog } from "../base/workspace-log.js"
+import { hostLog, hostWarn } from "../base/host-log.js"
 
 /** How long a clone for a placed Fin may take before it's given up. */
 const CLONE_MS = 15 * 60_000
@@ -243,7 +243,7 @@ export class PlacedCheckouts {
       await this.deps.git.run({ cwd: this.deps.projects, args: ["ls-remote", "--quiet", "--", remote, "HEAD"], timeoutMs: REACH_MS })
       return { reachable: true }
     } catch (error) {
-      workspaceLog(this.deps.git).note("project-sync", "source", "failed", "unavailable")
+      hostLog("agents", "a remote couldn't be reached from this device", { remote: key, error: errorMessage({ error }) })
       return { refused: `Git can't reach it from here (${errorMessage({ error })}). Give this device access to the remote, then try again.` }
     }
   }
@@ -281,10 +281,7 @@ export class PlacedCheckouts {
       if (!project) continue
       const holds = await mapLimit(present, LOOKUP_LIMIT, ({ path, key }) => this.matches(join(folder, path), key, kept(join(project, path)), signal))
       if (!holds.every(Boolean)) continue
-      if (present.length === slots.length) {
-        if (access?.preparation) workspaceLog(this.deps.git).note("project-sync", "reuse", "ok", undefined, { repositories: slots.length })
-        return { folder }
-      }
+      if (present.length === slots.length) return { folder }
       // Only reuse objects from one matching subset. Never combine independent or mismatched projects.
       const found = await discoverRepositories(project)
       if (!found.limited && found.roots.length === present.length && present.every(slot => found.roots.includes(join(project, slot.path))))
@@ -298,7 +295,6 @@ export class PlacedCheckouts {
     const key = remoteKey(remote)
     return this.once(JSON.stringify([peer, key]), access, async () => {
       const held = await this.held(key, access?.preparation?.signal)
-      if (held && access?.preparation) workspaceLog(this.deps.git).note("project-sync", "reuse", "ok", undefined, { repositories: 1 })
       return held ? { folder: held } : this.clone(key.split("/").at(-1) ?? "project", [{ remote, path: "" }], access, peer)
     })
   }
@@ -374,10 +370,7 @@ export class PlacedCheckouts {
   private async clone(name: string, members: readonly Member[], access: DesktopGitAccess | undefined, peer: boolean, sources?: ReadonlyMap<string, string>): Promise<Found> {
     const preparation = access?.preparation
     const signal = preparation?.signal
-    if (preparation && !preparation.canClone) {
-      workspaceLog(this.deps.git).note("project-sync", "checkout", "skipped", "missing-permission")
-      return { refused: "Review this project before cloning it here." }
-    }
+    if (preparation && !preparation.canClone) return { refused: "Review this project before cloning it here." }
     const check = async () => {
       signal?.throwIfAborted()
       if (access && !await access.current()) throw new Error("The project changed. Reopen it and check its repositories.")
@@ -454,7 +447,7 @@ export class PlacedCheckouts {
         for (let n = 2; await lstat(folder).then(() => true, missing); n += 1) folder = join(this.deps.projects, `${base}-${n}`)
         await check()
         await rename(making, folder)
-        workspaceLog(this.deps.git).note("project-sync", "checkout", "ok", undefined, { repositories: members.length, started: began })
+        hostLog("agents", "cloned a project", { repositories: members.length, ...!signal && { folder }, ms: Math.round(performance.now() - began) })
         return { folder }
       } finally {
         await rm(privateDir, { recursive: true, force: true })
@@ -467,9 +460,8 @@ export class PlacedCheckouts {
         if (attempts === 1) throw error
       }
       const message = errorMessage({ error })
-      workspaceLog(this.deps.git).note("project-sync", "checkout", "failed", signal?.aborted ? "stale-placement" : "unavailable",
-        { repositories: members.length, started: began })
       if (signal) return { refused: checkoutFailure(message) ?? "The project is not ready on this device." }
+      hostWarn("agents", "a project couldn't be cloned", { project: base, error: message })
       const failure = checkoutFailure(message)
       if (failure) return { refused: failure }
       return { refused: "git clone failed (" + message + "). Clone it on this device, or give this device access to " + (members.length > 1 ? "the remotes." : "the remote.") }

@@ -53,7 +53,6 @@ import { threadArchiveKey, type ArchiveAnswer, type ArchiveCommand, type CloudAr
 import type { ArchivedThread, ListedSession } from "@mako/protocol/thread-listing"
 import type { LiveSummary } from "./contracts/live-conversations.js"
 import type { Domain } from "./base/host-domains.js"
-import { workspaceLog } from "./base/workspace-log.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
 import { ToolRefusals } from "./base/tool-refusals.js"
 import { errorMessage } from "./base/error-message.js"
@@ -4537,11 +4536,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
             grant.device !== source.device || grant.scope.kind !== "thread" || grant.scope.thread !== thread) throw new Error(denied)
         const enabled = await cloudConversations?.worktreePermission(snapshot.request)
         const allowed = async () => {
-          if (!enabled?.() || await cloudHandOffs?.checkpointsOff(folder)) {
-            workspaceLog(git).note("worktree-snapshot", "source", "skipped", enabled ? "opt-out" : "unavailable")
-            return false
-          }
-          if (!deviceTrust.trust.deviceToolCaller(device, caller.key, thread)) return false
+          if (!enabled?.() || await cloudHandOffs?.checkpointsOff(folder) || !deviceTrust.trust.deviceToolCaller(device, caller.key, thread)) return false
           const now = Date.now()
           return recentWorktree(activity, now) && deviceTrust.access.elsewhere() &&
             deviceTrust.trust.operationAllowed(grant) && sessions.listed()?.some(row =>

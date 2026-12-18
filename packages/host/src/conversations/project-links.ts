@@ -5,7 +5,6 @@ import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { z } from "zod"
 import type { Json } from "@mako/protocol"
 import type { Git } from "@mako/git"
-import { WorkspaceRefusal } from "../base/workspace-log.js"
 import { nameOf } from "../base/path-style.js"
 import type { ProjectPreview, ProjectRequest, ProjectSyncScope } from "../contracts/synced-project.js"
 import { worktreePathKey } from "../contracts/worktree-paths.js"
@@ -57,9 +56,7 @@ export class ProjectLinks {
       }
       const enabled = async (owner: string, root: string) => {
         check()
-        if (!await this.enabled(source.account, device, owner, root))
-          throw new WorkspaceRefusal("Project sync stopped.", signal.aborted ? "stale-placement" : "opt-out")
-        check()
+        check(await this.enabled(source.account, device, owner, root))
       }
       await enabled(source.device, folder)
       check(!this.changing.has(from))

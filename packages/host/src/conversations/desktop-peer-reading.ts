@@ -6,8 +6,6 @@ import { retainedCapture } from "./retained-pages.js"
 import type { ClientSession } from "@mako/protocol"
 import { LISTED_FINS, LISTED_PER_OWNER, type ListedSession } from "@mako/protocol/thread-listing"
 import type { CloudAccount } from "../usage/index.js"
-import { hostCorrelation } from "../base/host-client.js"
-import { foregroundRead, type ForegroundRead } from "./peer-reading-diagnostics.js"
 import { hostWarn } from "../base/host-log.js"
 import { gatewayHostCalls, sendWithRepeats } from "../contracts/gateway-host-calls.js"
 import { AdmissionRefusedError, PEER_REFUSALS, type PeerRefusal } from "../contracts/host-connection.js"
@@ -32,7 +30,7 @@ interface DesktopOptions {
 
 type Viewers = Map<string, "offline" | "recovering" | "preview">
 type Grant = { current: string; devices: readonly { id: string; kind?: string }[] }
-type Head = { observation: ForegroundRead; row: PeerReadingRow; read: number; current?: () => boolean; prior?: Confirmed; restored?: () => boolean }
+type Head = { row: PeerReadingRow; read: number; current?: () => boolean; prior?: Confirmed; restored?: () => boolean }
 type Confirmed = { token: string; epoch: string; revision: number; current(): boolean }
 const OwnerPage = z.lazy(() => z.object({ copy: z.never().optional(), blocks: z.array(z.unknown()), requests: z.array(z.unknown()) }))
 const WatchedPage = z.lazy(() => z.object({ history: z.object({ token: z.uuid() }) }))
@@ -74,7 +72,7 @@ export class DesktopPeerReading {
         else if (row) this.answers(row).count++
         options.accessChanged(key.conversation, refusal)
       },
-      read: async (key, input, signal, correlationId) => {
+      read: async (key, input, signal) => {
         const { deviceId, session } = await options.connected()
         signal.throwIfAborted()
         if (deviceId !== this.#local || !this.authorized(key)) return
@@ -82,7 +80,7 @@ export class DesktopPeerReading {
         const runtime = "d-" + key.device
         // live-read already returns a page. It needs no second request to page a whole result.
         const send = gatewayHostCalls(session, { runtimeId: runtime, passive: true,
-          actor: { kind: "client", client: "desktop", deviceId } }).call("mako:live-read", [key.conversation, input], correlationId)
+          actor: { kind: "client", client: "desktop", deviceId } }).call("mako:live-read", [key.conversation, input])
         const value = await sendWithRepeats("mako:live-read", (attempt, deadline) =>
           send(attempt, deadline ? AbortSignal.any([deadline, signal]) : signal), { runtime, passive: true })
         return decodeRuntimeValue(value)
@@ -92,11 +90,7 @@ export class DesktopPeerReading {
 
   static open(options: DesktopOptions) {
     try { return new DesktopPeerReading(options) }
-    catch {
-      hostWarn("peer-reading", "Could not open the local reading cache.", {
-        correlationId: null, op: "peer-reading", stage: "open", outcome: "failed",
-      })
-    }
+    catch { hostWarn("peer-reading", "Could not open the local reading cache.") }
   }
 
   sameProfile(account: string, device: string): boolean {
@@ -289,7 +283,6 @@ export class DesktopPeerReading {
   }
 
   gap(id?: string): void {
-    this.#window.diagnostics.transition("gap")
     if (id) {
       const held = this.#rows.get(id)
       if (held) this.#publish({ ...held, revision: crypto.randomUUID() })
@@ -504,9 +497,7 @@ export class DesktopPeerReading {
     // A new subscription cannot reuse this answer on its own. An owner response
     // confirming the exact token can bind it to the new subscription again.
     const prior = input?.kind === "snapshot" && input.ifCurrent ? this.#confirmed.get(row) : undefined
-    const head = input?.kind === "part" ? this.#pending.get(input.record) : {
-      row, read: this.#window.beginRead(), current, prior, restored, observation: foregroundRead(hostCorrelation(), !input),
-    }
+    const head = input?.kind === "part" ? this.#pending.get(input.record) : { row, read: this.#window.beginRead(), current, prior, restored }
     if (head && input?.kind !== "part") {
       this.answers(row).issued = head.read
       this.#confirmed.delete(row)
@@ -514,16 +505,16 @@ export class DesktopPeerReading {
     if (!head) return
     const observe = (value: EncodedValue) => {
       const latest = this.#rows.get(id)
-      if (!value || value.length > 2 * 1024 * 1024 || !latest || !this.authorized(latest)) return this.#window.diagnostics.count("dropped")
+      if (!value || value.length > 2 * 1024 * 1024 || !latest || !this.authorized(latest)) return
       // A stream frame can reach us before its page. Only a read for the same
       // listing can still prove delivery, and the page must cover that frame.
-      if (latest !== head.row && (!head.restored || this.answers(head.row) !== this.answers(latest))) return this.#window.diagnostics.count("superseded")
+      if (latest !== head.row && (!head.restored || this.answers(head.row) !== this.answers(latest))) return
       try {
         if (!input) return this.#observe(head, value)
         const chunk = LiveHistoryChunkSchema.parse(decodeRuntimeValue(value))
         if (input.kind === "part" && (chunk.record !== input.record || chunk.offset !== input.offset)) return
         this.#part(head, chunk)
-      } catch { this.#window.diagnostics.count("dropped") }
+      } catch { /* Older builds can still answer a foreground read without a cacheable page. */ }
     }
     return { observe, resume: this.#window.deferHead(row) }
   }
@@ -564,7 +555,6 @@ export class DesktopPeerReading {
     // A quiet listing pauses cache work. Only a complete, current owner page can
     // override that notice, even if the passive check succeeded for a sibling.
     if (head.restored) {
-      this.#window.diagnostics.count("restore")
       const latest = this.current(row.conversation)
       if (!latest || this.answers(row).issued !== read || !OwnerPage.safeParse(snapshot).success ||
           !peerIdentity(latest, snapshot)?.epoch || !head.restored()) return
@@ -572,8 +562,7 @@ export class DesktopPeerReading {
       return
     }
     const same = head.prior && Unchanged.safeParse(snapshot).data
-    if (!same) this.#window.observe(this.#effective(row), snapshot, read, head.observation)
-    else this.#window.diagnostics.count("unchanged")
+    if (!same) this.#window.observe(this.#effective(row), snapshot, read)
     if (!current?.() || this.answers(row).issued !== read || !this.#eligible(row)) return
     if (same && head.prior) {
       if (same.token === head.prior.token && same.revision === head.prior.revision && same.epoch === head.prior.epoch &&

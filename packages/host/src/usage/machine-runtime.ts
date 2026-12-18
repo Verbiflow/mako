@@ -33,9 +33,7 @@ import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAc
 import type { GitHubPerson } from "../contracts/github-person.js"
 import { AgentMessageSchema, DESKTOP_AGENT_OLDER, DESKTOP_OFF, MACHINE_AGENT_PROTOCOL, type AgentMessage, type MachineDesktopAnswer, type ArtifactCapState, type CarriedFile, type HostMessage, type MachineRuntimeState, type MachineRefresh, type PreparedSetup } from "../contracts/machine-agent.js"
 import type { RuntimeEvent, RuntimeEventChannel } from "../contracts/runtime-value.js"
-import { sampledTrace } from "../contracts/correlation.js"
-import { operationFields, replyFields } from "../contracts/gateway-host-calls.js"
-import { OperationLog, CarriedOperations, gatewayCompactLine, gatewayEventLine, hostOperationHandler, type DirectSink, type HostInvoke, PortRelay, serveHostThroughGateway, SshRelay } from "../transport/index.js"
+import { CarriedOperations, gatewayCompactLine, gatewayEventLine, hostOperationHandler, type DirectSink, type HostInvoke, PortRelay, serveHostThroughGateway, SshRelay } from "../transport/index.js"
 import { appPorts } from "./app-ports.js"
 import { CloudLink, type CloudLinkEnding, type CloudLinkState } from "./cloud-link.js"
 import { ACTIVITY_HEARTBEAT_MS } from "@mako/protocol"
@@ -210,8 +208,6 @@ export class MachineRuntime {
   #link: Link | undefined
   #threads: RuntimeThreads | undefined
   /** The operations the agent carried as the machine woke, each run once whichever way it came (`#carriedOperation`). */
-  readonly #carriedLog = new OperationLog("machine")
-  readonly #handleCarried: ReturnType<typeof hostOperationHandler>
   readonly #carriedOperations = new CarriedOperations()
   #cloud: CloudLink | undefined
   #served: ServedRuntime | undefined
@@ -270,7 +266,6 @@ export class MachineRuntime {
 
   constructor(options: MachineRuntimeOptions) {
     this.#options = options
-    this.#handleCarried = hostOperationHandler({ invoke: options.invoke, route: "carried" })
     this.#now = options.now ?? Date.now
     this.#numbers = new FileNumbers(join(options.dataRoot, "cloud", "machine-numbers.json"))
     this.#state = { link: "none", since: this.#iso(), enrolls: 0, threads: [], events: { emitted: 0, invalidated: 0, dropped: 0 }, resumes: 0, signIns: [] }
@@ -365,8 +360,7 @@ export class MachineRuntime {
     const compact = compactLine === undefined ? undefined : Payload.encoded(compactLine)
     // A sampled update's trace rides as the event's correlation ID, which the Thread logs and gives each reader.
     for (const { threadId } of claims) threads.emit(threadId, payload, event.trace, compact)
-    const trace = sampledTrace(event.trace)
-    if (trace) hostLog("sync", "traced update sent", { trace })
+    if (event.trace) hostLog("sync", "traced update sent", { trace: event.trace, conversation: event.conversation })
     this.#state.events.emitted += 1
     this.#changed()
   }
@@ -460,12 +454,15 @@ export class MachineRuntime {
       const operation = decodeOperation(message.operation)
       operationId = operation.id
       const current = this.#threads?.generation(message.threadId)
-      if (operation.target.kind !== "thread" || operation.target.threadId !== message.threadId || current !== message.generation) {
+      if (operation.target.kind !== "thread" || operation.target.threadId !== message.threadId || current !== message.generation)
         reply = { v: PROTOCOL_VERSION, id: operation.id, ok: false, problem: problem("fenced", "This runtime doesn't run the Thread under that generation", operation.correlationId, "not-applied", { status: 409, generation: current ?? 0 }) }
-        this.#carriedLog.warn("refused operation", { ...operationFields(operation), ...replyFields(reply), stage: "receive", route: "carried" })
-      } else reply = await this.#carriedOperations.run(operation, this.#handleCarried)
-    } catch {
-      this.#carriedLog.warn("a carried operation couldn't be read", { route: "carried", stage: "receive", outcome: "refused", reason: "bad-request" })
+      else {
+        const began = this.#now()
+        reply = await this.#carriedOperations.run(operation, hostOperationHandler({ invoke: this.#options.invoke }))
+        hostLog("machine", "ran an operation carried as the machine woke", { op: operation.op, correlationId: operation.correlationId, ok: reply.ok, ms: this.#now() - began })
+      }
+    } catch (error) {
+      hostWarn("machine", "a carried operation couldn't be read", { error: errorMessage({ error }) })
       reply = { v: PROTOCOL_VERSION, id: operationId, ok: false, problem: problem("bad-request", "The carried operation couldn't be read", operationId, "not-applied", { status: 400 }) }
     }
     this.#send({ type: "carried-reply", id: message.id, reply: encodeReply(reply) })

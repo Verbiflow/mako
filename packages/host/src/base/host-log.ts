@@ -9,7 +9,6 @@ import {
   type LogLevel,
 } from "@mako/sessions/process-log"
 import { hostCorrelation } from "./host-client.js"
-import { safeCorrelation } from "../contracts/correlation.js"
 import { topic } from "./topic.js"
 import { maskWritten } from "./written-mask.js"
 
@@ -139,23 +138,16 @@ export function installHostLog(
   return log
 }
 
-// Old clients can send free-form correlation values. Keep those on the wire only.
-// An explicit ID belongs to a nested call, so never substitute the outer ID when it is invalid.
-function requestFields(fields?: HostLogFields): HostLogFields | undefined {
-  const explicit = fields?.correlationId
-  const id = explicit === undefined ? hostCorrelation() : String(explicit)
-  if (id === undefined) return fields
-  if (safeCorrelation(id)) return explicit === undefined ? { ...fields, correlationId: id } : fields
-  if (explicit === undefined) return fields
-  const clean = { ...fields }
-  delete clean.correlationId
-  return clean
-}
-
 /** A line written while a call runs names that call, so one request's lines are found together. */
 function say(level: HostLogLevel, scope: string, message: string, fields?: HostLogFields): void {
   if (!lines.heard) return
-  lines.publish({ level, scope, message, fields: requestFields(fields) })
+  const correlationId = hostCorrelation()
+  lines.publish({
+    level,
+    scope,
+    message,
+    fields: correlationId && fields?.correlationId === undefined ? { ...fields, correlationId } : fields,
+  })
 }
 
 export function hostLog(scope: string, message: string, fields?: HostLogFields): void {

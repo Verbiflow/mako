@@ -2,7 +2,7 @@ import type { Git } from "@mako/git"
 import type { Json } from "@mako/protocol"
 import type { ReportedSession } from "@mako/protocol/thread-listing"
 import { AdmissionRefusedError, peerReadRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
-import { workspaceLog, workspaceFailure, type WorkspaceReason } from "../base/workspace-log.js"
+import { hostLog, hostWarn } from "../base/host-log.js"
 import { hostClient } from "../base/host-client.js"
 import type { ThreadStore } from "../threads/index.js"
 import type { PeerHistoryAccess } from "./peer-history-access.js"
@@ -46,31 +46,18 @@ export function publishedProject({ source, folder }: ProjectRequest, account: st
 export async function desktopProjectSource(project: Pick<ProjectDesktop, "current" | "git">, links: ProjectLinks,
   access: () => PeerHistoryAccess | undefined, store: ThreadStore, request: ProjectRequest, mode?: "candidate" | "paired" | "sync") {
   const { source, folder } = request
-  const enabled = async () => {
-    const allowed = await links.enabled(source.account, source.device, source.device, folder)
-    if (!allowed) workspaceLog(project.git).note("project-sync", "source", "skipped", "opt-out")
-    return allowed
-  }
+  const enabled = () => links.enabled(source.account, source.device, source.device, folder)
   const current = await project.current(request)
   if (mode === "sync" && current !== false) {
     if (!hostClient().startsWith("gateway:desktop:")) throw new Error("Open the project on a paired desktop.")
     if (!await enabled()) return null
     if (current === undefined) return { publicationPending: true }
   }
-  if (!current) {
-    workspaceLog(project.git).note("project-sync", "source", "refused", "stale-placement")
-    throw new Error(unavailable)
-  }
-  const members = await (mode && mode !== "sync"
-    ? withPublishedProject(access, store, request, () => links.identity(project.git, folder, mode === "candidate"))
-    : readProjectSource(project.git, access, store, request)).catch(error => {
-    workspaceLog(project.git).note("project-sync", "source", "refused", workspaceFailure({ error }, "unsupported-checkout"))
-    throw error
-  })
-  if (!await project.current(request)) {
-    workspaceLog(project.git).note("project-sync", "source", "refused", "stale-placement")
-    throw new Error("The project’s device changed.")
-  }
+  if (!current) throw new Error(unavailable)
+  const members = mode && mode !== "sync"
+    ? await withPublishedProject(access, store, request, () => links.identity(project.git, folder, mode === "candidate"))
+    : await readProjectSource(project.git, access, store, request)
+  if (!await project.current(request)) throw new Error("The project’s device changed.")
   if (mode === "sync") return await enabled() ? { sync: members } : null
   return members
 }
@@ -92,10 +79,12 @@ export class ProjectSync {
         let pending: "retry" | "withheld" | SignerWait | undefined
         const folder = await this.prepare(request, { current, signal, resume, wait(missing) {
           pending = missing
-          workspaceLog(desktop.git).note("project-sync", "checkout", "deferred", "signer")
         }, retry(reason) {
           pending = reason === "withheld" ? "withheld" : "retry"
-        } }).catch(() => undefined)
+          hostLog("project-sync", "Project preflight deferred", { reason })
+        } }).catch(() => {
+          if (!signal.aborted) hostLog("project-sync", "Project preparation stopped", { stage: "placement-or-policy" })
+        })
         return pending ?? !!folder
       },
     })
@@ -188,7 +177,7 @@ export class ProjectSync {
         const now = project.account()
         const identity = github && now?.status === "signed-in" && now.account.githubId === github ? github : null
         await this.links.remember(request, approved, result.folder, identity).catch(() =>
-          workspaceLog(project.git).note("project-sync", "mapping", "failed", "unavailable"))
+          hostWarn("threads", "The project opened but its sidebar grouping could not be saved."))
         project.changed(request.source.conversation)
       }
       return result
@@ -205,13 +194,11 @@ export class ProjectSync {
     wait?(missing: SignerWait): void
   }) {
     const { source, folder } = request
-    const started = performance.now()
     const { desktop, links } = this
     const policy = links.signal()
     const active = recent ? AbortSignal.any([recent.signal, policy]) : policy
     const state = desktop.account()
-    if (state?.status !== "signed-in" || state.account.id !== source.account || state.connection !== "connected")
-      return workspaceLog(desktop.git).note("project-sync", "prepare", "skipped", "offline")
+    if (state?.status !== "signed-in" || state.account.id !== source.account || state.connection !== "connected") return
     const device = state.device.id
     const valid = () => {
       const now = desktop.account()
@@ -219,28 +206,16 @@ export class ProjectSync {
         now.account.id === source.account && now.device.id === device && now.account.githubId === state.account.githubId
     }
     const destination = async () => {
-      let reason: WorkspaceReason = "stale-placement"
-      try {
-        if (!valid()) throw new Error("Project sync stopped.")
-        if (!await links.enabled(source.account, device, source.device, folder)) {
-          if (!active.aborted) reason = "opt-out"
-          throw new Error("Project sync stopped.")
-        }
-        if (await desktop.destination(request) !== device || !valid()) throw new Error("Project sync stopped.")
-        return device
-      } catch (error) {
-        workspaceLog(desktop.git).note("project-sync", "placement", "skipped", workspaceFailure({ error }, reason), { started })
-        throw error
-      }
+      if (!valid() || !await links.enabled(source.account, device, source.device, folder) ||
+          await desktop.destination(request) !== device || !valid()) throw new Error("Project sync stopped.")
+      return device
     }
     await destination()
     // The helper also reads the source again after cloning. Only the first read can schedule another attempt.
     let initial = true
-    let stage: "owner" | "verification" | "checkout" = "owner"
-    let failure: WorkspaceReason | undefined
-    let deferred: Preflight | undefined
+    let stage = "owner"
     const defer = (reason: Preflight) => {
-      deferred = reason
+      stage = "deferred"
       recent?.retry?.(reason)
     }
     const result = await prepareSyncedProject(desktop.git, this.checkouts, request, destination,
@@ -250,23 +225,18 @@ export class ProjectSync {
         if (!preflight) stage = "verification"
         try {
           const reply = await desktop.read(request, "sync")
-          if (!isJsonObject(reply)) {
-            failure = reply === null ? "opt-out" : "unavailable"
-            return
-          }
+          if (!isJsonObject(reply)) return
           if (preflight && recent?.signal.aborted && (reply.publicationPending === true || Array.isArray(reply.sync))) {
             defer("foreground")
             return
           }
           if (reply.publicationPending === true) {
-            failure = "publication"
             if (preflight && valid()) defer("publication")
             return
           }
           if (preflight && Array.isArray(reply.sync)) stage = "checkout"
           return reply.sync
         } catch (error) {
-          failure = workspaceFailure({ error })
           if (!preflight || !recent || !valid()) return
           if (error instanceof RuntimeDisconnectedError) {
             if (!error.unconfirmed) defer("connection")
@@ -274,20 +244,15 @@ export class ProjectSync {
           return
         }
       }, preview => links.approved(request, preview, state.account.githubId, recent ? "recent" : "preview"), active, recent)
-    if (!result) return workspaceLog(desktop.git).note("project-sync", stage, deferred ? "deferred" : "skipped",
-      failure ?? deferred ?? (active.aborted ? "stale-placement" : "unverified"), { started })
-    if (!await links.enabled(source.account, device, device, result.folder))
-      return workspaceLog(desktop.git).note("project-sync", "mapping", "skipped", active.aborted ? "stale-placement" : "opt-out", { started })
-    if (!await links.automatic(request, device, result.folder, result.repositories, state.account.githubId))
-      return workspaceLog(desktop.git).note("project-sync", "mapping", "skipped", "unverified", { started })
+    if (!result || !await links.enabled(source.account, device, device, result.folder) ||
+        !await links.automatic(request, device, result.folder, result.repositories, state.account.githubId)) {
+      if (recent && stage !== "deferred" && !active.aborted) hostLog("project-sync", "Project preparation stopped", { stage: result ? "mapping" : stage })
+      return
+    }
     await destination()
-    await links.remember(request, { device, repositories: result.repositories, github: false }, result.folder).catch(error => {
-      workspaceLog(desktop.git).note("project-sync", "mapping", "failed", "unavailable", { started })
-      throw error
-    })
-    if (!valid()) return workspaceLog(desktop.git).note("project-sync", "mapping", "skipped", "stale-placement", { started })
+    await links.remember(request, { device, repositories: result.repositories, github: false }, result.folder)
+    if (!valid()) return
     desktop.changed(source.conversation)
-    workspaceLog(desktop.git).note("project-sync", "prepare", "ok", undefined, { started, repositories: result.repositories.length })
     return result.folder
   }
 }

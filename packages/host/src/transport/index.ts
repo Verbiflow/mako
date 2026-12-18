@@ -17,4 +17,3 @@ export { invokeRuntime, invokeRuntimeEncoded, jsonBody, probeRuntime, runtimeFil
 export { drawHostPipe, publishHostPipe, publishedHostPipe, retractHostPipe, runtimeIdentity, windowsRuntimeDirectory } from "./pipe.js"
 export { AGENT_VIEWS_CLIENT, appDataFolder, clientRoot, ensureRuntime, runtimeDataRoot, runtimeLocation } from "./service.js"
 export { SocketPeers, peerMatters, peerRefusal, AGENT_DOORS, lineageOf, type PeerAgent, type SocketPeer } from "./socket-peer.js"
-export { OperationLog } from "./operation-log.js"

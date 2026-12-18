@@ -1,5 +1,4 @@
 import { copyRefusals } from "../contracts/copy-history.js"
-import { WorkspaceLog } from "../base/workspace-log.js"
 import { readPeerWorkspace, type WorkspacePermission } from "./peer-workspace.js"
 import type { PeerWorkspaceRead, ProjectPreview, ProjectRequest, ProjectSyncScope, SavedWorktreeReply, SavedWorktreeRequest } from "../contracts/synced-project.js"
 import { desktopProjectSource, type ProjectSync } from "./project-sync.js"
@@ -1377,7 +1376,6 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const location = placement && conversations.agents ? finLocation(placement, conversations.agents.roster(parent), thread) : null
     return peerLocation(deps.peerHistory, parent, location)
   }
-  const workspaceLog = new WorkspaceLog()
   const artifacts = new PeerArtifacts({
     fin: localFin,
     access: deps.peerHistory,
@@ -1394,10 +1392,9 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     // Only a cloud machine has arrival. A desktop serves transcript copies here, even inside the checkout.
     const remote = hostClient().startsWith(GATEWAY_CLIENT)
     const kept = async (real: string) => live.keptPrompt(id, real) ?? Boolean(await deps.keptMedia?.(id, real))
-    if (!remote) return files.read(session.cwd, path, dataDir, purpose, false, kept)
-    if (deps.arrival) return workspaceLog.file("workspace", () => files.read(session.cwd, path, dataDir, purpose, true, kept))
-    return workspaceLog.file("transcript", () => readPeerHistory(deps.peerHistory, id, () =>
-      files.read(session.cwd, path, undefined, purpose, "transcript", kept, artifacts.lookup(id, path, purpose))))
+    if (!remote || deps.arrival) return files.read(session.cwd, path, dataDir, purpose, remote, kept)
+    return readPeerHistory(deps.peerHistory, id, () =>
+      files.read(session.cwd, path, undefined, purpose, "transcript", kept, artifacts.lookup(id, path, purpose)))
   })
   /** A conversation's folder, browsed from wherever its window is: another device's Files view. */
   const folderIndex = (id: string) => {
@@ -1608,13 +1605,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return desktopProjectSource(project, conversations.projectLinks, deps.peerHistory, threads.store, request, identity)
   })
   const desktopOnly = () => !hostClient().startsWith("gateway:") && !hostSocketCall()?.sessionProof
-  methods.handle("mako:saved-worktree", async (request: SavedWorktreeRequest) => {
-    const started = performance.now()
-    const result = desktopOnly() && deps.savedWorktree ? await deps.savedWorktree(request) : null
-    const stage = result?.kind === "file" && result.from === "base" ? "base" : "saved"
-    workspaceLog.note(request.file ? "file-open" : "worktree-copy", stage, result ? "ok" : "skipped", result ? undefined : "unavailable", { started })
-    return result
-  })
+  methods.handle("mako:saved-worktree", async (request: SavedWorktreeRequest) =>
+    desktopOnly() && deps.savedWorktree ? deps.savedWorktree(request) : null)
   methods.handle("mako:project-hints", async (scope: ProjectSyncScope) => {
     if (!sync || !desktopOnly()) return []
     sync.check(scope)

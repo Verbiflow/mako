@@ -17,7 +17,6 @@ import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { NO_TRANSCRIPT_COPY } from "@mako/host/contracts/git-workspace-search"
 import { HostMethods } from "@mako/host/transport/methods"
 import { unwatchedWork } from "@mako/host/base/event-loop"
-import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { withHostClient } from "@mako/host/base/host-client"
 import { GATEWAY_ALLOWED, MACHINE_REFUSED, gatewayAllows } from "@mako/host/contracts/gateway-allowed"
 import { GATEWAY_REFUSED, fromHostOperation, hostCallInput, toHostOperation } from "@mako/host/contracts/host-operations"
@@ -107,11 +106,8 @@ try {
       await desktop.invoke(channel, [...args], "window")
       await machine.invoke(channel, [...args], "gateway:web:phone")
     }
-    const correlationId = randomUUID()
-    const decisions: HostLogLine[] = []
-    const stop = followHostLog(line => { if (line.fields?.op === "file-open") decisions.push(line) })
     const read = async (methods: HostMethods, client: string, path: string, id = "shared", purpose?: "preview") =>
-      decodeRuntimeValue(await methods.invoke("mako:read-live-file", [id, path, purpose], client, false, correlationId))
+      decodeRuntimeValue(await methods.invoke("mako:read-live-file", [id, path, purpose], client))
     for (const client of ["gateway:web:phone", "gateway:desktop:", "gateway:desktop:viewer"]) {
       for (const path of ["notes.md", "missing.md", join(root, "notes.md"), join(dataDir, "out.md")]) {
         for (const purpose of [undefined, "preview"] as const)
@@ -123,12 +119,6 @@ try {
     }
     assert.partialDeepStrictEqual(await read(desktop, "window", "notes.md"), { contents: "The Thread's notes" })
     assert.partialDeepStrictEqual(await read(machine, "gateway:web:phone", "notes.md"), { contents: "The Thread's notes" })
-    stop()
-    assert.deepEqual(decisions.map(({ fields }) => [fields?.stage, fields?.outcome, fields?.reason]), [
-      ["transcript", "refused", "withheld"], ["transcript", "ok", undefined], ["workspace", "ok", undefined],
-    ])
-    assert.ok(decisions.every(({ fields }) => fields?.correlationId === correlationId))
-    assert.doesNotMatch(JSON.stringify(decisions), /notes|message[.]html|attachment|phone|viewer|shared|\.md|html/i)
     files.close()
   }
 

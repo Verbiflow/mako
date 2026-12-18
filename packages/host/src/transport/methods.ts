@@ -1,4 +1,3 @@
-import { safeCorrelation } from "../contracts/correlation.js"
 import { HostStopping } from "../base/host-stopping.js"
 import { CLOUD_MACHINE_CALLS, GATEWAY_ALLOWED, MACHINE_REFUSED, gatewayAllows } from "../contracts/gateway-allowed.js"
 import { GATEWAY_REFUSED } from "../contracts/host-operations.js"
@@ -100,13 +99,13 @@ export class HostMethods implements MethodTable {
       // failures that actually killed a process.
       this.options.breadcrumb(channel)
       // An answer already encoded, the owner's or another call's, had its history paged by whoever encoded it.
+      const owner = await this.options.route(channel, parsed)
+      if (owner.handled) {
+        if (changes) noteCall(channel, caller, "done", hostCorrelation())
+        return encoded(owner.value)
+      }
       let value: Awaited<Result>
       try {
-        const owner = await this.options.route(channel, parsed)
-        if (owner.handled) {
-          if (changes) noteCall(channel, caller, "done", hostCorrelation())
-          return encoded(owner.value)
-        }
         value = await listener(...parsed)
       } catch (error) {
         this.failed.note(channel, { error })
@@ -149,11 +148,8 @@ export class HostMethods implements MethodTable {
     }
     const call = await this.declared(channel)
     if (client.startsWith(GATEWAY_CLIENT)) await this.options.held?.(channel, args)
-    // Nested host calls keep a safe origin. Replace a legacy label before it reaches a log
-    // or a forward, retaining the correlation that guards a read against returning in a loop.
-    const origin = correlationId === undefined ? safeCorrelation(hostCorrelation()) : safeCorrelation(correlationId) ?? crypto.randomUUID()
-    this.repeated.note(client, channel, args, origin)
-    return withHostClient(client, () => call(args), history, origin, socket)
+    this.repeated.note(client, channel, args, correlationId)
+    return withHostClient(client, () => call(args), history, correlationId, socket)
   }
 
   /** The same validated handler and client authority, without serializing pixels. */

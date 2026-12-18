@@ -36,19 +36,6 @@ function outputBytes(file: z.infer<typeof Output>) {
   if (file.previewUrl?.startsWith(prefix)) return Buffer.from(file.previewUrl.slice(prefix.length), "base64")
 }
 
-/** Counts from the existing write transaction. No extra reads to measure depth. */
-export interface SaveStats {
-  previousPages?: number
-  sameHead?: boolean
-  revisionChanged?: boolean
-  pages?: number
-  entries?: number
-  complete?: boolean
-  bounded?: boolean
-  reused?: boolean
-  skipped?: "pending" | "stamp" | "older" | "limit" | "disk"
-}
-
 const MIB = 1024 * 1024
 const PAGE_BYTES = MIB / 2
 const COPY_BYTES = 4 * MIB
@@ -453,17 +440,12 @@ export class PeerReadingStore {
     return used < (earlier ? FILE_BYTES / 2 : FILE_BYTES - MIB)
   }
 
-  save(id: string, row: PeerReadingRow, page: PeerPage, now: number, stamp?: string, enrollment?: string, stats?: SaveStats): { stamp: string; next?: Earlier } | undefined {
-    function skip(reason: SaveStats["skipped"]) {
-      if (stats) stats.skipped = reason
-      return undefined
-    }
-    if (page.rosterOnly || this.#db.prepare("SELECT 1 FROM access.pending WHERE id=?").get(id)) return skip("pending")
+  save(id: string, row: PeerReadingRow, page: PeerPage, now: number, stamp?: string, enrollment?: string): { stamp: string; next?: Earlier } | undefined {
+    if (page.rosterOnly || this.#db.prepare("SELECT 1 FROM access.pending WHERE id=?").get(id)) return
     const held = this.head(id)
-    if (stats) stats.previousPages = held?.pages ?? 0
     const { identity } = page
-    if (identity?.epoch && held?.epoch === identity.epoch && identity.revision < held.version) return skip("older")
-    if (!identity && (!held || held.stamp !== stamp || held.complete || held.bounded)) return skip("stamp")
+    if (identity?.epoch && held?.epoch === identity.epoch && identity.revision < held.version) return
+    if (!identity && (!held || held.stamp !== stamp || held.complete || held.bounded)) return
     const body = JSON.stringify(page.entries)
     const bytes = Buffer.byteLength(body)
     const { blocks, base } = page.next?.before ?? { blocks: 0, base: 0 }
@@ -471,10 +453,6 @@ export class PeerReadingStore {
     // A restart loses the owner's token. Only the same immutable head can resume at the saved boundary.
     const reuse = identity?.epoch && held?.epoch === identity.epoch && held.version === identity.revision && held.first === first
       ? held : undefined
-    if (stats && identity && held) {
-      stats.sameHead = held.first === first
-      stats.revisionChanged = held.version !== identity.revision || held.epoch !== identity.epoch
-    }
     const previous = identity ? undefined : held
     const size = (previous?.bytes ?? 0) + bytes
     const pages = (previous?.pages ?? 0) + 1
@@ -484,9 +462,9 @@ export class PeerReadingStore {
         this.#checkLog()
         this.#db.prepare("UPDATE copies SET bounded=1 WHERE id=? AND stamp=?").run(id, previous.stamp)
       }
-      return skip("limit")
+      return
     }
-    if (!reuse && !this.room(!!previous)) return skip("disk")
+    if (!reuse && !this.room(!!previous)) return
     const bounded = !!page.next && (pages >= COPY_PAGES || size >= COPY_BYTES)
     const next = reuse
       ? page.next && !reuse.complete && !reuse.bounded ? { ...page.next, before: { blocks: reuse.blocks, base: reuse.base } } : undefined
@@ -528,13 +506,6 @@ export class PeerReadingStore {
       this.#receipts.delete(row.device)
       if (known.length) this.#receipts.set(row.device, { account: row.account, enrollment, known, until: now + 60_000 })
       if (this.#receipts.size > 8) this.#receipts.delete(this.#receipts.keys().next().value!)
-    }
-    if (stats) {
-      stats.reused = !!reuse
-      stats.pages = reuse?.pages ?? pages
-      stats.entries = reuse?.total ?? total
-      stats.complete = reuse ? !!reuse.complete : !page.next
-      stats.bounded = reuse ? !!reuse.bounded : bounded
     }
     return { stamp: version, next }
   }

@@ -2439,9 +2439,9 @@ test("another device removed from the account is never reached directly again by
   while (cloud.enrolments.length === 0) await sleep(10)
   const session = studio.accounts.session()
   await callThrough(session, studio.accounts, runtimeId)
-  await waitFor(() => routes.some(route => route.stage === "route"), "the other Mac asked how else it's reached")
+  await waitFor(() => routes.some((route) => route.runtime === runtimeId), "the other Mac asked how else it's reached")
   cloud.announce({ type: "device-removed", deviceId: macId, reason: "removed", by: null })
-  await waitFor(() => routes.some((route) => route.runtime === undefined && route.via === "gateway" && route.why === "removed"), "the removed device held to the gateway")
+  await waitFor(() => routes.some((route) => route.runtime === runtimeId && route.via === "gateway" && route.why === "removed"), "the removed device held to the gateway")
   session.close()
 })
 

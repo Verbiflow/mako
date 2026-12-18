@@ -12,7 +12,7 @@ import { toolMeta } from "../contracts/mcp-reach.js"
 import type { AgentAskWant } from "../contracts/agent-asks.js"
 import type { DeviceMoveCheck } from "../contracts/device-move-check.js"
 import { AFTER_MOVE, THREAD_TOOLS, type ThreadMoveRefused, type ThreadToolDefinition, type ThreadsMoveInput, type ThreadsMoveResult } from "../contracts/thread-tools.js"
-import { moveCorrelation, namedUuid } from "./cloud-moves.js"
+import { namedUuid } from "./cloud-moves.js"
 import type { AgentAskGate } from "./agent-ask-gate.js"
 import { logMoveDiagnostic, moveDiagnosticReason } from "./move-diagnostics.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -220,11 +220,11 @@ export class ThreadMoveTool {
 
   #start(conversationId: string, move: string, handOff?: ThreadHandOff, to?: MoveTarget): void {
     const moves = this.#deps.moves()
-    if (!moves) return logMoveDiagnostic(() => hostWarn("thread-moves", "an agent's move found this Mac signed out of the cloud", { op: "host.thread-move", correlationId: moveCorrelation(move), outcome: "failed", stage: "dispatch", ...moveDiagnosticReason({ error: localWords("Moving to the cloud needs this Mac signed in to Mako Cloud.") }) }))
+    if (!moves) return logMoveDiagnostic(() => hostWarn("thread-moves", "an agent's move found this Mac signed out of the cloud", { conversation: conversationId, move, stage: "dispatch", ...moveDiagnosticReason({ error: localWords("Moving to the cloud needs this Mac signed in to Mako Cloud.") }) }))
     // Its steps reach the window as the app's own move's do (`thread-move-step`).
     void Promise.resolve().then(() => moves.move(conversationId, move, handOff, to)).then(
-      (outcome) => logMoveDiagnostic(() => hostLog("thread-moves", "an agent's move ended", { op: "host.thread-move", correlationId: moveCorrelation(move), stage: "move-result", outcome: outcome.kind, ...outcome.kind === "kept-here" && moveDiagnosticReason({ error: outcome.reason }) })),
-      (error) => logMoveDiagnostic(() => hostWarn("thread-moves", "an agent's move failed", { op: "host.thread-move", correlationId: moveCorrelation(move), outcome: "failed", stage: "move-call", ...moveDiagnosticReason({ error }) })),
+      (outcome) => logMoveDiagnostic(() => hostLog("thread-moves", "an agent's move ended", { conversation: conversationId, move, outcome: outcome.kind, ...outcome.kind === "kept-here" && { stage: "move-result", ...moveDiagnosticReason({ error: outcome.reason }) } })),
+      (error) => logMoveDiagnostic(() => hostWarn("thread-moves", "an agent's move failed", { conversation: conversationId, move, stage: "move-call", ...moveDiagnosticReason({ error }) })),
     )
   }
 

@@ -11,7 +11,6 @@ import type { Json } from "@mako/protocol"
 import { ProjectSlotSchema } from "@mako/protocol/handoff-project"
 import { checkName } from "../base/portable-names.js"
 import { nameOf } from "../base/path-style.js"
-import { WorkspaceRefusal } from "../base/workspace-log.js"
 import { hostClient, hostSocketCall } from "../base/host-client.js"
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import { linkableLocalFolder } from "../contracts/local-folder.js"
@@ -93,26 +92,26 @@ export async function projectOrigins(git: Git, folder: string, side: "source" | 
 /** Only a published Session can name the project. Resolve a split through its actual worktree owner. */
 export async function withPublishedProject<T>(access: () => PeerHistoryAccess | undefined, store: ThreadStore, request: ProjectRequest, read: (cwd: string, place: string) => Promise<T>) {
   const { source, folder } = request
-  if (!hostClient().startsWith("gateway:desktop:")) throw new WorkspaceRefusal(changed, "stale-placement")
+  if (!hostClient().startsWith("gateway:desktop:")) throw new Error(changed)
   const check = () => {
     const held = access()
     const placed = held?.store.journalPlacement(source.conversation)
     const cwd = held?.summary(source.conversation)?.session.cwd
-    if (!placed || !cwd || placed.thread !== source.thread || placed.session !== source.session) throw new WorkspaceRefusal(changed, "stale-placement")
+    if (!placed || !cwd || placed.thread !== source.thread || placed.session !== source.session) throw new Error(changed)
     const execution = store.execution(placed.session)
-    if (execution?.state !== "here" || execution.generation !== source.generation) throw new WorkspaceRefusal(changed, "stale-placement")
+    if (execution?.state !== "here" || execution.generation !== source.generation) throw new Error(changed)
     const made = store.worktrees()
     const found = worktreeIn(made, cwd)
     const place = store.placeOf(placed.thread)
-    if (found && found.worktree.thread !== place) throw new WorkspaceRefusal(changed, "stale-placement")
-    if ((found ? projectFolderOf(found, cwd, made) : cwd) !== folder) throw new WorkspaceRefusal(changed, "stale-placement")
+    if (found && found.worktree.thread !== place) throw new Error(changed)
+    if ((found ? projectFolderOf(found, cwd, made) : cwd) !== folder) throw new Error(changed)
     return { cwd, place }
   }
   return readPeerHistory(access, source.conversation, async () => {
     const { cwd, place } = check()
     const result = await read(cwd, place)
     const after = check()
-    if (after.cwd !== cwd || after.place !== place) throw new WorkspaceRefusal(changed, "stale-placement")
+    if (after.cwd !== cwd || after.place !== place) throw new Error(changed)
     return result
   })
 }

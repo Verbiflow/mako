@@ -3,7 +3,6 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { AdmissionRefusedError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
-import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { ProjectLinks } from "@mako/host/conversations/project-links"
 import { ProjectSync } from "@mako/host/conversations/project-sync"
 import { PlacedCheckouts } from "@mako/host/conversations/placed-checkouts"
@@ -11,8 +10,6 @@ import { projectOrigins } from "@mako/host/conversations/synced-project"
 import { dirtyCheckout, init, LocalGit, source } from "./lib/synced-project.js"
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "project-sync-")))
-const lines: HostLogLine[] = []
-const stop = followHostLog(line => { if (line.scope === "project-sync") lines.push(line) })
 try {
   const git = new LocalGit()
   const projects = join(root, "projects")
@@ -91,12 +88,6 @@ try {
     assert.equal(subscriptions, 0)
     assert.equal(await sync.prepare(request), undefined)
     assert.equal(emitted, 1)
-    for (const [stage, outcome, reason] of [
-      ["reuse", "ok"], ["prepare", "ok"], ["placement", "skipped", "opt-out"],
-      ["owner", "deferred", "owner-offline"], ["owner", "skipped", "unconfirmed"], ["prepare", "skipped", "offline"],
-    ]) assert.ok(lines.some(({ fields }) => fields?.stage === stage && fields?.outcome === outcome && fields?.reason === reason), stage)
-    assert.ok(!JSON.stringify(lines).includes(root))
-    assert.doesNotMatch(JSON.stringify(lines), /shop|example|github|person|conversation/i)
     intact()
     assert.deepEqual(git.blocked, [])
     console.log("Verified local reuse, offline, restart and opt-out during owner read", { reads, calls: git.calls, emitted })
@@ -104,6 +95,5 @@ try {
     sync.close()
   }
 } finally {
-  stop()
   rmSync(root, { recursive: true, force: true })
 }

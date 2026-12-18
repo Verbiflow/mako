@@ -72,20 +72,20 @@ async function read<T>(reader: LiveHistoryReader, source: LiveSnapshot, input: L
       said.length = 0
       await assert.rejects(read(reader, source, { kind: "earlier", token, before }), /Invalid retained history cursor/)
       assert.equal(said.length, 1, "one cursor rejection has one diagnostic")
-      const fields = said[0]!.fields!
-      assert.equal(fields.reason, reason)
-      assert.equal(fields.page, "earlier")
-      assert.equal(fields.outcome, "failed")
-      for (const name of ["conversation", "epoch", "beforeBlocks", "beforeBase", "baseStart", "baseEnd", "token"])
-        assert.ok(!(name in fields), "the refusal identifies the failed check without any cursor coordinates")
+      assert.deepEqual(said[0]!.fields, {
+        conversation: source.session.id, kind: "earlier", reason,
+        beforeBlocks: before.blocks, beforeBase: before.base,
+        covered: 6, blocks: source.blocks.length, baseStart: 10, baseEnd: 13,
+        revision: source.revision, epoch: source.epoch,
+      })
     }
     said.length = 0
     await assert.rejects(read(reader, source, { kind: "range", token,
       from: { blocks: 6, base: 13 }, to: { blocks: source.blocks.length + 1, base: 13 } }), /Invalid retained history cursor/)
-    assert.equal(said[0]!.fields?.page, "range", "a range reports its failing endpoint")
-    assert.equal(said[0]!.fields?.reason, "blocks-after-end")
+    assert.equal(said[0]!.fields?.kind, "range", "a range reports its failing endpoint")
+    assert.equal(said[0]!.fields?.beforeBlocks, source.blocks.length + 1)
     const serialized = JSON.stringify(said)
-    for (const privateValue of [token, source.epoch, source.session.id, "private saved content", "private-path", "private-native-id"])
+    for (const privateValue of [token, "private saved content", "private-path", "private-native-id"])
       assert.ok(!serialized.includes(privateValue), "cursor diagnostics contain no private content or view tokens")
     said.length = 0
     const valid = await read<LiveHistoryPage>(reader, source, { kind: "earlier", token, before: { blocks: 6, base: 13 } })
@@ -94,10 +94,10 @@ async function read<T>(reader: LiveHistoryReader, source: LiveSnapshot, input: L
     assert.equal(said.length, 0, "a valid continuation is quiet")
     assert.throws(() => LiveHistoryReadSchema.parse({ kind: "earlier", token, before: { blocks: -1, base: 13 } }))
     await assert.rejects(reader.read("another-conversation", { kind: "earlier", token, before: { blocks: 6, base: 13 } }, async () => source), /expired/)
-    assert.equal(said[0]!.fields?.reason, "wrong-view", "a foreign view retains its own refusal")
+    assert.equal(said[0]!.fields?.why, "it belongs to another conversation", "a foreign view retains its own refusal")
     reader.released(source.session.id)
     await assert.rejects(read(reader, source, { kind: "earlier", token, before: { blocks: 6, base: 13 } }), /expired/)
-    assert.equal(said.at(-1)!.fields?.reason, "released", "an expired view retains its own refusal")
+    assert.equal(said.at(-1)!.fields?.why, "its conversation was let go", "an expired view retains its own refusal")
   } finally { stop() }
   console.log("PASS: rejected history cursors name their boundary and read kind without logging content or tokens")
 }

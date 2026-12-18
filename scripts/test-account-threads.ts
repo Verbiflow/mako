@@ -1654,15 +1654,15 @@ test("a device's Sessions go up at work first, then each Thread whole, the most 
   // The catalog tries a refused push again, keeping when its failing began: logged once, and again once it fails anew.
   const logged: string[] = []
   const stopHearing = followHostLog((line) => line.scope === "sync" && line.level === "warn" && logged.push(String(line.fields?.["correlationId"])))
-  const refused = { ...failure, since: NOW + 1_000, message: `The pack was refused (PUT /chunks answered 400, correlation ${uuid(10)})`, correlationId: uuid(10) }
-  for (const [at, correlationId] of [[NOW + 1_000, uuid(10)], [NOW + 3_000, uuid(11)], [NOW + 7_000, uuid(12)]] as const) {
+  const refused = { ...failure, since: NOW + 1_000, message: "The pack was refused (PUT /chunks answered 400, correlation c-10)", correlationId: "c-10" }
+  for (const [at, correlationId] of [[NOW + 1_000, "c-10"], [NOW + 3_000, "c-11"], [NOW + 7_000, "c-12"]] as const) {
     catalog = { ...catalog, originals: activity([{ ...refused, at, correlationId }]) }
     await uploads.tick()
   }
-  catalog = { ...catalog, originals: activity([{ ...refused, at: NOW + 60_000, since: NOW + 60_000, correlationId: uuid(13) }]) }
+  catalog = { ...catalog, originals: activity([{ ...refused, at: NOW + 60_000, since: NOW + 60_000, correlationId: "c-13" }]) }
   await uploads.tick()
   stopHearing()
-  assert.deepEqual(logged, [uuid(10), uuid(13)], "a failure tried again is logged once, when it began")
+  assert.deepEqual(logged, ["c-10", "c-13"], "a failure tried again is logged once, when it began")
   catalog = { ...catalog, originals: activity() }
   await uploads.tick()
   assert.equal(uploads.status().state, "synced", "every Session readable and whole in the account")
