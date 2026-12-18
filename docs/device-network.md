@@ -1053,15 +1053,7 @@ To manage another computer, pair the computers under **Trusted devices**.
 
 The destination host checks the sending desktop against its refreshed trusted key list, including when Thread
 grant protection is off. The signed request binds the sender, destination, setting and value. Each nonce works
-once.
-
-A read of the list that fails (the account out of reach for a moment) changes nothing the device verified before:
-the person's computers are still known from that list for an hour, while the device reads again after 2, 5, 15 and
-30 seconds and then every minute. A desktop calling from a key the list doesn't have (one just paired or rotated)
-is refused only after the list is read again. Changing the list (pairing, taking a device off, revoking) needs a
-read that just succeeded. Past the hour a revocation could have been missed, so calls are refused, saying the
-account hasn't been reached, until a read succeeds. Before this, one failed read turned every paired computer away
-as unknown until the account next said its trust changed. `scripts/test-device-grants.ts` covers each case. A Thread grant alone cannot change a setting. The destination writes its own API preference and advertises
+once. A Thread grant alone cannot change a setting. The destination writes its own API preference and advertises
 its own slot choice. The gateway still opens and manages individual slots.
 
 The signed call uses a new host operation (`mako:device-permission-apply`) on the existing link. Older hosts

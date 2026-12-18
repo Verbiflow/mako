@@ -64,15 +64,6 @@ const ANSWERABLE: ReadonlySet<DeviceTrustRefusal> = new Set(ANSWERABLE_LIST)
 const ONCE_KEPT_MS = ASK_KEPT_MS
 /** A rotation to a hybrid key the account refused is asked again after this long. */
 const UPGRADE_AGAIN_MS = 3_600_000
-/**
- * While the account can't be reached, the list this device last verified still names the person's computers for this
- * long. A moment offline doesn't turn their own computers away; a longer outage does, as a revocation can't be heard.
- */
-const RETAINED_LIST_MS = 3_600_000
-/** After a failed read, the account is read again after these waits, the last repeated until a read succeeds. */
-const READ_AGAIN_MS = [2_000, 5_000, 15_000, 30_000, 60_000] as const
-/** A desktop this device doesn't know is refused only after the list is read again, waited on this long at most. */
-const READ_BEFORE_REFUSING_MS = 5_000
 /** The refusals this device's own record of a grant it gave settles: no grant that serves, or one its old key signed. */
 const KEPT_SERVES: ReadonlySet<DeviceTrustRefusal> = new Set([...ANSWERABLE_LIST, "grant-invalid"])
 /** What a prompt grants: everything but copying sign-ins, which is granted when a call needs it. */
@@ -213,8 +204,6 @@ export class FileNonceBook implements NonceBook {
 }
 
 type Pending = { view: DeviceGrantAskView; scope: { thread: string; apex?: string; via: string; label: string }; needs: DeviceCapability; call?: { same: string; lasting: boolean }; answered: Promise<DeviceAskAnswer | undefined>; answer: (answer: DeviceAskAnswer | undefined) => void; until: number }
-/** Who signed a call's runner certificate: a device of the person's, or the platform. */
-type CarriedIssuer = NonNullable<ReturnType<typeof carriedAuth>>["cert"]["issuer"]
 type Joining = { id: string; nonce: string; key: KeyRecord; revealed: boolean; code?: string; by?: string; expires: number }
 /** A pairing this device answered, and the key it answered with: the code covers that key, whatever this device holds by the time it's typed. */
 type Answering = { id: string; nonce: string; tries: number; key: { spki: string; mldsa?: string } }
@@ -239,10 +228,6 @@ export class DeviceTrustHost {
   #lastAsked = 0
   #refreshing: Promise<void> | undefined
   #again = false
-  /** Since when every read of the account's device trust has failed; undefined once one succeeds. */
-  #unreadSince: number | undefined
-  #readAgain: ReturnType<typeof setTimeout> | undefined
-  #failedReads = 0
   readonly #pending = new Map<string, Pending>()
   /** Per-call asks answered after their call stopped waiting, by ask: what `asked` says of them while they're kept. */
   readonly #settled = new Map<string, { answer: DeviceAskAnswer; until: number }>()
@@ -324,12 +309,9 @@ export class DeviceTrustHost {
           this.#again = false
           await this.#refreshOnce()
         } while (this.#again)
-        this.#unreadSince = undefined
-        this.#failedReads = 0
       } catch (error) {
-        // Nothing was learned: what this device verified before stands (`#current`), and it reads again soon.
-        this.#unreadSince ??= this.#now()
-        this.#readSoon()
+        this.#checkedKey = undefined
+        this.#workspace = undefined
         throw error
       } finally {
         this.#refreshing = undefined
@@ -344,10 +326,10 @@ export class DeviceTrustHost {
     const facts = await this.#deps.account.facts()
     const trust = facts && await this.#deps.account.read()
     const previous = this.#workspace
+    this.#workspace = undefined
     if (!facts || !trust) {
       this.#checkedKey = undefined
       this.#trust = undefined
-      this.#workspace = undefined
       return
     }
     this.#trust = trust
@@ -389,7 +371,6 @@ export class DeviceTrustHost {
     }
     this.#state.issued = this.#state.issued.filter((grant) => grant.expires > this.#now() - DAY_MS)
     this.#state.denied = this.#state.denied.filter((each) => each.until > this.#now())
-    this.#workspace = undefined
     if (!this.#listProblem && this.#live.get(key.id)?.device === facts.device) {
       const grants = new Map<string, Grant>()
       const revoked = new Set(trust.revokes.map(revoke => revoke.grant))
@@ -515,55 +496,16 @@ export class DeviceTrustHost {
     return this.pairedCaller(device, key) && !this.#denied({ thread, apex }) ? source?.name : undefined
   }
 
-  /**
-   * Whether this device is on the list it last verified, for acting on that list. Changing the list (pairing, taking a
-   * device off, revoking) needs a read that just succeeded. Telling a caller's key (`retained`) may use one from before
-   * a failed read for `RETAINED_LIST_MS`.
-   */
-  #listed(facts: TrustFacts, key: DeviceKey, retained = false): boolean {
+  #listed(facts: TrustFacts, key: DeviceKey): boolean {
     const own = this.#checkedKey
     return !!own && own.env === facts.env && own.account === facts.account && own.device === facts.device &&
-      own.id === key.id && !this.#listProblem && this.#live.get(key.id)?.device === facts.device && this.#current(retained)
+      own.id === key.id && !this.#listProblem && this.#live.get(key.id)?.device === facts.device
   }
 
-  /** The last read succeeded, or (`retained`) the account has been out of reach for less than `RETAINED_LIST_MS`. */
-  #current(retained: boolean): boolean {
-    return this.#unreadSince === undefined || (retained && this.#now() - this.#unreadSince < RETAINED_LIST_MS)
-  }
-
-  /** After a failed read, the next on a backoff, until one succeeds: a moment offline mends itself. */
-  #readSoon(): void {
-    if (this.#readAgain) return
-    const wait = READ_AGAIN_MS[Math.min(this.#failedReads, READ_AGAIN_MS.length - 1)]
-    this.#failedReads += 1
-    this.#readAgain = setTimeout(() => {
-      this.#readAgain = undefined
-      void this.refresh().catch((error: Error) => this.#log("device trust wasn't read again", { error: error.message }))
-    }, wait)
-    this.#readAgain.unref?.()
-  }
-
-  /** Whether another desktop's call comes from a key on the list this device verified, or kept through a failed read. */
-  #knowsDesktop(facts: TrustFacts, key: DeviceKey, issuer: CarriedIssuer | undefined): boolean {
-    return issuer?.kind === "device" && this.#listed(facts, key, true) && issuer.device !== facts.device &&
-      this.#live.get(issuer.key)?.device === issuer.device
-  }
-
-  /** The list read again before a desktop is refused, at most every few seconds and for a few seconds. */
-  async #readBeforeRefusing(): Promise<void> {
-    if (!this.#refreshing && this.#now() - this.#lastAsked < 2_000) return
-    this.#lastAsked = this.#now()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    await Promise.race([
-      this.refresh().catch(() => undefined),
-      new Promise<void>((done) => { timer = setTimeout(done, READ_BEFORE_REFUSING_MS) }),
-    ]).finally(() => clearTimeout(timer))
-  }
-
-  /** A retained list can still describe a device after a failed refresh, and authorize its calls for a while (`#current`). */
+  /** A retained list can still describe a device after a failed refresh. It cannot authorize a call. */
   pairedCaller(device: string, key: string): boolean {
     const own = this.#checkedKey
-    return !!own && !!this.#trust && !this.#listProblem && this.#current(true) && own.device !== device &&
+    return !!own && !!this.#trust && !this.#listProblem && own.device !== device &&
       this.#live.get(own.id)?.device === own.device && this.#live.get(key)?.device === device
   }
 
@@ -596,17 +538,13 @@ export class DeviceTrustHost {
       const why = "This device isn't signed in to Mako, so it can't check the call's grant."
       return desktop || call.existingOnly || mode === "enforce" ? { run: false, refusal: "auth-missing", why } : { run: true, trust: "would-refuse", refusal: "auth-missing", why }
     }
-    let key = await this.#key(facts)
+    const key = await this.#key(facts)
     const digest = await call.digest()
     const platform = this.#deps.platform(facts.env)
     const auth = carriedAuth(call.carried ?? {}, platform)
     const issuer = auth?.cert.issuer
     if (desktop && (issuer?.kind !== "device" || call.via !== "desktop:" + issuer.device || (call.carried?.auth && call.carried.hybrid)))
       return { run: false, refusal: issuer ? "request-mismatch" : "auth-missing", why: "The request must be signed by the device that sent it." }
-    if (desktop && !this.#knowsDesktop(facts, key, issuer)) {
-      await this.#readBeforeRefusing()
-      key = await this.#key(facts)
-    }
     const verdict = await verifyDeviceCall(auth, {
       env: facts.env,
       account: facts.account,
@@ -620,10 +558,9 @@ export class DeviceTrustHost {
     }, { action: call.action, digest, needs: skipGrant ? undefined : call.needs, ...(desktop && { thread: call.thread }) })
     if (desktop) {
       // Grant protection can be optional. Authentication of the sending desktop never is.
-      if (!this.#knowsDesktop(facts, key, issuer))
-        return { run: false, refusal: "caller-key-unknown", why: this.#current(true)
-          ? "Check both computers in Settings → Devices & sync → Trusted devices."
-          : `${facts.name} hasn't reached your Mako account for over an hour, so it can't check your device list; it keeps trying.` }
+      if (issuer?.kind !== "device" || !this.#listed(facts, key) || issuer.device === facts.device ||
+          this.#live.get(issuer.key)?.device !== issuer.device)
+        return { run: false, refusal: "caller-key-unknown", why: "Check both computers in Settings → Devices & sync → Trusted devices." }
       if (!verdict.ok && !ANSWERABLE.has(verdict.refusal) && !(mode === "enforce" && KEPT_SERVES.has(verdict.refusal)))
         return { run: false, refusal: verdict.refusal, why: verdict.why }
       if (skipGrant) return { run: true, trust: "free" }
