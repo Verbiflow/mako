@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
 import { Git } from "@mako/git"
+import { localWords } from "@mako/protocol/computer-words"
 import type { AgentRefused } from "@mako/host/contracts/agents"
 import { ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
 import { PROJECT_CHECKOUT_FILE, projectCheckoutText, type RetiredWork, type ThreadWorktree, type WorktreeRestored } from "@mako/host/contracts/thread-worktrees"
@@ -238,7 +239,9 @@ try {
   // ── The worktree ──
   {
     const { repo, worktree, base, head } = await project("worktree", "fin/labels")
+    await using cleanup = new AsyncDisposableStack()
     const world = new AgentsWorld({ root: join(root, "worktree", "host"), script: () => "ok" })
+    cleanup.defer(() => world.close())
     const apex = await world.apex("codex", "full")
     const thread = ThreadIdSchema.parse(world.store.journalPlacement(apex.conversation)!.thread)
     const service = new ThreadWorktreeService(git, join(root, "worktree", "mako"), world.store)
@@ -288,7 +291,9 @@ try {
     await git.output(repo, ["worktree", "add", "-q", other, "fin/labels"])
     const third = restored(await service.restoreRetired(worktree))
     assert.equal(third.branch, undefined)
-    assert.ok(third.note.startsWith(`detached at the tip of fin/labels, because ${other} has that branch checked out.`), third.note)
+    // Git prints the holding checkout with forward slashes even on Windows.
+    const holding = other.replaceAll("\\", "/")
+    assert.ok(third.note.startsWith(`detached at the tip of fin/labels, because ${holding} has that branch checked out.`), third.note)
     assert.equal(await git.output(worktree, ["rev-parse", "HEAD"]), head)
     await git.output(repo, ["worktree", "remove", "--force", other])
 
@@ -297,7 +302,7 @@ try {
     await retire()
     await rename(repo, `${repo}.moved`)
     const gone = await service.restoreRetired(worktree)
-    assert.deepEqual(gone, { kind: "failed", path: worktree, why: `its project, ${repo}, isn't a repository on this Mac anymore: it was moved or deleted.`, project: repo })
+    assert.deepEqual(gone, { kind: "failed", path: worktree, why: localWords(`its project, ${repo}, isn't a repository on this Mac anymore: it was moved or deleted.`), project: repo })
     assert.equal(existsSync(worktree), false)
     assert.equal(world.store.retiredWorktrees().length, 1, "the record waits for the next try")
     await rename(`${repo}.moved`, repo)
@@ -310,7 +315,6 @@ try {
     await rm(worktree, { recursive: true })
     restored(await service.restoreRetired(worktree))
     assert.equal(await git.output(worktree, ["symbolic-ref", "--short", "HEAD"]), "fin/labels")
-    await world.close()
   }
   console.log("the worktree: retired with what it was kept, and made again on its branch, on the branch made again, detached, or not, saying exactly why")
 
@@ -320,7 +324,9 @@ try {
     // Six hours pass on the one clock the engine, the journals and the store all read.
     let offset = 0
     const wallNow = Date.now.bind(Date)
+    await using cleanup = new AsyncDisposableStack()
     const clock = mock.method(Date, "now", () => wallNow() + offset)
+    cleanup.defer(() => clock.mock.restore())
     let service: ThreadWorktreeService | undefined
     const there: { text: string; folder: boolean }[] = []
     const world = new AgentsWorld({
@@ -338,6 +344,7 @@ try {
       restoreWorktree: (_conversation, cwd) => service?.restoreRetired(cwd),
     })
     service = new ThreadWorktreeService(git, join(root, "fin", "mako"), world.store)
+    cleanup.defer(() => world.close())
     const apex = await world.apex("codex", "full")
     let fin = ""
     const started = kept(await world.agents.start(apex.caller, { brief: { objective: "Write the notes" }, harness: "claude", name: "notes", clientKey: "notes", cwd: worktree }))
@@ -389,18 +396,17 @@ try {
     await closeAndRetire()
     await rename(repo, `${repo}.moved`)
     const late = kept(await world.agents.send(world.caller(apex.conversation), { to: "notes", text: "One more pass.", clientKey: "again" }))
-    assert.ok(late.hears.includes(`Mako couldn't make notes's worktree again, removed after it finished: its project, ${repo}, isn't a repository on this Mac anymore: it was moved or deleted.`), late.hears)
+    assert.ok(late.hears.includes(localWords(`Mako couldn't make notes's worktree again, removed after it finished: its project, ${repo}, isn't a repository on this Mac anymore: it was moved or deleted.`)), late.hears)
     await until("its turn without a worktree", () => there.length === 4)
     assert.ok(there[3]!.text.includes("One more pass."), "never refused, never lost")
-    assert.ok(there[3]!.text.includes(`[mako · your worktree at ${worktree} was removed after you finished, and Mako couldn't make it again: its project, ${repo}, isn't a repository on this Mac anymore: it was moved or deleted. You may be in the project's own folder`), there[3]!.text)
+    assert.ok(there[3]!.text.includes(localWords(`[mako · your worktree at ${worktree} was removed after you finished, and Mako couldn't make it again: its project, ${repo}, isn't a repository on this Mac anymore: it was moved or deleted. You may be in the project's own folder`)), there[3]!.text)
     assert.equal(world.live.session(fin)?.nativeId, native)
     await rename(`${repo}.moved`, repo)
     await world.settle(400)
-    await world.close()
-    clock.mock.restore()
   }
   console.log("the Fin: its Apex's message and the person's own each found its worktree made again first, in the same session; one that couldn't be was still delivered, saying why")
 } finally {
+  git.close()
   await rm(root, { recursive: true, force: true })
 }
 console.log("finished Fins' worktrees: ok")

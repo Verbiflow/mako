@@ -7,6 +7,7 @@ import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, symlin
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { Git } from "@mako/git"
+import { localWords } from "@mako/protocol/computer-words"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { PROJECT_CHECKOUT_FILE, projectCheckoutText, retiredRef, type WorktreeRestored } from "@mako/host/contracts/thread-worktrees"
 import { ThreadStore } from "@mako/host/threads/store"
@@ -435,7 +436,10 @@ try {
     // A repository gone: nothing is half made, the record waits.
     await rm(repos.api, { recursive: true })
     const failed = await service.restoreRetired(checkout)
-    assert.ok(failed?.kind === "failed" && /isn't a repository on this Mac anymore/.test(failed.why), JSON.stringify(failed))
+    assert.deepEqual(failed, {
+      kind: "failed", path: checkout, project: repos.api,
+      why: localWords(`its project, ${repos.api}, isn't a repository on this Mac anymore: it was moved or deleted.`),
+    })
     assert.equal(existsSync(checkout), false, "what was made of it is taken out again")
     assert.equal(world.store.retiredWorktrees().length, 1, "the record waits for the next try")
   } finally {
