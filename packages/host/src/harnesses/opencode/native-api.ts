@@ -1,5 +1,4 @@
 import { hostCommand } from "../../base/host-command.js"
-import { isLaunchedProgram } from "../../base/process-liveness.js"
 import { hostFetch } from "../../base/host-stopping.js"
 import type { PrefetchLaunch } from "../start-prefetch.js"
 import { closeProviderProcess, killedForMemory, spawnProviderProcess } from "../provider-process.js"
@@ -96,9 +95,7 @@ export async function startOpenCodeApi(input: {
     cwd: input.cwd,
     env: spawnEnv,
   }, { kind: "opencode:native-api", owner: input.conversationId }))
-  // Known from its spawn, so a server still starting counts as this host's; on Windows its own pid replaces the job
-  // helper's once it names it, since that is the process the activity probe finds.
-  let server = child.pid ? input.servers.add(child.pid) : undefined
+  const server = child.pid ? input.servers.add(child.pid) : undefined
   let stderr = ""
   child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4096) })
   const watch = new ProviderStartupWatch(child, { harness: "OpenCode", stderr: () => stderr })
@@ -174,13 +171,7 @@ export async function startOpenCodeApi(input: {
     if (openCodeServesLegacyApi(info.version)) speak = openCodeLegacyFetch(transport)
     const problem = openCodeVersionProblem(info.version)
     if (problem) throw new Error(problem)
-    // On Windows the launched process is the job helper and the server is its child (`isLaunchedProgram`).
-    const launched = await input.trace.step("handshake", () => watch.step("native API process", isLaunchedProgram(child, info.pid, lifetime.signal)))
-    if (!launched) throw new Error("OpenCode API does not belong to the launched process")
-    if (server && info.pid !== child.pid) {
-      server.exited()
-      server = input.servers.add(info.pid)
-    }
+    if (info.pid !== child.pid) throw new Error("OpenCode API does not belong to the launched process")
     server?.answers(client)
     return { client, watch, info, signal: lifetime.signal, exited, stderr: () => stderr, close }
   } catch (error) {

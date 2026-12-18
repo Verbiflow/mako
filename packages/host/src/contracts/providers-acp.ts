@@ -74,11 +74,6 @@ export interface HarnessProfile {
   /** Nothing was listed because the account must sign in first; a send opens the session, which asks for it. */
   signInRequired?: true
   error?: string
-  /**
-   * Unavailable while the harness has a sign-in here: its models couldn't be listed for a reason no sign-in fixes
-   * (`error`), so the desk offers to ask again rather than to set the harness up.
-   */
-  listingFailed?: true
   /** Nothing is known yet: no discovery has answered and no snapshot is held. Never set beside models. */
   pending?: boolean
   /** Held from an earlier discovery and past its freshness; the next read or the picker opening refreshes it. */

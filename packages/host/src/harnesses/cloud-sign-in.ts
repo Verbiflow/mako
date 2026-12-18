@@ -179,12 +179,6 @@ export async function replaceFile(path: string, text: string): Promise<void> {
 /** The refresh token's place in a payload: kept empty, so a harness that insists on the field still parses. */
 export const WITHHELD = ""
 
-/**
- * A mirror's `write` found no store to write to: the harness makes it the first time it runs, and a check after that
- * writes the sign-in there. The sign-in waits for it; nothing the person does is needed, so it isn't a failure.
- */
-export class SignInStoreNotMade extends Error {}
-
 /** A JSON object as a harness wrote it, every field kept. */
 export const JsonObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
 

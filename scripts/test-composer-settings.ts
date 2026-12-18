@@ -528,9 +528,6 @@ console.log("composer settings: choosing the recommended default keeps following
     assert.equal(rowAvailability(entry, { ...ready, models: [], pending: true }).kind, "loading")
     assert.equal(rowAvailability(entry, { ...ready, stale: true }).kind, "ready", "a held list switches while the harness is asked again")
     assert.equal(rowAvailability(entry, { ...ready, available: false }).kind, "unavailable")
-    assert.deepEqual(rowAvailability(entry, { ...ready, available: false, models: [], listingFailed: true, error: "The API did not answer." }), { kind: "unavailable", label: "native-variant", reason: "Its models didn't load. The API did not answer.", retry: true }, "signed in, a failed listing offers to ask again")
-    const signedOut = rowAvailability(entry, { ...ready, available: false, error: "Not signed in" })
-    assert.ok(signedOut.kind === "unavailable" && signedOut.retry === undefined, "signed out, it doesn't")
     assert.equal(rowAvailability(entry, { ...ready, configurationError: "Defaults unreported." }).kind, "ready", "a catalog that sends also switches")
     const refusing = { ...ready, models: ready.models.map((model) => ({ ...model, unavailable: "Needs an update." })) }
     assert.deepEqual(rowAvailability(entry, refusing), { kind: "unavailable", label: "Current model", reason: "Needs an update." })

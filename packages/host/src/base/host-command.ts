@@ -134,17 +134,9 @@ const hostSpawnTree = ((...args: Parameters<typeof spawn>) => {
   const program = given.windowsVerbatimArguments ? `"${file}"` : file
   hostStopping()?.signal.throwIfAborted()
   const child = processRunner.spawn(helper, ["run-in-job", String(process.pid), program, ...list], given)
-  inJob.add(child)
   followHostChild(child, file)
   return child
 }) as typeof spawn
-
-const inJob = new WeakSet<ChildProcess>()
-
-/** Whether `child` is the job helper, whose one child is the program (`isLaunchedProgram`). */
-export function ranInJob(child: ChildProcess): boolean {
-  return inJob.has(child)
-}
 
 // SAFETY: the underlying runner preserves Node's fork overloads; this wrapper only registers ownership.
 const hostFork = ((...args: Parameters<typeof fork>) => {

@@ -435,16 +435,6 @@ function HarnessRow({ harness, composer }: { harness: string; composer: Composer
       </MenuItem>
     )
   }
-  if (profile && !profile.pending && !profile.available && profile.listingFailed) {
-    // Signed in, and its models didn't load: setting it up again wouldn't help, asking again might.
-    return (
-      <MenuItem title={profile.error} data-harness-retry={harness} onSelect={() => void providers.refreshAccount(harness).catch(() => {})}>
-        <HarnessIcon harness={harness} className="size-3.5" tinted={false} />
-        <span className="flex-1 truncate text-foreground/70">{harnessLabel(harness)}</span>
-        <span className="text-label text-caution">Couldn't load · Retry</span>
-      </MenuItem>
-    )
-  }
   if (profile && !profile.pending && !profile.available) {
     return (
       <MenuItem onSelect={() => openAccountRow(harness)}>

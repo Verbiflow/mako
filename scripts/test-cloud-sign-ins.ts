@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { lstat, mkdir, mkdtemp, readFile, readlink, rename, rm, writeFile } from "node:fs/promises"
+import { lstat, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from "node:fs/promises"
 import { syncBuiltinESMExports } from "node:module"
 import os from "node:os"
 import { join } from "node:path"
@@ -21,7 +21,7 @@ import { HarnessAccounts } from "@mako/host/harnesses/accounts"
 import { AccountRoot } from "@mako/host/harnesses/accounts-common"
 import { ProviderRegistry } from "@mako/host/harnesses/registry"
 import type { ProviderAccountCapability } from "@mako/host/harnesses/account-capability"
-import { chainFingerprint, SignInStoreNotMade, type CloudSignInCapability, type CloudSignInExport, type CloudSignInPayload } from "@mako/host/harnesses/cloud-sign-in"
+import { chainFingerprint, type CloudSignInCapability, type CloudSignInExport, type CloudSignInPayload } from "@mako/host/harnesses/cloud-sign-in"
 import { CloudSignInSync, installCloudSignIns } from "@mako/host/harnesses/cloud-sign-ins"
 import { CloudSignInSchema, type CloudKeptSignIn, type CloudShareOutcome, type CloudSharedChain, type CloudSignIn, type CloudSignInChain, type CloudSignInHarness, type CloudSignInListing, type CloudSignInsState } from "@mako/host/contracts/cloud-sign-ins"
 import type { JsonValue } from "@mako/host/contracts/json"
@@ -518,12 +518,10 @@ else process.exit(1);
     const elsewhere = { auth: { "https://auth.x.ai::client": { key: "grok-key-elsewhere", refresh_token: "grok-refresh-elsewhere", oidc_issuer: "https://auth.x.ai", oidc_client_id: "client" } } }
     const token = chainFingerprint(tokenOf("grok", elsewhere))
     cloud.set("grok", { harness: "grok", label: "grok@example.invalid", state: "connected", expiresAt: null, connectedAt: "", refreshedAt: null, problem: null, token, source: "shared", mine: false, held: [token], payload: elsewhere })
-    const arrived: CloudSignInHarness[] = []
-    const second = new CloudSignInSync({ accounts: new HarnessAccounts(registry, accountRoot), capabilities: registry, store, dataRoot: join(root, "second-mac"), onChange: () => {}, arrived: (harness) => arrived.push(harness) })
+    const second = new CloudSignInSync({ accounts: new HarnessAccounts(registry, accountRoot), capabilities: registry, store, dataRoot: join(root, "second-mac"), onChange: () => {} })
     calls.length = 0
     let state = await second.check()
     assert.deepEqual([...calls].filter((call) => call.endsWith("grok")), ["join grok"], "taken, not signed in again")
-    assert.deepEqual(arrived, ["grok"], "the sign-in that came from another device is said, so its models are read again")
     assert.equal((await readStores()).grok["https://auth.x.ai::client"].refresh_token, "grok-refresh-elsewhere", "written where Grok reads it")
     assert.equal(row(state, "grok")?.status, "sent")
     assert.equal(row(state, "grok")?.kept?.mine, true)
@@ -533,7 +531,6 @@ else process.exit(1);
     await second.check()
     assert.deepEqual([...calls].filter((call) => call.endsWith("grok")), ["pull grok"])
     assert.equal((await readStores()).grok["https://auth.x.ai::client"].refresh_token, next)
-    assert.deepEqual(arrived, ["grok", "grok"], "and so is the cloud's pair, taken")
     // Signed out here: this Mac leaves it, and doesn't take it back by itself, but offers it.
     await rm(join(mac, ".grok", "auth.json"))
     calls.length = 0
@@ -562,38 +559,6 @@ else process.exit(1);
     cloud.delete("grok")
   }
   console.log("ok  a second Mac takes the account's sign-in rather than signing in again, follows it, and a sign-out there stands")
-
-  // A device whose OpenCode hasn't run has no database to write a sign-in to: the sign-in waits, said once in the log
-  // and not as a failure, and the first check after OpenCode makes its database writes it there.
-  {
-    const aside = `${macOpenCode}.aside`
-    await rename(macOpenCode, aside)
-    const morph = { credentials: [{ provider: "morph", label: "Morph", value: { type: "key", key: "morph-key-elsewhere" } }] }
-    const token = chainFingerprint(tokenOf("opencode", morph))
-    cloud.set("opencode", { harness: "opencode", label: null, state: "connected", expiresAt: null, connectedAt: "", refreshedAt: null, problem: null, token, source: "shared", mine: false, held: [token], payload: morph })
-    await assert.rejects(openCodeCloudSignIn.mirror!.write({ ...process.env }, { label: null, payload: morph }, null), SignInStoreNotMade)
-    const arrived: CloudSignInHarness[] = []
-    const waiting = new CloudSignInSync({ accounts: new HarnessAccounts(registry, accountRoot), capabilities: registry, store, dataRoot: join(root, "storeless-mac"), onChange: () => {}, arrived: (harness) => arrived.push(harness) })
-    let state = await waiting.check()
-    assert.equal(row(state, "opencode")?.status, "waiting", "no database yet is waiting, not failed")
-    assert.equal(row(state, "opencode")?.problem, undefined, "and asks nothing of the person")
-    state = await waiting.check()
-    assert.equal(row(state, "opencode")?.status, "waiting")
-    assert.deepEqual(arrived, [])
-    // OpenCode runs once and makes its database.
-    credentialTable(macOpenCode).close()
-    state = await waiting.check()
-    assert.equal(row(state, "opencode")?.status, "sent", "written once OpenCode made its database")
-    assert.deepEqual(arrived, ["opencode"])
-    const written = new DatabaseSync(macOpenCode, { readOnly: true })
-    assert.deepEqual(written.prepare("SELECT integration_id AS provider FROM credential WHERE active = 1").all().map((entry) => ({ ...entry })), [{ provider: "morph" }])
-    written.close()
-    waiting.stop()
-    await rm(macOpenCode, { force: true })
-    await rename(aside, macOpenCode)
-    cloud.delete("opencode")
-  }
-  console.log("ok  a sign-in for a harness that hasn't made its store yet waits quietly, and lands once it has")
 
   // A write is made only over what was read: the store moved meanwhile, or Claude holds its refresh lock.
   const claudeChain = { label: null, payload: { oauth: { accessToken: "x", refreshToken: "y" }, account: null } }

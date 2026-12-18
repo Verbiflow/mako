@@ -18,8 +18,7 @@ import { delimiter, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { conptyCommand } from "@mako/host/base/conpty-command"
 import { commandNames, environmentVariable, resolveExecutable } from "@mako/host/base/executable"
-import { hostSpawn, hostSpawnTree, ranInJob } from "@mako/host/base/host-command"
-import { isLaunchedProgram } from "@mako/host/base/process-liveness"
+import { hostSpawn } from "@mako/host/base/host-command"
 import { processTreeAlive, signalProcessTree } from "@mako/host/base/process-tree"
 import { windowsHelper } from "@mako/host/base/windows-helper"
 import { BatchLaunchError, cmdArgument, npmShimScript, windowsLaunch } from "@mako/host/base/windows-launch"
@@ -174,21 +173,6 @@ try {
   assert.deepEqual(all.filter(alive), [], "every process of the tree ended")
   assert.equal(processTreeAlive(parent.pid!), false)
   console.log(`ok   a tree of ${all.length} processes ended from its root's pid${windows ? " (taskkill /T /F)" : " (its process group)"}`)
-
-  // A program a provider's start launches names its own pid (OpenCode's server does), and on Windows the launched
-  // child is the job helper: the program is still known as the one launched, and another process isn't.
-  const program = hostSpawnTree(process.execPath, ["-e", "console.log(process.pid); process.stdin.resume(); process.stdin.on('end', () => process.exit(0))"], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] })
-  const named = await new Promise<number>((resolve, reject) => {
-    program.stdout!.once("data", (chunk: Buffer) => resolve(Number(chunk.toString().trim())))
-    program.once("error", reject)
-  })
-  assert.equal(ranInJob(program), windows && windowsHelper() !== undefined, "on Windows with the helper, the program runs under it")
-  if (ranInJob(program)) assert.notEqual(named, program.pid, "the helper's pid isn't the program's")
-  assert.equal(await isLaunchedProgram(program, named), true, "the program naming its own pid is the one launched")
-  assert.equal(await isLaunchedProgram(program, process.pid), false, "another process is not")
-  program.stdin!.end()
-  await new Promise((resolve) => program.once("exit", resolve))
-  console.log(`ok   a launched program known by the pid it names${ranInJob(program) ? ", under the job helper" : ""}`)
   console.log("PASS: executable lookup, batch-file launches and process-tree ends")
 } finally {
   await rm(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
