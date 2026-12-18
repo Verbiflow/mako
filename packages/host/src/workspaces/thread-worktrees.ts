@@ -680,10 +680,8 @@ export class ThreadWorktreeService {
     if (!work) {
       // A start that fails gives back what it made: a reserved branch, a half-made checkout and a receipt left behind
       // stay hidden from every list until the same conversation starts again, which it rarely does.
-      work = this.create(conversationId, cwd, name, from, onStep, branch).catch(async (error: unknown) => {
-        await this.giveBackUnfinished(conversationId)
-        throw error
-      })
+      const made = this.create(conversationId, cwd, name, from, onStep, branch)
+      work = made.catch(() => this.giveBackUnfinished(conversationId)).then(() => made)
       this.pending.set(conversationId, work)
       void work.finally(() => this.pending.delete(conversationId)).catch(() => {})
     }

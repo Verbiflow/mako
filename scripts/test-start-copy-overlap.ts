@@ -9,7 +9,7 @@ import { declareConversationMethods } from "@mako/host/conversations/index"
  * worktree back.
  */
 
-type Start = (harness: string, cwd: string, options: LiveStartOptions) => Promise<unknown>
+type Start = (harness: string, cwd: string, options: LiveStartOptions) => Promise<void>
 
 function fixture(copy: () => Promise<void>) {
   let start: Start | undefined
