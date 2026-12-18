@@ -1969,7 +1969,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     notice: (message) => hostWarn("control", "a control session's notice", { message }),
   })
   // Where a Thread's title and next-prompt suggestion are asked: its own harness on its own account, another harness
-  // the person is signed into, then their API connection (`OneShotRoutes`, docs/usage.md "Titles and suggestions").
+  // the person is signed into, then their API connection (`OneShotRoutes`, docs/access-and-steering.md).
   const oneShotRoutes = new OneShotRoutes({
     oneShots: providerHost.oneShots,
     order: () => harnessOrder(SavedOrderSchema.parse(preferences.value("harnessOrder")), providerHost.profiles.list().map((loader) => loader.provider)),
