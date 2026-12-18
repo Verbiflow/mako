@@ -2548,7 +2548,56 @@ merged before each write, since every host of the user shares it. The picker
 draws "Checking…" only for a harness with no models to show
 (`profileUnread`). `scripts/test-send-discovery.ts`,
 `test-provider-reads.ts`, `test-providers.ts` and
-`test-claude-discovery.ts` hold this. The public version is
+`test-claude-discovery.ts` hold this.
+
+The list's key in that shared file names the account and endpoint a discovery
+reads and nothing else (`ProviderProfileLoader.cacheKey`): Claude Code's config
+folder and its own `ANTHROPIC_*`, `CLAUDE_CODE_USE_*` and cloud-region
+variables, a key's or token's by whether it is set; Antigravity's Gemini folder,
+app data dir, whether a key is set and the agy it runs; Codex's `CODEX_HOME`;
+Grok's home and auth path; Devin's data folders; OpenCode's configuration. Claude
+Code's key once hashed the whole environment, and Antigravity's held `PATH`, a
+per-process salted fingerprint and a per-process key token, so every host start
+listed the same account under a new key: 31 Claude and 27 Antigravity keys over
+ten distinct lists filled the file's 64 entries and pushed out quieter
+harnesses' only ones. The file now keeps each harness's newest eight accounts
+(and sixteen folders), so one harness can't push another's out, and drops an
+entry no host confirmed for thirty days, which retires the keys earlier builds
+made. `scripts/test-sign-in-watch.ts` holds that two environments differing only
+in unrelated variables share a key for every harness.
+
+A sign-in or sign-out made outside Mako (`codex login` in a terminal, `grok
+logout`, OpenCode's own `auth login`) reaches the picker while a window is open,
+without it being opened (`SignInWatch`, `sign-in-watch.ts`). Each harness
+declares where it keeps a sign-in (`signIn` on its loader, the contract's
+"Sign-ins made elsewhere" row): Claude Code's Keychain item by its write date
+and `.credentials.json`, Codex's `auth.json`, `config.toml` and the Keychain
+item its config names, Grok's `auth.json`, Devin's `credentials.toml`, Cursor's
+SDK `auth.json`, OpenCode 1's `auth.json`, and the file an Antigravity account
+Mako keeps signs in by. Every `SIGN_IN_CHECK_MS` (20 s) the host stamps each
+store from its metadata alone, a file's size and time or a Keychain item's
+attributes, never what it holds; a stamp that moved for the same account reads
+the harness again (`HarnessProfiles.signInChanged`), and a discovery that fails
+then is the sign-in's answer, so the old list is dropped, here and on disk, and
+the harness shows to set up rather than as a failed refresh of the account it
+ended. A token a harness renews in place moves the stamp too and costs one
+discovery. A harness whose held answer says it isn't signed in is asked again a
+minute after that answer, then less often down to every five minutes
+(`HarnessProfiles.recheck`), which covers stores no file shows: OpenCode 2's
+logins in its session database, which changes with every turn, and agy's own
+Google sign-in in the system keychain. Such an answer was held for six hours
+before, so a terminal login left "Set up" showing until the picker opened. The
+job runs only while a window listens (`subscribed`) and skips harnesses that
+aren't installed.
+
+OpenCode reads its providers after its server starts, so a discovery can end
+before every provider listed its models. A read a cold server refuses with a 503
+while the folder's plugins activate is tried again each second for up to a
+minute (`whilePluginsActivate`), each try its own startup step. A running
+session's server reads its catalog again whenever OpenCode says it changed, and
+hands that list on (`OpenCodeServers.listed`, the loader's `listed`); where it
+isn't what the picker holds for that folder, the folder is read again behind
+the answer, so a longer list lands without the picker opening. The public version is
 `registry.npmjs.org/<pkg>/latest` with a four-second deadline and a bounded
 body, held an hour, a failure ten minutes; it never blocks the installed
 reading and leaves it standing with `latestError` beside it. Versions are

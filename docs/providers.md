@@ -24,6 +24,11 @@ conflicting definition but can never supply a server. Full discovery and account
 sync still require every route, since a partial list could look like a removal.
 `scripts/test-mcp-startup.ts` exercises both launch and recovery.
 
+A harness's profile loader names the account its model list is cached under (`cacheKey`: what selects the account
+and endpoint, never the whole environment or a salted fingerprint, since every host of the person shares the cache) and
+where it keeps a sign-in (`signIn`: stores the host stamps by metadata to notice a login or logout made outside Mako).
+`docs/access-and-steering.md` describes both, and `scripts/test-sign-in-watch.ts` holds them for every harness.
+
 OpenCode's picker uses the same `provider/model` ID as its native session. Its profile declares
 `nativeModelIds` so a model-only start or reply skips a separate discovery server. The session server
 still reads the project's catalog after plugin activation. OpenCode resolves a model missing from that

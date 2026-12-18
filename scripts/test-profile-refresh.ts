@@ -150,3 +150,34 @@ await new Promise((resolve) => setTimeout(resolve, 120))
 assert.equal(requests.length, 12, "a successful answer ends the retries")
 assert.equal(providerStore.get().contexts[retryKey]?.settings?.model, "recovered")
 console.log("Profile refresh: a failed discovery retries with backoff until it answers")
+
+// Switching accounts keeps what the picker showed, marked stale, until the new account's list lands; the old list is
+// never the new account's answer to a failure.
+{
+  const listed = (model: string): HarnessProfile => ({ ...profile, id: "switch", label: "Switch", models: [{ id: model, label: model, options: [] }], settings: { model } })
+  const key = providerProfileKey("switch", "/work")
+  const first = providers.load("switch", true, "/work")
+  requests.at(-1)!.resolve(listed("old-account"))
+  await first
+  const asked = requests.length
+  const switching = providers.refreshAccount("switch")
+  assert.equal(requests.length, asked + 1, "the new account is asked at once")
+  const shown = providerStore.get().contexts[key]
+  assert.deepEqual(shown?.models.map((model) => model.id), ["old-account"], "the picker keeps the old account's list while it's asked")
+  assert.equal(shown?.stale, true, "marked stale")
+  assert.equal(shown?.pending, undefined, "not blanked to pending")
+  assert.deepEqual(providerStore.get().profiles.switch?.models.map((model) => model.id), ["old-account"])
+  assert.equal(providerStore.get().profiles.switch?.stale, true)
+  requests.at(-1)!.resolve(listed("new-account"))
+  await switching
+  assert.deepEqual(providerStore.get().contexts[key]?.models.map((model) => model.id), ["new-account"], "the new account's list replaces it")
+  assert.equal(providerStore.get().contexts[key]?.stale, undefined)
+
+  const failing = providers.refreshAccount("switch")
+  assert.equal(providerStore.get().contexts[key]?.stale, true)
+  requests.at(-1)!.resolve({ ...profile, id: "switch", available: false, models: [], settings: undefined, error: "Not signed in" })
+  await failing
+  assert.equal(providerStore.get().contexts[key]?.available, false, "a new account that fails is shown failing, not as the old one's list")
+  assert.equal(providerStore.get().contexts[key]?.configurationError, undefined)
+}
+console.log("Profile refresh: an account switch keeps the old list, marked stale, until the new one lands")

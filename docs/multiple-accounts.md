@@ -386,6 +386,18 @@ The wrong-account guard (`confirmAccount`) still compares emails. That is all a 
 runs as, so the guard catches another person but not another org of the same person. The cooldown key and the
 cloud slot use `identity`.
 
+## The picker across a switch and outside sign-ins
+
+Each account's model list is cached under a key that names only that account and its endpoint
+(`ProviderProfileLoader.cacheKey`), so switching back to an account answers from its list at once, on any host of the
+person. A switch asks the new account for its list and keeps the old account's on show, marked `stale`, until the new
+one lands (`providers.refreshAccount`): the picker blanked to "Checking…" for the seconds a discovery takes before. The
+old list never answers for the new account: if the new one's first answer fails, the picker shows that failure.
+
+A login or logout made outside Mako, in a terminal or the harness's own app, reaches the picker within about a minute
+while a window is open: the host watches each harness's sign-in stores by their metadata and asks a harness that reads
+signed out again (`SignInWatch`; `docs/access-and-steering.md` has the stores and timings).
+
 ## Migrations
 
 - **`limits.onRunOut` / `fins.moveOnLimit`.** The enum keeps `continue` so that older builds and the web can still

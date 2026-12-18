@@ -30,7 +30,8 @@ import type { AccountLoginLaunch, AccountLoginTarget, SelectableAccountCapabilit
 import { devinExecutable } from "./executable.js"
 import { placeSecret, removeSecret, type CloudSignInCapability } from "../cloud-sign-in.js"
 
-function credentialsPath(env: NodeJS.ProcessEnv): string {
+/** The file Devin keeps the sign-in `env` runs on in. */
+export function devinCredentialsPath(env: NodeJS.ProcessEnv): string {
   return join(devinDataHome(env), "devin", "credentials.toml")
 }
 
@@ -185,7 +186,7 @@ function accountRoot(root: AccountRoot, name: string): string {
   return root.dir("devin", name)
 }
 function accountCredentials(root: AccountRoot, name: string, folder = accountRoot(root, name)): string {
-  return credentialsPath({ XDG_DATA_HOME: join(folder, "data") })
+  return devinCredentialsPath({ XDG_DATA_HOME: join(folder, "data") })
 }
 /** A login being renewed lands here first, so a failed one leaves the old login as it was. */
 function renewalRoot(root: AccountRoot, name: string): string {
@@ -363,7 +364,7 @@ const DevinSignInSchema = z.lazy(() => z.object({ credentials: z.string() }))
 /** Devin's `credentials.toml` as it is: a long-lived key and the servers it's for, nothing to refresh. */
 export const devinCloudSignIn: CloudSignInCapability = {
   async export(env) {
-    const contents = await readFile(credentialsPath(env), "utf8").catch(() => null)
+    const contents = await readFile(devinCredentialsPath(env), "utf8").catch(() => null)
     if (contents === null || !devinCredential(contents, "windsurf_api_key")) return null
     return { label: null, expiresAt: null, payload: { credentials: contents } }
   },
@@ -372,7 +373,7 @@ export const devinCloudSignIn: CloudSignInCapability = {
   async adopt(payload, env) {
     const signIn = DevinSignInSchema.safeParse(payload)
     if (!signIn.success || !devinCredential(signIn.data.credentials, "windsurf_api_key")) return false
-    const path = credentialsPath(env)
+    const path = devinCredentialsPath(env)
     if ((await readFile(path, "utf8").catch(() => null)) !== null) return false
     await publishFile(path, signIn.data.credentials, { mode: 0o600, dirMode: 0o700 })
     return true
@@ -395,12 +396,12 @@ export function createDevinAccountCapability(root: AccountRoot): SelectableAccou
     loginCommand: "devin auth login",
     async listAccounts(selection) {
       const accounts = await managedAccounts(root, selection)
-      const status = await devinStatus(readings, credentialsPath(process.env)).catch(() => null)
+      const status = await devinStatus(readings, devinCredentialsPath(process.env)).catch(() => null)
       if (!status) return accounts
       const account: HarnessAccount = {
         harness: "devin",
         name: "default",
-        dir: credentialsPath(process.env),
+        dir: devinCredentialsPath(process.env),
         active: !selection,
         source: "cli",
       }
@@ -420,8 +421,8 @@ export function createDevinAccountCapability(root: AccountRoot): SelectableAccou
     },
     selectedAccount: (selection) => ({ name: selection ?? "default" }),
     credentialRevision: (name, env = process.env) =>
-      credentialFileFingerprint(name === "default" ? credentialsPath(env) : accountCredentials(root, name)),
-    accountUsage: (name) => usageFor(readings, name === "default" ? credentialsPath(process.env) : accountCredentials(root, name)),
+      credentialFileFingerprint(name === "default" ? devinCredentialsPath(env) : accountCredentials(root, name)),
+    accountUsage: (name) => usageFor(readings, name === "default" ? devinCredentialsPath(process.env) : accountCredentials(root, name)),
     cloudSignIn: devinCloudSignIn,
   }
 }

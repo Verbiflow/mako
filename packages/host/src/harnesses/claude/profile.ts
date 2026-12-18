@@ -16,6 +16,7 @@ import { DiscoveryEndedError, withDiscoveryStream } from "../profile-transport.j
 import type { DiscoveryProcesses } from "../discovery-process.js"
 import { hostWarn } from "../../base/host-log.js"
 import { claudeRuntime } from "./runtime.js"
+import { claudeSignInStores } from "./accounts.js"
 
 import { z } from "zod"
 
@@ -35,20 +36,26 @@ const ModelsSchema = z.lazy(() => z.object({
 
 type Catalog = ReturnType<typeof normalizeClaudeModels>
 
-// Native settings can depend on credentials, endpoint, executable and environment
-// overrides. Hash the complete launch environment without persisting its values.
-const environmentKey = (env: NodeJS.ProcessEnv) =>
-  createHash("sha256")
-    .update(
-      JSON.stringify(
-        Object.entries(env)
-          .filter(([, value]) => value !== undefined)
-          .sort(([left], [right]) => left.localeCompare(right))
-      )
-    )
-    .digest("hex")
+/** Claude Code's own variables that choose the endpoint, its sign-in and its models, and the clouds it runs on. */
+const ACCOUNT_VARIABLE = /^(?:ANTHROPIC_|CLAUDE_CODE_USE_|CLAUDE_CONFIG_DIR$|CLAUDE_SECURESTORAGE_CONFIG_DIR$|AWS_REGION$|AWS_PROFILE$|CLOUD_ML_REGION$|VERTEX_REGION_)/
+/** A variable holding a secret: only whether it is set names the account. */
+const SECRET_VARIABLE = /KEY|TOKEN|SECRET/
+
+/**
+ * The account and endpoint a discovery reads (`ProviderProfileLoader.cacheKey`): the config folder, which holds the
+ * sign-in and settings, and Claude Code's variables for its endpoint, its auth and its model aliases, a key's or
+ * token's by whether it is set. An account Mako keeps a key for has a config folder of its own. The whole environment
+ * was hashed before, so every host start, with variables of its own, listed the same account under a new key.
+ */
+export function claudeAccountKey(env: NodeJS.ProcessEnv): string {
+  const selecting = Object.entries(env)
+    .filter((entry): entry is [string, string] => entry[1] !== undefined && entry[1] !== "" && ACCOUNT_VARIABLE.test(entry[0]))
+    .map(([name, value]): [string, string] => [name, SECRET_VARIABLE.test(name) ? "set" : value])
+    .sort(([left], [right]) => left.localeCompare(right))
+  return createHash("sha256").update(JSON.stringify(selecting)).digest("hex")
+}
 const discoveryKey = (env: NodeJS.ProcessEnv, cwd?: string) =>
-  `${environmentKey(env)}:${cwd ?? process.cwd()}`
+  `${claudeAccountKey(env)}:${cwd ?? process.cwd()}`
 
 /**
  * Whether an earlier discovery heard Claude Code on `model`: it refused it, or reported a value for one of its
@@ -174,7 +181,8 @@ export function createClaudeProfileLoader(processes: DiscoveryProcesses): Provid
     },
     transport: "sdk",
     nativeModelIds: true,
-    cacheKey: environmentKey,
+    cacheKey: claudeAccountKey,
+    signIn: claudeSignInStores,
     // The effort and speed `get_settings` reports merge managed, user, project and local settings with the
     // environment, which only Claude Code resolves.
     folder: { files: [".claude/settings.json", ".claude/settings.local.json"] },

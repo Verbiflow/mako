@@ -364,6 +364,15 @@ export const HARNESS_CONTRACT = {
         : byDefault(absentFamily(definition.connection) ? definition.connection.reason : "")
     },
   },
+  signInChanges: {
+    area: "accounts", label: "Sign-ins made elsewhere",
+    asks: "A sign-in or sign-out made outside Mako, in a terminal or another app, reaching the picker without anyone opening it: the stores it keeps one in, watched by their metadata alone.",
+    declared: "`profile.signIn`",
+    proof: "`scripts/test-sign-in-watch.ts`",
+    read: ({ definition: { profile: { signIn } } }) => !signIn
+      ? makoLacks("It doesn't say where it keeps a sign-in; one made elsewhere shows once the picker opens, or in six hours.")
+      : implemented(`Watched: ${signIn.where} Read again while it reads signed out.`),
+  },
   severalAccounts: {
     area: "accounts", label: "Several accounts",
     asks: "More than one of the person's accounts of it, each login kept apart, and how.",

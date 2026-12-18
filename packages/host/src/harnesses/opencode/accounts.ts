@@ -35,7 +35,8 @@ interface OpenCodeCredential {
 }
 
 /** OpenCode 1's credential file; OpenCode 2 reads it only until it has moved the logins into its database. */
-function authFile(env: NodeJS.ProcessEnv = process.env): string {
+/** OpenCode 1's sign-in file; OpenCode 2 keeps its logins in its database. */
+export function openCodeAuthFile(env: NodeJS.ProcessEnv = process.env): string {
   return join(
     env.XDG_DATA_HOME || join(homedir(), ".local", "share"),
     "opencode",
@@ -116,7 +117,7 @@ function databaseCredentials(stores: NativeStores, env: NodeJS.ProcessEnv): { pa
 async function openCodeCredentials(stores: NativeStores, env: NodeJS.ProcessEnv = process.env): Promise<{ path: string; credentials: Map<string, OpenCodeCredential> } | null> {
   const stored = databaseCredentials(stores, env)
   if (stored) return stored
-  const path = authFile(env)
+  const path = openCodeAuthFile(env)
   try {
     return { path, credentials: parseCredentials(jsonFields(await readFile(path, "utf8"))) }
   } catch {
@@ -149,7 +150,7 @@ function accountsFrom(credentials: Map<string, OpenCodeCredential>, path: string
 /** Public metadata only: no access, refresh, API key, or expiry escapes. */
 export function parseOpenCodeAccounts(
   contents: string,
-  path = authFile()
+  path = openCodeAuthFile()
 ): HarnessAccount[] {
   return accountsFrom(parseCredentials(jsonFields(contents)), path)
 }
@@ -362,7 +363,7 @@ const openCodeMirror: CloudSignInMirror = {
 async function cloudCredentials(env: NodeJS.ProcessEnv): Promise<CloudCredential[]> {
   const found = await databaseLogins(env)
   if (found) return found.credentials.map((credential) => ({ ...credential, value: withheld(credential.value) }))
-  const legacy = await readOptionalFile(authFile(env))
+  const legacy = await readOptionalFile(openCodeAuthFile(env))
   if (legacy === null) return []
   return Object.entries(objectValue(JSON.parse(legacy)) ?? {}).flatMap(([provider, entry]) => {
     const value = fromLegacy(provider, entry)
@@ -470,8 +471,8 @@ export function openCodeAccountCapability(stores: NativeStores): ObservedAccount
     credentialRevision: async (_name, env = process.env) => {
       const stored = databaseCredentials(stores, env)
       if (stored) return credentialFingerprint([stored.path, ...principals(stored.credentials)])
-      const contents = await readOptionalFile(authFile(env))
-      return credentialFingerprint([authFile(env), principalFingerprint(contents, OpenCodePrincipals)])
+      const contents = await readOptionalFile(openCodeAuthFile(env))
+      return credentialFingerprint([openCodeAuthFile(env), principalFingerprint(contents, OpenCodePrincipals)])
     },
     accountUsage: (providerId) => accountUsage(stores, providerId),
     cloudSignIn: openCodeCloudSignIn,

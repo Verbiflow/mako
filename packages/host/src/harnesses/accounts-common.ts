@@ -501,18 +501,6 @@ export async function readKeychain(
 /** An item's attributes are read without asking anyone: past this, `security` is stuck (a locked keychain), and the read fails. */
 const KEYCHAIN_ATTRIBUTES_TIMEOUT_MS = 15_000
 
-/** When a Keychain item was last written. Reads attributes only, never the secret. */
-export async function keychainWrittenAt(service: string, account?: string): Promise<string | undefined> {
-  if (!onMac()) return undefined
-  try {
-    const { stdout } = await run("security", ["find-generic-password", "-s", service, ...(account ? ["-a", account] : [])], { timeout: KEYCHAIN_ATTRIBUTES_TIMEOUT_MS })
-    const stamp = /"mdat"<timedate>=0x[0-9A-F]+\s+"(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)Z/.exec(stdout)
-    return stamp ? `${stamp[1]}-${stamp[2]}-${stamp[3]}T${stamp[4]}:${stamp[5]}:${stamp[6]}Z` : undefined
-  } catch {
-    return undefined
-  }
-}
-
 const SecurityExit = z.lazy(() => z.object({ code: z.number() }))
 /** `security`'s exit status for an item that isn't there. */
 const KEYCHAIN_ITEM_MISSING = 44
@@ -520,23 +508,42 @@ const KEYCHAIN_ITEM_MISSING = 44
 const KEYCHAIN_STAMP_MARGIN_MS = 2_000
 
 /**
+ * When a Keychain item was last written, in milliseconds, from its attributes alone: `security find-generic-password`
+ * without `-g` prints the item's dates and never asks for its secret, so no access to it is asked of the person. Null
+ * where there is no such item, or no Keychain (off a Mac). Throws where `security` failed or printed no date.
+ */
+export async function keychainItemWrittenAt(service: string, account?: string): Promise<number | null> {
+  if (!onMac()) return null
+  let stdout: string
+  try {
+    ({ stdout } = await run("security", ["find-generic-password", "-s", service, ...(account ? ["-a", account] : [])], { timeout: KEYCHAIN_ATTRIBUTES_TIMEOUT_MS }))
+  } catch (error) {
+    const exit = SecurityExit.safeParse(error)
+    if (exit.success && exit.data.code === KEYCHAIN_ITEM_MISSING) return null
+    throw error
+  }
+  const stamp = /"mdat"<timedate>=0x[0-9A-F]+\s+"(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)Z/.exec(stdout)
+  if (!stamp) throw new Error("The Keychain item's attributes named no write date.")
+  return Date.UTC(Number(stamp[1]), Number(stamp[2]) - 1, Number(stamp[3]), Number(stamp[4]), Number(stamp[5]), Number(stamp[6]))
+}
+
+/** When a Keychain item was last written, as an ISO time; undefined where it isn't there or that can't be told. */
+export async function keychainWrittenAt(service: string, account?: string): Promise<string | undefined> {
+  const written = await keychainItemWrittenAt(service, account).catch(() => null)
+  return written === null ? undefined : new Date(written).toISOString().replace(/\.\d{3}Z$/, "Z")
+}
+
+/**
  * Whether a Keychain item still stands as it did when it was read at `readAt` (`found`: the read found it), told
- * from its attributes alone: `security find-generic-password` without `-g` prints the item's dates and never asks
- * for its secret, so no access to it is asked of the person. An item read as missing still stands while it's
- * missing; one read as there, while its last write is from before the read. False where the item changed, where its
- * last write is too close to the read to place, and where `security` failed or printed no date.
+ * from its attributes alone (`keychainItemWrittenAt`). An item read as missing still stands while it's missing; one
+ * read as there, while its last write is from before the read. False where the item changed, where its last write is
+ * too close to the read to place, where `security` failed or printed no date, and off a Mac.
  */
 export async function keychainUnchangedSince(service: string, account: string | undefined, found: boolean, readAt: number): Promise<boolean> {
   if (!onMac()) return false
-  try {
-    const { stdout } = await run("security", ["find-generic-password", "-s", service, ...(account ? ["-a", account] : [])], { timeout: KEYCHAIN_ATTRIBUTES_TIMEOUT_MS })
-    const stamp = /"mdat"<timedate>=0x[0-9A-F]+\s+"(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)Z/.exec(stdout)
-    if (!found || !stamp) return false
-    return Date.UTC(Number(stamp[1]), Number(stamp[2]) - 1, Number(stamp[3]), Number(stamp[4]), Number(stamp[5]), Number(stamp[6])) + KEYCHAIN_STAMP_MARGIN_MS <= readAt
-  } catch (error) {
-    const exit = SecurityExit.safeParse(error)
-    return !found && exit.success && exit.data.code === KEYCHAIN_ITEM_MISSING
-  }
+  const written = await keychainItemWrittenAt(service, account).catch(() => undefined)
+  if (written === undefined) return false
+  return written === null ? !found : found && written + KEYCHAIN_STAMP_MARGIN_MS <= readAt
 }
 
 export async function writeKeychain(
