@@ -1993,6 +1993,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }
   const opened = await openConversations({
     knownCheckout: folder => checkoutRepositories.hasCheckout(folder),
+    ownProcessesClosed: (id, withinMs) => children.closed(id, withinMs),
     ...deviceInventory && { publicationOwner },
     // Rebuild the selected row after profile and attachment reads. A project can outlive the Session that named it.
     checkWebStart: async (source, cwd, beside) => {

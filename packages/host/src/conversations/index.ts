@@ -310,6 +310,7 @@ export interface ConversationsDeps {
   /** A new conversation was written and placed, before its harness starts (`Dependencies.opened`). */
   opened?(conversationId: string): void
   dispatchHost?: LiveDependencies["dispatchHost"]
+  ownProcessesClosed?: LiveDependencies["ownProcessesClosed"]
   /** Since when a conversation of this Mac's waits to hear its account before it runs a turn (`Dependencies.ownerCheck`). */
   ownerCheck?: LiveDependencies["ownerCheck"]
   watchedElsewhere?: LiveDependencies["watchedElsewhere"]
@@ -569,6 +570,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     children: catalog.childSource,
     harnessLabel: (harness) => harnessLabel(host, harness),
     resumeVerdict: assessResume,
+    ownProcessesClosed: deps.ownProcessesClosed,
     projectFolderOfRemoved: (folder) => threads.origins.projectFolderOfRemoved(folder),
     folderMissing: (folder) => !isFolder(folder),
     restoreWorktree: (id, cwd) => (existsSync(cwd) ? undefined : remakeWorktree(id, cwd)),

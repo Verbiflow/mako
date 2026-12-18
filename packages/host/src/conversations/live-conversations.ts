@@ -1,9 +1,10 @@
 import { PROMPT_FILE_BYTES, type PromptUpload } from "../contracts/prompt-attachments.js"
 import { carriedPlanReturn, launchAccessChange } from "../contracts/access.js"
+import { mapLimit } from "@mako/protocol/map-limit"
 import { bindAttachments } from "./prompt-chips.js"
 import type { WaitingMessage } from "@mako/protocol/waiting"
 import type { DeviceReceipt } from "@mako/protocol/device-control"
-import { compactionRecovering, CONTINUED_RETIRED_MOVE, retiredMove } from "../contracts/conversation-control.js"
+import { compactionRecovering, CONTINUED_RETIRED_MOVE, resumable, retiredMove, type ResumeVerdict } from "../contracts/conversation-control.js"
 import { withinFolder } from "../base/real-folders.js"
 import { answersAnotherThread } from "./thread-replies.js"
 import { z } from "zod"
@@ -70,7 +71,7 @@ import { bareCommand } from "@mako/sessions/tool-identity"
 import { questionWaiting, requestWaiting, type Waiting } from "@mako/protocol/attention"
 import { askedWaiting } from "../contracts/agent-asks.js"
 import type { SessionSettings } from "@mako/sessions/settings"
-import { resumes, steerHeard, sameNativeSource, type ModelTraceCapability, type VerifiedSignIn } from "../harnesses/index.js"
+import { resumes, steerHeard, type ModelTraceCapability, type VerifiedSignIn } from "../harnesses/index.js"
 import { LiveAccounts } from "./live-accounts.js"
 import { LiveCompactions } from "./live-compactions.js"
 import { LiveActions, type SteerInput, type SteerSender } from "./live-actions.js"
@@ -118,7 +119,7 @@ import { stagedCall, stagedWait } from "../base/live-steps.js"
 import { LiveSources, settled, updateBinding, type SettledBases } from "./live-sources.js"
 import { LiveThreads } from "./live-threads.js"
 import { suggestionTurn, type PromptSuggestion } from "../contracts/prompt-suggestions.js"
-import { holdSwitches, LiveTransfers, withdrawGone } from "./live-transfers.js"
+import { holdSwitches, LiveTransfers, reconnectError, withdrawGone } from "./live-transfers.js"
 
 /** A fork point made from just before a prompt (`ForkInput.point`, as a journal keeps it). */
 const BeforeRunSchema = z.lazy(() => z.object({ kind: z.literal("before-run"), requestId: z.string() }))
@@ -209,6 +210,9 @@ interface PendingStop {
   attempt?: string
   result?: Promise<boolean>
 }
+
+/** How many journals a bulk read-in (`readIn`) reads side by side. */
+const READ_IN_AT_ONCE = 4
 
 export class LiveConversations {
   private readonly cancelling = new WeakMap<Resident, PendingStop>()
@@ -348,7 +352,7 @@ export class LiveConversations {
       stopMark: id => this.stopMark(id),
       restartAllowed: (id, requestId) => this.dependencies.signInAllowed?.(id) !== false && this.restarts.left().some((turn) => turn.conversationId === id && turn.requestId === requestId),
       restartContinued: (id, requestId) => this.restartContinued(id, requestId),
-      reconcileCut: (resident, continues) => this.reconcileCut(resident, continues),
+      reconcileCut: (resident, continues, verdict) => this.reconcileCut(resident, continues, verdict),
       dependencies,
       reclaims: this.reclaims,
       epoch: this.epoch,
@@ -2188,9 +2192,12 @@ export class LiveConversations {
       case "pause":
         next = { ...request, status: "held", wake: undefined, retry: undefined, editing: true }
         break
-      // A message waiting on a sign-out keeps waiting; only the session's Resume releases it.
+      // A message waiting on a sign-out keeps waiting; only the session's Resume releases it. One waiting to go again goes
+      // once now keeping its count, as at its own time (`wakeOne`): a refusal then waits the next step, and Mako gives up
+      // when it would have. Cleared, each press started the steps again from the first, and a person pressing Send now
+      // twelve times in three seconds ran twelve wakes that each failed at once.
       case "resume":
-        next = { ...released(request), retry: undefined }
+        next = released(request)
         break
       // The person's "Wait": its next attempt moves to their time, never before a reset its limit named.
       // The person's "Wait" for a Thread's own wait: kept as their choice (`retimed`), so nothing sends it sooner, not
@@ -2320,8 +2327,11 @@ export class LiveConversations {
       ? this.records.unsettledIds().filter((id) => !this.inTree(id) && this.dependencies.signInAllowed?.(id) !== false) : []
   }
 
-  /** An uncertain crash is read before any replacement executor is opened. Transport acceptance is not completion. */
-  private async reconcileCut(resident: Resident, continues: TurnContinuation | undefined): Promise<boolean> {
+  /**
+   * An uncertain crash is read before any replacement executor is opened. Transport acceptance is not completion. Who may
+   * have the session open is the caller's `verdict`, read once for its own start: this once probed again beside it.
+   */
+  private async reconcileCut(resident: Resident, continues: TurnContinuation | undefined, verdict: () => Promise<ResumeVerdict | undefined>): Promise<boolean> {
     if (!continues?.auto || continues.reason !== "host-crashed") return true
     const id = resident.snapshot.session.id
     const source = resident.snapshot.requests.find((request) => request.id === continues.requestId)
@@ -2341,13 +2351,12 @@ export class LiveConversations {
       resident.snapshot.requests.some((request) => request.id === source.id && request.pause !== "stop" &&
         (request.status === "uncertain" || request.status === "interrupted") && request.nativeRun?.runId === run?.runId && (!request.nativeRun || request.nativeRun.bindingId === binding.id))
     if (!owned()) return false
-    const store = binding.executionContext?.store
-    if (store?.kind === "located" && !await sameNativeSource(driver, binding.path, store.path, binding.nativeId))
-      throw new Error("The saved native source disagrees with its execution context. No continuation was sent.")
+    const read = await verdict()
     if (!owned()) return false
-    const evidence = await driver.resume.inspect(binding)
-    if (!owned()) return false
-    if (evidence.kind !== "available") throw new NativeVerificationPendingError("The native turn's execution owner could not be ruled out.")
+    // A record its harness keeps closed, or no longer has, goes on in a new session handed the conversation: the caller's
+    // own reading of the same verdict decides that, and the cut turn is never replayed there.
+    if (read?.kind === "closed" || (read?.kind === "unavailable" && read.lost === true)) return true
+    if (!read || !resumable(read, "moved")) throw reconnectError(read)
     const outcome = run && driver.resume.readTurn ? await driver.resume.readTurn({ binding, runId: run.runId })
       : { kind: "unknown" as const, reason: "The native source was read, but this dispatch has no exact retained native turn correspondence." }
     if (!owned()) return false
@@ -2412,27 +2421,27 @@ export class LiveConversations {
   }
 
   /**
-   * Reads conversations in from their journals a slice at a time, one after
-   * another (`LiveRecords.loadSliced`), for work that then reads them at
-   * once: read whole as a host started, a day of Fins' journals held its loop
-   * for 4.8 s. Other work runs between two journals too: a read that ends
-   * within its slice resolves without letting it, and ten small journals
-   * read back to back held the loop as long as reading them at once. One
-   * that can't be read is left to the read that follows, which fails as it
-   * would have. False when the host began to stop before all were read: it
-   * ends at its next step, and what was to follow doesn't.
+   * Reads conversations in from their journals a slice at a time
+   * (`LiveRecords.loadSliced`), `READ_IN_AT_ONCE` side by side, for work
+   * that then reads them at once: read whole as a host started, a day of
+   * Fins' journals held its loop for 4.8 s, and read one after another they
+   * held every Fin 18–20 s behind a restart. The slices themselves are read
+   * off the loop (`JournalReaders`), so a few at once cost the loop no more
+   * than one. One that can't be read is left to the read that follows, which
+   * fails as it would have. False when the host began to stop before all
+   * were read: it ends at its next step, and what was to follow doesn't.
    */
   async readIn(ids: Iterable<string>, label = "read conversations in for their work"): Promise<boolean> {
     const work = this.dependencies.work
     const read = async () => {
-      for (const id of ids) {
-        if (this.records.stopping()) return false
+      await mapLimit([...ids], READ_IN_AT_ONCE, async (id) => {
+        if (this.records.stopping()) return
         // A window reading a conversation goes first: a host starting read 45 Fins in while 16 windows opened, and
         // each window's journal and newest page waited behind them. Waited on only so long (`WINDOWS_FIRST_MS`).
         await this.sources.windowsDone()
         await this.records.loadSliced(id).catch(() => undefined)
         await new Promise((resolve) => setImmediate(resolve))
-      }
+      })
       return !this.records.stopping()
     }
     // Named, so the conversations it reads in are counted to it and a bulk of them says who (`LiveRecords.noteLoad`).

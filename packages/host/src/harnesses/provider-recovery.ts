@@ -74,6 +74,8 @@ export async function assessProviderResume(binding: ProviderBinding, driver: Pro
       harness: binding.provider, binding: binding.id, nativeId: binding.nativeId,
       outcome: verdict.kind,
       strategy: evidence.kind === "available" ? evidence.strategy : undefined,
+      // Whether another program had it open couldn't be told; it goes on, as nothing was seen holding it.
+      unchecked: evidence.kind === "available" ? evidence.unchecked : undefined,
       nativeExclusion: driver.nativeExclusion?.kind ?? "undeclared",
       contextRetained: binding.executionContext !== undefined,
       record: verdict.kind === "resumable" ? verdict.record : undefined,

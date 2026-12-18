@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto"
 import { createReadStream } from "node:fs"
 import { open, stat } from "node:fs/promises"
-import { compareNativeCheckpoint, resumable, type ProviderBinding, type ResumeVerdict } from "../contracts/conversation-control.js"
-import type { MakoProcesses, ProviderProcessProbe } from "../threads/index.js"
+import { compareNativeCheckpoint, type ProviderBinding, type ResumeVerdict } from "../contracts/conversation-control.js"
+import type { MakoProcesses, ProviderActivityResult, ProviderProcessProbe } from "../threads/index.js"
 
 const TAIL_BYTES = 64 * 1024
 const LEGACY_DIGEST = /^[0-9a-f]{64}$/
@@ -78,10 +78,16 @@ function fileReader(checkpoint: NativeCheckpoint): NativeResumeReader {
 }
 const readNativeFile = fileReader(nativeCheckpoint)
 
-/** Native facts only. A copy reads a source without claiming its executor. */
+/**
+ * Native facts only. A copy reads a source without claiming its executor. `unchecked`: whether another program has the
+ * session open couldn't be told (the probe's reason), which is no evidence that one has.
+ */
 export type NativeResumeEvidence =
-  | { kind: "available"; checkpoint: string; strategy: "same-session" | "copy" }
+  | { kind: "available"; checkpoint: string; strategy: "same-session" | "copy"; unchecked?: OwnershipUnchecked }
   | Exclude<ResumeVerdict, { kind: "resumable" }>
+
+/** Why an ownership probe gave no answer: it has none for this harness, or the one it ran said it couldn't tell. */
+export type OwnershipUnchecked = "no-probe" | Extract<ProviderActivityResult, { kind: "unavailable" }>["reason"]
 
 export function assessResumeEvidence(binding: ProviderBinding, evidence: NativeResumeEvidence): ResumeVerdict {
   return evidence.kind === "available"
@@ -111,7 +117,15 @@ export async function resumeVerdict(
   return assessResumeEvidence(binding, await inspectNativeSession(binding, probe, readRecord))
 }
 
-/** Adapters supply store reading and ownership evidence; no history policy. */
+/**
+ * Adapters supply store reading and ownership evidence; no history policy.
+ *
+ * Only a holder seen holds: a probe that can't answer (none for this harness, lsof or the Windows helper failing, a
+ * timeout, an inventory it can't complete) is no evidence that another program has the session, and the record goes
+ * on. Where a harness refuses a second writer itself, that refusal is what keeps two apart (`SessionBusyError`). Every
+ * other answer that couldn't tell once held a message on the long backoff: 36 messages on one Mac, 4.7 minutes at the
+ * median and 41 at worst, and every Codex resume on one Windows PC.
+ */
 export async function inspectNativeSession(
   binding: ProviderBinding,
   probe: ProviderProcessProbe | undefined,
@@ -122,32 +136,19 @@ export async function inspectNativeSession(
     return { kind: "unavailable", reason: "The saved binding has no native session ID." }
   if (!binding.path)
     return { kind: "unavailable", reason: "The native session source has not been located." }
-  if (!probe)
-    return { kind: "unavailable", reason: "Whether another process has this session open cannot be checked for this provider." }
-  const limit = AbortSignal.timeout(probe.timeoutMs ?? 6_000)
-  const activity = await probe
-    .probe(limit, { nativeId: binding.nativeId, path: binding.path, ...mako && { mako } })
-    .catch(() => ({ kind: "unavailable" as const, reason: limit.aborted ? "timeout" as const : "failed" as const }))
-  if (activity.kind !== "available")
-    return activity.reason === "incomplete"
-      ? { kind: "unavailable", retry: true, reason: "Native activity inventory is incomplete; an external executor may still own this session." }
-      // A check that ran out of time found nothing against the session: it is asked again soon, not on the long backoff.
-      : { kind: "unavailable", retry: true, reason: "Whether another process has this session open could not be checked.", ...activity.reason === "timeout" && { soon: true as const } }
-  const holder = activity.sessions.find(
-      (session) =>
-        session.nativeId === binding.nativeId || session.path === binding.path
-    )
-  if (holder)
-    return { kind: "held", by: holder.detail ?? `another ${binding.provider} process` }
+  let unchecked: OwnershipUnchecked | undefined = "no-probe"
+  if (probe) {
+    const limit = AbortSignal.timeout(probe.timeoutMs ?? 6_000)
+    const activity = await probe
+      .probe(limit, { nativeId: binding.nativeId, path: binding.path, ...mako && { mako } })
+      .catch(() => ({ kind: "unavailable" as const, reason: limit.aborted ? "timeout" as const : "failed" as const }))
+    if (activity.kind === "available") {
+      const holder = activity.sessions.find((session) => session.nativeId === binding.nativeId || session.path === binding.path)
+      if (holder) return { kind: "held", by: holder.detail ?? `another ${binding.provider} process` }
+      unchecked = undefined
+    } else unchecked = activity.reason
+  }
   const record = await readRecord(binding)
   if (record.kind === "unavailable") return record
-  return { kind: "available", checkpoint: record.checkpoint, strategy: "same-session" }
-}
-
-/** The strict form: unowned and unchanged since the binding's checkpoint. */
-export async function canResumeBinding(
-  binding: ProviderBinding,
-  probe: ProviderProcessProbe | undefined
-): Promise<boolean> {
-  return resumable(await resumeVerdict(binding, probe), "same")
+  return { kind: "available", checkpoint: record.checkpoint, strategy: "same-session", ...unchecked && { unchecked } }
 }

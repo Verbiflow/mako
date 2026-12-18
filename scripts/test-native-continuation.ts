@@ -6,11 +6,11 @@ import { z } from "zod"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import {
+  inspectNativeSession,
   nativeCheckpoint,
-  canResumeBinding,
   resumeVerdict,
 } from "@mako/host/harnesses/native-continuation"
-import type { ProviderBinding } from "@mako/host/contracts/conversation-control"
+import { resumable, type ProviderBinding } from "@mako/host/contracts/conversation-control"
 import type { ProviderProcessProbe } from "@mako/host/threads/harnesses"
 import { assessProviderResume, verifyRecoveredSession } from "@mako/host/harnesses/provider-recovery"
 import { launchContext } from "@mako/host/base/execution-context"
@@ -46,43 +46,31 @@ try {
     provider: "fixture",
     probe: async () => ({ kind: "available", sessions: [] }),
   }
-  assert.equal(await canResumeBinding(binding, idle), true)
+  const sameHistory = async (target: typeof binding, probe: ProviderProcessProbe | undefined) => resumable(await resumeVerdict(target, probe), "same")
+  assert.equal(await sameHistory(binding, idle), true)
   const legacy = { ...binding, checkpoint: undefined }
   const legacyVerdict = await resumeVerdict(legacy, idle)
   assert.deepEqual(legacyVerdict, { kind: "resumable", record: "unknown" }, "an existing native file without an old checkpoint can reconnect")
-  assert.equal(await canResumeBinding(legacy, idle), false, "unknown comparison does not permit unchanged-history reuse")
-  assert.equal((await resumeVerdict(legacy, undefined)).kind, "unavailable", "legacy bindings still require ownership evidence")
-
-  assert.equal(await canResumeBinding(binding, undefined), false)
-  assert.equal(
-    await canResumeBinding(binding, {
-      ...idle,
-      probe: async () => ({ kind: "unavailable", reason: "failed" }),
-    }),
-    false
-  )
-  assert.equal(
-    await canResumeBinding(binding, {
-      ...idle,
-      probe: async () => {
-        throw new Error("probe failed")
-      },
-    }),
-    false
-  )
-  // Only a check that ran out of time is worth asking again at once: it found nothing against the session.
-  const timedOut = await resumeVerdict(binding, { ...idle, probe: async () => ({ kind: "unavailable", reason: "timeout" }) })
-  assert.deepEqual([timedOut.kind, "retry" in timedOut && timedOut.retry, "soon" in timedOut && timedOut.soon], ["unavailable", true, true], "a timed-out probe is retried soon")
-  const cut = await resumeVerdict(binding, { ...idle, timeoutMs: 20, probe: (signal) => new Promise((_, reject) => {
+  assert.equal(await sameHistory(legacy, idle), false, "unknown comparison does not permit unchanged-history reuse")
+  // Only a holder seen holds. A probe that can't answer, or none for the harness, is no evidence that another program has
+  // the session: it goes on, saying why it couldn't tell (`unchecked`), and never waits on the backoff for it.
+  const unanswered: Array<[string, ProviderProcessProbe | undefined]> = [
+    ["no probe", undefined],
+    ...(["failed", "incomplete", "permission", "timeout", "unsupported"] as const).map((reason): [string, ProviderProcessProbe] => [reason, { ...idle, probe: async () => ({ kind: "unavailable", reason }) }]),
+    ["a throwing probe", { ...idle, probe: async () => { throw new Error("probe failed") } }],
+  ]
+  for (const [label, probe] of unanswered) {
+    assert.deepEqual(await resumeVerdict(binding, probe), { kind: "resumable", record: "same" }, `${label}: the session goes on`)
+    const evidence = await inspectNativeSession(binding, probe, async () => ({ kind: "available", checkpoint }))
+    assert.ok(evidence.kind === "available" && evidence.unchecked !== undefined, `${label}: the evidence says ownership went unchecked`)
+  }
+  const cut = await inspectNativeSession(binding, { ...idle, timeoutMs: 20, probe: (signal) => new Promise((_, reject) => {
     // The limit's own timer doesn't hold the process open; this one does until it fires.
     const keep = setTimeout(() => {}, 5_000)
     signal.addEventListener("abort", () => { clearTimeout(keep); reject(signal.reason) })
-  }) })
-  assert.ok("soon" in cut && cut.soon === true, "a probe cut by the check's own limit is a timeout too")
-  for (const reason of ["failed", "incomplete", "permission"] as const) {
-    const verdict = await resumeVerdict(binding, { ...idle, probe: async () => ({ kind: "unavailable", reason }) })
-    assert.ok(verdict.kind === "unavailable" && verdict.retry === true && !("soon" in verdict && verdict.soon), `${reason} keeps the long backoff`)
-  }
+  }) }, async () => ({ kind: "available", checkpoint }))
+  assert.ok(cut.kind === "available" && cut.unchecked === "timeout", "a probe cut by the check's own limit goes on as a timeout")
+  assert.deepEqual(await inspectNativeSession(binding, idle, async () => ({ kind: "available", checkpoint })), { kind: "available", checkpoint, strategy: "same-session" }, "an answered probe leaves nothing unchecked")
   for (const session of [{ nativeId: binding.nativeId }, { path }]) {
     const busy: ProviderProcessProbe = {
       ...idle,
@@ -92,17 +80,16 @@ try {
       }),
     }
     assert.equal((await resumeVerdict(legacy, busy)).kind, "held", "missing checkpoint cannot bypass active ownership")
-    assert.equal(await canResumeBinding(binding, busy), false)
+    assert.equal(await sameHistory(binding, busy), false)
     assert.deepEqual(await resumeVerdict(binding, busy), { kind: "held", by: "another fixture process" })
   }
   await writeFile(path, "modified history\n")
-  assert.equal(await canResumeBinding(binding, idle), false, "a switch does not reuse a binding whose record moved")
+  assert.equal(await sameHistory(binding, idle), false, "a switch does not reuse a binding whose record moved")
   assert.deepEqual(
     await resumeVerdict(binding, idle),
     { kind: "resumable", record: "moved" },
     "a record that moved is still the same unowned session for a reconnect"
   )
-  assert.equal((await resumeVerdict(binding, undefined)).kind, "unavailable", "no probe means ownership cannot be answered")
   assert.match(checkpoint, /^v2:/, "a checkpoint reads identity and the tail, not the whole record")
   const saved = createHash("sha256").update(await readFile(path)).digest("hex")
   assert.deepEqual(
@@ -256,7 +243,7 @@ try {
   assert.notEqual(await grokSessionCheckpoint(updates), grokLeft, "a turn outside Mako moves the conversation")
   assert.equal(await grokSessionCheckpoint(updates, checkpoint), await nativeCheckpoint(updates, checkpoint), "a binding saved with the whole-file checkpoint is compared in that form")
   console.log(
-    "Native continuation: unchanged file accepted; moved record reconnects but is not reused; missing, active, unavailable and failed probes denied; a Grok session refiled under another folder is the same source; Claude Code's and Grok's bookkeeping after a turn doesn't move their sessions"
+    "Native continuation: unchanged file accepted; moved record reconnects but is not reused; an active holder holds while a probe that can't answer goes on; a Grok session refiled under another folder is the same source; Claude Code's and Grok's bookkeeping after a turn doesn't move their sessions"
   )
 } finally {
   await rm(root, { recursive: true, force: true })

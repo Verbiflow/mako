@@ -42,6 +42,10 @@ export function createCodexLiveDriver(probe: ProviderProcessProbe, context: Pick
       wake: "The next message starts a new `codex app-server` that resumes the thread.",
       ...fileResumeEvidence(probe),
       readTurn: readCodexTurn,
+      refusesSecondWriter: {
+        via: "Codex's rollout writer lock: `thread/resume` answers “thread already has an active writer” while another Codex process, an app-server or a terminal's, writes the thread.",
+        verified: "`scripts/prove-codex-account-switch.ts` on 0.173.0, 2026-12-03: a second app-server's `thread/resume` was refused while the first held the thread, and went once it let go.",
+      },
       elsewhere: {
         via: "`thread/resume` names the new folder as its `cwd`; Codex keeps rollouts by thread, and tells the model the new folder.",
         verified: "scripts/test-codex-resume-elsewhere-live.mjs against codex-cli 0.159.3 with a stand-in model.",
