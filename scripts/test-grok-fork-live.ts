@@ -90,8 +90,8 @@ else {
     const launch = await grokAcpSource.launch({ appPath: "/app", execPath: process.execPath, cwd: project, env, access: "ask" })
     assert.ok(launch)
 
-    const agent = () => {
-      const child = spawn(launch.command, launch.args, { cwd: project, env, stdio: ["pipe", "pipe", "ignore"] })
+    const agent = (cwd = project) => {
+      const child = spawn(launch.command, launch.args, { cwd, env, stdio: ["pipe", "pipe", "ignore"] })
       after.push(() => child.kill("SIGTERM"))
       const updates: SessionNotification[] = []
       const client: Client = {
@@ -150,7 +150,43 @@ else {
     assert.equal(turnCounts.checkpoint({ nativeId: forked, env, cwd: project }), "2", "the fork's own turns count on from the copy")
     assert.equal(turnCounts.checkpoint({ nativeId: sessionId, env, cwd: project }), "2", "the source is untouched")
 
-    console.log(`Grok fork: ${took} ms with the source held by its own process; checkpoints follow Grok's turn count, and a fork after turn two loads and continues without turn three`)
+    // A fork into another folder, as a move into a Thread's worktree makes: Grok copies the session into that folder
+    // (`newCwd`), and the load there points what it replays at that folder (`resume.beforeLoad`), as a resume there does.
+    const worktree = join(root, "worktree")
+    mkdirSync(worktree)
+    execFileSync("git", ["init", "-q", worktree])
+    const moved = await grokFork({
+      nativeId: sessionId,
+      checkpoint: checkpoints[1]!,
+      executable: launch.command,
+      args: launch.args,
+      env,
+      cwd: worktree,
+      clientCapabilities: acpClientCapabilities(grokAcpSource),
+      owner: "fork-test",
+      signal: new AbortController().signal,
+    })
+    const resume = grokAcpSource.resume
+    assert.ok(resume.kind === "native" && resume.beforeLoad)
+    await resume.beforeLoad({ nativeId: moved, cwd: worktree, env })
+    const there = agent(worktree)
+    await there.connection.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: acpClientCapabilities(grokAcpSource) })
+    await there.connection.loadSession({ sessionId: moved, cwd: worktree, mcpServers: [] })
+    const reloaded = said(there.updates).join("\n")
+    assert.match(reloaded, /second/)
+    assert.doesNotMatch(reloaded, /third/, "the fork into the worktree ends after the second turn")
+    const ahead = contexts.length
+    const next = await there.connection.prompt({ sessionId: moved, prompt: [{ type: "text", text: "Remember the word fourth." }] })
+    assert.equal(next.stopReason, "end_turn")
+    const asked = contexts.slice(ahead).map((context) => context.join("\n"))
+    assert.ok(asked.some((context) => /second/.test(context) && /fourth/.test(context)), "the fork in the worktree carries the turns it kept")
+    // Grok's own fork note tells the model the source's folder as the source's; nothing else names it.
+    const sourceNote = `The source session's working directory was ${project}.`
+    assert.ok(asked.some((context) => context.includes(`Working directory: ${worktree}.`) && context.includes(sourceNote)), "Grok's fork note names the worktree as its working directory")
+    assert.ok(asked.every((context) => !context.replaceAll(sourceNote, "").includes(project)), "nothing else the model gets in the worktree names the first folder")
+    assert.equal(turnCounts.checkpoint({ nativeId: moved, env, cwd: worktree }), "2", "its turns count on in the worktree")
+
+    console.log(`Grok fork: ${took} ms with the source held by its own process; checkpoints follow Grok's turn count, a fork after turn two loads and continues without turn three, and a fork into another folder goes on there`)
   } finally {
     for (const done of after.reverse()) done()
     // Grok writes its session as it exits: wait for nothing to hold the folder, then remove it.

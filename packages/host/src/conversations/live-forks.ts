@@ -10,6 +10,7 @@ import { liveEntries, prepareLiveContext } from "./live-context.js"
 import { LiveJournal } from "./live-journal.js"
 import { conversationControl, residentOf, type LiveAccess } from "./live-runtime.js"
 import { baseUnread } from "./base-source.js"
+import { resumesElsewhere } from "../harnesses/index.js"
 import { SessionIdSchema } from "../contracts/thread-identity.js"
 
 type ForkAccess = Pick<LiveAccess, "dependencies" | "bundles" | "require" | "load" | "flush" | "stamp" | "add" | "register" | "actor" | "announceGroup">
@@ -134,13 +135,17 @@ export class LiveForks {
       const requestId = command.point.requestId
       const request = source.requests.find((candidate) => candidate.id === requestId)!
       const binding = source.control?.bindings.find((candidate) => candidate.id === request.nativeRun?.bindingId)
-      const fork = dependencies.driver(command.provider)?.fork
+      const driver = dependencies.driver(command.provider)
+      const fork = driver?.fork
       const nativePoint =
         fork?.kind !== "native" ? undefined
           : fork.point === "checkpoint" ? request.nativeRun?.forkId
             : request.nativeRun?.runId
-      // A native session is stored against the folder it ran in, so a fork elsewhere starts fresh with the transcript.
-      if (cwd === undefined && binding?.nativeId && request.nativeRun && binding.provider === command.provider && nativePoint) {
+      // A fork into another folder forks the harness's own session only where the harness goes on with a session in a
+      // folder it wasn't written in (`resume.elsewhere`): its fork opens there, as the source would resume there. Any
+      // other starts fresh there with the transcript.
+      const lands = cwd === undefined || cwd === source.session.cwd || resumesElsewhere(driver)
+      if (lands && binding?.nativeId && request.nativeRun && binding.provider === command.provider && nativePoint) {
         const { start, next } = turnOf(source, requestId)
         const steers = source.blocks
           .slice(start + 1, next < 0 ? undefined : next)

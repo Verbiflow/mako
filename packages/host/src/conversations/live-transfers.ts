@@ -301,6 +301,14 @@ export class LiveTransfers {
     for (const done of waiting ?? []) done(transfer)
   }
 
+  /** Forget the native session a fork was to fork, so its next start goes from the transcript; false when it had none. */
+  private dropNativeFork(resident: Resident): boolean {
+    const control = this.host.control(resident)
+    if (!control.ancestry?.nativeFork) return false
+    resident.snapshot = { ...resident.snapshot, control: { ...control, ancestry: { ...control.ancestry, nativeFork: undefined } } }
+    return true
+  }
+
   /** A durable same-harness replacement, not an ordinary quiet move whose authority disappears on restart. */
   replaceCompaction(resident: Resident, recovery: CompactionRecovery): void {
     if (recovery.state.kind !== "replace") return
@@ -348,6 +356,8 @@ export class LiveTransfers {
     let held: string | null = null
     let reconnect = false
     let activated = false
+    // Set while the harness opens a native fork: a fork that fails then goes again from its transcript.
+    let forkOpening = false
     try {
       this.save(resident, { ...transfer, behind: undefined, state: { kind: "preparing" } })
       if (transfer.compaction) await this.host.readBase(resident)
@@ -565,7 +575,9 @@ export class LiveTransfers {
           tuning,
           modeId,
         }))
+        forkOpening = nativeFork !== undefined
         const session = await open(prior && { nativeId: prior.nativeId, path: prior.path })
+        forkOpening = false
         prepared = { driver, session }
         if (prior?.nativeId && session.nativeId !== prior.nativeId)
           throw new Error("The provider returned a different session while resuming. The saved conversation was not replaced.")
@@ -872,6 +884,21 @@ export class LiveTransfers {
           held,
           resident.snapshot.session.id
         )
+      // A native fork the harness couldn't open goes again at once from the transcript of its history, as a fork of a
+      // harness without one does, rather than failing the fork's first message over a step only that harness takes.
+      if (forkOpening && owned() && this.dropNativeFork(resident)) {
+        hostWarn("transfer", "a native fork didn't open, so the fork goes on from its transcript", {
+          conversation: resident.snapshot.session.id,
+          harness: transfer.input.provider,
+          error: errorMessage({ error }),
+        })
+        try {
+          this.save(resident, { ...transfer, behind: undefined, state: { kind: "queued" } })
+        } catch (failure) {
+          this.host.storageFailed(resident, { error: failure })
+        }
+        return
+      }
       if (owned()) {
         hostWarn("transfer", reconnect ? "reconnect failed" : "switch failed", {
           conversation: resident.snapshot.session.id,
