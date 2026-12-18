@@ -10,7 +10,7 @@ import { getMako, hasBridge } from "@/lib/bridge"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { landedFor, removable, removedNote, type CheckoutDetail } from "@/lib/worktree-removal"
 import { mapWorktreeFolders, type FolderMap } from "@/lib/thread-folders"
-import { checkoutKey, checkoutSuffix, nearestCheckout, pathInside, projectEnd, projectFolderOf, worktreeIn } from "@mako/host/contracts/worktree-paths"
+import { pathInside, plainPath, projectEnd, projectFolderOf, worktreeIn } from "@mako/host/contracts/worktree-paths"
 import { chatFoldersStore, chatGroupOf } from "@/state/chat-folders"
 import { checkoutHeadsStore } from "@/state/checkout-heads"
 import { confirmAction } from "@/state/confirm"
@@ -75,7 +75,7 @@ export function workingFolder(state: WorktreePlaces, ref: { cwd?: string; curren
   const from = checkoutAt(state, cwd)
   const to = checkoutAt(state, moved)
   if (to === from) return cwd
-  if (to) return (from ? checkoutKey(from.repoRoot) === checkoutKey(to.repoRoot) : pathInside(to.repoRoot, cwd)) ? moved : cwd
+  if (to) return (from ? from.repoRoot === to.repoRoot : pathInside(to.repoRoot, cwd)) ? moved : cwd
   // Out of the worktree it started in, back into that project's own checkout.
   return from && pathInside(from.repoRoot, moved) ? moved : cwd
 }
@@ -83,9 +83,9 @@ export function workingFolder(state: WorktreePlaces, ref: { cwd?: string; curren
 function outsideOf(heads: CheckoutHeads, refs: readonly ThreadRef[], worktrees: readonly ThreadWorktree[]): OutsideWorktree[] {
   const found = new Map<string, OutsideWorktree>()
   // Asked once per listed session's checkout on every change to the list: a set, not a pass over the worktrees each time.
-  const made = new Set(worktrees.map((worktree) => checkoutKey(worktree.path)))
+  const made = new Set(worktrees.map((worktree) => plainPath(worktree.path)))
   const add = (linked: LinkedCheckout, head: CheckoutHead | null | undefined) => {
-    const key = checkoutKey(linked.path)
+    const key = plainPath(linked.path)
     if (found.has(key) || made.has(key)) return
     found.set(key, { path: linked.path, repoRoot: linked.repoRoot, branch: head && head.kind !== "detached" ? head.name : undefined })
   }
@@ -96,8 +96,19 @@ function outsideOf(heads: CheckoutHeads, refs: readonly ThreadRef[], worktrees: 
 
 function mirrorsOf(refs: readonly ThreadRef[]): LinkedCheckout[] {
   const found = new Map<string, LinkedCheckout>()
-  for (const ref of refs) for (const linked of ref.worktrees ?? []) if (linked.mirrors) found.set(checkoutKey(linked.path), linked)
+  for (const ref of refs) for (const linked of ref.worktrees ?? []) if (linked.mirrors) found.set(plainPath(linked.path), linked)
   return [...found.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+}
+
+/** The same folder in the project, when `path` is in one of the checkouts in `byPath`; a lookup per parent folder, so every row can ask. */
+function mirroredFolder(byPath: ReadonlyMap<string, LinkedCheckout>, path: string): string | undefined {
+  if (!byPath.size) return undefined
+  const plain = plainPath(path)
+  for (let folder = plain; folder; folder = folder.slice(0, Math.max(0, folder.lastIndexOf("/")))) {
+    const mirror = byPath.get(folder)
+    if (mirror) return `${mirror.repoRoot}${plain.slice(folder.length)}`
+  }
+  return undefined
 }
 
 function stateOf(worktrees: readonly ThreadWorktree[]): WorktreesState {
@@ -105,7 +116,7 @@ function stateOf(worktrees: readonly ThreadWorktree[]): WorktreesState {
   const { threads } = threadsStore.get()
   const outside = outsideOf(checkoutHeadsStore.get().heads, threads, worktrees)
   const mirrors = mirrorsOf(threads)
-  const mirrorsByPath = new Map(mirrors.map((mirror) => [checkoutKey(mirror.path), mirror]))
+  const mirrorsByPath = new Map(mirrors.map((mirror) => [plainPath(mirror.path), mirror]))
   // Everything it reads is fixed when it's made, so each path is worked out once: the rail asks for every row's folder
   // each time it groups them.
   const mapped = new Map<string, string | undefined>()
@@ -114,9 +125,7 @@ function stateOf(worktrees: readonly ThreadWorktree[]): WorktreesState {
     const made = worktreeAt(worktrees, path)
     if (made) return projectFolderOf(made, path)
     const found = worktreeAt(outside, path)
-    if (found) return `${found.worktree.repoRoot}${found.inside}`
-    const mirror = nearestCheckout(mirrorsByPath, path)
-    return mirror && `${mirror.repoRoot}${checkoutSuffix(mirror.path, path)}`
+    return found ? `${found.worktree.repoRoot}${found.inside}` : mirroredFolder(mirrorsByPath, path)
   }
   return {
     worktrees,
@@ -147,15 +156,6 @@ function placesKey(state: Pick<WorktreesState, "outside" | "mirrors">): string {
 
 export const worktreesStore = createStore<WorktreesState>(stateOf([]))
 export const useWorktrees = createHook(worktreesStore)
-
-/** Repository actions need the exact member. A lookup in a project mirror can fall back to a sibling. */
-export function useRepositoryWorktree(root: string | undefined) {
-  return useWorktrees(state => {
-    if (!root) return
-    const member = worktreeAt(state.worktrees, root)?.worktree
-    return member && checkoutKey(member.path) === checkoutKey(root) ? member : undefined
-  })
-}
 
 /** The worktree this device made at `thread`'s start, when `cwd` is in it. */
 export function useStartedWorktree(thread: string | undefined, cwd: string | undefined): ThreadWorktree | undefined {
@@ -326,16 +326,34 @@ export function useKeepWorktreeSummaries(): void {
   }, [])
 }
 
+/**
+ * Commits on the worktree at `path` since its Thread started, read again
+ * whenever `head` moves; `head` comes from the Git status the Changes
+ * watcher already keeps, so this adds no watcher of its own.
+ */
+export function useWorktreeAhead(path: string | undefined, head: string | undefined): number | undefined {
+  const [ahead, setAhead] = useState<{ path: string; count: number }>()
+  useEffect(() => {
+    if (!path || !head || !hasBridge()) return
+    let current = true
+    void getMako().worktreeAhead(path).then(
+      (count) => {
+        if (current && count !== null) setAhead({ path, count })
+      },
+      () => {}
+    )
+    return () => {
+      current = false
+    }
+  }, [path, head])
+  // The previous count stands while a new HEAD is read, so the chip doesn't blink on a commit.
+  return ahead && ahead.path === path ? ahead.count : undefined
+}
+
 /** After a status change, the branch review waits this long before reading again: an agent's edits come in bursts. */
 const REVIEW_SETTLE_MS = 400
 
-interface ReviewedHead {
-  branch?: string
-  head?: string
-  review: WorktreeReview
-}
-
-const reviewStore = createStore<{ byPath: Readonly<Record<string, ReviewedHead>> }>({ byPath: {} })
+const reviewStore = createStore<{ byPath: Readonly<Record<string, WorktreeReview>> }>({ byPath: {} })
 const useReviewStore = createHook(reviewStore)
 /** The status each worktree's last read was asked for, so every panel watching it shares one read. */
 const reviewReads = new Map<string, { status: GitStatus | null | undefined; timer: ReturnType<typeof setTimeout> }>()
@@ -346,11 +364,7 @@ function readReviewFor(path: string, status: GitStatus | null | undefined, again
   if (last) clearTimeout(last.timer)
   const timer = setTimeout(() => {
     void getMako().worktreeReview(path).then(
-      (review) => {
-        if (reviewReads.get(path)?.timer !== timer) return
-        const next = { branch: status?.branch, head: status?.head, review }
-        reviewStore.set((current) => ({ byPath: { ...current.byPath, [path]: next } }))
-      },
+      (next) => reviewStore.set((current) => ({ byPath: { ...current.byPath, [path]: next } })),
       () => {}
     )
   }, reviewStore.get().byPath[path] ? REVIEW_SETTLE_MS : 0)
@@ -363,10 +377,7 @@ function readReviewFor(path: string, status: GitStatus | null | undefined, again
  * Panels that show it share one read and one copy.
  */
 export function useWorktreeReview(path: string | undefined, status: GitStatus | null | undefined) {
-  const review = useReviewStore(state => {
-    const held = path ? state.byPath[path] : undefined
-    return held && held.branch === status?.branch && held.head === status?.head ? held.review : undefined
-  })
+  const review = useReviewStore((state) => (path ? state.byPath[path] : undefined))
   useEffect(() => {
     if (path && hasBridge()) readReviewFor(path, status, false)
   }, [path, status])

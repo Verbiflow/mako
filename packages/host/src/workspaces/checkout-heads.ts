@@ -127,12 +127,7 @@ export class CheckoutHeadService {
         this.refresh(checkout, true)
       })
       watcher.on("error", () => {
-        if (checkout.watcher !== watcher) return
-        // Windows can deliver only EPERM on removal. Read HEAD once before
-        // releasing this checkout so every folder hears what actually changed.
-        checkout.watcher = null
-        watcher.close()
-        this.refresh(checkout, true)
+        if (checkout.watcher === watcher) this.forget(checkout)
       })
       checkout.watcher = watcher
     } catch {
@@ -156,9 +151,8 @@ export class CheckoutHeadService {
       checkout.announce = false
       if (this.closed || this.checkouts.get(checkout.gitDir) !== checkout) return
       if (tell) this.changed(Object.fromEntries([...checkout.folders].map((folder) => [folder, shown(checkout)])))
-      // The next request rediscovers the checkout and can attach a fresh
-      // watch. Never cache an unwatched head or loop on a persistent error.
-      if (checkout.head === null || !checkout.watcher) this.forget(checkout)
+      // A checkout that is gone is found again, or not, on the next read.
+      if (checkout.head === null) this.forget(checkout)
     })()
   }
 

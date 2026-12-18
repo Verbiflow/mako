@@ -10,8 +10,7 @@ import { homeRelative } from "@/lib/skill-matrix"
 import { cn } from "@/lib/utils"
 import { acpStore, useAcp } from "@/state/acp"
 import { titleFromPrompt } from "@/state/acp-start"
-import { CheckoutChip, CheckoutName } from "@/components/stage/checkout-chip"
-import { useCurrentCheckout, useWorkspaceGit } from "@/components/stage/workspace-git"
+import { checkoutLabel, followCheckouts, useCheckoutHead } from "@/state/checkout-heads"
 import { useDrafts } from "@/state/drafts"
 import { setPref, usePrefs } from "@/state/prefs"
 import { composerDraftKey, useRunPlace } from "@/state/run-place"
@@ -19,7 +18,7 @@ import { useSession } from "@/state/session"
 import { moveOffer, moveReadiness, moveToWorktree, useMoveHold } from "@/state/thread-workspace"
 import { useOnScreen } from "@/state/thread-sessions"
 import { threadsStore, useThreads } from "@/state/threads"
-import { chooseWorktreeStart, useWorktrees, useWorktreeStart, useWorktreeStartChoices, wantSpareWorktrees, type WorktreeStartChoice } from "@/state/worktrees"
+import { chooseWorktreeStart, useWorktrees, useWorktreeStart, useWorktreeStartChoices, wantSpareWorktrees, worktreeAt, type WorktreeStartChoice } from "@/state/worktrees"
 import { CodePiece } from "@/components/ui/code-piece"
 import { branchSearchCode } from "@/desk/pieces"
 
@@ -36,7 +35,7 @@ const OPTIONS = [
 ] as const
 
 const optionClass = "pressable flex w-full items-start gap-2 px-2 py-1.5 text-left hover:bg-fill-hover data-[state=checked]:bg-fill-selected data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
-const triggerClass = "pressable flex h-7 max-w-60 min-w-0 items-center gap-1.5 px-2 text-ui text-faint hover:bg-fill-hover hover:text-foreground disabled:opacity-60"
+const triggerClass = "pressable flex h-7 max-w-48 min-w-0 items-center gap-1.5 px-2 text-ui text-faint hover:bg-fill-hover hover:text-foreground disabled:opacity-60"
 const OWN_BRANCH_COMMAND = "workspace.own-branch"
 const OWN_BRANCH = "A worktree with its own checkout and branch, so your folder and other threads aren't touched. Your .env files and installed packages come along"
 
@@ -44,9 +43,12 @@ function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`
 }
 
+function branchLabel(branch: string): string {
+  return branch.startsWith(WORKTREE_BRANCH_PREFIX) ? branch.slice(WORKTREE_BRANCH_PREFIX.length) : branch
+}
+
 interface Choice {
   detail: string
-  label?: string
   disabled?: boolean
 }
 
@@ -137,9 +139,9 @@ function WorkspaceChoices({ heading, value, choices, footer, onChoose }: {
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="flex items-center gap-1.5 text-ui">
                 <Icon className="size-3 shrink-0" />
-                {choices[option].label ?? label}
+                {label}
               </span>
-              <span className="wrap-anywhere text-label text-faint">{choices[option].detail}</span>
+              <span className="text-label text-faint">{choices[option].detail}</span>
             </span>
             <RadioGroup.Indicator className="mt-0.5">
               <CheckIcon className="size-3.5" />
@@ -235,8 +237,7 @@ function ShortcutKeys() {
 export function WorkspaceChoice() {
   const here = useOnScreen()
   // A Thread's new tab works where the Thread works.
-  if (here.draft) return null
-  if (here.elsewhere) return <CheckoutChip cwd={here.cwd} device={here.elsewhere} composer />
+  if (here.draft || here.elsewhere) return null
   return here.thread ? <ThreadWorkspace thread={here.thread} cwd={here.cwd} /> : <NewThreadWorkspace />
 }
 
@@ -247,34 +248,46 @@ export function WorkspaceChoice() {
  * or a pull request.
  */
 function ThreadWorkspace({ thread, cwd }: { thread: string; cwd: string | undefined }) {
-  const { selected, folder, worktree, outside, where, message, checking } = useCurrentCheckout(cwd)
-  const hasWorktree = useWorktrees((state) => state.worktrees.some((entry) => entry.thread === thread))
+  const worktree = useWorktrees((state) => worktreeAt(state.worktrees, cwd)?.worktree)
+  const threadBranch = useWorktrees((state) => state.worktrees.find((entry) => entry.thread === thread)?.branch)
+  const folder = worktree?.path ?? cwd
+  useEffect(() => {
+    if (folder) followCheckouts([folder])
+  }, [folder])
+  const head = useCheckoutHead(folder)
+  // A worktree made outside Mako (the agent's own, a harness's worktree mode) is its own branch too.
+  const outside = worktree ? undefined : head?.linked
+  const outsideBranch = outside && head ? checkoutLabel(head) : undefined
+  const changed = useSession((state) => (cwd && state.git?.cwd === cwd ? state.git.files.length : 0))
   // Either store can change the answer; each hook wakes the control, and the render reads both.
   useAcp((acp) => moveReadiness(acp, threadsStore.get()))
   useThreads((threads) => moveReadiness(acpStore.get(), threads))
   const ready = moveReadiness(acpStore.get(), threadsStore.get())
   const [moving, setMoving] = useState(false)
   const [open, setOpen] = useState(false)
-  const hold = useMoveHold(open && !!selected && !checking && !worktree && !outside, thread, cwd)
-  if (!cwd) return null
-  if (!selected) return <span className={triggerClass}>{message}</span>
-  const { changed, label } = selected
-  const offer = moveOffer(ready, hold, { hasWorktree, changed })
-  const own = worktree ?? outside
-  const description = moving ? "Moving to its own branch" : `${where} · ${label}`
-  const choices: Record<Workspace, Choice> = own
+  const hold = useMoveHold(open && !worktree && !outside, thread, cwd)
+  if (!folder || !head) return null
+  const offer = moveOffer(ready, hold, { threadBranch, changed })
+  const branch = worktree?.branch ?? outsideBranch
+  const choices: Record<Workspace, Choice> = worktree
     ? {
-        "project-folder": { detail: `Its work comes back to ${homeRelative(own.repoRoot)} through a merge or a pull request`, disabled: true },
-        "own-branch": { label: outside ? "Worktree made outside Mako" : "Thread worktree", detail: `${selected.repository} · ${label} in ${homeRelative(own.path)}` },
+        "project-folder": { detail: "Its work comes back through Merge into main or a pull request", disabled: true },
+        "own-branch": { detail: `${worktree.branch}, in ${homeRelative(worktree.path)}` },
       }
-    : {
-        "project-folder": { detail: `${selected.repository} · ${label}. Edits ${homeRelative(folder)} directly, beside you and anything else running there` },
-        "own-branch": offer,
-      }
+    : outside
+      ? {
+          "project-folder": { detail: `Its work comes back to ${homeRelative(outside.repoRoot)} through a merge or a pull request`, disabled: true },
+          "own-branch": { detail: `${outsideBranch}, in ${homeRelative(outside.path)}, a worktree made outside Mako` },
+        }
+      : {
+          "project-folder": { detail: `Edits ${homeRelative(folder)} directly, beside you and anything else running there` },
+          "own-branch": offer,
+        }
+  const label = moving ? "Moving…" : branch ? branchLabel(branch) : "Project folder"
   return (
     <WorkspaceMenu
       heading="Where this thread makes changes"
-      value={own ? "own-branch" : "project-folder"}
+      value={branch ? "own-branch" : "project-folder"}
       choices={choices}
       onOpenChange={setOpen}
       onChoose={(value) => {
@@ -285,18 +298,17 @@ function ThreadWorkspace({ thread, cwd }: { thread: string; cwd: string | undefi
       trigger={
         <button
           type="button"
-          data-workspace={own ? "own-branch" : "project-folder"}
+          data-workspace={branch ? "own-branch" : "project-folder"}
           data-workspace-scope="thread"
           data-worktree-origin={outside ? "outside" : undefined}
-          disabled={moving || checking}
-          data-repository={selected.root}
-          aria-label={description}
-          title={description}
+          disabled={moving}
+          aria-label={moving ? "Moving to its own branch" : branch ? `Makes changes on its own branch, ${branch}${outside ? ", in a worktree made outside Mako" : ""}` : "Makes changes in the project folder"}
+          title={branch ?? "Makes changes in the project folder"}
           className={triggerClass}
         >
-          {moving ? <Spinner className="size-3 shrink-0" /> : own ? <GitBranchIcon className="size-3 shrink-0" /> : <FolderIcon className="size-3 shrink-0" />}
-          <span data-collapse="2" className="flex min-w-0 items-center gap-1">
-            {moving ? "Moving…" : <CheckoutName {...selected} />}
+          {moving ? <Spinner className="size-3 shrink-0" /> : branch ? <GitBranchIcon className="size-3 shrink-0" /> : <FolderIcon className="size-3 shrink-0" />}
+          <span data-collapse="2" className="truncate">
+            {label}
           </span>
         </button>
       }
@@ -312,8 +324,7 @@ function ThreadWorkspace({ thread, cwd }: { thread: string; cwd: string | undefi
  */
 function NewThreadWorkspace() {
   const device = useRunPlace(state => state.device)
-  const { snapshot, focus } = useWorkspaceGit()
-  const inRepository = Boolean(snapshot?.root) && !device && !focus.elsewhere
+  const inRepository = useSession((state) => Boolean(state.git?.root) && !device)
   const cwd = useSession((state) => state.meta?.cwd ?? "")
   const ownBranch = usePrefs((prefs) => prefs.newThreadsInWorktree)
   const key = useRunPlace(place => composerDraftKey(cwd, place))

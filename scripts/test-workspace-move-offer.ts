@@ -29,7 +29,7 @@ assert.equal(moveOffer("ready", { companions: [helper] }, place).detail, "Moves 
 assert.equal(moveOffer("ready", { companions: [helper, docs] }, { changed: 1 }).detail, "Moves the thread to a worktree on a new branch. Its 2 other sessions here and the 1 changed file come along")
 assert.equal(moveOffer("ready", { companions: [{ id: auditId(4) }] }, { changed: 0 }).detail, "Moves the thread to a worktree on a new branch. Its other session here comes along", "an untitled Session isn't named")
 assert.equal(moveOffer("ready", { companions: [] }, { changed: 3 }).detail, "Moves the thread to a worktree on a new branch. The 3 changed files come along")
-assert.equal(moveOffer("ready", { companions: [helper] }, { hasWorktree: true, changed: 3 }).detail, "Joins this thread's existing worktree, with “Helper”. Nothing in the project folder moves")
+assert.equal(moveOffer("ready", { companions: [helper] }, { threadBranch: "mako/thread", changed: 3 }).detail, "Joins this thread's branch, mako/thread, with “Helper”. Nothing in the project folder moves")
 assert.equal(moveOffer("ready", undefined, { changed: 2 }).detail, "Moves the thread to a worktree on a new branch. Its sessions here and the 2 changed files come along", "before the host has said, it speaks of the Thread's sessions in general")
 assert.deepEqual(
   moveOffer("ready", { companions: [helper], held: "“Helper” is running a turn" }, place),

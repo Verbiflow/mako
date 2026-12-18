@@ -9,7 +9,7 @@
  */
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Entry } from "@mako/sessions/entries"
@@ -26,8 +26,8 @@ const IDLE_MS = 40
 
 /** The descriptors this process holds on a journal's files, by the file's suffix ("" for the database file itself). */
 function descriptors(path: string) {
-  const names = openFiles()
-  const bare = realpathSync.native(path)
+  const names = openFiles().map((name) => name.replace(/^\/private/, ""))
+  const bare = path.replace(/^\/private/, "")
   const named = (suffix: string) => names.filter((name) => name === `${bare}${suffix}`).length
   return { db: named(""), wal: named("-wal"), shm: named("-shm") }
 }

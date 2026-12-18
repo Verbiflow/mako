@@ -870,7 +870,7 @@ export class LiveRecords {
    */
   private async pageOut(resident: Resident): Promise<void> {
     const id = resident.snapshot.session.id
-    let paged = false
+    let paged = 0
     const current = () => this.residents.get(id) === resident && !this.released.has(resident) && !this.stopped
     for (const table of ["blocks", "base"] as const) {
       let at = 0
@@ -887,8 +887,8 @@ export class LiveRecords {
         if (at >= end) break
         const until = performance.now() + PAGE_SLICE_MS
         const reached = table === "blocks" ? resident.journal.pageBlocks(entries, at, end, until) : resident.journal.pageBase(entries, at, end, until)
-        paged ||= reached.changed
-        at = reached.at
+        paged += reached - at
+        at = reached
         await new Promise((resolve) => setImmediate(resolve))
       }
     }

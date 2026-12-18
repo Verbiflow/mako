@@ -16,8 +16,6 @@ import { changedEntryStart } from "@mako/sessions/live-content"
 import { withHostClient } from "@mako/host/base/host-client"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { PeerFinIndex, SavedFinRoutes } from "@mako/host/conversations/peer-fin-index"
-import { LiveRecords, WARM_CHARS } from "@mako/host/conversations/live-records"
-import { residentOf } from "@mako/host/conversations/live-runtime"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { peerPage, peerSnapshot, type Earlier, type PeerReadingRow } from "@mako/host/conversations/peer-reading-page"
@@ -3171,91 +3169,3 @@ test("a growing owner saves displaced messages through the page cap and continue
   corrupt = true
   assert.equal(await append(2), 80)
 })
-
-for (const table of ["blocks", "base"] as const)
-  test(`a repeat sweep of unchanged ${table} keeps the owner's proof for a growing Thread`, async t => {
-    const advance = clock(t)
-    const path = folder(t)
-    const row = { ...listed(), busy: true as const, displayRevision: 1, live: { epoch: "first", revision: 1 } }
-    const source = snapshot(row, 521)
-    if (table === "base") source.base = { entries: snapshot(row, 100).blocks, start: 0, total: 100, hasEarlier: false,
-      ref: { harness: row.harness, path: "base", nativeId: "base" } }
-    // The first entry stays inline. Every sweep visits it before reaching
-    // the long entry, which only the first sweep actually pages.
-    const entries = source.base?.entries ?? source.blocks
-    entries[1] = { type: "text", text: "x".repeat(WARM_CHARS + 1) }
-    const journal = new LiveJournal(path, row.conversation)
-    journal.commit(source)
-    const resident = residentOf(source, journal)
-    const owner = new LiveHistoryReader(undefined, undefined, undefined, () => resident.snapshot)
-    const records = new LiveRecords({ root: path, appPath: path, driver: () => undefined, history: async () => null, emit() {} }, {
-      busy: () => true, flush() {}, storageFailed() { assert.fail("fixture storage failed") }, loaded() {}, compact() {},
-      paged: id => { notifications++; owner.paged(id) },
-    })
-    let notifications = 0
-    records.add(resident)
-    try {
-      await records["pageOut"](resident)
-      assert.equal(notifications, 1)
-      const first = entries.slice()
-      const calls: string[] = []
-      const cache = open(t, path, { authorized: () => true, enrollment: () => "viewer", read: async (key, input) => {
-        calls.push(input.kind)
-        return owner.read(key.conversation, input, async () => resident.snapshot, undefined, undefined, undefined, undefined, "scope")
-      } })
-      cache.update(row)
-      await advance()
-      await advance(500)
-      assert.equal((await capture(cache, row))?.snapshot.base?.total, 160)
-      await records["pageOut"](resident)
-      assert.ok(entries.every((entry, i) => first[i] === entry))
-      const next = { ...source, revision: 2, blocks: [...source.blocks, { type: "text" as const, text: "appended" }] }
-      journal.commit(next, source)
-      resident.snapshot = resident.journalSnapshot = next
-      advancePrefix(source, next, changedEntryStart(source.blocks, next.blocks))
-      const updated = { ...row, displayRevision: 2, revision: "two", live: { epoch: "first", revision: 2 } }
-      cache.update(updated)
-      await advance(9500)
-      assert.deepEqual(calls, ["snapshot", "earlier", "snapshot"])
-      assert.equal((await capture(cache, updated))?.snapshot.base?.total, 161)
-      assert.equal(notifications, 1)
-      await advance(500)
-      assert.equal((await capture(cache, updated))?.snapshot.base?.total, 241)
-    } finally {
-      await records.stop()
-      await records.closeWrites()
-      journal.close()
-      await records.stopCheckpoints()
-    }
-  })
-
-for (const same of [true, false])
-  test(`a listing catching up to a ${same ? "matching" : "new"} owner token checks its own earlier pages`, async t => {
-    const advance = clock(t)
-    const path = folder(t)
-    const row = { ...listed(), busy: true as const, displayRevision: 1, live: { epoch: "first", revision: 1 } }
-    let owner = new LiveHistoryReader()
-    let source = { ...snapshot(row, 521), revision: 2 }
-    const calls: string[] = []
-    const cache = open(t, path, { authorized: () => true, enrollment: () => "viewer", read: async (key, input) => {
-      calls.push(input.kind)
-      return owner.read(key.conversation, input, async () => source, undefined, undefined, undefined, undefined, "scope")
-    } })
-    cache.update(row)
-    await advance()
-    await advance(500)
-    assert.equal((await capture(cache, row))?.snapshot.base?.total, 160)
-    if (!same) owner = new LiveHistoryReader()
-    const caught = { ...row, revision: "two", displayRevision: 2, live: { epoch: "first", revision: 2 } }
-    cache.update(caught)
-    await advance(9500)
-    assert.equal((await capture(cache, caught))?.snapshot.base?.total, 160)
-    const old = source
-    source = { ...old, revision: 3, blocks: [...old.blocks, { type: "text", text: "appended" }] }
-    advancePrefix(old, source, changedEntryStart(old.blocks, source.blocks))
-    const next = { ...row, revision: "three", displayRevision: 3, live: { epoch: "first", revision: 3 } }
-    cache.update(next)
-    await advance(10_000)
-    assert.deepEqual(calls, ["snapshot", "earlier", "snapshot", "snapshot"])
-    assert.equal((await capture(cache, next))?.snapshot.base?.total, same ? 161 : 80)
-  })

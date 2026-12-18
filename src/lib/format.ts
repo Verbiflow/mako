@@ -1,4 +1,4 @@
-import { windowsPath } from "@mako/protocol/attribution"
+import { windowsPath } from "@mako/host/contracts/worktree-paths"
 export { formatTokens, formatUsd } from "@mako/sessions/amounts"
 
 const time = new Intl.DateTimeFormat(undefined, {

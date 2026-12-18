@@ -20,9 +20,6 @@ const { renderToStaticMarkup } = await import("react-dom/server")
 const { applyCheckoutHeads } = await import("@/state/checkout-heads")
 const { workingFolder, worktreeAt, worktreesStore } = await import("@/state/worktrees")
 const { threadsStore } = await import("@/state/threads")
-const { CheckoutChip } = await import("@/components/stage/checkout-chip")
-const { store } = await import("@/state/session")
-const { WorkspaceFocusContext } = await import("@/components/stage/workspace-focus-context")
 const { WorkspaceChoice } = await import("@/components/composer/workspace-choice")
 
 const linked = { path: "/Users/you/.codex/worktrees/a1b2/app", repoRoot: "/Users/you/app" }
@@ -46,16 +43,13 @@ assert.equal(sets, 1, "a second folder of the same worktree changes nothing")
 const thread = "00000000-0000-4000-8000-000000000002"
 const ref = { harness: "codex", nativeId: "cx-9", path: "/Users/you/.codex/sessions/cx-9.jsonl", cwd: `${linked.path}/web`, threadId: thread, title: "Fix the login redirect" }
 threadsStore.set({ ...threadsStore.get(), opening: { kind: "loading", ref } })
-const showGit = (cwd: string, root: string, branch: string) => store.set({ git: { cwd, root, branch, ahead: 0, behind: 0, files: [] } })
-showGit(ref.cwd, linked.path, "agent/fix-login")
 const composer = renderToStaticMarkup(<WorkspaceChoice />)
 assert.match(composer, /data-workspace="own-branch"/, "the composer shows the Thread on its own branch")
 assert.match(composer, /data-worktree-origin="outside"/)
-assert.match(composer, /aria-label="app · Worktree made outside Mako · agent\/fix-login"/)
+assert.match(composer, /aria-label="Makes changes on its own branch, agent\/fix-login, in a worktree made outside Mako"/)
 assert.match(composer, />agent\/fix-login</)
 threadsStore.set({ ...threadsStore.get(), opening: { kind: "loading", ref: { ...ref, cwd: "/Users/you/app" } } })
 applyCheckoutHeads({ "/Users/you/app": { kind: "branch", name: "main" }, "/Users/you/app/api": { kind: "branch", name: "main" } })
-showGit("/Users/you/app", "/Users/you/app", "main")
 assert.match(renderToStaticMarkup(<WorkspaceChoice />), /data-workspace="project-folder"/, "the main checkout is still the project folder")
 
 // A harness that records the folder of its latest turn (Claude, Codex): a move into a worktree moves the Session; a cd doesn't.
@@ -75,10 +69,8 @@ assert.equal(worktreesStore.get().folderMap(`${scratch.path}/web`), "/tmp/e2e/ap
 applyCheckoutHeads({ [scratch.path]: null })
 assert.equal(workingFolder(places, { cwd: "/Users/you/app" }), "/Users/you/app")
 threadsStore.set({ ...threadsStore.get(), opening: { kind: "loading", ref: { ...ref, cwd: "/Users/you/app", currentCwd: `${linked.path}/web` } } })
-showGit(ref.cwd, linked.path, "agent/fix-login")
 assert.match(renderToStaticMarkup(<WorkspaceChoice />), /data-workspace="own-branch"[^>]*data-worktree-origin="outside"/, "a Session its harness moved into a worktree shows that branch")
 threadsStore.set({ ...threadsStore.get(), opening: { kind: "loading", ref: { ...ref, cwd: "/Users/you/app", currentCwd: "/Users/you/app/api" } } })
-showGit("/Users/you/app", "/Users/you/app", "main")
 assert.match(renderToStaticMarkup(<WorkspaceChoice />), /data-workspace="project-folder"/, "a cd leaves it in the project folder")
 threadsStore.set({ ...threadsStore.get(), opening: null })
 
@@ -90,7 +82,7 @@ const snapshot = apexSnapshot()
 const session = { ...snapshot.session, cwd: linked.path }
 applyLiveSnapshot({ ...snapshot, session, elsewhere: "Studio" })
 acpStore.set({ activeKey: session.id })
-assert.doesNotMatch(renderToStaticMarkup(<WorkspaceChoice />), /data-workspace|agent\/fix-login|main/, "a remote Thread cannot move a local checkout")
+assert.equal(renderToStaticMarkup(<WorkspaceChoice />), "", "a remote Thread cannot move a local checkout")
 unlistLive([session.id])
 acpStore.set({ activeKey: null })
 
@@ -156,63 +148,6 @@ assert.deepEqual(worktreeAt(ofSuite.worktrees, mirror)?.worktree.branch, "mako/r
 assert.equal(ofSuite.folderMap(`${mirror}/app/web`), `${suite}/app/web`)
 assert.equal(ofSuite.folderMap(mirror), suite, "and files under the project folder")
 assert.equal(ofSuite.folderMap(`${mirror}/notes`), `${suite}/notes`)
-// A project checkout has one creation name, but each member can change branches independently.
-const api = member("api")
-const app = member("app")
-applyCheckoutHeads({ [api.path]: { kind: "branch", name: "api/old" }, [app.path]: { kind: "branch", name: "app/old" } })
-const repositories = [{ label: "api", root: api.path, branch: "api/feature" }, { label: "app", root: app.path, branch: "app/old" }]
-const git = { cwd: mirror, repositories, root: app.path, branch: "fix/checkout-history", head: "a".repeat(40), upstream: "origin/fix/checkout-history", ahead: 0, behind: 0, files: [] }
-threadsStore.set({ opening: { kind: "loading", ref: { ...ref, threadId: suiteThread, cwd: mirror } } })
-store.set({ git })
-const renderCheckout = (elsewhere?: string, ready = true, off?: string) => renderToStaticMarkup(<WorkspaceFocusContext.Provider value={{ identity: "thread:example", cwd: mirror, ready, elsewhere, device: elsewhere ? "Studio" : undefined, off, peer: !!elsewhere, remoteWorktree: !!elsewhere }}>
-  <CheckoutChip cwd={mirror} device={elsewhere ? "Studio" : undefined} />
-  <WorkspaceChoice />
-</WorkspaceFocusContext.Provider>)
-const current = renderCheckout()
-assert.doesNotMatch(current, /mako\/rename|api\/old|app\/old/, "neither the creation name nor another member's checkout belongs here")
-assert.equal(current.match(/>fix\/checkout-history</g)?.length, 2)
-assert.equal(current.match(/>app</g)?.length, 2)
-assert.equal(current.match(/title="app · Worktree · fix\/checkout-history/g)?.length, 2)
-assert.doesNotMatch(current, /data-checkout-counts|to push/)
-const dirty = { path: "index.ts", status: "modified" as const, staged: false, binary: false, insertions: 1, deletions: 0 }
-store.set({ git: { ...git, root: api.path, branch: "api/feature", files: [dirty], ahead: 2 } })
-assert.equal(renderCheckout().match(/>api\/feature</g)?.length, 2)
-assert.match(renderCheckout(), /1 uncommitted file · 2 commits to push/)
-store.set({ git: { ...git, branch: "mako/renamed", upstream: undefined, ahead: 239 } })
-assert.equal(renderCheckout().match(/>mako\/renamed</g)?.length, 2, "a rename on the same commit keeps its prefix")
-assert.doesNotMatch(renderCheckout(), /239|to push/)
-store.set({ git: { ...git, branch: undefined } })
-assert.equal(renderCheckout().match(/>Detached at aaaaaaa</g)?.length, 2)
-assert.doesNotMatch(renderCheckout(), /app\/old|fix\/checkout-history|mako\/rename/)
-store.set({ git: { ...git, repositories: repositories.map(entry => ({ ...entry, unavailable: true })) } })
-assert.match(renderCheckout(), /Git unavailable/)
-store.set({ git: { cwd: mirror, ahead: 0, behind: 0, files: [] } })
-assert.match(renderCheckout(), /No Git/)
-store.set({ git: { ...git, root: mirror, repositories: undefined } })
-assert.doesNotMatch(renderCheckout(), /data-workspace="own-branch"/, "a project mirror never borrows its first member’s worktree actions")
-store.set({ git: { ...git, cwd: suite } })
-assert.doesNotMatch(renderCheckout(), /data-checkout-chip|data-workspace/)
-threadsStore.set({ opening: null })
-const paired = { ...snapshot, session: { ...session, cwd: mirror }, elsewhere: "Studio" }
-applyLiveSnapshot(paired)
-acpStore.set({ activeKey: session.id })
-store.set({ git, elsewhere: session.id })
-const remote = renderCheckout(session.id)
-assert.equal(remote.match(/>fix\/checkout-history</g)?.length, 2, "the owner supplies both branch labels")
-assert.match(remote, /Studio · app · Worktree/)
-assert.doesNotMatch(remote, /data-workspace|api\/old|mako\/rename/)
-store.set({ git: { ...git, root: api.path, branch: "api/feature" } })
-assert.equal(renderCheckout(session.id).match(/>api\/feature</g)?.length, 2)
-for (const stale of [renderCheckout("other"), renderCheckout(session.id, false), renderCheckout(session.id, true, "Studio")]) {
-  assert.doesNotMatch(stale, /data-checkout-chip|api\/feature|api\/old|mako\/rename/)
-}
-unlistLive([session.id])
-acpStore.set({ activeKey: null })
-store.set({ elsewhere: undefined, git })
-const draft = renderToStaticMarkup(<WorkspaceChoice />)
-assert.match(draft, /data-workspace-scope="new"/)
-assert.doesNotMatch(draft, /fix\/checkout-history|worktree-origin/, "a draft still describes the choice for its first send")
-store.set({ git: undefined })
 const mirrored = { harness: "codex", nativeId: "x-9", path: "/p/x-9.jsonl", cwd: mirror, worktrees: [{ path: mirror, repoRoot: suite, mirrors: true as const }], updatedAt: "2026-09-28T09:00:04Z" }
 applyThreads([...listed, mirrored])
 assert.equal(worktreesStore.get().outside.some((entry) => entry.path === mirror), false, "the checkout is no worktree made outside Mako")

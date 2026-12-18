@@ -7,9 +7,7 @@ import { activeAcp, useAcp } from "@/state/acp"
 import { actions, useSession } from "@/state/session"
 import { useWorkspaceTransition } from "@/state/workspace-transition"
 import { useTranscriptOwner } from "@/state/transcript-owner"
-import { movedTo } from "@/state/thread-sessions"
 import { useThreads } from "@/state/threads"
-import { useWorktrees, workingFolder } from "@/state/worktrees"
 
 export function WorkspaceFocusProvider({ children }: { children: ReactNode }) {
   const sessionCwd = useSession((state) => state.meta?.cwd)
@@ -21,7 +19,7 @@ export function WorkspaceFocusProvider({ children }: { children: ReactNode }) {
   )
   const liveId = useAcp((state) => activeAcp(state)?.key)
   const owner = useTranscriptOwner(liveId)
-  const startedIn = useAcp((state) => activeAcp(state)?.cwd)
+  const liveCwd = useAcp((state) => activeAcp(state)?.cwd)
   const liveTitle = useAcp((state) => activeAcp(state)?.title)
   const liveThreadPath = useAcp((state) => activeAcp(state)?.threadPath)
   const peer = useAcp(state => {
@@ -32,13 +30,7 @@ export function WorkspaceFocusProvider({ children }: { children: ReactNode }) {
     const active = activeAcp(state)
     return active?.kind === "starting" && !!active.deviceTuning
   })
-  const device = useAcp(state => activeAcp(state)?.elsewhere)
-  const liveElsewhere = Boolean(device)
-  // Follow a harness move the same way the on-screen Session does. A shell changing directories stays put.
-  const moved = useThreads(state => movedTo(state, { threadPath: liveThreadPath, elsewhere: device }))
-  const liveCwd = useWorktrees(state => moved ? workingFolder(state, { cwd: startedIn, currentCwd: moved }) : startedIn)
-  const viewedCwd = useWorktrees(state => viewing && workingFolder(state, viewing))
-  const remoteWorktree = useAcp(state => Boolean(activeAcp(state)?.rail?.worktree))
+  const liveElsewhere = useAcp((state) => Boolean(activeAcp(state)?.elsewhere))
   // A saved page or a refused read cannot open the remote workspace.
   const liveOff = useAcp((state) => {
     const active = activeAcp(state)
@@ -47,7 +39,7 @@ export function WorkspaceFocusProvider({ children }: { children: ReactNode }) {
   const focus = workspaceFocusOf({
     sessionCwd,
     sessionTitle,
-    viewing: viewing ? { path: viewing.path, title: viewing.title, cwd: viewedCwd } : undefined,
+    viewing,
     live:
       liveId && (liveCwd || liveElsewhere)
         ? { owner: owner.generation, id: liveId, cwd: liveCwd ?? "", title: liveTitle, elsewhere: liveElsewhere, startingOnDevice, off: liveOff }
@@ -58,11 +50,7 @@ export function WorkspaceFocusProvider({ children }: { children: ReactNode }) {
     switching: useWorkspaceTransition(state => state.kind !== "ready"),
   })
 
-  if (focus.elsewhere) {
-    if (peer) focus.peer = true
-    focus.device = device
-    focus.remoteWorktree = remoteWorktree
-  }
+  if (focus.elsewhere && peer) focus.peer = true
 
   useEffect(() => {
     if (focus.cwd && !focus.ready) void actions.openWorkspace(focus.cwd, focus.elsewhere)

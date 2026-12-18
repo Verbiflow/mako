@@ -36,7 +36,7 @@ export interface GitStepFacts {
   /** The branch's open pull request. */
   pull: { number: number; mergeBlocked: string | null; failing: readonly string[] } | null
   /** This Thread's own worktree, which lands in the main checkout's branch. */
-  worktree: { changedBranch?: boolean; into: string; commits: number; landed: boolean; mergeBlocked: string | null; last: LandWith | undefined } | null
+  worktree: { into: string; commits: number; landed: boolean; mergeBlocked: string | null; last: LandWith | undefined } | null
 }
 
 /** The one step the control offers, and the others behind its chevron. */
@@ -82,13 +82,11 @@ export function gitNextStep(facts: GitStepFacts): GitSteps {
   const worktree = facts.worktree
   if (worktree) {
     const land: GitStep = { kind: "land", into: worktree.into, blocked: worktree.mergeBlocked }
-    const state = landState({ commits: worktree.commits, changed: facts.changed, operation: false, landed: !worktree.changedBranch && worktree.landed, pullOpen: Boolean(pull), last: worktree.last })
+    const state = landState({ commits: worktree.commits, changed: facts.changed, operation: false, landed: worktree.landed, pullOpen: Boolean(pull), last: worktree.last })
     if (state.kind === "landed") return { primary: { kind: "remove-worktree" }, more: [] }
-    if (state.kind === "pull") return pullSteps(!worktree.changedBranch && worktree.commits > 0 ? land : null)
+    if (state.kind === "pull") return pullSteps(worktree.commits > 0 ? land : null)
     if (state.kind === "commits") {
       const open: GitStep = { kind: "open-pull", blocked: facts.pullBlocked === undefined ? "Checking GitHub…" : facts.pullBlocked }
-      // The local merge uses the worktree's original ref. A pull request uses the selected branch.
-      if (worktree.changedBranch) return { primary: open, more: push ? [push] : [] }
       const [primary, other] = state.main === "pull" ? [open, land] : [land, open]
       return { primary, more: push ? [other, push] : [other] }
     }

@@ -47,9 +47,4 @@ assert.deepEqual(kinds({ worktree: { ...worktree, landed: true } }), ["remove-wo
 assert.deepEqual(kinds({ worktree, pull }), ["view-pull", "merge-pull", "land"], "with its pull request open, merging here stays in the menu")
 assert.deepEqual(gitNextStep({ ...clean, worktree: { ...worktree, mergeBlocked: "main has edits" } }).primary, { kind: "land", into: "main", blocked: "main has edits" })
 
-const switched = { ...worktree, changedBranch: true, landed: true }
-assert.deepEqual(kinds({ worktree: switched }), ["open-pull"], "a different checkout can open a pull request without merging or removing the old branch")
-assert.deepEqual(kinds({ worktree: switched, ahead: 2 }), ["open-pull", "push"])
-assert.deepEqual(kinds({ worktree: switched, pull }), ["view-pull", "merge-pull"])
-
 console.log("Git next step: one primary per state, from a merge under way to removing a landed worktree")

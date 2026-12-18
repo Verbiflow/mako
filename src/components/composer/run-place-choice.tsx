@@ -58,7 +58,7 @@ export function RunPlaceChoice() {
   useEffect(() => {
     if (composing && signedIn && !listed) void cloudAccount.loadDevices()
   }, [composing, signedIn, listed])
-  if (here.elsewhere && device !== undefined) return <DeviceRunPlace kind={device.slice(0, device.indexOf("\n")) || undefined} name={device.slice(device.indexOf("\n") + 1)} cloud={invited} />
+  if (device !== undefined) return <DeviceRunPlace kind={device.slice(0, device.indexOf("\n")) || undefined} name={device.slice(device.indexOf("\n") + 1)} cloud={invited} />
   if (here.thread && invited) return <ThreadRunPlace thread={here.thread} />
   if (listedOnly && !here.thread && !here.draft && !here.cwd) return <NewThreadChoice cloud={false} />
   if (!composing || !signedIn || !(invited || elsewhere || project?.devices.length)) return null

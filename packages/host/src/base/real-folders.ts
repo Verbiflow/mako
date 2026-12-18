@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs"
-import { basename, dirname, isAbsolute, join, parse, relative, sep } from "node:path"
+import { basename, dirname, join } from "node:path"
 
 /*
  * One folder, however it was spelled. The same folder reaches the host spelled several ways: through a symlink
@@ -9,18 +9,6 @@ import { basename, dirname, isAbsolute, join, parse, relative, sep } from "node:
  * two of them compared as strings may disagree about one folder, so Mako compares folders for identity here.
  */
 
-/** Native paths only. Empty means the same folder. Another drive or an ancestor is outside.
- * This is lexical, so callers deciding whether to remove files still verify physical identity. */
-export function relativeInFolder(root: string, path: string): string | undefined {
-  const part = relative(root, path)
-  return part === ".." || part.startsWith(`..${sep}`) || isAbsolute(part) ? undefined : part
-}
-
-/** The root itself must never qualify as its own child for cleanup. */
-export function strictlyInside(root: string, path: string): boolean {
-  return Boolean(relativeInFolder(root, path))
-}
-
 /**
  * `path` as the file system names it: each part that exists resolved (symlinks followed, the case as it's stored),
  * and the rest, which doesn't exist yet, kept as given beneath the deepest part that does. So a path names the same
@@ -28,10 +16,7 @@ export function strictlyInside(root: string, path: string): boolean {
  */
 export function realPath(path: string): string {
   let end = path.length
-  if (path.endsWith("/") || path.endsWith(sep)) {
-    const root = parse(path).root.length
-    while (end > root && (path[end - 1] === "/" || path[end - 1] === sep)) end--
-  }
+  while (end > 1 && (path[end - 1] === "/" || path[end - 1] === "\\")) end -= 1
   const trimmed = path.slice(0, end)
   const rest: string[] = []
   let at = trimmed
@@ -58,8 +43,7 @@ export function sameFolder(a: string | undefined, b: string | undefined): boolea
 /** Whether `path` is `folder` or inside it, as the file system names both. */
 export function withinFolder(path: string | undefined, folder: string | undefined): boolean {
   if (path === undefined || folder === undefined) return false
-  const inside = (p: string, f: string) =>
-    p === f || (p.startsWith(f) && (f.endsWith(sep) || f.endsWith("/") || p[f.length] === sep || p[f.length] === "/"))
+  const inside = (p: string, f: string) => p === f || p.startsWith(/[/\\]$/.test(f) ? f : `${f}/`) || p.startsWith(`${f}\\`)
   if (inside(path, folder)) return true
   return inside(realPath(path), realPath(folder))
 }

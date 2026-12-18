@@ -1,5 +1,5 @@
 import { useRailProjects } from "@/state/rail-projects"
-import { windowsPath } from "@mako/protocol/attribution"
+import { windowsPath } from "@mako/host/contracts/worktree-paths"
 import { useMemo } from "react"
 import { toast } from "sonner"
 import type { ProjectSettingsView } from "@mako/host/contracts/project-settings"

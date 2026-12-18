@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir } from "node:fs/promises"
-import { dirname, join, sep } from "node:path"
-import { relativeInFolder, strictlyInside } from "../base/real-folders.js"
+import { dirname, join, relative, sep } from "node:path"
 import { setImmediate } from "node:timers/promises"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
@@ -240,7 +239,7 @@ export class WorktreeRetention {
         await setImmediate()
         this.#checkOpen()
       }
-      if (strictlyInside(this.#deps.root, file)) relevant.push(file)
+      if (inside(this.#deps.root, file)) relevant.push(file)
     }
     return relevant
   }
@@ -335,9 +334,9 @@ export class WorktreeRetention {
     if (finished) result.finished = true
     const judged = checkout || finished
     try {
-      if (!strictlyInside(this.#deps.root, path) || await realpath(path) !== path) throw new Error("The checkout is outside its owned root or uses a link.")
-      if (settings.kept.some(kept => relativeInFolder(kept, path) !== undefined)) throw new Error("Explicitly kept.")
-      if (rows.some(row => row.thread !== first.thread && (relativeInFolder(path, row.path) !== undefined || relativeInFolder(worktreeCheckout(row), path) !== undefined))) throw new Error("Shared with another Thread.")
+      if (!inside(this.#deps.root, path) || await realpath(path) !== path) throw new Error("The checkout is outside its owned root or uses a link.")
+      if (settings.kept.some(kept => kept === path || inside(kept, path))) throw new Error("Explicitly kept.")
+      if (rows.some(row => row.thread !== first.thread && (worktreeCheckout(row) === path || inside(path, row.path) || inside(worktreeCheckout(row), path)))) throw new Error("Shared with another Thread.")
       const finishedAt = this.#deps.finished(first.thread)
       if (finishedAt === undefined) throw new Error("The Thread is not finished, or its state is unknown.")
       const cutoff = this.#now() - settings.days * 86_400_000
@@ -347,7 +346,7 @@ export class WorktreeRetention {
       const open = inspection.kind === "confirm" ? inspection.paths : await inspection.openFiles()
       this.#checkOpen()
       if (!open) throw new Error("Open-file state is unavailable.")
-      if (open.some(file => relativeInFolder(path, file) !== undefined) || (await this.#deps.using(path)).length) throw new Error("A process, provider, terminal or app still has the checkout open.")
+      if (open.some(file => file === path || inside(path, file)) || (await this.#deps.using(path)).length) throw new Error("A process, provider, terminal or app still has the checkout open.")
       let recent = false
       let visited = 0
       const walk = async (folder: string): Promise<void> => {
@@ -364,7 +363,7 @@ export class WorktreeRetention {
             result.packageIdentities.push({ path: file, device: info.dev, inode: info.ino })
             continue
           }
-          const inRepository = members.some(member => strictlyInside(member.path, file) || (entry.isDirectory() && (member.path === file || strictlyInside(file, member.path))))
+          const inRepository = members.some(member => inside(member.path, file) || (entry.isDirectory() && (member.path === file || inside(file, member.path))))
           let marker = false
           if (!inRepository && entry.isFile() && file === join(path, PROJECT_CHECKOUT_FILE)) {
             // Mako's own file, to the byte, whichever project it names: a checkout started from another Thread's is
@@ -384,7 +383,7 @@ export class WorktreeRetention {
         result.checkoutSkip ??= result.packageSkip
       }
       this.#checkOpen()
-      const privateIgnored = (member: ThreadWorktree, entries: string[]) => entries.some(entry => !result.packages.some(packages => packages === join(member.path, entry.replace(/\/$/, "")) || strictlyInside(packages, join(member.path, entry))))
+      const privateIgnored = (member: ThreadWorktree, entries: string[]) => entries.some(entry => !result.packages.some(packages => packages === join(member.path, entry.replace(/\/$/, "")) || inside(packages, join(member.path, entry))))
       // No Git calls, fetches or quiet-period tests gate package reclamation.
       if (judged && !result.checkoutSkip) {
         try {
@@ -397,7 +396,7 @@ export class WorktreeRetention {
           const refresh = inspection.kind !== "preview"
           for (const member of members) {
             this.#checkOpen()
-            if (member.path !== path && !strictlyInside(path, member.path)) throw new Error("A repository is outside its checkout.")
+            if (member.path !== path && !inside(path, member.path)) throw new Error("A repository is outside its checkout.")
             if (await realpath(member.path) !== member.path) throw new Error("A repository uses a link.")
             const facts = await this.#deps.repository(member, common => refresh ? this.#fetch(fetches, common) : Promise.resolve())
             result.heads.push(facts.head)
@@ -440,4 +439,9 @@ function namesProject(text: string): boolean {
     return false
   }
   return named.success && text === projectCheckoutText(named.data.project)
+}
+
+function inside(root: string, path: string): boolean {
+  const part = relative(root, path)
+  return part !== "" && part !== ".." && !part.startsWith(`..${sep}`) && !part.startsWith(sep)
 }

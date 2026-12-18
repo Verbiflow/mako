@@ -2,7 +2,6 @@ import assert from "node:assert/strict"
 import { mock } from "node:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { localComputerWords } from "@mako/protocol/computer-words"
 import { projectQuery } from "../src/lib/project-query"
 import { completionRow, FOUND_SHOWN, projectRows, RECENT_SHOWN, type ProjectRowsInput } from "../src/lib/open-project-rows"
 import type { FolderBrowse, FoundCheckout, FoundCheckouts } from "@mako/host/contracts/projects"
@@ -387,40 +386,10 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   await drain()
   assert.deepEqual(reads, [home], "one comparison for the two remote worktrees")
   assert.equal(projectLinks.get().rows.size, 0)
-  // SAFETY: the rail only reads the live Session status and its hydration here.
-  const confirmed = { ...second, kind: "live", hydrated: true, session: { status: "ready" } } as never
-  // A failed catalog candidate must not be polled as unrelated projects come and go.
-  const churn = async () => {
-    const count = projectLinks.get().rows.size
-    const other = listed(10006, 0, "/project/unmatched")
-    for (let i = 0; i < 10; i++) {
-      acpStore.set({ conversations: { ...acpStore.get().conversations, [other.key]: other } })
-      await drain()
-      const rest = { ...acpStore.get().conversations }
-      delete rest[other.key]
-      acpStore.set({ conversations: rest })
-      assert.equal(projectLinks.get().rows.size, count, "unrelated churn cannot transiently split a confirmed group")
-      await drain()
-    }
-  }
-  await churn()
-  assert.equal(reads.length, 1, "unrelated removals do not replay a refused comparison")
-  acpStore.set({ conversations: { remote: first, second: confirmed } })
-  await drain()
-  assert.equal(projectLinks.get().rows.size, 2, "a live sibling can establish a link after a stale catalog candidate")
-  assert.equal(listedProject(home)?.devices[0]?.source.conversation, second.key)
-  await churn()
-  assert.equal(reads.length, 2, "the verified project stays linked through unrelated removals")
-  acpStore.set({ conversations: { second, remote: first } })
-  await drain()
-  acpStore.set({ conversations: { remote: first, second } })
-  await drain()
-  assert.equal(reads.length, 2, "a reordering keeps the same eligible representative")
-  // A matching confirmation event deliberately overrides the previous answer.
   refreshProjectLinks(second.key)
   await drain()
-  assert.equal(projectLinks.get().rows.size, 2, "a new setup event must verify the prepared Session")
-  assert.deepEqual(reads, [home, home, home])
+  assert.equal(projectLinks.get().rows.size, 2, "the Session that completed preparation can confirm the pair after a cold miss")
+  assert.deepEqual(reads, [home, home])
   requirePrepared = false
   const joined = listedProject(home)
   assert.equal(joined?.local, home)
@@ -439,8 +408,7 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   }
   acpStore.set({ conversations: { remote: first, second } })
   await drain()
-  assert.equal(reads.length, 3, "a sibling changing its reading state needs no additional owner query")
-  assert.equal(indexReads, 21, "only the initial catalog and the 20 unmatched additions needed receipt hints")
+  assert.equal(reads.length, 2, "a sibling changing its reading state needs no additional owner query")
   const key = home.replaceAll("\\", "/").toLowerCase()
   const prefs = prefsStore.get()
   prefsStore.set({ pinnedProjects: [foreign], hiddenProjects: [foreign] })
@@ -453,25 +421,15 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   threadsStore.set({ threads: [here, { ...here, cwd: "D:/another/simulator" }] })
   await drain()
   assert.equal(projectLinks.get().rows.size, 0, "ambiguous local copies stay separate")
-  const superseded = Promise.withResolvers<string>()
-  answer = superseded.promise
-  threadsStore.set({ threads: [here] })
-  await drain()
-  assert.equal(reads.length, 4)
   const delayed = Promise.withResolvers<string>()
   answer = delayed.promise
-  const moved = { ...second, rail: { ...second.rail, source: { ...second.rail.source, generation: 2 } } }
-  acpStore.set({ conversations: { second: moved } })
+  threadsStore.set({ threads: [here] })
   await drain()
-  assert.equal(reads.length, 5, "a replacement placement needs its own proof")
-  superseded.resolve(home)
-  await drain()
-  assert.equal(projectLinks.get().rows.size, 0, "the old placement cannot publish while its replacement is pending")
+  assert.equal(reads.length, 3)
   cloudAccountStore.set({ account })
   delayed.resolve(home)
   await drain()
   assert.equal(projectLinks.get().rows.size, 0, "withdrawn account cannot publish a late link")
-  acpStore.set({ conversations: { remote: first, second } })
   const ready = "D:\\Users\\someone\\.mako\\projects\\renamed-2"
   Object.assign(window.mako!, { projectHints: async () => [0] })
   answer = Promise.resolve(ready)
@@ -500,6 +458,8 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   chooseRunPlace(source.device)
   const selected = runPlaceStore.get().project!.devices[0]!
   assert.equal(availableProject(selected, acpStore.get(), cloudAccountStore.get().account?.state), true)
+  // SAFETY: the rail only reads the live Session status and its hydration here.
+  const confirmed = { ...second, kind: "live", hydrated: true, session: { status: "ready" } } as never
   acpStore.set({ conversations: { remote: first, second: confirmed } })
   assert.equal(listedProject(foreign)?.devices[0]?.source.conversation, "second", "a live owner answer beats a listing alone")
   assert.equal(runPlaceStore.get().project!.devices[0]!.source.conversation, "remote", "an existing choice stays bound")
@@ -755,8 +715,7 @@ console.log("PASS: a folder dropped on the rail opens as a project")
   const html = renderToStaticMarkup(createElement(FirstProject))
   const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")
   assert.match(text, /Open a project to start/)
-  const device = localComputerWords() === "mac" ? "Mac" : "computer"
-  assert.ok(text.includes(`Pick a folder you already work in. Mako finds the ones on this ${device}.`))
+  assert.match(text, /Pick a folder you already work in\. Mako finds the ones on this Mac\./)
   assert.match(text, /Open project…/)
   assert.match(text, /Clone from GitHub…/)
   assert.equal(html.match(/data-first-project-found=/g)?.length, 3, "three found checkouts")

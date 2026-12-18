@@ -2,7 +2,6 @@ import { realpathSync } from "node:fs"
 import { join, relative, sep } from "node:path"
 import { changedSince, commitFiles, defaultBranch, GitError, grep, listFiles, log, push, remote, within, type BinarySide, type Git, type Comparison, type LineCount, type Preview, type PreviewReader, type TreeComparison, type Repository, type RepositoryStatus, type StatusEntry } from "@mako/git"
 import { discoverRepositories, type RepositoryDiscovery } from "./repository-discovery.js"
-import { pathInside, worktreePathKey } from "../contracts/worktree-paths.js"
 import { QUIET_FOLDERS } from "../base/quiet-folders.js"
 import type { GitBinarySide, GitRemoteInput, GitRemoteResult, GitCommitEntry, GitCommitFile, GitDiff, GitFile, GitFileStatus, GitStatus, SearchOptions } from "../contracts/git-workspace-search.js"
 
@@ -192,7 +191,7 @@ export class WorkspaceGit {
     const summaries = this.summaries
     if (!summaries) return !watched
     const absolute = join(this.realCwd, path)
-    const root = this.repositoryRoots.find((candidate) => pathInside(candidate, absolute))
+    const root = this.repositoryRoots.find((candidate) => absolute === candidate || absolute.startsWith(candidate + sep))
     if (root) {
       summaries.delete(root)
       return true
@@ -324,7 +323,7 @@ export class WorkspaceGit {
     if (status && index >= 0) {
       // Git for Windows prints forward slashes. Return the exact discovery key the next selection requires.
       const root = repositories[index]!.root
-      if (status.root && worktreePathKey(status.root) === worktreePathKey(root)) status.root = root
+      if (status.root?.replaceAll("/", sep) === root) status.root = root
       repositories[index] = { ...repositories[index]!, branch: status.branch, changes: status.files.length }
       summaries?.set(repositories[index]!.root, repositories[index]!)
     }

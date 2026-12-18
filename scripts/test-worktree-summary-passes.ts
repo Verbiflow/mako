@@ -88,15 +88,6 @@ const treeBackend = trees.over(Object.assign(async (watched: string, _ignore: re
   return { unsubscribe: async () => { delivering.delete(watched) } }
 }, { recover: () => {}, warm: () => {}, paced: () => {} }))
 const quietListener: WatchListener = { events: () => {}, dropped: () => {}, gone: () => {}, muted: () => {} }
-const windowsRoot = "C:\\Checkout\\Site"
-const watching = await treeBackend(windowsRoot, [], quietListener)
-assert.ok(trees.covers("c:/checkout/site/src"))
-assert.ok(!trees.covers("c:/checkout/site-other/src"))
-delivering.get(windowsRoot)!.muted(true)
-assert.ok(!trees.covers("c:/checkout/site/src"))
-await watching.unsubscribe()
-assert.ok(!trees.covers(windowsRoot))
-
 const service = (runner: Git) => new ThreadWorktreeService(runner, worktreesRoot, threads, undefined, undefined, undefined, undefined, undefined, undefined, () => working(), undefined, undefined, noWatch, { shown: (path) => shown.has(path), heard: (path) => trees.covers(path) })
 
 async function make(worktrees: ThreadWorktreeService, from: string, name: string) {

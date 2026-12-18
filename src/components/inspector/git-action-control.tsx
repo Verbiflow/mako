@@ -20,7 +20,7 @@ import { useGitPush } from "@/state/git-push"
 import { github, pullComposer, toastPersonToken, useBranchPull } from "@/state/github"
 import { prefsStore, setPref, usePrefs } from "@/state/prefs"
 import { useSession } from "@/state/session"
-import { mergeWorktree, refreshWorktreeSummaries, removeWorktree, useWorktreeReview, useRepositoryWorktree, useWorktreeSummaries } from "@/state/worktrees"
+import { mergeWorktree, refreshWorktreeSummaries, removeWorktree, useWorktreeReview, useWorktrees, useWorktreeSummaries, worktreeAt } from "@/state/worktrees"
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`
 
@@ -88,8 +88,7 @@ export function GitActionControl({ cwd, branch }: { cwd: string; branch: string 
   const status = useSession((state) => state.git)
   const state = useGitPush(cwd, branch)
   const branchPull = useBranchPull()
-  const local = useSession(state => !state.elsewhere)
-  const worktree = useRepositoryWorktree(local ? status?.root : undefined)
+  const worktree = useWorktrees((current) => worktreeAt(current.worktrees, status?.root)?.worktree)
   const { review, reread } = useWorktreeReview(worktree?.path, status)
   const landed = useWorktreeSummaries((current) => (worktree ? current.byPath[worktree.path]?.landing.kind === "merged" : false))
   const last = usePrefs((prefs) => readLandWith(worktree ? prefs.landWith[worktree.repoRoot] : undefined))
@@ -114,7 +113,6 @@ export function GitActionControl({ cwd, branch }: { cwd: string; branch: string 
     pullBlocked: branchPull ? pullSetupReason(branchPull.status) : undefined,
     pull: pull ? { number: pull.number, mergeBlocked: pullMergeReason(pull) ?? null, failing } : null,
     worktree: worktree ? {
-      changedBranch: worktree.branch !== branch,
       into: review?.into ?? "main",
       commits: review?.commits ?? 0,
       landed,
@@ -128,7 +126,7 @@ export function GitActionControl({ cwd, branch }: { cwd: string; branch: string 
     if (worktree) setPref("landWith", { ...prefsStore.get().landWith, [worktree.repoRoot]: way })
   }
   const land = async () => {
-    if (!worktree || !review || worktree.branch !== branch) return
+    if (!worktree || !review) return
     const merged = await mergeWorktree(worktree, review, () => setMerging(true))
     setMerging(false)
     if (merged) {

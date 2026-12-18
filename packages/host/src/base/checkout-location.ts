@@ -1,10 +1,20 @@
 import { readFile, stat } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 import type { LinkedCheckout } from "../contracts/checkout-heads.js"
-import { spelledLike } from "../contracts/worktree-paths.js"
 
 async function readText(path: string): Promise<string | null> {
   return readFile(path, "utf8").then((text) => text.trim(), () => null)
+}
+
+/**
+ * macOS reaches /tmp, /var and /etc through /private. Git records the
+ * /private spelling; harnesses and shells mostly don't. A repository is
+ * named the way the folder asked about names things.
+ */
+export function spelledLike(path: string, folder: string): string {
+  const privateFolder = folder.startsWith("/private/")
+  if (path.startsWith("/private/")) return privateFolder ? path : path.slice("/private".length)
+  return privateFolder && /^\/(tmp|var|etc)\//.test(path) ? `/private${path}` : path
 }
 
 export interface CheckoutLocation {

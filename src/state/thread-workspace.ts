@@ -77,7 +77,7 @@ export interface MoveOffer {
 }
 
 /** `MoveOffer` as things stand: something still running in the Thread's Sessions here holds it, named, until that's done. */
-export function moveOffer(ready: MoveReadiness, hold: WorkspaceMoveHold | undefined, place: { hasWorktree?: boolean; changed: number }): MoveOffer {
+export function moveOffer(ready: MoveReadiness, hold: WorkspaceMoveHold | undefined, place: { threadBranch?: string; changed: number }): MoveOffer {
   if (ready === "running") return { detail: "After this answer finishes", disabled: true }
   if (ready === "unanswered") return { detail: "After its first answer", disabled: true }
   if (ready === "loading") return { detail: "Once the conversation has loaded", disabled: true }
@@ -89,9 +89,9 @@ export function moveOffer(ready: MoveReadiness, hold: WorkspaceMoveHold | undefi
   }
   const others = along(hold)
   const shares = hold?.shares
-  if (place.hasWorktree) {
+  if (place.threadBranch) {
     const joining = others ? `, with ${others.named.charAt(0).toLowerCase()}${others.named.slice(1)}` : ""
-    return { detail: `Joins this thread's existing worktree${joining}. Nothing in the project folder moves`, disabled: false }
+    return { detail: `Joins this thread's branch, ${place.threadBranch}${joining}. Nothing in the project folder moves`, disabled: false }
   }
   // With the journal's word, only the Thread's own changes come; the rest is said to stay.
   if (shares) {

@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto"
 import { lstat, opendir, realpath } from "node:fs/promises"
-import { isAbsolute, join, sep } from "node:path"
-import { relativeInFolder } from "../base/real-folders.js"
+import { isAbsolute, join, relative, sep } from "node:path"
 import { z } from "zod"
 import type { Git } from "@mako/git"
 import { MOVE_CHECKPOINT_MAX_BYTES, type MoveCheckpoint } from "@mako/protocol/moves"
@@ -118,6 +117,11 @@ export async function verifyColdRepository(git: Git, worktree: Repository, folde
   }
 }
 
+function inside(root: string, path: string): boolean {
+  const part = relative(root, path)
+  return part !== "" && part !== ".." && !part.startsWith(`..${sep}`) && !isAbsolute(part)
+}
+
 const ProjectMarker = z.lazy(() => z.object({ project: z.string().min(1) }))
 
 /** A Fin started from another checkout can name the original project. Only Mako's exact marker is disposable. */
@@ -141,12 +145,11 @@ export async function coveredCheckout(path: string, members: readonly Pick<Threa
   const repositories = new Set<string>()
   const parents = new Set([path])
   for (const member of members) {
-    const suffix = relativeInFolder(path, member.path)
-    if (!suffix) return false
+    if (!inside(path, member.path)) return false
     if (member.path.includes("\uFFFD")) return false
     repositories.add(member.path)
     let parent = path
-    for (const part of suffix.split(sep).slice(0, -1)) {
+    for (const part of relative(path, member.path).split(sep).slice(0, -1)) {
       parent = join(parent, part)
       parents.add(parent)
       if (parents.size > 2000) return false

@@ -96,16 +96,9 @@ function onScreen(view: ViewSlot | null, live: LiveSlot | null, draft: SessionDr
   return {}
 }
 
-// The strip, composer and workspace share the same live Session. Scan a new listing once across all three.
-let lastMove: { list: ThreadsState["threads"]; path: string; cwd?: string } | undefined
-
-export function movedTo(state: ThreadsState, live: Pick<LiveSlot, "threadPath" | "elsewhere"> | null): string | undefined {
-  if (!live?.threadPath || live.elsewhere) return
-  const path = live.threadPath
-  if (lastMove?.list !== state.threads || lastMove.path !== path) {
-    lastMove = { list: state.threads, path, cwd: state.threads.find(ref => ref.path === path)?.currentCwd }
-  }
-  return lastMove.cwd
+/** The folder the harness last recorded for the live conversation, when it isn't where it started. */
+function movedTo(state: ThreadsState, live: LiveSlot | null): string | undefined {
+  return live?.threadPath && !live.elsewhere ? state.threads.find((ref) => ref.path === live.threadPath)?.currentCwd : undefined
 }
 
 export function currentOnScreen(): OnScreen {

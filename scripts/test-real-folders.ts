@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join, parse } from "node:path"
+import { join } from "node:path"
 import { realPath, sameFolder, withinFolder } from "@mako/host/base/real-folders"
 
 /*
@@ -14,7 +14,7 @@ try {
   const real = join(root, "work")
   mkdirSync(join(real, "site"), { recursive: true })
   const link = join(root, "link")
-  symlinkSync(real, link, process.platform === "win32" ? "junction" : "dir")
+  symlinkSync(real, link)
   const resolved = realpathSync.native(join(real, "site"))
 
   assert.equal(realPath(join(link, "site")), resolved, "through a symlink")
@@ -23,14 +23,6 @@ try {
   assert.ok(withinFolder(join(link, "site", "src"), join(real, "site")), "inside it, spelled the other way")
   assert.ok(!withinFolder(join(real, "site-two"), join(real, "site")), "a sibling sharing its prefix isn't inside it")
   assert.ok(!sameFolder(join(real, "site"), join(real, "other")))
-  const volume = parse(resolved).root
-  assert.equal(realPath(volume), realpathSync.native(volume), "a drive root must stay absolute")
-  if (process.platform !== "win32") {
-    const sibling = real + "\\"
-    mkdirSync(sibling)
-    assert.equal(realPath(sibling), realpathSync.native(sibling))
-    assert.ok(!withinFolder(join(sibling, "site"), real), "a backslash in a Unix name is not a separator")
-  }
 
   // Not made yet: the part that exists is resolved, the rest kept, so it matches once it's made.
   const later = join(link, "2026", "11", "30", "session.jsonl")

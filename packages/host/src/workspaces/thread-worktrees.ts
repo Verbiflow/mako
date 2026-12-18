@@ -3,12 +3,12 @@ import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { summaryRows, summaryTips, summaryChanges } from "./worktree-summary-rows.js"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { relativeInFolder, sameFolder, withinFolder } from "../base/real-folders.js"
-import { checkoutKey, checkoutOf, nearestCheckout, pathInside, worktreeIn, worktreePathKey } from "../contracts/worktree-paths.js"
+import { sameFolder, withinFolder } from "../base/real-folders.js"
+import { checkoutOf, pathInside, worktreeIn, worktreePathKey } from "../contracts/worktree-paths.js"
 import { isFolder, localFolderPath } from "../base/folder-return.js"
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { basename, dirname, join, matchesGlob, relative, resolve } from "node:path"
+import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
 import type { ThreadStore } from "../threads/index.js"
@@ -48,7 +48,8 @@ import { localWords } from "@mako/protocol/computer-words"
 // Git wrote forward slashes and the Thread kept a native Windows working directory.
 function insideCheckout(root: string, folder: string): string | undefined {
   if (!localFolderPath(root) || !localFolderPath(folder)) return undefined
-  return relativeInFolder(root, folder)
+  const suffix = relative(root, folder)
+  return suffix === ".." || suffix.startsWith(`..${sep}`) || isAbsolute(suffix) ? undefined : suffix
 }
 
 /** Git's own markers for work under way, which a removal would throw away. */
@@ -279,6 +280,9 @@ interface UnsaidSummaries {
 /** What an event said of a worktree since its summary was read (`staleSummaries`), and which asks for more. */
 type StaleKind = "status" | "files" | "index" | "refs"
 const STALE_RANK = { refs: 0, index: 1, files: 2, status: 3 } satisfies Record<StaleKind, number>
+
+/** A path as the watcher spells it: macOS's `/private` is the same folder without it. */
+const plainPath = (path: string) => (path.startsWith("/private/") ? path.slice("/private".length) : path)
 
 /** A repository's pull requests being read, and the reading once it's in. */
 interface PullsReading {
@@ -891,8 +895,8 @@ export class ThreadWorktreeService {
     if (this.pending.has(forkId) || (await this.receipt(forkId))) return undefined
     const current = this.threadCheckout(sourceId)
     if (!current) return undefined
-    const inside = relativeInFolder(await realpath(current.project).catch(() => current.project), await realpath(cwd).catch(() => cwd))
-    const folder = inside ? join(current.path, inside) : current.path
+    const inside = relative(await realpath(current.project).catch(() => current.project), await realpath(cwd).catch(() => cwd))
+    const folder = inside && !inside.startsWith("..") && !isAbsolute(inside) ? join(current.path, inside) : current.path
     return existsSync(folder) ? folder : current.path
   }
 
@@ -960,7 +964,8 @@ export class ThreadWorktreeService {
       const path = worktreeCheckout(worktree)
       if (path === own) continue
       const real = await realpath(path).catch(() => path)
-      if (relativeInFolder(real, source) !== undefined) return { path, branch: worktree.branch, thread: worktree.thread }
+      const inside = relative(real, source)
+      if (inside === "" || (!inside.startsWith("..") && !isAbsolute(inside))) return { path, branch: worktree.branch, thread: worktree.thread }
     }
     return undefined
   }
@@ -1272,7 +1277,7 @@ export class ThreadWorktreeService {
         this.unchecked.add(path)
         // Read by a host that has stopped: nothing heard what changed there since.
         this.unseen.add(path)
-        this.places.set(checkoutKey(path), path)
+        this.places.set(plainPath(path), path)
         if (!this.statuses.has(path)) this.statuses.set(path, { at: held.statusAt, index: held.index, changes: Promise.resolve(held.summary.changes) })
       }
       for (const [repoRoot, pulls] of memory.pulls) if (!this.pullsRead.has(repoRoot)) this.pullsRead.set(repoRoot, pulls)
@@ -1357,7 +1362,7 @@ export class ThreadWorktreeService {
 
   /** A turn in `folder` ended: what it left there is read again. */
   turnEnded(folder: string): void {
-    for (const path of this.heldSummaries.keys()) if (pathInside(path, folder)) this.summaryStale([path])
+    for (const path of this.heldSummaries.keys()) if (folder === path || folder.startsWith(`${path}/`)) this.summaryStale([path])
   }
 
   /**
@@ -1387,10 +1392,7 @@ export class ThreadWorktreeService {
     } else {
       const within = this.worktreeAt(root)
       if (within) found.add(within)
-      else {
-        const prefix = checkoutKey(root) + "/"
-        for (const [key, path] of this.places) if (key.startsWith(prefix)) found.add(path)
-      }
+      else for (const [plain, path] of this.places) if (plain.startsWith(`${root}/`)) found.add(path)
     }
     for (const path of found) {
       if (this.shows(path)) this.filesChanged(path)
@@ -1403,7 +1405,11 @@ export class ThreadWorktreeService {
 
   /** The worktree a path is in, as a watcher or a tool spells it; undefined outside every one, and for Git's own folder. */
   private worktreeAt(path: string): string | undefined {
-    return nearestCheckout(this.places, path)
+    for (let folder = plainPath(path); ; folder = dirname(folder)) {
+      const found = this.places.get(folder)
+      if (found) return found
+      if (dirname(folder) === folder) return undefined
+    }
   }
 
   private filesChanged(path: string): void {
@@ -1689,17 +1695,10 @@ export class ThreadWorktreeService {
     const listed = new Set(worktrees.map((worktree) => worktree.path))
     for (const path of this.statuses.keys()) if (!listed.has(path)) this.statuses.delete(path)
     const working = await this.workingFolders().catch(() => [])
-    const active = new Set(working.map(checkoutKey))
-    const atWork = ({ path }: ThreadWorktree) => {
-      const key = checkoutKey(path)
-      if (active.has(key) || active.has(checkoutKey(dirname(path)))) return true
-      const prefix = key + "/"
-      for (const folder of active) if (folder.startsWith(prefix)) return true
-      return false
-    }
+    const atWork = ({ path }: ThreadWorktree) => working.some((folder) => folder === path || folder === dirname(path) || folder.startsWith(`${path}/`))
     await this.watchSummaries(worktrees)
     this.summaryListed = worktrees
-    this.places = new Map(worktrees.map((worktree) => [checkoutKey(worktree.path), worktree.path]))
+    this.places = new Map(worktrees.map((worktree) => [plainPath(worktree.path), worktree.path]))
     this.shared.follow(listed)
     for (const path of this.unseen) if (!listed.has(path)) this.unseen.delete(path)
     for (const path of this.fileSignals.keys()) if (!listed.has(path)) this.fileSignals.delete(path)

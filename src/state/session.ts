@@ -1592,8 +1592,7 @@ export const actions = {
     if (workspaceTransitionStore.get().kind !== "ready" || (reason === "focus" && (readingGit?.() || failure?.workspace || failure?.line === PEER_WORKSPACE_CHANGED))) return
     const current = beginGitRead()
     readingGit = current
-    // A retry must not briefly advertise the checkout whose last read failed.
-    if (failure) store.set({ git: undefined, gitFailure: undefined })
+    store.set({ gitFailure: undefined })
     try {
       const git = await getMako().gitStatus()
       if (current() && owner && git.cwd !== store.get().meta?.cwd) throw new Error("This Thread’s folder changed. Reopen it from the sidebar.")
