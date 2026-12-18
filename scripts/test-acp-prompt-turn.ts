@@ -75,4 +75,45 @@ stoppingSteer.resolve({stopReason:"cancelled"})
 await Promise.all([originalStop, steerStop])
 await tick()
 assert.deepEqual(stoppedResults, [{kind:"completed",stopReason:"cancelled"}], "An explicit Stop remains interrupted even after an earlier prompt completed")
+// A steer's receipt waits for the agent: taken once it answers the steer, ends the running prompt for it (agy), or goes
+// on with its turn after it; refused when the prompt fails first, or the turn is stopped before it took it.
+{
+  const pending = (work: Promise<unknown>) => Promise.race([work.then(() => false), new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 30))])
+  const never = new Promise<void>(() => {})
+  {
+    const turn = new AcpPromptTurn(() => {})
+    const running = Promise.withResolvers<PromptResponse>()
+    void turn.send(() => running.promise)
+    const steer = Promise.withResolvers<PromptResponse>()
+    const receipt = turn.steer(() => steer.promise, never)
+    assert.equal(await pending(receipt), true, "nothing says it was taken yet")
+    running.resolve({ stopReason: "end_turn" })
+    assert.deepEqual(await receipt, { taken: true }, "the agent ended the running prompt to take it")
+    steer.resolve({ stopReason: "end_turn" })
+  }
+  {
+    const turn = new AcpPromptTurn(() => {})
+    void turn.send(() => new Promise<PromptResponse>(() => {}))
+    const went = Promise.withResolvers<void>()
+    const receipt = turn.steer(() => new Promise<PromptResponse>(() => {}), went.promise)
+    assert.equal(await pending(receipt), true)
+    went.resolve()
+    assert.deepEqual(await receipt, { taken: true }, "the agent went on with its turn after it")
+  }
+  {
+    const turn = new AcpPromptTurn(() => {})
+    void turn.send(() => new Promise<PromptResponse>(() => {}))
+    const receipt = await turn.steer(async () => { throw new Error("the running prompt is waiting for a permission or question answer") }, never)
+    assert.deepEqual(receipt, { refused: "the running prompt is waiting for a permission or question answer" }, "a refusal comes back as one")
+  }
+  {
+    const turn = new AcpPromptTurn(() => {})
+    void turn.send(() => new Promise<PromptResponse>(() => {}))
+    const steer = Promise.withResolvers<PromptResponse>()
+    const receipt = turn.steer(() => steer.promise, never)
+    turn.cancel()
+    steer.resolve({ stopReason: "cancelled" })
+    assert.deepEqual(await receipt, { refused: "The turn was stopped before the agent took it" }, "a steer the Stop cancelled before the agent took it was never taken")
+  }
+}
 console.log("ACP steering: completion order, auxiliary cancellation, explicit Stop, receipt ordering, and failure preservation verified")

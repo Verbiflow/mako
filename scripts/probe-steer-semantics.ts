@@ -31,6 +31,7 @@ import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import type { LiveDriverEvent } from "@mako/host/contracts/live-conversations"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
+import { installAntigravity } from "@mako/host/harnesses/antigravity/index"
 import { installClaude } from "@mako/host/harnesses/claude/index"
 import { installCodex } from "@mako/host/harnesses/codex/index"
 import { installDevin } from "@mako/host/harnesses/devin/index"
@@ -69,6 +70,8 @@ const SHELLS = new Map<string, { call: (command: string, tools: Set<string>) => 
   ["grok", { call: (command) => ({ id: "call_sleep", name: "run_terminal_command", arguments: { command, description: "Sleep" } }), mode: "access:full" }],
   ["opencode", { call: (command) => ({ id: "call_sleep", name: "shell", arguments: { command } }) }],
   ["devin", { call: (command) => ({ id: "call_sleep", name: "exec", arguments: { command } }), mode: "bypass" }],
+  // Its command goes to the background at `WaitMsBeforeAsync`: past the sleep, it stays in the foreground.
+  ["antigravity", { call: (command) => ({ id: "call_sleep", name: "run_command", arguments: { CommandLine: command, WaitMsBeforeAsync: 60_000, toolSummary: "Sleep" } }) }],
 ])
 
 /** Every name a request carries, its tools' among them, on any wire and in Codex's frames alike: enough to tell which shell tool it offers. */
@@ -245,7 +248,7 @@ function verdict(run: Probe): string {
   return `steer at ${seconds(run.acted)}: ${run.outcome} at ${seconds(run.answered)}; next request at ${seconds(next?.at)}, command ${cut === undefined ? "not seen" : cut ? "cut short" : "ran to its end"}; the model heard it ${where}; turn ended ${seconds(run.turnEnded)}`
 }
 
-const drivers = sealedDrivers([installClaude, installCodex, installOpenCode, installGrok, installDevin])
+const drivers = sealedDrivers([installClaude, installCodex, installOpenCode, installGrok, installDevin, installAntigravity])
 const harnesses = named.length ? named : cursor ? [] : [...SHELLS.keys()]
 const kinds = args.includes("--lands") ? ["lands"] as const : ["baseline", "steer", "stop", "lands"] as const
 const lines: string[] = []

@@ -105,6 +105,27 @@ export class AcpPromptTurn {
     }
   }
 
+  /**
+   * Sends a prompt into the running turn and answers once the agent took it or refused it. Taken: it answered the
+   * prompt, it answered another prompt of the turn after this one was sent (agy ends the running prompt to take the
+   * new one), or `went` resolved (the agent went on with its turn after it). Refused: the prompt failed first, or the
+   * turn was cancelled before any of that. Before, the steer said taken as it was sent, and a refusal only reached the
+   * log (2026-12-18).
+   */
+  async steer(prompt: () => Promise<PromptResponse>, went: Promise<void>): Promise<{ taken: true } | { refused: string }> {
+    const earlier = [...this.inflight]
+    let answered: PromptResponse | undefined
+    const sent = this.send(async () => (answered = await prompt()), "steer")
+    const taken = { taken: true } as const
+    return Promise.race([
+      sent.then(
+        () => answered?.stopReason === "cancelled" ? { refused: "The turn was stopped before the agent took it" } : taken,
+        (error: unknown) => ({ refused: errorMessage({ error }) })),
+      ...earlier.map((call) => call.then(() => taken, () => taken)),
+      went.then(() => taken),
+    ])
+  }
+
   private settleSoon(): void {
     setImmediate(() => {
       if (this.pending || this.closed || !this.result) return
