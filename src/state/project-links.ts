@@ -1,4 +1,5 @@
 import { worktreePathKey } from "@mako/host/contracts/worktree-paths"
+import { journalId } from "@mako/host/contracts/placed-view"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { workspaceName } from "@/lib/format"
 import { createHook, createStore } from "./store"
@@ -68,7 +69,7 @@ function candidates(prepared: ReadonlySet<string>) {
       } else {
         // The listing identifies the project even when this window holds a
         // saved page or a refusal. Only a live sibling can confirm the link.
-        if (!place.offline && (held.place.offline || prepared.has(id))) held.place = place
+        if (!place.offline && (held.place.offline || prepared.has(place.source.conversation))) held.place = place
         held.rows.push(id)
       }
     },
@@ -111,7 +112,8 @@ export function checkProjectLinks() {
       previous = ""
       if (!conversation) answers.clear()
       else {
-        for (const pair of active) if (pair.rows.includes(conversation)) {
+        // A project change names the journal. Invalidate each matching view and recheck its own source.
+        for (const pair of active) if (pair.rows.some(id => journalId(id) === conversation)) {
           answers.delete(address(pair))
           prepared.delete(pair.place.source.conversation)
         }

@@ -3,6 +3,7 @@ import { handleSearchKey } from "@/lib/thread-handle"
 import { bestReferences, transcriptScorer } from "@/lib/reference-search"
 import { cloudAccountStore, useCloudAccount } from "./cloud-account"
 import { railAcpStore, useRailAcp, type AcpState } from "./acp-state"
+import { listedDesktop } from "./listed-desktop"
 
 interface PeerReference {
   id: string
@@ -29,9 +30,9 @@ export function peerReferences(state = railAcpStore.get(), current = cloudAccoun
   if (held?.account === account && held.reader === reader) return held.rows
   const rows = new Map<string, PeerReference>()
   for (const live of Object.values(state.conversations)) {
-    const source = live.rail?.source
-    if (live.kind !== "live" || !live.elsewhere || !source || source.account !== account || source.device === reader ||
-        source.session !== live.sessionId || source.thread !== live.threadId || source.conversation !== live.key) continue
+    if (live.kind !== "live" || !live.elsewhere) continue
+    const source = listedDesktop(live, current)
+    if (!source) continue
     const id = peerReferenceId(source, live.harness)
     const branch = live.rail?.worktree?.branch
     const project = live.rail?.project?.folder

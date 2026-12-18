@@ -438,6 +438,18 @@ assert.match(unresolved, /thread:cursor:nobody/, "a token naming nothing stays a
   listLive([{ ...fork, rail: { ...fork.rail, source: { ...source, generation: 3 } } }])
   assert.equal((await prepareThreadReferences(peerToken, catalog)).get(peerToken)?.unavailable, true)
   unlistLive([id])
+  // The host qualifies both window addresses when a second Session uses the same journal ID.
+  const { createHash } = await import("node:crypto")
+  const { account, device, generation, thread: ownerThread, session } = source
+  const digest = createHash("sha256").update(JSON.stringify([account, device, generation, ownerThread, session, id, fork.session.harness])).digest("hex")
+  const view = `peer-view:${session}:${digest}:${id}`
+  const qualified = { ...fork, session: { ...fork.session, id: view } }
+  listLive([qualified])
+  assert.equal(matchingPeers(peerReferences(), "Payment", new Set())[0]?.item.id, peerReferenceId(source, fork.session.harness))
+  unlistLive([view])
+  listLive([{ ...qualified, rail: { ...fork.rail, source: { ...source, generation: 3 } } }])
+  assert.equal(matchingPeers(peerReferences(), "Payment", new Set()).length, 0, "an old window cannot select a new placement")
+  unlistLive([view])
   assert.deepEqual(search("After reconnect"), [])
   assert.deepEqual(search("Other window"), [original, target])
   applyThreadTitles([{ thread, title: null }, { thread: duplicate.threadId, title: null }])

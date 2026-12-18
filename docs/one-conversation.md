@@ -296,6 +296,10 @@ on demand and ranks the cached keys before drawing the results. It never reads a
 For local copies the picker omits rows that share a token or transcript path. Sending resolves against the
 current catalog again. A removed or ambiguous reference stays unavailable.
 
+When two Sessions use the same journal ID, each has its own window address. The project picker and
+`@` search match that address against the full listing before showing an option. A move or withdrawal
+invalidates the old choice. Neither picker opens the journal or grants access.
+
 An `@` search also finds Sessions listed by another desktop in the connected account. The result shows the
 device and worktree branch. A known refusal or offline copy stays visible but cannot be picked. The chip
 identifies the exact account, device, Thread, Session, conversation, generation and harness. A rename keeps
