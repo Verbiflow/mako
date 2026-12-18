@@ -171,7 +171,7 @@ assert.equal(acpInstructionText(layer, unchecked), [primer, ...carriedBlocks(unc
   assert.doesNotMatch(JSON.stringify(browser), /show/)
   let holds = 0
   const context = { thread, conversation: "thread", binding: "binding", notes: new CallNotes(), pending: new PendingNotes(), spawns: AGY_SPAWNS,
-    holds: { beforeWrite: async () => { holds++ } } }
+    holds: { beforeWrite: async () => { holds++ }, beforeTool: async () => {} } }
   const spawn = await conversationGateAnswer("hook", { hookEventName: "PreToolUse", toolCall: { name: "invoke_subagent" } }, context)
   assert.equal(spawn?.decision, "deny")
   assert.doesNotMatch(String(spawn?.reason), /agents_start/)

@@ -1,20 +1,21 @@
 /**
  * A turn's writes, held until its checkpoint holds the workspace. A harness that runs Mako's code before each of its
- * agent's tools and waits for it (`ProviderLiveDriver.firstWrite`) says so per launch (`attend`), and only where
- * nothing else the person set up can write on the session's behalf ahead of that code (on Claude, an MCP server's
- * tools are the agent's tools and wait like the rest). Its tools that may write then ask here first
- * (`beforeWrite`), and the conversation's checkpoints hold the answer while the turn's "before" capture still reads the
- * workspace. So the message goes to the agent at once, and the checkpoint is taken before anything the agent changes.
+ * agent's tools and waits for it (`ProviderLiveDriver.firstWrite`) says so per launch (`attend`). Its tools that may
+ * write then ask here first (`beforeWrite`), and the conversation's checkpoints hold the answer while the turn's
+ * "before" capture still reads the workspace. So the message goes to the agent at once, and the checkpoint is taken
+ * before anything the agent changes. A launch that holds nothing sends at once too, and its harness's first report of
+ * a tool decides whether the checkpoint was in time (`LiveCheckpoints.begin`).
  *
  * A turn's checkpoint is late only if a write was let go before it held the workspace (`TurnHold.wrote`): a turn
  * that writes nothing keeps its checkpoint however long the capture takes.
  *
  * Where the person's own code runs beside Mako's hook (`attend`'s `everyTool`: their hooks, plugins or helper commands
- * in a Claude Code session), the message still goes at once, and every tool waits, reads included (`beforeTool`), so
- * nothing their code does after a tool runs ahead of the checkpoint either. Their code that runs with no tool, or
- * beside Mako's hook rather than after it (a SessionStart, UserPromptSubmit or Stop hook, their own hook on a tool, a
- * status line), isn't held: a write it makes before the checkpoint holds the workspace lands in the checkpoint, not
- * in the turn's changes. That is the person's choice of 2026-11-17, over every send waiting for the checkpoint.
+ * in a Claude Code session, their hooks, plugins or process MCP servers in a Codex one), the message still goes at
+ * once, and every tool waits, reads included (`beforeTool`), so nothing their code does after a tool runs ahead of the
+ * checkpoint either. Their code that runs with no tool, or beside Mako's hook rather than after it (a SessionStart,
+ * UserPromptSubmit or Stop hook, their own hook on a tool, a status line), isn't held: a write it makes before the
+ * checkpoint holds the workspace lands in the checkpoint, not in the turn's changes. That is the person's choice of
+ * 2026-11-17 for Claude, over every send waiting for the checkpoint, taken for Codex on 2026-12-18.
  *
  * Keyed by the provider binding a driver was started for (its `conversationId`). One per host, which its harnesses and
  * its live conversations share.
@@ -92,8 +93,8 @@ export class WriteHolds {
    * write does, but going before the checkpoint held the workspace doesn't make it late, since the tool itself wrote
    * nothing. Elsewhere it goes at once.
    */
-  async beforeTool(binding: string, signal?: AbortSignal): Promise<void> {
-    if (this.everyTool.has(binding)) await this.wait(binding, signal)
+  async beforeTool(binding: string, signal?: AbortSignal, withinMs?: number): Promise<void> {
+    if (this.everyTool.has(binding)) await this.wait(binding, signal, withinMs)
   }
 
   /** Waits while the binding's turn holds; the hold it waited on when it was let go, uncancelled, before that held. */

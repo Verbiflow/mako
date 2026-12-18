@@ -60,11 +60,14 @@ export function gateDenies(answer: JsonObject): boolean {
 
 /**
  * A hooked call's answer, given once its turn lets it go: a call that runs and may write waits for the turn's
- * checkpoint to hold the workspace (`WriteHolds`), at most `CALL_GATE_HOLD_MS`; a refused call, one after the tool
- * ran (`post`) and one that only reads are answered at once.
+ * checkpoint to hold the workspace (`WriteHolds`), at most `CALL_GATE_HOLD_MS`; one that only reads waits too where the
+ * launch holds every tool (`WriteHolds.beforeTool`). A refused call and one after the tool ran (`post`) are answered
+ * at once.
  */
-export async function heldAnswer(holds: Pick<WriteHolds, "beforeWrite">, event: "pre" | "post" | "before", call: HookCall | undefined, answer: JsonObject, binding: string): Promise<JsonObject> {
-  if (event !== "post" && !gateDenies(answer) && hookMayWrite(call)) await holds.beforeWrite(binding, undefined, CALL_GATE_HOLD_MS)
+export async function heldAnswer(holds: Pick<WriteHolds, "beforeWrite" | "beforeTool">, event: "pre" | "post" | "before", call: HookCall | undefined, answer: JsonObject, binding: string): Promise<JsonObject> {
+  if (event === "post" || gateDenies(answer)) return answer
+  if (hookMayWrite(call)) await holds.beforeWrite(binding, undefined, CALL_GATE_HOLD_MS)
+  else await holds.beforeTool(binding, undefined, CALL_GATE_HOLD_MS)
   return answer
 }
 
@@ -207,7 +210,7 @@ export interface NamedHookContext {
   binding: string
   notes: CallNotes
   pending: PendingNotes
-  holds: Pick<WriteHolds, "beforeWrite">
+  holds: Pick<WriteHolds, "beforeWrite" | "beforeTool">
   /** The words that send a Fin back to report before its turn ends (`Agents.finStop`), or undefined to let it end. */
   finStop?: () => string | undefined
   /** The harness's tools that can start agents, as its `nativeRouting` declares them, each refused; without it they go. */
