@@ -1,0 +1,166 @@
+import { createHash } from "node:crypto"
+import { lstat, opendir, realpath } from "node:fs/promises"
+import { isAbsolute, join, relative, sep } from "node:path"
+import { z } from "zod"
+import type { Git } from "@mako/git"
+import { MOVE_CHECKPOINT_MAX_BYTES, type MoveCheckpoint } from "@mako/protocol/moves"
+import { PROJECT_CHECKOUT_FILE, projectCheckoutText, type ThreadWorktree } from "../contracts/thread-worktrees.js"
+import { copyBytes } from "./cloud-carry-read.js"
+import { captureMoveCheckpoint, verifyReturningWorktree, type CheckpointTrees } from "./move-checkpoint.js"
+import { generatedEntry, privateIgnored, type HeldByRepository } from "./worktree-rebuildable.js"
+
+type Repository = Pick<ThreadWorktree, "path" | "repoRoot">
+export interface ColdCapture {
+  checkpoint: MoveCheckpoint
+  file: string
+  verify(): Promise<void>
+}
+
+// Keep machine-specific proof off the wire and out of the durable checkpoint.
+// The same object travels to the last verification after Git moves the folder.
+const proofs = new WeakMap<MoveCheckpoint, { trees: CheckpointTrees; identity: string; ignored: string }>()
+const changed = () => new Error("The repository changed or couldn't be checked. Its checkout stays local.")
+
+async function identity(git: Git, { path, repoRoot }: Repository): Promise<string> {
+  if (path === repoRoot || await realpath(path) !== path || await realpath(repoRoot) !== repoRoot ||
+      !(await lstat(join(path, ".git"))).isFile()) throw changed()
+  await verifyReturningWorktree(git, path, repoRoot)
+  const config = await git.run({ cwd: path, args: ["config", "--null", "--list"], read: true, maxBytes: 1024 * 1024 })
+  if (config.truncated) throw changed()
+  // Never log Git settings or persist them with the bundle. A worktree move
+  // keeps the directory itself and its source, but changes its absolute path.
+  const hash = createHash("sha256").update(config.stdout)
+  for (const folder of [path, repoRoot]) {
+    const info = await lstat(folder, { bigint: true })
+    if (!info.isDirectory() || !info.ino) throw changed()
+    hash.update(`\0${info.dev}:${info.ino}`)
+  }
+  return hash.digest("hex")
+}
+
+/** Preserve whitespace in NUL-delimited paths. A partial list cannot authorize removal. */
+async function listing(git: Git, path: string, flags: string[]): Promise<string[]> {
+  const result = await git.run({
+    cwd: path, args: ["-c", "core.fsmonitor=false", "ls-files", "--others", "--exclude-standard", "-z", ...flags],
+    read: true, maxBytes: 8 * 1024 * 1024,
+  })
+  const text = result.stdout.toString("utf8")
+  if (result.truncated || text.includes("\uFFFD") || (text && !text.endsWith("\0"))) throw changed()
+  const entries = text.split("\0", 100_001)
+  if (entries.length > 100_000) throw changed()
+  return entries.slice(0, -1)
+}
+
+// An ignored folder can be a checkout of its own. Bound the comparison
+// before privateIgnored expands folders, and never follow directory links.
+async function checkIgnored(path: string, entries: string[]) {
+  let left = 2000, bytes = MOVE_CHECKPOINT_MAX_BYTES
+  const visit = async (file: string): Promise<void> => {
+    if (--left < 0) throw changed()
+    const info = await lstat(file)
+    if (info.isDirectory()) {
+      for await (const entry of await opendir(file)) {
+        if (entry.name.toLowerCase() === ".git" || entry.name.includes("\uFFFD")) throw changed()
+        await visit(join(file, entry.name))
+      }
+    } else {
+      if (!info.isSymbolicLink() && !info.isFile()) throw changed()
+      bytes -= info.size
+      if (bytes < 0) throw changed()
+    }
+  }
+  for (const entry of entries) await visit(join(path, entry.replace(/\/$/, "")))
+}
+
+async function ignoredFiles(git: Git, { path, repoRoot }: Repository, held: HeldByRepository): Promise<string[]> {
+  // A gitlink represents a commit, never the files in its working directory.
+  // Git add also skips assume-unchanged and sparse entries. Keep those checkouts.
+  for (const item of await listing(git, path, ["--stage", "-v"])) {
+    if (item.startsWith("? ") && !item.endsWith("/")) continue
+    if (!item.startsWith("H ") || item.startsWith("H 160000 ")) throw changed()
+  }
+  const entries = (await listing(git, path, ["--ignored", "--directory"])).filter(entry => !generatedEntry(entry))
+  await checkIgnored(path, entries)
+  const own = await privateIgnored(path, repoRoot, entries, held)
+  return own.map(entry => ":(literal)" + entry.replace(/\/$/, ""))
+}
+
+/** One local bundle. Verification recomputes the ignored selection as well
+ * as Git's trees, without updating the live index or publishing another copy. */
+export async function captureColdRepository(git: Git, worktree: Repository, folder: string, held: HeldByRepository): Promise<ColdCapture> {
+  try {
+    const before = await identity(git, worktree)
+    const own = await ignoredFiles(git, worktree, held)
+    const { checkpoint, file, trees } = await captureMoveCheckpoint(git, worktree.path, folder, MOVE_CHECKPOINT_MAX_BYTES, undefined, undefined, own)
+    if (await identity(git, worktree) !== before) throw changed()
+    Object.freeze(checkpoint)
+    proofs.set(checkpoint, { trees, identity: before, ignored: own.join("\0") })
+    return { checkpoint, file, verify: () => verifyColdRepository(git, worktree, folder, held, checkpoint) }
+  } catch {
+    throw changed()
+  }
+}
+
+export async function verifyColdRepository(git: Git, worktree: Repository, folder: string, held: HeldByRepository, checkpoint: MoveCheckpoint): Promise<void> {
+  try {
+    const proof = proofs.get(checkpoint)
+    if (!proof || await identity(git, worktree) !== proof.identity) throw changed()
+    const own = await ignoredFiles(git, worktree, held)
+    if (own.join("\0") !== proof.ignored) throw changed()
+    const previous = { checkpoint, trees: proof.trees, verifyOnly: true }
+    const result = await captureMoveCheckpoint(git, worktree.path, folder, MOVE_CHECKPOINT_MAX_BYTES, undefined, previous, own)
+    if (!result.reused || await identity(git, worktree) !== proof.identity) throw changed()
+  } catch {
+    throw changed()
+  }
+}
+
+function inside(root: string, path: string): boolean {
+  const part = relative(root, path)
+  return part !== "" && part !== ".." && !part.startsWith(`..${sep}`) && !isAbsolute(part)
+}
+
+const ProjectMarker = z.lazy(() => z.object({ project: z.string().min(1) }))
+
+/** A Fin started from another checkout can name the original project. Only Mako's exact marker is disposable. */
+async function projectMarker(path: string): Promise<boolean> {
+  if ((await lstat(join(path, PROJECT_CHECKOUT_FILE))).size > 16 * 1024) return false
+  const bytes = await copyBytes(path, PROJECT_CHECKOUT_FILE)
+  if (!bytes) return false
+  const { project } = ProjectMarker.parse(JSON.parse(bytes.toString()))
+  return isAbsolute(project) && !project.includes("\0") && bytes.equals(Buffer.from(projectCheckoutText(project)))
+}
+
+/**
+ * Capture takes one repository at a time, but removal takes the enclosing
+ * folder too. Inspect only the directories leading to those repositories.
+ * Anything else, including a link, an install or an empty folder, stays local.
+ */
+export async function coveredCheckout(path: string, members: readonly Pick<ThreadWorktree, "path">[]): Promise<boolean> {
+  if (await realpath(path) !== path) return false
+  if (members.length === 1 && members[0]?.path === path) return true
+  if (members.length > 2000) return false
+  const repositories = new Set<string>()
+  const parents = new Set([path])
+  for (const member of members) {
+    if (!inside(path, member.path)) return false
+    if (member.path.includes("\uFFFD")) return false
+    repositories.add(member.path)
+    let parent = path
+    for (const part of relative(path, member.path).split(sep).slice(0, -1)) {
+      parent = join(parent, part)
+      parents.add(parent)
+      if (parents.size > 2000) return false
+    }
+  }
+  if (repositories.size !== members.length) return false
+  for (const parent of parents) {
+    if (repositories.has(parent) || (parent !== path && await realpath(parent) !== parent)) return false
+    for await (const entry of await opendir(parent)) {
+      if (parent === path && entry.name === PROJECT_CHECKOUT_FILE && entry.isFile() && await projectMarker(path)) continue
+      const child = join(parent, entry.name)
+      if (!entry.isDirectory() || (!parents.has(child) && !repositories.delete(child))) return false
+    }
+  }
+  return repositories.size === 0
+}
