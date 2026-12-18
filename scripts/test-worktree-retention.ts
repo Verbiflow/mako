@@ -175,6 +175,14 @@ try {
   rows.push({ ...rows[0]!, thread: other })
   assert.match((await plan()).skip ?? "", /Shared/)
   rows.pop()
+  if (process.platform === "win32") {
+    const alias = path.toUpperCase().replaceAll("\\", "/")
+    rows.push({ ...rows[0]!, thread: other, path: alias })
+    assert.match((await plan()).skip ?? "", /Shared/, "another spelling still holds the same checkout")
+    rows.pop()
+    await retention.configure({ mode: "packages", days: 7, kept: [alias] })
+    assert.match((await plan()).skip ?? "", /Explicitly kept/)
+  }
   await retention.configure({ mode: "packages", days: 7, kept: [path] })
   assert.match((await plan()).skip ?? "", /Explicitly kept/)
   await configure("packages")

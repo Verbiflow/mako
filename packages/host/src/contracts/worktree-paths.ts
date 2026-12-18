@@ -1,18 +1,19 @@
+import { windowsPath } from "@mako/protocol/attribution"
 import { linkableLocalFolder } from "./local-folder.js"
 import { worktreeCheckout } from "./thread-worktrees.js"
 
 /** macOS reaches /tmp, /var and /etc through /private, and harnesses record either spelling of one folder. */
 export const plainPath = (path: string) => (path.startsWith("/private/") ? path.slice("/private".length) : path)
 
-/** A Windows path can reach a different OS with either spelling of a separator. */
-export const windowsPath = (path: string) => /^(?:[A-Za-z]:[\\/]|\\\\)/.test(path)
-
 /** Only for comparing folders. Keep the original paths for the checkout and for tools that use it. */
 export const worktreePathKey = (path: string) => windowsPath(path) ? path.replaceAll("\\", "/").toLowerCase() : path
 
+/** Keys for lookup in a checkout catalog. A match never replaces a physical path or an access check. */
+export const checkoutKey = (path: string) => worktreePathKey(plainPath(path))
+
 export const pathInside = (folder: string, path: string) => {
-  const plain = worktreePathKey(plainPath(path))
-  const held = worktreePathKey(plainPath(folder))
+  const plain = checkoutKey(path)
+  const held = checkoutKey(folder)
   return plain === held || (plain.startsWith(held) && plain[held.length] === "/")
 }
 
@@ -58,10 +59,10 @@ export function worktreeAt<Worktree extends { path: string; repoRoot?: string; p
 ): { worktree: Worktree; inside: string } | undefined {
   if (!path || !worktrees) return undefined
   for (const worktree of worktrees)
-    if (pathInside(worktree.path, path)) return { worktree, inside: plainPath(path).slice(plainPath(worktree.path).length) }
+    if (pathInside(worktree.path, path)) return { worktree, inside: checkoutSuffix(worktree.path, path) }
   for (const worktree of worktrees) {
     const checkout = checkoutOf(worktree)
-    if (checkout !== worktree.path && pathInside(checkout, path)) return { worktree, inside: plainPath(path).slice(plainPath(checkout).length) }
+    if (checkout !== worktree.path && pathInside(checkout, path)) return { worktree, inside: checkoutSuffix(checkout, path) }
   }
   return undefined
 }
@@ -74,16 +75,37 @@ interface WorktreeFolders {
 
 const foldersOf = new WeakMap<readonly { path: string }[], WorktreeFolders>()
 
-/** The first place in the list of a folder holding `plain`, by `pathInside`'s rule: the path itself, or any stretch of it that ends where a folder does. */
-function firstHolding(folders: Map<string, number>, plain: string): number | undefined {
-  const key = worktreePathKey(plain)
-  let first = folders.get(key)
-  for (let cut = key.length - 1; cut >= 0; cut -= 1) {
-    if (key[cut] !== "/") continue
-    const at = folders.get(key.slice(0, cut))
-    if (at !== undefined && (first === undefined || at < first)) first = at
+/** Walk whole folder names, nearest first. Ordered worktree lists prefer their first matching row. */
+function lookup<T>(folders: ReadonlyMap<string, T>, key: string, prefer?: (a: T, b: T) => T): T | undefined {
+  let found: T | undefined
+  for (let end = key.length; end > 0; end = key.lastIndexOf("/", end - 1)) {
+    const value = folders.get(key.slice(0, end))
+    if (value === undefined) continue
+    if (!prefer) return value
+    found = found === undefined ? value : prefer(found, value)
   }
-  return first
+  return found
+}
+
+/** The closest enclosing folder in a map indexed by checkoutKey. */
+export function nearestCheckout<T>(folders: ReadonlyMap<string, T>, path: string): T | undefined {
+  return folders.size ? lookup(folders, checkoutKey(path)) : undefined
+}
+
+/** For an already matched checkout, take the suffix from the requested path, preserving its spelling. */
+export function checkoutSuffix(root: string, path: string): string {
+  const folder = plainPath(root)
+  const asked = plainPath(path)
+  if (!windowsPath(folder)) return asked.slice(folder.length)
+  // Case folding can change the length. Match separators in the two original strings.
+  let boundary = 0
+  for (let i = 0; i < folder.length; i++) {
+    if (folder[i] !== "/" && folder[i] !== "\\") continue
+    while (boundary < asked.length && asked[boundary] !== "/" && asked[boundary] !== "\\") boundary++
+    boundary++
+  }
+  while (boundary < asked.length && asked[boundary] !== "/" && asked[boundary] !== "\\") boundary++
+  return asked.slice(boundary)
 }
 
 /**
@@ -100,19 +122,19 @@ export function worktreeIn<Worktree extends { path: string; repoRoot?: string; p
   if (!folders) {
     folders = { paths: new Map(), checkouts: new Map() }
     for (const [at, worktree] of worktrees.entries()) {
-      const own = worktreePathKey(plainPath(worktree.path))
+      const own = checkoutKey(worktree.path)
       if (!folders.paths.has(own)) folders.paths.set(own, at)
       const checkout = checkoutOf(worktree)
-      const mirror = worktreePathKey(plainPath(checkout))
+      const mirror = checkoutKey(checkout)
       if (checkout !== worktree.path && !folders.checkouts.has(mirror)) folders.checkouts.set(mirror, at)
     }
     foldersOf.set(worktrees, folders)
   }
-  const plain = plainPath(path)
-  const within = firstHolding(folders.paths, plain)
-  if (within !== undefined) return { worktree: worktrees[within]!, inside: plain.slice(plainPath(worktrees[within]!.path).length) }
-  const mirrored = firstHolding(folders.checkouts, plain)
-  if (mirrored !== undefined) return { worktree: worktrees[mirrored]!, inside: plain.slice(plainPath(checkoutOf(worktrees[mirrored]!)).length) }
+  const key = checkoutKey(path)
+  const within = lookup(folders.paths, key, Math.min)
+  if (within !== undefined) return { worktree: worktrees[within]!, inside: checkoutSuffix(worktrees[within]!.path, path) }
+  const mirrored = lookup(folders.checkouts, key, Math.min)
+  if (mirrored !== undefined) return { worktree: worktrees[mirrored]!, inside: checkoutSuffix(checkoutOf(worktrees[mirrored]!), path) }
   return undefined
 }
 

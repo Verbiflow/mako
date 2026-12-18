@@ -11,7 +11,7 @@ import { hostCallSchema } from "../contracts/host-call-inputs.js"
 import type { JsonValue } from "../contracts/json.js"
 import { linkableLocalFolder } from "../contracts/local-folder.js"
 import type { PeerWorkspaceRead } from "../contracts/synced-project.js"
-import { checkoutOf, pathInside, plainPath, worktreePathKey } from "../contracts/worktree-paths.js"
+import { checkoutOf, pathInside, checkoutKey } from "../contracts/worktree-paths.js"
 import { WorkspaceGit } from "../git/index.js"
 import { SharedMovePlaceError, type ThreadStore } from "../threads/index.js"
 import { confinedRoots, MissingWorkspaceFile, openConfined, secretPath, verifyReturningWorktree, type ConversationFiles } from "../workspaces/index.js"
@@ -27,10 +27,6 @@ export type WorkspacePermission = (device: string, thread: string, digest: strin
 export function workspaceDigest({ source, folder, cwd, root, channel, args }: PeerWorkspaceRead) {
   return callDigest([source.account, source.device, source.thread, source.session, source.conversation, source.generation,
     folder, cwd, root ?? null, channel, args])
-}
-
-function folderKey(path: string) {
-  return worktreePathKey(plainPath(path))
 }
 
 export function workspaceFilePath(path: string) {
@@ -56,7 +52,7 @@ const readDiff: PreviewReader = async (root, path, limit) => {
     return "withheld"
   }
   try {
-    if (folderKey(file.real) !== folderKey(absolute)) return "withheld"
+    if (checkoutKey(file.real) !== checkoutKey(absolute)) return "withheld"
     const { size } = await file.handle.stat()
     if (size > limit) return "withheld"
     const bytes = Buffer.alloc(size + 1)
@@ -132,7 +128,7 @@ function changed(reason: WorkspaceReason, cause?: unknown) {
 
 async function checkout(cwd: string) {
   const [actual] = await confinedRoots([cwd])
-  if (!actual || secretPath(actual) || folderKey(actual) !== folderKey(cwd)) throw changed("checkout")
+  if (!actual || secretPath(actual) || checkoutKey(actual) !== checkoutKey(cwd)) throw changed("checkout")
   const info = await stat(actual, { bigint: true })
   if (!info.isDirectory()) throw changed("directory")
   return [actual, info.dev, info.ino].join("\n")
@@ -211,12 +207,12 @@ async function readPublishedWorkspace(request: PeerWorkspaceRead, proof: JsonVal
       try { await verifyReturningWorktree(owner.git, row.path, row.repoRoot) }
       catch (cause) { throw changed("worktree-registration", cause) }
     }
-    const registeredRoot = (path: string) => !registered.length || registered.some(row => folderKey(row.path) === folderKey(path))
+    const registeredRoot = (path: string) => !registered.length || registered.some(row => checkoutKey(row.path) === checkoutKey(path))
     if (root && !registeredRoot(root)) throw changed("registered-root")
     const git = new WorkspaceGit(owner.git, cwd)
     // A folder inside an unrelated parent repository must not expose its ancestor's files.
     const repository = await owner.git.openRepository(cwd)
-    if (repository && folderKey(repository.root) !== folderKey(cwd)) throw changed("repository-boundary")
+    if (repository && checkoutKey(repository.root) !== checkoutKey(cwd)) throw changed("repository-boundary")
     const selecting = channel === "mako:git-select-repository"
     if (selecting) {
       const [folder, selected] = hostCallSchema(channel).parse(request.args)

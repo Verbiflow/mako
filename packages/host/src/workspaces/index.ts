@@ -57,6 +57,7 @@ import { spareInstaller } from "./spare-install.js"
 import { isSpareCheckout } from "./worktree-carry.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { AppKeySchema, type AppKey } from "../contracts/thread-environments.js"
+import { pathInside } from "../contracts/worktree-paths.js"
 import { worktreeCheckout, type WorktreeSummary } from "../contracts/thread-worktrees.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { listExternalEditors, openInExternalEditor } from "./editors.js"
@@ -401,7 +402,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       const users = await deps.retirementUsers(path)
       for (const app of await processes.activeRead()) {
         const checkout = processes.checkoutOf(app.app)
-        if (!checkout || checkout === path || checkout.startsWith(`${path}/`)) users.push("a running app")
+        if (!checkout || pathInside(path, checkout)) users.push("a running app")
       }
       return users
     },
@@ -419,7 +420,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     },
     packagesRemoved: async (path) => {
       await processes?.forgetPrepared(path)
-      for (const row of store.worktrees()) if (row.path.startsWith(`${path}/`)) await processes?.forgetPrepared(row.path)
+      for (const row of store.worktrees()) if (row.path !== path && pathInside(path, row.path)) await processes?.forgetPrepared(row.path)
     },
   }) : null
   if (!deps.readOnly && shared && store) {

@@ -15,6 +15,15 @@ the same folder path. A saved conversation or a failed read cannot supply a curr
 The checkout menu on a paired desk can copy the owner’s path and branch name. The composer
 for a new Thread still describes where it will start.
 
+After a checkout is removed, Mako looks up its remembered root from the session folder
+upwards. This keeps a nested repository under its own project. Windows drive paths match
+with either separator and regardless of case. Only whole folder names match.
+The host and window share `checkoutKey` and `nearestCheckout` in `contracts/worktree-paths.ts`.
+Lookup visits the path's ancestors regardless of how many checkouts are recorded.
+The extended drive spelling used to group project headings stays separate from checkout
+identity. Cleanup uses native containment in `base/real-folders.ts` and checks physical
+folders before removal. Another drive is always outside.
+
 The working tree counts uncommitted files. The up arrow counts commits ahead of the branch’s
 upstream and requires an upstream. Branch review counts commits and files from the comparison
 base through the working tree. A clean working tree can have a large branch review, even when

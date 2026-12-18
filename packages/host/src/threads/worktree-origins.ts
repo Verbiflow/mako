@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path"
 import { z } from "zod"
 import type { LinkedCheckout } from "../contracts/checkout-heads.js"
 import { PROJECT_CHECKOUT_FILE } from "../contracts/thread-worktrees.js"
-import { projectEnd } from "../contracts/worktree-paths.js"
+import { checkoutKey, checkoutSuffix, nearestCheckout, projectEnd } from "../contracts/worktree-paths.js"
 import { gitDirPointer, pointedCheckout, spelledLike } from "../base/checkout-location.js"
 import { JsonObjectSchema, JsonValueSchema, jsonStoreAccess, unknownFields, type JsonObject } from "@mako/sessions/store-format"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
@@ -28,9 +28,6 @@ interface Remembered {
   repoRoot: string
   seenAt: number
 }
-
-const plain = (path: string) => (path.startsWith("/private/") ? path.slice("/private".length) : path)
-const inside = (folder: string, path: string) => plain(path) === plain(folder) || plain(path).startsWith(`${plain(folder)}/`)
 
 function readText(path: string): string | null {
   try {
@@ -125,11 +122,19 @@ export class WorktreeOrigins {
   private readonly directories = new Map<string, LinkedCheckout | null>()
   private readonly missing = new Map<string, { at: number; found: LinkedCheckout | null }>()
   private readonly remembered: Map<string, Remembered>
+  private readonly roots = new Map<string, string>()
   private saving: ReturnType<typeof setTimeout> | null = null
 
   constructor(file: string) {
     this.file = file
     this.remembered = parseRemembered(readText(file))
+    for (const path of this.remembered.keys()) this.indexRoot(path)
+  }
+
+  private indexRoot(path: string): void {
+    const key = checkoutKey(path)
+    const prior = this.roots.get(key)
+    if (!prior || this.remembered.get(prior)!.seenAt < this.remembered.get(path)!.seenAt) this.roots.set(key, path)
   }
 
   /** The worktree holding `folder`, or undefined for a main checkout, no repository, or a folder never known as a worktree. */
@@ -142,7 +147,7 @@ export class WorktreeOrigins {
       if (!up) return undefined
       // A checkout between them that's gone can't be read for what it mirrored; the one it was made from can.
       mirrors ??= up.mirrors
-      return `${up.repoRoot}${root.slice(up.path.length)}`
+      return `${up.repoRoot}${checkoutSuffix(up.path, root)}`
     })
     if (repoRoot === linked.repoRoot) return linked
     return mirrors ? { path: linked.path, repoRoot, mirrors } : { path: linked.path, repoRoot }
@@ -151,7 +156,7 @@ export class WorktreeOrigins {
   /** The same folder in the project, when `folder` is in a worktree or was in one that's since gone. */
   projectFolder(folder: string): string | undefined {
     const linked = this.of(folder)
-    return linked && `${linked.repoRoot}${folder.slice(linked.path.length)}`
+    return linked && `${linked.repoRoot}${checkoutSuffix(linked.path, folder)}`
   }
 
   /** `of`, one worktree back: the folder this one was made from, which is another worktree when its Thread was started in one. */
@@ -174,7 +179,7 @@ export class WorktreeOrigins {
     if (isDirectory(folder)) return undefined
     const linked = this.of(folder)
     if (!linked) return undefined
-    const there = `${linked.repoRoot}${folder.slice(linked.path.length)}`
+    const there = `${linked.repoRoot}${checkoutSuffix(linked.path, folder)}`
     return isDirectory(there) ? there : undefined
   }
 
@@ -225,8 +230,10 @@ export class WorktreeOrigins {
 
   /** A folder that's gone: the worktree it was in when some host last saw it, spelled as the folder is, or Claude's layout. */
   private recalled(folder: string): LinkedCheckout | null {
-    for (const [path, { repoRoot }] of this.remembered) {
-      if (!inside(path, folder)) continue
+    // Walk from the leaf so a repository still wins over its project after both are removed.
+    const path = nearestCheckout(this.roots, folder)
+    if (path) {
+      const { repoRoot } = this.remembered.get(path)!
       const recalled: LinkedCheckout = { path: spelledLike(path, folder), repoRoot: spelledLike(repoRoot, folder) }
       // Not stored, since older builds rewrite the file: a project folder is there and in no repository.
       if (isDirectory(repoRoot) && !existsSync(join(repoRoot, ".git"))) recalled.mirrors = true
@@ -241,6 +248,7 @@ export class WorktreeOrigins {
     const now = Date.now()
     if (before?.repoRoot === linked.repoRoot && now - before.seenAt < RESIGHT_MS) return
     this.remembered.set(linked.path, { repoRoot: linked.repoRoot, seenAt: now })
+    this.indexRoot(linked.path)
     this.scheduleSave()
   }
 
@@ -274,7 +282,10 @@ export class WorktreeOrigins {
       const onDisk = parseRemembered(text)
       for (const [path, entry] of onDisk) {
         const mine = this.remembered.get(path)
-        if (!mine || mine.seenAt < entry.seenAt) this.remembered.set(path, entry)
+        if (!mine || mine.seenAt < entry.seenAt) {
+          this.remembered.set(path, entry)
+          this.indexRoot(path)
+        }
       }
       const kept = [...this.remembered].sort((a, b) => b[1].seenAt - a[1].seenAt).slice(0, REMEMBERED)
       // What a newer Mako added, to a sighting or beside them, is written back as it was.

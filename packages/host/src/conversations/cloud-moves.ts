@@ -9,7 +9,7 @@ import { cloudFinThread, CloudFinMoveSchema, CloudFinStartSchema, finMoveDigest,
 import { selectionOf } from "../contracts/accounts.js"
 import { ThreadParentSchema, type ThreadParent, type FinDeparture } from "../contracts/agents.js"
 import { createHash, randomUUID } from "node:crypto"
-import { windowsPath } from "../contracts/worktree-paths.js"
+import { windowsPath } from "@mako/protocol/attribution"
 import { sameFolder, withinFolder } from "../base/real-folders.js"
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises"
 import { basename, join } from "node:path"
