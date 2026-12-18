@@ -322,6 +322,23 @@ try {
   assert.ok(unretained.some(item => item.type === "live-permission-ended" && item.source === "native-resolution"))
   assert.ok(!unretained.some(item => item.type === "live-approval-decision"))
   await failing.close().catch(() => {})
+
+  // A server that never takes the answer can't hold it open: the reply is aborted and reported uncertain.
+  const hung: LiveDriverEvent[] = []
+  let aborted = false
+  const hangs = { ...client, permission: { ...client.permission, reply: (_input: Parameters<OpenCodeClient["permission"]["reply"]>[0], options?: { signal?: AbortSignal }) =>
+    new Promise<void>((_resolve, reject) => options?.signal?.addEventListener("abort", () => { aborted = true; reject(options.signal!.reason) })) } }
+  const stuck = new OpenCodeInteractions({ client: hangs, root: join(store, "hung"), conversationId: "conversation", replyMs: 20, emit: item => { hung.push(item) } })
+  await observe(stuck, asked("per_hung"))
+  const waiting = hung.flatMap(item => item.type === "live-permission" ? [item.request] : []).at(-1)!
+  const unanswered = dispatch()
+  const alive = setTimeout(() => {}, 5_000) // The abort timer doesn't hold the process open; a host always has other work.
+  await stuck.respond(waiting.id, { kind: "choice", optionId: "once" }, unanswered)
+  clearTimeout(alive)
+  assert.ok(aborted, "the hung reply is aborted")
+  assert.equal(unanswered.reports.length, 1)
+  assert.equal(unanswered.reports[0].kind, "uncertain", "an answer the server never took is uncertain, never submitted")
+  await stuck.close()
 } finally {
   await rm(store, { recursive: true, force: true })
 }

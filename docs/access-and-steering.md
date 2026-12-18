@@ -74,7 +74,10 @@ driver sent anything (`assertCurrent`) is saved as not sent
 no longer holds the process from its idle release: no harness says more of an
 answer once its turn has ended, and waiting for that word kept the process
 warm for as long as the conversation stayed open
-(`scripts/test-approval-delivery.ts`). The host saves the answer as sending, then as handed over, and every
+(`scripts/test-approval-delivery.ts`). OpenCode's answer is an HTTP call to
+its server, so its driver aborts that call after 20 seconds and reports it
+uncertain itself, before the host's bound
+(`scripts/test-opencode-projection.ts`). The host saves the answer as sending, then as handed over, and every
 harness that asks hands it over in the same moment. The receipt's notice above
 the composer (`approval-status-notice.tsx`) therefore stays away while the
 answer is sending, unless that lasts past `APPROVAL_SENDING_SHOWN_AFTER_MS`;

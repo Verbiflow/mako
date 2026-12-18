@@ -17,6 +17,8 @@ interface Pending { request: LivePermissionRequest; kind: "form" | "permission";
 /** Retained per connection; older completions leave first. */
 const MAX_COMPLETED = 2000
 const MAX_PENDING = 256
+/** How long OpenCode's server gets to take an answer before the card says it may not have arrived. */
+const REPLY_MS = 20_000
 
 /** The native calls that list, read and answer requests. */
 export interface OpenCodeRequestClient {
@@ -29,6 +31,7 @@ interface InteractionsInput {
   emit(event: LiveDriverEvent): void
   /** The live row title of the tool that asked, and a child session's label. */
   describe?(sessionID: string, toolID: string | undefined): { title?: string; prefix?: string }
+  replyMs?: number
 }
 
 /** Native wire and exact occurrence ownership; the shared host owns receipts/UI. */
@@ -154,13 +157,17 @@ export class OpenCodeInteractions {
     } catch { dispatch.report({ kind: "not-submitted", pending: true, reason: "invalid-answer" }); return }
     dispatch.assertCurrent()
     pending.sending = true
+    // A server that never replies must not hold the answer open: the call is aborted and the card says so.
+    const sent = { signal: AbortSignal.timeout(this.input.replyMs ?? REPLY_MS) }
     try {
-      if (pending.kind === "permission") await this.input.client.permission.reply(openCodePermissionReply(pending.sessionID, pending.id, response.kind === "choice" ? response.optionId : null))
-      else if (answer) await this.input.client.session.form.reply({ sessionID: pending.sessionID, formID: pending.id, answer })
-      else await this.input.client.session.form.cancel({ sessionID: pending.sessionID, formID: pending.id })
+      if (pending.kind === "permission") await this.input.client.permission.reply(openCodePermissionReply(pending.sessionID, pending.id, response.kind === "choice" ? response.optionId : null), sent)
+      else if (answer) await this.input.client.session.form.reply({ sessionID: pending.sessionID, formID: pending.id, answer }, sent)
+      else await this.input.client.session.form.cancel({ sessionID: pending.sessionID, formID: pending.id }, sent)
       dispatch.report({ kind: "submitted", source: "transport-write" })
     } catch (error) {
-      dispatch.report({ kind: "uncertain", reason: error instanceof Error ? error.message : "Native answer response was lost" })
+      dispatch.report({ kind: "uncertain", reason: sent.signal.aborted
+        ? "OpenCode didn't confirm this answer in time. It will not be sent again automatically."
+        : error instanceof Error ? error.message : "Native answer response was lost" })
     }
     // A form state is independent native evidence even when the reply was lost.
     if (pending.kind === "form") await this.reconcile(pending.sessionID).catch(() => {})
