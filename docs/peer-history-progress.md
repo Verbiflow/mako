@@ -45,3 +45,36 @@ produce one reset with no earlier-page expiration. When the build supplies them,
 `proofFrom` identifies a recovered proof after view loss. `proofMiss` and
 `resetCause` show the sampled owner and viewer reasons for a failed proof and
 a reset. A dash means no such sample was seen.
+
+## Checking journal paging
+
+To isolate the sweep cases, run the same fixture with a name filter.
+
+```sh
+npx tsx --tsconfig tsconfig.scripts.json --test --test-name-pattern='journal sweep' scripts/test-peer-history-progress.ts
+```
+
+The unopened desktop saves three 80-entry pages. The owner commits to a temporary
+SQLite journal. A residency sweep pages long fields of finished blocks, the saved
+base, or both. The fixture forwards the sweep's evidence to the owner reader.
+It checks the exact display entries on disk before and after refresh and again
+after a reset refills them. Tool payloads, raw records and original references
+must stay out of the saved pages.
+
+- `equivalent` compares the serialized owner snapshot immediately around the
+  sweep. It cannot rule out edits before or after that interval.
+- `storageOnly` reports an owner sample on this head that recognized a storage
+  change. `certified` checks the actual reply against the requested prior proof.
+  Unchanged committed rows need both for the viewer to keep all three pages.
+- On a reset, `joined` checks that the resident owner miss and viewer reset
+  belong to the same head request. A paging miss alone cannot distinguish an
+  unchanged sweep from a concurrent edit.
+
+The controls include edits before, during and after paging, an overlapping tail
+update, display view eviction on either side of the sweep and owner release.
+Two cases reuse a foreground capture of the newest revision on the owner while
+the viewer stays passive. The memory cases push a different capture over the
+reader's byte budget using a shared string to keep actual memory use low.
+Even identical display text can hide a changed tool result or original record.
+A running turn with an appended reply exercises reconstruction from journal
+deltas, where the visible text alone cannot establish equivalence.
