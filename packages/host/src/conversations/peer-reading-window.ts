@@ -223,22 +223,18 @@ export class PeerReadingWindow {
     this.#schedule()
   }
 
-  // A single listing may catch up to progress the owner has already
-  // confirmed. Never start a new read on that evidence or extend a Fin.
+  // The direct owner already reported this advance on the watched stream.
+  // A changed roster can never extend a Fin's proof. A gap or a second relist
+  // must cancel even if the original listing subsequently returns.
   #canFinish(job: Job, next: PeerReadingRow): boolean {
-    const { row, active, earlier, latest, prefix } = job
-    if (active?.page !== "earlier" || active.stage !== "dispatched" || !earlier?.epoch || earlier.finishing ||
-        !row.busy || !next.busy || !next.online || row.conversation !== next.conversation ||
-        row.parent || next.parent || row.finPath || next.finPath ||
-        row.displayRevision === undefined || next.displayRevision === undefined || next.displayRevision <= row.displayRevision) return false
-    const watched = row.live?.epoch === earlier.epoch && next.live?.epoch === earlier.epoch &&
-      next.displayRevision === row.live.revision && next.displayRevision === next.live.revision
-    // Without a stream, the direct passive head itself must have proved
-    // this exact revision, epoch and saved cursor before the report arrived.
-    const captured = !row.live && !next.live && latest?.epoch === earlier.epoch && latest.revision === next.displayRevision &&
-      prefix?.stamp === earlier.stamp && prefix.token === earlier.input.token &&
-      prefix.enrollment === this.#options.enrollment?.() && prefix.mask === writtenMaskVersion()
-    return (watched || captured) && this.#allowed(job) && this.#options.authorized(next)
+    const { row, active, earlier } = job
+    return active?.page === "earlier" && active.stage === "dispatched" && !!earlier?.epoch && !earlier.finishing &&
+      !!row.busy && !!next.busy && next.online && row.conversation === next.conversation &&
+      !row.parent && !next.parent && !row.finPath && !next.finPath &&
+      row.live?.epoch === earlier.epoch && next.live?.epoch === earlier.epoch &&
+      row.displayRevision !== undefined && next.displayRevision !== undefined && next.displayRevision > row.displayRevision &&
+      next.displayRevision === row.live.revision && next.displayRevision === next.live.revision &&
+      this.#allowed(job) && this.#options.authorized(next)
   }
 
   /** Reserve before starting a newest-page request. Arrival order cannot prove a roster is newer. */
@@ -530,7 +526,7 @@ export class PeerReadingWindow {
 
   #queueOlder(job: Job): void {
     job.olderQueued = Date.now()
-    this.diagnostics.queuedEarlier(job)
+    this.diagnostics.count("queuedEarlier")
     if (job.reopened === "earlier") this.#resuming.add(job)
     else if (job.missedTurn !== undefined) {
       if (this.#missed.size) this.#rankMissed = true
@@ -703,10 +699,7 @@ export class PeerReadingWindow {
         if (earlier?.finishing && input.kind === "part") this.#abort(job, "refresh")
         if (!admitted()) throw new Error("Peer no longer available")
         if (input.kind === "part") multipart = true
-        if (mask && input.kind === "snapshot") {
-          attempt.priorAsked = !!job.prefix
-          input = { ...input, prefix: job.prefix?.token ?? true }
-        }
+        if (mask && input.kind === "snapshot") input = { ...input, prefix: job.prefix?.token ?? true }
         const reply = await this.#options.read(row, input, controller.signal, multipart ? undefined : attempt.correlationId ?? undefined)
         attempt.stage = "received"
         const frame = LiveHistoryChunkSchema.parse(reply)
@@ -752,8 +745,7 @@ export class PeerReadingWindow {
         this.#consume(job, page)
         if (!admitted()) return
       }
-      if (earlier?.finishing && (!this.#options.authorized(row) || this.#store.refusal(row) ||
-          !row.live && (!prior || job.prefix !== prior)))
+      if (earlier?.finishing && (!this.#options.authorized(row) || this.#store.refusal(row)))
         return attempt.result("superseded", "scope")
       if (page) this.#accept(job, page, attempt, job.headRead, false, proof)
       else {
@@ -890,7 +882,6 @@ export class PeerReadingWindow {
       page.identity.revision >= (row.displayRevision ?? Infinity) && enrollment && mask && this.#options.authorized(row) && !this.#store.refusal(row)
     const prefix = confirmed && prior && proof.prior === prior.token && prior.mask === mask && prior.enrollment === enrollment
       ? { stamp: prior.stamp, pages: prior.pages, headBytes: prior.headBytes, displaced: proof.displaced } : undefined
-    attempt.priorCovered = !!prefix
     job.prefix = undefined
     const outputs = job.row === row && !job.opened && page.outputs?.length ? enrollment : undefined
     const saved = this.#store.save(job.id, row, page, Date.now(), job.earlier, outputs, attempt.stats, prefix)

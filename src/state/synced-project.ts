@@ -124,9 +124,6 @@ function* recentProjects(rows: AcpState["conversations"], account: Account, thre
     }
     if (++count % 256 === 0) yield
   }
-  // Only the full roster can rule out ambiguous roots. It needn't wait for
-  // sorting the recent projects or warming destinations for the composer.
-  yield matching.pairs()
   const recent = [...groups].filter(([, item]) => item.busy || item.at >= now - SYNC_WINDOW_MS)
   for (const [key, item] of recent.sort(([, a], [, b]) => Number(b.busy) - Number(a.busy) || b.at - a.at))
     yield { key, until: item.busy ? Infinity : Math.min(item.at, now) + SYNC_WINDOW_MS, project: location(key, item) }
@@ -141,16 +138,6 @@ export function refreshProjectLinks(conversation?: string) {
 /** Rail changes invalidate synchronously. One alarm retires the oldest entries even on a quiet rail. */
 export function prepareRecentProjects() {
   let pending: number | undefined
-  let scheduled = false
-  let discover: (() => void) | undefined
-  const schedule = () => {
-    if (scheduled) return
-    scheduled = true
-    void scheduler.postTask(() => {
-      scheduled = false
-      discover?.()
-    })
-  }
   let alarm: ReturnType<typeof setTimeout> | undefined
   const ordered: Entry[] = []
   let rows: AcpState["conversations"] | undefined
@@ -169,7 +156,6 @@ export function prepareRecentProjects() {
     }
   }
   const clear = () => {
-    discover = undefined
     if (pending !== undefined) cancelIdleCallback(pending)
     clearTimeout(alarm)
     ordered.length = 0
@@ -192,33 +178,24 @@ export function prepareRecentProjects() {
     const matching = links.candidates()
     const device = account.device.id
     const work = recentProjects(rows, account, threads, Date.now(), matching)
-    const prepare = (deadline?: IdleDeadline) => {
+    const prepare = (deadline: IdleDeadline) => {
       pending = undefined
       const start = performance.now()
       do {
         const entry = work.next()
         if (entry.done) {
           expire()
+          void links.check(device, matching.pairs())
           return
         }
-        if (Array.isArray(entry.value)) {
-          discover = undefined
-          void links.check(device, entry.value)
-          if (!deadline) break
-        } else if (entry.value) {
+        if (entry.value) {
           warm.set(entry.value.key, entry.value)
           if (Number.isFinite(entry.value.until)) ordered.push(entry.value)
         }
-      } while ((!deadline || deadline.timeRemaining() > 1) && performance.now() - start < 4)
-      if (discover) schedule()
-      else pending = requestIdleCallback(prepare)
+      } while (deadline.timeRemaining() > 1 && performance.now() - start < 4)
+      pending = requestIdleCallback(prepare)
     }
-    // Coalesce bursts of listings into one visible task. Idle callbacks can
-    // starve during startup, while these headings are already on screen.
-    if (account.connection === "connected" && globalThis.scheduler) {
-      discover = prepare
-      schedule()
-    } else pending = requestIdleCallback(prepare)
+    pending = requestIdleCallback(prepare)
   }
   let checked = Date.now()
   recheck = conversation => {

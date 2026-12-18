@@ -43,8 +43,6 @@ export class PageAttempt {
   outcome: Outcome = "failed"
   reason?: Reason = "read"
   next?: "head" | "earlier" | "none"
-  priorAsked = false
-  priorCovered = false
   frames = 0
   bytes = 0
 
@@ -78,21 +76,10 @@ type Count = Outcome | Transition | "queuedHead" | "queuedEarlier" | "dispatched
   "received" | "observed" | "suppressed" | "reset" | "unchanged" | "restore" | "renewed" | "missedDispatch" |
   "cancelled" | "acceptedEarlier" | "savedEarlier" | "replaced" | "revisionOnly" | "expiredAgain"
 const MINUTE = 60_000
-const PROGRESS_LINES = 6
-
-// Keep counts across suppressed details. The keys are random local traces.
-function progress() {
-  return {
-    streamSeen: false, dispatchedHead: 0, queuedEarlier: 0, missed: 0, dispatchedEarlier: 0,
-    savedEarlier: 0, finishedEarlier: 0, supersededEarlier: 0, supersededHead: 0, expired: 0, reset: 0,
-    replaced: 0, priorAsked: 0, priorCovered: 0, peakPages: 0, pages: 0, entries: 0,
-  }
-}
 
 /** One set of counters per window. Keep room for a watched Thread and for failures even
  * during a large Fin restore. Never retain a job, an exception, or a transport value. */
 export class ReadingDiagnostics {
-  readonly #copies = new Map<string, ReturnType<typeof progress>>()
   #since = Date.now()
   #counts: Partial<Record<Count, number>> = {}
   #lines = { active: 0, other: 0, problem: 0 }
@@ -104,11 +91,6 @@ export class ReadingDiagnostics {
 
   flush(): void {
     const now = Date.now()
-    for (const [trace, counts] of this.#copies)
-      hostLog("peer-reading", "Viewer progress", {
-        correlationId: null, op: "peer-reading", stage: "progress", trace, elapsedMs: Math.max(0, now - this.#since), ...counts,
-      })
-    this.#copies.clear()
     if (Object.keys(this.#counts).length) {
       hostLog("peer-reading", "Viewer totals", {
         correlationId: null, op: "peer-reading", stage: "window", elapsedMs: Math.max(0, now - this.#since), ...this.#counts,
@@ -119,37 +101,15 @@ export class ReadingDiagnostics {
     this.#lines = { active: 0, other: 0, problem: 0 }
   }
 
-  #copy(job: Tracked) {
-    if (job.row.parent) return
-    let counts = job.trace && this.#copies.get(job.trace)
-    if (!counts) {
-      if (!job.row.busy || this.#copies.size >= PROGRESS_LINES) return
-      counts = progress()
-      this.#copies.set(trace(job), counts)
-    }
-    counts.streamSeen ||= !!job.row.live
-    return counts
-  }
-
-  queuedEarlier(job: Tracked): void {
-    this.count("queuedEarlier")
-    const copy = this.#copy(job)
-    if (copy) copy.queuedEarlier++
-  }
-
   #allow(job?: Tracked, problem = false): boolean {
     const group = problem ? "problem" : job && !job.row.parent && (job.row.busy || job.row.live) ? "active" : "other"
-    if (++this.#lines[group] <= (group === "active" ? 24 - PROGRESS_LINES : 24)) return true
+    if (++this.#lines[group] <= 24) return true
     this.count("suppressed")
     return false
   }
 
   transition(outcome: Transition, job?: Tracked, reason?: Reason, queueMs?: number): void {
     this.count(outcome)
-    if (outcome === "missed" && job) {
-      const copy = this.#copy(job)
-      if (copy) copy.missed++
-    }
     if (!this.#allow(job, outcome === "refusal" || outcome === "busy" || outcome === "gap")) return
     hostLog("peer-reading", "Viewer transition", {
       op: "peer-reading", stage: "queue", outcome, reason, queueMs,
@@ -160,8 +120,6 @@ export class ReadingDiagnostics {
   dispatch(job: Tracked, page: PageAttempt, turn: Turn,
     queues: { heads: number; earlier: number; missed: number; renewed: number; headsRead: number }): void {
     this.count(turn === "head" ? "dispatchedHead" : "dispatchedEarlier")
-    const copy = this.#copy(job)
-    if (copy) copy[turn === "head" ? "dispatchedHead" : "dispatchedEarlier"]++
     if (turn === "renewed") this.count("renewed")
     if (turn === "missed") this.count("missedDispatch")
     if (job.row.parent || !this.#allow(job)) return
@@ -174,31 +132,10 @@ export class ReadingDiagnostics {
   finish(job: Tracked, page: PageAttempt): void {
     const { stage, outcome, reason, stats } = page
     this.count(outcome)
-    const copy = this.#copy(job)
-    if (copy) {
-      if (page.priorAsked) copy.priorAsked++
-      if (page.priorCovered) copy.priorCovered++
-      if (outcome === "expired") copy.expired++
-      if (outcome === "superseded" && page.page === "head") copy.supersededHead++
-      if (outcome === "superseded" && page.page === "earlier") copy.supersededEarlier++
-      if (outcome === "saved" && page.page === "earlier") {
-        copy.savedEarlier++
-        if (reason === "overtaken") copy.finishedEarlier++
-      }
-      if (stats.pages) {
-        copy.pages = stats.pages
-        copy.entries = stats.entries ?? 0
-        copy.peakPages = Math.max(copy.peakPages, stats.pages)
-      }
-    }
     if (stage !== "dispatched") this.count("received")
     if (stats.previousPages && stats.pages === 1 && !stats.reused) {
       this.count("replaced")
-      if (copy) copy.replaced++
-      if (stats.previousPages > 1) {
-        this.count("reset")
-        if (copy) copy.reset++
-      }
+      if (stats.previousPages > 1) this.count("reset")
       if (stats.sameHead && stats.revisionChanged) this.count("revisionOnly")
     }
     if (outcome === "expired" && reason === "exhausted") this.count("expiredAgain")
