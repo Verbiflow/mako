@@ -6,7 +6,7 @@ import { peerReadRefusal, type PeerRefusal, RuntimeDisconnectedError } from "../
 import { HISTORY_READ_EXPIRED } from "../contracts/history-pages.js"
 import { HISTORY_VIEW_EXPIRED, isHistoryExpired, olderLiveVersion, LiveHistoryChunkSchema, type LiveHistoryChunk, type LiveHistoryRead } from "../contracts/live-history.js"
 import { peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-page.js"
-import { foregroundRead, PageAttempt, ReadingDiagnostics, type Retirement, type Turn } from "./peer-reading-diagnostics.js"
+import { foregroundRead, PageAttempt, ReadingDiagnostics, type Retirement, type Turn, type TurnDecision } from "./peer-reading-diagnostics.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
 import { PeerReadingStore, ReadingBusy, readingId, readingRevision, sameBoundary, type SavedPrefix } from "./peer-reading-store.js"
 
@@ -62,6 +62,8 @@ interface Job {
   active?: PageAttempt
   headQueued?: number
   olderQueued?: number
+  headsAtQueue?: number
+  readyAtQueue?: number
   opened?: boolean
   headRead?: number
   pendingHeads?: number
@@ -74,7 +76,7 @@ interface Job {
   failed?: "read" | "expiredEarlier"
   recheck?: boolean
   reopened?: "earlier" | "head"
-  prefix?: SavedPrefix & { token: string; mask: WrittenMask; enrollment: string }
+  prefix?: SavedPrefix & { epoch: string; token: string; mask: WrittenMask; enrollment: string }
   latest?: Stamp
   rosterRevision?: string
 }
@@ -121,6 +123,7 @@ export class PeerReadingWindow {
   #issued = 0
   #next = 0
   #headsRead = 0
+  #headStarts = 0
   #expiry = Infinity
   #prune = Infinity
   #blocked = 0
@@ -205,13 +208,16 @@ export class PeerReadingWindow {
       if (job.earlier && this.#canFinish(job, row)) job.earlier.finishing = true
       else {
         this.#abort(job, row.online ? "refresh" : "offline")
-        this.#dequeueOlder(job, row.online ? "refresh" : undefined)
+        this.#dequeueOlder(job, row.online ? "lostListing" : undefined)
       }
     }
     job.reopened = undefined
     job.pendingHeads = undefined
+    // The first stream frame can arrive after several passive pages. Keep
+    // their proof for the next owner check only within the same epoch.
+    const epochChanged = live ? live.epoch !== row.live?.epoch : row.live && row.live.epoch !== job.prefix?.epoch
     if (!row.online || !row.busy || row.conversation !== job.row.conversation ||
-        row.live?.epoch !== live?.epoch || row.displayRevision === undefined ||
+        epochChanged || row.displayRevision === undefined ||
         job.row.revision !== row.revision && row.displayRevision <= (job.row.displayRevision ?? Infinity)) job.prefix = undefined
     const previous = job.row
     job.row = row
@@ -252,17 +258,17 @@ export class PeerReadingWindow {
     return ++this.#issued
   }
 
-  /** A foreground request can supply this queued head. Other Sessions can use the slot meanwhile. */
+  /** Yield the copy's pending turn to a real foreground read, including one arriving between pages. */
   deferHead(key: PeerReadingKey): (() => void) | undefined {
     const job = this.#jobs.get(readingId(key))
-    if (!job || !this.#heads.has(job)) return
+    if (!job || !this.#heads.has(job) && !job.running && !job.earlier) return
     const { row } = job
     this.diagnostics.count("deferred")
     job.pendingHeads = (job.pendingHeads ?? 0) + 1
     return () => {
       if (job.row !== row || !job.pendingHeads) return
       job.pendingHeads--
-      if (!job.pendingHeads && this.#heads.has(job)) this.#schedule()
+      if (!job.pendingHeads && (this.#heads.has(job) || job.earlier)) this.#schedule()
     }
   }
 
@@ -537,6 +543,8 @@ export class PeerReadingWindow {
 
   #queueOlder(job: Job): void {
     job.olderQueued = Date.now()
+    job.headsAtQueue = this.#headStarts
+    job.readyAtQueue = this.#next
     this.diagnostics.queuedEarlier(job)
     if (job.reopened === "earlier") this.#resuming.add(job)
     else if (job.missedTurn !== undefined) {
@@ -546,8 +554,8 @@ export class PeerReadingWindow {
   }
 
   // Only a waiting turn can follow a refresh. Discard its token and stamp.
-  #dequeueOlder(job: Job, reason?: "refresh"): void {
-    this.#opportunity.delete(job)
+  #dequeueOlder(job: Job, reason?: "lostListing" | "lostHead" | "lostForeground"): void {
+    if (this.#opportunity.delete(job)) this.diagnostics.turn(job, "selectionLost")
     if (!reason) {
       job.missedTurn = undefined
       job.misses = undefined
@@ -555,7 +563,12 @@ export class PeerReadingWindow {
     } else if (job.earlier && (this.#older.has(job) || this.#missed.has(job))) {
       job.missedTurn = job.earlier.turn
       job.misses = Math.min(2, (job.misses ?? 0) + 1)
-      this.diagnostics.transition("missed", job, reason, job.olderQueued === undefined ? undefined : Math.max(0, Date.now() - job.olderQueued))
+      const now = Date.now()
+      this.diagnostics.transition("missed", job, "refresh", job.olderQueued === undefined ? undefined : Math.max(0, now - job.olderQueued))
+      this.diagnostics.turn(job, reason)
+      if (job.readyAtQueue && now < job.readyAtQueue) this.diagnostics.turn(job, "beforeBudget")
+      if (job.pendingHeads) this.diagnostics.turn(job, "pendingForeground")
+      if (job.headsAtQueue !== this.#headStarts) this.diagnostics.turn(job, "afterOtherHead")
     }
     job.earlier = undefined
     this.#missed.delete(job)
@@ -564,10 +577,10 @@ export class PeerReadingWindow {
   }
 
   #queueHead(job: Job, previous?: PeerReadingRow): void {
-    this.#opportunity.delete(job)
     if (!previous || !this.#heads.has(job) || previous.activity !== job.row.activity || previous.busy !== job.row.busy)
       this.#rankHeads = true
     if (!this.#heads.has(job)) {
+      if (this.#opportunity.has(job)) this.diagnostics.turn(job, "headBehindSelection")
       job.headQueued = Date.now()
       this.diagnostics.count("queuedHead")
     }
@@ -642,14 +655,21 @@ export class PeerReadingWindow {
         const { device } = job.row
         if (job.pendingHeads || job.running || this.#busy.has(device) || this.#paused.has(device)) continue
         const head = queue === this.#heads || job === deferred
-        if (head && job.started !== undefined && job.started + REFRESH_MS > now) {
-          this.#schedule(job.started + REFRESH_MS)
-          continue
+        // A stream frame can queue a head while the same pinned earlier
+        // turn is waiting. The head wins as soon as it can actually run.
+        if (this.#heads.has(job)) {
+          const ready = (job.started ?? -Infinity) + REFRESH_MS
+          if (head && ready > now) {
+            this.#schedule(ready)
+            continue
+          }
+          if (!head && ready <= now) continue
         }
         // Repeated listings can interrupt the head at the same point on every
         // pass. Let one other ready page go first, or continue now if none can.
-        if (head && !deferred && job.interruptedHeads === 2 && job.row.busy && !job.row.live && !job.earlier) {
+        if (head && !deferred && job.interruptedHeads === 2 && job.row.busy && !job.earlier) {
           job.interruptedHeads = undefined
+          this.diagnostics.turn(job, "headYield")
           deferred = job
           queues.push(new Set([job]))
           continue
@@ -658,25 +678,28 @@ export class PeerReadingWindow {
         if (head) this.#heads.delete(job)
         else queue.delete(job)
         const preferred = queue === this.#opportunity
+        const selected = preferred || !head && this.#opportunity.delete(job)
         if (!head) {
-          this.#opportunity.delete(job)
           this.#missed.delete(job)
           job.misses = undefined
         }
         if (preferred && (!job.prefix || job.prefix.mask !== writtenMaskVersion() || job.prefix.enrollment !== this.#options.enrollment?.())) {
+          this.diagnostics.turn(job, "selectionBlocked")
           this.#dequeueOlder(job)
           continue
         }
         if (!this.#allowed(job) || due(job.row) <= now) {
+          if (selected) this.diagnostics.turn(job, "selectionBlocked")
           this.diagnostics.transition("dropped", job, "scope")
           continue
         }
-        if (head && job.earlier) this.#dequeueOlder(job, "refresh")
+        if (head && job.earlier) this.#dequeueOlder(job, "lostHead")
         if (job.row.rosterOnly) {
           if (!this.#options.roster || (job.row.parent && !job.row.branch) || job.rosterRevision === readingRevision(job.row)) continue
         } else {
           const held = this.#store.head(job.id)
           if (job.earlier && !sameBoundary(held, job.earlier)) {
+            if (selected) this.diagnostics.turn(job, "selectionBlocked")
             this.diagnostics.transition("recheck", job, "stamp")
             job.earlier = undefined
             this.#queueHead(job)
@@ -685,10 +708,14 @@ export class PeerReadingWindow {
           }
           if (!job.earlier && !job.recheck && held && (held.complete || held.bounded) && held.revision === readingRevision(job.row)) continue
           if ((job.earlier || !this.#options.roster || job.row.parent) && !this.#store.room(!!job.earlier)) {
+            if (selected) this.diagnostics.turn(job, "selectionBlocked")
             this.diagnostics.transition("dropped", job, "disk")
             continue
           }
         }
+        if (head) this.#headStarts++
+        if (preferred) this.diagnostics.turn(job, "priorityDispatch")
+        else if (selected) this.diagnostics.turn(job, "normalSelection")
         const headsRead = this.#headsRead
         if (queue === this.#older || queue === this.#missed) this.#preferOrdinary = queue === this.#missed
         // Do not spend the regular older turn owed after 32 heads.
@@ -778,7 +805,8 @@ export class PeerReadingWindow {
           if (!held || held.epoch && olderLiveVersion({ epoch: held.epoch, revision: held.version }, page.identity)) {
             attempt.stage = "accepted"
             attempt.result("failed", "write")
-            this.#backfill(job, this.#save(job, row, page, attempt, proof), live.epoch)
+            this.#backfill(job, this.#save(job, row, page, attempt, proof), attempt, live.epoch)
+            if (job.earlier) this.diagnostics.turn(job, "overtakenHead")
             attempt.stored(true)
           }
         }
@@ -829,7 +857,7 @@ export class PeerReadingWindow {
     } finally {
       if (!earlier) {
         const interrupted = controller.signal.aborted && attempt.reason === "refresh" &&
-          row.busy && !row.live && !row.parent && !row.finPath && !row.rosterOnly && job.row.online
+          row.busy && !row.parent && !row.finPath && !row.rosterOnly && job.row.online
         job.interruptedHeads = interrupted ? Math.min(2, (job.interruptedHeads ?? 0) + 1) : undefined
       }
       if (job.failed) job.prefix = undefined
@@ -894,7 +922,7 @@ export class PeerReadingWindow {
         this.#abort(job, "foreground")
         if (job.recheck) this.#queueHead(job)
         else this.#heads.delete(job)
-        this.#dequeueOlder(job, "refresh")
+        this.#dequeueOlder(job, "lostForeground")
       }
       // Owner evidence stands independently of the disk budget or a failed write. Reconciliation
       // may itself withdraw this route, so check it once more before touching its display pages.
@@ -918,18 +946,27 @@ export class PeerReadingWindow {
       return attempt.result("failed", "write")
     }
     // Once overtaken, finish just this turn. Never loop over a moving tail.
-    if (this.#heads.has(job)) job.earlier = undefined
-    else {
-      this.#backfill(job, saved, page.identity?.epoch ?? job.earlier?.epoch)
-      // A busy unopened Thread can lose every cursor to the next listing
-      // while Fins take the first slots. Only promote a freshly proved page.
-      // One miss suffices when the window has dispatched just one head
-      // since regular backfill. Under continuing head pressure wait for two.
-      if ((job.misses === 2 || this.#headsRead === 1) && attempt.priorCovered && !row.live && !this.#opportunity.size &&
-          Date.now() >= this.#opportunityAfter && this.#missed.has(job) && job.earlier && job.prefix &&
-          job.prefix.stamp === job.earlier.stamp && job.prefix.token === job.earlier.input.token)
-        this.#opportunity.add(job)
+    if (this.#heads.has(job)) {
+      if (saved?.next) this.diagnostics.turn(job, "followupHeld")
+      job.earlier = undefined
+    } else {
+      this.#backfill(job, saved, attempt, page.identity?.epoch ?? job.earlier?.epoch)
     }
+  }
+
+  // A live stamp can survive many listings without any foreground read.
+  // Reserve a turn for the proved cursor while it stays in the missed queue.
+  #offer(job: Job, attempt: PageAttempt): TurnDecision {
+    if (!this.#missed.has(job)) return "ordinaryTurn"
+    if (job.misses !== 2 && this.#headsRead !== 1) return "waitMisses"
+    if (!attempt.priorCovered || !job.earlier || !job.prefix ||
+        job.prefix.stamp !== job.earlier.stamp || job.prefix.token !== job.earlier.input.token) return "noProof"
+    if (this.#opportunity.size) return "slotTaken"
+    // Charge the shared cooldown at dispatch. A mandatory byte wait
+    // may already place the next possible start outside that cooldown.
+    if (Math.max(Date.now(), this.#next) < this.#opportunityAfter) return "cooldown"
+    this.#opportunity.add(job)
+    return "selected"
   }
 
   #save(job: Job, row: PeerReadingRow, page: PeerPage, attempt: PageAttempt, proof?: PrefixProof) {
@@ -937,8 +974,10 @@ export class PeerReadingWindow {
     const prior = job.prefix
     const mask = writtenMaskVersion()
     const token = page.next?.token
-    const confirmed = proof && token && proof.token === token && page.identity?.epoch &&
-      page.identity.revision >= (row.displayRevision ?? Infinity) && enrollment && mask && this.#options.authorized(row) && !this.#store.refusal(row)
+    const identity = page.identity
+    const epoch = identity?.epoch
+    const confirmed = proof && token && proof.token === token && epoch &&
+      identity.revision >= (row.displayRevision ?? Infinity) && enrollment && mask && this.#options.authorized(row) && !this.#store.refusal(row)
     const prefix = confirmed && prior && proof.prior === prior.token && prior.mask === mask && prior.enrollment === enrollment
       ? { stamp: prior.stamp, pages: prior.pages, headBytes: prior.headBytes, displaced: proof.displaced } : undefined
     attempt.priorCovered = !!prefix
@@ -946,7 +985,7 @@ export class PeerReadingWindow {
     const outputs = job.row === row && !job.opened && page.outputs?.length ? enrollment : undefined
     const saved = this.#store.save(job.id, row, page, Date.now(), job.earlier, outputs, attempt.stats, prefix)
     if (confirmed && saved?.headBytes)
-      job.prefix = { stamp: saved.stamp, token, pages: saved.pages, headBytes: saved.headBytes, mask, enrollment }
+      job.prefix = { epoch, stamp: saved.stamp, token, pages: saved.pages, headBytes: saved.headBytes, mask, enrollment }
     // A listing can catch up to a revision we have already saved. Keep our
     // own proof only if the owner returned that exact token again and no
     // other writer advanced the saved span. Never adopt one from disk.
@@ -958,10 +997,14 @@ export class PeerReadingWindow {
     return saved
   }
 
-  #backfill(job: Job, saved: ReturnType<PeerReadingStore["save"]>, epoch?: string): void {
+  #backfill(job: Job, saved: ReturnType<PeerReadingStore["save"]>, attempt: PageAttempt, epoch?: string): void {
     if (saved?.next && !job.recheck) {
       job.earlier = { input: saved.next, stamp: saved.stamp, turn: job.missedTurn ?? ++this.#turn, epoch }
       this.#queueOlder(job)
+      if (attempt.page !== "earlier") {
+        const decision = this.#offer(job, attempt)
+        this.diagnostics.decision(job, decision)
+      }
     } else job.earlier = undefined
     job.missedTurn = undefined
   }

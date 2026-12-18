@@ -77,18 +77,23 @@ frequent updates cannot keep sending a working Thread to the back of a large Shi
 or crowd out idle Sessions.
 
 A burst of new Fins can take every available slot between a busy Thread's newest
-page and the next listing. A busy Thread without a live stream can take one
+page and the next listing. A busy direct Thread can take one
 earlier turn ahead of pending first pages after two such misses without an
 earlier dispatch. One miss suffices if the window has dispatched only one
 head since regular backfill. The owner must have confirmed the prior span
-on the fresh head.
+on the fresh head. The same rule applies with or without a live stamp.
+A stream frame can queue a new head while its cooldown still prevents a read.
+The pinned earlier turn keeps its place during that wait. A due head for the
+same Thread or a foreground read takes precedence. An earlier read can only
+extend its original saved version.
+
 The window allows this once per ten seconds across all Threads, within the
 existing page and byte budgets. Foreground work and the regular older turn
 after 32 heads still take precedence. This can delay a competing head by a
 page. A relist before dispatch still drops the waiting cursor.
 
 Listings can also interrupt the newest read at the same point on every pass.
-After two consecutive interruptions of a busy direct Thread without a stream,
+After two consecutive listing interruptions of a busy direct Thread,
 the next eligible head lets one other ready page go first. If none can run,
 the same turn serves the head. This changes the order of existing work without
 a retry or timer. An interrupted read still cannot supply a page. If every
@@ -285,6 +290,10 @@ Disk updates run separately from the live view. If text arrives faster than a pa
 can finish, the desktop may save the verified page it just received while the next read
 stays scheduled. That page cannot restore access, change the Fin roster or supply files.
 
+If the first live update follows a passive read, the viewer keeps the previous
+token for the next owner check only when both have the same epoch. The update
+alone cannot confirm any saved pages.
+
 While the same listing streams updates from the same owner epoch, one older page can
 finish against that saved view before its next refresh. It needs the original owner token
 and the saved generation and cursor must still match at dispatch and at the disk write.
@@ -442,6 +451,30 @@ not establish whether a window was open.
 - `replaced` includes one-page replacements. Only `reset` counts a drop from
   multiple pages to one. `peakPages`, `pages` and `entries` measure the peak
   and last successful write in that interval. Zero means no recorded write.
+
+The following counters share those same six progress lines. An omitted event
+counter means zero in that interval. A decision and its outcome can fall into
+different windows.
+
+- `decisions` counts heads that queued an earlier turn. `liveDecisions` counts
+  those carrying a live stamp at that moment. The desktop preserves a stamp
+  across listings for the same placement, even without a foreground request.
+- Each decision records its first outcome. `ordinaryTurn` means no missed
+  turn was waiting, `waitMisses` means another miss was needed, and `noProof`
+  means the saved turn lacked matching owner evidence. `slotTaken` and
+  `cooldown` record shared limits. Separately, `overtakenHead` counts heads
+  that queued an earlier page on their own version after a stream update.
+- `selected` counts priority reservations, including `selectedLive` with a stamp.
+  `priorityDispatch` used the reservation, `normalSelection` ran in regular
+  rotation, `selectionBlocked` failed a dispatch check and `selectionLost`
+  lost the whole turn. `headBehindSelection` means a new head joined the
+  queue while the earlier turn was reserved.
+- `lostListing`, `lostHead` and `lostForeground` divide misses by what replaced
+  the cursor. Overlapping details show if the original page or byte wait had
+  yet to end (`beforeBudget`), another newest read started while waiting
+  (`afterOtherHead`), or a foreground request was pending (`pendingForeground`).
+  `followupHeld` counts saved pages with more history that stopped for a pending
+  head. `headYield` counts offers to let other work run after interruptions.
 
 For a matched check, keep the Thread unopened. Compare authorized read-only
 metadata for the same active copy and epoch at fixed intervals. Track the saved
