@@ -1,3 +1,4 @@
+import { isHomePath } from "@mako/host/contracts/synced-project"
 import { workspaceName } from "@/lib/format"
 import type { ThreadRef } from "@/lib/types"
 import { projectFolder, worktreePathKey } from "@mako/host/contracts/worktree-paths"
@@ -171,13 +172,6 @@ function filedUnder(path: string, folderMap: FolderMap): string {
   if (/^\/(?:private\/)?var\/folders(?:\/|$)/.test(normalized)) return ""
   if (/^[a-z]:\/users\/[^/]+\/appdata\/local\/temp(?:\/|$)/.test(normalized)) return ""
   return normalized
-}
-
-function isHomePath(path: string): boolean {
-  return (
-    /^\/(?:Users|home)\/[^/]+$/.test(path) ||
-    /^[a-z]:\/users\/[^/]+$/.test(path)
-  )
 }
 
 export function threadBelongsToWorkspace(

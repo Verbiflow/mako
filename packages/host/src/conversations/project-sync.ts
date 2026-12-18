@@ -8,7 +8,7 @@ import type { ThreadStore } from "../threads/index.js"
 import type { PeerHistoryAccess } from "./peer-history-access.js"
 import { isJsonObject } from "../base/json-values.js"
 import type { CloudAccount } from "../contracts/cloud-account.js"
-import type { ProjectPreview, ProjectRequest, ProjectSyncScope } from "../contracts/synced-project.js"
+import { isProjectContainer, type ProjectPreview, type ProjectRequest, type ProjectSyncScope } from "../contracts/synced-project.js"
 import type { PlacedCheckouts } from "./placed-checkouts.js"
 import type { ProjectLinks } from "./project-links.js"
 import { RecentProjects, type SignerWait } from "./recent-projects.js"
@@ -141,6 +141,7 @@ export class ProjectSync {
    * selected placement first. Only a sharing refusal can leave another Session
    * eligible to describe the same project. Never use this for a Thread operation. */
   async source(request: ProjectRequest) {
+    if (isProjectContainer(request.folder)) throw new Error("Start on the original device or choose a local project folder.")
     try {
       await this.desktop.destination(request)
     } catch (error) {

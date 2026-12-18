@@ -49,6 +49,7 @@ test("activity orders exact owner projects, including a worktree's project, with
     row("/moving", 0, { state: "moving" }), row("/cloud", 0, { runsOn: { kind: "cloud", threadId: randomUUID() } }),
     row("/capture", 0, { capture: { path: "/elsewhere" } }), row("/future", -hour),
     row("/prompt", SYNC_WINDOW_MS + 1, { promptedAt: iso(Date.now() - 50) }), row("/app", 3 * hour), linked,
+    row("/Users/someone", 1), row("C:\\Users\\someone\\", 2), row("/home/example", 3),
   ]
   recent.update(rows, account, local)
   assert.equal(requests.length, 0, "no Git on the listing stack")

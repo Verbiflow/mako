@@ -243,6 +243,11 @@ published projects in the background without waiting for the sidebar to open. On
 reconnect, changes arriving during the list read count only if they cover the entire interval
 after the snapshot. Missing membership or a gap keeps preparation paused. The desktop can reuse a
 verified checkout or prepare a new managed folder after a fresh reply from a synced owner.
+Home and drive roots stay on the original computer. The owner checks its physical home before
+looking for repositories, including when the Session reached it through a link. Receiving desktops
+skip the Home paths recognized by the rail even if an older peer lists repositories inside them.
+Home and folders without Git still support starting a Thread on their owner without a local checkout.
+
 A private repository needs the linked account’s read access. The first automatic checkout
 checks the live GitHub identity even when the desktop sign-in lacks a GitHub ID. The identity
 must match any recorded ID and stay the same across private repositories in that checkout.

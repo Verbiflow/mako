@@ -1,4 +1,5 @@
 import { lstat, realpath } from "node:fs/promises"
+import { homedir } from "node:os"
 import { dirname, join, normalize, relative, sep } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import type { Git } from "@mako/git"
@@ -15,7 +16,7 @@ import { WorkspaceRefusal } from "../base/workspace-log.js"
 import { hostClient, hostSocketCall } from "../base/host-client.js"
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import { linkableLocalFolder } from "../contracts/local-folder.js"
-import { PROJECT_GITHUB_VERIFICATION_REQUIRED, PROJECT_SIGNER_UNLISTED, type ProjectHere, type ProjectPreview, type ProjectRequest } from "../contracts/synced-project.js"
+import { PROJECT_GITHUB_VERIFICATION_REQUIRED, PROJECT_SIGNER_UNLISTED, isProjectContainer, type ProjectHere, type ProjectPreview, type ProjectRequest } from "../contracts/synced-project.js"
 import { projectFolderOf, worktreeIn } from "../contracts/worktree-paths.js"
 import { discoverRepositories, MAX_PROJECT_REPOSITORIES } from "../git/index.js"
 import { verifyReturningWorktree } from "../workspaces/index.js"
@@ -56,7 +57,12 @@ const Repositories = z.lazy(() => z.array(z.object({
 export async function projectOrigins(git: Git, folder: string, side: "source" | "destination" = "source", signal?: AbortSignal): Promise<ProjectPreview["repositories"]> {
   if (!linkableLocalFolder(folder, onWindows())) throw new Error(unavailable)
   signal?.throwIfAborted()
-  const base = await realpath(folder)
+  // A published Session and the OS can spell the same home differently.
+  // Resolve both before discovery turns unrelated repositories into slots.
+  const home = homedir()
+  if (isProjectContainer(folder) || !linkableLocalFolder(home, onWindows())) throw new Error(unavailable)
+  const [base, personal] = await Promise.all([realpath(folder), realpath(home)])
+  if (!relative(personal, base) || dirname(base) === base) throw new Error(unavailable)
   const found = await discoverRepositories(base, { maxRepositories: MAX_PROJECT_REPOSITORIES })
   if (found.limited || !found.roots.length) throw new Error(unavailable)
   const members = []
@@ -127,6 +133,7 @@ type Approved = (preview: ProjectPreview) => Promise<ClonePermission>
 
 async function inspect(checkouts: PlacedCheckouts, request: ProjectRequest, destination: Destination, read: Read, signal?: AbortSignal) {
   if (hostClient().startsWith("gateway:") || hostSocketCall()?.sessionProof) throw new Error(changed)
+  if (isProjectContainer(request.folder)) throw new Error(unavailable)
   signal?.throwIfAborted()
   const device = await destination()
   if (!device || device === request.source.device) throw new Error(changed)

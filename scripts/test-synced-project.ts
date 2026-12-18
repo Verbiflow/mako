@@ -103,6 +103,20 @@ try {
   await assert.rejects(here(), /GitHub origin/)
   assert.equal(git.calls, 0)
   const web = init(request.folder, "web")
+  // The host may report its home through an alias while a Session holds the physical path.
+  const variable = process.platform === "win32" ? "USERPROFILE" : "HOME"
+  const savedHome = process.env[variable]
+  const alias = join(scratch, "home-alias")
+  symlinkSync(request.folder, alias, "junction")
+  try {
+    process.env[variable] = alias
+    for (const home of [alias, request.folder]) await assert.rejects(projectOrigins(git, home), /original device/)
+    assert.equal(git.calls, 0, "no Git probes inside Home")
+    assert.deepEqual(await projectOrigins(git, web), [{ path: "", remote: "https://github.com/example/web" }])
+  } finally {
+    if (savedHome === undefined) delete process.env[variable]
+    else process.env[variable] = savedHome
+  }
   const local = init(destination, "web")
   const single = { ...request, folder: web }
   const direct = new PlacedCheckouts({ git, projects: join(scratch, "projects"), known: () => [local] })

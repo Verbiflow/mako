@@ -269,6 +269,21 @@ console.log("PASS: recent projects are the folders worked in, newest first")
     acpStore.set({ conversations: { remote: first } })
     assert.equal(availableProject(selected, acpStore.get(), state), false, "a bare journal cannot replace a removed view")
   }
+  // Home and a folder without a repository still have an owner. Neither needs a local checkout.
+  const beforeOwner = choices
+  for (const folder of ["/Users/someone", "/Users/someone/Notes"]) {
+    const entry = { ...first, cwd: folder, rail: { source, project: { folder } } }
+    acpStore.set({ conversations: { remote: entry } })
+    assert.ok(await actions.newConversationIn(folder, "remote"))
+    assert.equal(tabs.at(-1), chat)
+    chooseRunPlace(source.device)
+    const choice = runPlaceStore.get().project!
+    assert.equal(choice.local, undefined)
+    assert.equal(choice.devices[0]?.folder, folder)
+    assert.ok(availableProject(choice.devices[0]!, acpStore.get(), cloudAccountStore.get().account?.state))
+    assert.equal(runPlaceStore.get().device, source.device)
+  }
+  assert.equal(choices, beforeOwner)
   const second = { ...first, key: "second", cwd: "/worktrees/b", threadId: "b", sessionId: "b1", rail: { ...first.rail, source: { ...source, conversation: "second", thread: "b", session: "b1" } } }
   acpStore.set({ conversations: { remote: first, second } })
   const now = Date.now()

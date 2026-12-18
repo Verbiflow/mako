@@ -79,7 +79,7 @@ async function pair(t: TestContext, count = 1, options: {
   /** Missing owner publication before or after a passive reader learned the refusal. */
   unpublished?: "cold" | "known"
   live?: LiveConversations
-  snapshot?: true | "base"
+  snapshot?: true | "base" | "project"
   projectPublisher?: () => SessionPublisher | undefined
   checkout?: string
   members?: string[]
@@ -245,7 +245,8 @@ async function pair(t: TestContext, count = 1, options: {
   const launch = async (local: string) => {
     const cloud = account(local)
     const router = new CloudConversations({
-      ...snapshot && snapshot.options,
+      // Project setup works without a Files grant. Keep the separate snapshot worker off its mocked clock.
+      ...snapshot && options.snapshot !== "project" && snapshot.options,
       account: () => cloud, file: join(root, local, "conversations.json"), emit: (event) => events.push(event),
       keepsNative: (_harness, id) => catalog.get(id), nativeChangedMs: 0,
       peerHistory: () => local === mac && state.enrolled ? {
@@ -3676,7 +3677,7 @@ for (const change of ["clock", "display revision"]) test(`a new listing ${change
 
 for (const stored of [true, false]) test(`paired project setup skips a ${stored ? "remembered" : "new"} refusal and waits for publication`, async t => {
   let publisher: SessionPublisher | undefined
-  const d = await pair(t, 0, { snapshot: true, busy: true, projectPublisher: () => publisher })
+  const d = await pair(t, 0, { snapshot: "project", busy: true, projectPublisher: () => publisher })
   const fixture = d.snapshot!
   await d.filled()
   const { project, links, git } = fixture
