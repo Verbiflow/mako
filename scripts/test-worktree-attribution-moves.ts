@@ -261,7 +261,7 @@ test("two Threads and the person in one checkout: only T1's lines and files move
   assert.equal(f.git("show", `${backup}:src/new1.ts`), "export const one = 1")
   assert.equal(f.git("show", `${backup}^2:src/new1.ts`), "export const one = 1", "the index had it staged")
   assert.equal(f.git("cat-file", "-t", `${backup}:pre.ts`), "blob")
-  assert.throws(() => f.git("cat-file", "-e", `${backup}:new2.ts`), "an untracked file the move didn't touch isn't in it")
+  assert.equal(f.git("ls-tree", "--name-only", backup, "new2.ts"), "", "an untracked file the move didn't touch isn't in it")
 
   // A repeated request answers the same and moves nothing again.
   writeFileSync(f.abs("later.ts"), "after\n")
