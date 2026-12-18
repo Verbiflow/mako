@@ -85,6 +85,7 @@ export class PeerReadingWindow {
   // Each refresh can replace its cursor before it reaches the front. Give a
   // missed turn another chance, alternating with ordinary backfill under load.
   #missed = new Set<Job>()
+  #rankMissed = false
   #preferOrdinary = false
   #turn = 0
   #rankOlder = false
@@ -451,7 +452,7 @@ export class PeerReadingWindow {
   #queueOlder(job: Job): void {
     if (job.reopened === "earlier") this.#resuming.add(job)
     else if (job.missedTurn !== undefined) {
-      if (this.#missed.size) this.#rankOlder = true
+      if (this.#missed.size) this.#rankMissed = true
       this.#missed.add(job)
     } else this.#older.add(job)
   }
@@ -517,11 +518,13 @@ export class PeerReadingWindow {
       this.#rankHeads = false
     }
     // Restoring in roster order would give the first few Fins every turn on frequent relists.
-    if (this.#rankOlder) {
+    if (this.#rankOlder || this.#rankMissed) {
       const byTurn = (a: Job, b: Job) => a.earlier!.turn - b.earlier!.turn
-      if (this.#missed.size > 1) this.#missed = new Set([...this.#missed].sort(byTurn))
-      if (this.#older.size > 1) this.#older = new Set([...this.#older].sort(byTurn))
-      if (this.#resuming.size > 1) this.#resuming = new Set([...this.#resuming].sort(byTurn))
+      // Streaming refreshes must not sort the entire idle backlog.
+      if (this.#rankMissed && this.#missed.size > 1) this.#missed = new Set([...this.#missed].sort(byTurn))
+      if (this.#rankOlder && this.#older.size > 1) this.#older = new Set([...this.#older].sort(byTurn))
+      if (this.#rankOlder && this.#resuming.size > 1) this.#resuming = new Set([...this.#resuming].sort(byTurn))
+      this.#rankMissed = false
       this.#rankOlder = false
     }
     // Each turn examines only a slice of a restored backlog, even when every revision is already on disk.
