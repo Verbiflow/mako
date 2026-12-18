@@ -2,14 +2,16 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setImmediate as nextTurn } from "node:timers/promises"
 import { Git } from "@mako/git"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { PROJECT_CHECKOUT_FILE, projectCheckoutText, worktreeCheckout } from "@mako/host/contracts/thread-worktrees"
 import { ColdWorktrees, type ColdAccount } from "@mako/host/workspaces/cold-worktrees"
+import { verifyColdRepository } from "@mako/host/workspaces/cold-worktree-checkpoint"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
@@ -32,6 +34,8 @@ const DAY = 86_400_000
 class FakeAccount implements ColdAccount {
   readonly kept = new Map<string, string>()
   unavailableWhy: string | undefined
+  sent = 0
+  afterSend: (() => Promise<void>) | undefined
   lies = false
   reads = true
   async unavailable() { return this.unavailableWhy }
@@ -40,6 +44,8 @@ class FakeAccount implements ColdAccount {
     await mkdir(join(root, "account"), { recursive: true })
     await copyFile(file, at)
     this.kept.set(checkpoint.sha256, at)
+    this.sent++
+    await this.afterSend?.()
   }
   async heldBytes(sha256: string) {
     const at = this.kept.get(sha256)
@@ -112,8 +118,171 @@ async function backgroundPass() {
   assert.equal(items.filter(item => item.class === "now").length, 7)
 }
 
+async function projectCheckout() {
+  const project = join(root, "group"), checkouts = join(root, "group-worktrees"), checkout = join(checkouts, "topic")
+  const marker = join(checkout, PROJECT_CHECKOUT_FILE)
+  const settingsFile = join(checkout, "settings.local.json")
+  const branch = "fin/project"
+  const members: Array<{ path: string; repoRoot: string; base: string }> = []
+  for (const slot of ["app", "services/api"]) {
+    const repoRoot = join(project, slot), path = join(checkout, slot)
+    await mkdir(repoRoot, { recursive: true })
+    await git.output(repoRoot, ["init", "-q", "-b", "main"])
+    await writeFile(join(repoRoot, "readme.md"), "original\n")
+    await writeFile(join(repoRoot, ".gitignore"), "notes.md\nnode_modules/\n")
+    await git.output(repoRoot, ["add", "."])
+    await commit(repoRoot, "base")
+    const base = await git.output(repoRoot, ["rev-parse", "HEAD"])
+    await git.output(repoRoot, ["worktree", "add", "-q", "-b", branch, path])
+    members.push({ path, repoRoot, base })
+  }
+  await writeFile(marker, projectCheckoutText(project))
+  const world = new AgentsWorld({ root: join(root, "group-host"), script: () => "ok" })
+  try {
+    const apex = await world.apex("codex", "full")
+    const thread = ThreadIdSchema.parse(world.store.journalPlacement(apex.conversation)!.thread)
+    world.store.attachWorktree({ path: checkout, thread, repoRoot: project, project, branch, base: members[0]!.base }, members)
+    const service = new ThreadWorktreeService(git, join(root, "group-mako"), world.store)
+    const account = new FakeAccount()
+    service.followColdCheckpoints((hash, file) => account.read(hash, file))
+    let captures = 0, replaced = false
+    const cold = new ColdWorktrees({
+      root: checkouts, scratch: join(root, "group-scratch"), account: () => account,
+      worktrees: () => world.store.worktrees().map(row => replaced ? { ...row, createdAt: row.createdAt + 1 } : row),
+      settings: async () => ({ days: 7, kept: [], finishedFins: true }),
+      closedFinished: () => false, leadsOpenFins: () => false, quietAt: () => Date.now() - 10 * DAY,
+      title: () => "Project", openFiles: async () => [], using: async () => [],
+      capture: (row, folder) => { captures++; return service.coldCapture(row, folder) },
+      retire: async (path, checkpoints) => {
+        const member = world.store.worktrees().find(row => worktreeCheckout(row) === path)!
+        await service.remove(member.path, "finished", checkpoints)
+      },
+    })
+
+    const [item] = await cold.items()
+    assert.equal(item?.class, "now")
+    assert.ok(item)
+    const kept = async () => {
+      assert.equal((await cold.items())[0]?.class, "keep")
+      assert.equal(await cold.run(), 0)
+      assert.notEqual((await cold.reclaim([item])).get(item.id), true, "manual reclamation rechecks a stale preview")
+      assert.equal(captures, 0)
+      assert.equal(account.sent, 0)
+    }
+    await writeFile(settingsFile, "only here")
+    await kept()
+    assert.equal(await readFile(settingsFile, "utf8"), "only here")
+    await rm(settingsFile)
+    const extra = join(checkout, "services", "notes")
+    await mkdir(extra)
+    await kept()
+    await rm(extra, { recursive: true })
+    for (const text of ["{", projectCheckoutText("relative"), JSON.stringify({ project, notes: "mine" }) + "\n", " ".repeat(16_385)]) {
+      await writeFile(marker, text)
+      await kept()
+    }
+    await rm(marker)
+    const original = join(root, "original-marker")
+    await writeFile(original, projectCheckoutText(project))
+    if (process.platform !== "win32") {
+      await symlink(original, marker)
+      await kept()
+      await rm(marker)
+      await symlink("missing", settingsFile)
+      await kept()
+      await rm(settingsFile)
+      const away = join(root, "stored")
+      await rename(join(checkout, "services"), away)
+      await symlink(away, join(checkout, "services"))
+      await kept()
+      await rm(join(checkout, "services"))
+      await rename(away, join(checkout, "services"))
+    }
+    await copyFile(original, marker)
+    const app = members[0]!.path, api = members[1]!.path
+    const tracked = join(app, "readme.md"), notes = join(app, "notes.md")
+    const draft = join(api, "draft.txt")
+    await writeFile(notes, "mine")
+    await writeFile(draft, "first")
+    await writeFile(tracked, "staged")
+    await git.output(app, ["add", "readme.md"])
+    await writeFile(tracked, "working")
+
+    // The final check also works after Git moves a checkout. Losing its
+    // in-memory proof (such as on restart) never licenses a second removal.
+    const directory = await mkdtemp(join(root, "verify-"))
+    const row = world.store.worktrees().find(each => each.path === app)!
+    const captured = await service.coldCapture(row, directory)
+    const moved = join(root, "moved")
+    await git.output(row.repoRoot, ["worktree", "move", app, moved])
+    const verify = (checkpoint: MoveCheckpoint) => verifyColdRepository(git, { ...row, path: moved }, directory, async () => new Set(), checkpoint)
+    await verify(captured.checkpoint)
+    await assert.rejects(verify({ ...captured.checkpoint }), /couldn't be checked/)
+    await writeFile(join(moved, "notes.md"), "late")
+    await assert.rejects(verify(captured.checkpoint), /changed/)
+    await git.output(row.repoRoot, ["worktree", "move", moved, app])
+    assert.equal(await readFile(notes, "utf8"), "late")
+    await git.output(app, ["update-index", "--assume-unchanged", "readme.md"])
+    await assert.rejects(service.coldCapture(row, directory), /couldn't be checked/)
+    await git.output(app, ["update-index", "--no-assume-unchanged", "readme.md"])
+
+    // A sent bundle whose reply was lost must not cause removal or a retry in this pass.
+    account.afterSend = async () => { throw new Error("reply lost for " + settingsFile) }
+    const outcome = (await cold.reclaim([item])).get(item.id)
+    assert.equal(outcome, "The checkout could not be verified or retired.", "the error exposes no filename")
+    assert.equal(account.sent, 1)
+    assert.equal(await readFile(notes, "utf8"), "late")
+    assert.deepEqual(world.store.retiredWorktrees(), [])
+
+    const during = async (change: () => Promise<void>, upload = 2) => {
+      const before = account.sent
+      account.afterSend = async () => { if (account.sent === before + upload) await change() }
+      assert.equal(await cold.run(), 0)
+      assert.equal(account.sent, before + 2)
+      assert.equal(world.store.worktrees().length, 2)
+      assert.deepEqual(world.store.retiredWorktrees(), [])
+      assert.deepEqual(await readdir(join(root, "group-scratch")), [])
+    }
+    await during(() => writeFile(settingsFile, "late"))
+    assert.equal(await readFile(settingsFile, "utf8"), "late")
+    await rm(settingsFile)
+    await during(async () => { replaced = true })
+    replaced = false
+    await during(() => writeFile(tracked, "changed"))
+    assert.equal(await readFile(tracked, "utf8"), "changed")
+    await during(async () => { await git.output(app, ["add", "readme.md"]) })
+    assert.equal(await git.output(app, ["show", ":readme.md"]), "changed")
+    await writeFile(tracked, "unstaged again")
+    await during(() => writeFile(notes, "edit"))
+    const privateFile = join(api, "notes.md")
+    await during(() => writeFile(privateFile, "new ignored file"))
+    assert.equal(await readFile(privateFile, "utf8"), "new ignored file")
+    await during(() => writeFile(draft, "later"), 1)
+    await during(async () => { await commit(app, "committed during transfer") })
+    assert.equal(await git.output(app, ["show", "HEAD:readme.md"]), "changed")
+    // Keep one change staged, with a different version on disk.
+    await writeFile(tracked, "new stage")
+    await git.output(app, ["add", "readme.md"])
+    await writeFile(tracked, "unstaged again")
+    await during(async () => { await git.output(app, ["config", "--local", "test.revision", "2"]) })
+
+    account.afterSend = undefined
+    assert.equal(await cold.run(), 1)
+    assert.equal(existsSync(checkout), false)
+    assert.equal((await service.restoreRetired(checkout))?.kind, "restored")
+    assert.equal(await git.output(app, ["show", ":readme.md"]), "new stage")
+    assert.equal(await readFile(tracked, "utf8"), "unstaged again")
+    assert.equal(await readFile(notes, "utf8"), "edit")
+    assert.equal(await readFile(draft, "utf8"), "later")
+    assert.equal(await readFile(privateFile, "utf8"), "new ignored file")
+  } finally {
+    await world.close()
+  }
+}
+
 try {
   await backgroundPass()
+  await projectCheckout()
   const project = join(root, "project"), remote = join(root, "remote.git"), worktree = join(root, "worktrees", "cold")
   await mkdir(project, { recursive: true })
   await git.output(project, ["init", "-q", "-b", "main"])
