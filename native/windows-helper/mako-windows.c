@@ -16,6 +16,9 @@
 //                                        was named, every folder and link on the way beyond anyone else's repointing,
 //                                        deleting or renaming. Prints "trusted <real path> <volume serial>:<file index>"
 //                                        or "untrusted <why>".
+//   mako-windows holders <path>         the processes with the file at <path> open, as Windows' Restart Manager knows
+//                                        them: "holder <pid>" a line, then "done". Short of a whole answer it prints
+//                                        "failed <step> <error>" and exits 1, so no part of a list reads as all of it.
 //   mako-windows run-in-job <pid> <command line>
 //                                        runs the command in a job that ends its whole tree when this helper ends:
 //                                        with the command, or when process <pid> (its owner) is gone.
@@ -27,6 +30,11 @@
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
 #include <aclapi.h>
+// The SDK's own header has a nameless union (C4201), which /W4 /WX would fail on.
+#pragma warning(push)
+#pragma warning(disable : 4201)
+#include <restartmanager.h>
+#pragma warning(pop)
 #include <sddl.h>
 #include <fcntl.h>
 #include <io.h>
@@ -36,6 +44,7 @@
 
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "iphlpapi.lib")
+#pragma comment(lib, "rstrtmgr.lib")
 
 static PSID user_sid(void) {
   static BYTE buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
@@ -407,6 +416,46 @@ static int run_in_job(void) {
   return (int)code;
 }
 
+/**
+ * Who has a file open: Windows has no lsof, and the Restart Manager is how it tells an installer which programs hold a
+ * file. Before reopening a harness's session the host asks this of the session's own file, as lsof is asked on a Mac.
+ * The list can grow between asking its length and reading it, so it's read again, a few times at most.
+ */
+static int holders(const wchar_t *path) {
+  DWORD session;
+  WCHAR key[CCH_RM_SESSION_KEY + 1];
+  ZeroMemory(key, sizeof(key));
+  DWORD error = RmStartSession(&session, 0, key);
+  if (error != ERROR_SUCCESS) {
+    wprintf(L"failed start %lu\n", error);
+    return 1;
+  }
+  LPCWSTR files[1] = { path };
+  error = RmRegisterResources(session, 1, files, 0, NULL, 0, NULL);
+  RM_PROCESS_INFO *list = NULL;
+  UINT count = 0, needed = 0;
+  DWORD reasons = 0;
+  for (int attempt = 0; error == ERROR_SUCCESS; attempt++) {
+    error = RmGetList(session, &needed, &count, list, &reasons);
+    // Read whole, or failed, or still growing on the last try: each is the answer.
+    if (error != ERROR_MORE_DATA || attempt == 3) break;
+    if (list) HeapFree(GetProcessHeap(), 0, list);
+    count = needed + 4;
+    list = (RM_PROCESS_INFO *)HeapAlloc(GetProcessHeap(), 0, count * sizeof(RM_PROCESS_INFO));
+    error = list ? ERROR_SUCCESS : ERROR_NOT_ENOUGH_MEMORY;
+  }
+  RmEndSession(session);
+  if (error != ERROR_SUCCESS) {
+    if (list) HeapFree(GetProcessHeap(), 0, list);
+    wprintf(L"failed list %lu\n", error);
+    return 1;
+  }
+  for (UINT at = 0; at < count; at++) wprintf(L"holder %lu\n", list[at].Process.dwProcessId);
+  if (list) HeapFree(GetProcessHeap(), 0, list);
+  wprintf(L"done\n");
+  return 0;
+}
+
 // A route can change without an address changing. Ignore lifetime updates to addresses already assigned.
 static VOID CALLBACK route_changed(PVOID context, PMIB_IPFORWARD_ROW2 row, MIB_NOTIFICATION_TYPE type) {
   (void)context;
@@ -447,6 +496,7 @@ int wmain(int argc, wchar_t **argv) {
   if (argc >= 4 && wcscmp(argv[1], L"run-in-job") == 0) return run_in_job();
   _setmode(_fileno(stdout), _O_U8TEXT);
   if (argc >= 2 && wcscmp(argv[1], L"sid") == 0) return print_sid();
+  if (argc == 3 && wcscmp(argv[1], L"holders") == 0) return holders(argv[2]);
   if (argc >= 3 && wcscmp(argv[1], L"secure-pipe") == 0) {
     for (int at = 2; at < argc; at++) secure_pipe(argv[at]);
     return 0;
@@ -459,6 +509,6 @@ int wmain(int argc, wchar_t **argv) {
     for (int at = 2; at < argc; at++) trusted(argv[at]);
     return 0;
   }
-  fwprintf(stderr, L"usage: mako-windows sid | secure-pipe <pipe>... | trusted <path>... | trusted -\n");
+  fwprintf(stderr, L"usage: mako-windows sid | holders <path> | secure-pipe <pipe>... | trusted <path>... | trusted -\n");
   return 2;
 }
