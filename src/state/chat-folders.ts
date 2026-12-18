@@ -1,4 +1,4 @@
-import { chatFolderOf } from "@mako/host/contracts/chat-folders"
+import { chatFolderOf, personalRunsFolder } from "@mako/host/contracts/chat-folders"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { railAcpStore } from "@/state/acp-state"
 import { createHook, createStore } from "@/state/store"
@@ -23,6 +23,7 @@ export const useChatFolders = createHook(chatFoldersStore)
 
 /** Where a path files in the rail: the Chats folder for a chat that isn't a project, else nothing. */
 export function chatGroupOf(path: string, state: ChatFoldersState = chatFoldersStore.get()): string | undefined {
+  if (personalRunsFolder(path, state.root)) return undefined
   const folder = chatFolderOf(path, state.root)
   return folder && !state.projects.has(folder) ? state.root : undefined
 }

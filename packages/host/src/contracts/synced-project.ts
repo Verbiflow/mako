@@ -1,9 +1,31 @@
+import { looksLikePersonalRuns } from "./chat-folders.js"
+import { projectPathKey } from "./worktree-paths.js"
 import type { ListedProjectSource } from "./live-conversations.js"
 
 export const PROJECT_GITHUB_VERIFICATION_REQUIRED = "Sign in to Mako with GitHub on this computer to open private repositories."
 export const PROJECT_SIGNER_UNLISTED = "Verify this computer in Settings to open private repositories."
 export const PROJECT_PATH_TOO_LONG = "A file path is too long for this device. Choose an existing checkout under a shorter path or start on the original device."
 export const PROJECT_SPACE_NEEDED = "There isn’t enough space on this device for the full checkout. Free up space or choose an existing project on another device."
+
+/** The rail's Home heading, given a normalized project key. */
+export function isHomePath(path: string): boolean {
+  return (
+    /^\/(?:Users|home)\/[^/]+$/.test(path) ||
+    /^[a-z]:\/users\/[^/]+$/.test(path)
+  )
+}
+
+/** An older peer can report Git repositories found inside a Home or drive root. */
+export function isProjectContainer(folder: string): boolean {
+  const key = projectPathKey(folder).replace(/\/+$/, "")
+  return !key || /^[a-z]:$/.test(key) || isHomePath(key)
+}
+
+/** Older peers may offer a checkout for their personal runs. Scope this to home roots. */
+export function reservedCheckout(folder: string): boolean {
+  return isProjectContainer(folder) || (looksLikePersonalRuns(folder) &&
+    isHomePath(projectPathKey(folder).slice(0, -"/Mako/Chats/Automations".length)))
+}
 
 /** The identity shown when the person chose a listed project. A folder alone never selects a device. */
 export interface ProjectRequest {

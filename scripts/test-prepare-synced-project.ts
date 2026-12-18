@@ -104,6 +104,14 @@ try {
   }
   const prepare = (held: PlacedCheckouts, signal?: AbortSignal) => prepareSyncedProject(git, held, request, device, read, approved, signal)
   const held = placements("managed")
+  // A peer may have mistaken the repositories inside Home for a multi-repository project.
+  for (const folder of ["/Users/someone", "D:\\Users\\someone", "/home/someone"]) {
+    const home = { ...request, folder }
+    assert.equal(await prepareSyncedProject(git, held, home, device, read, approved), undefined)
+    await assert.rejects(projectHere(git, held, home, review, device, read), /original device/)
+  }
+  assert.deepEqual(git.remote, [])
+  assert.deepEqual(grants, [])
   const swapped = [{ ...repositories[0]!, path: "Apps/one" }, { ...repositories[1]!, path: "apps/two" }]
   assert.equal(await prepareSyncedProject(git, held, request, device, async () => swapped, async () => ({ githubId: "123" })), undefined)
   assert.equal(await prepare(placements("bounded", Array.from({ length: 1_025 }, (_, at) => join(root, "absent-" + at)))), undefined)

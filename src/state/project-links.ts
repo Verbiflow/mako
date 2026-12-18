@@ -1,4 +1,6 @@
-import { worktreePathKey } from "@mako/host/contracts/worktree-paths"
+import { windowsDevicePath } from "@mako/host/contracts/local-folder"
+import { looksLikePersonalRuns } from "@mako/host/contracts/chat-folders"
+import { projectPathKey } from "@mako/host/contracts/worktree-paths"
 import { journalId } from "@mako/host/contracts/placed-view"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { workspaceName } from "@/lib/format"
@@ -24,9 +26,9 @@ function publish(confirmed: Connection[]) {
   const paths = new Map<string, string>()
   const projects = new Map<string, Connection[]>()
   for (const item of confirmed) {
-    const local = worktreePathKey(item.local)
+    const local = projectPathKey(item.local)
     for (const id of item.rows) rows.set(id, local)
-    paths.set(worktreePathKey(item.place.folder), local)
+    paths.set(projectPathKey(item.place.folder), local)
     const held = projects.get(local)
     if (held) held.push(item)
     else projects.set(local, [item])
@@ -34,7 +36,8 @@ function publish(confirmed: Connection[]) {
   projectLinks.set({ rows, paths, projects })
 }
 
-const leaf = (path: string) => workspaceName(path).toLowerCase()
+// A regular project called Automations must not make the two personal folders ambiguous.
+const candidateName = (path: string) => looksLikePersonalRuns(path) ? "Mako/Chats/Automations" : workspaceName(path).toLowerCase()
 
 /** Narrow the idle pass to plausible pairs. A name can rule out work, never prove identity. */
 function candidates(prepared: ReadonlySet<string>) {
@@ -46,13 +49,14 @@ function candidates(prepared: ReadonlySet<string>) {
   const repeated = new Set<string>()
   return {
     local(path: string) {
-      const name = leaf(path)
+      const name = candidateName(path)
       const held = locals.get(name)
       if (held === undefined) locals.set(name, path)
-      else if (worktreePathKey(held) !== worktreePathKey(path)) locals.set(name, "")
+      else if (projectPathKey(held) !== projectPathKey(path)) locals.set(name, "")
+      else if (windowsDevicePath(held) && !windowsDevicePath(path)) locals.set(name, path)
     },
     listed(place: ProjectDevice, id: string) {
-      const path = worktreePathKey(place.folder)
+      const path = projectPathKey(place.folder)
       const key = JSON.stringify([place.source.device, path])
       const other = byPath.get(path)
       if (other && other !== key) {
@@ -62,7 +66,7 @@ function candidates(prepared: ReadonlySet<string>) {
       byPath.set(path, key)
       const held = peers.get(key)
       if (!held) {
-        const name = JSON.stringify([place.source.device, leaf(path)])
+        const name = JSON.stringify([place.source.device, candidateName(path)])
         if (names.has(name)) repeated.add(name)
         names.add(name)
         peers.set(key, { place, rows: [id] })
@@ -77,7 +81,7 @@ function candidates(prepared: ReadonlySet<string>) {
       const result: Connection[] = []
       for (const [key, item] of peers) {
         if (ambiguous.has(key) || item.place.offline) continue
-        const name = leaf(item.place.folder)
+        const name = candidateName(item.place.folder)
         const local = repeated.has(JSON.stringify([item.place.source.device, name])) ? "" : locals.get(name) ?? ""
         result.push({ local, ...item })
       }

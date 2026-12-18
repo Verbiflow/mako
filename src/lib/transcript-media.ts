@@ -15,7 +15,7 @@ export function markdownMedia(
 ): AttachmentContent {
   const file = markdownFileTarget(source)
   const pathname = file?.path ?? source.split(/[?#]/)[0] ?? source
-  const name = label || pathname.split("/").at(-1) || "Attachment"
+  const name = label || pathname.split(/[\\/]/).at(-1) || "Attachment"
   const mimeType =
     /^data:([^;,]+)/i.exec(source)?.[1] ??
     mediaTypeForPath(pathname) ??

@@ -1,6 +1,8 @@
+import { looksLikePersonalRuns } from "@mako/host/contracts/chat-folders"
+import { isHomePath } from "@mako/host/contracts/synced-project"
 import { workspaceName } from "@/lib/format"
 import type { ThreadRef } from "@/lib/types"
-import { projectFolder, worktreePathKey } from "@mako/host/contracts/worktree-paths"
+import { projectFolder, projectPathKey, worktreePathKey } from "@mako/host/contracts/worktree-paths"
 import { nativeStartedAt, workedAt } from "@mako/host/contracts/worked-at"
 import type { RailSortBy } from "@/state/prefs"
 import type { AcpPresence, SessionOwner } from "@/state/acp-presence"
@@ -165,19 +167,12 @@ function folderPath(path: string | undefined, folderMap: FolderMap = currentFold
 }
 
 function filedUnder(path: string, folderMap: FolderMap): string {
-  const normalized = normalizedPath(folderMap(path) ?? path)
+  const normalized = projectPathKey(folderMap(path) ?? path).replace(/\/+$/, "")
   if (!normalized) return ""
   if (/^\/(?:private\/)?tmp(?:\/|$)/.test(normalized)) return ""
   if (/^\/(?:private\/)?var\/folders(?:\/|$)/.test(normalized)) return ""
   if (/^[a-z]:\/users\/[^/]+\/appdata\/local\/temp(?:\/|$)/.test(normalized)) return ""
   return normalized
-}
-
-function isHomePath(path: string): boolean {
-  return (
-    /^\/(?:Users|home)\/[^/]+$/.test(path) ||
-    /^[a-z]:\/users\/[^/]+$/.test(path)
-  )
 }
 
 export function threadBelongsToWorkspace(
@@ -599,7 +594,7 @@ export function groupThreadFolders({
     }
     return {
       key: key || "~",
-      name: key ? (isHomePath(key) ? "Home" : workspaceName(key)) : "Other sessions",
+      name: !key ? "Other sessions" : isHomePath(key) ? "Home" : looksLikePersonalRuns(key) ? "Automations" : workspaceName(key),
       cwd: key || null,
       ...(remote && { remote }),
       rows: rows.map(({ row }) => row),

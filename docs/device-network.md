@@ -243,6 +243,11 @@ published projects in the background without waiting for the sidebar to open. On
 reconnect, changes arriving during the list read count only if they cover the entire interval
 after the snapshot. Missing membership or a gap keeps preparation paused. The desktop can reuse a
 verified checkout or prepare a new managed folder after a fresh reply from a synced owner.
+Home and drive roots stay on the original computer. The owner checks its physical home before
+looking for repositories, including when the Session reached it through a link. Receiving desktops
+skip the Home paths recognized by the rail even if an older peer lists repositories inside them.
+Home and folders without Git still support starting a Thread on their owner without a local checkout.
+
 A private repository needs the linked account’s read access. The first automatic checkout
 checks the live GitHub identity even when the desktop sign-in lacks a GitHub ID. The identity
 must match any recorded ID and stay the same across private repositories in that checkout.
@@ -285,6 +290,21 @@ The receipt also works when the local folder has a different name or has no Thre
 openings only a unique matching pair with one checkout in Mako’s managed projects folder qualifies.
 An ambiguous match, unavailable source or older peer leaves separate headings. Linking does not
 prepare a checkout, transfer files or change a Thread’s permissions.
+
+Personal automation runs have a separate rule. A link to the personal runs folder also
+stays out of repository discovery. Each desktop checks its own
+`~/Mako/Chats/Automations` against the published folder, including the physical path and
+absence of a Git marker. A live owner can confirm its built-in location in the existing
+candidate reply. Older readers reject this reply as an unknown project proof. An older
+owner, unavailable proof or unrelated folder leaves the headings separate with device
+labels. This display grouping keeps every Thread on its owner and creates no Git checkout,
+file transfer, grant or saved mapping. A new Thread can still use either original folder.
+
+For headings, Windows can report the same local drive folder with an extended prefix
+or its ordinary spelling. The rail compares those aliases for Home and project grouping
+and keeps the original paths for Thread actions. Shares, device namespaces and names
+that Windows could resolve differently stay distinct. File access, checkout receipts
+and permission checks still use their original path rules.
 
 The desk-only `mako:project-sync` reads or changes automatic preparation. `mako:project-hints`
 filters local receipts. The additive `project-sync-changed` notification invalidates matching
