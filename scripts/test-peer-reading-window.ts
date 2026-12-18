@@ -7,6 +7,8 @@ import { DatabaseSync } from "node:sqlite"
 import { test, type TestContext } from "node:test"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { CHILDREN_BINDING } from "@mako/host/contracts/native-agents"
+import { followHostLog, type HostLogFields } from "@mako/host/base/host-log"
+import { foregroundRead } from "@mako/host/conversations/peer-reading-diagnostics"
 import { withHostClient } from "@mako/host/base/host-client"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { PeerFinIndex, SavedFinRoutes } from "@mako/host/conversations/peer-fin-index"
@@ -18,7 +20,7 @@ import { PeerReadingWindow, type PeerReadingOptions } from "@mako/host/conversat
 import { CopyHistory, type CopyCapture } from "@mako/host/contracts/copy-history"
 import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
 import { HistoryRecords, PAGE_ITEMS } from "@mako/host/contracts/history-pages"
-import { LIVE_HISTORY_CHUNK_CHARS, LiveHistoryReadSchema, readHistoryParts, type LiveHistoryRead, type LiveHistoryPage } from "@mako/host/contracts/live-history"
+import { HISTORY_VIEW_EXPIRED, LIVE_HISTORY_CHUNK_CHARS, LiveHistoryReadSchema, readHistoryParts, type LiveHistoryRead, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 
 // Node runs after hooks in registration order. Close each reader and store before
 // removing the folder it opened, including when a test reopens the same database.
@@ -508,6 +510,126 @@ function open(t: TestContext, folder: string, options: Omit<PeerReadingOptions, 
 function capture(cache: PeerReadingWindow, row: PeerReadingRow): Promise<CopyCapture | null> {
   return cache.capture(row, { conversationId: row.conversation, harness: row.harness, createdAt: row.activity, waiting: [], waitingChanges: 0 })
 }
+
+function viewerLog(t: TestContext) {
+  const lines: HostLogFields[] = []
+  cleanup(t).defer(followHostLog(line => {
+    if (line.scope === "peer-reading" && line.fields) lines.push(line.fields)
+  }))
+  return lines
+}
+
+test("viewer diagnostics distinguish a missed turn, an aborted reply and a saved page replaced by a newer head", async t => {
+  const advance = clock(t)
+  const lines = viewerLog(t)
+  const row = { ...listed(), busy: true as const }
+  const owner = new LiveHistoryReader()
+  const source = snapshot(row, 241)
+  const pending = Promise.withResolvers<void>()
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async (key, input) => {
+      const result = await owner.read(key.conversation, input, async () => source)
+      if (input.kind === "earlier") await pending.promise
+      return result
+    },
+  })
+  cache.update(row)
+  await advance()
+  cache.update({ ...row, revision: "two" })
+  await advance(10_000)
+  await advance(500)
+  cache.update({ ...row, revision: "three" })
+  pending.resolve()
+  await turn()
+  await advance(10_000)
+  await advance(500)
+  source.revision++
+  cache.update({ ...row, revision: "four" })
+  await advance(10_000)
+  cache.close()
+  const page = lines.find(line => line.outcome === "saved" && line.page === "earlier")
+  assert.equal(page?.entries, 160)
+  assert.equal(page.pages, 2)
+  assert.equal(page.frames, 1)
+  assert.ok(Number(page.bytes) > 0)
+  const same = lines.filter(line => line.trace === page.trace)
+  assert.ok(same.some(line => line.outcome === "missed" && line.reason === "refresh"))
+  assert.ok(same.some(line => line.turn === "missed" && line.queueMs === 500))
+  assert.ok(same.some(line => line.stage === "received" && line.outcome === "superseded" && line.reason === "refresh"))
+  assert.ok(same.some(line => line.previousPages === 2 && line.pages === 1 && line.entries === 80))
+  const totals = lines.at(-1)!
+  assert.equal(totals.savedEarlier, 1)
+  assert.equal(totals.cancelled, 1)
+  assert.equal(totals.reset, 1)
+  assert.equal(totals.revisionOnly, 1)
+  assert.equal(totals.missed, 2)
+})
+
+test("viewer logs count expiry and refusal without exposing inbound identifiers, values or errors", async t => {
+  const advance = clock(t)
+  const lines = viewerLog(t)
+  const marker = "hidden-value"
+  const valid = randomUUID()
+  const row = { ...listed(), nativeId: marker, device: marker }
+  const source = snapshot(row, 200)
+  source.session.nativeId = marker
+  const owner = new LiveHistoryReader()
+  let failures = 0
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async (key, input) => {
+      if (input.kind === "earlier") {
+        if (!failures++) throw new Error(HISTORY_VIEW_EXPIRED)
+        throw new Error(marker)
+      }
+      return owner.read(key.conversation, input, async () => source)
+    },
+  })
+  await withHostClient(marker, async () => {
+    cache.update(row)
+    await advance()
+    await advance(500)
+    await advance(10_000)
+    await advance(500)
+    cache.observe(row, owner.capture(source), cache.beginRead(), foregroundRead(marker, false))
+    await advance()
+    cache.observe(row, owner.capture(source), cache.beginRead(), foregroundRead(valid, false))
+    await advance()
+    cache.refused(row, "sharing")
+    cache.close()
+  }, false, marker)
+  assert.ok(lines.some(line => line.outcome === "expired" && line.reason === "recheck"))
+  assert.ok(lines.some(line => line.turn === "renewed"))
+  assert.ok(lines.some(line => line.outcome === "failed" && line.reason === "read"))
+  assert.ok(lines.some(line => line.page === "foreground" && !Object.hasOwn(line, "correlationId")))
+  assert.ok(lines.some(line => line.page === "foreground" && line.correlationId === valid))
+  assert.ok(lines.some(line => line.outcome === "refusal"))
+  for (const word of [marker, row.thread, row.session, row.conversation, "line 1", "sharing", HISTORY_VIEW_EXPIRED])
+    assert.equal(JSON.stringify(lines).includes(word), false)
+})
+
+test("a busy restore cannot consume the failure budget or emit one line per row", async t => {
+  const advance = clock(t)
+  const lines = viewerLog(t)
+  const cache = open(t, folder(t), { authorized: () => true, read: async () => { throw new Error("private") } })
+  for (let index = 0; index < 1_000; index++) {
+    const row = listed()
+    cache.update(row)
+    cache.remove(row)
+  }
+  cache.update(listed())
+  await advance()
+  cache.close()
+  const totals = lines.at(-1)!
+  assert.equal(totals.stage, "window")
+  assert.equal(totals.queuedHead, 1_001)
+  assert.equal(totals.retired, 1_001)
+  assert.equal(totals.failed, 1)
+  assert.ok(Number(totals.suppressed) > 900)
+  assert.ok(lines.some(line => line.outcome === "failed"))
+  assert.ok(lines.length <= 26)
+})
 
 for (const start of ["before removal", "between statements"]) test(`a query-only reader ${start} cannot hold a withdrawn copy open`, async t => {
   const advance = clock(t)

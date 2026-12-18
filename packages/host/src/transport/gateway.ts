@@ -1,22 +1,20 @@
 import { z } from "zod"
 import { COMPACT_LIVE_FORM, MAX_EVENT_BYTES, WHOLE_LIVE_FORM, serveRuntime, type Actor, type ConnectionCredential, type Operation, type Reply, type RuntimeLink, type RuntimeOptions, type ServedRuntime } from "@mako/protocol"
-import { fromHostOperation, hostFailure, hostOperations, hostSuccess } from "../contracts/host-operations.js"
-import { runtimeEventRouting, runtimeFailure, type RuntimeFailure } from "../contracts/runtime.js"
+import { fromHostOperation, hostFailure, hostSuccess } from "../contracts/host-operations.js"
+import { runtimeEventRouting, runtimeFailure } from "../contracts/runtime.js"
 import { encodeRuntimeEvent, payloadFor, runtimeEventLine, type RuntimeEvent, type RuntimeEventChannel } from "../contracts/runtime-value.js"
-import { hostLog, hostWarn } from "../base/host-log.js"
+import { operationFields, replyFields } from "../contracts/gateway-host-calls.js"
+import { OperationLog } from "./operation-log.js"
 import { olderReadable } from "../contracts/provider-failure-evidence.js"
 import type { HostInvoke } from "./server.js"
 import { HostStoppedCallError } from "./call-lifetime.js"
-
-/** Reads that take longer than this are logged even when tracing is off. */
-const SLOW_MS = 1_000
 
 export type GatewayHostOptions = {
   runtimeId: string
   build: string
   /** The host's own dispatcher, the one its socket uses. */
   invoke: HostInvoke
-  /** Every operation is logged; otherwise reads are logged only when slow or failed. */
+  /** Every operation is logged. By default similar calls are folded together. */
   trace?: boolean
   /** Renews the link's token in the link before it's due: a device's runtime does, a machine's doesn't need to. */
   credential?: ConnectionCredential
@@ -125,18 +123,20 @@ export function serveHostThroughGateway(link: RuntimeLink, options: GatewayHostO
  * every line the host logs while running it carries its correlation ID. The reply carries the value as `invoke`
  * encoded it, unread.
  */
-export function hostOperationHandler(options: Pick<GatewayHostOptions, "invoke" | "trace">): (operation: Operation) => Promise<Reply> {
-  const trace = options.trace ?? process.env.MAKO_GATEWAY_TRACE === "1"
+export function hostOperationHandler(options: Pick<GatewayHostOptions, "invoke" | "trace"> & { route?: "direct" | "carried" }): (operation: Operation) => Promise<Reply> {
+  const log = new OperationLog("gateway", options.trace)
   return async (operation: Operation): Promise<Reply> => {
     const started = Date.now()
+    const fields = { ...operationFields(operation), route: options.route ?? "gateway" }
     const request = fromHostOperation(operation)
     if (request.kind === "refused") {
-      hostWarn("gateway", "refused operation", { op: operation.op, correlationId: operation.correlationId, problem: request.problem.type })
-      return { v: operation.v, id: operation.id, ok: false, problem: request.problem }
+      const refused: Reply = { v: operation.v, id: operation.id, ok: false, problem: request.problem }
+      log.warn("refused operation", { ...fields, stage: "handle", ...replyFields(refused), elapsedMs: Date.now() - started })
+      return refused
     }
     const client = gatewayClientId(operation.actor)
     let reply: Reply
-    let failure: RuntimeFailure | undefined
+    log.info("received operation", { ...fields, stage: "receive", outcome: "pending" })
     try {
       // Answered as another device's build reads it (`olderReadable`): a phone, a browser or another Mac may predate a kind.
       reply = hostSuccess(operation.id, olderReadable(await options.invoke(request.channel, request.args, client, request.history, operation.correlationId)))
@@ -146,24 +146,14 @@ export function hostOperationHandler(options: Pick<GatewayHostOptions, "invoke" 
       // new operation reached the next host. The link's close is its answer, which the gateway keeps for no one, so a
       // repeat goes on to whoever runs the Thread next and is settled there by its ID.
       if (error instanceof HostStoppedCallError) {
-        hostLog("gateway", "operation left to the link's close: this host is stopping", { op: operation.op, correlationId: operation.correlationId })
+        log.info("host stopping", { ...fields, stage: "handle", outcome: "unconfirmed", reason: "stopping", elapsedMs: Date.now() - started })
         return new Promise<Reply>(() => {})
       }
-      failure = runtimeFailure(error)
-      reply = hostFailure(operation.id, operation.correlationId, failure)
+      reply = hostFailure(operation.id, operation.correlationId, runtimeFailure(error))
     }
-    const ms = Date.now() - started
-    const replay = hostOperations.get(operation.op)?.replay
-    const fields = {
-      op: operation.op,
-      correlationId: operation.correlationId,
-      attempt: operation.attempt,
-      client,
-      outcome: failure ? (failure.code ?? "failed") : "ok",
-      ms,
-    }
-    if (failure) hostWarn("gateway", "operation failed", { ...fields, error: failure.error })
-    else if (trace || replay !== "read" || operation.attempt > 1 || ms >= SLOW_MS) hostLog("gateway", "operation", fields)
+    const result = { ...fields, stage: "handle", ...replyFields(reply), elapsedMs: Date.now() - started }
+    if (reply.ok) log.info("operation", result)
+    else log.warn("operation failed", result)
     return reply
   }
 }

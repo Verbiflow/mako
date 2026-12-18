@@ -15,6 +15,7 @@ import { finsAsChildren } from "@mako/host/contracts/children"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { UnlistedProjectSigner } from "@mako/host/base/project-clone"
+import { followHostLog, type HostLogFields } from "@mako/host/base/host-log"
 import { withHostClient } from "@mako/host/base/host-client"
 import { compactLiveBatch, isCompactBatch, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { LiveHistoryReadSchema, readHistoryParts, type LiveHistoryPage } from "@mako/host/contracts/live-history"
@@ -74,6 +75,7 @@ import { registeredHarnessIds } from "./registered-harnesses"
 const unexpected = async () => assert.fail("unexpected write, hosted copy or machine route")
 
 async function pair(t: TestContext, count = 1, options: {
+  correlation?(id: string): void
   /** Missing owner publication before or after a passive reader learned the refusal. */
   unpublished?: "cold" | "known"
   live?: LiveConversations
@@ -196,6 +198,7 @@ async function pair(t: TestContext, count = 1, options: {
         assert.equal(local, windows)
         assert.deepEqual(operation.target, { kind: "runtime", runtimeId: "d-" + mac })
         state.requestBytes += Buffer.byteLength(operation.input.text)
+        options.correlation?.(operation.correlationId)
         operations.push({ op: operation.op, passive: !!operation.passive })
         if ((state.unreachable || (operation.passive && options.unpublished === "cold" && !state.published)) && operation.op === "host.live-read")
           return { v: PROTOCOL_VERSION, id: operation.id, ok: false as const,
@@ -345,7 +348,7 @@ async function pair(t: TestContext, count = 1, options: {
   }
   const serve = async () => serveHostThroughGateway(await gateway.connectRuntime(), {
     runtimeId: "d-" + mac, build: "test", watch: (ids) => { for (const id of ids) watched.add(id) },
-    invoke: async (channel, args, caller = "web", history) => withHostClient(caller, async () => {
+    invoke: async (channel, args, caller = "web", history, correlationId) => withHostClient(caller, async () => {
       if (channel !== "mako:live-fin") assert.equal((await home.route(channel, args)).handled, false, "the owner reads its own journal")
       const id = String(args[0])
       calls.push(channel)
@@ -473,7 +476,7 @@ async function pair(t: TestContext, count = 1, options: {
         }))
       }
       return unexpected()
-    }, history),
+    }, history, correlationId),
   })
   let owner = await serve()
   let router = await launch(windows)
@@ -1321,9 +1324,22 @@ test("a restarted owner can refresh a streamed Session before another batch, eve
   assert.ok(JSON.stringify(reopened.base?.entries).includes("recovered"))
 })
 
-test("a desktop starts a passive head without a foreground open", async (t) => {
-  const d = await pair(t)
-  await t.waitFor(() => assert.equal(d.operations[0]?.passive, true))
+test("a passive head joins the viewer result to the actual gateway operation and owner delivery without a foreground open", async t => {
+  const lines: HostLogFields[] = []
+  t.after(followHostLog(line => {
+    if ((line.scope === "peer-reading" || line.scope === "history") && line.fields) lines.push(line.fields)
+  }))
+  const calls: string[] = []
+  const d = await pair(t, 1, { correlation: id => calls.push(id) })
+  await t.waitFor(() => assert.ok(lines.some(line => line.outcome === "saved")))
+  assert.equal(d.operations[0]?.passive, true)
+  const result = lines.find(line => line.outcome === "saved")!
+  assert.equal(result.correlationId, calls[0])
+  assert.deepEqual(lines.filter(line => line.correlationId === calls[0]).map(line => line.stage),
+    ["dispatched", "owner.read", "owner.delivery", "stored"])
+  assert.equal(result.op, d.operations[0]?.op)
+  assert.equal(result.trace, lines.find(line => line.stage === "dispatched")?.trace)
+  assert.equal(result.pages, 1)
 })
 
 test("a lost multipart older page does not block the first selection of its verified head", async t => {

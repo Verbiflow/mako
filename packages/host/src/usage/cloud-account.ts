@@ -15,6 +15,10 @@ import { CLOUD_FIN_START_PATH, CLOUD_FINS_PATH, CloudFinAnswerSchema, type Cloud
 import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako/protocol/apex-mail"
 import { TREE_EVIDENCE_PATH, TreeEvidenceAskSchema, TreeEvidenceSchema, type TreeEvidenceAsk, TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
 import { SOURCE_PROJECT_PATH, SourceProjectReceiptSchema, type SourceProjectCommand } from "@mako/protocol/source-project"
+import { OperationLog } from "../transport/index.js"
+import { safeCorrelation } from "../contracts/correlation.js"
+import { hostCorrelation } from "../base/host-client.js"
+import { LogFold } from "../base/log-fold.js"
 import { heavy } from "../base/heavy-packages.js"
 import type { ProjectVariableOwner } from "../contracts/project-variables.js"
 import { AdmissionRefusedError, CloudRecoveryError, OwnerUnavailableError } from "../contracts/host-connection.js"
@@ -516,6 +520,7 @@ type HeldToken = { token: string; renewAt: number }
  * and a reconnect over in seconds is never shown.
  */
 export class CloudAccounts {
+  readonly #requestLines = new LogFold()
   readonly #options: CloudAccountOptions
   readonly #cloud: URL | undefined
   readonly #unavailable: string | undefined
@@ -2717,9 +2722,9 @@ export class CloudAccounts {
     return SourceProjectReceiptSchema.parse(await (await this.#call("source-project.control", "POST", SOURCE_PROJECT_PATH, input)).json())
   }
 
-  session(changed?: (runtime: string, state: DirectRouteState) => void): ClientSessionOverSockets {
+  session(changed?: (runtime: string, state: DirectRouteState) => void): ClientSessionOverSockets & { operationLog?: OperationLog } {
     const cloud = this.#require()
-    const gateway = clientSessionOverSockets(
+    const sockets = clientSessionOverSockets(
       // Saying the live form its followers read (`CloudConversations`, which relays it to windows that read it too).
       async (endpoint) => new WebSocket(new URL(clientEndpointPath(endpoint, LIVE_FORM), cloud), subprotocols(await this.#connectionToken())),
       {
@@ -2732,6 +2737,8 @@ export class CloudAccounts {
         },
       }
     )
+    const operationLog = new OperationLog("gateway-client")
+    const gateway = operationLog.gateway(sockets)
     // Another device's runtime on this network or tailnet is reached directly, and through the gateway otherwise.
     const routed = this.#options.direct === false ? undefined : directRoutedSession(gateway, {
       learn: async (runtimeId) => {
@@ -2743,7 +2750,7 @@ export class CloudAccounts {
       open: async (route, endpoint, signal) => directSocket(route, new URL(clientEndpointPath(endpoint, LIVE_FORM), route.url), await this.#connectionToken(), signal),
       session: { credential: this.#credential(), heartbeatMs: PING_MS },
       changed: (runtimeId, state) => {
-        this.#options.log?.("another device is reached another way", { runtime: runtimeId, ...routeFields(state) })
+        this.#options.log?.("another device is reached another way", { stage: "route", route: state.via, ...routeFields(state) })
         changed?.(runtimeId, state)
       },
     })
@@ -2758,6 +2765,7 @@ export class CloudAccounts {
     if (routed) this.#routed.add(routed)
     return {
       ...session,
+      operationLog,
       call: async (operation, signal) => active().call(operation, signal),
       subscribe: (request) => active().subscribe(request),
       watch: (request) => active().watch(request),
@@ -2885,11 +2893,19 @@ export class CloudAccounts {
    */
   async #fetch(route: CloudRoute, url: URL, init: CloudRequest, correlationId: string = randomUUID(), expected: readonly number[] = [], scope?: AccountEventScope): Promise<CloudResponse> {
     const started = performance.now()
-    const report = (outcome: DiagnosticEvents["cloud.request"]["outcome"], status: number | undefined, how: { error?: string; reached: string }) => {
+    const report = (outcome: DiagnosticEvents["cloud.request"]["outcome"], status: number | undefined, how: { reached: string }) => {
       const ms = Math.round(performance.now() - started)
       this.#options.onRequest?.({ route, outcome, ...(status !== undefined && { status }), ms, correlationId })
       // A slow answer is said too: after a wake, how long the cloud took is what tells a stalled network apart.
-      if (outcome !== "ok" || ms >= SLOW_REQUEST_MS) this.#options.log?.("cloud request", { route, outcome, ...(status !== undefined && { status }), ms, ...how, correlationId })
+      const origin = safeCorrelation(hostCorrelation())
+      const id = safeCorrelation(correlationId)
+      // HTTP requests need distinct IDs even when one host call starts several in parallel (RequestTraces).
+      const joined = origin && /^(threads|moves|returns|cloud-fins)\./.test(route)
+      if (outcome !== "ok" || ms >= SLOW_REQUEST_MS || joined) {
+        const said = this.#requestLines.say([route, outcome, status, ms >= SLOW_REQUEST_MS].join("/"))
+        if (said) this.#options.log?.("cloud request", { route, stage: "http", outcome, ...(status !== undefined && { status }),
+          elapsedMs: ms, ...how, ...(id && { correlationId: id }), ...(joined && origin !== id && { parentCorrelationId: origin }), repeats: said.repeats })
+      }
     }
     const trace = this.#traces.follow(correlationId)
     let response: CloudResponse
@@ -2911,7 +2927,7 @@ export class CloudAccounts {
       response = await fetchWith(url, { ...init, signal: stoppingSignal(init.signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher })
     } catch (error) {
       // How far it got: whether it ever left this Mac, and on which connection, which the cloud's log can't say.
-      report("unreachable", undefined, { error: errorMessage({ error }), reached: trace.describe() })
+      report("unreachable", undefined, { reached: trace.describe() })
       if (admitting) throw new CloudRecoveryError(true)
       if (error instanceof Error && error.name === "TimeoutError") throw new CloudAccountError(`The Mako cloud didn't answer within ${Math.round((performance.now() - started) / 1000)} seconds.`)
       throw error

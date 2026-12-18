@@ -5,13 +5,15 @@ import { join } from "node:path"
 import { REQUEST_SKEW_MS } from "@mako/protocol/device-trust"
 import { recentWorktree, worktreeActivity } from "@mako/host/contracts/sync-window"
 import { Git } from "@mako/git"
+import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
+import { SharedMovePlaceError } from "@mako/host/threads"
 import { withHostClient } from "@mako/host/base/host-client"
 import type { PeerWorkspaceRead } from "@mako/host/contracts/synced-project"
 import { ProjectLinks } from "@mako/host/conversations/project-links"
 import { projectOrigins } from "@mako/host/conversations/synced-project"
 import { readPeerWorkspace } from "@mako/host/conversations/peer-workspace"
 import { WorktreeCopies, type WorktreeTarget } from "@mako/host/conversations/worktree-copies"
-import { snapshotReply, snapshotWindow } from "@mako/host/conversations/worktree-snapshot"
+import { snapshotChannel, snapshotReply, snapshotWindow } from "@mako/host/conversations/worktree-snapshot"
 import { ArtifactPreviews } from "@mako/host/workspaces/artifact-previews"
 import { ConversationFiles } from "@mako/host/workspaces/files"
 import { dirtyCheckout, init, linkedProject, localGit, source } from "./lib/synced-project.js"
@@ -35,6 +37,14 @@ let allowed = true
 let change: (() => Promise<void>) | undefined
 let truncate = false
 let cache: WorktreeCopies | undefined
+const lines: HostLogLine[] = []
+const correlationId = "0f968456-e1d4-4376-99f7-823ff75c39aa"
+const stop = followHostLog(line => { if (line.message === "workspace decision") lines.push(line) })
+const observed = (op: string, stage: string, outcome: string, reason?: string) => {
+  const match = lines.find(({ fields }) => fields?.op === op && fields.stage === stage && fields.outcome === outcome && fields.reason === reason)
+  assert.ok(match?.fields, [op, stage, outcome, reason].join("/"))
+  return match.fields
+}
 
 try {
   const rows = ["engine", "web site"].map(name => {
@@ -58,6 +68,7 @@ try {
     dirtyCheckout(path)
   }
   const published = { threads: new Set([source.thread]), sessions: new Set([source.session]), conversations: new Set([source.conversation]), natives: new Map() }
+  let shared = false
   const fetch = async (request: PeerWorkspaceRead) => {
     const start = performance.now()
     commands.length = 0
@@ -65,6 +76,7 @@ try {
       journalPlacement: () => source, execution: () => ({ state: "here", generation: source.generation }),
       worktrees: () => rows.slice(), placeOf: () => source.thread,
       assertMovePlace: (thread: string, paths: string[]) => {
+        if (shared) throw new SharedMovePlaceError()
         assert.equal(thread, source.thread)
         assert.deepEqual(paths, rows.map(row => row.path))
       },
@@ -86,7 +98,7 @@ try {
           return allowed
         }, { holds: (bytes: Buffer) => bytes.toString() === "withheld by the host" })
       },
-    }))
+    }), false, correlationId)
     const wire = JSON.stringify(reply)
     assert.doesNotMatch(wire, /"ignored"|"\.env"|"held"|"binary"/)
     const parsed = snapshotReply.parse(JSON.parse(wire))
@@ -95,9 +107,31 @@ try {
     if (truncate) parsed.blobs.length = 0
     return parsed
   }
+  const signed = { source, folder, cwd, channel: snapshotChannel, args: [grant, branch, target.activity, [], "full"] }
+  shared = true
+  await assert.rejects(fetch(signed), SharedMovePlaceError)
+  shared = false
+  published.sessions.clear()
+  await assert.rejects(fetch(signed))
+  published.sessions.add(source.session)
+  await assert.rejects(fetch({ ...signed, source: { ...source, generation: 3 } }))
+  allowed = false
+  for (let i = 0; i < 200; i++) await assert.rejects(fetch(signed))
+  allowed = true
+  assert.equal(lines.length, 4, "an identical refusal storm does not flood the log")
+  for (const reason of ["shared-place", "ineligible-journal", "stale-placement"])
+    assert.equal(observed("worktree-snapshot", "placement", "refused", reason).correlationId, correlationId)
+  observed("worktree-snapshot", "permission", "refused", "missing-permission")
+  change = async () => {
+    change = undefined
+    await assert.rejects(fetch(signed))
+  }
   const open = () => new WorktreeCopies({ folder: destination, allowed: () => allowed, now: () => now, fetch })
   cache = open()
   await cache.listed([target, target], true, online)
+  observed("worktree-snapshot", "capture", "deferred", "busy")
+  assert.equal(observed("worktree-snapshot", "capture", "ok", "withheld").withheld, 6)
+  assert.equal(observed("worktree-copy", "install", "ok", "withheld").repositories, 2)
   const cold = cache.open(target)
   assert.ok(cold)
   assert.deepEqual(cold.members.map(row => row.slot), ["engine", "web site"])
@@ -301,7 +335,7 @@ try {
   let clock = now
   const budget = new WorktreeCopies({
     folder: join(scratch, "budget"), allowed: () => true, now: () => clock,
-    fetch: async request => { order.push(Number(request.args[2])); throw new Error("offline") },
+    fetch: async request => { order.push(Number(request.args[2])); throw new Error("synthetic-detail " + request.cwd) },
   })
   const targets: WorktreeTarget[] = Array.from({ length: 25 }, (_, i) => ({ ...target, cwd: "checkout-" + i, activity: now - i }))
   await budget.listed([...targets.reverse(), { ...target, activity: now - snapshotWindow }, { ...target, activity: prompt + 1 }], true, online)
@@ -317,7 +351,20 @@ try {
   await budget.listed([waiting, attempted], true, online)
   assert.equal(order.length, 17)
   budget.close()
+  observed("worktree-snapshot", "capture", "refused", "unsupported-checkout")
+  observed("worktree-snapshot", "capture", "refused", "changed")
+  observed("worktree-copy", "verification", "failed", "incomplete")
+  observed("worktree-copy", "queue", "deferred", "budget")
+  observed("worktree-copy", "queue", "deferred", "owner-offline")
+  observed("worktree-copy", "permission", "refused", "opt-out")
+  observed("worktree-copy", "inventory", "ok")
+  observed("worktree-copy", "reuse", "ok")
+  observed("worktree-copy", "install", "ok")
+  const output = JSON.stringify(lines)
+  assert.ok(!output.includes(scratch))
+  assert.doesNotMatch(output, /synthetic-detail|checkout-|web site|engine|viewer|person|fixture|topic|unpublished|dirty|untracked|[0-9a-f]{40}/i)
 } finally {
+  stop()
   cache?.close()
   files.close()
   await rm(scratch, { recursive: true, force: true })

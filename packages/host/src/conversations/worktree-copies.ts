@@ -3,11 +3,12 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 import type { Git } from "@mako/git"
+import { WorkspaceLog, workspaceFailure, WorkspaceRefusal } from "../base/workspace-log.js"
 import type { ListedProjectSource } from "../contracts/live-conversations.js"
 import type { ProjectLinks } from "./project-links.js"
 import type { PeerWorkspaceRead } from "../contracts/synced-project.js"
 import { recentWorktree } from "../contracts/sync-window.js"
-import { baseFile, binding, eligible, type LocalProject, missingBases, reuseCommitted, sha, snapshotBytes, snapshotChannel, snapshotHashes, snapshotManifest, type SnapshotReply, snapshotWindow } from "./worktree-snapshot.js"
+import { baseFile, binding, eligible, type LocalProject, missingBases, reuseCommitted, sha, snapshotBytes, snapshotChannel, snapshotCounts, snapshotHashes, snapshotManifest, type SnapshotReply, snapshotWindow } from "./worktree-snapshot.js"
 
 export interface WorktreeTarget {
   source: ListedProjectSource
@@ -66,6 +67,7 @@ const maximum = copies * snapshotBytes
 
 /** This database never contains a checkout. Only a verified manifest can make content reachable. */
 export class WorktreeCopies {
+  readonly #log = new WorkspaceLog()
   readonly #options: Options
   readonly #now: () => number
   readonly #pins = new Map<string, number>()
@@ -124,7 +126,7 @@ export class WorktreeCopies {
     const current = () => !signal.aborted && registered === this.#projects &&
       this.#wanted.get(id) === target && this.#valid(target)
     const project = await links.worktreeProject(git, local)({ source, folder }, current, signal)
-    if (!current()) throw new Error(unavailable)
+    if (!current()) throw new WorkspaceRefusal(unavailable, "stale-placement")
     const linked = project && { git, root: project.folder, repositories: project.repositories, signal }
     const savedCopy = this.#saved(target, id)
     if (savedCopy?.manifest.members.some(member => member.base)) {
@@ -172,8 +174,12 @@ export class WorktreeCopies {
   listed(rows: readonly WorktreeTarget[], complete: boolean, online: (device: string) => boolean) {
     if (this.#closed) return
     const next = new Map<string, WorktreeTarget>()
+    let ineligible = 0
     for (const target of rows) {
-      if (!this.#valid(target)) continue
+      if (!this.#valid(target)) {
+        ineligible++
+        continue
+      }
       const id = identity(target)
       const old = next.get(id)
       if (!old || target.activity > old.activity) next.set(id, target)
@@ -186,6 +192,11 @@ export class WorktreeCopies {
         if (expires <= now || complete && !next.has(id)) this.#forget(db, id)
       }
     }
+    const duplicates = rows.length - ineligible - next.size
+    const overLimit = Math.max(0, next.size - copies)
+    if (ineligible || duplicates || overLimit || !complete) this.#log.note("worktree-copy", "queue", "skipped",
+      overLimit ? "budget" : !complete ? "incomplete" : ineligible ? "unverified" : "unchanged",
+      { ineligible, duplicates, overLimit, complete })
     const prior = new Map(this.#wanted)
     this.#online = online
     this.#wanted.clear()
@@ -228,26 +239,51 @@ export class WorktreeCopies {
       if (!item) return
       const [id, target] = item
       this.#attempted.set(id, this.#stamp(target))
+      const started = performance.now()
       // An offline or over-budget job can only reopen an existing exact record.
-      if ((!this.#online(target.source.device) || this.#spent >= copies) &&
+      const online = this.#online(target.source.device)
+      if ((!online || this.#spent >= copies) &&
           !this.#database(false)?.prepare("SELECT 1 FROM snapshots WHERE id=? AND activity=?").get(id, target.activity)) {
         if (this.#spent >= copies) this.#attempted.set(id, "deferred")
+        this.#log.note("worktree-copy", "queue", "deferred", online ? "budget" : "owner-offline")
         continue
       }
       let linked
       try { linked = await this.#authorize(id, target) }
-      catch { continue }
-      if (!this.#current(id, target) || !this.#online(target.source.device) || this.#spent >= copies) continue
+      catch (error) {
+        this.#log.note("worktree-copy", "permission", "refused", workspaceFailure({ error }, "unverified"), { started })
+        continue
+      }
+      if (!this.#current(id, target)) {
+        this.#log.note("worktree-copy", "queue", "skipped", "stale-placement")
+        continue
+      }
+      if (!this.#online(target.source.device) || this.#spent >= copies) {
+        this.#log.note("worktree-copy", "queue", "skipped", this.#spent >= copies ? "budget" : "owner-offline")
+        continue
+      }
       const db = this.#database(true)!
       const previous = db.prepare("SELECT activity FROM snapshots WHERE id=?").get(id)
-      if (previous && Number(previous.activity) >= target.activity) continue
+      if (previous && Number(previous.activity) >= target.activity) {
+        this.#log.note("worktree-copy", "queue", "skipped", "unchanged")
+        continue
+      }
       const disk = statfsSync(this.#options.folder)
-      if (disk.bavail * disk.bsize < 128 * snapshotBytes) return
+      if (disk.bavail * disk.bsize < 128 * snapshotBytes) {
+        this.#log.note("worktree-copy", "queue", "deferred", "disk")
+        return
+      }
       const have = new Set(db.prepare("SELECT hash FROM parts WHERE id=?").all(id).flatMap(row => {
         const hash = String(row.hash)
         return this.#bytes(db, hash) ? [hash] : []
       }))
       this.#spent++
+      let stage: "inventory" | "reuse" | "fetch" | "verification" | "install" = "fetch"
+      let attempt = 0
+      const current = () => {
+        if (!this.#current(id, target)) throw new WorkspaceRefusal(unavailable, "stale-placement")
+        if (!this.#online(target.source.device)) throw new WorkspaceRefusal(unavailable, "owner-offline")
+      }
       try {
         let phase = "full"
         let fresh = new Map<string, Buffer>()
@@ -255,35 +291,46 @@ export class WorktreeCopies {
           let mode = "git:0"
           let captured: string | undefined
           for (;;) {
+            stage = "inventory"
+            attempt++
             const inventory = requestFor(target, [], mode)
             const reply = await this.#options.fetch(inventory)
-            if (!this.#current(id, target) || reply.blobs.length || reply.manifest.binding !== binding(target.local, inventory) ||
+            if (!this.#current(id, target)) throw new WorkspaceRefusal(unavailable, "stale-placement")
+            if (reply.blobs.length || reply.manifest.binding !== binding(target.local, inventory) ||
                 sha(JSON.stringify(reply.manifest)) !== reply.digest ||
                 reply.manifest.members.some(member => !!member.base !== mode.startsWith("git:"))) throw new Error(unavailable)
             const requested = snapshotHashes(reply.manifest)
             const observed = revision(reply)
-            if (captured && observed !== captured) throw new Error(unavailable)
+            if (captured && observed !== captured) throw new WorkspaceRefusal(unavailable, "changed")
             captured = observed
             const missing = await missingBases(linked, reply.manifest)
-            if (!this.#current(id, target) || !this.#online(target.source.device)) throw new Error(unavailable)
+            current()
             if (missing) {
+              this.#log.note("worktree-copy", stage, "deferred", "missing", { started, attempt })
               mode = mode === "git:0" ? "git:" + missing.toString(16) : "inventory"
               continue
             }
             for (const hash of have) if (!requested.has(hash)) have.delete(hash)
             phase = mode === "inventory" ? reply.digest : mode + ":" + reply.digest
+            this.#log.note("worktree-copy", stage, "ok", undefined, { started, attempt, ...snapshotCounts(reply.manifest) })
+            stage = "reuse"
             fresh = await reuseCommitted(linked, reply.manifest, have)
             break
           }
-          if (!this.#current(id, target) || !this.#online(target.source.device)) continue
+          current()
         }
+        stage = "fetch"
+        attempt++
         const request = requestFor(target, [...have, ...fresh.keys()], phase)
         const { manifest, digest, blobs } = await this.#options.fetch(request)
-        if (!this.#current(id, target) || this.#pins.has(id) || !this.#online(target.source.device)) continue
+        stage = "verification"
+        if (!this.#current(id, target)) throw new WorkspaceRefusal(unavailable, "stale-placement")
+        if (this.#pins.has(id)) throw new WorkspaceRefusal(unavailable, "pinned")
+        if (!this.#online(target.source.device)) throw new WorkspaceRefusal(unavailable, "owner-offline")
         const json = JSON.stringify(manifest)
-        if (manifest.binding !== binding(target.local, request) || sha(json) !== digest || Buffer.byteLength(json) > snapshotBytes) continue
+        if (manifest.binding !== binding(target.local, request) || sha(json) !== digest || Buffer.byteLength(json) > snapshotBytes) throw new Error(unavailable)
         const hashes = snapshotHashes(manifest)
-        if (linked ? phase.slice(-64) !== digest : manifest.members.some(member => member.base)) continue
+        if (linked ? phase.slice(-64) !== digest : manifest.members.some(member => member.base)) throw new WorkspaceRefusal(unavailable, "changed")
         let size = [...fresh.values()].reduce((sum, bytes) => sum + bytes.length, 0)
         for (const { hash, content } of blobs) {
           const bytes = Buffer.from(content, "base64")
@@ -294,18 +341,25 @@ export class WorktreeCopies {
         }
         for (const hash of hashes) if (!fresh.has(hash)) {
           const bytes = this.#bytes(db, hash)
-          if (!bytes || !have.has(hash)) throw new Error(unavailable)
+          if (!bytes || !have.has(hash)) throw new WorkspaceRefusal(unavailable, "incomplete")
           size += bytes.length
         }
         if (linked && manifest.members.some(member => member.base)) {
           const verified = await this.#authorize(id, target)
-          if (!verified || verified.root !== linked.root || await missingBases(verified, manifest)) continue
+          if (!verified || verified.root !== linked.root || await missingBases(verified, manifest)) throw new WorkspaceRefusal(unavailable, "unverified")
         }
-        if (size > snapshotBytes || this.#pins.has(id) || !this.#current(id, target)) continue
+        if (size > snapshotBytes) throw new WorkspaceRefusal(unavailable, "budget")
+        if (this.#pins.has(id)) throw new WorkspaceRefusal(unavailable, "pinned")
+        if (!this.#current(id, target)) throw new WorkspaceRefusal(unavailable, "stale-placement")
+        stage = "install"
         this.#publish(db, id, target, digest, json, hashes, fresh)
-      } catch {
+        const counts = snapshotCounts(manifest)
+        this.#log.note("worktree-copy", stage, "ok", counts.withheld ? "withheld" : undefined,
+          { started, attempt, ...counts, blobs: blobs.length, reused: hashes.size - blobs.length })
+      } catch (error) {
         // A refused, incomplete or stale reply cannot replace the previous snapshot.
-        continue
+        this.#log.note("worktree-copy", stage, "failed", workspaceFailure({ error },
+          stage === "verification" || stage === "inventory" ? "unverified" : "unavailable"), { started, attempt })
       }
     }
   }
@@ -373,15 +427,16 @@ export class WorktreeCopies {
   open(target: WorktreeTarget, observe = false) {
     const id = identity(target)
     const lease = this.#wanted.get(id)
-    if (!lease || lease.activity !== target.activity) return
+    if (!lease || lease.activity !== target.activity) return this.#log.note("worktree-copy", "open", "skipped", "stale-placement")
     const authorized = this.#current(id, lease)
     if (observe) this.#observed.set(id, authorized ? "shown" : "waiting")
-    if (!authorized) return
+    if (!authorized) return this.#log.note("worktree-copy", "open", "skipped", "unverified")
     const savedCopy = this.#saved(target, id)
-    if (!savedCopy) return
+    if (!savedCopy) return this.#log.note("worktree-copy", "open", "skipped", "missing")
     const { manifest, db, row } = savedCopy
     const linked = this.#authorizations.get(id)?.project
-    if (!linked && manifest.members.some(member => member.base)) return
+    if (!linked && manifest.members.some(member => member.base)) return this.#log.note("worktree-copy", "open", "skipped", "unverified")
+    this.#log.note("worktree-copy", "reuse", "ok", undefined, snapshotCounts(manifest))
     this.#pins.set(id, (this.#pins.get(id) ?? 0) + 1)
     let closed = false
     const check = () => {

@@ -336,6 +336,39 @@ Run `npx tsx --tsconfig tsconfig.scripts.json scripts/test-desktop-peer-reading.
 workspace packages. The test connects two desktop routers to a synthetic gateway, counts passive
 calls and reply bytes, restarts the reader while the owner is away, and measures foreground switches.
 
+### Diagnosing a shallow offline copy
+
+In the viewing host’s log, filter on `peer-reading`. Start with a foreground `Viewer page`
+and follow its random `trace` for the lifetime of that local job. A fresh job gets a fresh
+trace, including after withdrawal or restart. `attempt` counts pages for that job. Use
+`correlationId` to join a passive page to its first `host.live-read` operation, or a
+foreground observation to the original call when it supplied a valid UUIDv4. Multipart
+transfers report total frames and bytes once. Subsequent parts keep their own call IDs.
+
+- `Viewer dispatch` shows which queue supplied a Thread, the time spent waiting in
+  `queueMs`, the number of heads since the last older turn and the remaining queue sizes.
+  Dispatch is the viewer handing work to the reader. A gateway operation still needs a
+  connection and current access. A `missed` transition means a refresh replaced a waiting
+  older cursor before dispatch.
+- `Viewer page` gives the furthest stage reached and the outcome. `received` with
+  `superseded` means the viewer had a reply but could no longer use it. An expired page
+  shows whether the reader scheduled a recheck or exhausted it. A write can fail after
+  acceptance. A stored page gives the previous and current depth, entry count and whether
+  the copy is complete or bounded. `next` shows the pending queue, with a head taking
+  precedence when both are present.
+- For a copy that keeps showing 80 entries, look for an earlier page saved at depth two,
+  followed by a new head at depth one. `sameHead` compares the newest display page and
+  boundary. `revisionChanged` covers a change of epoch or revision. Even identical
+  newest pages cannot prove that older pages stayed the same.
+
+`Viewer totals` counts work across the window, including Fins, dropped observations,
+missed and renewed turns, cancellations, replacements and depth resets. A summary runs
+on the first event after a minute and at close, without a timer. Each interval reserves
+up to 24 detail lines each for active Threads, other work and problems. Fin dispatches
+contribute to counters only. `suppressed` counts detail lines omitted by these budgets.
+Missing detail alone cannot establish that a request never ran. No reading key, owner
+identifier, cursor, revision value, page content or exception text is needed.
+
 ## Opening files generated on another desktop
 
 An absolute link can point outside a project, including to a temporary file the owner has removed.

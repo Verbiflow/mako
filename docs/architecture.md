@@ -415,6 +415,31 @@ conversations?.live`) rather than a domain importing another's files.
   `ProviderChildren` from `start` to `stop`. Anything can watch one by name
   (`diagnostics_channel.subscribe("mako:host-log", …)`).
 
+## Following a host call across devices
+
+In `host.log`, follow a `correlationId` from the caller's `gateway-client` scope through the receiving
+host's `gateway` scope and back. A live read, for example, can show `op=host.live-read` at stages
+`send`, `receive`, `handle` and `reply`. Check `route` on each attempt. A device can answer directly
+(`direct`) or through the gateway (`gateway`), and a waking machine can receive work from its agent
+(`carried`). A repeat can still use the gateway after a direct route opens. `elapsedMs` at handle
+measures work on the receiving host. At reply it includes the round trip.
+
+An operation can share its caller's correlation with uploads, a forwarded read or a subsequent start.
+Use `op` and `attempt` to distinguish them. HTTP requests keep their own IDs. A move's handover keeps
+its existing correlation across recovery. Where available, `parentCorrelationId` links these back to
+the initiating call. Only canonical UUIDs are retained as correlations. The operation rows use fixed
+codes and counts and omit identity, arguments, addresses, reply contents and exception text.
+
+Check `delivery` on refusals. A `not-applied` result covers one attempt only. An earlier loss can still
+leave the call `unconfirmed`. Look for a receipt or settlement before drawing a conclusion about a
+move or start. A saved copy answering a read appears as a fallback. A workspace refresh can stop
+before sending anything, so check the listing, grant and signing stages for a skip reason.
+
+By default, similar operation rows on a link are folded for one minute. The next matching row
+reports the suppressed count in `repeats`. Failures, retries and slow replies have separate counts.
+A missing row alone cannot establish whether a call arrived. These diagnostics use the existing
+local log and operation envelope. They change neither wire versions nor telemetry settings.
+
 ## Hosted service boundary
 
 Mako's hosted service is developed in a separate private repository, checked out beside this one as `../mako-backend`. The dependency runs one way: that repository consumes this one's packages as pinned artifacts, and nothing here imports from it, even behind a flag. Clients and the runtime reach hosted features only over the network, through open protocol packages and their tests. Everything committed here is public, so hosted design, pricing and planning notes don't belong in this repository's files, commit messages or pull requests. Neither does a machine's identity: a test, fixture or audit names a placeholder home (`/Users/someone`), a path from its own temporary folder or the repository root, and an `example.com` address. The Public text workflow fails a pull request whose added lines, new file names, commit messages, title or body hold a home folder, macOS's per-user temporary folder, a personal address or a name in `scripts/public-text-denylist.txt`; `npm run check:public-text` runs it locally.

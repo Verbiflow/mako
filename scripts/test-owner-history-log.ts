@@ -1,0 +1,216 @@
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import { test, type TestContext } from "node:test"
+import { withHostClient } from "@mako/host/base/host-client"
+import { followHostLog, type HostLogFields } from "@mako/host/base/host-log"
+import { hostCallInput, toHostOperation } from "@mako/host/contracts/host-operations"
+import { AdmissionRefusedError, PEER_REFUSALS } from "@mako/host/contracts/host-connection"
+import { HISTORY_READ_EXPIRED } from "@mako/host/contracts/history-pages"
+import { HISTORY_VIEW_EXPIRED, LiveHistoryReadSchema, type LiveHistoryRead } from "@mako/host/contracts/live-history"
+import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
+import { readPeerChunk, type PeerHistoryAccess } from "@mako/host/conversations/peer-history-access"
+import { hostOperationHandler } from "@mako/host/transport/gateway"
+import { auditSnapshot } from "./performance-audit-fixtures.ts"
+
+const head = { kind: "snapshot", passive: "peer" } as const
+const privateText = "fixture-never-log"
+function fixture(t: TestContext) {
+  const lines: HostLogFields[] = []
+  const unlisten = followHostLog(line => {
+    if (line.scope === "history") lines.push({ message: line.message, ...line.fields })
+  })
+  t.after(unlisten)
+  const thread = ThreadIdSchema.parse(randomUUID())
+  const session = SessionIdSchema.parse(randomUUID())
+  const id = randomUUID()
+  const view = auditSnapshot(0)
+  view.session.id = id
+  view.session.title = privateText
+  view.session.nativeId = privateText
+  view.threadId = thread
+  view.sessionId = session
+  view.epoch = privateText
+  view.blocks = Array.from({ length: 165 }, () => ({ type: "text", text: privateText }))
+  const key = view.session.harness + "\n" + privateText
+  const natives = new Map([[key, session]])
+  const threads = new Set([thread])
+  const owner: PeerHistoryAccess = {
+    enrollment: privateText, hidden: new Set(), summary: () => view,
+    published: { threads, sessions: new Set([session]), natives, conversations: new Set([id]), review: false },
+    store: { journalPlacement: () => ({ thread, session }), execution: () => undefined },
+  }
+  const access = () => owner
+  const reader = new LiveHistoryReader()
+  const invoke = (input: LiveHistoryRead) => readPeerChunk(access, id, input, (published, grant) =>
+    reader.read(id, input, async () => ({ ...view }), undefined, undefined, published, grant))
+  const read = (input: LiveHistoryRead, correlation: string = randomUUID()) =>
+    withHostClient("gateway:desktop:" + privateText, () => invoke(input), true, correlation)
+  const earlier = () => {
+    const history = reader.capture({ ...view }).history!
+    return { kind: "earlier", passive: "peer", token: history.token, before: history.before! } as const
+  }
+  t.after(() => {
+    for (const value of [privateText, thread, session, id]) assert.ok(!JSON.stringify(lines).includes(value))
+    for (const line of lines) {
+      assert.equal(line.op, "host.live-read")
+      assert.equal(line.route, "desktop")
+      assert.ok(Number.isFinite(line.elapsedMs) && Number(line.elapsedMs) >= 0)
+    }
+  })
+  return { lines, thread, session, id, view, threads, owner, access, reader, invoke, read, earlier, natives }
+}
+
+test("a forwarded head and earlier read join at the owner without logging their arguments", async t => {
+  const f = fixture(t)
+  const handle = hostOperationHandler({ invoke: async (channel, args, client, history, correlation) => {
+    assert.equal(channel, "mako:live-read")
+    assert.equal(args[0], f.id)
+    const input = LiveHistoryReadSchema.parse(args[1])
+    return withHostClient(client!, async () => JSON.stringify(await f.invoke(input)), history, correlation)
+  } })
+  for (const input of [head, f.earlier()]) {
+    const correlationId = randomUUID()
+    const operation = toHostOperation("mako:live-read", hostCallInput([f.id, input], true), {
+      id: randomUUID(), target: { kind: "runtime", runtimeId: privateText },
+      actor: { kind: "client", client: "desktop", deviceId: privateText }, correlationId, attempt: 1,
+    })
+    assert.ok((await handle(operation)).ok)
+    const lines = f.lines.filter(line => line.correlationId === correlationId)
+    assert.deepEqual(lines.map(line => line.stage), ["owner.read", "owner.delivery"])
+    assert.equal(lines[0]?.source, input.kind === "snapshot" ? "resident" : "retained")
+    assert.equal(lines[0]?.items, 80)
+    assert.equal(lines[1]?.page, input.kind === "snapshot" ? "head" : "earlier")
+    assert.equal(lines[1]?.outcome, "returned")
+    if ("token" in input) assert.ok(!JSON.stringify(lines).includes(input.token))
+  }
+})
+
+test("a withheld fork, withdrawn native grant and invalid path keep the same external refusal", async t => {
+  const f = fixture(t)
+  f.view.control = { ancestry: { kind: "fork", parentId: randomUUID(), point: privateText, sourceRevision: 1 },
+    activeBindingId: f.id, bindings: [], transfers: [], merges: [] }
+  f.threads.clear()
+  for (let i = 0; i < 300; i++) await assert.rejects(f.read(head, privateText), { message: PEER_REFUSALS.sharing })
+  assert.equal(f.lines.length, 1)
+  assert.equal(f.lines[0]?.reason, "thread-unpublished")
+  assert.equal(f.lines[0]?.correlationId, undefined)
+  f.threads.add(f.thread)
+  await f.read(head)
+  assert.equal(f.lines.at(-1)?.afterFailure, true)
+  assert.equal(f.lines.at(-1)?.suppressed, 299)
+  const hop = { thread: f.thread, session: f.session, conversation: f.id, harness: f.view.session.harness, nativeId: privateText, generation: 2 }
+  await assert.rejects(f.read({ ...head, via: [hop, hop] }), { message: PEER_REFUSALS.placement })
+  assert.equal(f.lines.at(-1)?.reason, "path-generation")
+  await withHostClient("gateway:desktop:fixture", async () => {
+    await assert.rejects(readPeerChunk(f.access, f.id, head, async () => {
+      f.natives.clear()
+      return { record: privateText, offset: 0, data: privateText, next: null }
+    }), AdmissionRefusedError)
+  }, true, randomUUID() + "\n")
+  assert.equal(f.lines.at(-1)?.stage, "owner.recheck")
+  assert.equal(f.lines.at(-1)?.reason, "native-owner")
+  assert.equal(f.lines.at(-1)?.correlationId, undefined)
+})
+
+test("replaced views, invalid cursors and expired parts stay distinguishable and bounded", async t => {
+  const f = fixture(t)
+  const first = f.earlier()
+  for (let i = 0; i < 4; i++) {
+    f.view.revision++
+    f.reader.capture({ ...f.view })
+  }
+  for (let i = 0; i < 250; i++) await assert.rejects(f.read(first), { message: HISTORY_VIEW_EXPIRED })
+  assert.equal(f.lines.length, 1)
+  assert.equal(f.lines[0]?.reason, "replaced")
+  assert.ok(Number.isFinite(f.lines[0]?.goneMs))
+  const latest = f.earlier()
+  await assert.rejects(f.read({ ...latest, before: { base: 0, blocks: 9999999 } }))
+  assert.equal(f.lines.at(-1)?.reason, "blocks-after-end")
+  assert.equal(f.lines.at(-1)?.suppressed, 249)
+  f.reader.released(f.id)
+  await assert.rejects(f.read(latest), { message: HISTORY_VIEW_EXPIRED })
+  assert.equal(f.lines.at(-1)?.reason, "released")
+  const record = randomUUID()
+  await assert.rejects(f.read({ kind: "part", offset: 0, record }), { message: HISTORY_READ_EXPIRED })
+  assert.equal(f.lines.at(-1)?.reason, "record")
+  for (const value of [first.token, latest.token, record, "9999999"]) assert.ok(!JSON.stringify(f.lines).includes(value))
+})
+
+test("coalesce foreground and passive successes and never echo a read exception", async t => {
+  const f = fixture(t)
+  for (let i = 0; i < 100; i++) {
+    await f.read(head)
+    await f.read({ kind: "snapshot" })
+  }
+  assert.equal(f.lines.length, 4)
+  const error = new Error(privateText)
+  await withHostClient("gateway:desktop:fixture", async () => {
+    await assert.rejects(f.reader.read(f.id, head, async () => { throw error }), e => e === error)
+  })
+  assert.equal(f.lines.at(-1)?.reason, "read")
+  assert.equal(f.lines.at(-1)?.suppressed, 198)
+})
+
+test("the three prior roster aliases still read and the fourth replacement explains expiration", async t => {
+  const f = fixture(t)
+  const first = f.earlier()
+  const rotate = (limited: boolean) => f.reader.capture({ ...f.view, nativeAgents: { agents: [], limited } })
+  rotate(true)
+  rotate(false)
+  rotate(true)
+  assert.ok((await f.read(first)).data)
+  assert.equal(f.lines[0]?.source, "prior-roster")
+  rotate(false)
+  await assert.rejects(f.read(first), { message: HISTORY_VIEW_EXPIRED })
+  assert.equal(f.lines.at(-1)?.reason, "roster-replaced")
+  for (let i = 0; i < 260; i++) f.reader.capture({ ...f.view, revision: i + 2 })
+  await assert.rejects(f.read(first), { message: HISTORY_VIEW_EXPIRED })
+  assert.equal(f.lines.at(-1)?.reason, "unknown-view", "the expiry cache is bounded")
+})
+
+test("a multipart answer logs its handoff once, a page above the limit never logs delivery", async t => {
+  const f = fixture(t)
+  f.view.blocks = [{ type: "text", text: "x".repeat(600_000) }]
+  let frame = await f.read(head)
+  assert.notEqual(frame.next, null)
+  while (frame.next !== null) frame = await f.read({ kind: "part", record: frame.record, offset: frame.next })
+  assert.deepEqual(f.lines.map(line => line.reason), ["multipart", "multipart"])
+  f.view.revision++
+  f.view.blocks = [{ type: "text", text: "界".repeat(710_000) }]
+  const oversized = await f.read(head)
+  assert.equal(oversized.data, "")
+  assert.equal(f.lines.length, 3)
+  assert.equal(f.lines.at(-1)?.reason, "page-limit")
+})
+
+test("a missing listing, missing placement and changed enrollment refuse at distinct gates", async t => {
+  const f = fixture(t)
+  f.owner.summary = () => undefined
+  await assert.rejects(f.read(head), { message: PEER_REFUSALS.sharing })
+  f.owner.summary = () => f.view
+  const placement = f.owner.store.journalPlacement
+  f.owner.store.journalPlacement = () => undefined
+  await assert.rejects(f.read(head), { message: PEER_REFUSALS.sharing })
+  f.owner.store.journalPlacement = placement
+  await withHostClient("gateway:desktop:fixture", async () => {
+    await assert.rejects(readPeerChunk(f.access, f.id, head, async () => {
+      f.owner.enrollment = privateText + "-changed"
+      return { record: privateText, offset: 0, data: privateText, next: null }
+    }), AdmissionRefusedError)
+  })
+  assert.deepEqual(f.lines.map(line => [line.stage, line.reason]), [
+    ["owner.access", "unlisted"], ["owner.access", "unplaced"], ["owner.recheck", "grant-changed"],
+  ])
+})
+
+test("another conversation can trigger idle pruning without replacing the selected revision", async t => {
+  const f = fixture(t)
+  const first = f.earlier()
+  const later = Date.now() + 11 * 60_000
+  t.mock.method(Date, "now", () => later)
+  f.reader.capture({ ...f.view, session: { ...f.view.session, id: randomUUID() } })
+  await assert.rejects(f.read(first), { message: HISTORY_VIEW_EXPIRED })
+  assert.equal(f.lines[0]?.reason, "idle")
+  assert.equal(f.lines[0]?.goneMs, 0)
+})
