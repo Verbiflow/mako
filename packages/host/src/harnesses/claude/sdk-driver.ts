@@ -1,3 +1,4 @@
+import { HARNESS_TURN } from "../../contracts/live-actions.js"
 import type { ProviderFailureEvidence } from "../../contracts/provider-failure-evidence.js"
 import { providerCall, providerTextEvidence, providerExitEvidence, failureEvidenceOf, HostFailureError, ProviderFailureError } from "../../contracts/provider-failure.js"
 import type { ChildProcess } from "node:child_process"
@@ -1112,7 +1113,7 @@ export function createClaudeSdkDriver(
         live.closed ||
         live.finishing ||
         live.state.status !== "running" ||
-        live.state.nativeRunId !== input.expectedRunId
+        (live.state.nativeRunId ?? HARNESS_TURN) !== input.expectedRunId
       )
         return {
           kind: "not-accepted",
@@ -1136,7 +1137,9 @@ export function createClaudeSdkDriver(
           uuid,
           session_id: live.state.nativeId,
           parent_tool_use_id: null,
-          priority: "now",
+          // `next`: read at the agent's next step, between tool calls, so the command it's running and an approval it
+          // waits on stay as they are. `now` would abort the step it lands in (`aborted_tools`).
+          priority: "next",
           message: { role: "user", content },
         })
         live.steered = true

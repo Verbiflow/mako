@@ -12,17 +12,15 @@ import "./lib/scratch-git.mjs"
 //   it came only after the turn (turn end);
 // - stop: how long until the turn is no longer running, and whether the
 //   command's output ever reached the model;
-// - lands: what Mako does with a message the person sends into the turn
-//   (`SteerCapability.landing`: the harness's own steer, that steer when it's
-//   confirmed within `STEER_LANDS_MS`, else a stop and the message sent as the
-//   next one), and how long until the model heard it.
+// - lands: a message the person sends into the turn through Mako's host
+//   (`LiveConversations.act`), which goes in through the harness's own steer:
+//   when its receipt came, whether the turn went on (Mako never stopped it),
+//   and when the model heard it.
 //
 // Cursor has no stand-in for its model: `--cursor` runs it on the person's
 // sign-in, copied into a scratch home, against its real model. `--lands` runs
-// only that kind, and fails a message the model hears only once the command
-// returned: with its output, or after the sleep would have ended. That's what
-// a message waiting behind the turn does, 11 s after it was sent; one landed
-// in the turn is heard in under a second. CI runs it on the harnesses it
+// only that kind, and fails a message whose turn Mako stopped, or one the model
+// never heard in the turn it was sent into. CI runs it on the harnesses it
 // installs.
 //
 //   npx tsx --tsconfig tsconfig.app.json scripts/probe-steer-semantics.ts [<harness>...] [--cursor] [--lands] [--evidence <dir>]
@@ -90,6 +88,8 @@ interface Probe {
   outcome?: string
   heard: Heard[]
   turnEnded?: number
+  /** `lands`: why Mako stopped the turn the message was sent into, if it did. */
+  stoppedFor?: string
   events: LiveDriverEvent[]
 }
 
@@ -174,9 +174,8 @@ async function probe(harness: string, kind: Probe["kind"], sandbox: Sandbox, dri
 }
 
 /**
- * The person's message into the running turn through Mako's own host (`LiveConversations.act`), which lands it by the
- * harness's `landing`: its own steer, that steer once confirmed within `STEER_LANDS_MS`, or a stop and the message as
- * the next one (whose process a harness that ends it on Stop opens again). Read from what the model is asked next.
+ * The person's message into the running turn through Mako's own host (`LiveConversations.act`), which sends it through
+ * the harness's own steer. Read from what the model is asked next.
  */
 async function hosted(harness: string, raw: ProviderLiveDriver, sandbox: Sandbox, env: NodeJS.ProcessEnv, modeId: string | undefined, nonce: string, result: Probe, began: () => number, close: () => Promise<void>): Promise<Probe> {
   const driver: ProviderLiveDriver = { ...raw, start: (cwd, options) => raw.start(cwd, admitted(harness, { ...options, mcpSnapshot: options.mcpSnapshot ?? (async () => ({ cwd, generatedAt: Date.now(), servers: [], providers: [] })) }, { env })) }
@@ -205,11 +204,11 @@ async function hosted(harness: string, raw: ProviderLiveDriver, sandbox: Sandbox
     result.acted = Date.now() - began()
     const receipt = await owner.act(id, { kind: "steer", id: randomUUID(), requestId: first, text: `${nonce}: before you answer, say you heard this.`, attachments: [] })
     result.answered = Date.now() - began()
-    const steering = raw.steering
-    result.outcome = `${steering.kind === "supported" ? steering.landing ?? "native" : "none"}, ${receipt.state.kind}`
+    result.outcome = receipt.state.kind
     const settleBy = Date.now() + 90_000
     while (Date.now() < settleBy && !result.heard.some((heard) => heard.steered)) await delay(50)
     result.turnEnded = Date.now() - began()
+    result.stoppedFor = owner.snapshot(id)?.requests.find((request) => request.id === first)?.interruption?.reason
     if (process.env["PROBE_DEBUG"]) {
       const held = owner.snapshot(id)
       console.log(JSON.stringify({ session: { status: held?.session.status, connection: held?.session.connection, error: held?.session.error, lastStop: held?.session.lastStop }, requests: held?.requests.map((request) => ({ text: request.text.slice(0, 40), status: request.status, error: request.error, interruption: request.interruption?.reason })) }, null, 1))
@@ -237,10 +236,9 @@ function verdict(run: Probe): string {
   if (run.kind === "stop")
     return `stop at ${seconds(run.acted)}: answered ${seconds(run.answered)}, turn ended ${seconds(run.turnEnded)}; the command ${run.heard.some((heard) => heard.slept) ? "finished and its output reached the model" : "never reported its output"}`
   if (run.kind === "lands") {
-    const index = run.heard.findIndex((candidate) => candidate.steered)
-    const heard = run.heard[index]
-    const waited = !heard || heard.at >= SLEEP_S * 1000 || run.heard.slice(0, index + 1).some((candidate) => candidate.slept)
-    return `${waited ? "FAILED, not heard while the command ran: " : ""}sent at ${seconds(run.acted)} (${run.outcome}): the model heard it ${heard ? `at ${seconds(heard.at)}, ${seconds(heard.at - run.acted!)} after it was sent, ${heard.slept ? "with" : "without"} the command's output` : "never"}`
+    const heard = run.heard.find((candidate) => candidate.steered)
+    const failed = run.stoppedFor ? `FAILED, Mako stopped the turn for it (${run.stoppedFor}): ` : !heard || run.outcome !== "accepted" ? "FAILED, not heard in its turn: " : ""
+    return `${failed}sent at ${seconds(run.acted)}, ${run.outcome} at ${seconds(run.answered)}: the model heard it ${heard ? `at ${seconds(heard.at)}, ${seconds(heard.at - run.acted!)} after it was sent, ${heard.slept ? "with" : "without"} the command's output` : "never"}`
   }
   const firstSteered = run.heard.findIndex((heard) => heard.steered)
   const where = firstSteered === -1 ? "never in this turn" : firstSteered === 0 ? "in the very next model request" : `in model request ${firstSteered + 1} after the command`
@@ -373,9 +371,8 @@ async function cursorProbe(kind: "steer" | "stop" | "lands" | "steer-held" | "la
 }
 
 /**
- * The person's message into a running Cursor turn through Mako's own host, which lands it by `confirm`: Cursor's own
- * steer when it confirms delivery within `STEER_LANDS_MS`, else a stop and the message as the next one. Read from the
- * conversation's transcript as the host keeps it, polled.
+ * The person's message into a running Cursor turn through Mako's own host, which sends it through Cursor's own steer
+ * and waits for Cursor's answer. Read from the conversation's transcript as the host keeps it, polled.
  */
 async function cursorHosted(held: boolean, sleepS: number, raw: ProviderLiveDriver, project: string, env: NodeJS.ProcessEnv): Promise<string> {
   const driver: ProviderLiveDriver = { ...raw, start: (cwd, options) => raw.start(cwd, admitted("cursor", { ...options, mcpSnapshot: options.mcpSnapshot ?? (async () => ({ cwd, generatedAt: Date.now(), servers: [], providers: [] })) }, { env })) }
@@ -405,7 +402,7 @@ async function cursorHosted(held: boolean, sleepS: number, raw: ProviderLiveDriv
     }
     const restarted = owner.snapshot(id)?.requests.find((request) => request.id === first)?.interruption?.reason === "steered"
     const s = (ms: number | undefined) => ms === undefined ? "never" : `${(ms / 1000).toFixed(1)} s`
-    return `lands${held ? "-held" : ""}: ${receipt.state.kind} ${s(answered)} after it was sent, ${restarted ? "its turn stopped and the message sent next" : "Cursor's own steer"}; the model answered it ${s(heard)} after it was sent`
+    return `lands${held ? "-held" : ""}: ${restarted ? "FAILED, its turn stopped and the message sent next; " : ""}${receipt.state.kind} ${s(answered)} after it was sent, through Cursor's own steer; the model answered it ${s(heard)} after it was sent`
   } finally {
     await owner.stop()
     await Promise.resolve(raw.close(id)).catch(() => {})

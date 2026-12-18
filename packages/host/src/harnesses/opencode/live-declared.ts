@@ -58,8 +58,8 @@ export interface OpenCodeDriverDependencies {
 }
 
 // Measured 2026-11-03 (`scripts/probe-steer-semantics.ts`): steered 4 s into a 15 s command, the model heard it
-// 11.1 s later, once the command returned; a Stop ended the turn in 0.1 s. The person's steer restarts it.
-export const OPENCODE_STEERING = { kind: "supported", lands: "step", landing: "restart", hears: "at its next step, once the command it's running returns", via: "A prompt sent while the session is busy is read at its next step." } as const
+// 11.1 s later, once the command returned; a Stop ended the turn in 0.1 s. The command runs to its end.
+export const OPENCODE_STEERING = { kind: "supported", lands: "step", hears: "at its next step, once the command it's running returns", via: "A prompt sent while the session is busy is read at its next step." } as const
 export const OPENCODE_SIDE_QUESTIONS = { kind: "native", via: "`session.generate`, which answers from the session's context without adding to its history, with the side conversation's earlier exchanges ahead of each follow-up." } as const
 
 /**

@@ -10,6 +10,11 @@ export const LiveActionInputSchema = z.lazy(() => z.discriminatedUnion("kind", [
     text: z.string().min(1).max(1_000_000),
     displayText: z.string().max(1_000_000).optional(),
     attachments: z.array(PromptAttachmentSchema).max(100),
+    /**
+     * The person's "interrupt and send": the running turn stops and these words go as the next message, at once, rather
+     * than into the turn at the agent's next step. Older hosts drop the field and steer it as any.
+     */
+    interrupt: z.literal(true).optional(),
   }),
   z.object({
     kind: z.literal("steer-queued"),

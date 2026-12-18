@@ -185,10 +185,10 @@ export const HARNESS_CONTRACT = {
   steer: {
     area: "turns", label: "Steer",
     asks: "A message sent into the running turn: how it reaches the agent, and when the agent hears it.",
-    declared: "`live.steering` (`hears`, `landing`)",
+    declared: "`live.steering` (`hears`)",
     proof: "session flows `steer`; decode pairs `steered-shell`; `scripts/probe-steer-semantics.ts`",
     read: ({ definition: { live } }) => live.steering.kind !== "supported" ? driverAbsent(live.steering)
-      : implemented(`${live.steering.via} Heard ${live.steering.hears}.${live.steering.landing === "restart" ? " The person's message stops the turn and goes as the next one." : live.steering.landing === "confirm" ? " One not confirmed at once stops the turn and goes as the next one." : ""}`),
+      : implemented(`${live.steering.via} Heard ${live.steering.hears}.`),
   },
   interrupt: {
     area: "turns", label: "Interrupt and Stop",

@@ -25,8 +25,9 @@ export const CURSOR_PREFETCH_VIA = "The SDK's child, spawned as a session spawns
 // returned 136 s later, then delivered. The SDK answers a steer it holds
 // when its run ends (`revert_to_followup`), and its words go as the next
 // message: the queued one it came from is put back, else the client sends it. On 2026-11-03 a cloud Thread's steer
-// was held 88 s, to its turn's end: the person's steer that isn't delivered within a second restarts the turn.
-export const CURSOR_STEERING = { kind: "supported", lands: "interrupt", landing: "confirm", answersOnEnd: true, hears: "at once, cutting a running command short; a running subagent finishes first", via: "A message sent while a run works cuts a running command short and the model continues with it; a running subagent finishes first. One the run ends before taking goes as the next message." } as const
+// was held 88 s, to its turn's end. Its receipt waits for that answer: Mako never sends the words a second way while
+// Cursor still holds them.
+export const CURSOR_STEERING = { kind: "supported", lands: "interrupt", answersOnEnd: true, hears: "at once, cutting a running command short; a running subagent finishes first", via: "A message sent while a run works cuts a running command short and the model continues with it; a running subagent finishes first. One the run ends before taking goes as the next message." } as const
 
 /**
  * Every declaration of Cursor's driver but those its session code answers itself (`driver.ts`, loaded by the first
