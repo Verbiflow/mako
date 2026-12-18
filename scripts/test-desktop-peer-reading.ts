@@ -521,10 +521,11 @@ async function pair(t: TestContext, count = 1, options: {
       router = await launch(windows)
       await t.waitFor(() => assert.ok(router.has(row.conversation)))
     },
-    offline: async (ready?: string) => {
+    offline: async (ready?: string, beforeLaunch?: () => void) => {
       owner.close()
       state.quiet = true
       await router.dispose()
+      beforeLaunch?.()
       router = await launch(windows)
       await t.waitFor(() => assert.ok(router.has(ready ?? (catalog.has("listed-parent") ? row.conversation : sibling.conversation))))
     },
@@ -1287,8 +1288,8 @@ test("a cold missing grant withholds overflow until membership returns and revoc
 test("route age hides offline overflow on the quiet desktop even without another listing", async t => {
   const d = await pair(t, 102)
   await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(d.row.conversation))))
-  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() })
-  await d.offline()
+  // Let the online router cancel its real save timer before installing the offline clock.
+  await d.offline(d.row.conversation, () => t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() }))
   const rows = () => d.router.summaries().find(item => item.session.id === d.row.conversation)?.fins?.length
   assert.equal(rows(), 102)
   t.mock.timers.tick(SYNC_WINDOW_MS + 1)
