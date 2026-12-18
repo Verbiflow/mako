@@ -58,7 +58,7 @@ function group(): Group {
 }
 
 /** Both a cold click and the idle pass include every owner, even those with older Threads. */
-function include(target: Group, key: string, row: AcpConversation, account?: Account) {
+function include(target: Group, key: string, row: AcpConversation, account?: Account, matching?: ProjectCandidates) {
   if (row.elsewhere) {
     target.listed = true
     const place = owner(row, account)
@@ -67,6 +67,7 @@ function include(target: Group, key: string, row: AcpConversation, account?: Acc
     // For a new draft prefer an owner that actually answered over a catalog row alone.
     // Never replace an existing draft’s source or treat a live answer as permission.
     const live = row.kind === "live" && !!row.hydrated && !place.offline
+    matching?.listed(place, row.key, live)
     if (!held || (held.place.offline && !place.offline) || (live && !held.live))
       target.devices.set(place.source.device, { place, live })
   } else if (row.kind === "live" && row.session.nativeId && projectPathKey(row.cwd) === key) {
@@ -107,11 +108,8 @@ function* recentProjects(rows: AcpState["conversations"], account: Account, thre
   for (const id in rows) {
     const row = rows[id]!
     const key = projectPathKey(row.elsewhere ? row.rail?.project?.folder ?? row.cwd : row.cwd)
-    include(get(key), key, row, account)
-    if (row.elsewhere) {
-      const place = owner(row, account)
-      if (place) matching.listed(place, row.key)
-    } else if (row.kind === "live" && row.cwd) matching.local(folderMap(row.cwd) ?? row.cwd)
+    include(get(key), key, row, account, matching)
+    if (!row.elsewhere && row.kind === "live" && row.cwd) matching.local(folderMap(row.cwd) ?? row.cwd)
     // A worktree spelling must still block fallback to an unrelated local folder on a cold or warm click.
     if (row.elsewhere && projectPathKey(row.cwd) !== key) get(projectPathKey(row.cwd)).listed = true
     if (++count % 256 === 0) yield
@@ -170,8 +168,8 @@ export function prepareRecentProjects() {
     if (rows === railAcpStore.get().conversations && threads === threadsStore.get().threads && next === account && mapping === worktreesStore.get().folderMap) return
     mapping = worktreesStore.get().folderMap
     if (account?.status !== "signed-in" || next?.status !== "signed-in" || next.connection !== "connected" ||
-        account.account.id !== next.account.id || account.device.id !== next.device.id ||
-        !links.current(place => availableProject(place, railAcpStore.get(), next))) links.clear()
+        account.account.id !== next.account.id || account.device.id !== next.device.id) links.clear()
+    else links.retain(place => availableProject(place, railAcpStore.get(), next))
     clear()
     rows = railAcpStore.get().conversations
     threads = threadsStore.get().threads
