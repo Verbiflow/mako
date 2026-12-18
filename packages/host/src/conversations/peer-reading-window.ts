@@ -795,7 +795,7 @@ export class PeerReadingWindow {
             continue
           }
           if (!job.earlier && !job.recheck && held && (held.complete || held.bounded) && held.revision === readingRevision(job.row)) continue
-          if ((job.earlier || !this.#options.roster || job.row.parent) && !this.#store.room(!!job.earlier)) {
+          if ((job.earlier || !this.#options.roster || job.row.parent) && !this.#store.room(!!job.earlier, held)) {
             if (selected) this.diagnostics.turn(job, "selectionBlocked")
             this.#park(job, !!job.earlier)
             this.diagnostics.transition("dropped", job, "disk")
@@ -1100,6 +1100,7 @@ export class PeerReadingWindow {
     job.prefix = undefined
     const outputs = job.row === row && !job.opened && page.outputs?.length ? enrollment : undefined
     const saved = this.#store.save(job.id, row, page, Date.now(), job.earlier, outputs, attempt.stats, prefix)
+    if (saved?.reclaim) this.#prune = 0
     if (confirmed && saved?.headBytes)
       job.prefix = { epoch, stamp: saved.stamp, token, pages: saved.pages, headBytes: saved.headBytes, mask, enrollment }
     // A listing can catch up to a revision we have already saved. Keep our

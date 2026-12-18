@@ -617,8 +617,9 @@ on the matching trace. A trimmed source can also reduce the outstanding span.
 Record these states separately.
 
 - With both `complete` and `bounded` clear, the copy is partial.
-- With `bounded` set and `complete` clear, a storage limit stopped backfill.
-  A 64-page copy can hold fewer than 5,120 entries.
+- With `bounded` set and `complete` clear, an oversized page stopped this revision.
+  For temporary storage pressure, check `diskBlocked`, `waitingDisk` and
+  `diskResumed`. A partial copy can continue when space returns.
 - With `complete` set, `bounded` clear and no outstanding entries, the saved
   revision is complete. Check its freshness separately.
 
