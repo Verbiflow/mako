@@ -159,15 +159,32 @@ four conversations kept resident because a window recently read them.
 The separate SQLite file is capped at 512 MiB. It uses a write-ahead log so an independent
 reader can hold a snapshot without blocking withdrawal. If that reader pins the log, the
 cache stops admitting write batches at 16 MiB until SQLite can recycle the log without waiting.
-The last batch can take it over that threshold. Older reads stop at half capacity to reserve
-room for newest pages. A copy holds at most 64 pages and 4 MiB of display data, with 512 KiB
-per page. A copy is complete only when the owner has no earlier page. If a limit stops the read,
-the saved suffix stays readable and marked partial.
-Restarting or reconnecting does not retry the same copy at its limit. A new revision can
-start a new copy. No unexpired copy is evicted to make space. The store retains message text,
-plans and display markers.
-Original records, raw tool inputs and outputs, attachment bytes and source paths, queued requests,
-controls and routing proofs stay out of display pages. Pruning reclaims at most one copy per event loop turn.
+The last batch can take it over that threshold. Older reads leave half the file for
+newest pages. Before admitting another older page, the store also reserves room in the
+older half for a second copy of comparable size. It counts the current copy's display
+bytes plus 512 bytes per page for indexing and leaves 1 MiB for the next writes.
+A page still has to fit in 512 KiB. No unexpired copy is evicted to make space.
+
+A copy follows the owner's cursor until there are no earlier entries. If the shared
+budget runs out, its saved suffix stays readable and partial. Space returning can
+let that same boundary advance. An oversized page stops that revision across restarts.
+Copies that stopped at the former 64-page or 4 MiB limit keep their saved pages.
+Opening them offline requires no owner contact. Online, a fresh owner head must
+match the epoch, revision, display bytes and coordinates before the new token can
+continue at the saved cursor. A changed history without a current prefix proof
+starts again at the newest page.
+
+The store retains message text, plans and display markers. Original records, raw tool
+inputs and outputs, attachment bytes and source paths, queued requests, controls and
+routing proofs stay out of display pages. Reading an earlier page seeks to its saved
+position without accumulating previous pages in memory. A reader keeps the newest
+page and up to 2,048 recent entry positions for detail reads. A single range answer
+fits within 16,777,216 UTF-16 code units and 65,536 entries. A larger refresh leaves
+an earlier cursor. These limits do not restrict how far a reader can page back.
+
+Replacement gives the new history a separate span of page positions in the same
+transaction that invalidates old readers. Pruning frees up to eight discarded,
+retired or expired pages per turn, including after a restart.
 
 Removing a copy clears its refusal and retires its pages in one transaction. A competing
 writer can prevent that commit. A reader already holding an older database open can also
@@ -394,7 +411,7 @@ revisions, gap, hidden edit, missing commit, cold view, native page or another
 writer advancing the cursor costs a fresh first page. Identical newest text alone
 cannot prove that older messages stayed the same.
 
-Once updates settle, ordinary backfill can again reach the copy limit. An offline open
+Once updates settle, ordinary backfill can finish the copy if space permits. An offline open
 shows the last saved view and may trail the last text seen live. Devices
 that never overlap online cannot exchange new text through this local cache.
 
