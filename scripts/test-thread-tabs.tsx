@@ -239,6 +239,24 @@ assert.equal(stripTabTitle(lone, true, undefined), sessionTabTitle(lone), "a Thr
   assert.equal(threadTitle(remote), undefined, "a remote name is never imported into this computer's store")
   hydrateLiveSummaries([summary], true)
   assert.match(strip(), />First prompt prefix</)
+  // The first row of a partial update can leave every name unchanged. A later one
+  // in the same batch can rename, replace or remove a Thread without a new revision.
+  const neighbor = { ...summary, session: { ...summary.session, id: randomUUID() }, threadId: randomUUID(), sessionId: randomUUID(), threadTitle: "Other project" }
+  listLive([neighbor])
+  assert.equal(threadTitle(neighbor.threadId), neighbor.threadTitle)
+  const renamed = { ...summary, threadTitle: "Review upload retries" }
+  listLive([neighbor, renamed])
+  assert.equal(threadTitle(remote), renamed.threadTitle, "a later rename in one listing reaches the rail")
+  assert.match(strip(), />Review upload retries</)
+  const replacement = { ...renamed, threadId: randomUUID(), sessionId: randomUUID() }
+  listLive([neighbor, replacement])
+  assert.equal(threadTitle(remote), undefined, "a change of identity retires the old index entry even if the words match")
+  assert.equal(threadTitle(replacement.threadId), renamed.threadTitle)
+  listLive([neighbor, { ...replacement, threadTitle: undefined }])
+  assert.equal(threadTitle(replacement.threadId), undefined)
+  unlistLive([id, neighbor.session.id])
+  listLive([summary])
+  assert.equal(threadTitle(remote), summary.threadTitle)
   const other = { ...summary, sessionId: second, session: { ...summary.session, id: randomUUID(), title: "Separate session" } }
   listLive([other])
   assert.equal(palette().length, 1)

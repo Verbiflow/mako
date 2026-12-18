@@ -224,7 +224,7 @@ export function sameAcpPresence(
 export type SessionOwner = SessionPaths & { worked: number }
 
 /** The native sessions a conversation stands for, by harness, native ID and path. */
-export type SessionPaths = Pick<AcpPresence, "harness" | "nativeId" | "title" | "threadPath" | "nativePaths">
+export type SessionPaths = Pick<AcpPresence, "harness" | "nativeId" | "title" | "threadId" | "sessionId" | "threadPath" | "nativePaths">
 
 /**
  * Every conversation's native sessions, closed ones included: a conversation
@@ -236,6 +236,8 @@ export const selectSessionOwners = railDerived((state: AcpState): SessionOwner[]
   Object.values(state.conversations).filter((conversation) => !conversation.elsewhere).map((conversation) => ({
     harness: conversation.harness,
     nativeId: conversation.kind === "live" ? conversation.session.nativeId : undefined,
+    threadId: conversation.threadId,
+    sessionId: conversation.sessionId,
     title: conversation.title,
     threadPath: conversation.threadPath,
     nativePaths: conversation.nativePaths,
@@ -252,6 +254,8 @@ export function sameSessionOwners(left: SessionOwner[], right: SessionOwner[]): 
       return (
         candidate?.harness === owner.harness &&
         candidate.nativeId === owner.nativeId &&
+        candidate.threadId === owner.threadId &&
+        candidate.sessionId === owner.sessionId &&
         candidate.title === owner.title &&
         candidate.threadPath === owner.threadPath &&
         candidate.worked === owner.worked &&
@@ -279,7 +283,7 @@ export function readsThreadRefs(
 }
 
 /** Preserve native references while choosing one row for an app-owned conversation. */
-export function canonicalThreadRefs<T extends { path: string; harness?: string; nativeId?: string; identity?: string; title?: string }>(
+export function canonicalThreadRefs<T extends { path: string; harness?: string; nativeId?: string; identity?: string; title?: string; threadId?: string; sessionId?: string }>(
   refs: T[],
   conversations: SessionPaths[],
   pinned: string[]
@@ -296,7 +300,8 @@ export function canonicalThreadRefs<T extends { path: string; harness?: string; 
     identityOf.set(ref.path, key)
   }
   const hidden = new Set<string>()
-  const titles = new Map<string, string>()
+  const placed = new Map<string, SessionPaths>()
+  const moved = new Map<string, string>()
   for (const conversation of conversations) {
     // Rows are aliases of a conversation when they share the catalog identity
     // of a row it recorded. Two stores can share a native ID (a Cursor agent
@@ -319,14 +324,17 @@ export function canonicalThreadRefs<T extends { path: string; harness?: string; 
         ? conversation.threadPath
         : aliases[0])
     for (const path of aliases) if (path !== representative) hidden.add(path)
-    // A conversation that moved between sessions keeps its own name: the
-    // store each move wrote titles its file from the replayed first prompt.
-    if (conversation.title && representative && new Set(own).size > 1)
-      titles.set(representative, conversation.title)
+    // The owner publishes the journal's title even after closing. A single visible
+    // file can still have a longer prompt preview or the name from before a move.
+    if (conversation.title && conversation.threadId && conversation.sessionId)
+      placed.set(conversation.sessionId, conversation)
+    else if (conversation.title && representative && new Set(own).size > 1)
+      moved.set(representative, conversation.title)
   }
   return refs.flatMap((ref) => {
     if (hidden.has(ref.path)) return []
-    const title = titles.get(ref.path)
-    return [title ? { ...ref, title } : ref]
+    const owner = ref.sessionId && placed.get(ref.sessionId)
+    const title = owner && owner.threadId === ref.threadId ? owner.title : moved.get(ref.path)
+    return [title && title !== ref.title ? { ...ref, title } : ref]
   })
 }

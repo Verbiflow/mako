@@ -263,6 +263,11 @@ rename, a name given at creation, an automatically generated title or the first 
 own `title` stays separate. A rename changes the listing even if no Session revision changes. Clearing a name
 publishes the fallback again.
 
+For a Session with a journal, the owner's rail takes the fallback from that journal, including after the
+Session closes. The catalog can have a longer preview of the prompt or an older title from before a harness
+switch. Both the Thread and Session IDs must match for the journal to name a catalog row. A late catalog
+refresh or a partial list of native files then leaves the name the same on both computers.
+
 The receiving desk indexes those names by Thread ID alongside the live list. Opening a reading copy keeps the
 listed name. Reconnecting refreshes it, and removing the listing drops it. There is no second copy in the local
 Thread store and no name request per row. The rail, its filter, a lone tab, the palette and notifications read
