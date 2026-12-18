@@ -485,6 +485,71 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   assert.equal(runPlaceStore.get().device, undefined)
   assert.equal(runPlaceStore.get().project?.devices[0]?.folder, foreign)
   stopPreparing()
+  // A fresh window may not get an idle slice until long after the rail is visible.
+  // Neither a slow receipt index nor an unrelated slow owner should block proof.
+  {
+    const savedScheduler = globalThis.scheduler
+    const steps: SchedulerPostTaskCallback[] = []
+    Object.assign(globalThis, { scheduler: { postTask: (run: SchedulerPostTaskCallback) => steps.push(run) } })
+    const slow = listed(20001, 0, "/work/history")
+    const unknown = listed(20002, 0, "/work/unmatched")
+    const index = Promise.withResolvers<number[]>()
+    const owner = Promise.withResolvers<string | null>()
+    const lookups: string[] = []
+    const firstProof = Promise.withResolvers<string>()
+    let hints = 0
+    Object.assign(window.mako!, {
+      projectHints: () => { hints++; return index.promise },
+      projectLink: ({ folder }: { folder: string }, local: string) => {
+        lookups.push(folder)
+        if (folder !== foreign) return owner.promise
+        assert.equal(local, home)
+        return firstProof.promise
+      },
+    })
+    const tasks = async () => {
+      while (steps.length) steps.shift()!()
+      await new Promise<void>(resolve => setImmediate(resolve))
+    }
+    const history = "D:/work/history"
+    threadsStore.set({ threads: [here, { ...here, cwd: history }] })
+    const managed = listed(20004, 0, "/Users/someone/.mako/projects/other")
+    const summaries = { [managed.key]: managed, [slow.key]: slow, [unknown.key]: unknown, remote: first, second }
+    acpStore.set({ conversations: summaries })
+    const close = prepareRecentProjects()
+    acpStore.set({ conversations: { ...summaries } })
+    assert.equal(steps.length, 1, "synchronous listings share one visible task")
+    await tasks()
+    assert.deepEqual(lookups, [slow.rail.project.folder, foreign], "two direct comparisons before the managed root")
+    assert.equal(projectLinks.get().rows.size, 0, "pending checks cannot group by name")
+    firstProof.resolve(home)
+    await tasks()
+    assert.equal(projectLinks.get().rows.get(first.key), key, "verified rows appear before idle and without waiting for unrelated checks")
+    assert.equal(projectLinks.get().rows.size, 2)
+    assert.deepEqual(lookups, [slow.rail.project.folder, foreign, managed.rail.project.folder])
+    assert.equal(hints, 1)
+    const late = listed(20003, 0, foreign)
+    acpStore.set({ conversations: { ...summaries, [late.key]: late } })
+    await tasks()
+    assert.equal(projectLinks.get().rows.get(late.key), key, "a later sibling joins the verified heading")
+    assert.equal(lookups.length, 3, "a relist shares both completed and pending comparisons")
+    assert.equal(hints, 1, "an unchanged receipt query stays in flight")
+    owner.resolve(null)
+    index.resolve([])
+    await tasks()
+    assert.equal(projectLinks.get().rows.size, 3, "a refused unrelated root stays separate")
+    acpStore.set({ conversations: { remote: { ...first, quietSince: now } } })
+    assert.equal(projectLinks.get().rows.size, 0, "withdrawal revokes the verified group before the next task")
+    await tasks()
+    assert.equal(lookups.length, 3, "a quiet owner cannot supply proof")
+    acpStore.set({ conversations: summaries })
+    close()
+    await tasks()
+    assert.equal(lookups.length, 3, "a closed window leaves no scheduled reads")
+    Object.assign(globalThis, { scheduler: savedScheduler })
+    acpStore.set({ conversations: { remote: first, second } })
+    threadsStore.set({ threads: [] })
+  }
   mock.timers.reset()
   assert.equal(idle, undefined, "leaving the window cancels queued preparation")
   const previous = acp.open

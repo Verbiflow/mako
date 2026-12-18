@@ -24,7 +24,7 @@ import { peerPage, peerSnapshot, type Earlier, type PeerReadingRow } from "@mako
 import { PeerReadingStore, ReadingBusy, readingId } from "@mako/host/conversations/peer-reading-store"
 import { setImmediate as turn } from "node:timers/promises"
 import { PeerReadingWindow, type PeerReadingOptions } from "@mako/host/conversations/peer-reading-window"
-import { CopyHistory, type CopyCapture } from "@mako/host/contracts/copy-history"
+import { CopyHistory } from "@mako/host/contracts/copy-history"
 import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
 import { HistoryRecords, PAGE_ITEMS } from "@mako/host/contracts/history-pages"
 import { HISTORY_VIEW_EXPIRED, LIVE_HISTORY_CHUNK_CHARS, LiveHistoryReadSchema, readHistoryParts, type LiveHistoryRead, type LiveHistoryPage } from "@mako/host/contracts/live-history"
@@ -514,7 +514,7 @@ function open(t: TestContext, folder: string, options: Omit<PeerReadingOptions, 
   return cache
 }
 
-function capture(cache: PeerReadingWindow, row: PeerReadingRow): Promise<CopyCapture | null> {
+function capture(cache: PeerReadingWindow, row: PeerReadingRow) {
   return cache.capture(row, { conversationId: row.conversation, harness: row.harness, createdAt: row.activity, waiting: [], waitingChanges: 0 })
 }
 
@@ -571,6 +571,39 @@ test("viewer diagnostics distinguish a missed turn, an aborted reply and a saved
   assert.equal(totals.reset, 1)
   assert.equal(totals.revisionOnly, 1)
   assert.equal(totals.missed, 2)
+  const progress = same.find(line => line.stage === "progress")
+  assert.ok(progress)
+  assert.deepEqual([progress.streamSeen, progress.dispatchedHead, progress.dispatchedEarlier, progress.missed],
+    [false, 4, 2, 2])
+  assert.deepEqual([progress.supersededEarlier, progress.savedEarlier, progress.reset, progress.peakPages, progress.entries],
+    [1, 1, 1, 2, 80])
+})
+
+test("copy progress survives detail suppression within the active log budget", async t => {
+  const advance = clock(t)
+  const lines = viewerLog(t)
+  const owner = new LiveHistoryReader()
+  const rows = Array.from({ length: 40 }, () => ({ ...listed(), busy: true as const, live: { epoch: "first", revision: 1 } }))
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async (key, input) => owner.read(key.conversation, input, async () => snapshot(rows.find(r => r.thread === key.thread)!)),
+  })
+  for (const row of rows) cache.update(row)
+  for (const _ of rows) await advance(500)
+  cache.close()
+  const progress = lines.filter(line => line.stage === "progress")
+  assert.equal(new Set(progress.map(line => line.trace)).size, 6)
+  assert.equal(progress.length, 6)
+  assert.ok(lines.length <= 25)
+  assert.equal(lines.at(-1)?.dispatchedHead, rows.length)
+  for (const line of progress) {
+    assert.match(String(line.trace), /^[a-f0-9]{12}$/)
+    assert.deepEqual([line.streamSeen, line.dispatchedHead, line.entries, line.queuedEarlier, line.reset], [true, 1, 1, 0, 0])
+  }
+  const text = JSON.stringify(lines)
+  for (const row of rows) {
+    for (const value of [row.thread, row.conversation, row.session, readingId(row), "line 0"]) assert.ok(!text.includes(value))
+  }
 })
 
 test("viewer logs count expiry and refusal without exposing inbound identifiers, values or errors", async t => {
@@ -3258,4 +3291,79 @@ for (const same of [true, false])
     await advance(10_000)
     assert.deepEqual(calls, ["snapshot", "earlier", "snapshot", "snapshot"])
     assert.equal((await capture(cache, next))?.snapshot.base?.total, same ? 161 : 80)
+  })
+
+for (const change of ["exact", "ahead", "unconfirmed", "enrollment", "mask", "second report", "multipart", "withdrawn", "idle", "gap", "queued"] as const)
+  test(`an unopened busy Thread handles a delayed listing with ${change} evidence`, async t => {
+    const advance = clock(t)
+    const lines = viewerLog(t)
+    const path = folder(t)
+    const owner = new LiveHistoryReader()
+    const row = { ...listed(), busy: true as const, displayRevision: 1 }
+    let source = { ...snapshot(row, 401), revision: 2 }
+    const pending = Promise.withResolvers<void>()
+    const calls: string[] = []
+    let enrollment = "viewer"
+    let mask = {}
+    let authorized = true
+    const host = new HostStopping()
+    host.masked = text => text
+    host.maskVersion = () => mask
+    await host.run(async () => {
+      const cache = open(t, path, {
+        authorized: () => authorized, enrollment: () => enrollment,
+        read: async (key, input) => {
+          calls.push(input.kind)
+          const frame = await owner.read(key.conversation, input, async () => source, undefined, undefined, undefined,
+            undefined, change === "unconfirmed" ? undefined : "scope")
+          if (input.kind === "earlier") {
+            await pending.promise
+            if (change === "multipart") return { ...frame, data: frame.data.slice(0, 20), next: 20 }
+          }
+          return frame
+        },
+      })
+      cache.update(row)
+      await advance()
+      if (change !== "queued") await advance(500)
+      const next = { ...row, revision: "two", displayRevision: change === "ahead" ? 3 : 2,
+        busy: change === "idle" ? undefined : row.busy }
+      cache.update(next)
+      if (change === "second report") cache.update({ ...next, revision: "three", displayRevision: 3 })
+      if (change === "enrollment") enrollment = "other"
+      if (change === "mask") mask = {}
+      if (change === "withdrawn") authorized = false
+      if (change === "gap") cache.reconnect()
+      pending.resolve()
+      await advance(500)
+      assert.deepEqual(calls, change === "queued" ? ["snapshot"] : ["snapshot", "earlier"])
+      if (change === "withdrawn") assert.equal(await capture(cache, next), null)
+      authorized = true
+      const saved = await capture(cache, next)
+      assert.equal(saved?.journal.revision, 2)
+      assert.equal(saved.snapshot.base?.total, change === "exact" ? 160 : 80)
+      if (change === "queued" || change === "ahead") {
+        cache.close()
+        const progress = lines.find(line => line.stage === "progress")
+        assert.ok(progress)
+        assert.deepEqual([progress.missed, progress.dispatchedEarlier, progress.supersededEarlier, progress.reset],
+          change === "queued" ? [1, 0, 0, 0] : [0, 1, 1, 0])
+      }
+      if (change !== "exact") return
+      const old = source
+      source = { ...old, revision: 3, blocks: old.blocks.with(-1, { type: "text", text: "changed" }) }
+      advancePrefix(old, source, changedEntryStart(old.blocks, source.blocks))
+      const later = { ...next, revision: "three", displayRevision: 3 }
+      cache.update(later)
+      await advance(9000)
+      assert.deepEqual(calls, ["snapshot", "earlier", "snapshot"])
+      assert.equal((await capture(cache, later))?.snapshot.base?.total, 160)
+      await advance(500)
+      assert.equal((await capture(cache, later))?.snapshot.base?.total, 240)
+      cache.close()
+      const progress = lines.find(line => line.stage === "progress")
+      assert.ok(progress)
+      assert.deepEqual([progress.finishedEarlier, progress.savedEarlier, progress.priorAsked, progress.priorCovered],
+        [1, 2, 1, 1])
+    })
   })

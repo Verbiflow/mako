@@ -274,11 +274,14 @@ and the saved generation and cursor must still match at dispatch and at the disk
 This also stops two windows from appending the same page twice. The ordinary queue,
 byte budget and refresh schedule still apply.
 
-A changed listing cancels that work with one exception. For a busy Thread listed directly
-by its owner, a single report catching up to a revision already seen live in the same
-epoch can let a dispatched older frame finish. The viewer checks access again before
-saving it to the original view. It asks for no further parts or pages of that view.
-A second change, a quiet device, a gap, a withdrawal or a replacement cancels the read.
+A changed listing cancels that work unless a single report catches up to a
+revision the direct owner already confirmed for a busy Thread. With a live
+stream the revision and epoch must match that stream. Without one, the verified
+head must itself have supplied that exact revision, epoch and token for the
+saved generation. In both cases only a dispatched older frame can finish. The
+viewer checks access again before saving it to the original view. It asks for
+no further parts or pages of that view. A report ahead of that evidence, a
+second change, a quiet device, a gap, a withdrawal or a replacement cancels the read.
 A suspended Fin has to reacquire its newest page if live updates overtook its cursor.
 
 Within one revision the same epoch and newest display page let the viewer resume
@@ -403,8 +406,27 @@ transfers report total frames and bytes once. Subsequent parts keep their own ca
 `Viewer totals` counts work across the window, including Fins, dropped observations,
 missed and renewed turns, cancellations, replacements and depth resets. A summary runs
 on the first event after a minute and at close, without a timer. Each interval reserves
-up to 24 detail lines each for active Threads, other work and problems. Fin dispatches
+up to 24 lines each for active Threads, other work and problems. Fin dispatches
 contribute to counters only. `suppressed` counts detail lines omitted by these budgets.
+
+Six of the active lines are reserved for `Viewer progress`, one per sampled busy
+direct Thread. Match only on the random local `trace` across consecutive windows.
+For an unopened Thread, compare the timing and depth with the read-only
+observations. Leave attribution open when multiple traces fit or sampling missed it.
+`streamSeen` means the viewer had a live revision during the sample. It does
+not establish whether a window was open.
+
+- `queuedEarlier` and `missed` with no `dispatchedEarlier` indicate waiting
+  work replaced before a turn. A listing can arrive sooner than the next turn.
+- Compare `supersededEarlier`, `expired` and `savedEarlier` with dispatches.
+  `finishedEarlier` counts saves that finished across a listing update.
+- Compare `priorAsked` and `priorCovered` for evidence requested and matched
+  before a write. A match by itself does not establish a save.
+- `replaced` includes one-page replacements. Only `reset` counts a drop from
+  multiple pages to one. `peakPages`, `pages` and `entries` measure the peak
+  and last successful write in that interval. Zero means no recorded write.
+
+A dispatch and its outcome can fall in different intervals.
 Missing detail alone cannot establish that a request never ran. No reading key, owner
 identifier, cursor, revision value, page content or exception text is needed.
 

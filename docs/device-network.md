@@ -49,7 +49,7 @@ Reopening checks the account. Sending checks the selected owner again. A draft s
 device picker has no verified owner generation, so the person must choose the device again. A pending
 start stays with its receipt. Only a definite refusal returns its contents to the original draft.
 
-While the desk is idle it indexes the rail and local catalog already in memory. It prepares projects at
+The desk indexes the rail and local catalog already in memory. At idle it prepares projects at
 work first, then those active in the last seven days, newest first. A newer prompt or snapshot counts
 even when the last listing is older. Once work stops, the entry expires just after seven days of inactivity. Expiry
 only clears that shortcut. All folders, files and drafts stay where they are. Changes to the listing,
@@ -285,7 +285,13 @@ repeat an earlier comparison. Each replacement still needs its own owner confirm
 Listed Threads with a saved page or a sharing refusal keep that heading but cannot confirm
 the link or use a sibling's permissions. Each Thread keeps its device badge, worktree and
 destination for Files and Changes. **+** starts a
-local draft and still offers the other device. The desk checks plausible pairs at idle. A folder name
+local draft and still offers the other device.
+
+A connected desktop starts checking headings as soon as it has scanned the current listing
+for ambiguous roots. It shares that scan with the idle project index. It checks up to two
+candidates at a time, starting with visible local matches. A confirmed heading can appear
+while a different owner or a local receipt lookup is still pending. Until each match is
+verified, the separate headings retain their own Threads and controls. A folder name
 can narrow the search but cannot establish a match. Both desktops must confirm the current account,
 placement and the complete set of relative repository paths and origins. **Open here** saves a local
 private mapping to the local folder and a digest of the account, both devices and roots, and that set.

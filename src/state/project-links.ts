@@ -39,7 +39,7 @@ function publish(confirmed: Connection[]) {
 // A regular project called Automations must not make the two personal folders ambiguous.
 const candidateName = (path: string) => looksLikePersonalRuns(path) ? "Mako/Chats/Automations" : workspaceName(path).toLowerCase()
 
-/** Narrow the idle pass to plausible pairs. A name can rule out work, never prove identity. */
+/** Narrow the roster to plausible pairs. A name can rule out work, never prove identity. */
 function candidates(prepared: ReadonlySet<string>, selected: ReadonlySet<string>) {
   const locals = new Map<string, string>()
   const peers = new Map<string, { place: ProjectDevice; rows: string[]; priority: number }>()
@@ -96,29 +96,44 @@ function candidates(prepared: ReadonlySet<string>, selected: ReadonlySet<string>
 
 export type ProjectCandidates = ReturnType<typeof candidates>
 
-/** One read at a time, once per stable placement. No network work on render or clicks. */
+/** Check each stable placement once. No network work on render or clicks. */
 export function checkProjectLinks() {
   let epoch = 0
   let active: Connection[] = []
-  let shown: Connection[] = []
+  const shown = new Map<string, Connection>()
+  let hintRead: { key: string; result: Promise<number[]> } | undefined
   let previous = ""
   const prepared = new Set<string>()
   const answers = new Map<string, Promise<string | null>>()
   const address = ({ local, place }: Connection) => JSON.stringify([local, place.folder, place.source])
+  const heading = ({ local, place }: Connection) => JSON.stringify([local, place.folder, place.source.device])
+  // Batch simultaneous results. Always read the current roster here, so a
+  // withdrawal between two replies also takes effect before publication.
+  let queued = false
+  const update = () => {
+    if (queued) return
+    queued = true
+    queueMicrotask(() => {
+      queued = false
+      publish(active.flatMap(pair => shown.get(heading(pair)) ?? []))
+    })
+  }
   const clear = () => {
     ++epoch
     previous = ""
     active = []
     prepared.clear()
     answers.clear()
-    shown = []
-    publish(shown)
+    hintRead = undefined
+    shown.clear()
+    publish([])
   }
   return {
     clear,
     candidates: () => candidates(prepared, new Set(active.map(({ place }) => place.view ?? place.source.conversation))),
     recheck(conversation?: string) {
       epoch++
+      hintRead = undefined
       previous = ""
       if (!conversation) answers.clear()
       else {
@@ -144,12 +159,11 @@ export function checkProjectLinks() {
         previous = ""
         ++epoch
       }
-      // A new comparison can still be pending while the old result is on screen.
-      const visible = shown.filter(pair => test(pair.place))
-      if (visible.length !== shown.length) {
-        shown = visible
-        publish(shown)
-      }
+      // A live sibling can supersede a catalog row. Its predecessor's proof
+      // counts only while that exact placement remains available.
+      const before = shown.size
+      for (const [key, pair] of shown) if (!test(pair.place)) shown.delete(key)
+      if (before !== shown.size) publish([...shown.values()])
     },
     async check(device: string, pairs: Connection[]) {
       if (!hasBridge() || !getMako().projectLink || !pairs.length) return clear()
@@ -164,33 +178,68 @@ export function checkProjectLinks() {
       previous = stamp
       active = pairs
       const mine = ++epoch
-      const keys = pairs.map(address)
-      const keep = new Set(keys)
+      const keep = new Set(pairs.map(address))
       for (const key of answers.keys()) if (!keep.has(key)) answers.delete(key)
       // Only an unmatched root needs a receipt hint. A managed peer can name
       // our original checkout and a matched local candidate already needs proof.
-      const unknown = pairs.filter(({ local, place }) => !local && !/[\\/]\.mako[\\/]projects[\\/]/i.test(place.folder))
-      const missing = new Set(unknown)
-      if (unknown.length) {
+      const ready = pairs.filter(pair => pair.local)
+      const unknown: Connection[] = []
+      for (const pair of pairs) if (!pair.local) {
+        if (/[\\/]\.mako[\\/]projects[\\/]/i.test(pair.place.folder)) ready.push(pair)
+        else unknown.push(pair)
+      }
+      const hints = async () => {
+        if (!unknown.length || !getMako().projectHints) return []
         const roots = unknown.map(({ place }) => ({ device: place.source.device, folder: place.folder }))
         const scope = { account: pairs[0]!.place.source.account, device, roots }
-        const hints = await getMako().projectHints?.(scope).catch(() => [])
-        if (epoch !== mine) return
-        for (const index of hints ?? []) missing.delete(unknown[index]!)
+        const key = JSON.stringify(scope)
+        if (hintRead?.key === key) return hintRead.result
+        const result = getMako().projectHints(scope).catch(() => [])
+        hintRead = { key, result }
+        const indices = await result
+        if (hintRead?.result === result) hintRead = undefined
+        return indices
       }
-      const confirmed: Connection[] = []
-      for (const [index, pair] of pairs.entries()) {
-        const key = keys[index]!
+      const present = new Set(pairs.map(heading))
+      for (const key of shown.keys()) if (!present.has(key)) {
+        shown.delete(key)
+        update()
+      }
+      const compare = async (pair: Connection) => {
+        const key = address(pair)
         const { folder, source } = pair.place
-        if (missing.has(pair)) continue
         const read = answers.get(key) ?? getMako().projectLink({ folder, source }, pair.local).catch(() => null)
         answers.set(key, read)
         const linked = await read
         if (epoch !== mine) return
-        if (linked) confirmed.push({ ...pair, local: linked })
+        const group = heading(pair)
+        if (linked) {
+          const held = shown.get(group)
+          const result = { ...pair, local: linked }
+          if (held && JSON.stringify(held) === JSON.stringify(result)) return
+          shown.set(group, result)
+          update()
+        } else if (shown.delete(group)) update()
       }
-      shown = confirmed
-      publish(shown)
+      // Two independent checks can progress even when one owner is slow.
+      // Start visible pairs before managed roots and the receipt-only tail.
+      const hinted = hints().then(indices => {
+        if (epoch !== mine) return
+        const matched = new Set(indices)
+        for (const [index, pair] of unknown.entries()) {
+          if (matched.has(index)) ready.push(pair)
+          else if (shown.delete(heading(pair))) update()
+        }
+      })
+      let next = 0
+      const worker = async () => {
+        while (epoch === mine) {
+          if (next === ready.length) await hinted
+          if (epoch !== mine || next === ready.length) return
+          await compare(ready[next++]!)
+        }
+      }
+      await Promise.all([worker(), worker()])
     },
   }
 }
