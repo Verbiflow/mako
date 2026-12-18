@@ -353,3 +353,46 @@ test("a fresh roster preserves a quiet Fin's place among waiting first pages", a
   assert.ok(calls.at(-1)! <= 90_000)
   assert.ok(logs.some(line => line.stage === "window" && Number(line.oldestHeadMs) > 10_000))
 })
+
+test("a prune can make room for a smaller waiting copy behind a batch of larger ones", async t => {
+  const large = Array.from({ length: 9 }, row), small = row(), victim = row(), second = row()
+  const reader = new LiveHistoryReader()
+  const snapshots = new Map([...large, small, victim, second].map(key => {
+    const snapshot = source(key, key === victim || key === second ? 1 : 81)
+    if (large.includes(key)) snapshot.blocks = snapshot.blocks.with(-1, { type: "text", text: "v".repeat(16_000) })
+    return [key.thread, snapshot] as const
+  }))
+  let available = 0, checks = 0
+  t.mock.method(PeerReadingStore.prototype, "room", (earlier: boolean, held?: { bytes: number }) => {
+    if (!earlier) return true
+    checks++
+    return available > (held?.bytes ?? 0)
+  })
+  const calls: string[] = []
+  const { window, logs, tick } = setup(t, async (key, input) => {
+    if (large.some(item => item.thread === key.thread)) calls.push("large " + input.kind)
+    if (key.thread === small.thread) calls.push("small " + input.kind)
+    return reader.read(key.conversation, input, async () => snapshots.get(key.thread)!)
+  })
+  for (const key of [victim, second, ...large, small]) {
+    window.update(key)
+    await tick(500)
+    await tick(500)
+  }
+  assert.deepEqual(calls, [...large.map(() => "large snapshot"), "small snapshot"])
+  calls.length = 0
+  available = 8192
+  window.remove(victim)
+  for (let i = 0; i < 15; i++) await tick(1000)
+  window.diagnostics.flush()
+  assert.deepEqual(calls, ["small snapshot", "small earlier"])
+  assert.equal(logs.at(-1)?.waitingDisk, large.length)
+  const at = checks
+  await tick(60_000)
+  assert.equal(checks, at)
+  available = Infinity
+  window.remove(second)
+  for (let i = 0; i < 25; i++) await tick(1000)
+  assert.equal(calls.filter(call => call === "large snapshot").length, large.length)
+  assert.equal(calls.filter(call => call === "large earlier").length, large.length)
+})

@@ -629,17 +629,29 @@ export class PeerReadingWindow {
   #resumeDisk(): void {
     for (const group of this.#disk) {
       if (!group.freedThrough) continue
-      const entry = group.waiting.entries().next().value
-      // One failed check covers the whole class until another prune. A
-      // rejected write cannot rejoin on the strength of the same deletion.
-      if (!entry || entry[1] > group.freedThrough || !this.#store.room(group.earlier)) {
+      // A full file blocks the whole class. Otherwise check each copy's
+      // current reserve. A large copy must not strand smaller ones behind it.
+      if (group.earlier && group.waiting.size > 1 && !this.#store.room(true)) {
         group.freedThrough = 0
         continue
       }
-      this.#queueHead(entry[0])
-      this.diagnostics.count("diskResumed")
-      this.#schedule()
-      return
+      let examined = 0
+      for (const [job, turn] of group.waiting) {
+        if (turn > group.freedThrough) break
+        if (this.#store.room(group.earlier, this.#store.head(job.id))) {
+          this.#queueHead(job)
+          this.diagnostics.count("diskResumed")
+          this.#schedule()
+          return
+        }
+        if (!group.earlier) break
+        // Rotate a blocked copy beyond this prune's watermark. Bound
+        // SQLite work per turn even if an entire roster is waiting.
+        group.waiting.delete(job)
+        group.waiting.set(job, ++this.#turn)
+        if (++examined === 8) return this.#schedule()
+      }
+      group.freedThrough = 0
     }
   }
 

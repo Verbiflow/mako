@@ -94,7 +94,9 @@ rest of the backlog.
 
 When storage pressure blocks a page, the viewer drops the cursor and keeps
 the job off the queue. On a prune that frees space, it checks availability
-for newest and earlier pages separately. Eligible jobs rejoin through a
+for newest and earlier pages separately. It checks the current space owed
+to each copy, rotating past up to eight blocked copies per turn so smaller
+copies can still advance. Eligible jobs rejoin through a
 fresh newest read at the usual pace. A blocked write cannot trigger itself.
 Withdrawal, sign-out and revocation remove waiting jobs too.
 
