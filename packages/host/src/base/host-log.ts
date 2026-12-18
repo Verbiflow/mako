@@ -9,6 +9,7 @@ import {
   type LogLevel,
 } from "@mako/sessions/process-log"
 import { hostCorrelation } from "./host-client.js"
+import { safeCorrelation } from "../contracts/correlation.js"
 import { topic } from "./topic.js"
 import { maskWritten } from "./written-mask.js"
 
@@ -140,13 +141,11 @@ export function installHostLog(
 
 // Old clients can send free-form correlation values. Keep those on the wire only.
 // An explicit ID belongs to a nested call, so never substitute the outer ID when it is invalid.
-const requestId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-
 function requestFields(fields?: HostLogFields): HostLogFields | undefined {
   const explicit = fields?.correlationId
   const id = explicit === undefined ? hostCorrelation() : String(explicit)
   if (id === undefined) return fields
-  if (requestId.test(id)) return explicit === undefined ? { ...fields, correlationId: id } : fields
+  if (safeCorrelation(id)) return explicit === undefined ? { ...fields, correlationId: id } : fields
   if (explicit === undefined) return fields
   const clean = { ...fields }
   delete clean.correlationId

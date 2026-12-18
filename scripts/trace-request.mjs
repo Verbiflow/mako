@@ -41,12 +41,16 @@ const codes = new Set(`
   passing activity sessions heartbeat advertisement running deleted ssh live claim create find boot resume
   pause renew status delete bad-request unauthorized conflict fenced unsupported-version restarting internal
   closed quiet stopped duplicate quota transient resume-blocked in-use unset client-left transport
+  send receive handle carried device copy fallback sign grant recovery receipt prepare checkpoint
+  adopted existing heard kept-here legacy opened recovered reread transferred unsigned unused used waiting
+  folder handed-off stopping connect continue follow fork join probe restore save start-ahead stop watch http
+  host.live-start-on-device host.live-fork host.live-file host.live-range host.move-stay host.live-fin
 `.trim().split(/\s+/))
 const labels = ["level", "scope", "service", "op", "route", "stage", "outcome", "reason", "page", "turn", "next",
-  "skipped", "mode", "source"]
+  "skipped", "mode", "source", "delivery", "target"]
 const flags = ["complete", "bounded", "sameHead", "revisionChanged", "reused", "afterFailure"]
 const counts = ["attempt", "status", "ms", "elapsedMs", "pages", "entries", "bytes", "suppressed",
-  "depth", "items", "goneMs", "count", "admitMs", "sendMs", "runtimeMs", "lastSignalAgeMs", "readers", "lagMs",
+  "depth", "items", "goneMs", "count", "repeats", "passive", "admitMs", "sendMs", "runtimeMs", "lastSignalAgeMs", "readers", "lagMs",
   "frames", "queueMs", "previousPages", "heads", "earlier", "missed", "renewed", "headsRead",
   "repositories", "files", "withheld", "blobs", "reused", "ineligible", "duplicates", "overLimit"]
 const timestamp = z.union([z.number().int(), z.iso.datetime({ offset: true }).transform(Date.parse)])
