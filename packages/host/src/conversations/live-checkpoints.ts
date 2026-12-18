@@ -36,8 +36,11 @@ const SLOW_CAPTURES = 2
 
 /** Turns kept open for reading their files; each holds one object reader. */
 const OPEN_TURNS = 4
-/** A closing capture's read of the live files: still reading, fixed (and when), or overlapped by the next turn's agent. */
-type ClosingCapture = { state: "reading" | "fixed" | "overlapped"; at?: number }
+/**
+ * A closing capture's read of the live files: still reading, fixed (and when), or overlapped by the next turn's agent;
+ * `read` settles once it no longer reads.
+ */
+type ClosingCapture = { state: "reading" | "fixed" | "overlapped"; at?: number; read: Promise<void> }
 /** The dispatching turn as its checkpoint judges it (`begin`): what a report of its tools does, and what its submission waits on. */
 interface TurnStart {
   request: string
@@ -248,6 +251,11 @@ export class LiveCheckpoints {
     }
     const release = this.hold(resident)
     const began = Date.now()
+    // A closing capture of the turn before still reading may read after this turn's own capture: what this agent writes
+    // before that read is fixed would be the earlier turn's `after`, so its writes wait for that read too.
+    const reading = [...this.endings.get(resident) ?? []].filter((ending) => ending.state === "reading")
+    let priorRead = reading.length === 0
+    const endingsRead = Promise.all(reading.map((ending) => ending.read)).then(() => { priorRead = true })
     let heldAt: number | undefined
     /** When the agent may first have written before the checkpoint held the workspace, and how Mako knows. */
     let went: { at: number; by: "write" | "tool" } | undefined
@@ -273,24 +281,27 @@ export class LiveCheckpoints {
       if (generation === resident.generation)
         this.setBefore(resident, request.id, { kind: "unavailable", timedOut: true, reason: firstReason(by) }, true)
     }
-    // What a write waits on: the checkpoint holding the workspace, at most the wait. A turn that writes nothing keeps its
-    // checkpoint however long the capture takes.
+    // What a write waits on: this turn's checkpoint holding the workspace and the turn before's closing read fixed, at
+    // most the wait. A turn that writes nothing keeps both however long the captures take.
+    const writable = Promise.all([held, endingsRead])
+    const fixed = () => heldAt !== undefined && priorRead
     let open = () => {}
     const writes = new Promise<void>((resolve) => (open = resolve))
     const timer = setTimeout(open, wait)
-    void held.finally(() => {
+    void writable.finally(() => {
       clearTimeout(timer)
       open()
     })
+    /** A write let go before both were fixed: whichever wasn't can hold it. */
     const wrote = () => {
       const at = Date.now()
       this.overlapEndings(resident, at)
-      wentFirst("write", at)
+      if (heldAt === undefined) wentFirst("write", at)
     }
     const holding = this.writeHolding(resident)
     if (holding) {
-      const unhold = holding.holds.hold(holding.binding, { until: writes, frozen: () => heldAt !== undefined, wrote })
-      void held.finally(unhold)
+      const unhold = holding.holds.hold(holding.binding, { until: writes, frozen: fixed, wrote })
+      void writable.finally(unhold)
       this.starting.set(resident, {
         request: request.id, held: true,
         acted: () => {},
@@ -305,7 +316,7 @@ export class LiveCheckpoints {
         },
         submits: async () => {
           await writes
-          if (heldAt === undefined) wrote()
+          if (!fixed()) wrote()
         },
       })
     }
@@ -376,11 +387,17 @@ export class LiveCheckpoints {
     const snapshots = this.host.dependencies.workspaceSnapshots
     if (!snapshots) return
     const release = this.hold(resident)
-    const read = this.reading(resident)
+    const reading = this.reading(resident)
     const endings = this.endings.get(resident) ?? new Set<ClosingCapture>()
     this.endings.set(resident, endings)
-    const ending: ClosingCapture = { state: "reading" }
+    let readOver = () => {}
+    const ending: ClosingCapture = { state: "reading", read: new Promise<void>((resolve) => (readOver = resolve)) }
     endings.add(ending)
+    /** Its read of the live files is fixed, or it ended: the person's steer and the next agent's held writes may go. */
+    const read = () => {
+      reading()
+      readOver()
+    }
     const cwd = resident.snapshot.session.cwd
     const began = Date.now()
     void snapshots
