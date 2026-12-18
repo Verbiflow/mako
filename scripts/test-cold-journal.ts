@@ -8,6 +8,7 @@ import { test } from "node:test"
 import { DeviceIdSchema, MoveIdSchema } from "@mako/host/contracts/thread-execution"
 import { SYNC_WINDOW_MS } from "@mako/host/contracts/sync-window"
 import { planColdJournal, validateColdJournalRestore, type ColdJournalInput } from "@mako/host/conversations/cold-journal-plan"
+import { RANGE_LAYOUT } from "@mako/host/conversations/journal-append-ranges"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { openReadOnly } from "@mako/sessions/read-only-sqlite"
 import { ThreadStore } from "@mako/host/threads/store"
@@ -106,6 +107,21 @@ test("only a complete staged reconstruction replays the original journal, and ne
     assert.equal(validateColdJournalRestore(expected, { ...staged, enrollment: "another" }), false)
     assert.deepEqual(await replay(staged), await replay(input))
     assert.equal(planColdJournal(staged).state, "keep")
+  }))
+
+test("a settled journal can keep the exact range layout, with no pending patches", () =>
+  fixture((input, file) => {
+    const original = manifest(input)
+    edit(file, RANGE_LAYOUT.join(";"))
+    const expected = manifest(input)
+    assert.notEqual(expected.retained, original.retained)
+    assert.equal(validateColdJournalRestore(expected, input), true)
+    edit(file, "INSERT INTO block_append_ranges VALUES (0, 0, '[0,[]]')")
+    assert.equal("manifest" in planColdJournal(input), false)
+    edit(file, "DELETE FROM block_append_ranges; DROP TRIGGER block_append_ranges_delete")
+    assert.equal("manifest" in planColdJournal(input), false)
+    edit(file, "CREATE TRIGGER block_append_ranges_delete AFTER DELETE ON block_appends BEGIN SELECT 1; END")
+    assert.equal("manifest" in planColdJournal(input), false)
   }))
 
 test("payload edits, retained state changes and incomplete journals invalidate a local match", () =>

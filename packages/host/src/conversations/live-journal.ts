@@ -60,6 +60,7 @@ import { foldMakoLog, MAKO_LOG_SCHEMA, makoFacts, makoLogDifference, type MakoLo
 import { baseKeptBecause, baseKeptOnceHeld, refreshedFacts, sourceOfPage, storedBase } from "./base-source.js"
 import { RECLAIM_MIN_BYTES, journalOpened, type Reclaimed } from "./journal-reclaim.js"
 import { topic } from "../base/topic.js"
+import { appendRows, prepareRangeWrite } from "./journal-append-ranges.js"
 import type { JournalWriteOp, JournalWriter, JournalWrites } from "./journal-writer.js"
 import { cutOffRequests, mergedBaseSteps } from "./stream-merging.js"
 import { errorMessage } from "../base/error-message.js"
@@ -527,9 +528,9 @@ export function* journalRowSteps(db: DatabaseSync, withLog: boolean): Steps<Jour
     if (rows.length < ROWS_PER_STEP) break
     yield
   }
-  const appends = db.prepare("SELECT block_id, value FROM block_appends ORDER BY block_id, sequence").all().map((value) => {
+  const appends = appendRows(db, false).all().map(value => {
     const row = AppendRowSchema.parse(value)
-    return { block: row.block_id, value: AppendValueSchema.parse(JSON.parse(row.value)) }
+    return { block: row.block_id, value: decodeAppend(row) }
   })
   const base = yield* baseRowSteps(db)
   const { requests, order } = yield* requestRowSteps(db)
@@ -542,22 +543,7 @@ export function* journalRowSteps(db: DatabaseSync, withLog: boolean): Steps<Jour
 
 function assembledBlocks(rows: JournalRows) {
   const { blocks } = rows
-  const tails = new Map<number, AppendValue[]>()
-  for (const { block, value } of rows.appends) {
-    const parts = tails.get(block) ?? []
-    parts.push(value)
-    tails.set(block, parts)
-  }
-  for (const [index, parts] of tails) {
-    let block = blocks[index]
-    for (const part of parts) {
-      if (part.kind === "text" && (block?.type === "text" || block?.type === "thinking"))
-        block = { ...block, text: block.text + part.text }
-      else if (part.kind === "tool" && block?.type === "tool") block = growTool(block, part.growth)
-      else throw new Error("Journal append has no matching block")
-    }
-    if (block) blocks[index] = block
-  }
+  for (const { block, value } of rows.appends) blocks[block] = applyAppend(blocks[block], value)
   return blocks
 }
 
@@ -648,13 +634,66 @@ function inOrder(requests: LiveRequest[], order: readonly string[]): void {
 const AppendRowSchema = z.lazy(() => z.object({
   block_id: z.number().int().nonnegative(),
   value: z.string(),
+  patch: z.string().nullable(),
 }))
-/** A text block's new end, stored as a JSON string, or what a tool block's input and output gained. */
-const AppendValueSchema = z.lazy(() => z.union([
+const GrowthSchema = z.lazy(() => z.union([
   z.string().transform((text) => ({ kind: "text" as const, text })),
   ToolGrowthSchema.transform((growth) => ({ kind: "tool" as const, growth })),
 ]))
-type AppendValue = z.infer<typeof AppendValueSchema>
+const RangePatch = z.lazy(() => z.tuple([z.int().nonnegative(), z.array(z.tuple([z.int().nonnegative(), z.int().nonnegative()]))]))
+
+function decodeAppend(row: z.infer<typeof AppendRowSchema>) {
+  return {
+    payload: GrowthSchema.parse(JSON.parse(row.value)),
+    patch: row.patch === null ? undefined : RangePatch.parse(JSON.parse(row.patch)),
+  }
+}
+type AppendValue = ReturnType<typeof decodeAppend>
+
+function appendValue(before: Entry | undefined, block: Entry, growth?: ToolGrowth) {
+  if (!before || before.id !== block.id || before.record !== block.record || before.at !== block.at) return
+  let payload: string | ToolGrowth
+  if (growth && block.type === "tool" && before.type === "tool") payload = growth
+  else if ((block.type === "text" || block.type === "thinking") && before.type === block.type) {
+    if (block.model !== before.model || block.usage !== before.usage) return
+    if (block.type === "text" && before.type === "text" && block.phase !== before.phase) return
+    if (block.text.length === before.text.length && block.stream === before.stream) return
+    if (!continues(block.text, before.text)) return
+    payload = block.text.slice(before.text.length)
+  } else return
+
+  const value = JSON.stringify(payload)
+  const prior = before.stream, next = block.stream
+  if (prior === next) return { value, patch: null }
+  // Only byte ranges within the same stream qualify. A new source, a
+  // database reference or a removed reference needs a whole block.
+  if (!prior?.ranges || !next?.ranges || prior.file !== next.file || prior.rows || next.rows) return
+  let keep = 0
+  while (keep < prior.ranges.length && keep < next.ranges.length) {
+    const a = prior.ranges[keep]!, b = next.ranges[keep]!
+    if (a !== b && (a[0] !== b[0] || a[1] !== b[1])) break
+    keep++
+  }
+  if (keep === prior.ranges.length && keep === next.ranges.length) return { value, patch: null }
+  return { value, patch: JSON.stringify([keep, next.ranges.slice(keep)]) }
+}
+
+function applyAppend(before: Entry | undefined, part: AppendValue): Entry {
+  const { payload, patch } = part
+  let block: Entry
+  if (payload.kind === "text" && (before?.type === "text" || before?.type === "thinking"))
+    block = { ...before, text: before.text + payload.text }
+  else if (payload.kind === "tool" && before?.type === "tool") block = growTool(before, payload.growth)
+  else throw new Error("Journal append has no matching block")
+  if (patch) {
+    const [keep, tail] = patch
+    const stream = block.stream
+    if (!stream?.ranges || stream.rows || keep > stream.ranges.length) throw new Error("Journal append has no matching stream")
+    block.stream = { ...stream, ranges: stream.ranges.slice(0, keep).concat(tail) }
+  }
+  return block
+}
+
 const ProgressSchema = z.lazy(() => z.object({ revision: z.number().int().nonnegative() }))
 /** The `prompted` row: when the person last sent a request here, or null for never, and how many requests it read. */
 const PromptedRowSchema = z.lazy(() => z.object({ at: z.number().nonnegative().nullable(), requests: z.number().int().nonnegative() }))
@@ -973,6 +1012,7 @@ export class LiveJournal implements Sleeper {
   private carried?: readonly MakoLogEvent[]
   private readonly path: string
   private readonly appends = new Map<number, number>()
+  private rangeWrite?: StatementSync
   /** Mako's log folded, once read; a failed commit drops it so the next reads it again. */
   private log?: MakoLogState
   /** Journals written before `options` had its own row keep it in metadata until their next commit. */
@@ -1135,6 +1175,7 @@ export class LiveJournal implements Sleeper {
         }
       }
       this.statements.clear()
+      this.rangeWrite = undefined
       connection.close()
     } catch (error) {
       hostWarn("journal", "a journal at rest couldn't close its connection", { path: this.path, error: errorMessage({ error }) })
@@ -1279,15 +1320,10 @@ export class LiveJournal implements Sleeper {
       const before = previous.blocks[index]
       if (block === before) continue
       const count = this.appends.get(index) ?? 0
-      const growth = grown?.get(index)
-      if (count < 128 && growth && block.type === "tool" && before?.type === "tool") {
+      const delta = count < 128 ? appendValue(before, block, grown?.get(index)) : undefined
+      if (delta !== undefined) {
         this.pager.detach("blocks", index)
-        ops.push(["append", index, count, JSON.stringify(growth)])
-        counts.set(index, count + 1)
-      } else if (count < 128 && (block.type === "text" || block.type === "thinking") && before?.type === block.type && before.id === block.id &&
-        block.text.length > before.text.length && continues(block.text, before.text)) {
-        this.pager.detach("blocks", index)
-        ops.push(["append", index, count, JSON.stringify(block.text.slice(before.text.length))])
+        ops.push(["append", index, count, delta.value, delta.patch])
         counts.set(index, count + 1)
       } else {
         this.pager.detach("blocks", index, block)
@@ -1759,26 +1795,14 @@ export class LiveJournal implements Sleeper {
         const before = previous?.blocks[index]
         if (block === before) continue
         const count = this.appends.get(index) ?? 0
-        const growth = grown?.get(index)
-        if (next.session.status === "running" && count < 128 && growth && block.type === "tool" && before?.type === "tool") {
+        const delta = next.session.status === "running" && count < 128 ? appendValue(before, block, grown?.get(index)) : undefined
+        if (delta !== undefined) {
           this.pager.detach("blocks", index)
-          append.run(index, count, JSON.stringify(growth))
-          counts.set(index, count + 1)
-        } else if (
-          next.session.status === "running" &&
-          count < 128 &&
-          (block.type === "text" || block.type === "thinking") &&
-          before?.type === block.type &&
-          before.id === block.id &&
-          block.text.length > before.text.length &&
-          continues(block.text, before.text)
-        ) {
-          this.pager.detach("blocks", index)
-          append.run(
-            index,
-            count,
-            JSON.stringify(block.text.slice(before.text.length))
-          )
+          append.run(index, count, delta.value)
+          if (delta.patch !== null) {
+            this.rangeWrite ??= prepareRangeWrite(this.db)
+            this.rangeWrite.run(index, count, delta.patch)
+          }
           counts.set(index, count + 1)
         } else writeBlock(index)
       }
@@ -1851,6 +1875,7 @@ export class LiveJournal implements Sleeper {
     } catch (error) {
       // SQLite rolls a full disk, an I/O error or a busy lock back itself, and a ROLLBACK then would throw over why.
       if (this.db.isTransaction) this.db.exec("ROLLBACK")
+      this.rangeWrite = undefined // The transaction may have rolled back creation of the table.
       this.log = undefined
       this.carried = undefined
       // What the rows hold is no longer known: the next write of the base writes each.
@@ -2212,7 +2237,6 @@ function journalRows(connection: () => DatabaseSync, appends: () => ReadonlyMap<
   let on: DatabaseSync | undefined
   let base: ReturnType<DatabaseSync["prepare"]> | undefined
   let block: ReturnType<DatabaseSync["prepare"]> | undefined
-  let tail: ReturnType<DatabaseSync["prepare"]> | undefined
   return {
     read(table: PagedTable, row: number): string | undefined {
       // Asked for at each read: a journal whose streamed rows are still with its writer waits for them first, and one
@@ -2220,7 +2244,7 @@ function journalRows(connection: () => DatabaseSync, appends: () => ReadonlyMap<
       const db = connection()
       if (db !== on) {
         on = db
-        base = block = tail = undefined
+        base = block = undefined
       }
       if (table === "base") {
         base ??= db.prepare("SELECT value FROM base_entries WHERE id=?")
@@ -2229,12 +2253,11 @@ function journalRows(connection: () => DatabaseSync, appends: () => ReadonlyMap<
       block ??= db.prepare("SELECT value FROM blocks WHERE id=?")
       const value = RowSchema.safeParse(block.get(row)).data?.value
       if (value === undefined || !appends().get(row)) return value
-      tail ??= db.prepare("SELECT value FROM block_appends WHERE block_id=? ORDER BY sequence")
+      // The first range patch may have arrived since this connection read an earlier block.
+      const tail = appendRows(db, true)
       let entry = EntrySchema.parse(JSON.parse(value))
-      for (const part of tail.all(row).map((stored) => AppendValueSchema.parse(JSON.parse(RowSchema.parse(stored).value)))) {
-        if (part.kind === "text" && (entry.type === "text" || entry.type === "thinking")) entry = { ...entry, text: entry.text + part.text }
-        else if (part.kind === "tool" && entry.type === "tool") entry = growTool(entry, part.growth)
-      }
+      for (const part of tail.all(row))
+        entry = applyAppend(entry, decodeAppend(AppendRowSchema.parse(part)))
       return JSON.stringify(entry)
     },
   }
@@ -2660,7 +2683,7 @@ export class ColdJournal {
   readonly key: string
   readonly #db: DatabaseSync
   readonly #block: ReturnType<DatabaseSync["prepare"]>
-  readonly #tail: ReturnType<DatabaseSync["prepare"]>
+  readonly #tail?: ReturnType<DatabaseSync["prepare"]>
   readonly #appended: ReadonlyMap<number, number>
   readonly #read = new Map<number, Entry>()
   #turns: z.infer<typeof TurnRowSchema>[] | undefined
@@ -2676,7 +2699,7 @@ export class ColdJournal {
     this.length = length
     this.#appended = appended
     this.#block = db.prepare("SELECT value FROM blocks WHERE id=?")
-    this.#tail = db.prepare("SELECT value FROM block_appends WHERE block_id=? ORDER BY sequence")
+    if (appended.size) this.#tail = appendRows(db, true)
   }
 
   /** Conversation `id`'s journal under `root`, read cold; undefined when there is none, or it keeps a base. */
@@ -2790,14 +2813,11 @@ export class ColdJournal {
     const value = RowSchema.parse(row).value
     let entry = EntrySchema.parse(JSON.parse(value))
     let chars = value.length
-    if (this.#appended.get(index)) {
+    if (this.#tail && this.#appended.get(index)) {
       for (const stored of this.#tail.all(index)) {
-        const text = RowSchema.parse(stored).value
-        const part = AppendValueSchema.parse(JSON.parse(text))
-        chars += text.length
-        if (part.kind === "text" && (entry.type === "text" || entry.type === "thinking")) entry = { ...entry, text: entry.text + part.text }
-        else if (part.kind === "tool" && entry.type === "tool") entry = growTool(entry, part.growth)
-        else throw new Error("Journal append has no matching block")
+        const row = AppendRowSchema.parse(stored)
+        chars += row.value.length + (row.patch?.length ?? 0)
+        entry = applyAppend(entry, decodeAppend(row))
       }
     }
     if (keep) {
