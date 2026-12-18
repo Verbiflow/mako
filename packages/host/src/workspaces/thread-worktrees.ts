@@ -23,7 +23,7 @@ import { isDeepStrictEqual } from "node:util"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import type { GitDiff } from "../contracts/git-workspace-search.js"
 import type { ThreadWorktree, ThreadWorktrees as ThreadWorktreeList, WorktreeDetail, WorktreeInventory, WorktreeLanding, WorktreeBranch, WorktreeMergeCheck, WorktreeReview, WorktreeReviewFile, WorktreeStart, WorktreeStartPoint, WorktreeStep, WorktreeBranchPull, WorktreeSummary, WorktreeSummariesHeld, WorktreeSummaryChanges, WorktreeRemoval, WorktreeUpdate, RetiredWorktree, WorktreeRestored } from "../contracts/thread-worktrees.js"
-import { inputsDigest, type PrepareStep } from "./thread-recipe.js"
+import { inputsDigest, type PrepareStep, type Recipe } from "./thread-recipe.js"
 import { checkoutStatuses, previewDiffs, projectRepositories, type CheckoutStatuses } from "../git/index.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { carryOutputs, outputNames, removeBelowAgents, withInstructionFiles, type CheckoutSetup, type OutputsCarry } from "./worktree-carry.js"
@@ -3270,6 +3270,7 @@ export class ThreadWorktreeService {
     if (existed && !(await this.git.succeeds(receipt.path, ["symbolic-ref", "-q", "HEAD"])))
       await this.git.output(receipt.path, ["checkout", "-q", receipt.branch])
     const recipe = await this.setup?.recipe(receipt.path).catch(() => undefined)
+    if (spare) await this.fitSpareOutputs(receipt, spare, recipe)
     if (recipe?.carry?.length) onStep?.("carry")
     const { copied } = await this.borrowing.carry(conversationId, receipt.repoRoot, receipt.path, withInstructionFiles(recipe?.carry ?? []))
     const ready: Receipt = { ...receipt, state: "ready", copied, tookMs: Math.round(performance.now() - began) }
@@ -3366,6 +3367,7 @@ export class ThreadWorktreeService {
       }
     })
     const recipe = await this.setup?.recipe(receipt.path).catch(() => undefined)
+    if (spare) await this.fitSpareOutputs(receipt, spare, recipe)
     if (recipe?.carry?.length) onStep?.("carry")
     const { copied } = await this.borrowing.carry(conversationId, source, receipt.path, withInstructionFiles(recipe?.carry ?? []))
     const ready: Receipt = { ...receipt, state: "ready", copied, tookMs: Math.round(performance.now() - began) }
@@ -3426,10 +3428,18 @@ export class ThreadWorktreeService {
     await this.spares.used(spare)
     // One taken is made again now, behind the rest of this start, not once it has finished.
     this.wantSpares(receipt.repoRoot)
-    // A warmed spare must obey the current recipe as well as the current inputs.
-    const recipe = await this.setup?.recipe(receipt.path)
-    for (const outputs of spare.outputs) {
-      const [main, here] = await Promise.all([inputsDigest(this.git, receipt.repoRoot, outputs.inputs), inputsDigest(this.git, receipt.path, outputs.inputs)])
+    return spare
+  }
+
+  /**
+   * A placed spare's install outputs that no longer fit what it was made for go, and their steps run again: a warmed
+   * spare obeys the current recipe as well as the current inputs. Every output's inputs are read at once.
+   */
+  private async fitSpareOutputs(receipt: Receipt, spare: Spare, recipe: Recipe | undefined): Promise<void> {
+    const digests = await Promise.all(spare.outputs.map((outputs) =>
+      Promise.all([inputsDigest(this.git, receipt.repoRoot, outputs.inputs), inputsDigest(this.git, receipt.path, outputs.inputs)])))
+    for (const [index, outputs] of spare.outputs.entries()) {
+      const [main, here] = digests[index]!
       const step = recipe?.prepare.find((step) => step.command === outputs.command &&
         step.inputs.length === outputs.inputs.length && step.inputs.every((input, index) => input === outputs.inputs[index]))
       let removed = false
@@ -3448,7 +3458,6 @@ export class ThreadWorktreeService {
         await this.setup!.savePrepared(receipt.path, { ...record, done })
       }
     }
-    return spare
   }
 
   private carryOutputs(conversationId: string, repoRoot: string, path: string, steps: PrepareStep[]): void {
