@@ -18,12 +18,8 @@ import { peerSnapshot, type PeerReadingRow } from "@mako/host/conversations/peer
 import { PeerReadingWindow } from "@mako/host/conversations/peer-reading-window"
 
 function fixture(t: TestContext) {
-  // Node runs after hooks in registration order. Windows needs the readers
-  // closed before we remove the databases, even when an assertion fails.
-  const cleanup = new DisposableStack()
-  t.after(() => cleanup.dispose())
   const folder = mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "disjoint-"))
-  cleanup.defer(() => rmSync(folder, { recursive: true, force: true }))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
   const row: PeerReadingRow = {
     account: "account", device: randomUUID(), generation: 1, thread: randomUUID(), session: randomUUID(),
     conversation: randomUUID(), harness: "fixture", activity: Date.now(), revision: "one", online: false,
@@ -34,32 +30,26 @@ function fixture(t: TestContext) {
     blocks: Array.from({ length: 161 }, (_, index) => ({ type: "text", id: String(index), text: "line " + index })),
     requests: [], permissions: [], base: null,
   }
-  function seed() {
-    const store = new PeerReadingStore(folder)
-    try {
-      store.save(readingId(row), row, peerSnapshot(row, new LiveHistoryReader().capture(source))!, row.activity)
-    } finally {
-      store.close()
-    }
-  }
   function viewer() {
     const cache = new PeerReadingWindow({ folder, authorized: () => true, read: async () => assert.fail("the owner is asleep") })
-    cleanup.defer(() => cache.close())
     cache.account(row.account)
     cache.update(row)
+    t.after(() => cache.close())
     return cache
   }
   function capture(cache: PeerReadingWindow) {
     return cache.capture(row, { conversationId: row.conversation, harness: row.harness, createdAt: row.activity, waiting: [], waitingChanges: 0 })
   }
-  return { row, source, viewer, capture, folder, cleanup, seed }
+  return { row, source, viewer, capture, folder }
 }
 
 test("without a prior upload a sleeping owner cannot supply missing pages or an unseen edit", async t => {
-  const { row, source, viewer, capture, seed } = fixture(t)
+  const { row, source, viewer, capture, folder } = fixture(t)
   const first = viewer()
   assert.equal(await capture(first), null)
-  seed()
+  const seed = new PeerReadingStore(folder)
+  seed.save(readingId(row), row, peerSnapshot(row, new LiveHistoryReader().capture(source))!, row.activity)
+  seed.close()
   const before = await capture(first)
   assert.equal(before?.snapshot.copy?.partial, true)
   first.close()
@@ -197,7 +187,9 @@ test("a full account suppresses repeat uploads until the owner checks again or a
 test("an unseen edit replaces a partial prior copy, without concatenating different revisions", async t => {
   const f = pair(t)
   const { row, source } = f
-  f.seed()
+  const seed = new PeerReadingStore(f.folder)
+  seed.save(readingId(row), row, peerSnapshot(row, new LiveHistoryReader().capture(source))!, row.activity)
+  seed.close()
   source.blocks.push({ type: "text", id: "last", text: "unseen edit" })
   source.revision++
   const owner = f.publisher()
@@ -223,7 +215,9 @@ test("a same-time edit supersedes a complete local page only after its own listi
   source.blocks = [{ type: "text", id: "only", text: "old text" }]
   listed.displayRevision = source.revision
   row.retained = retainedTarget(listed)
-  f.seed()
+  const seed = new PeerReadingStore(f.folder)
+  seed.save(readingId(row), row, peerSnapshot(row, new LiveHistoryReader().capture(source))!, row.activity)
+  seed.close()
   const local = await f.capture(f.viewer())
   assert.ok(local?.snapshot.copy && !local.snapshot.copy.partial)
   source.blocks = [{ type: "text", id: "only", text: "new text" }]
@@ -277,7 +271,7 @@ for (const reason of ["sharing", "placement", "removal"] as const) test(`a saved
   const viewer = new DesktopPeerReading({
     folder: f.folder, account: () => cloud, connected: forbidden, authorized: () => true, roster() { assert.fail() }, released() {}, accessChanged() {},
   })
-  f.cleanup.defer(() => viewer.close())
+  t.after(() => viewer.close())
   viewer.account(account, f.reader)
   viewer.devices({ current: f.reader, devices: [{ id: device, kind: "desktop" }] })
   viewer.listed([f.listed], undefined, () => true)

@@ -1,39 +1,27 @@
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
 
-// The journal already computes the first changed block on every commit. Keep
-// the low water mark for the resident views, including the part of a former
-// head that can move below the next page. Never hold arrays or history here.
+// A resident journal already computes the first changed block on every commit.
+// Carry one marker along an uninterrupted run of commits that left every live
+// block below the fresh head unchanged. The marker holds no arrays or history.
 type Journal = Pick<LiveSnapshot, "blocks" | "revision">
-interface Prefix { start: number; born: number; revision: number; unchanged: number }
-const prefixes = new WeakMap<Journal["blocks"], Prefix[]>()
-export const VIEWS_PER_CONVERSATION = 4
+interface Prefix { through: number; revision: number }
+const prefixes = new WeakMap<Journal["blocks"], Prefix>()
 
-export function markPrefix(view: Journal, start: number): Prefix {
-  const marks = prefixes.get(view.blocks) ?? []
-  const held = marks.find(mark => mark.start === start && mark.born === view.revision)
-  if (held) return held
-  const next = { start, born: view.revision, revision: view.revision, unchanged: view.blocks.length }
-  if (marks.length >= VIEWS_PER_CONVERSATION) marks.shift()
-  marks.push(next)
-  prefixes.set(view.blocks, marks)
+export function markPrefix(view: Journal, through: number): Prefix {
+  const held = prefixes.get(view.blocks)
+  if (held?.through === through && held.revision === view.revision) return held
+  const next = { through, revision: view.revision }
+  prefixes.set(view.blocks, next)
   return next
 }
 
-export function coversPrefix(view: Journal, mark: Prefix, start: number): boolean {
-  return mark.revision === view.revision && mark.start <= start && start <= mark.unchanged &&
-    !!prefixes.get(view.blocks)?.includes(mark)
-}
-
 export function advancePrefix(previous: Journal, next: Journal, from?: number): void {
-  const marks = prefixes.get(previous.blocks)
-  if (!marks || next.revision !== previous.revision + 1 || from === undefined) return
-  for (const mark of marks) {
-    if (mark.revision !== previous.revision) continue
-    mark.revision = next.revision
-    mark.unchanged = Math.min(mark.unchanged, from)
-  }
+  const held = prefixes.get(previous.blocks)
+  if (!held || held.revision !== previous.revision || next.revision !== previous.revision + 1 ||
+      from === undefined || held.through > from) return
+  held.revision = next.revision
   if (previous.blocks !== next.blocks) {
     prefixes.delete(previous.blocks)
-    prefixes.set(next.blocks, marks)
+    prefixes.set(next.blocks, held)
   }
 }

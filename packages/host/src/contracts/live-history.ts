@@ -101,9 +101,6 @@ export const LiveHistoryChunkSchema = z.lazy(() => z.object({
   ahead: z.literal(true).optional(),
   verifiedPath: z.literal(true).optional(),
   prefix: z.object({ token: z.uuid(), prior: z.uuid().optional() }).optional().catch(undefined),
-  // Replaces prefix only on a single head frame. The new token is in that
-  // page. Echo the old token and the exact number of entries displaced.
-  shift: z.tuple([z.uuid(), z.int().positive()]).optional().catch(undefined),
   outputs: PageOutputs.optional().catch(undefined),
 }))
 export type LiveHistoryChunk = z.infer<typeof LiveHistoryChunkSchema>

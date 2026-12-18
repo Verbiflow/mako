@@ -11,12 +11,10 @@ import { followHostLog, type HostLogFields } from "@mako/host/base/host-log"
 import { foregroundRead } from "@mako/host/conversations/peer-reading-diagnostics"
 import { HostStopping } from "@mako/host/base/host-stopping"
 import { advancePrefix } from "@mako/host/conversations/peer-history-prefix"
-import type { CopyPage } from "@mako/sessions/copy-reader"
 import { changedEntryStart } from "@mako/sessions/live-content"
 import { withHostClient } from "@mako/host/base/host-client"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { PeerFinIndex, SavedFinRoutes } from "@mako/host/conversations/peer-fin-index"
-import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { peerPage, peerSnapshot, type Earlier, type PeerReadingRow } from "@mako/host/conversations/peer-reading-page"
 import { PeerReadingStore, ReadingBusy, readingId } from "@mako/host/conversations/peer-reading-store"
@@ -2884,39 +2882,6 @@ test("a second viewer cannot append an older answer after the same saved view ad
   assert.equal(a.head(id)?.total, 160)
 })
 
-for (const change of ["withdrawal", "shorter replacement"])
-  test(`a growing head respects a concurrent ${change} during the disk check`, async t => {
-    const path = folder(t)
-    const row = listed()
-    const id = readingId(row)
-    const a = new PeerReadingStore(path)
-    const b = new PeerReadingStore(path)
-    cleanup(t).defer(() => { b.close(); a.close() })
-    const owner = new LiveHistoryReader()
-    const page = async (length: number, revision: number) => {
-      const source = { ...snapshot(row, length), revision }
-      const value = await peerPage(row, undefined, input => owner.read(row.conversation, input, async () => source))
-      assert.ok(value)
-      return value
-    }
-    const saved = a.save(id, row, await page(241, 1), Date.now())
-    assert.ok(saved?.headBytes)
-    const growing = await page(242, 2)
-    const latest = await page(12, 3)
-    t.mock.method(a, "room", () => {
-      if (change === "withdrawal") b.retire(id)
-      else assert.ok(b.save(id, row, latest, Date.now()))
-      return true
-    }, { times: 1 })
-    const prefix = { stamp: saved.stamp, pages: saved.pages, headBytes: saved.headBytes, displaced: 1 }
-    assert.equal(a.save(id, row, growing, Date.now(), undefined, undefined, undefined, prefix), undefined)
-    if (change === "withdrawal") assert.equal(a.head(id), undefined)
-    else {
-      assert.equal(a.head(id)?.version, 3)
-      assert.equal(a.head(id)?.total, 12)
-    }
-  })
-
 for (const fence of ["Fin", "epoch", "unwatched", "part", "grant", "second report"] as const)
   test(`relisted live progress discards an uncertain page on ${fence}`, async t => {
     const advance = clock(t)
@@ -2965,9 +2930,9 @@ for (const fence of ["Fin", "epoch", "unwatched", "part", "grant", "second repor
     assert.equal((await capture(cache, row))?.snapshot.base?.total, 80)
   })
 
-for (const added of [0, 1]) for (const change of ["head", "revision", "hidden", "untracked", "base", "epoch", "unknown", "old owner",
+for (const change of ["head", "revision", "hidden", "untracked", "append", "base", "epoch", "unknown", "old owner",
   "wrong token", "restart", "refused", "grant", "mask", "skipped commit", "paged", "concurrent", "gap", "expired"] as const)
-  test(`owner-certified prefix with ${change}${added ? " and an append" : ""}`, async t => {
+  test(`owner-certified prefix with ${change}`, async t => {
     const advance = clock(t)
     const path = folder(t)
     const host = new HostStopping()
@@ -2986,7 +2951,6 @@ for (const added of [0, 1]) for (const change of ["head", "revision", "hidden", 
         const request = change === "old owner" && input.kind === "snapshot" ? { ...input, prefix: undefined } : input
         const reply = await owner.read(key.conversation, request, async () => source, undefined, undefined, undefined, undefined, "scope")
         if (change === "wrong token" && reply.prefix?.prior) reply.prefix.token = randomUUID()
-        if (change === "wrong token" && reply.shift) reply.shift[0] = randomUUID()
         return reply
       },
     }
@@ -3028,9 +2992,9 @@ for (const added of [0, 1]) for (const change of ["head", "revision", "hidden", 
       source = { ...source, revision: 2 }
       if (change === "base") source.baseCoveredBlocks = 1
       if (change === "epoch") source.epoch = "second"
+      if (change === "append") source.blocks = [...blocks, { type: "text", text: "append" }]
       if (change === "head" || change === "untracked" || change === "hidden")
         source.blocks = blocks.with(change === "hidden" ? -81 : -1, { type: "text", text: "edited" })
-      if (added) source.blocks = [...source.blocks, { type: "text", text: "append" }]
       if (change !== "untracked" && change !== "skipped commit") advancePrefix({ blocks, revision: 1 }, source, changedEntryStart(blocks, source.blocks))
       const next = { ...row, revision: "two", displayRevision: change === "unknown" ? undefined : 2,
         live: { epoch: source.epoch!, revision: 2 } }
@@ -3038,7 +3002,7 @@ for (const added of [0, 1]) for (const change of ["head", "revision", "hidden", 
       await advance(change === "expired" ? 610_000 : 9500)
       const view = await capture(cache, next)
       const verified = change === "head" || change === "revision"
-      assert.equal(view?.snapshot.base?.total, verified ? 160 + added : 80)
+      assert.equal(view?.snapshot.base?.total, verified ? 160 : 80)
       assert.equal(await old.source.page(80, 1), null)
       assert.deepEqual(calls.map(call => call.kind), ["snapshot", "earlier", "snapshot"])
       if (verified) {
@@ -3047,7 +3011,7 @@ for (const added of [0, 1]) for (const change of ["head", "revision", "hidden", 
         assert.deepEqual((await view.source.page(80, 1))?.entries, [{ type: "text", id: "440", text: "line 440" }])
         if (change === "head") assert.deepEqual((await view.source.page(160, 1))?.entries, [{ type: "text", text: "edited" }])
         await advance(500)
-        assert.equal((await capture(cache, next))?.snapshot.base?.total, 240 + added)
+        assert.equal((await capture(cache, next))?.snapshot.base?.total, 240)
         const prior = calls[1], current = calls.at(-1)
         assert.ok(prior?.kind === "earlier" && current?.kind === "earlier")
         assert.notEqual(prior.token, current.token)
@@ -3055,117 +3019,3 @@ for (const added of [0, 1]) for (const change of ["head", "revision", "hidden", 
       }
     })
   })
-
-test("a growing owner saves displaced messages through the page cap and continues at the exact cursor", async t => {
-  const advance = clock(t)
-  const path = folder(t)
-  const root = listed()
-  const owner = new LiveHistoryReader()
-  const journal = new LiveJournal(path, root.conversation)
-  cleanup(t).defer(() => journal.close())
-  let source = snapshot(root, 6500)
-  journal.commit(source)
-  const current = (): PeerReadingRow => ({ ...root, busy: true, displayRevision: source.revision,
-    revision: String(source.revision), live: { epoch: "first", revision: source.revision } })
-  const calls: LiveHistoryRead[] = []
-  let corrupt = false
-  const cache = open(t, path, {
-    enrollment: () => "viewer", authorized: () => true,
-    read: async (key, input) => {
-      calls.push(input)
-      const frame = await owner.read(key.conversation, input, async () => source, undefined, undefined, undefined, undefined, "grant")
-      if (corrupt && frame.shift) frame.shift[1]++
-      return frame
-    },
-  })
-  const db = new DatabaseSync(join(path, "peer-reading.db"))
-  cleanup(t).defer(() => db.close())
-  db.exec(`CREATE TABLE writes(n INTEGER); INSERT INTO writes VALUES(0);
-    CREATE TRIGGER counted AFTER INSERT ON page_bodies BEGIN UPDATE writes SET n=n+1; END`)
-  const count = () => Number(db.prepare("SELECT n FROM writes").get()?.n)
-  const verify = async () => {
-    const view = await capture(cache, current())
-    const total = view?.snapshot.base?.total
-    assert.ok(view && total)
-    const held = db.prepare("SELECT pages,bytes,blocks,version FROM copies").get()!
-    assert.equal(held.version, source.revision)
-    assert.equal(held.blocks, source.blocks.length - total)
-    assert.ok(Number(held.pages) <= 64 && Number(held.bytes) <= 4 * 1024 * 1024)
-    assert.deepEqual({ ...db.prepare("SELECT count(*) AS pages,sum(length(cast(body AS blob))) AS bytes FROM pages").get() },
-      { pages: held.pages, bytes: held.bytes })
-    const actual: LiveSnapshot["blocks"] = []
-    for (let end = total; end > 0;) {
-      const part: CopyPage | null = await view.source.page(end, 57)
-      assert.ok(part?.entries.length)
-      assert.equal(part.start, end - part.entries.length)
-      actual.unshift(...part.entries)
-      end = part.start
-    }
-    // Independently project the current journal. A matching count cannot detect
-    // a duplicate boundary block or a stale tool status.
-    const fresh = new LiveHistoryReader()
-    const expected: LiveSnapshot["blocks"] = []
-    let earlier: Earlier | undefined
-    while (expected.length < total) {
-      const page = await peerPage(current(), earlier, input => fresh.read(root.conversation, input, async () => source))
-      assert.ok(page?.entries.length)
-      expected.unshift(...page.entries)
-      earlier = page.next
-      assert.ok(earlier)
-    }
-    assert.deepEqual(actual, JSON.parse(JSON.stringify(expected.slice(-total))))
-    return total
-  }
-  const commit = (blocks: LiveSnapshot["blocks"]) => {
-    const previous = source
-    source = { ...previous, blocks, revision: previous.revision + 1 }
-    journal.commit(source, previous)
-    advancePrefix(previous, source, changedEntryStart(previous.blocks, blocks))
-    cache.update(current())
-  }
-  const append = async (n: number) => {
-    const previous = await capture(cache, current())
-    const writes = count()
-    const from = source.blocks.length
-    const more = Array.from({ length: n }, (_, i): LiveSnapshot["blocks"][number] => {
-      const id = String(from + i)
-      if (i % 3 === 0) return { type: "user", id, text: "request " + id }
-      if (i % 3 === 1) return { type: "tool", id, name: "example", status: "completed", output: "data" }
-      return { type: "text", id, text: "reply " + id }
-    })
-    const reads = calls.length
-    commit([...source.blocks, ...more])
-    await advance(10_000)
-    assert.equal(calls.length, reads + 1)
-    assert.equal(calls.at(-1)?.kind, "snapshot")
-    assert.equal(await previous!.source.page(1, 1), null)
-    assert.ok(count() - writes <= 2)
-    return verify()
-  }
-  cache.update(current())
-  await advance()
-  assert.equal(await append(1), 81)
-  assert.equal(await append(58), 139)
-  await advance(500)
-  const before = calls.at(-1)
-  assert.ok(before?.kind === "earlier")
-  assert.equal(before.before.blocks, 6420)
-  assert.equal(await verify(), 219)
-  assert.equal(await append(21), 240)
-  for (let i = 0; i < 61; i++) await advance(500)
-  assert.equal(await verify(), 5120)
-  assert.equal(await append(6), 5046)
-  assert.equal(await append(74), 5120)
-  assert.equal(await append(80), 5120)
-  assert.equal(await append(81), 80)
-  await advance(500)
-  // An edit at the first displaced position, even if undone before the next head,
-  // invalidates the owner's proof for the whole intervening run.
-  const old = source.blocks
-  commit(old.with(-80, { type: "text", text: "changed" }))
-  commit(old.slice())
-  assert.equal(await append(2), 80)
-  await advance(500)
-  corrupt = true
-  assert.equal(await append(2), 80)
-})
