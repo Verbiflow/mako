@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.351"
+    "version": "2.1.352"
   },
   "about": "Run `tail -f notes.md` in the shell. A long shell command the person stops while it runs.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/b1de4c57-0438-4fd8-9338-91adbb96740e.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/b4576bf1-812b-4456-b3df-095a0ef5aa97.jsonl",
       "known": [
         {
           "side": "+",
