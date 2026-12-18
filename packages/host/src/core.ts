@@ -58,7 +58,7 @@ import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
 import { ToolRefusals } from "./base/tool-refusals.js"
 import { errorMessage } from "./base/error-message.js"
 import type { PullRequest } from "./contracts/git-workspace-search.js"
-import { declareDeviceHarnessMethods, fetchOwnCopies, HARNESS_BUILDS_VARIABLE, followAutoResets, HostWarmer, MachineAccounts, noteTurnEnd, PinnedBuilds, pinnedBuildsRoot, readPlaceHarnesses, warmPieces } from "./harnesses/index.js"
+import { declareDeviceHarnessMethods, fetchOwnCopies, HARNESS_BUILDS_VARIABLE, followAutoResets, HostWarmer, MachineAccounts, noteTurnEnd, OneShotRoutes, PinnedBuilds, pinnedBuildsRoot, readPlaceHarnesses, warmPieces, type HelperOrigin } from "./harnesses/index.js"
 import { HeapWatch, afterCollections, readHeap } from "./base/heap-watch.js"
 import { cloudUrl } from "./base/build-identity.js"
 import { NativeUnknown } from "./base/native-unknown.js"
@@ -1968,6 +1968,29 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     journal: (conversationId) => join(logsRoot(environment.dataRoot), "local-control", `${conversationId}.jsonl`),
     notice: (message) => hostWarn("control", "a control session's notice", { message }),
   })
+  // Where a Thread's title and next-prompt suggestion are asked: its own harness on its own account, another harness
+  // the person is signed into, then their API connection (`OneShotRoutes`, docs/usage.md "Titles and suggestions").
+  const oneShotRoutes = new OneShotRoutes({
+    oneShots: providerHost.oneShots,
+    order: () => harnessOrder(SavedOrderSchema.parse(preferences.value("harnessOrder")), providerHost.profiles.list().map((loader) => loader.provider)),
+    signedIn: (harness) => harnesses.profiles.held(harness) !== undefined,
+    catalog: (harness) => harnesses.profiles.held(harness)?.models ?? [],
+    launch: async (harness, account) => {
+      const launch = await providerHost.accounts.launch(harness, process.env, { holder: { kind: "utility" }, ...(account !== undefined && { account }) })
+      return { env: launch.env, ...(launch.hold && { hold: launch.hold }) }
+    },
+    connection: async (onUsage) => {
+      const resolved = await late.utility?.resolve("commit", undefined, onUsage).catch(() => undefined)
+      return resolved?.kind === "ready" ? resolved.model : undefined
+    },
+  })
+  /** The harness and account a conversation runs on, which its helper calls go to first. */
+  const helperOrigin = (conversation: string): HelperOrigin | undefined => {
+    const session = late.conversations?.live.session(conversation)
+    if (!session) return undefined
+    const account = session.executionContext?.account
+    return { harness: session.harness, ...(account?.kind === "configured" && account.managed && { account: account.name }) }
+  }
   const opened = await openConversations({
     knownCheckout: folder => checkoutRepositories.hasCheckout(folder),
     ...deviceInventory && { publicationOwner },
@@ -2013,10 +2036,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // made, and a harness that suggests by itself isn't asked to.
     suggestions: {
       enabled: async () => (await late.utility?.suggestsPrompts().catch(() => false)) === true,
-      model: async (onUsage) => {
-        const resolved = await late.utility?.resolve("commit", undefined, onUsage).catch(() => undefined)
-        return resolved?.kind === "ready" ? resolved.model : undefined
-      },
+      model: (onUsage, conversation) => oneShotRoutes.model(onUsage, helperOrigin(conversation)),
       record: (run) => late.recordHelperRun?.(run),
     },
     // What a Thread's Apex is judged from: the list as it last went to the account, or made now on a Mac with none.
@@ -2155,6 +2175,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     turnStarted: (id) => {
       late.checkpoints?.started(id)
       linkMentionedIssues(id)
+      // A Thread's first turn is titled from its first message as it runs, not after it.
+      late.titles?.turnStarted(id)
       // Work that starts in a Done Thread ends its Done; the message its turn carries says whose work it is.
       doneEndsAtWork({ store: threads.store, emit }, threads.store?.journalPlacement(id)?.thread, turnCarrier(late.conversations?.live.held(id)?.requests))
     },
@@ -3633,6 +3655,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       workspaces.scratch?.changed()
       workspaces.threadData?.changed()
     },
+    regenerateTitle: async (thread) => {
+      if (!late.titles) throw new Error("This Mako doesn't generate titles: its Thread store is read-only here.")
+      return late.titles.regenerate(thread)
+    },
   })
   late.archivedHere = (conversationId) => lifecycle.archived({ kind: "live", id: conversationId })
   /** Archives a cloud Thread, or brings an archived one back here, as its window asked. */
@@ -3962,10 +3988,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     late.titles = new ThreadTitler({
       store,
       enabled: () => utilityWork.namesThreads(),
-      model: async (onUsage) => {
-        const resolved = await utilityWork.resolve("commit", undefined, onUsage).catch(() => undefined)
-        return resolved?.kind === "ready" ? resolved.model : undefined
-      },
+      model: (onUsage, conversation) => oneShotRoutes.model(onUsage, helperOrigin(conversation)),
+      named: (conversation, title) => void live.nameSession(conversation, title),
       held: (id) => live.held(id),
       nativeTitle: conversationTitle,
       sourceTitle: (thread) => {

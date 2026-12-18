@@ -1,12 +1,11 @@
 import { useEffect } from "react"
-import { Action, ListCard, Segmented, SettingRow, Toggle } from "@/components/ui/kit"
+import { ListCard, Segmented, SettingRow, Toggle } from "@/components/ui/kit"
 import { nameThreads, refreshCommitModel, suggestPrompts, useCommitModelSettings } from "@/state/commit-model"
 import { togglePref, usePrefs } from "@/state/prefs"
 import { keepAwake, keepAwakeWarning, useKeepAwake } from "@/state/keep-awake"
 import { KEEP_AWAKE_BATTERY_FLOOR } from "@mako/host/contracts/keep-awake"
 import { localWords } from "@mako/protocol/computer-words"
 import { FIN_WORD } from "@mako/host/contracts/agents"
-import { openSettings } from "@/lib/open-settings"
 
 /** While agents work, the Mac: left to sleep as usual, kept awake, or kept awake with its lid closed too. */
 type Awake = "sleep" | "awake" | "lid"
@@ -91,50 +90,41 @@ export function ConversationDisplay() {
 }
 
 /**
- * Whether Threads are titled by the API key that writes commit messages. Off until the person turns it on: a title
- * sends a Thread's first message to the key's provider, which need not be the one its agent talks to, so the row says
- * where it goes. With no key, the row offers the place to add one.
+ * Where a title and a suggestion go, said once for both rows: the one rule they share (`OneShotRoutes`). A short call
+ * to the Thread's own agent on the person's sign-in, else another agent they're signed into, else their API key;
+ * never a provider they haven't signed into or connected.
  */
+const WHERE_IT_GOES = "It goes to the Thread's own agent on your sign-in, as one short call it keeps nothing of; an agent without such a call borrows another you're signed into, then your API key. Never a provider you haven't signed into."
+
+/** Whether Threads get a generated title. On until the person turns it off; the row says where the first message goes. */
 function ThreadTitlesRow() {
   const { settings } = useCommitModelSettings()
   useEffect(() => {
     void refreshCommitModel()
   }, [])
-  const key = settings?.work?.commit.resolved
-  const on = settings?.work?.titles === true
+  const on = settings?.work?.titles !== false
   return (
     <SettingRow
       title="Title Threads"
-      description={key
-        ? `Sends a Thread's first message and the start of its answer to ${key.via}, once, for a short title. Only for a Thread its agent hasn't named. Your agents' subscriptions aren't used.`
-        : "Uses the API key that writes commit messages. Until there is one, a Thread keeps the title its agent gave it, or the start of your first message."}
+      description={`Names a Thread from your first message as you send it, unless its agent names it. ${WHERE_IT_GOES} Regenerate it from the Thread's menu.`}
     >
-      {key ? (
-        <Toggle label="Title Threads" on={on} onChange={() => void nameThreads(!on)} />
-      ) : (
-        <Action tone="tonal" size="sm" onClick={() => openSettings("git#commit-messages")}>
-          Add a key
-        </Action>
-      )}
+      <Toggle label="Title Threads" on={on} onChange={() => void nameThreads(!on)} />
     </SettingRow>
   )
 }
 
 /**
  * Whether a Thread's empty composer suggests the next prompt once a turn the person sent finishes. On until the person
- * turns it off: Claude Code and Codex suggest their own on the person's plan, and only a harness without one sends
- * anything to the commit-message key, a turn at a time and only while the Thread is on screen, which the row says.
+ * turns it off: Claude Code and Codex suggest their own, and for other agents a one-shot call goes where a title does,
+ * a turn at a time and only while the Thread is on screen, which the row says.
  */
 function PromptSuggestionsRow() {
   const { settings } = useCommitModelSettings()
-  const key = settings?.work?.commit.resolved
   const on = settings?.work?.suggestions !== false
   return (
     <SettingRow
       title="Suggest the next prompt"
-      description={key
-        ? `After a turn you sent finishes, the empty message box offers a next prompt; Tab takes it. Claude Code and Codex suggest their own. For other agents, your last message and the end of the answer go to ${key.via}, once a turn, while the Thread is on screen. Never for ${FIN_WORD}s.`
-        : `After a turn you sent finishes, the empty message box offers a next prompt; Tab takes it. Claude Code and Codex suggest their own; other agents need the API key that writes commit messages. Never for ${FIN_WORD}s.`}
+      description={`After a turn you sent finishes, the empty message box offers a next prompt; Tab takes it. Claude Code and Codex suggest their own. For other agents, your last message and the end of the answer are sent once a turn, while the Thread is on screen. ${WHERE_IT_GOES} Never for ${FIN_WORD}s.`}
     >
       <Toggle label="Suggest the next prompt" on={on} onChange={() => void suggestPrompts(!on)} />
     </SettingRow>

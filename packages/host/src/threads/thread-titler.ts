@@ -21,7 +21,7 @@ const QUIET_MS = 10_000
 const TIMEOUT_MS = 30_000
 
 export const TITLE_INSTRUCTIONS = [
-  "You name a piece of work for a list of a person's threads with coding agents. You get the person's first message and the start of the agent's first answer.",
+  "You name a piece of work for a list of a person's threads with coding agents. You get the person's first message, and sometimes the start of the agent's first answer.",
   `Reply with the title only: at most ${TITLE_MAX_CHARS} characters, in sentence case, with no quotes, no markdown and no closing punctuation.`,
   "Name the task itself: what is being built, fixed, reviewed or found out. Leave out how it was asked: greetings, \"please\", \"take a look at\", \"can you\", and orders about process, such as which instructions file to follow.",
   "Read the answer only to see what the work turned out to be about. Keep the person's own names for files, features and tools, and write in the language they wrote in.",
@@ -47,28 +47,40 @@ export interface StoredFirst {
 /** What a Thread is asked about: its first exchange, the name it must not repeat, and whether its row repeats it now. */
 interface Wanted {
   thread: ThreadId
-  exchange: { prompt: string; answer: string; said: string }
+  /** `answer` is the start of the first answer's prose; absent when the title is asked before there is one. */
+  exchange: { prompt: string; answer?: string; said: string }
   cwd?: string | undefined
   source?: string | undefined
   repeats: boolean
 }
 
-/** The model a title is asked of: one of the person's API connections, as `UtilityWork` resolves it. */
+/** The model a title is asked of, as `OneShotRoutes` resolves it for the Thread. */
 export interface TitleModel {
-  id: string
+  readonly id: string
   complete(request: { instructions: string; prompt: string; maxOutputTokens: number; reasoning: "low" }, signal: AbortSignal): Promise<string>
 }
 
+/** What a title request is for: the first send, a turn's end after that failed, or the person asking again. */
+type TitleTrigger = "send" | "turn" | "regenerate"
+
+const TRIGGER_WORDS = {
+  send: "A Thread's first message",
+  turn: "A Thread's first answer",
+  regenerate: "Regenerate title",
+} satisfies Record<TitleTrigger, string>
+
 export interface ThreadTitlerOptions {
-  store: Pick<ThreadStore, "writable" | "journalPlacement" | "thread" | "edges" | "purposes" | "generatedTitleOpen" | "claimGeneratedTitle" | "writeGeneratedTitle" | "releaseGeneratedTitle">
-  /** Whether the person turned generated titles on (Settings › Projects & Git); read when a Thread is due, so a change needs no restart. */
+  store: Pick<ThreadStore, "writable" | "journalPlacement" | "thread" | "edges" | "purposes" | "generatedTitleOpen" | "claimGeneratedTitle" | "claimRegeneratedTitle" | "writeGeneratedTitle" | "releaseGeneratedTitle" | "conversationsOf">
+  /** Whether generated titles are on (Settings › Projects & Git, on unless turned off); read when a Thread is due, so a change needs no restart. */
   enabled(): Promise<boolean>
   /**
-   * The API connection small tasks run on, or nothing while none is
-   * connected. Never a harness: a request there would start a whole agent
-   * process on the person's subscription. `onUsage` hears the call's tokens.
+   * The model the conversation's title is asked of (`OneShotRoutes`): its own harness's one-shot call on its own
+   * account, else another harness the person is signed into, else their API connection; nothing while none can
+   * answer. `onUsage` hears each call's tokens.
    */
-  model(onUsage: (tokens: TokenCounts | undefined) => void): Promise<TitleModel | undefined>
+  model(onUsage: (tokens: TokenCounts | undefined) => void, conversationId: string): Promise<TitleModel | undefined>
+  /** A title written for the conversation's Thread, for its harness to show as its session's own name where it can. */
+  named?(conversationId: string, title: string): void
   /** What memory holds of a conversation now (`LiveConversations.held`); one only on disk is not read in for a title. */
   held(conversationId: string): TitledConversation | undefined
   /** The title the harness's own record gives the conversation's session, as the catalog reads it. */
@@ -103,7 +115,7 @@ export interface ThreadTitlerOptions {
  */
 export function firstExchange(conversation: TitledConversation, own = false): { prompt: string; answer: string; said: string } | undefined {
   const { blocks, requests } = conversation
-  const began = conversation.baseLiveStart !== undefined ? conversation.baseLiveStart === 0 : !conversation.base?.entries.length && !conversation.baseSource
+  const began = beganHere(conversation)
   if (!began && !own) return undefined
   const sent = requests.findIndex((request) => request.status !== "canceled")
   const request = requests[sent]
@@ -125,13 +137,38 @@ export function firstExchange(conversation: TitledConversation, own = false): { 
   return { prompt: cut(prompt, TITLE_PROMPT_CHARS), answer: cut(answer, TITLE_ANSWER_CHARS), said: [block.text, request.displayText, request.text].join("\n") }
 }
 
+/**
+ * The first message sent in a conversation whose record begins with it (or, `own`, the first sent in it after what it
+ * carried), whatever its turn's state, as its record or its request keeps it: what a title is asked from as it's
+ * sent. Undefined when there's none yet, or it has no words.
+ */
+export function firstMessage(conversation: TitledConversation, own = false): { prompt: string; said: string } | undefined {
+  if (!beganHere(conversation) && !own) return undefined
+  const request = conversation.requests.find((each) => each.status !== "canceled")
+  if (!request) return undefined
+  const block = conversation.blocks.find((each) => isTurnStart(each) && each.type === "user" && each.requestId === request.id)
+  const text = block?.type === "user" ? block.text : request.displayText ?? request.text
+  const prompt = (userTextFrom(text) ?? "").trim()
+  if (!prompt) return undefined
+  return { prompt: cut(prompt, TITLE_PROMPT_CHARS), said: [text, request.displayText, request.text].join("\n") }
+}
+
+/** Whether the conversation's record begins here, rather than continuing a history its harness held before. */
+function beganHere(conversation: TitledConversation): boolean {
+  return conversation.baseLiveStart !== undefined ? conversation.baseLiveStart === 0 : !conversation.base?.entries.length && !conversation.baseSource
+}
+
 function cut(text: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit - 1)}…` : text
 }
 
-/** What the model is asked about; `source`, the name of the Thread this one came from, which its own must differ from. */
-export function titlePrompt(exchange: { prompt: string; answer: string }, source?: string): string {
-  const asked = `First message:\n${exchange.prompt}\n\nStart of the first answer:\n${exchange.answer || "(The agent has said nothing in words yet.)"}`
+/**
+ * What the model is asked about: the first message, and the start of the first answer once one was read (none at
+ * send); `source`, the name of the Thread this one came from, which its own must differ from.
+ */
+export function titlePrompt(exchange: { prompt: string; answer?: string }, source?: string): string {
+  const message = `First message:\n${exchange.prompt}`
+  const asked = exchange.answer === undefined ? message : `${message}\n\nStart of the first answer:\n${exchange.answer || "(The agent has said nothing in words yet.)"}`
   return source ? `${asked}\n\nThis thread came from another named "${source}". Name what this one is about, in words of its own, never that name.` : asked
 }
 
@@ -210,21 +247,19 @@ export function generatedTitle(reply: string): string | undefined {
 }
 
 /**
- * Gives a Thread a short title once, from its first exchange, when it has
- * no name and its harness gave its session none: the one place Mako
- * generates a title, written to the Thread store as the Thread's `auto`
- * title, which every row then reads as it reads a rename.
+/**
+ * Gives a Thread a short title, when it has no name and its harness gave its session none: the one place Mako
+ * generates a title, written to the Thread store as the Thread's `auto` title, which every row then reads as it reads
+ * a rename.
  *
- * A turn's end schedules a look at its Thread, off the turn's path. The
- * look asks nothing for a Thread with a name, a Fin or a linked run (its
- * Apex named it), a Thread Mako started for a purpose, a conversation that
- * isn't its Thread's first Session, one whose session already has a title
- * that isn't just its prompt's start, and one running a turn. Otherwise
- * one request goes to the person's API connection, never to a harness. The
- * store counts requests (`claimGeneratedTitle`), so a Thread is asked about
- * once, and once more at a later turn's end when the first request failed
- * or gave no title, whatever restarts in between. Nothing of the prompt or
- * the reply is logged.
+ * A Thread's first turn starting asks at once, from the first message alone, beside the turn (`turnStarted`); a turn's
+ * end looks again after a quiet spell, off the turn's path, for a Thread that first ask left without a title. Nothing
+ * is asked for a Thread with a name, a Fin or a linked run (its Apex named it), a Thread Mako started for a purpose, a
+ * conversation that isn't its Thread's first Session, or one whose session already has a title that isn't just its
+ * prompt's start. One request goes to the model `model` routes it to (`OneShotRoutes`). The store counts requests
+ * (`claimGeneratedTitle`), so a Thread is asked about once, and once more at a later turn's end when the first
+ * request failed or gave no title, whatever restarts in between; the person asks again with `regenerate`. Nothing of
+ * the prompt or the reply is logged.
  */
 export class ThreadTitler {
   private readonly options: ThreadTitlerOptions
@@ -237,6 +272,32 @@ export class ThreadTitler {
 
   constructor(options: ThreadTitlerOptions) {
     this.options = options
+  }
+
+  /** A turn of `conversationId` started: its Thread's first is titled now, from its message alone. */
+  turnStarted(conversationId: string): void {
+    if (this.closed) return
+    void this.queued(conversationId, () => this.nameFrom(conversationId, () => this.atSend(conversationId), "send"))
+  }
+
+  /**
+   * Asks for the Thread's title again, from its first message, when the person asks: replaces a title Mako generated,
+   * never a name somebody chose. The entry written, or undefined when nothing could be asked or the answer was no title.
+   */
+  async regenerate(thread: ThreadId): Promise<ThreadTitleEntry | undefined> {
+    const { store } = this.options
+    const first = store.thread(thread)?.sessions[0]
+    const conversation = first === undefined ? undefined : store.conversationsOf(first)[0]
+    if (!conversation || this.closed || !store.writable) return undefined
+    let written: ThreadTitleEntry | undefined
+    await this.queued(conversation, async () => {
+      const exchange = this.firstPrompt(conversation)
+      if (!exchange) return
+      const source = this.options.sourceTitle?.(thread)
+      const wanted: Wanted = { thread, exchange, cwd: this.options.held(conversation)?.session.cwd, source, repeats: false }
+      written = await this.ask(conversation, wanted, () => store.claimRegeneratedTitle({ thread, conversation, holder: this.holder }), "regenerate") ?? undefined
+    })
+    return written
   }
 
   /** A turn of `conversationId` ended. Called on the write path: it only sets a timer. */
@@ -290,7 +351,7 @@ export class ThreadTitler {
         if (this.options.held(conversation)) return this.name(conversation)
         // Its journal is read once: what a message sent since would change, the Thread's own state says.
         let read: { first: StoredFirst | undefined } | undefined
-        return this.nameFrom(conversation, () => this.stored(conversation, (read ??= { first: this.options.firstRequest?.(conversation) }).first))
+        return this.nameFrom(conversation, () => this.stored(conversation, (read ??= { first: this.options.firstRequest?.(conversation) }).first), "turn")
       })
     }
     return last
@@ -304,7 +365,22 @@ export class ThreadTitler {
     if (!open) return undefined
     const { thread, source } = open
     const exchange = firstExchange(conversation, source !== undefined)
-    if (!exchange) return undefined
+    return exchange && this.untitled(conversationId, conversation, exchange, thread, source)
+  }
+
+  /** The Thread's first message, as its first turn starts: what's asked while that turn runs. */
+  private atSend(conversationId: string): Wanted | undefined {
+    const conversation = this.options.held(conversationId)
+    const open = conversation && this.open(conversationId)
+    if (!conversation || !open) return undefined
+    // Only the first turn: a later one's start would ask what the first turn's end already did.
+    if (conversation.requests.filter((request) => request.status !== "canceled").length !== 1) return undefined
+    const exchange = firstMessage(conversation, open.source !== undefined)
+    return exchange && this.untitled(conversationId, conversation, exchange, open.thread, open.source)
+  }
+
+  /** What to ask about the Thread, unless its session already has a name of its own. */
+  private untitled(conversationId: string, conversation: TitledConversation, exchange: Wanted["exchange"], thread: ThreadId, source: string | undefined): Wanted | undefined {
     // A title its harness wrote, or one somebody chose at its start, is the row's name already, unless it only
     // repeats the name of the Thread this one came from: a fork carries its source's title, and a harness asked to
     // pick up an earlier conversation names the new one after it.
@@ -325,7 +401,7 @@ export class ThreadTitler {
     const { request } = first
     const prompt = (userTextFrom(request.displayText ?? request.text) ?? "").trim()
     if (!prompt) return undefined
-    return { thread: open.thread, exchange: { prompt: cut(prompt, TITLE_PROMPT_CHARS), answer: "", said: [request.displayText, request.text].join("\n") }, cwd: first.cwd, source: open.source, repeats: true }
+    return { thread: open.thread, exchange: { prompt: cut(prompt, TITLE_PROMPT_CHARS), said: [request.displayText, request.text].join("\n") }, cwd: first.cwd, source: open.source, repeats: true }
   }
 
   /** The conversation's Thread when it may take a generated title now, and the name of the Thread it came from. */
@@ -343,10 +419,19 @@ export class ThreadTitler {
 
   private async name(conversationId: string): Promise<void> {
     if (!this.options.held(conversationId)) return
-    await this.nameFrom(conversationId, () => this.wanted(conversationId, this.options.held(conversationId)))
+    await this.nameFrom(conversationId, () => this.wanted(conversationId, this.options.held(conversationId)), "turn")
   }
 
-  private async nameFrom(conversationId: string, want: () => Wanted | undefined): Promise<void> {
+  /** The first message of a Thread's first conversation, with the start of its answer once that settled: what a regeneration asks from. */
+  private firstPrompt(conversationId: string): Wanted["exchange"] | undefined {
+    const held = this.options.held(conversationId)
+    if (held) return firstExchange(held, true) ?? firstMessage(held, true)
+    const request = this.options.firstRequest?.(conversationId)?.request
+    const prompt = request && (userTextFrom(request.displayText ?? request.text) ?? "").trim()
+    return request && prompt ? { prompt: cut(prompt, TITLE_PROMPT_CHARS), said: [request.displayText, request.text].join("\n") } : undefined
+  }
+
+  private async nameFrom(conversationId: string, want: () => Wanted | undefined, trigger: Exclude<TitleTrigger, "regenerate">): Promise<void> {
     const { store } = this.options
     if (this.closed || !store.writable) return
     const first = want()
@@ -357,21 +442,27 @@ export class ThreadTitler {
       if (first.repeats) this.standIn(conversationId, want)
       return
     }
+    const asked = await this.ask(conversationId, first, () => store.claimGeneratedTitle({ thread: first.thread, conversation: conversationId, holder: this.holder }), trigger, want)
+    if (asked === null && first.repeats) this.standIn(conversationId, want)
+  }
+
+  /**
+   * Asks the model routed for the conversation for its Thread's title, once `claim` takes the Thread, and writes the
+   * answer. The entry written; undefined when nothing was; null when no model could be asked.
+   */
+  private async ask(conversationId: string, first: Wanted, claim: () => boolean, trigger: TitleTrigger, want?: () => Wanted | undefined): Promise<ThreadTitleEntry | undefined | null> {
+    const { store } = this.options
     let calls = 0
     let spent: TokenCounts | undefined
     const model = await this.options.model((tokens) => {
       calls += 1
       spent = tokens ?? spent
-    })
-    if (!model) {
-      if (first.repeats) this.standIn(conversationId, want)
-      return
-    }
-    // Read again after the waits above: a turn may have started, or the person named the Thread.
-    const wanted = !this.closed ? want() : undefined
-    if (!wanted) return
-    const claim = { thread: wanted.thread, holder: this.holder }
-    if (!store.claimGeneratedTitle({ ...claim, conversation: conversationId })) return
+    }, conversationId)
+    if (!model) return null
+    // Read again after the wait: the person may have named the Thread meanwhile.
+    const wanted = want ? want() : first
+    if (this.closed || !wanted || !claim()) return undefined
+    const lease = { thread: wanted.thread, holder: this.holder }
     const started = Date.now()
     let outcome: HelperRun["outcome"] = "failed"
     let written: ThreadTitleEntry | undefined
@@ -383,21 +474,25 @@ export class ThreadTitler {
       const answered = generatedTitle(reply)
       // A model that named it after where it came from named nothing new.
       const title = answered && !repeatsTitle(answered, wanted.source) ? answered : undefined
-      written = title ? store.writeGeneratedTitle({ ...claim, title }) : undefined
+      written = title ? store.writeGeneratedTitle({ ...lease, title }) : undefined
       if (!title) hostWarn("thread-titles", "the model's reply was not a title; the row keeps its name", { thread: wanted.thread, model: model.id, characters: reply.length })
     } catch (error) {
       // The error's name only: a provider's message can quote the request.
       hostWarn("thread-titles", "a Thread's title request failed; the row keeps its name", { thread: wanted.thread, model: model.id, error: error instanceof Error ? error.name : "unknown" })
     } finally {
       // A row that would repeat its source's name takes the person's own words instead, never the duplicate.
-      if (!written && wanted.repeats) written = this.standInWith(wanted, claim)
-      store.releaseGeneratedTitle(claim)
-      if (written) this.options.emit([written])
+      if (!written && wanted.repeats) written = this.standInWith(wanted, lease)
+      store.releaseGeneratedTitle(lease)
+      if (written) {
+        this.options.emit([written])
+        if (written.title) this.options.named?.(conversationId, written.title)
+      }
       this.options.record?.({
-        id: randomUUID(), at: started, purpose: "thread-title", trigger: "A Thread's first answer", connection: model.id, ...(wanted.cwd && { cwd: wanted.cwd }),
+        id: randomUUID(), at: started, purpose: "thread-title", trigger: TRIGGER_WORDS[trigger], connection: model.id, ...(wanted.cwd && { cwd: wanted.cwd }),
         outcome, durationMs: Date.now() - started, calls: calls || 1, ...(spent && { tokens: spent }),
       })
     }
+    return written
   }
 
   /** Names a Thread whose row repeats its source's from its own first message, with no model asked. */

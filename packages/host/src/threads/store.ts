@@ -4366,9 +4366,10 @@ export class ThreadStore {
 
   /**
    * The title a model gave for `holder`'s claim, written as the Thread's
-   * `auto` title. Undefined, and nothing written, when the claim is no
-   * longer `holder`'s or the Thread took a name meanwhile: a rename, a
-   * frozen name and another host's title all win over a late answer.
+   * `auto` title, over an earlier generated one when the person asked again.
+   * Undefined, and nothing written, when the claim is no longer `holder`'s or
+   * the Thread took a name meanwhile: a rename and a frozen name win over a
+   * late answer.
    */
   writeGeneratedTitle(input: { thread: ThreadId; holder: string; title: string }): ThreadTitleEntry | undefined {
     const title = input.title.trim()
@@ -4376,9 +4377,24 @@ export class ThreadStore {
     return this.write(() => {
       const written = this.sql(`UPDATE threads SET title = ?, title_source = 'auto', auto_at = ?, auto_context = 'settled',
         title_revision = title_revision + 1, title_pending = NULL, title_pending_at = NULL, title_pending_by = NULL
-        WHERE id = ? AND merged_into IS NULL AND title IS NULL AND title_pending_by = ?`)
+        WHERE id = ? AND merged_into IS NULL AND (title IS NULL OR title_source = 'auto') AND title_pending_by = ?`)
         .run(title, this.now(), input.thread, input.holder).changes > 0
       return written ? this.titleEntry(input.thread) : undefined
+    })
+  }
+
+  /**
+   * Take the Thread for `holder` to ask its title again because the person asked (`ThreadTitler.regenerate`): only
+   * while it has no name or a generated one, never a name somebody chose, and not while another request is out. Not
+   * counted against the two a Thread is asked by itself.
+   */
+  claimRegeneratedTitle(input: { thread: ThreadId; conversation: string; holder: string }): boolean {
+    return this.write(() => {
+      const now = this.now()
+      return this.sql(`UPDATE threads SET title_pending = ?, title_pending_at = ?, title_pending_by = ?
+        WHERE id = ? AND merged_into IS NULL AND (title IS NULL OR title_source = 'auto')
+          AND (title_pending_at IS NULL OR title_pending_at <= ?)`)
+        .run(input.conversation, now, input.holder, input.thread, now - TITLE_LEASE_MS).changes > 0
     })
   }
 

@@ -2883,6 +2883,20 @@ export class LiveConversations {
   }
 
   /**
+   * Names the conversation's native session `title`, its Thread's generated title, where its harness can
+   * (`sessionTitle`): its own list then shows the same name. A session that isn't running is left as it is.
+   */
+  async nameSession(id: string, title: string): Promise<void> {
+    const resident = this.records.get(id)
+    if (!resident || this.records.isReleased(resident) || !resident.driver) return
+    const harness = activeBinding(resident)?.provider ?? resident.snapshot.session.harness
+    const capability = this.dependencies.driver(harness)?.sessionTitle
+    if (capability?.kind !== "native") return
+    await capability.set(conversationControl(resident).activeBindingId, title).catch((error) =>
+      hostWarn("live", "the harness's session wasn't named", { conversation: id, harness, error: error instanceof Error ? error.name : "unknown" }))
+  }
+
+  /**
    * Offers `suggestion` in the conversation's empty composer, if the turn it follows is still its latest with nothing
    * waiting (`suggestionTurn`): the re-check every late answer goes through. False when it no longer stands.
    */
@@ -3345,11 +3359,15 @@ export class LiveConversations {
     // A permission, question or edit can end between turns. Restore the idle deadline on that change alone.
     if (session.status === "ready" && !resident.idleTimer && (recoveringStorage || previous.permissions !== snapshot.permissions ||
       previous.control !== snapshot.control || previous.requests !== snapshot.requests)) this.idleChanged(session.id)
-    if (previous.session.status !== "running" && snapshot.session.status === "running") this.dependencies.turnStarted?.(snapshot.session.id)
+    if (previous.session.status !== "running" && snapshot.session.status === "running") {
+      this.dependencies.promptSuggestions?.()?.turnStarted(snapshot.session.id)
+      this.dependencies.turnStarted?.(snapshot.session.id)
+    }
     // A turn that ended, as it ended, failed included: what its record holds is all it will.
     if (previous.session.status === "running" && settled(snapshot.session.status)) {
       void this.sources.checkpointIdle(resident)
       this.dependencies.turnEnded?.(snapshot.session.id, snapshot.session.cwd)
+      this.dependencies.promptSuggestions?.()?.turnEnded(snapshot.session.id)
     }
   }
 

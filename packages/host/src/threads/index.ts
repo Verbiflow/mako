@@ -24,6 +24,8 @@ import type { HostEnvironment } from "../base/host-environment.js"
 import type { ThreadHarnesses } from "./harnesses.js"
 import type { ThreadChildContext, ThreadContextOptions } from "../contracts/conversation-session.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
+import type { ThreadId } from "../contracts/thread-identity.js"
+import type { ThreadTitleEntry } from "../contracts/thread-titles.js"
 import type { FileReadPurpose } from "../contracts/git-workspace-search.js"
 import { defaultCatalogIdentity, loadedCatalogCode, makoViews } from "@mako/sessions"
 
@@ -190,10 +192,12 @@ export interface ThreadMethodsDeps {
   emit(event: HostEvent): void
   /** A Thread was archived here: what it held (a simulator) lets go. */
   archivedThread?(identity: TargetIdentity): void
+  /** Asks a Thread's generated title again (`ThreadTitler.regenerate`), once titles are open. */
+  regenerateTitle?(thread: ThreadId): Promise<ThreadTitleEntry | undefined>
 }
 
 /** Cross-harness threads: every agent's sessions on this machine, and what becomes of them. */
-export function declareThreadMethods(methods: MethodTable, { threads, live, native, nativeStops, homes, emit, archivedThread, publicationOwner }: ThreadMethodsDeps): ThreadLifecycle {
+export function declareThreadMethods(methods: MethodTable, { threads, live, native, nativeStops, homes, emit, archivedThread, publicationOwner, regenerateTitle }: ThreadMethodsDeps): ThreadLifecycle {
   const { catalog, store, archives } = threads
   methods.handle("mako:threads", async (filter?: { cwd?: string; harness?: string }) => {
     // A caller that hears no events (a command line) is told what the harnesses' processes do now; a window's list
@@ -259,7 +263,7 @@ export function declareThreadMethods(methods: MethodTable, { threads, live, nati
   followNativeArchives(lifecycle, (subscriber) => catalog.subscribe(subscriber), emit)
   declareThreadGroupMethods(methods, store, (thread) => live.announceGroup(thread), threads.storeProblem,
     (message) => hostWarn("threads", "a Thread group change failed", { error: message }), publicationOwner)
-  declareThreadTitleMethods(methods, { store, emit })
+  declareThreadTitleMethods(methods, { store, emit, ...(regenerateTitle && { regenerate: regenerateTitle }) })
   declareThreadMarkMethods(methods, { store, emit })
   declareChatFolderMethods(methods)
   return lifecycle

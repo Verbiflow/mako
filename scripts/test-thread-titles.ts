@@ -190,6 +190,63 @@ try {
     again.store.close()
   }
 
+  // The first message names the Thread as it is sent, beside the turn, and its native session takes the name.
+  {
+    const named: [string, string][] = []
+    const d = desk("at-send", { named: (conversation, title) => void named.push([conversation, title]) })
+    const t = d.thread({ status: "running", request: "dispatching", answer: "" })
+    d.titler.turnStarted(t.conversation)
+    await d.titler.look(randomUUID())
+    assert.equal(d.asked.length, 1, "asked while the turn runs")
+    assert.equal(d.asked[0]!.prompt, `First message:\n${PROMPT}`, "from the message alone")
+    assert.deepEqual(d.store.titleEntry(t.thread), { thread: t.thread, title: "Fix payments webhook retry loop", source: "auto" })
+    assert.deepEqual(named, [[t.conversation, "Fix payments webhook retry loop"]], "the harness's own session is named too")
+    assert.equal(d.runs[0]!.trigger, "A Thread's first message")
+    d.held.set(t.conversation, conversation())
+    d.titler.turnEnded(t.conversation)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await d.titler.look(t.conversation)
+    assert.equal(d.asked.length, 1, "the first turn's end asks nothing more")
+
+    // A later turn's start asks nothing: only the first message names a Thread at send.
+    const later = d.thread()
+    const sent = d.held.get(later.conversation)!
+    const second = { id: randomUUID(), text: "And the tests" }
+    d.held.set(later.conversation, { ...sent, requests: [...sent.requests, { ...second, status: "dispatching" }] })
+    d.titler.turnStarted(later.conversation)
+    await d.titler.look(randomUUID())
+    assert.equal(d.asked.length, 1, "a second message's start asks nothing")
+    d.held.set(later.conversation, { ...sent, requests: [...sent.requests, { ...second, status: "completed" }] })
+    await d.titler.look(later.conversation)
+    assert.equal(d.asked.length, 2, "the turn's end asks as before")
+    assert.match(d.asked[1]!.prompt, /Start of the first answer/)
+
+    // Regenerating replaces a title Mako wrote, from the first message and its answer.
+    d.replies.push("Cap webhook retries at five")
+    assert.deepEqual(await d.titler.regenerate(t.thread), { thread: t.thread, title: "Cap webhook retries at five", source: "auto" })
+    assert.equal(d.asked.at(-1)!.prompt, `First message:\n${PROMPT}\n\nStart of the first answer:\n${ANSWER}`)
+    assert.equal(d.runs.at(-1)!.trigger, "Regenerate title")
+    assert.deepEqual(named.at(-1), [t.conversation, "Cap webhook retries at five"])
+    // Never a name somebody chose.
+    d.store.renameThread({ operationId: randomUUID(), thread: t.thread, title: "Webhook retries", actor: d.store.person() })
+    const asked = d.asked.length
+    assert.equal(await d.titler.regenerate(t.thread), undefined)
+    assert.equal(d.asked.length, asked, "a renamed Thread asks nothing")
+    assert.equal(d.store.titleEntry(t.thread)?.title, "Webhook retries")
+    d.store.close()
+  }
+
+  // Titles are on unless the person turned them off: off, nothing is asked at send.
+  {
+    const d = desk("at-send-off")
+    d.state.on = false
+    const t = d.thread({ status: "running", request: "dispatching", answer: "" })
+    d.titler.turnStarted(t.conversation)
+    await d.titler.look(randomUUID())
+    assert.equal(d.asked.length, 0)
+    d.store.close()
+  }
+
   // A turn's end is looked at after the quiet time, not on the turn's path.
   {
     const d = desk("timer")
@@ -540,7 +597,7 @@ try {
     store.close()
   }
 
-  console.log("thread titles: a reply's way to a title, what is read and sent, once per Thread across restarts and hosts, each Thread never asked about, a running turn, a rename over a late answer, one retry, no connection, the switch, Threads named apart from the one they came from")
+  console.log("thread titles: a reply's way to a title, named at send and its session told, regenerated over Mako's title never a chosen one, what is read and sent, once per Thread across restarts and hosts, each Thread never asked about, a running turn, a rename over a late answer, one retry, no connection, the switch, Threads named apart from the one they came from")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

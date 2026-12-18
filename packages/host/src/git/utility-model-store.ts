@@ -52,7 +52,8 @@ async function readChoices(path: string): Promise<{ raw: JsonObject; stored: Sto
   if (commit.success) stored.commit = commit.data
   const order = harnessOrderSchema.safeParse(raw["order"])
   if (order.success) stored.order = order.data
-  if (raw["titles"] === true) stored.titles = true
+  // Titles were off unless turned on; they're on now unless turned off, so an older `true` reads as nothing.
+  if (raw["titles"] === false) stored.titles = false
   if (raw["suggestions"] === false) stored.suggestions = false
   return { raw, stored }
 }
@@ -149,7 +150,7 @@ export class UtilityModelStore {
     // Older builds could choose a harness's model (`agent:<harness>/<model>`); drafts no longer run on one.
     return {
       commit: !stored?.commit || stored.commit.startsWith("agent:") ? AUTOMATIC : stored.commit,
-      ...(stored.titles && { titles: true }),
+      ...(stored.titles === false && { titles: false }),
       ...(stored.suggestions === false && { suggestions: false }),
     }
   }
@@ -159,9 +160,9 @@ export class UtilityModelStore {
     await this.update(async (stored) => ({ ...stored, suggestions: on ? undefined : false }))
   }
 
-  /** Turn generated Thread titles on or off (`THREAD_TITLES`); off is the file without the choice. */
+  /** Turn generated Thread titles on or off (`THREAD_TITLES`); on is the file without the choice. */
   async nameThreads(on: boolean): Promise<void> {
-    await this.update(async (stored) => ({ ...stored, titles: on || undefined }))
+    await this.update(async (stored) => ({ ...stored, titles: on ? undefined : false }))
   }
 
   async choose(task: UtilityTask, choice: string): Promise<void> {

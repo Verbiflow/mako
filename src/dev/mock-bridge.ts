@@ -351,7 +351,7 @@ function mockUtilityWork(): UtilityWorkSettings {
     const resolved = choice === "auto" ? options[0] : options.find((option) => option.id === choice)
     return { choice, options, resolved, reason: resolved ? undefined : "Connect an API key in Settings › Projects & Git to generate commit messages." }
   }
-  return { commit: state("commit"), titles: utilityChoices.titles === true, suggestions: utilityChoices.suggestions !== false }
+  return { commit: state("commit"), titles: utilityChoices.titles !== false, suggestions: utilityChoices.suggestions !== false }
 }
 
 /** What the mock "person" picks: the fixture pricing page's trial button, drawn here for its crop. */
@@ -1302,6 +1302,14 @@ export function installMockBridge() {
       emit({ type: "thread-titles", titles: [entry] })
       return entry
     },
+    // As the host's: a generated title, never over a person's; this one is canned, as no model runs here.
+    regenerateThreadTitle: async (thread: string) => {
+      if (titles.get(thread)?.source === "user" || titles.get(thread)?.source === "frozen") return null
+      const entry: ThreadTitleEntry = { thread, title: "Retry failed charges with backoff", source: "auto" }
+      titles.set(thread, entry)
+      emit({ type: "thread-titles", titles: [entry] })
+      return entry
+    },
     importThreadTitles: async () => [],
     worktrees: async () => listedWorktrees(),
     chatFolders: async () => ({ root: "/Users/you/Mako/Chats", projects: [] }),
@@ -1834,7 +1842,10 @@ export function installMockBridge() {
     }),
     cancelCommitGeneration: async () => {},
     chooseUtilityModel: async (task: UtilityTask | "titles" | "suggestions", choice: string) => {
-      if (task === "titles") utilityChoices.titles = choice === "on"
+      if (task === "titles") {
+        if (choice === "on") delete utilityChoices.titles
+        else utilityChoices.titles = false
+      }
       else if (task === "suggestions") {
         if (choice === "on") delete utilityChoices.suggestions
         else utilityChoices.suggestions = false
