@@ -2504,3 +2504,150 @@ test("a withdrawal on a streaming backfill head beats an intervening live update
   assert.equal(cache.refusal(row), "sharing")
   assert.equal(await capture(cache, row), null)
 })
+
+test("an active Thread gets an older turn during a large Shiver restore", async t => {
+  const advance = clock(t)
+  const path = folder(t)
+  const root = listed()
+  const children = Array.from({ length: 186 }, listed)
+  const agents = finAgents(children).map(agent => ({ ...agent, startedAt: Date.now(), observedAt: Date.now() }))
+  const at = new Date().toISOString()
+  let listing: ListedSession = {
+    thread: root.thread, session: root.session, conversation: root.conversation, harness: root.harness,
+    createdAt: at, activityAt: at, listedAt: at, generation: 1, displayRevision: 258732, state: "working",
+    runsOn: { kind: "device", deviceId: root.device }, fins: children.slice(0, 100).map(child => ({
+      thread: child.thread, name: "Fin", startedAt: at, harness: child.harness, state: { kind: "idle" as const },
+    })),
+  }
+  let source: LiveSnapshot = { ...snapshot(root, 21482), revision: 258732, nativeAgents: { limited: false, agents },
+    base: { ref: { harness: root.harness, path: "base", nativeId: "base" },
+      entries: snapshot(root, 1076).blocks, start: 0, total: 1076, hasEarlier: false } }
+  const owner = new LiveHistoryReader()
+  const childSources = new Map(children.map((row, i) => [row.conversation, snapshot(row, i < 49 ? 1 : i < 79 ? 81 : 481)]))
+  const current = (): PeerReadingRow => ({ ...root, activity: Date.parse(listing.activityAt), revision: listing.listedAt,
+    displayRevision: listing.displayRevision, busy: listing.state === "working" || undefined,
+    live: { epoch: "first", revision: source.revision } })
+  // Restore the first page of 150 Fins, including 49 complete copies.
+  const seed = new PeerReadingStore(path)
+  let seeded = 0
+  const prior = new PeerFinIndex(() => {}, () => {}, {
+    remove: () => assert.fail("unexpected removal"),
+    update: row => {
+      if (++seeded <= 150) seed.save(readingId(row), row, peerSnapshot(row, owner.capture(childSources.get(row.conversation)!))!, Date.now())
+    },
+  })
+  prior.record(root.account, listing, peerSnapshot(current(), owner.capture(source))!.roster!, true)
+  seed.close()
+  assert.equal(seeded, 186)
+  const counts = { heads: 0, older: 0, fins: 0, expired: 0, aborted: 0 }
+  const turns: number[] = []
+  const start = Date.now()
+  const cache = open(t, path, {
+    authorized: key => key.thread === root.thread || !!index.get(root.account, listing, key.thread),
+    roster: (_, locations) => index.record(root.account, listing, locations, true),
+    read: async (key, input, signal) => {
+      const parent = key.thread === root.thread
+      if (!parent) counts.fins++
+      else if (input.kind === "snapshot") counts.heads++
+      else {
+        counts.older++
+        turns.push(Date.now() - start)
+      }
+      try {
+        const frame = await owner.read(key.conversation, input, async () => parent ? source : childSources.get(key.conversation)!)
+        await new Promise(resolve => setTimeout(resolve, 600))
+        if (signal.aborted) counts.aborted++
+        return frame
+      } catch (error) {
+        counts.expired++
+        throw error
+      }
+    },
+  })
+  const index = new PeerFinIndex(() => {}, () => {}, cache)
+  const saved = SavedFinRoutes.parse(prior.stored())
+  index.restore(saved)
+  cache.retain([root, ...saved.routes])
+  index.reconcile(root.account, () => listing, () => true)
+  cache.update(current())
+  const foreground = () => {
+    const resume = cache.deferHead(root)
+    cache.observe(current(), owner.capture(source), cache.beginRead())
+    resume?.()
+  }
+  foreground()
+  await advance()
+  const db = new DatabaseSync(join(path, "peer-reading.db"), { readOnly: true })
+  cleanup(t).defer(() => db.close())
+  const id = readingId(root)
+  const head = db.prepare("SELECT pages,total,version,blocks,base,bounded FROM copies WHERE id=?")
+  const status = () => ({ ...head.get(id), ...db.prepare("SELECT count(*) AS copies,sum(complete) AS complete FROM copies").get() })
+  const initial = status()
+  assert.deepEqual(initial, { pages: 1, total: 80, version: 258732, blocks: 21402, base: 1076, bounded: 0, copies: 151, complete: 49 })
+  const relist = (state: ListedSession["state"], activityAt = listing.activityAt) => {
+    listing = { ...listing, listedAt: new Date().toISOString(), activityAt, displayRevision: source.revision, state }
+    index.reconcile(root.account, () => listing, () => true)
+    cache.update(current())
+  }
+  let deeper = 0
+  for (let tick = 1; tick <= 2450; tick++) {
+    if (tick % 45 === 0) {
+      source = { ...source, revision: source.revision + 1, blocks: source.blocks.with(-1, { type: "text", text: String(tick) }) }
+      cache.update(current())
+    }
+    // First recheck unchanged overflow Fins. A later activity change needs new owner proof.
+    if (tick % 600 === 0) relist("working")
+    if (tick === 2100) relist("working", new Date().toISOString())
+    if (tick === 1230) foreground()
+    await advance(100)
+    if (tick % 10 === 0 && Number(head.get(id)?.pages) > 1) deeper++
+  }
+  t.diagnostic(JSON.stringify({ initial, active: status(), deeper, counts, turns }))
+  assert.ok(deeper > 0 && turns.length >= 2)
+  assert.ok(counts.heads <= 25)
+  assert.ok(counts.fins > 300)
+  assert.equal(counts.expired, 0)
+  relist("idle")
+  const idle = Date.now()
+  let boundedMs: number | undefined
+  for (let n = 0; n < 1800; n++) {
+    await advance(650)
+    if (!boundedMs && head.get(id)?.bounded) boundedMs = Date.now() - idle
+  }
+  const settled = status()
+  t.diagnostic(JSON.stringify({ settled, counts, boundedMs }))
+  assert.equal(settled.version, source.revision)
+  assert.equal(settled.complete, 186)
+  assert.equal(settled.pages, 64)
+  assert.equal(settled.bounded, 1)
+})
+
+test("missed turns keep their order across fresh heads and alternate with ordinary backfill", async t => {
+  const advance = clock(t)
+  const owner = new LiveHistoryReader()
+  const rows = [listed(), listed(), listed()]
+  const older: number[][] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async (key, input) => {
+      const i = rows.findIndex(row => row.conversation === key.conversation)
+      if (input.kind === "earlier") older.push([i, input.before.blocks])
+      return owner.read(key.conversation, input, async () => snapshot(rows[i]!, 161))
+    },
+  })
+  for (const row of rows) cache.update(row)
+  for (let i = 0; i < rows.length; i++) await advance(500)
+  // The last row keeps its old cursor. The others receive new heads in reverse order.
+  for (const i of [1, 0]) {
+    const row = rows[i]!
+    owner.released(row.conversation)
+    const next = { ...row, revision: "new" }
+    cache.update(next)
+    cache.observe(next, owner.capture({ ...snapshot(row, 81), revision: 2 }), cache.beginRead())
+    await advance()
+  }
+  for (let i = 0; i < rows.length; i++) await advance(500)
+  assert.deepEqual(older, [[0, 1], [2, 81], [1, 1]])
+  assert.equal((await capture(cache, rows[0]!))?.snapshot.base?.total, 81)
+  assert.equal((await capture(cache, rows[1]!))?.snapshot.base?.total, 81)
+})
