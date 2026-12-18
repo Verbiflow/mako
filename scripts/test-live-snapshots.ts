@@ -24,6 +24,7 @@ import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
 import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-identity"
 import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts"
+import { z } from "zod"
 
 const gitRunner = new Git()
 
@@ -476,6 +477,51 @@ try {
       release()
     }
     console.log(failure ? "PASS: a failed late checkpoint replaces the notice with its actual stored failure reason" : "PASS: a turn goes beside its capture; an agent that acts before the capture holds the workspace leaves no before, and a rewind to it refuses")
+  }
+  // Each send says in the host log how long it waited at each step, whether or not anyone measures: one line, with no
+  // wait on the capture, which goes beside it.
+  {
+    await owner.stop()
+    owner = new LiveConversations(dependencies)
+    const id = randomUUID(), request = randomUUID()
+    /** The send's line, as `SendTiming.done` writes it. */
+    const SendLine = z.object({
+      conversation: z.string(), harness: z.string(), outcome: z.enum(["accepted", "submitted", "unsent"]),
+      queuedMs: z.number(), checkpointMs: z.number(), submittedMs: z.number(), acceptedMs: z.null(),
+    }).loose()
+    const lines: z.infer<typeof SendLine>[] = []
+    const unlog = followHostLog((line) => {
+      if (line.scope === "live" && line.message === "a message's send ended" && line.fields?.request === request) lines.push(SendLine.parse(line.fields))
+    })
+    let release = () => {}
+    const holding = new Promise<void>((resolve) => (release = resolve))
+    const original = snapshots.beginRun.bind(snapshots)
+    const beginRun = mock.method(snapshots, "beginRun", async (runId: string, folder: string, frozen?: () => void) => {
+      await holding
+      return original(runId, folder, frozen)
+    })
+    try {
+      await owner.start("test", cwd, { conversationId: id })
+      await until(() => owner.snapshot(id)?.session.status === "ready")
+      owner.submit(id, request, "timed")
+      await until(() => lines.length === 1)
+      const [line] = lines
+      assert.equal(line?.conversation, id)
+      assert.equal(line?.harness, "test")
+      assert.equal(line?.outcome, "submitted", "this driver hands its prompt over and says no more, so no harness said it took it")
+      assert.ok(line.queuedMs >= 0 && line.checkpointMs >= 0 && line.submittedMs >= line.checkpointMs, "each step is said, in order")
+      assert.equal(owner.snapshot(id)?.requests[0].snapshots?.before, undefined, "the send ended while its capture still held nothing")
+      release()
+      await until(() => owner.snapshot(id)?.requests[0].snapshots?.before !== undefined)
+      finish(id, "timed")
+      await until(() => owner.snapshot(id)?.requests[0].snapshots?.after !== undefined && captures.size === 0)
+      assert.equal(lines.length, 1, "one line per send")
+    } finally {
+      unlog()
+      release()
+      beginRun.mock.restore()
+    }
+    console.log("PASS: each send logs one line of its steps' waits, and none waits on its capture")
   }
 } finally {
   await owner.stop()

@@ -30,6 +30,7 @@ import type { LiveCheckpoints } from "./live-checkpoints.js"
 import { contextConversation, contextPrompt } from "./live-context.js"
 import { activeBinding, letGoLingering, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
 import { liveStages } from "./live-stages.js"
+import { SendTiming } from "./send-timing.js"
 import { stagedCall, stagedWait } from "../base/live-steps.js"
 import { transferGoesFirst, type LiveTransfers } from "./live-transfers.js"
 import { baseUnread } from "./base-source.js"
@@ -566,6 +567,7 @@ export class LiveDispatch {
     resident.lastDispatch = attemptId
     if (liveStages.heard) liveStages.publish({ stage: "dispatching", conversation: resident.snapshot.session.id, request: request.id })
     const generation = resident.generation
+    const timing = new SendTiming({ conversation: resident.snapshot.session.id, request: request.id, harness: driver.provider, ...request.createdAt !== undefined && { admittedAt: request.createdAt } })
     // Whether this prompt carries an Apex's roster after its harness forgot it (`rosterForgotten`): the handoff clears
     // the flag in the write that records it sent, so a send that goes no further leaves it for the next.
     let rosterWent = false
@@ -646,6 +648,7 @@ export class LiveDispatch {
         // carried answer what the Apex has heard, and Fins' news answers nothing.
         for (const each of resident.snapshot.requests) if (each.joinedInto === request.id) agents?.inputDelivered?.(resident.snapshot.session.id, each, "turn")
       }
+      timing.delivery(next.kind)
       if (liveStages.heard) liveStages.publish({ stage: "delivery", conversation: resident.snapshot.session.id, request: request.id, evidence: next.kind })
     }
     const drewIt = !shown && Boolean(text || request.attachments.length)
@@ -657,12 +660,13 @@ export class LiveDispatch {
     if (bindingId) driver.admitAhead?.(bindingId)
     void checkpoints
       .prompt(resident, current, async () => {
+        timing.gate()
         const active = this.access.control(resident).activeBindingId
         if (review) return review.run(active, review.target, request.tuning, dispatch)
         // A Fin's brief carried again: a Continue goes in its place when the harness's own transcript shows the brief.
         // Read now, in its place in the queue, and sent through the same handoff and Stop as any message.
         const sourceBrief = request.continues?.brief ? resident.snapshot.requests.find(item => item.id === request.continues!.brief) : undefined
-        const receipt = sourceBrief ? await briefInTranscript(resident.snapshot, this.access.control(resident), sourceBrief.id, dependencies.history, provider => dependencies.driver(provider)?.nativePromptIdentity) : undefined
+        const receipt = sourceBrief ? await timing.wait("brief", () => briefInTranscript(resident.snapshot, this.access.control(resident), sourceBrief.id, dependencies.history, provider => dependencies.driver(provider)?.nativePromptIdentity)) : undefined
         // A digest steered into the turn this continues whose receipt is unknown fails closed as a crashed digest does
         // (rule 15): never sent again, and the turn that goes on hears that reports may have arrived around the restart.
         // So does one folded into the turn a crash cut (`joinedInto`): its words went with that turn, whoever's it was.
@@ -676,11 +680,11 @@ export class LiveDispatch {
         const words = steeredDigest && !said.includes(DIGEST_RESTART_HINT) ? `${said}\n\n${DIGEST_RESTART_HINT}` : said
         // A continuation says what moved since the cut, read here too, so nothing crosses the read (`TurnContinuation.since`).
         const since = request.continues?.since
-        const moved = since !== undefined ? await cutAccount(cwd, since, request.continues!.reason, Date.now()).catch(() => undefined) : undefined
+        const moved = since !== undefined ? await timing.wait("cutAccount", () => cutAccount(cwd, since, request.continues!.reason, Date.now())).catch(() => undefined) : undefined
         const toldSince = told?.since
-        const checkout = toldSince !== undefined ? checkoutAccount(await stagedWait(resident.snapshot.session.id, "interruption account", () => checkoutSince(cwd, toldSince)).catch(() => [])) : undefined
+        const checkout = toldSince !== undefined ? checkoutAccount(await timing.wait("interruption", () => stagedWait(resident.snapshot.session.id, "interruption account", () => checkoutSince(cwd, toldSince))).catch(() => [])) : undefined
         const leads = !asWritten && (dependencies.agents?.()?.leadsFins(resident.snapshot.session.id) ?? false)
-        const instructions = asWritten || !dependencies.controlInstructions ? undefined : await dependencies.controlInstructions(active, resident.snapshot.session.id, { role: leads ? "lead" : "thread" })
+        const instructions = asWritten || !dependencies.controlInstructions ? undefined : await timing.wait("instructions", () => dependencies.controlInstructions!(active, resident.snapshot.session.id, { role: leads ? "lead" : "thread" }))
         if (instructions?.turnInstructions) dispatch.turnInstructions = instructions.turnInstructions
         const rules = asWritten ? {} : (dependencies.agents?.()?.ruleLines(resident.snapshot.session.id) ?? {})
         const person = !request.actor || request.actor.kind === "person"
@@ -735,12 +739,13 @@ export class LiveDispatch {
         // The message went ahead of its checkpoint; one whose submission runs the person's code by itself, which nothing
         // holds or reports, waits for it here, as it is worded and before it is admitted.
         const held = driver.firstWrite?.submitRuns?.(text) ? checkpoints.beforeSubmission(resident, request.id) : undefined
-        if (held) await stagedWait(resident.snapshot.session.id, "held submission", () => held)
+        if (held) await timing.wait("submission", () => stagedWait(resident.snapshot.session.id, "held submission", () => held))
         const attachments = request.attachments.some(file => file.inlineImage)
-          ? await preparePromptAsync(dispatch, () => this.access.driverAttachments(request.attachments))
+          ? await timing.wait("attachments", () => preparePromptAsync(dispatch, () => this.access.driverAttachments(request.attachments)))
           : request.attachments
         return stagedCall(resident.snapshot.session.id, "driver.prompt", () => driver.prompt(active, text, attachments, request.tuning, dispatch))
       })
+      .finally(() => timing.done())
       .catch(async (error) => {
         // The harness may not have heard the note: the next prompt carries what the transcript is known to lack (the
         // journal's `noteHeard`, written only once a model answered), the roster this one carried too.

@@ -386,6 +386,12 @@ A turn without a `before` can't be rewound to its start (`LiveCheckpoints.target
 refuses, saying why); every other boundary stands. `test-first-write-hold.ts`
 covers each case with a rewind, `test-live-snapshots.ts` the overlaps.
 
-Each checkpoint
+Each send writes one host log line as it ends, `a message's send ended`
+(`conversations/send-timing.ts`): `queuedMs` from admission to leaving the queue
+(a turn ahead, a wake, a gate of `drain`), then from leaving it `checkpointMs`
+(until the prompt started being put together), each wait on the way
+(`briefMs`, `cutAccountMs`, `interruptionMs`, `instructionsMs`, `submissionMs`,
+`attachmentsMs`), `submittedMs` when the driver handed the prompt over and
+`acceptedMs` when the harness said it took it, with `outcome`. Each checkpoint
 logs `a turn's checkpoint was saved` with its `boundary`, `heldMs` and
 `savedMs`.
