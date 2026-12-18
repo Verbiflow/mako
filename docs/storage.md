@@ -45,13 +45,6 @@ Each pass checks eligibility again and leaves anything needing approval alone.
 | Rewind checkpoints | The oldest settled ones past the 8 GiB budget. This includes checkpoints of removed worktrees and moved branches. Looked at ten minutes after Mako starts, hourly, after turns settle and before each checkpoint; a store over its budget is brought under it in passes seconds apart. | |
 | Update builds | A private build copy no build used for two weeks. | |
 
-The worktree plan checks the quiet days before asking Git. A recent Thread, checkout or file
-can already explain why a checkout stays. The default background pass leaves a recently
-finished Thread's installs alone and skips walking its folder. A preview still checks for
-installs, and the settings that remove packages can reclaim them independently.
-The plan shares one open-file list when needed. Each removal checks open files again,
-and checkout removal repeats the Git and quiet-day checks.
-
 A retired worktree comes back by itself: the next message to its Thread makes it again at its path.
 It returns on its branch, or at its commit if the branch was deleted.
 A checkout of several repositories comes back all or nothing.
@@ -80,14 +73,6 @@ between groups of age checks. It checks up to 16 candidates for open files and
 active processes, stopping when it finds four to try. The next pass continues
 with the remaining candidates. An explicit storage review still shows all checkouts.
 
-An oversized checkpoint, unresolved Git conflict or unavailable source can keep
-failing without any new work. Automatic checks for that checkout back off from
-one hour to two, four, eight, sixteen and then at most 24 hours. A new owner,
-changed registration, changed Thread activity or host restart clears the delay.
-The next automatic pass still checks eligibility from scratch. An explicit
-cleanup attempt bypasses the delay and repeats every safety check immediately.
-The host remembers up to 256 delays in memory and schedules no extra timers.
-
 Records have a separate queue. On external power the host schedules a slice
 every two minutes while a round has work. A batch checks up to 24 Threads
 and 24 Sessions. Each slice attempts at most three Session removals, even
@@ -101,15 +86,6 @@ A worktree goes to the account when its Thread is quiet past *N* days, nothing h
 
 The preview shares one list of open files. Before capture and again after upload, each checkout gets a fresh check of
 open files and retention settings. Explicitly kept checkouts stay local, including when you choose to keep finished Fins.
-
-For a project folder, each checkpoint covers one repository. Mako checks the directories leading to those repositories
-before capture and after the uploads. A file beside them, a link in the way or an unreadable folder keeps the entire
-checkout local. Only Mako’s exact project marker is disposable. Loose files are never added to the upload.
-
-After upload Mako compares the original branch, commit, staging area and working files with the checkout again, including
-new files and private ignored files. It checks Git settings, repository identity and the registered members too. A change
-or incomplete comparison keeps the checkout. Verification uses temporary Git objects and the original capture’s in-memory
-proof. It doesn’t send a second bundle. A lost reply doesn’t count as confirmation.
 
 The checkpoint is sent to `/v1/devices/<device>/originals/checkpoints/<sha256>`. The account's own size for that hash is read back, and only then is the checkout retired, kept on record with the checkpoint. The next message makes the checkout again from its branch and lays the checkpoint back. If the account can't be read, nothing is made and the record waits.
 

@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto"
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
-import { isAbsolute, join, relative, sep } from "node:path"
+import { join, relative, sep } from "node:path"
 import { setImmediate } from "node:timers/promises"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { localWords } from "@mako/protocol/computer-words"
@@ -8,9 +7,6 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import type { ReclaimItem } from "../contracts/storage.js"
 import type { ThreadId } from "../contracts/thread-identity.js"
 import { worktreeCheckout, type ThreadWorktree, type WorktreeRetentionSettings } from "../contracts/thread-worktrees.js"
-import { coveredCheckout, type ColdCapture } from "./cold-worktree-checkpoint.js"
-import { MoveCheckpointError } from "./move-checkpoint.js"
-import { UnavailableSource } from "./worktree-sources.js"
 
 /** How many checkouts one of Mako's own passes takes to the account: each is a capture and an upload. */
 const PASS_CHECKOUTS = 4
@@ -44,7 +40,7 @@ interface Deps {
   openFiles(): Promise<string[]>
   account(): ColdAccount | undefined
   /** One repository as it stands, into `folder` (`ThreadWorktreeService.coldCapture`). */
-  capture(worktree: ThreadWorktree, folder: string): Promise<ColdCapture>
+  capture(worktree: ThreadWorktree, folder: string): Promise<{ checkpoint: MoveCheckpoint; file: string }>
   /** The checkout retired, kept on record with each repository's checkpoint (`ThreadWorktreeService.remove`). */
   retire(path: string, checkpoints: ReadonlyMap<string, MoveCheckpoint>): Promise<void>
   /** A folder of Mako's for the bundles while they go up. */
@@ -53,23 +49,6 @@ interface Deps {
 }
 
 class Kept extends Error {}
-
-const HOUR = 3_600_000
-const blockers = {
-  source: "Restore the original project before retiring this checkout.",
-  conflicts: "Resolve the Git conflicts before retiring this checkout.",
-  "too-large": "This checkout exceeds the checkpoint size limit. It stays local.",
-}
-interface Retry {
-  reason: keyof typeof blockers
-  registration: string
-  hours: number
-  time: number
-}
-
-function registration(members: ThreadWorktree[], quietAt: number): string {
-  return createHash("sha256").update(JSON.stringify([quietAt, members])).digest("hex")
-}
 
 /**
  * Cold Threads' worktrees, on the cloud plan (docs/storage.md): a Thread quiet past the hot days gives back its checkout,
@@ -86,8 +65,6 @@ export class ColdWorktrees {
   readonly #deps: Deps
   #pass: Promise<number> | undefined
   #remaining = new Set<string>()
-  // Scheduling hints only. Never cache evidence that a checkout may be removed.
-  readonly #retries = new Map<string, Retry>()
 
   constructor(deps: Deps) { this.#deps = deps }
 
@@ -130,24 +107,12 @@ export class ColdWorktrees {
     return outcome
   }
 
-  async #takeResult(path: string, background?: { members: ThreadWorktree[]; at: number }): Promise<true | string> {
-    const previous = this.#retries.get(path)
-    this.#retries.delete(path)
+  async #takeResult(path: string): Promise<true | string> {
     try {
       await this.#takeToAccount(path)
       return true
     } catch (error) {
-      const reason = error instanceof UnavailableSource ? "source" : error instanceof MoveCheckpointError &&
-        (error.kind === "too-large" || error.kind === "conflicts") ? error.kind : undefined
-      if (reason) {
-        if (background) {
-          const hours = previous?.reason === reason ? Math.min(previous.hours * 2, 24) : 1
-          if (this.#retries.size >= 256) this.#retries.delete(this.#retries.keys().next().value!)
-          this.#retries.set(path, { reason, hours, registration: registration(background.members, background.at), time: this.#now() })
-        }
-        return blockers[reason]
-      }
-      return error instanceof Kept ? error.message : "The checkout could not be verified or retired."
+      return error instanceof Error ? error.message : "It couldn't go to the account; it stays."
     }
   }
 
@@ -162,19 +127,16 @@ export class ColdWorktrees {
     const account = this.#deps.account()
     if (!account || await account.unavailable()) {
       this.#remaining.clear()
-      this.#retries.clear()
       return 0
     }
     const settings = await this.#deps.settings()
     const scan = performance.now()
     const rows = this.#deps.worktrees()
-    const candidates: Array<{ path: string; thread: ThreadId; at: number; members: ThreadWorktree[] }> = []
-    const groups = this.#checkouts(rows)
-    for (const path of this.#retries.keys()) if (!groups.has(path)) this.#retries.delete(path)
+    const candidates: Array<{ path: string; thread: ThreadId; at: number }> = []
     // Establish age once, without building Maintenance rows. Looking up quiet time can
     // touch several journals synchronously. Even a pass that finds nothing must yield.
-    let count = 0, started = scan, deferred = 0
-    for (const [path, members] of groups) {
+    let count = 0, started = scan
+    for (const [path, members] of this.#checkouts(rows)) {
       if (++count > 8 || performance.now() - started >= 4) {
         await setImmediate()
         started = performance.now()
@@ -184,16 +146,7 @@ export class ColdWorktrees {
       if (!first) continue
       try {
         const at = this.#cold(path, first.thread, settings)
-        const retry = this.#retries.get(path)
-        if (retry) {
-          const elapsed = this.#now() - retry.time
-          if (at === undefined || elapsed < 0 || retry.registration !== registration(members, at)) this.#retries.delete(path)
-          else if (elapsed < retry.hours * HOUR) {
-            deferred++
-            continue
-          }
-        }
-        if (at !== undefined) candidates.push({ path, thread: first.thread, at, members })
+        if (at !== undefined) candidates.push({ path, thread: first.thread, at })
       } catch { /* Unknown or explicitly kept. */ }
     }
     candidates.sort((a, b) => a.at - b.at)
@@ -204,26 +157,26 @@ export class ColdWorktrees {
     const probe = performance.now()
     let files: Promise<string[]> | undefined
     const openFiles = () => files ??= this.#backgroundFiles()
-    const batch: typeof candidates = []
+    const batch: string[] = []
     let inspected = 0
-    for (const candidate of round) {
+    for (const { path, thread } of round) {
       if (inspected === PASS_PROBES || batch.length === PASS_CHECKOUTS) break
       inspected++
       try {
-        await this.#available(candidate.path, candidate.thread, openFiles, rows)
-        batch.push(candidate)
+        await this.#available(path, thread, openFiles, rows)
+        batch.push(path)
       } catch { /* A busy or unverifiable checkout stays. */ }
     }
     this.#remaining = new Set(round.slice(inspected).map(item => item.path))
     const capture = performance.now()
     let went = 0
-    for (const candidate of batch) {
-      const result = await this.#takeResult(candidate.path, candidate)
+    for (const path of batch) {
+      const result = await this.#takeResult(path)
       if (result === true) went++
-      else hostLog("storage", "a cold worktree stayed", { why: result })
+      else hostLog("storage", "a cold worktree stayed", { id: `cold:${path}`, why: result })
     }
     if (rows.length) hostLog("storage", "checked quiet worktrees", {
-      candidates: candidates.length + deferred, deferred, inspected, attempted: batch.length, retired: went,
+      candidates: candidates.length, inspected, attempted: batch.length, retired: went,
       setupMs: Math.round(scan - start), scanMs: Math.round(probe - scan),
       probeMs: Math.round(capture - probe), transferMs: Math.round(performance.now() - capture),
     })
@@ -266,22 +219,13 @@ export class ColdWorktrees {
     if (!first) throw new Kept("It has no repository.")
     if (this.#cold(path, first.thread, settings) === undefined) return HOT
     await this.#available(path, first.thread, openFiles)
-    await this.#covered(path, members)
     return ""
-  }
-
-  async #covered(path: string, members: readonly ThreadWorktree[]): Promise<void> {
-    if (!await coveredCheckout(path, members).catch(() => false)) throw new Kept("Mako couldn't confirm that the repositories cover this whole checkout. It stays local.")
-  }
-
-  #registered(path: string, members: readonly ThreadWorktree[]): void {
-    if (JSON.stringify(this.#checkouts().get(path)) !== JSON.stringify(members)) throw new Kept("The checkout's ownership changed.")
   }
 
   /** Only a preliminary background probe can reuse the initial registry. */
   async #available(path: string, thread: ThreadId, openFiles: () => Promise<string[]>, preview?: readonly ThreadWorktree[]) {
     if (!inside(this.#deps.root, path) || (await realpath(path).catch(() => "")) !== path) throw new Kept("The checkout is outside Mako's worktrees or uses a link.")
-    if ((preview ?? this.#deps.worktrees()).some((row) => row.thread !== thread && (worktreeCheckout(row) === path || inside(path, row.path) || inside(worktreeCheckout(row), path)))) throw new Kept("Shared with another Thread.")
+    if ((preview ?? this.#deps.worktrees()).some((row) => row.thread !== thread && (worktreeCheckout(row) === path || inside(path, row.path)))) throw new Kept("Shared with another Thread.")
     const open = await openFiles().catch(() => null)
     if (!open) throw new Kept("Open-file state is unavailable.")
     const occupied = "A process, provider, terminal or app has the checkout open."
@@ -296,7 +240,7 @@ export class ColdWorktrees {
     const account = this.#deps.account()
     const unavailable = account ? await account.unavailable() : localWords("This Mac isn't connected to the Mako cloud.")
     if (!account || unavailable) throw new Kept(unavailable ?? "The account is unavailable.")
-    const members = this.#checkouts().get(path)?.map(row => ({ ...row }))
+    const members = this.#checkouts().get(path)
     if (!members?.length) throw new Kept("The checkout is no longer registered.")
     const verdict = await this.#verdict(path, members, await this.#deps.settings())
     if (verdict === HOT) throw new Kept("Its Thread was worked in since; it stays.")
@@ -306,34 +250,24 @@ export class ColdWorktrees {
     const started = performance.now()
     try {
       const checkpoints = new Map<string, MoveCheckpoint>()
-      const captures = new Map<string, ColdCapture>()
       let bytes = 0
       for (const [index, member] of members.entries()) {
         const at = await mkdtemp(join(folder, `repository-${index}-`))
-        captures.set(member.path, await this.#deps.capture(member, at))
-      }
-      // Fix the whole set before sending anything. An edit made while the
-      // first upload is in flight must not be swept into the second one.
-      await this.#covered(path, members)
-      this.#registered(path, members)
-      for (const [repository, { checkpoint, file }] of captures) {
+        const { checkpoint, file } = await this.#deps.capture(member, at)
         await account.send(checkpoint, file)
         // The account's own answer for the hash, not the upload's: only what it holds now lets the checkout go.
         const held = await account.heldBytes(checkpoint.sha256)
-        if (held !== checkpoint.bytes) throw new Kept("The account doesn't hold the whole repository yet. It stays local.")
-        checkpoints.set(repository, checkpoint)
+        if (held !== checkpoint.bytes) throw new Kept(`The account doesn't hold ${relative(path, member.path) || "the repository"} whole yet; it stays.`)
+        checkpoints.set(member.path, checkpoint)
         bytes += checkpoint.bytes
       }
-      // An earlier repository can change while a later one is sent. Compare
-      // all of them before the final open-file, ownership and layout checks.
-      for (const captured of captures.values()) await captured.verify()
+      // Looked at again after the uploads: a Thread worked in meanwhile keeps its checkout.
       const again = await this.#verdict(path, members, await this.#deps.settings())
       if (again) throw new Kept(again === HOT ? "Its Thread was worked in since; it stays." : again)
-      this.#registered(path, members)
       await this.#deps.retire(path, checkpoints)
-      hostLog("storage", "a cold Thread's worktree went to the account", { repositories: members.length, bytes, ms: Math.round(performance.now() - started) })
+      hostLog("storage", "a cold Thread's worktree went to the account", { path, repositories: members.length, bytes, ms: Math.round(performance.now() - started) })
     } catch (error) {
-      if (!(error instanceof Kept)) hostWarn("storage", "a cold Thread's worktree couldn't go to the account", { repositories: members.length })
+      if (!(error instanceof Kept)) hostWarn("storage", "a cold Thread's worktree couldn't go to the account", { path, error: error instanceof Error ? error.message : String(error) })
       throw error
     } finally {
       await rm(folder, { recursive: true, force: true })
@@ -346,5 +280,5 @@ const HOT = "hot"
 
 function inside(root: string, path: string): boolean {
   const part = relative(root, path)
-  return part !== "" && part !== ".." && !part.startsWith(`..${sep}`) && !isAbsolute(part)
+  return part !== "" && part !== ".." && !part.startsWith(`..${sep}`) && !part.startsWith(sep)
 }
