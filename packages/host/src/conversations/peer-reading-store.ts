@@ -640,6 +640,8 @@ export class PeerReadingStore {
     // neither explicit nor passive file references can cross this change.
     const count = prefix?.displaced ?? 0
     const tailInfo = prefix?.native
+    // Native rows replace the covered live prefix. The saved total counts
+    // display entries, while blocks is an absolute journal coordinate.
     const boundary = PAGE_ITEMS + blocks - count - (held?.total ?? 0) + (tailInfo?.entries ?? 0)
     if (prefix && first && identity?.epoch && held?.epoch === identity.epoch && identity.revision > held.version &&
         held.stamp === prefix.stamp && held.pages === prefix.pages && (held.pages > 1 || count > 0) &&
@@ -796,15 +798,17 @@ export class PeerReadingStore {
       stats.complete = reuse ? !!reuse.complete : !page.next
       stats.bounded = !!reuse?.bounded
     }
-    // A prior generation restored by another reader has no local evidence
-    // for its older pages. Only start tracking from a single fresh head.
+    // A page can cross into the base only once. Track the split with the
+    // live proof in memory, never infer it from a reopened copy's counts.
     let native: NativeTail | undefined
     if (previous && prefix && previous.stamp === prefix.stamp && previous.pages === prefix.pages && previous.base > base) {
       const added = previous.base - base
       const mixed = page.entries.length - added
-      native = { floor: previous.blocks - mixed, mixed: tailInfo?.mixed ?? mixed, entries: (tailInfo?.entries ?? 0) + added,
-        pages: (tailInfo?.pages ?? 0) + 1, bytes: (tailInfo?.bytes ?? 0) + bytes }
+      if (mixed >= 0 && mixed <= previous.blocks && (!tailInfo || mixed === 0 && previous.blocks === tailInfo.floor))
+        native = { floor: previous.blocks - mixed, mixed: tailInfo?.mixed ?? mixed, entries: (tailInfo?.entries ?? 0) + added,
+          pages: (tailInfo?.pages ?? 0) + 1, bytes: (tailInfo?.bytes ?? 0) + bytes }
     }
+    // Only a single fresh head can start tracking after restart.
     return { stamp: version, next, native, reclaim: reclaim || undefined, pages: reuse?.pages ?? pages, headBytes: identity && (!reuse || reuse.pages === 1) ? bytes : undefined }
   }
 

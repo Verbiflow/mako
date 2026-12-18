@@ -68,6 +68,7 @@ interface PrefixProof {
   nativeId: LiveSnapshot["session"]["nativeId"]
   base: WeakRef<object> | null
   entries?: WeakRef<object>
+  ref?: WeakRef<object>
   start?: number
   length?: number
   supplied?: number
@@ -86,7 +87,7 @@ function sameBase(proof: PrefixProof, snapshot: LiveSnapshot): boolean {
     (proof.baseSource ? !!snapshot.baseSource && proof.baseSource.deref() === snapshot.baseSource : snapshot.baseSource === undefined) &&
     proof.baseCoveredBlocks === snapshot.baseCoveredBlocks && proof.baseLiveStart === snapshot.baseLiveStart &&
     proof.supplied === snapshot.baseSupplied && proof.start === snapshot.base?.start && proof.length === snapshot.base?.entries.length &&
-    proof.entries?.deref() === snapshot.base?.entries
+    proof.entries?.deref() === snapshot.base?.entries && proof.ref?.deref() === snapshot.base?.ref
 }
 
 // Storage equivalence only keeps a candidate. The fresh head still has
@@ -414,7 +415,7 @@ export class LiveHistoryReader {
       id: view.id, epoch: snapshot.epoch, threadId: snapshot.threadId, sessionId: snapshot.sessionId,
       harness: snapshot.session.harness, nativeId: snapshot.session.nativeId,
       base: snapshot.base && new WeakRef(snapshot.base), baseSource: snapshot.baseSource && new WeakRef(snapshot.baseSource),
-      entries: snapshot.base ? new WeakRef(snapshot.base.entries) : undefined,
+      entries: snapshot.base ? new WeakRef(snapshot.base.entries) : undefined, ref: snapshot.base ? new WeakRef(snapshot.base.ref) : undefined,
       start: snapshot.base?.start, length: snapshot.base?.entries.length, supplied: snapshot.baseSupplied,
       baseCoveredBlocks: snapshot.baseCoveredBlocks, baseLiveStart: snapshot.baseLiveStart,
     }
@@ -521,6 +522,10 @@ export class LiveHistoryReader {
         const base = view.snapshot.base
         if (base?.hasEarlier && before.base === base.start && before.blocks === (view.snapshot.baseCoveredBlocks ?? 0)) {
           path.source = "native"
+          // The view can leave for the loss index during either await. Downgrade
+          // first so even that saved mark can only certify live blocks.
+          view.extended = true
+          if (view.prefix) view.prefix.extended = true
           const earlier = await this.nativePage?.(base.ref.path, base.start)
           if (!earlier || earlier.start + earlier.entries.length !== base.start ||
               nativeHistoryRevision(earlier) !== nativeHistoryRevision(base))
@@ -529,11 +534,7 @@ export class LiveHistoryReader {
           const merged = await inSlices(mergedBaseSteps({ ...base, entries: [...earlier.entries, ...base.entries], start: earlier.start, hasEarlier: earlier.hasEarlier },
             blocks, baseCoveredBlocks ?? 0, baseLiveStart, { cutOff: cutOffRequests(requests) }))
           // Another read of this page may have prepended it meanwhile.
-          if (view.snapshot.base === base) {
-            view.extended = true
-            if (view.prefix) view.prefix.extended = true
-            view.snapshot = { ...view.snapshot, base: merged.base }
-          }
+          if (view.snapshot.base === base) view.snapshot = { ...view.snapshot, base: merged.base }
         }
         value = input.kind === "range" ? historyRange(input.token, view.snapshot, input.from, input.to, this.versions, this.pageBlocks(view))
           : historyPage(input.token, view.snapshot, input.before, this.versions, this.pageBlocks(view))

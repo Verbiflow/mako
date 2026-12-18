@@ -3,7 +3,8 @@ import type { LiveSnapshot } from "../contracts/live-conversations.js"
 // The journal already computes the first changed block on every commit. Keep
 // the low water mark for the resident views, including the part of a former
 // head that can move below the next page. Never hold arrays or history here.
-type Journal = Pick<LiveSnapshot, "blocks" | "revision"> & Partial<Pick<LiveSnapshot, "base" | "baseSource" | "baseCoveredBlocks" | "baseLiveStart" | "baseSupplied">>
+type Journal = Pick<LiveSnapshot, "blocks" | "revision"> &
+  Partial<Pick<LiveSnapshot, "base" | "baseSource" | "baseCoveredBlocks" | "baseLiveStart" | "baseSupplied">>
 interface Prefix { start: number; born: number; revision: number; unchanged: number; evicted?: boolean; uncertain?: boolean; baseChanged?: boolean }
 const prefixes = new WeakMap<Journal["blocks"], Prefix[]>()
 export const VIEWS_PER_CONVERSATION = 4
