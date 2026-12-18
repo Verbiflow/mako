@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { mock } from "node:test"
+import { setTimeout as delay } from "node:timers/promises"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { followHostLog } from "@mako/host/base/host-log"
@@ -393,22 +394,30 @@ try {
       await until(() => sent.length === sentBefore + 2 && owner.snapshot(conversation)?.requests[1].nativeRun !== undefined)
       assert.equal(owner.snapshot(conversation)?.requests[1].snapshots?.before, undefined, "the next turn went before its own capture, queued behind the closing read")
       // The next turn runs while the previous closing capture still reads the live files: what the person sends into
-      // it waits for that read (the composer queues it), and goes as a steer once the read is fixed.
+      // it is held by the host while that read runs (`LiveActions.turnAt`), and goes into the turn natively, once,
+      // when the read is fixed. Before, it was refused and the person had to send it again.
       const steer = randomUUID(), words = "and keep the old parser"
       owner.submit(conversation, steer, words)
-      const steerInto = () => owner.act(conversation, { kind: "steer-queued", id: randomUUID(), requestId: next, queuedRequestId: steer, text: words, attachments: [] })
-      const steeredBefore = steered.length
-      await assert.rejects(steerInto(), /finish its pending operation/, "a steer waits while a capture still reads the live files")
+      const steeredBefore = steered.length, sentBefore2 = sent.length
+      let settled = false
+      const steering = owner.act(conversation, { kind: "steer-queued", id: randomUUID(), requestId: next, queuedRequestId: steer, text: words, attachments: [] })
+        .finally(() => { settled = true })
+      await delay(600)
+      assert.equal(settled, false, "the steer waits while a capture still reads the live files")
       assert.equal(steered.length, steeredBefore, "the agent hears nothing while the read runs")
+      assert.equal(sent.slice(sentBefore2).includes(words), false, "nor do its words go as a message of their own")
       owner.observe({ type: "live-update", id: conversation, update: { kind: "tool", id: randomUUID(), title: "Edit", name: "Edit", status: "in_progress", input: "{}" } })
       writeFileSync(file, "the next agent wrote while the previous closing read was held")
       releaseRead.resolve()
+      const receipt = await steering
+      assert.equal(receipt.state.kind, "accepted", "once the read is fixed, the steer goes into the running turn")
+      assert.deepEqual(steered.slice(steeredBefore), [words], "natively, once")
+      assert.equal(sent.slice(sentBefore2).includes(words), false, "and never also as a message of its own")
+      assert.equal(owner.snapshot(conversation)?.requests.some((request) => request.id === steer && request.status === "queued"), false, "its queued message is gone")
       // Both reads are fixed: the closing one, and the next turn's own before-capture queued behind it.
       const next1 = () => owner.snapshot(conversation)?.requests[1].snapshots?.before
       await until(() => owner.snapshot(conversation)?.requests[0].snapshots?.after !== undefined && next1()?.kind === "unavailable" && captures.size === 0)
-      const receipt = await steerInto()
-      assert.equal(receipt.state.kind, "accepted", "once the read is fixed, the steer goes into the running turn")
-      assert.equal(steered.at(-1), words)
+      assert.equal(steered.filter((text) => text === words).length, 1, "the steer never goes twice")
       const after = owner.snapshot(conversation)?.requests[0].snapshots?.after
       assert.ok(after?.kind === "unavailable" && /next turn/.test(after.reason), "a late closing read cannot publish the next agent's edits as the previous turn's after-point")
       const before = next1()
@@ -419,7 +428,60 @@ try {
       releaseRead.resolve()
       restoreCapture()
     }
-    console.log("PASS: the next turn goes beside a wedged closing read; once its agent acts, that read's after-point and its own before are unavailable")
+    console.log("PASS: the next turn goes beside a wedged closing read; a steer into it waits for the read and lands once; once its agent acts, that read's after-point and its own before are unavailable")
+  }
+
+  // A closing read that fails lets go of the steer it held as surely as one that's fixed: the steer goes in, once.
+  {
+    await owner.stop()
+    owner = new LiveConversations(dependencies)
+    const conversation = randomUUID(), previous = randomUUID(), next = randomUUID()
+    const reading = Promise.withResolvers<void>(), failRead = Promise.withResolvers<void>()
+    let restoreCapture = () => {}
+    try {
+      await owner.start("test", cwd, { conversationId: conversation })
+      const sentBefore = sent.length
+      owner.submit(conversation, previous, "previous turn")
+      await until(() => sent.length === sentBefore + 1 && owner.snapshot(conversation)?.requests[0].snapshots?.before.kind === "ready")
+      writeFileSync(file, "the previous turn's edit before a read that fails")
+      const original = gitRunner.run.bind(gitRunner)
+      let paused = false
+      const capture = mock.method(gitRunner, "run", async (input: RunOptions) => {
+        if (!paused && input.args.includes("add") && input.args.includes("-A")) {
+          paused = true
+          reading.resolve()
+          await failRead.promise
+          throw new Error("the index is locked")
+        }
+        return original(input)
+      })
+      restoreCapture = () => capture.mock.restore()
+      finish(conversation, "previous answer")
+      await reading.promise
+      owner.submit(conversation, next, "follow up")
+      await until(() => sent.length === sentBefore + 2 && owner.snapshot(conversation)?.requests[1].nativeRun !== undefined)
+      const steer = randomUUID(), words = "and log the failure"
+      owner.submit(conversation, steer, words)
+      const steeredBefore = steered.length, sentBefore2 = sent.length
+      let settled = false
+      const steering = owner.act(conversation, { kind: "steer-queued", id: randomUUID(), requestId: next, queuedRequestId: steer, text: words, attachments: [] })
+        .finally(() => { settled = true })
+      await delay(600)
+      assert.equal(settled, false, "the steer waits while the read runs")
+      assert.equal(steered.length, steeredBefore)
+      failRead.resolve()
+      const receipt = await steering
+      assert.equal(receipt.state.kind, "accepted", "the read failed: the steer goes into the running turn")
+      assert.deepEqual(steered.slice(steeredBefore), [words], "natively, once")
+      assert.equal(sent.slice(sentBefore2).includes(words), false, "and never also as a message of its own")
+      await until(() => owner.snapshot(conversation)?.requests[0].snapshots?.after?.kind === "unavailable" && captures.size === 0)
+      finish(conversation, "next answer")
+      await until(() => owner.snapshot(conversation)?.requests[1].snapshots?.after !== undefined)
+    } finally {
+      failRead.resolve()
+      restoreCapture()
+    }
+    console.log("PASS: a steer held by a closing read that fails goes into the turn once the read lets go")
   }
 
   // A turn goes at once beside a capture that holds nothing yet; its agent acts before the capture holds the workspace:
