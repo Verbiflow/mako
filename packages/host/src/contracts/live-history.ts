@@ -104,6 +104,9 @@ export const LiveHistoryChunkSchema = z.lazy(() => z.object({
   // Replaces prefix only on a single head frame. The new token is in that
   // page. Echo the old token and the exact number of entries displaced.
   shift: z.tuple([z.uuid(), z.int().positive()]).optional().catch(undefined),
+  // Only alongside a verified prior prefix or shift. The two coordinates
+  // bound the immutable resident base. Older hosts certify live blocks alone.
+  resident: z.tuple([z.int().nonnegative(), z.int().nonnegative()]).optional().catch(undefined),
   outputs: PageOutputs.optional().catch(undefined),
 }))
 export type LiveHistoryChunk = z.infer<typeof LiveHistoryChunkSchema>

@@ -58,7 +58,7 @@ export interface PeerReadingOptions {
   roster?(key: PeerReadingKey, locations: readonly PeerLocation[], stamp: Stamp): void
 }
 
-type PrefixProof = NonNullable<LiveHistoryChunk["prefix"]> & { displaced?: number }
+type PrefixProof = NonNullable<LiveHistoryChunk["prefix"]> & { displaced?: number; resident?: LiveHistoryChunk["resident"] }
 
 interface Job {
   id: string
@@ -868,6 +868,7 @@ export class PeerReadingWindow {
     if (prior && (prior.mask !== mask || prior.enrollment !== enrollment)) job.prefix = undefined
     let proof: PrefixProof | undefined
     let shift: LiveHistoryChunk["shift"]
+    let resident: LiveHistoryChunk["resident"]
     let multipart = false
     const admitted = () => {
       if (controller.signal.aborted) return false
@@ -889,12 +890,13 @@ export class PeerReadingWindow {
         const frame = LiveHistoryChunkSchema.parse(reply)
         if (input.kind === "snapshot" && input.prefix && !frame.outputs && frame.next === null) {
           attempt.priorReturned = attempt.priorAsked && !!(frame.prefix?.prior || frame.shift || frame.prefix?.token === input.prefix)
+          resident = frame.resident
           if (!frame.shift) proof = frame.prefix
           else if (!frame.prefix && frame.shift[0] === input.prefix) shift = frame.shift
         }
         const extra = frame.outputs ? Buffer.byteLength(JSON.stringify(frame.outputs))
           : proof || shift ? Buffer.byteLength(JSON.stringify(proof ?? shift)) : 0
-        const bytes = Buffer.byteLength(frame.data) + extra
+        const bytes = Buffer.byteLength(frame.data) + extra + (resident ? Buffer.byteLength(JSON.stringify(resident)) : 0)
         attempt.frames++
         attempt.bytes += bytes
         const charge = Math.ceil(bytes * 1000 / BYTES_PER_SECOND)
@@ -910,6 +912,7 @@ export class PeerReadingWindow {
       if (!admitted()) return
       if (shift && page?.identity && page.next && page.next.token !== shift[0])
         proof = { token: page.next.token, prior: shift[0], displaced: shift[1] }
+      if (proof?.prior && resident) proof = { ...proof, resident }
       if (!mask || mask !== writtenMaskVersion() || !enrollment || enrollment !== this.#options.enrollment?.()) {
         job.prefix = undefined
         proof = undefined
@@ -1107,14 +1110,15 @@ export class PeerReadingWindow {
     const confirmed = proof && token && proof.token === token && epoch &&
       identity.revision >= (row.displayRevision ?? Infinity) && enrollment && mask && this.#options.authorized(row) && !this.#store.refusal(row)
     const prefix = confirmed && prior && proof.prior === prior.token && prior.mask === mask && prior.enrollment === enrollment
-      ? { stamp: prior.stamp, pages: prior.pages, headBytes: prior.headBytes, displaced: proof.displaced } : undefined
+      ? { stamp: prior.stamp, pages: prior.pages, headBytes: prior.headBytes, native: prior.native,
+        resident: proof.resident, displaced: proof.displaced } : undefined
     attempt.priorCovered = !!prefix
     job.prefix = undefined
     const outputs = job.row === row && !job.opened && page.outputs?.length ? enrollment : undefined
-    const saved = this.#store.save(job.id, row, page, Date.now(), job.earlier, outputs, attempt.stats, prefix)
+    const saved = this.#store.save(job.id, row, page, Date.now(), job.earlier, outputs, attempt.stats, page.identity ? prefix : prior)
     if (saved?.reclaim) this.#prune = 0
     if (confirmed && saved?.headBytes)
-      job.prefix = { epoch, stamp: saved.stamp, token, pages: saved.pages, headBytes: saved.headBytes, mask, enrollment }
+      job.prefix = { epoch, stamp: saved.stamp, token, pages: saved.pages, headBytes: saved.headBytes, native: saved.native, mask, enrollment }
     // A listing can catch up to a revision we have already saved. Keep our
     // own proof only if the owner returned that exact token again and no
     // other writer advanced the saved span. Never adopt one from disk.
@@ -1122,7 +1126,7 @@ export class PeerReadingWindow {
         saved.stamp === prior.stamp && saved.pages === prior.pages)
       job.prefix = prior
     else if (saved && prior && job.earlier?.input.token === prior.token && saved.pages === prior.pages + 1 && saved.stamp === prior.stamp)
-      job.prefix = { ...prior, pages: saved.pages }
+      job.prefix = { ...prior, pages: saved.pages, native: saved.native }
     return saved
   }
 

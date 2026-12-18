@@ -11,6 +11,7 @@ import { PAGE_CHARS } from "@mako/host/contracts/history-pages"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { readHistoryParts, type LiveHistoryRead, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
+import { advancePrefix } from "@mako/host/conversations/peer-history-prefix"
 import { peerPage, type Earlier, type PeerReadingRow } from "@mako/host/conversations/peer-reading-page"
 import { PeerReadingStore, readingId, type SaveStats } from "@mako/host/conversations/peer-reading-store"
 import { PeerReadingWindow } from "@mako/host/conversations/peer-reading-window"
@@ -278,3 +279,122 @@ test("a certified live span at zero keeps every page until a native base appears
   assert.equal(store.head(id)?.total, 80)
   store.close()
 })
+
+function nativeFixture(t: TestContext, visible: number, saved: number, external = 0) {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_800_000_000_000 })
+  const path = folder(t)
+  const floor = 347
+  const { id, row, source } = fixture(floor + visible, "line")
+  const base = Array.from({ length: saved }, (_, i) => ({ type: "text" as const, id: "native-" + i, text: "saved " + i }))
+  const ref = { harness: row.harness, path: "base", nativeId: "base", revision: "stable" }
+  let current: LiveSnapshot = { ...source, baseCoveredBlocks: floor, base: {
+    ref, entries: base.slice(external), start: external, total: saved, hasEarlier: !!external,
+  } }
+  const owner = new LiveHistoryReader(async () => ({
+    ref, entries: base.slice(0, external), start: 0, total: saved, hasEarlier: false,
+  }))
+  const calls: LiveHistoryRead[] = []
+  let legacy = false
+  const cache = new PeerReadingWindow({
+    folder: path, authorized: () => true, enrollment: () => "viewer",
+    read: async (_, input) => {
+      calls.push(input)
+      const reply = await owner.read(row.conversation, input, async () => current, undefined, undefined, undefined, undefined, "fixture")
+      if (legacy) delete reply.resident
+      return reply
+    },
+  })
+  cache.account(row.account)
+  const db = new DatabaseSync(join(path, "peer-reading.db"))
+  t.after(() => { db.close(); cache.close() })
+  const listing = (): PeerReadingRow => ({ ...row, busy: true, revision: String(current.revision), displayRevision: current.revision,
+    live: { epoch: current.epoch!, revision: current.revision } })
+  cache.update(listing())
+  const advance = async (steps = 1) => {
+    for (let i = 0; i < steps; i++) {
+      t.mock.timers.tick(1000)
+      await turn()
+    }
+  }
+  const head = () => {
+    const held = db.prepare("SELECT total,blocks,base,complete FROM copies WHERE id=?").get(id)
+    return [held?.total, held?.blocks, held?.base, held?.complete]
+  }
+  function revise(add = 0, next = current.base) {
+    const previous = current
+    const from = previous.blocks.length
+    const blocks = add ? previous.blocks.concat(Array.from({ length: add }, (_, i) =>
+      ({ type: "text" as const, id: String(from + i), text: "append" }))) :
+      previous.blocks.with(-1, { type: "text", id: String(from - 1), text: "changed " + previous.revision })
+    current = { ...previous, base: next, blocks, revision: previous.revision + 1 }
+    advancePrefix(previous, current, add ? from : from - 1)
+  }
+  async function refresh() {
+    const before = calls.length
+    cache.update(listing())
+    t.mock.timers.tick(10_000)
+    await turn()
+    assert.deepEqual(calls.slice(before).map(call => call.kind), ["snapshot"])
+  }
+  const verify = () => {
+    const expected = [...base, ...current.blocks.slice(floor)]
+    const actual = db.prepare("SELECT body FROM pages WHERE id=? ORDER BY tail DESC").all(id)
+    const entries = actual.flatMap(row => JSON.parse(String(row.body)))
+    assert.equal(entries.length, head()[0])
+    assert.deepEqual(entries, expected.slice(-entries.length))
+    assert.deepEqual({ ...db.prepare("SELECT bytes,pages FROM copies WHERE id=?").get(id) },
+      { bytes: actual.reduce((sum, item) => sum + Buffer.byteLength(String(item.body)), 0), pages: actual.length })
+  }
+  return { floor, base, calls, db, head, advance, revise, refresh, verify, legacy: () => { legacy = true },
+    current: () => current, evict: () => owner.capture(current) }
+}
+
+test("a mixed native boundary survives streamed edits, appends, view loss and completion at a nonzero floor", async t => {
+  const live = 25_109, saved = 741
+  const f = nativeFixture(t, live, saved)
+  await f.advance(314)
+  assert.deepEqual(f.head(), [25_120, f.floor, 730, 0])
+  f.revise()
+  await f.refresh()
+  assert.deepEqual(f.head(), [25_120, f.floor, 730, 0])
+  f.revise(7)
+  await f.refresh()
+  assert.deepEqual(f.head(), [25_127, f.floor, 730, 0])
+  f.verify()
+  await f.advance(10)
+  assert.deepEqual(f.head(), [live + saved + 7, 0, 0, 1])
+  for (let i = 0; i < 4; i++) {
+    f.revise()
+    f.evict()
+  }
+  f.revise(2)
+  await f.refresh()
+  f.revise()
+  await f.refresh()
+  await f.advance(2)
+  assert.deepEqual(f.head(), [live + saved + 9, 0, 0, 1])
+  assert.equal(f.calls.filter(input => input.kind === "earlier").length, 323)
+  f.verify()
+  t.diagnostic(JSON.stringify({ completed: f.head(), reads: f.calls.length }))
+})
+
+for (const change of ["legacy", "prepend", "hidden"] as const)
+  test(`a ${change} native span needs revalidation without discarding the proven live suffix`, async t => {
+    const f = nativeFixture(t, 205, 853, change === "prepend" ? 80 : 0)
+    await f.advance(17)
+    assert.deepEqual(f.head(), [1058, 0, 0, 1])
+    if (change === "legacy") f.legacy()
+    if (change === "prepend") f.base[0] = { ...f.base[0]!, text: "new from disk" }
+    if (change === "hidden") {
+      const original = f.current().base!
+      f.revise(0, { ...original, entries: original.entries.with(0, { type: "text", text: "hidden" }) })
+      f.revise(0, original)
+    }
+    f.revise(4)
+    await f.refresh()
+    assert.deepEqual(f.head(), [209, f.floor, 853, 0])
+    f.verify()
+    await f.advance(21)
+    assert.deepEqual(f.head(), [1062, 0, 0, 1])
+    f.verify()
+  })

@@ -46,6 +46,7 @@ interface View {
   mergedBytes?: number
   recheck?: ColdView["recheck"]
   prior?: string[]
+  extended?: boolean
   prefix?: PrefixProof
   invalidated?: ProofMiss
 }
@@ -66,6 +67,11 @@ interface PrefixProof {
   harness: LiveSnapshot["session"]["harness"]
   nativeId: LiveSnapshot["session"]["nativeId"]
   base: WeakRef<object> | null
+  entries?: WeakRef<object>
+  start?: number
+  length?: number
+  supplied?: number
+  extended?: boolean
   baseSource?: WeakRef<object>
   baseCoveredBlocks?: number
   baseLiveStart?: number
@@ -78,7 +84,9 @@ function sameMask(proof: PrefixProof, mask: WrittenMask): boolean {
 function sameBase(proof: PrefixProof, snapshot: LiveSnapshot): boolean {
   return (proof.base ? !!snapshot.base && proof.base.deref() === snapshot.base : snapshot.base === null) &&
     (proof.baseSource ? !!snapshot.baseSource && proof.baseSource.deref() === snapshot.baseSource : snapshot.baseSource === undefined) &&
-    proof.baseCoveredBlocks === snapshot.baseCoveredBlocks && proof.baseLiveStart === snapshot.baseLiveStart
+    proof.baseCoveredBlocks === snapshot.baseCoveredBlocks && proof.baseLiveStart === snapshot.baseLiveStart &&
+    proof.supplied === snapshot.baseSupplied && proof.start === snapshot.base?.start && proof.length === snapshot.base?.entries.length &&
+    proof.entries?.deref() === snapshot.base?.entries
 }
 
 // Storage equivalence only keeps a candidate. The fresh head still has
@@ -336,7 +344,7 @@ export class LiveHistoryReader {
     try {
       const { frame, value } = await this.records.read(id, input, remote,
         request => this.readValue(id, request, snapshot, coldOpen, published, path), grant)
-      let prefix: Pick<LiveHistoryChunk, "prefix" | "shift"> | undefined
+      let prefix: Pick<LiveHistoryChunk, "prefix" | "shift" | "resident"> | undefined
       if (input.kind === "snapshot" && input.passive === "peer" && input.prefix) {
         if (scope && !input.via && !input.from && !input.outputs && !input.ifCurrent && frame.next === null && frame.data &&
             value && "session" in value && "blocks" in value) {
@@ -382,9 +390,9 @@ export class LiveHistoryReader {
     }
   }
 
-  // Only resident live blocks below the fresh head are covered. Native pages
-  // can change independently and a cold reader has no journal change markers.
-  private prefix(scope: string, asked: string | true, head: LiveSnapshot, path: HistorySource): Pick<LiveHistoryChunk, "prefix" | "shift"> | undefined {
+  // Only the original immutable base can accompany the live proof. Pages
+  // prepended by a catalog read have an independent lifetime.
+  private prefix(scope: string, asked: string | true, head: LiveSnapshot, path: HistorySource): Pick<LiveHistoryChunk, "prefix" | "shift" | "resident"> | undefined {
     const miss = (why: ProofMiss) => {
       if (asked !== true) path.proofMiss = why
       return undefined
@@ -397,6 +405,7 @@ export class LiveHistoryReader {
     const view = this.views.get(token)
     if (!view || view.id !== head.session.id || view.snapshot.revision !== head.revision) return miss("current")
     if (view.cold) return miss("cold")
+    if (view.extended) return miss("base")
     if (view.invalidated) return miss(view.invalidated)
     const snapshot = view.snapshot
     const mark = markPrefix(snapshot, blockStart)
@@ -405,6 +414,8 @@ export class LiveHistoryReader {
       id: view.id, epoch: snapshot.epoch, threadId: snapshot.threadId, sessionId: snapshot.sessionId,
       harness: snapshot.session.harness, nativeId: snapshot.session.nativeId,
       base: snapshot.base && new WeakRef(snapshot.base), baseSource: snapshot.baseSource && new WeakRef(snapshot.baseSource),
+      entries: snapshot.base ? new WeakRef(snapshot.base.entries) : undefined,
+      start: snapshot.base?.start, length: snapshot.base?.entries.length, supplied: snapshot.baseSupplied,
       baseCoveredBlocks: snapshot.baseCoveredBlocks, baseLiveStart: snapshot.baseLiveStart,
     }
     const proof = view.prefix
@@ -433,14 +444,18 @@ export class LiveHistoryReader {
         old.sessionId !== snapshot.sessionId || old.harness !== snapshot.session.harness ||
         old.nativeId !== snapshot.session.nativeId) return gap("identity")
     if (old.mark.born >= snapshot.revision) return gap("revision")
-    if (!sameBase(old, snapshot) || (prior && !sameBase(old, prior.snapshot))) return gap("base")
+    if (!sameBase(old, snapshot) || (prior && !old.extended && !sameBase(old, prior.snapshot))) return gap("base")
     const reason = prefixGap(snapshot, old.mark, blockStart)
     if (reason) return gap(reason)
     if (loss) path.proofFrom = loss.why
     if (old.storageOnly) path.storageOnly = true
     const count = blockStart - old.mark.start
     // Never give a fixed-boundary reader a shifted proof.
-    return count ? { shift: [asked, count] } : { prefix: { token, prior: asked } }
+    const result: Pick<LiveHistoryChunk, "prefix" | "shift" | "resident"> =
+      count ? { shift: [asked, count] } : { prefix: { token, prior: asked } }
+    if (snapshot.base && !old.extended && !old.mark.baseChanged)
+      result.resident = [snapshot.baseCoveredBlocks ?? 0, snapshot.base.start]
+    return result
   }
 
   /** Opening and paging a long journal each take a few tens of milliseconds. Give each a turn of its own. */
@@ -514,7 +529,11 @@ export class LiveHistoryReader {
           const merged = await inSlices(mergedBaseSteps({ ...base, entries: [...earlier.entries, ...base.entries], start: earlier.start, hasEarlier: earlier.hasEarlier },
             blocks, baseCoveredBlocks ?? 0, baseLiveStart, { cutOff: cutOffRequests(requests) }))
           // Another read of this page may have prepended it meanwhile.
-          if (view.snapshot.base === base) view.snapshot = { ...view.snapshot, base: merged.base }
+          if (view.snapshot.base === base) {
+            view.extended = true
+            if (view.prefix) view.prefix.extended = true
+            view.snapshot = { ...view.snapshot, base: merged.base }
+          }
         }
         value = input.kind === "range" ? historyRange(input.token, view.snapshot, input.from, input.to, this.versions, this.pageBlocks(view))
           : historyPage(input.token, view.snapshot, input.before, this.versions, this.pageBlocks(view))
@@ -637,7 +656,7 @@ export class LiveHistoryReader {
   private rememberLoss(token: string, why: ViewLoss, view?: View): void {
     const loss: LostView = { why, at: Date.now(), invalidated: view?.invalidated }
     if ((why === "memory" || why === "replaced") && view && !view.cold && view.prefix &&
-        view.prefix.token === token && loss.at - view.used <= IDLE_MS && sameBase(view.prefix, view.snapshot))
+        view.prefix.token === token && loss.at - view.used <= IDLE_MS && (view.prefix.extended || sameBase(view.prefix, view.snapshot)))
       loss.proof = { ...view.prefix, used: view.used }
     this.gone.set(token, loss)
     if (this.gone.size > GONE_KEPT) this.gone.delete(this.gone.keys().next().value!)
