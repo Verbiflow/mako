@@ -1,6 +1,6 @@
 import { dirtyCheckout, init, linkedProject, localGit, LocalGit, source } from "./lib/synced-project.js"
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { personalRunsFolder } from "@mako/host/contracts/chat-folders"
@@ -19,6 +19,17 @@ const scratch = realpathSync(mkdtempSync(join(tmpdir(), "project-here-")))
 const git = new LocalGit()
 const request = { source, folder: join(scratch, "source") }
 const destination = join(scratch, "different-name")
+
+function replacePointer(path: string, bytes: Buffer) {
+  // Git hides this file on Windows, where opening it with a create flag can fail.
+  const fd = openSync(path, "r+")
+  try {
+    ftruncateSync(fd, 0)
+    writeFileSync(fd, bytes)
+  } finally {
+    closeSync(fd)
+  }
+}
 
 async function checkoutCandidates(empty: string[]) {
   const projects = join(scratch, "managed")
@@ -409,9 +420,15 @@ try {
     assert.deepEqual(listed, [{ path: "", remote: "https://github.com/example/engine" }])
     const pointer = join(linked, ".git")
     const original = readFileSync(pointer)
-    writeFileSync(pointer, readFileSync(join(cwd, ".git")))
-    await assert.rejects(peer())
-    writeFileSync(pointer, original)
+    const other = readFileSync(join(cwd, ".git"))
+    try {
+      replacePointer(pointer, other)
+      assert.deepEqual(readFileSync(pointer), other)
+      await assert.rejects(peer())
+    } finally {
+      replacePointer(pointer, original)
+    }
+    assert.deepEqual(readFileSync(pointer), original)
     assert.equal(localGit(linked, "rev-list", "--count", "@{upstream}..HEAD").trim(), "1")
     keep()
     store.placeOf = () => "unrelated"
