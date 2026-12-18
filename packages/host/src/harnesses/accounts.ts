@@ -229,6 +229,13 @@ export class HarnessAccounts {
     return accounts
   }
 
+  /** Whether `harness` has a sign-in here to run on: an active account that isn't missing, signed out or going. */
+  async signedIn(harness: string): Promise<boolean> {
+    const capability = this.capabilities.get(harness)
+    if (!capability) return false
+    return (await this.capabilityAccounts(capability)).some((account) => account.active && !account.missing && !account.signedOut && !account.removing)
+  }
+
   async catalog(): Promise<AccountCatalog> {
     return {
       providers: this.capabilities.list().map((capability) => {
