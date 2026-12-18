@@ -337,11 +337,13 @@ await assert.rejects(worktrees.remove(join(root, "elsewhere")), /Mako didn't mak
 git(shop, "worktree", "remove", "--force", other.path)
 assert.deepEqual((await worktrees.list()).worktrees, [])
 
-// Spares: two checkouts of a project that starts worktree Threads, made ahead of time.
+// Spares: two checkouts of a project that starts worktree Threads, made ahead of time, and one more for the start
+// above that came before they were (`test-spare-bursts.ts`).
 const spareRecords = join(root, "worktrees", "spares")
 const spares = () => readdirSync(spareRecords).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(readFileSync(join(spareRecords, name), "utf8")))
 await worktrees.settled()
-assert.equal(spares().filter((spare) => spare.repoRoot === shop && spare.state === "ready").length, 2, "each worktree start keeps two spares ready")
+const shopSpares = spares().filter((spare) => spare.repoRoot === shop && spare.state === "ready").length
+assert.equal(shopSpares, 3, "each worktree start keeps two spares ready, and one for each that found none")
 for (const spare of spares()) {
   assert.match(spare.path, /\/worktrees\/shop-[0-9a-f]{8}\/\.spare-[0-9a-f]{8}$/)
   assert.equal(git(spare.path, "status", "--porcelain"), "")
@@ -362,7 +364,7 @@ assert.doesNotMatch(git(shop, "worktree", "list", "--porcelain"), new RegExp(`wo
 await worktrees.outputs(fromSpare)
 if (process.platform === "darwin") assert.equal(existsSync(join(claimed.path, "web", "node_modules", "tiny", "index.js")), true, "the spare's cloned outputs came with it")
 await worktrees.settled()
-assert.equal(spares().filter((spare) => spare.repoRoot === shop).length, 2, "the taken spare is replaced")
+assert.equal(spares().filter((spare) => spare.repoRoot === shop).length, shopSpares, "the taken spare is replaced")
 
 // The main checkout moved on: the spare catches up to its commit.
 writeFileSync(join(shop, "web", "index.ts"), "export const moved = true\n")
@@ -414,7 +416,7 @@ assert.equal(git(left.path, "status", "--porcelain") + git(right.path, "status",
 await Promise.all(hosts.map((host) => host.settled()))
 await worktrees.want(shop)
 await worktrees.settled()
-assert.equal(spares().filter((spare) => spare.repoRoot === shop && spare.state === "ready").length, 2, "one host refills while the other's lock holds")
+assert.equal(spares().filter((spare) => spare.repoRoot === shop && spare.state === "ready").length, shopSpares, "one host refills while the other's lock holds")
 
 // A spare half-made by a host that died is given back, as is a record that isn't one; so is a project idle for a day.
 const orphan = { ...spares()[0], id: randomUUID(), state: "preparing", pid: 2 ** 22 + 7, path: join(root, "worktrees", "gone") }
@@ -422,9 +424,9 @@ writeFileSync(join(spareRecords, `${orphan.id}.json`), JSON.stringify(orphan))
 writeFileSync(join(spareRecords, `${randomUUID()}.json`), "{\"cut\":")
 await service().tidy()
 assert.equal(spares().some((spare) => spare.id === orphan.id), false)
-assert.equal(spares().length, 2)
+assert.equal(spares().length, shopSpares)
 const idle = spares().filter((spare) => spare.repoRoot === shop)
-assert.equal(idle.length, 2)
+assert.equal(idle.length, shopSpares)
 const wantedFile = readdirSync(spareRecords).find((name) => name.endsWith(".wanted"))
 assert.ok(wantedFile)
 writeFileSync(join(spareRecords, wantedFile), String(Date.now() - 25 * 60 * 60_000))

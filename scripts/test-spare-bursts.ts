@@ -8,8 +8,9 @@ import { Git } from "@mako/git"
 import { WorktreeSpares } from "@mako/host/workspaces/worktree-spares"
 
 /**
- * A project keeps two spares, and as many as the most Threads it started within ten minutes of the last day: a Thread
- * starting four Fins together found two spares and checked out the other two on the send, every time.
+ * A project keeps two spares, and as many more as the most of its starts that found none ready within ten minutes of
+ * the last day: a Thread starting four Fins together found two spares and checked out the other two on the send, every
+ * time.
  */
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-spare-bursts-")))
@@ -37,17 +38,17 @@ try {
   const taken = await Promise.all(Array.from({ length: 4 }, () => spares.claim(repo)))
   assert.equal(taken.filter(Boolean).length, 2)
   for (const spare of taken) if (spare) await spares.discard(spare)
-  const starts = readdirSync(join(pool, "spares")).find((name) => name.endsWith(".starts"))
-  assert.ok(starts)
-  assert.equal(readFileSync(join(pool, "spares", starts), "utf8").split("\n").filter(Boolean).length, 4, "every start is counted, taken or not")
+  const missed = readdirSync(join(pool, "spares")).find((name) => name.endsWith(".missed"))
+  assert.ok(missed)
+  assert.equal(readFileSync(join(pool, "spares", missed), "utf8").split("\n").filter(Boolean).length, 2, "each start that found none is counted")
 
   await spares.want(repo)
   await spares.settled()
-  assert.equal(await ready(), 4, "the refill makes as many as the burst")
+  assert.equal(await ready(), 4, "the refill makes two more, for the two the burst missed")
 
   // A burst over a day ago is forgotten: two again.
   const dayAgo = Date.now() - 25 * 60 * 60_000
-  writeFileSync(join(pool, "spares", starts), `${dayAgo}\n`.repeat(4))
+  writeFileSync(join(pool, "spares", missed), `${dayAgo}\n`.repeat(2))
   const one = await spares.claim(repo)
   assert.ok(one)
   await spares.discard(one)
@@ -59,4 +60,4 @@ try {
   await runner.close()
   rmSync(root, { recursive: true, force: true })
 }
-console.log("spare bursts: a project keeps as many spares as its largest burst of starts in the last day, two at least")
+console.log("spare bursts: a project keeps two spares, and as many more as its starts that found none at once in the last day")
