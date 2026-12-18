@@ -303,7 +303,7 @@ export class LiveConversations {
         if (resident.snapshot.control?.compactionRecovery) queueMicrotask(() => { this.compactions.resume(resident); this.dispatch.drain(resident) })
       },
       compact: (path) => this.reclaims.reclaim(path),
-      paged: (id) => this.dependencies.historyPaged?.(id),
+      paged: (id, unchanged) => this.dependencies.historyPaged?.(id, unchanged),
       released: (id) => {
         // Let go of: its work is read again, from memory, when it's next loaded.
         this.workSaid.delete(id)

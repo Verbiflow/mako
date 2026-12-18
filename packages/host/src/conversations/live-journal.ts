@@ -1026,6 +1026,14 @@ export class LiveJournal implements Sleeper {
   private readonly opening = randomUUID()
   /** Writes this journal has begun on its file: its commits, streamed ones too, and every other write. */
   private writesBegun = 0
+  // Only the exact committed snapshot can attest to a sweep. A weak key
+  // lets a batch of commits drop each snapshot even within the same turn.
+  private readonly committedViews = new WeakMap<LiveSnapshot, number>()
+
+  holdsCommit(snapshot: LiveSnapshot): boolean {
+    return !this.closed && this.committedViews.get(snapshot) === this.writesBegun
+  }
+
   /** The journal's database file. */
   get file(): string {
     return this.path
@@ -1430,16 +1438,20 @@ export class LiveJournal implements Sleeper {
    */
   pageBlocks(blocks: Entry[], from: number, to: number, until: number, inlineChars?: number) {
     let changed = false
+    let exact = true
     let at = from
     for (; at < to && performance.now() < until; at++) {
       const entry = blocks[at]!
       const paged = this.pager.page(entry, "blocks", at, inlineChars)
       if (paged !== entry) {
+        // A plain row was written from this entry as JSON. Never infer
+        // equivalence from a pending write or an append reconstruction.
+        if (this.appends.has(at) || (this.queued && at >= this.queued.from)) exact = false
         blocks[at] = paged
         changed = true
       }
     }
-    return { at, changed }
+    return { at, changed, exact }
   }
 
   /**
@@ -1449,6 +1461,7 @@ export class LiveJournal implements Sleeper {
    */
   pageBase(entries: Entry[], from: number, to: number, until: number, inlineChars?: number) {
     let changed = false
+    let exact = true
     let at = from
     for (; at < to && performance.now() < until; at++) {
       const entry = entries[at]!
@@ -1457,12 +1470,15 @@ export class LiveJournal implements Sleeper {
       if (!held && (this.rowsNamed !== false || this.staging || this.baseRowsCut || this.baseRows.length)) continue
       const paged = this.pager.page(entry, held ? "base" : "temporary", at, inlineChars)
       if (paged !== entry) {
+        // Only a row bound by entry identity can certify a prior copy.
+        // A temporary spill still reclaims memory without giving evidence.
+        if (!held) exact = false
         entries[at] = paged
         if (held) this.baseRows[at] = paged
         changed = true
       }
     }
-    return { at, changed }
+    return { at, changed, exact }
   }
 
   /** How many entries this journal paged are still in memory somewhere: what a closed journal waits on before its rows written ahead go. */
@@ -1691,7 +1707,10 @@ export class LiveJournal implements Sleeper {
   /** `grown`: tool blocks of `next` that differ from `previous` only by these appends (`deliverLiveUpdates`). */
   commit(next: LiveSnapshot, previous?: LiveSnapshot, grown?: ReadonlyMap<number, ToolGrowth>, cause: "live" | "restore" = "live"): void {
     this.writesBegun += 1
-    if (this.streamed(next, previous, grown)) return
+    if (this.streamed(next, previous, grown)) {
+      this.committedViews.set(next, this.writesBegun)
+      return
+    }
     const timed = journalCommits.heard ? performance.now() : undefined
     try {
       this.beforeWrite()
@@ -1847,6 +1866,7 @@ export class LiveJournal implements Sleeper {
       next.requests.some(request => request.status === "queued" || request.status === "dispatching") ||
       next.control?.transfers.some(transfer => transfer.state.kind === "queued" || transfer.state.kind === "preparing")))
       this.stageBase(next.base)
+    this.committedViews.set(next, this.writesBegun)
   }
 
   /**

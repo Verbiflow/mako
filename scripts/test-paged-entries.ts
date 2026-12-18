@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -28,7 +29,6 @@ import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts
 // is running, all but its turn under way.
 
 const harness = "test-provider"
-const root = mkdtempSync(join(tmpdir(), "mako-paged-entries-"))
 const long = (seed: string, chars = 4_000) => `${seed} — “${"history ".repeat(Math.ceil(chars / 8))}”`.slice(0, chars)
 const waitFor = async (predicate: () => boolean, message: string, ms = 10_000) => {
   const until = Date.now() + ms
@@ -45,7 +45,7 @@ function snapshotOf(id: string, blocks: Entry[], base: ThreadPage | null = null)
   }
 }
 
-try {
+async function verifyPagedEntries(root: string) {
   // An entry paged is the entry: its fields, JSON, a spread and deep equality are what they were.
   {
     const id = randomUUID()
@@ -243,8 +243,20 @@ try {
       await live.stop()
     }
   }
+}
 
+// Reading after close deliberately keeps a SQLite reader alive. Windows
+// needs its handles released before the parent can remove the databases.
+if (process.argv[2] === "--fixture") {
+  const root = process.argv[3]
+  assert.ok(root)
+  await verifyPagedEntries(root)
+} else {
+  const root = mkdtempSync(join(tmpdir(), "mako-paged-entries-"))
+  try {
+    execFileSync(process.execPath, [...process.execArgv, import.meta.filename, "--fixture", root], { stdio: "inherit" })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
   console.log("PASS: paged entries read as they were, survive their rows changing and their journal closing, and a running conversation keeps only its turn under way")
-} finally {
-  rmSync(root, { recursive: true, force: true })
 }
