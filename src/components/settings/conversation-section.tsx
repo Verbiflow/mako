@@ -94,7 +94,7 @@ export function ConversationDisplay() {
  * to the Thread's own agent on the person's sign-in, else another agent they're signed into, else their API key;
  * never a provider they haven't signed into or connected.
  */
-const WHERE_IT_GOES = "It goes to the Thread's own agent on your sign-in, as one short call it keeps nothing of; an agent without such a call borrows another you're signed into, then your API key. Never a provider you haven't signed into."
+const WHERE_IT_GOES = "It goes as one short call, kept nowhere, to the Thread's own agent on your sign-in; an agent without such a call borrows another you're signed into, then your API key. Never a provider you haven't signed into."
 
 /** Whether Threads get a generated title. On until the person turns it off; the row says where the first message goes. */
 function ThreadTitlesRow() {
