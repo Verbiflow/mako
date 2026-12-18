@@ -87,6 +87,15 @@ A worktree goes to the account when its Thread is quiet past *N* days, nothing h
 The preview shares one list of open files. Before capture and again after upload, each checkout gets a fresh check of
 open files and retention settings. Explicitly kept checkouts stay local, including when you choose to keep finished Fins.
 
+For a project folder, each checkpoint covers one repository. Mako checks the directories leading to those repositories
+before capture and after the uploads. A file beside them, a link in the way or an unreadable folder keeps the entire
+checkout local. Only Mako’s exact project marker is disposable. Loose files are never added to the upload.
+
+After upload Mako compares the original branch, commit, staging area and working files with the checkout again, including
+new files and private ignored files. It checks Git settings, repository identity and the registered members too. A change
+or incomplete comparison keeps the checkout. Verification uses temporary Git objects and the original capture’s in-memory
+proof. It doesn’t send a second bundle. A lost reply doesn’t count as confirmation.
+
 The checkpoint is sent to `/v1/devices/<device>/originals/checkpoints/<sha256>`. The account's own size for that hash is read back, and only then is the checkout retired, kept on record with the checkpoint. The next message makes the checkout again from its branch and lays the checkpoint back. If the account can't be read, nothing is made and the record waits.
 
 Measured on staging (2026-12-01; a test account with the cloud, a device joined to it, real uploads and downloads):
