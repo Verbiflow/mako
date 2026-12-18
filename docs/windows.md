@@ -40,6 +40,10 @@ Devin's lock files haven't been seen on Windows. With no `devin.exe`
 running, nothing can hold a Devin Session and it reopens. While one runs,
 its Sessions wait.
 
+A check that can't finish yet doesn't fork a Thread moving into its
+worktree: the conversation stays moved, asleep, and its next message checks
+again.
+
 ## A checkout from Mac to Windows and back
 
 `device-roundtrip.yml` passes a synthetic Git checkpoint and Thread handoff
