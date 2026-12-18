@@ -63,7 +63,7 @@ export const ReadingBusy = z.lazy(() => z.union([
   z.object({ code: z.literal("ERR_SQLITE_ERROR"), errcode: z.int().refine(code => (code & 255) === 5) }),
 ]))
 
-const Stored = z.lazy(() => z.object({ body: z.string(), tail: z.number() }))
+const Stored = z.lazy(() => z.object({ body: z.string(), tail: z.number() }).optional())
 const Entries = z.lazy(() => z.array(EntrySchema).max(PAGE_ITEMS))
 const Head = z.lazy(() => z.object({
   stamp: z.string(), at: z.number(), total: z.number(), bytes: z.number(), pages: z.number(),
@@ -493,6 +493,7 @@ export class PeerReadingStore {
   // owner has proved every displaced entry immutable at this new revision.
   #shift(id: string, held: Head, count: number, bytes: number) {
     const first = Stored.parse(this.#db.prepare("SELECT tail,body FROM page_bodies WHERE id=? ORDER BY tail LIMIT 1").get(id))
+    if (!first) return
     const entries = Entries.parse(JSON.parse(first.body))
     if (entries.length !== PAGE_ITEMS) return
     const moved = entries.slice(0, count)
@@ -507,6 +508,7 @@ export class PeerReadingStore {
       const length = Number(third?.tail ?? first.tail + held.total) - first.tail - PAGE_ITEMS
       if (length + count <= PAGE_ITEMS) {
         const second = Stored.parse(this.#db.prepare("SELECT tail,body FROM page_bodies WHERE id=? AND tail=?").get(id, first.tail + PAGE_ITEMS))
+        if (!second) return
         const previous = Entries.parse(JSON.parse(second.body))
         if (previous.length !== length) return
         const combined = JSON.stringify([...previous, ...moved])
@@ -523,7 +525,7 @@ export class PeerReadingStore {
     if (pages > COPY_PAGES || bytes > COPY_BYTES) {
       // Free at most one oldest row. A native page is never part of this span.
       const last = Stored.parse(this.#db.prepare("SELECT tail,body FROM page_bodies WHERE id=? ORDER BY tail DESC LIMIT 1").get(id))
-      if (last.tail <= first.tail + (merge ? PAGE_ITEMS : 0)) return
+      if (!last || last.tail <= first.tail + (merge ? PAGE_ITEMS : 0)) return
       const removed = Entries.parse(JSON.parse(last.body)).length
       if (last.tail + removed !== first.tail + held.total) return
       drop = last.tail
@@ -559,7 +561,7 @@ export class PeerReadingStore {
       stats.revisionChanged = held.version !== identity.revision || held.epoch !== identity.epoch
     }
     // The owner certified every earlier live block below this exact boundary.
-    // Replace only the newest row. A new stamp retires all open readers and
+    // Replace the head and any displaced entries. A new stamp retires all open readers and
     // neither explicit nor passive file references can cross this change.
     const count = prefix?.displaced ?? 0
     if (prefix && first && identity?.epoch && held?.epoch === identity.epoch && identity.revision > held.version &&
@@ -628,6 +630,12 @@ export class PeerReadingStore {
     const incoming = identity && enrollment && page.outputs && row.activity >= now - SYNC_WINDOW_MS && row.activity > this.#floor &&
         (!reuse || this.room(false)) ? this.#incoming(row, enrollment, page.outputs, reuse && id) : []
     const written = this.#write(() => {
+      // A second window can replace or withdraw the copy while we prepare
+      // the head, including when a shift falls back to a fresh first page.
+      if (identity) {
+        const current = this.#db.prepare("SELECT stamp,pages FROM readable WHERE id=?").get(id)
+        if (current?.stamp !== held?.stamp || current?.pages !== held?.pages) return false
+      }
       if (reuse) {
         this.#db.prepare("UPDATE copies SET revision=?, activity=? WHERE id=?").run(readingRevision(row), row.activity, id)
       } else if (identity && first) {
@@ -703,8 +711,9 @@ export class PeerReadingStore {
       FROM page_bodies JOIN readable USING(id)
       WHERE id=? AND stamp=? AND tail<=?+(SELECT min(tail) FROM page_bodies WHERE id=?)
       ORDER BY page_bodies.tail DESC LIMIT 1`).get(id, id, head.stamp, offset, id)
-    if (!row) return null
-    const { body, tail } = Stored.parse(row)
+    const stored = Stored.parse(row)
+    if (!stored) return null
+    const { body, tail } = stored
     const all = Entries.parse(JSON.parse(body))
     const end = all.length - (offset - tail)
     if (end <= 0) return null

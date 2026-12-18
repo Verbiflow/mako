@@ -2884,6 +2884,39 @@ test("a second viewer cannot append an older answer after the same saved view ad
   assert.equal(a.head(id)?.total, 160)
 })
 
+for (const change of ["withdrawal", "shorter replacement"])
+  test(`a growing head respects a concurrent ${change} during the disk check`, async t => {
+    const path = folder(t)
+    const row = listed()
+    const id = readingId(row)
+    const a = new PeerReadingStore(path)
+    const b = new PeerReadingStore(path)
+    cleanup(t).defer(() => { b.close(); a.close() })
+    const owner = new LiveHistoryReader()
+    const page = async (length: number, revision: number) => {
+      const source = { ...snapshot(row, length), revision }
+      const value = await peerPage(row, undefined, input => owner.read(row.conversation, input, async () => source))
+      assert.ok(value)
+      return value
+    }
+    const saved = a.save(id, row, await page(241, 1), Date.now())
+    assert.ok(saved?.headBytes)
+    const growing = await page(242, 2)
+    const latest = await page(12, 3)
+    t.mock.method(a, "room", () => {
+      if (change === "withdrawal") b.retire(id)
+      else assert.ok(b.save(id, row, latest, Date.now()))
+      return true
+    }, { times: 1 })
+    const prefix = { stamp: saved.stamp, pages: saved.pages, headBytes: saved.headBytes, displaced: 1 }
+    assert.equal(a.save(id, row, growing, Date.now(), undefined, undefined, undefined, prefix), undefined)
+    if (change === "withdrawal") assert.equal(a.head(id), undefined)
+    else {
+      assert.equal(a.head(id)?.version, 3)
+      assert.equal(a.head(id)?.total, 12)
+    }
+  })
+
 for (const fence of ["Fin", "epoch", "unwatched", "part", "grant", "second report"] as const)
   test(`relisted live progress discards an uncertain page on ${fence}`, async t => {
     const advance = clock(t)
