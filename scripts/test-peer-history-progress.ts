@@ -121,6 +121,11 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
       resetCause = String(fields.resetCause)
       resetCall = String(fields.correlationId)
     }
+    if (scope === "peer-reading" && fields?.stage === "window" && load) {
+      traffic.priority += Number(fields.priorityDispatch ?? 0)
+      traffic.chargeMs += Number(fields.byteMs ?? 0)
+      traffic.overdue += Number(fields.overdueHeads ?? 0)
+    }
     if (scope !== "peer-reading" || fields?.stage !== "progress") return
     queued += Number(fields.queuedEarlier)
     missed += Number(fields.missed)
@@ -136,7 +141,7 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
   }))
   // The operation, page, owner capture and prefix evidence are real. Only the
   // connection, grants and round trip are fixtures. All calls share one device.
-  const traffic = { calls: 0, bytes: 0, finHeads: 0, finEarlier: 0 }
+  const traffic = { calls: 0, bytes: 0, finHeads: 0, finEarlier: 0, priority: 0, chargeMs: 0, overdue: 0 }
   const finWaits: number[] = []
   const pending = new Map<string, number>()
   const received = new Map<string, number>()
@@ -583,6 +588,7 @@ function p95(samples: number[]) {
 
 for (const load of [
   { mode: "idle", quiet: 0, working: 0, rtt: 100 },
+  { mode: "heavy", quiet: 0, working: 0, rtt: 100 },
   { mode: "mixed", quiet: 173, working: 13, rtt: 400 },
   { mode: "stream", quiet: 173, working: 13, rtt: 400 },
   { mode: "saturated", quiet: 162, working: 24, rtt: 400 },
@@ -593,7 +599,7 @@ for (const load of [
   const parent = snapshot(25_414)
   // Most entries are short. Periodic heavy pages expose the byte budget.
   for (let i = parent.blocks.length - 5200; i < parent.blocks.length; i++)
-    if (i % 320 < 80) parent.blocks[i] = { type: "text", text: "w".repeat(1500) }
+    if (load.mode === "heavy" || i % 320 < 80) parent.blocks[i] = { type: "text", text: "w".repeat(1500) }
   const run = replay(t, cleanup, parent, undefined, load)
   const { copy, key, traffic, desktop } = run
   const cpu = process.cpuUsage()
@@ -621,7 +627,7 @@ for (const load of [
         run.relist()
       }
     }
-    if (ms && !offline && load.mode !== "idle") {
+    if (ms && !offline && load.working) {
       if (ms % 4000 === 0) {
         if (load.mode === "mixed" && ms % 12_000 === 0) run.append()
         else run.commit(1, load.mode === "stream")
@@ -631,9 +637,11 @@ for (const load of [
       if (ms % 10_000 === 0) run.pulse()
     }
     if (load.working && !offline && ms % 20_000 === 7800) foreground.push(run.openFin())
-    t.mock.timers.tick(100)
-    await turn()
-    run.checkReplies()
+    for (let step = 0; step < 10; step++) {
+      t.mock.timers.tick(10)
+      await turn()
+      run.checkReplies()
+    }
     if (ms % 1000 === 0) peakHeap = Math.max(peakHeap, process.memoryUsage().heapUsed)
     const row = copy.get(key)
     if (!row) continue
@@ -666,6 +674,6 @@ for (const load of [
     ...traffic, fins: fins.n, finPages: fins.pages, finPending: run.pending.size, finP95: p95(run.finWaits),
     openP95, headP95: p95(ages), behind: run.parent.revision - version,
     cpuMs: Math.round((used.user + used.system) / 1000), peakHeapMiB: Math.ceil(peakHeap / 1024 ** 2) }))
-  if (load.mode === "idle") assert.equal(row.bounded, 1)
+  if (!load.working) assert.equal(row.bounded, 1)
   if (load.mode === "interrupt") assert.ok(falls && reset)
 })
