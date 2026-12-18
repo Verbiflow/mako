@@ -80,9 +80,9 @@ type Count = Outcome | Transition | "queuedHead" | "queuedEarlier" | "dispatched
 const MINUTE = 60_000
 const PROGRESS_LINES = 6
 
-export type TurnDecision = "ordinaryTurn" | "waitMisses" | "noProof" | "liveGuard" | "slotTaken" | "cooldown" |
-  "selected" | "overtakenHead"
-type TurnEvent = TurnDecision | "selectedLive" | "priorityDispatch" | "normalSelection" | "selectionLost" | "selectionCancelled" |
+export type TurnDecision = "ordinaryTurn" | "waitMisses" | "noProof" | "slotTaken" | "cooldown" |
+  "selected"
+type TurnEvent = TurnDecision | "overtakenHead" | "selectedLive" | "priorityDispatch" | "normalSelection" | "selectionLost" | "headBehindSelection" |
   "selectionBlocked" | "lostListing" | "lostHead" | "lostForeground" | "beforeBudget" | "pendingForeground" |
   "afterOtherHead" | "followupHeld" | "headYield"
 

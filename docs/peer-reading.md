@@ -77,18 +77,23 @@ frequent updates cannot keep sending a working Thread to the back of a large Shi
 or crowd out idle Sessions.
 
 A burst of new Fins can take every available slot between a busy Thread's newest
-page and the next listing. A busy Thread without a live stream can take one
+page and the next listing. A busy direct Thread can take one
 earlier turn ahead of pending first pages after two such misses without an
 earlier dispatch. One miss suffices if the window has dispatched only one
 head since regular backfill. The owner must have confirmed the prior span
-on the fresh head.
+on the fresh head. The same rule applies with or without a live stamp.
+A stream frame can queue a new head while its cooldown still prevents a read.
+The pinned earlier turn keeps its place during that wait. A due head for the
+same Thread or a foreground read takes precedence. An earlier read can only
+extend its original saved version.
+
 The window allows this once per ten seconds across all Threads, within the
 existing page and byte budgets. Foreground work and the regular older turn
 after 32 heads still take precedence. This can delay a competing head by a
 page. A relist before dispatch still drops the waiting cursor.
 
 Listings can also interrupt the newest read at the same point on every pass.
-After two consecutive interruptions of a busy direct Thread without a stream,
+After two consecutive listing interruptions of a busy direct Thread,
 the next eligible head lets one other ready page go first. If none can run,
 the same turn serves the head. This changes the order of existing work without
 a retry or timer. An interrupted read still cannot supply a page. If every
@@ -452,13 +457,14 @@ different windows.
   across listings for the same placement, even without a foreground request.
 - Each decision records its first outcome. `ordinaryTurn` means no missed
   turn was waiting, `waitMisses` means another miss was needed, and `noProof`
-  means the saved turn lacked matching owner evidence. `liveGuard` indicates
-  exclusion by a live stamp. `slotTaken` and `cooldown` record shared limits.
-  `overtakenHead` marks a pinned stream snapshot outside the priority queue.
+  means the saved turn lacked matching owner evidence. `slotTaken` and
+  `cooldown` record shared limits. Separately, `overtakenHead` counts heads
+  that queued an earlier page on their own version after a stream update.
 - `selected` counts priority reservations, including `selectedLive` with a stamp.
   `priorityDispatch` used the reservation, `normalSelection` ran in regular
-  rotation, `selectionBlocked` failed a dispatch check, `selectionCancelled`
-  lost priority to a pending head and `selectionLost` lost the whole turn.
+  rotation, `selectionBlocked` failed a dispatch check and `selectionLost`
+  lost the whole turn. `headBehindSelection` means a new head joined the
+  queue while the earlier turn was reserved.
 - `lostListing`, `lostHead` and `lostForeground` divide misses by what replaced
   the cursor. Overlapping details show if the original page or byte wait had
   yet to end (`beforeBudget`), another newest read started while waiting

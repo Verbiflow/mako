@@ -3505,14 +3505,15 @@ test("two busy Threads share one chance to precede new Fin heads per refresh int
   ])
 })
 
-for (const competition of ["ready", "none", "withdrawn"] as const)
+for (const competition of ["ready", "live", "none", "withdrawn"] as const)
   test(`two interrupted passive heads yield once to eligible work with competition ${competition}`, async t => {
     const advance = clock(t)
     const row = { ...listed(), busy: true as const }
     const owner = new LiveHistoryReader()
     const child = { ...listed(), parent: row }
     let source = snapshot(row, 1201)
-    const current = () => ({ ...row, revision: String(source.revision), displayRevision: source.revision })
+    const current = () => ({ ...row, revision: String(source.revision), displayRevision: source.revision,
+      live: competition === "live" ? { epoch: "first", revision: source.revision } : undefined })
     const heads: number[] = []
     const fins: number[] = []
     let cancelled = 0
@@ -3547,7 +3548,7 @@ for (const competition of ["ready", "none", "withdrawn"] as const)
         await advance(0)
       }
       if (round === 1) assert.equal(await capture(cache, current()), null)
-      if (competition !== "ready" && round === 2) {
+      if ((competition === "withdrawn" || competition === "none") && round === 2) {
         assert.deepEqual(heads, [1, 2, 3])
         assert.deepEqual(fins, [])
         return
@@ -3595,3 +3596,100 @@ test("an ordinary backfill turn lets the next fresh head recover one miss withou
   await advance(500)
   assert.deepEqual(calls, ["snapshot", "other-snapshot", "other-earlier", "snapshot", "earlier", "fin"])
 })
+
+for (const timing of ["carried", "advanced", "during head", "before slot", "foreground", "relisted", "due head", "mask", "revoke"] as const)
+  test(`a live stamp does not spend or grant the earlier turn: ${timing}`, async t => {
+    const advance = clock(t)
+    const lines = viewerLog(t)
+    const owner = new LiveHistoryReader()
+    const row = { ...listed(), busy: true as const }
+    const child = { ...listed(), parent: row }
+    let source = snapshot(row, 721)
+    let listing = 1
+    let live = 1
+    let authorized = true
+    let mask = {}
+    const current = () => ({ ...row, displayRevision: listing, revision: String(listing), live: { epoch: "first", revision: live } })
+    const calls: string[] = []
+    const reply = Promise.withResolvers<void>()
+    const host = new HostStopping()
+    host.masked = text => text
+    host.maskVersion = () => mask
+    await host.run(async () => {
+      const cache = open(t, folder(t), {
+        authorized: key => key.thread === child.thread || authorized, enrollment: () => "viewer",
+        read: async (key, input) => {
+          const fin = key.thread === child.thread
+          calls.push(fin ? "fin" : input.kind)
+          const frame = await owner.read(key.conversation, input, async () => fin ? snapshot(child) : source,
+            undefined, undefined, undefined, undefined, "scope")
+          if (!fin && timing === "during head" && calls.length === 3) await reply.promise
+          return frame
+        },
+      })
+      const change = (relist: boolean) => {
+        const prior = source
+        const blocks = prior.blocks.with(-1, { type: "text" as const, text: String(prior.revision) })
+        source = { ...prior, blocks, revision: prior.revision + 1 }
+        advancePrefix(prior, source, blocks.length - 1)
+        if (timing !== "carried") live = source.revision
+        if (relist) listing = source.revision
+        cache.update(current())
+      }
+      cache.update(current())
+      await advance()
+      change(true)
+      await advance(10_000)
+      change(true)
+      cache.update(child)
+      await advance(10_000)
+      if (timing === "during head" || timing === "before slot" || timing === "due head") change(false)
+      reply.resolve()
+      await advance()
+      if (timing === "foreground") {
+        const release = cache.deferHead(row)
+        assert.ok(release)
+        await advance(500)
+        assert.deepEqual(calls.slice(3), ["fin"])
+        cache.observe(current(), owner.capture(source), cache.beginRead())
+        release()
+        await advance()
+        cache.diagnostics.flush()
+        assert.equal(lines.find(line => line.stage === "progress")?.lostForeground, 1)
+        return
+      }
+      if (timing === "relisted") change(true)
+      if (timing === "mask") mask = {}
+      if (timing === "revoke") authorized = false
+      await advance(timing === "due head" ? 10_000 : 500)
+      if (timing === "due head") {
+        assert.deepEqual(calls.slice(3), ["snapshot"])
+        cache.diagnostics.flush()
+        const progress = lines.find(line => line.stage === "progress")
+        assert.deepEqual([progress?.headBehindSelection, progress?.selectionLost, progress?.lostHead], [1, 1, 1])
+        return
+      }
+      if (timing === "relisted" || timing === "mask" || timing === "revoke") {
+        assert.deepEqual(calls.slice(3), ["fin"])
+        return
+      }
+      assert.deepEqual(calls.slice(3), ["earlier"])
+      const pinned = await capture(cache, current())
+      assert.equal(pinned?.journal.revision, 3)
+      assert.equal(pinned.snapshot.base?.total, 160)
+      change(true)
+      await advance(500)
+      assert.deepEqual(calls.slice(3), ["earlier", "fin"])
+      await advance(9000)
+      const fresh = await capture(cache, current())
+      assert.equal(fresh?.journal.revision, source.revision)
+      assert.equal(fresh.snapshot.base?.total, 160)
+      assert.equal(await pinned.source.page(160, 1), null)
+      cache.diagnostics.flush()
+      const progress = lines.find(line => line.stage === "progress")
+      assert.ok(progress)
+      assert.deepEqual([progress.selectedLive, progress.priorityDispatch, progress.savedEarlier, progress.reset], [1, 1, 1, 0])
+      if (timing === "during head") assert.equal(progress.overtakenHead, 1)
+      if (timing === "before slot") assert.equal(progress.headBehindSelection, 1)
+    })
+  })

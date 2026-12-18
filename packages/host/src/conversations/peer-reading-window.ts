@@ -255,17 +255,17 @@ export class PeerReadingWindow {
     return ++this.#issued
   }
 
-  /** A foreground request can supply this queued head. Other Sessions can use the slot meanwhile. */
+  /** Yield the copy's pending turn to a real foreground read, including one arriving between pages. */
   deferHead(key: PeerReadingKey): (() => void) | undefined {
     const job = this.#jobs.get(readingId(key))
-    if (!job || !this.#heads.has(job)) return
+    if (!job || !this.#heads.has(job) && !job.running && !job.earlier) return
     const { row } = job
     this.diagnostics.count("deferred")
     job.pendingHeads = (job.pendingHeads ?? 0) + 1
     return () => {
       if (job.row !== row || !job.pendingHeads) return
       job.pendingHeads--
-      if (!job.pendingHeads && this.#heads.has(job)) this.#schedule()
+      if (!job.pendingHeads && (this.#heads.has(job) || job.earlier)) this.#schedule()
     }
   }
 
@@ -574,10 +574,10 @@ export class PeerReadingWindow {
   }
 
   #queueHead(job: Job, previous?: PeerReadingRow): void {
-    if (this.#opportunity.delete(job)) this.diagnostics.turn(job, "selectionCancelled")
     if (!previous || !this.#heads.has(job) || previous.activity !== job.row.activity || previous.busy !== job.row.busy)
       this.#rankHeads = true
     if (!this.#heads.has(job)) {
+      if (this.#opportunity.has(job)) this.diagnostics.turn(job, "headBehindSelection")
       job.headQueued = Date.now()
       this.diagnostics.count("queuedHead")
     }
@@ -652,13 +652,19 @@ export class PeerReadingWindow {
         const { device } = job.row
         if (job.pendingHeads || job.running || this.#busy.has(device) || this.#paused.has(device)) continue
         const head = queue === this.#heads || job === deferred
-        if (head && job.started !== undefined && job.started + REFRESH_MS > now) {
-          this.#schedule(job.started + REFRESH_MS)
-          continue
+        // A stream frame can queue a head while the same pinned earlier
+        // turn is waiting. The head wins as soon as it can actually run.
+        if (this.#heads.has(job)) {
+          const ready = (job.started ?? -Infinity) + REFRESH_MS
+          if (head && ready > now) {
+            this.#schedule(ready)
+            continue
+          }
+          if (!head && ready <= now) continue
         }
         // Repeated listings can interrupt the head at the same point on every
         // pass. Let one other ready page go first, or continue now if none can.
-        if (head && !deferred && job.interruptedHeads === 2 && job.row.busy && !job.row.live && !job.earlier) {
+        if (head && !deferred && job.interruptedHeads === 2 && job.row.busy && !job.earlier) {
           job.interruptedHeads = undefined
           this.diagnostics.turn(job, "headYield")
           deferred = job
@@ -796,8 +802,8 @@ export class PeerReadingWindow {
           if (!held || held.epoch && olderLiveVersion({ epoch: held.epoch, revision: held.version }, page.identity)) {
             attempt.stage = "accepted"
             attempt.result("failed", "write")
-            this.#backfill(job, this.#save(job, row, page, attempt, proof), live.epoch)
-            if (job.earlier) this.diagnostics.decision(job, "overtakenHead")
+            this.#backfill(job, this.#save(job, row, page, attempt, proof), attempt, live.epoch)
+            if (job.earlier) this.diagnostics.turn(job, "overtakenHead")
             attempt.stored(true)
           }
         }
@@ -848,7 +854,7 @@ export class PeerReadingWindow {
     } finally {
       if (!earlier) {
         const interrupted = controller.signal.aborted && attempt.reason === "refresh" &&
-          row.busy && !row.live && !row.parent && !row.finPath && !row.rosterOnly && job.row.online
+          row.busy && !row.parent && !row.finPath && !row.rosterOnly && job.row.online
         job.interruptedHeads = interrupted ? Math.min(2, (job.interruptedHeads ?? 0) + 1) : undefined
       }
       if (job.failed) job.prefix = undefined
@@ -941,20 +947,21 @@ export class PeerReadingWindow {
       if (saved?.next) this.diagnostics.turn(job, "followupHeld")
       job.earlier = undefined
     } else {
-      this.#backfill(job, saved, page.identity?.epoch ?? job.earlier?.epoch)
-      if (job.earlier && page.identity) this.diagnostics.decision(job, this.#offer(job, attempt))
+      this.#backfill(job, saved, attempt, page.identity?.epoch ?? job.earlier?.epoch)
     }
   }
 
-  // Count the actual first guard that stops a waiting turn from moving ahead.
+  // A live stamp can survive many listings without any foreground read.
+  // Reserve a turn for the proved cursor while it stays in the missed queue.
   #offer(job: Job, attempt: PageAttempt): TurnDecision {
     if (!this.#missed.has(job)) return "ordinaryTurn"
     if (job.misses !== 2 && this.#headsRead !== 1) return "waitMisses"
     if (!attempt.priorCovered || !job.earlier || !job.prefix ||
         job.prefix.stamp !== job.earlier.stamp || job.prefix.token !== job.earlier.input.token) return "noProof"
-    if (job.row.live) return "liveGuard"
     if (this.#opportunity.size) return "slotTaken"
-    if (Date.now() < this.#opportunityAfter) return "cooldown"
+    // Charge the shared cooldown at dispatch. A mandatory byte wait
+    // may already place the next possible start outside that cooldown.
+    if (Math.max(Date.now(), this.#next) < this.#opportunityAfter) return "cooldown"
     this.#opportunity.add(job)
     return "selected"
   }
@@ -985,10 +992,14 @@ export class PeerReadingWindow {
     return saved
   }
 
-  #backfill(job: Job, saved: ReturnType<PeerReadingStore["save"]>, epoch?: string): void {
+  #backfill(job: Job, saved: ReturnType<PeerReadingStore["save"]>, attempt: PageAttempt, epoch?: string): void {
     if (saved?.next && !job.recheck) {
       job.earlier = { input: saved.next, stamp: saved.stamp, turn: job.missedTurn ?? ++this.#turn, epoch }
       this.#queueOlder(job)
+      if (attempt.page !== "earlier") {
+        const decision = this.#offer(job, attempt)
+        this.diagnostics.decision(job, decision)
+      }
     } else job.earlier = undefined
     job.missedTurn = undefined
   }
