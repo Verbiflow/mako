@@ -88,6 +88,7 @@ export const installAntigravity: ProviderModule = (host, context) => {
     mcp: antigravityMcp,
     mcpEditing: antigravityMcpEditing,
     nativeRunner: notBuilt("Unattended work uses the ACP driver."),
+    oneShot: notBuilt("Its ACP is its only headless form, and a call there is a whole agent session with tools. Its Threads are titled, and suggested a next prompt, through another harness's one-shot or the person's API key."),
     processProbe: antigravityProbe,
     usageHistory: antigravityUsageHistory(context.stores),
     artifactPreview: notBuilt("Mako does not collect the agent's brain directory."),

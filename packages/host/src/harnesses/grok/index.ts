@@ -1,7 +1,7 @@
 import { grokPinnedBuild } from "./pinned-build.js"
 import { grokExecutable } from "./executable.js"
 import { createAcpLiveDriver } from "../acp-live-driver.js"
-import { installHarness, lacks } from "../harness-definition.js"
+import { installHarness, lacks, notBuilt } from "../harness-definition.js"
 import { createGrokCommands, createGrokHooks, createGrokMcpEditing } from "./authoring.js"
 import type { ProviderModule } from "../host.js"
 import { byDefault, harnessLacks, implemented, makoLacks, noOp } from "../live-capabilities.js"
@@ -103,6 +103,7 @@ export const installGrok: ProviderModule = (host, context) => {
     accounts: withApiKeyAccounts(grokAccountCapability(host.accounts.root, host.discovery), host.accounts.root, context.secrets.secrets, grokKeyEnvironment),
     acp,
     nativeRunner: grokNativeRunner,
+    oneShot: notBuilt("Its CLI has a print mode, but Mako hasn't recorded how it runs without tools and without keeping a session. Its Threads are titled, and suggested a next prompt, through another harness's one-shot or the person's API key."),
     processProbe: grokProcessProbe,
     mcp: grokMcpSource,
     skills: grokSkillSource,

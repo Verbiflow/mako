@@ -145,6 +145,7 @@ export function createAcpLiveDriver(
     goals: source.goals,
     review: source.review,
     promptSuggestions: source.promptSuggestions,
+    sessionTitle: { kind: "unavailable", reason: "ACP has no call that names a session, and its agent keeps its own title." },
     sideQuestions: source.sideQuestions.kind === "native"
       ? {
           kind: "native",

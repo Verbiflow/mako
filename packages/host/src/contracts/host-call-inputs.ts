@@ -5934,6 +5934,7 @@ const inputs = {
         }),
       ]),
     ]),
+  "mako:thread-title-regenerate": () => z.tuple([z.string()]),
   "mako:thread-titles": () => z.tuple([]),
   "mako:thread-titles-import": () =>
     z.tuple([z.array(z.object({ thread: z.string(), title: z.string() }))]),
@@ -6848,6 +6849,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:thread-scratch-set", "workspaces"],
   ["mako:thread-splits", "threads"],
   ["mako:thread-stop", "threads"],
+  ["mako:thread-title-regenerate", "threads"],
   ["mako:thread-titles", "threads"],
   ["mako:thread-titles-import", "threads"],
   ["mako:thread-unfollow", "threads"],

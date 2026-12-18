@@ -14,9 +14,13 @@ until the next reply: an old number never passes for the new context. A cost
 is the harness's (`cost`) or Mako's estimate (`estimate`, priced once at
 settlement from a `PRICE_TABLES` entry it names, shown with "≈"), never a sum
 passed off as one, and neither is a bill. Every model call Mako makes itself
-(commit drafts, connection checks) is a helper run in
-`usage/helper-runs/`, with what asked for it, and Settings › Usage lists each
-purpose as a source. `npm run usage -- <conversation>` prints one
+(commit drafts, connection checks, Thread titles, next-prompt suggestions) is
+a helper run in `usage/helper-runs/`, with what asked for it and where it went
+(`<provider>/<model>` for an API key, `<harness>/<model>` for a harness's
+one-shot or Codex's own `thread/sample`), and Settings › Usage lists each
+purpose as a source. A run through a harness is on the person's subscription,
+so its estimate, like a session's, is at API prices and not a bill; a run
+whose harness reported no tokens is listed but adds nothing to the totals. `npm run usage -- <conversation>` prints one
 conversation's ledger with where each number came from. Every surface says
 a token count, a dollar amount, a share and a count through
 `@mako/sessions/amounts` (`formatTokens`: compact in three figures, K, M, B,

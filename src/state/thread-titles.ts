@@ -88,6 +88,25 @@ function publish(entries: readonly ThreadTitleEntry[]): void {
   threadTitlesStore.set((state) => ({ byThread: merge(state.byThread, entries) }))
 }
 
+/** Whether a Thread's title can be generated again: it has none, or the one it has Mako generated. */
+export function useTitleRegenerable(thread: string | undefined): boolean {
+  return useThreadTitles((state) => {
+    const source = thread ? state.byThread[thread]?.source : undefined
+    return thread !== undefined && (source === undefined || source === "auto")
+  })
+}
+
+/** Asks the Thread's host for a new generated title; the row takes it as every window does, from `thread-titles`. */
+export async function regenerateThreadTitle(thread: string): Promise<void> {
+  try {
+    const entry = await getMako().regenerateThreadTitle(thread)
+    if (entry) applyThreadTitles([entry])
+    else toast("The Thread keeps its title", { description: "No new title came back. Try again in a moment." })
+  } catch (error) {
+    toast.error("The Thread keeps its title", { description: error instanceof Error ? error.message : String(error) })
+  }
+}
+
 export function applyThreadTitles(entries: readonly ThreadTitleEntry[]): void {
   told?.push(...entries)
   if (!renaming.size) return publish(entries)

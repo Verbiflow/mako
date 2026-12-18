@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactElement } from "react"
 import type { TranscriptSource } from "@mako/host/contracts/transcript-document"
 import { toast } from "sonner"
-import { ArchiveIcon, ArchiveRestoreIcon, ClipboardCopyIcon, ClipboardListIcon, CopyIcon, FolderOpenIcon, HistoryIcon, MoreHorizontalIcon, PencilLineIcon, PinIcon, PinOffIcon, ScrollTextIcon, Share2Icon, SquareIcon, Trash2Icon, WorkflowIcon } from "lucide-react"
+import { ArchiveIcon, ArchiveRestoreIcon, ClipboardCopyIcon, RefreshCwIcon, ClipboardListIcon, CopyIcon, FolderOpenIcon, HistoryIcon, MoreHorizontalIcon, PencilLineIcon, PinIcon, PinOffIcon, ScrollTextIcon, Share2Icon, SquareIcon, Trash2Icon, WorkflowIcon } from "lucide-react"
 import { CheckIcon, CircleDashedIcon, FolderPlusIcon, MailIcon, MailOpenIcon } from "lucide-react"
 import { ContextMenuContent, ContextMenuOnDemand, MenuContent, MenuItem, MenuLabel, MenuOnDemand, MenuSeparator, MenuSub, MenuSubContent, MenuSubTrigger } from "@/components/ui/menu"
 import { WORK_STATUSES, WORK_STATUS_WORDS } from "@mako/host/contracts/thread-marks"
@@ -27,6 +27,7 @@ import { ApexMenuItems } from "@/components/apexes/apex-menu-items"
 import { SHARE_ACTION } from "@/components/share/share-words"
 import { anchorFor, threadShares } from "@/state/thread-shares"
 import { useCloudAccount } from "@/state/cloud-account"
+import { regenerateThreadTitle, useTitleRegenerable } from "@/state/thread-titles"
 
 export interface ThreadMenuProps {
   target: ThreadTarget
@@ -167,6 +168,8 @@ function HostThreadMenuItems({ props, menu }: { props: ThreadMenuProps; menu: Re
   const transcript: TranscriptSource | undefined = path ? { kind: "file", path } : target.kind === "live" ? { kind: "live", id: target.id } : undefined
   // A share is the account's: offered once this Mac is signed in to it.
   const signedIn = useCloudAccount((state) => state.account?.state.status === "signed-in")
+  // A title Mako generated, or none yet, can be asked again; a name somebody chose is theirs.
+  const regenerable = useTitleRegenerable(thread)
   return (
     <>
       {thread ? <ThreadMarkItems thread={thread} title={title} cwd={cwd} /> : null}
@@ -178,6 +181,11 @@ function HostThreadMenuItems({ props, menu }: { props: ThreadMenuProps; menu: Re
       {onRename ? (
         <MenuItem data-thread-action="rename" onSelect={menu.rename}>
           <PencilLineIcon className="size-3.5" />Rename
+        </MenuItem>
+      ) : null}
+      {thread && regenerable ? (
+        <MenuItem data-thread-action="regenerate-title" onSelect={() => void regenerateThreadTitle(thread)}>
+          <RefreshCwIcon className="size-3.5" />Regenerate title
         </MenuItem>
       ) : null}
       {handle ? (

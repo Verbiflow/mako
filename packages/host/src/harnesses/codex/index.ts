@@ -9,6 +9,7 @@ import { cloudAvailable } from "../../contracts/cloud-placement.js"
 import { codexAccountCapability } from "./accounts.js"
 import { codexMcpSource } from "./mcp.js"
 import { codexNativeRunner } from "./native-runner.js"
+import { codexOneShot } from "./one-shot.js"
 import { createCodexProcessProbe } from "./process-probe.js"
 import { codexProfileLoader } from "./profile.js"
 import { codexSkillSource } from "./skills.js"
@@ -90,6 +91,7 @@ export const installCodex: ProviderModule = (host, context) => {
     accounts: codexAccountCapability(host.accounts.root, host.discovery, executables),
     acp: lacks("Runs on Codex’s app-server"),
     nativeRunner: codexNativeRunner,
+    oneShot: codexOneShot,
     processProbe: probe,
     mcp: codexMcpSource,
     skills: codexSkillSource,

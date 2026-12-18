@@ -34,7 +34,7 @@ export const section = {
   rows: [
     { title: "Enter steers a running turn", keywords: ["steer", "queue", "enter", "mid-turn"] },
     { title: localWords("This Mac while agents work"), anchor: "keep-awake", keywords: ["sleep", "awake", "keep awake", "caffeinate", "battery", "power", "lid", "clamshell", "lid closed"] },
-    { title: "Title Threads", keywords: ["titles", "name threads", "rename", "api key"] },
+    { title: "Title Threads", keywords: ["titles", "name threads", "rename", "regenerate", "api key", "subscription"] },
     { title: "Suggest the next prompt", keywords: ["suggestion", "next prompt", "ghost", "tab", "autocomplete", "composer"] },
   ],
   Component: ConversationSection,

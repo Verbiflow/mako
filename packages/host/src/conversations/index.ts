@@ -647,6 +647,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         return !placed || !store?.edges().of(placed.thread)
       },
       native: (harness) => host.liveDrivers.get(harness)?.promptSuggestions,
+      shown: (conversation) => history.shown(conversation),
       offer: (conversation, suggestion) => live.offerSuggestion(conversation, suggestion),
     })
   }

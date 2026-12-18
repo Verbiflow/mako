@@ -16,7 +16,7 @@ import { primerBlocks } from "../contracts/primer.js"
 import type { ProviderBinding } from "../contracts/conversation-control.js"
 import type { NativeResumeEvidence } from "./native-continuation.js"
 import type { NativeTurnReader } from "./native-turn.js"
-import type { LivePermissionResponse, PromptAttachment, LiveSessionState, LiveSessionMode, LiveSteering } from "../contracts/providers-acp.js"
+import type { LivePermissionResponse, PromptAttachment, LiveSessionState, LiveSessionMode, LiveSteering, TokenCounts } from "../contracts/providers-acp.js"
 import type { LiveDriverEvent, LiveStartOptions } from "../contracts/live-conversations.js"
 import type { McpRegistrySnapshot } from "../contracts/mcp-skills-integrations.js"
 import type { ProviderCapability } from "./registry.js"
@@ -302,13 +302,29 @@ export type SideQuestionsCapability =
 /**
  * A next prompt the harness suggests itself after a turn (`contracts/prompt-suggestions.ts`). `pushed`: it sends one
  * after each turn once its session was asked to as it launched (`ProviderStartOptions.promptSuggestions`), which the
- * driver passes on as `live-prompt-suggestion`. `asked`: Mako asks it for one, for the completed turn `run` names, only
- * while a window shows the Thread. Absent, Mako asks the person's utility model instead.
+ * driver passes on as `live-prompt-suggestion`. `asked`: Mako asks it for one, for the completed turn `run` names, as
+ * that turn ends while a window shows the Thread or once one does. Absent, Mako asks a one-shot call instead
+ * (`OneShotRoutes`).
  */
 export type PromptSuggestionsCapability =
   | { kind: "pushed"; via: string }
-  | { kind: "asked"; via: string; ask(id: string, run: string, signal: AbortSignal): Promise<string | undefined> }
+  | { kind: "asked"; via: string; ask(id: string, run: string, signal: AbortSignal): Promise<AskedSuggestion | undefined> }
   | DriverAbsent
+
+/**
+ * Naming the harness's own session after the Thread's generated title, so its own list (a resume picker, its app)
+ * shows the same name. `native`: the harness's own call, on the running session.
+ */
+export type SessionTitleCapability =
+  | { kind: "native"; via: string; set(id: string, title: string): Promise<void> }
+  | DriverAbsent
+
+/** What an `asked` harness answered: its text (none when it had no next step), the model that wrote it, and what it spent where the harness says. */
+export interface AskedSuggestion {
+  text: string | undefined
+  model?: string
+  tokens?: TokenCounts
+}
 
 /**
  * How a review reaches the harness: as the command its own client types,
@@ -584,6 +600,7 @@ export interface ProviderLiveDriver extends ProviderCapability {
   goals: GoalsCapability
   sideQuestions: SideQuestionsCapability
   promptSuggestions: PromptSuggestionsCapability
+  sessionTitle: SessionTitleCapability
   review: ReviewCapability
   modeSwitching: ModeSwitching
   /** The modes a fresh session will offer, declared without starting one. */
@@ -760,12 +777,12 @@ export function validateLiveDriver(driver: ProviderLiveDriver): void {
 /** The words each capability declaration carries, so none is left empty. */
 function declaredTexts(driver: ProviderLiveDriver): [string, string][] {
   const text = (value: { kind: string; via?: string; reason?: string }) => value.via ?? value.reason ?? ""
-  const { resume, fork, steering, questions, nativeAgents, nativeRouting, modelRoutes, contextBreakdown, compaction, goals, sideQuestions, promptSuggestions, review, modeSwitching } = driver
+  const { resume, fork, steering, questions, nativeAgents, nativeRouting, modelRoutes, contextBreakdown, compaction, goals, sideQuestions, promptSuggestions, sessionTitle, review, modeSwitching } = driver
   const texts: [string, string][] = [
     ["resume", text(resume)], ["fork", text(fork)], ["steering", text(steering)], ["questions", text(questions)],
     ["subagents", text(nativeAgents)], ["native routing", text(nativeRouting)], ["model routes", text(modelRoutes)], ["context breakdown", text(contextBreakdown)],
     ["compaction", compaction.kind === "supported" ? "started by Mako" : compaction.reason], ["goals", text(goals)],
-    ["side questions", text(sideQuestions)], ["prompt suggestions", text(promptSuggestions)], ["review", text(review)], ["mode switching", text(modeSwitching)],
+    ["side questions", text(sideQuestions)], ["prompt suggestions", text(promptSuggestions)], ["session title", text(sessionTitle)], ["review", text(review)], ["mode switching", text(modeSwitching)],
   ]
   if (resume.kind === "native") texts.push(["idle wake", resume.wake])
   // A trace says what its harness keeps from Mako, readable or not: an empty list would read as "nothing hidden".

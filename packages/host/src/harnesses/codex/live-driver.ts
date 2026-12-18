@@ -111,6 +111,11 @@ export function createCodexLiveDriver(probe: ProviderProcessProbe, context: Pick
       via: "`thread/sample` on the app-server (0.173.0), a tool-free completion at low effort over the thread's context, for the turn that completed. A build without it suggests nothing.",
       ask: async (id, run, signal) => (await engine()).sample(id, run, signal),
     },
+    sessionTitle: {
+      kind: "native",
+      via: "`thread/name/set` on the app-server, the name `codex resume` and Codex's app list the thread by.",
+      set: async (id, title) => (await engine()).nameThread(id, title),
+    },
     sideQuestions: {
       kind: "native",
       via: "Its `/side`, as its TUI runs it: an ephemeral `thread/fork` told the history is reference only, here with a read-only sandbox and no approvals. Each question is a turn on the fork, and closing unsubscribes it.",
