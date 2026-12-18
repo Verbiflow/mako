@@ -64,7 +64,11 @@ For passive newest pages it first serves readers holding a local copy when the o
 returns, then working or waiting Sessions, then the rest. A preview doesn't hold a copy.
 Within each group the most recently active Thread goes first. Updates can change
 the order. Every 32nd head start uses the oldest ready request so that a constant
-flow of busy heads cannot shut out quieter Fins.
+flow of busy heads cannot shut out quieter Fins. Halfway through the rotation
+the oldest request also gets a turn if it has already waited a full refresh
+interval. When a compact listing suspends an idle Fin waiting for a first page,
+the viewer removes the job. Only a fresh authorized roster at the same placement
+and revision can restore that wait time. This carries no route or permission.
 
 The scheduler starts at most four pages per second with two reads in flight and
 at most one per device. The shared 512 KiB/s payload budget runs alongside the
@@ -73,10 +77,26 @@ across devices. At most one start interval of transfer time can count toward
 it. Idle time before dispatch earns nothing. A page can burst up to eight frames
 and 2 MiB of accepted JSON. A continuously changing conversation gets a newest
 read at most every ten seconds. After 32 newest reads an older page gets a turn.
-A disconnected device waits for a link event. An expired older cursor or interrupted multipart
-record can reacquire the newest page once if the owner reports expiry. A renewed older
-cursor can expire again if it waits behind the entire backlog. On older turns, renewed
-cursors rotate ahead of ordinary backfill until complete or stopped by the same limits.
+A disconnected device waits for a link event. After explicit owner expiry the
+viewer can reacquire the newest page once. Only a successful older write extending
+the very same stored generation earns a new recovery. Another expiry before
+that, a replacement generation or a lost multipart head ends that allowance.
+An expired cursor can never read a page. The viewer can still name the old
+mark when asking the owner for a new head. Only a fresh owner proof covering
+the saved span permits continuity across revisions.
+
+The next older turn after renewal gets priority to avoid another eviction
+before useful progress. Each renewal gets up to four ordinary page starts
+at that priority. Large payloads spend the allowance faster, at the same
+byte rate. After four renewed starts across the window the next ready
+ordinary or missed turn goes first. Long copies then rotate alongside the
+rest of the backlog.
+
+When storage pressure blocks a page, the viewer drops the cursor and keeps
+the job off the queue. On a prune that frees space, it checks availability
+for newest and earlier pages separately. Eligible jobs rejoin through a
+fresh newest read at the usual pace. A blocked write cannot trigger itself.
+Withdrawal, sign-out and revocation remove waiting jobs too.
 
 A listing can replace an older cursor before its turn. Only its place survives.
 The replacement needs its own validated head, token and local generation.
@@ -464,6 +484,46 @@ missed and renewed turns, cancellations, replacements and depth resets. A summar
 on the first event after a minute and at close, without a timer. Each interval reserves
 up to 24 lines each for active Threads, other work and problems. Fin dispatches
 contribute to counters only. `suppressed` counts detail lines omitted by these budgets.
+
+Use the window totals to distinguish a queue problem from a lost view.
+
+- Compare `pendingHeads`, `pendingEarlier`, `pendingRenewed` and `waitingDisk`
+  with `oldestHeadMs` and `oldestEarlierMs`. These are queue snapshots at
+  summary time. A quiet interval with no dispatch can still have old work.
+  An empty queue at close can reflect teardown. `maxBusyHeadWaitMs`,
+  `maxFinWaitMs` and `maxRenewedWaitMs` measure waits at actual dispatch.
+  `restoredWait` counts first-page waits restored by a fresh roster.
+- `expiredView`, `expiredRead` and `expiredOther` separate owner view loss,
+  multipart expiry and other recognized history invalidations. `expiredFin`
+  is a subset. `maxExpiredWaitMs` measures queue time before failed reads.
+  Use matching owner evidence to distinguish memory eviction from release
+  or idle expiry. Queue age alone cannot establish a cause.
+- Compare `renewed` with `renewalAdvanced` (first durable advance in the
+  same generation), `expiredAgain` (allowance spent), `completed` (newly
+  finished copies), `diskBlocked` and `diskResumed`. Each interval can
+  begin or end in the middle of recovery.
+- The four reset causes below are also counted across all copies, even
+  when the page detail was suppressed. `resetFin`, `resetForeground`
+  and `resetRenewal` are overlapping subsets. A renewal means that the
+  request followed an expiry. This does not prove that the expiry caused
+  the reset.
+
+Run the backlog replay with workspace dependencies built to exercise the
+owner view budget, interrupted recovery, roster rotation and pruning.
+
+```sh
+TSX_TSCONFIG_PATH=tsconfig.scripts.json node --import tsx --test --test-reporter=spec scripts/test-peer-reading-backlog.ts
+```
+
+Use `--test-name-pattern='pressure 1'` before the path for one eviction.
+The test advances five minutes in 250 ms turns, with an active parent,
+12 long and 84 short Fins. A separate capture puts pressure on the real
+owner view budget. The `backlog` lines give minute depths and completions.
+`longest` measures the longest observed lack of progress on an incomplete
+Fin, including a stopped recovery. `maxWaitMs` measures only jobs actually
+dispatched. `beforeRefresh` gives the oldest unfinished wait just before
+another authorized listing at minute four. A zero indicates no measured
+wait. This replay uses a synthetic link and does not estimate network latency.
 
 Four active lines are reserved for depth resets. A sampled busy Thread also
 counts each `resetCause` in its progress line. `resetUnrequested` means no
