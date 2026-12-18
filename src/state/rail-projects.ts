@@ -1,5 +1,5 @@
 import { projectLinks, useProjectLinks } from "./project-links"
-import { worktreePathKey } from "@mako/host/contracts/worktree-paths"
+import { projectPathKey } from "@mako/host/contracts/worktree-paths"
 import { useMemo } from "react"
 import { threadFolderKey, type FolderMap, type ProjectRow } from "@/lib/thread-folders"
 import { railAcpStore, useRailAcp } from "@/state/acp-state"
@@ -67,7 +67,8 @@ function linkedFolders(map: FolderMap, linked: ReadonlyMap<string, string>): Fol
 }
 
 export function projectHeading(path: string) {
-  return projectLinks.get().paths.get(worktreePathKey(path)) ?? path
+  const key = projectPathKey(path)
+  return projectLinks.get().paths.get(key) ?? key
 }
 
 export function currentProjects() {
@@ -87,9 +88,11 @@ export function useRailProjects() {
   const localPins = usePrefs((prefs) => prefs.pinnedProjects)
   const localHidden = usePrefs((prefs) => prefs.hiddenProjects)
   return useMemo(() => {
-    if (!linked.size && !pins.length && !hidden.length && !slots.length) return { folderMap, pinnedProjects: localPins, hiddenProjects: localHidden, slots }
+    const pinnedProjects = localPins.map(projectHeading)
+    const hiddenProjects = localHidden.map(projectHeading)
+    if (!linked.size && !pins.length && !hidden.length && !slots.length) return { folderMap, pinnedProjects, hiddenProjects, slots }
     const projects = projectThreads(refs, live, folderMap)
-    return { folderMap, pinnedProjects: projects.paths(pins, localPins.map(projectHeading)), hiddenProjects: projects.paths(hidden, localHidden.map(projectHeading)), slots: projects.order(slots) }
+    return { folderMap, pinnedProjects: projects.paths(pins, pinnedProjects), hiddenProjects: projects.paths(hidden, hiddenProjects), slots: projects.order(slots) }
   }, [refs, live, linked, folderMap, pins, hidden, slots, localPins, localHidden])
 }
 

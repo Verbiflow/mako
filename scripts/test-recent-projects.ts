@@ -51,6 +51,7 @@ test("activity orders exact owner projects, including a worktree's project, with
     row("/prompt", SYNC_WINDOW_MS + 1, { promptedAt: iso(Date.now() - 50) }), row("/app", 3 * hour), linked,
     row("/Users/someone", 1), row("C:\\Users\\someone\\", 2), row("/home/example", 3),
     row("/Users/someone/Mako/Chats/Automations", 1), row("C:\\Users\\someone\\Mako\\Chats\\Automations", 2),
+    row("\\\\?\\X:\\Users\\someone\\", 2), row("//?/x:/Users/someone/Mako/Chats/Automations", 2),
     row("/work/Mako/Chats/Automations", 4 * hour),
   ]
   recent.update(rows, account, local)

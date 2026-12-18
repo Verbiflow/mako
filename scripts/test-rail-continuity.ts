@@ -104,7 +104,7 @@ const paths = mac.map((ref) => ref.cwd)
 writes.length = 0
 placeProject(paths[1]!, paths[0]!, paths)
 assert.deepEqual(writes, [["rail.projectSlots", [evidence(1), ":"]]], "a drag never sends a path")
-const { togglePinnedProject, setProjectHidden, projectThreads, revealWorkedProject } = await import("@/state/rail-projects")
+const { projectHeading, togglePinnedProject, setProjectHidden, projectThreads, revealWorkedProject } = await import("@/state/rail-projects")
 togglePinnedProject(paths[0]!)
 setProjectHidden(paths[2]!, true)
 const stored: PreferenceValues = Object.fromEntries(writes)
@@ -256,3 +256,25 @@ const extra = { name: "Automations", key: "/work/Automations", remote: "Studio" 
 const labeled = projectHints([...runs, extra])
 assert.equal(new Set(labeled.values()).size, 3)
 assert.match(labeled.get(extra.key)!, /^Studio · /)
+
+const { threadFolderKey, groupThreadFolders } = await import("@/lib/thread-folders")
+const home = "X:\\Users\\someone"
+const raw = "\\\\?\\" + home
+for (const suffix of ["", "\\Mako\\Chats\\Automations", "\\My project"]) {
+  const ordinary = home + suffix
+  const extended = (raw + suffix).toLowerCase()
+  const forward = extended.replaceAll("\\", "/")
+  const refs = [extended, ordinary, forward].map((cwd, index) => ({ ...windows[index]!, cwd }))
+  const folders = groupThreadFolders({ refs, currentCwd: forward, pinnedThreads: [], pinnedFolders: [extended], sortBy: "recent" })
+  assert.equal(folders.length, 1)
+  const folder = folders[0]!
+  assert.equal(folder.key, projectHeading(ordinary))
+  assert.equal(folder.key, projectHeading(forward))
+  assert.ok(folder.current && folder.pinned)
+  assert.equal(folder.rows.length, 3)
+  if (!suffix) assert.equal(folder.name, "Home")
+}
+for (const path of ["//server/share/site", "//./x:/site", "//?/UNC/server/share/site", "//?/X:site", "//?/X:/site\\mix",
+  "//?/X:/site.", "//?/X:/site ", "//?/X:/../site", "//?/X:/site:stream", "//?/X:/aux.txt", "//?/X:/con/site"]) {
+  assert.equal(threadFolderKey({ cwd: path }), path, "retain ambiguous and non-drive spellings")
+}

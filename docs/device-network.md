@@ -300,6 +300,12 @@ owner, unavailable proof or unrelated folder leaves the headings separate with d
 labels. This display grouping keeps every Thread on its owner and creates no Git checkout,
 file transfer, grant or saved mapping. A new Thread can still use either original folder.
 
+For headings, Windows can report the same local drive folder with an extended prefix
+or its ordinary spelling. The rail compares those aliases for Home and project grouping
+and keeps the original paths for Thread actions. Shares, device namespaces and names
+that Windows could resolve differently stay distinct. File access, checkout receipts
+and permission checks still use their original path rules.
+
 The desk-only `mako:project-sync` reads or changes automatic preparation. `mako:project-hints`
 filters local receipts. The additive `project-sync-changed` notification invalidates matching
 lookups. Older desks can ignore it. Automatic preparation requires an explicit sync response

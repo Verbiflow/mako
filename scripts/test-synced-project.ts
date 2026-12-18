@@ -3,6 +3,9 @@ import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { personalRunsFolder } from "@mako/host/contracts/chat-folders"
+import { linkableLocalFolder } from "@mako/host/contracts/local-folder"
+import { projectPathKey, worktreePathKey } from "@mako/host/contracts/worktree-paths"
 import { Git, type RunOptions } from "@mako/git"
 import { withHostClient } from "@mako/host/base/host-client"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
@@ -120,6 +123,25 @@ try {
     const match = (folder: string, read: () => Promise<typeof answer | null>, known = [folder]) =>
       runs.resolve(git, folder, peerRuns, device, read, () => known)
     assert.equal(await match(personal, async () => answer), personal)
+    for (const alias of ["\\\\?\\" + peerRuns.folder, "//?/" + peerRuns.folder.toLowerCase().replaceAll("\\", "/")]) {
+      assert.ok(personalRunsFolder(alias, "D:\\Users\\someone\\Mako\\Chats"))
+      assert.equal(projectPathKey(alias), projectPathKey(peerRuns.folder))
+      assert.notEqual(worktreePathKey(alias), worktreePathKey(peerRuns.folder))
+      assert.equal(linkableLocalFolder(alias, true), false, "a heading does not grant device path access")
+      const peer = { source, folder: alias }
+      assert.equal(await runs.resolve(git, personal, peer, device, async () => answer, () => [personal]), personal)
+      assert.equal(await runs.resolve(git, personal, peer, device, async () => null, () => [personal]), null)
+    }
+    if (process.platform === "win32") {
+      const alias = "\\\\?\\" + personal.toLowerCase()
+      assert.equal(await runs.identity(git, alias, true), answer)
+      assert.equal(await match(alias, async () => answer, [personal]), personal)
+      assert.equal(await match(personal, async () => answer, [alias]), personal)
+    }
+    for (const prefix of ["//?/UNC/server/", "//server/", "//./", "//?/GLOBALROOT/", "//?/Volume{0000}/"]) {
+      const folder = prefix + "D:/Users/someone/Mako/Chats/Automations"
+      assert.equal(await runs.resolve(git, personal, { source, folder }, device, async () => answer, () => [personal]), null)
+    }
     assert.equal(await match(personal, async () => null), null, "an older owner's path alone is no proof")
     assert.equal(await match(otherRuns, async () => answer), null)
     assert.equal(await match(personal, async () => answer, []), null)

@@ -155,9 +155,10 @@ async function checkWindow() {
     await projectRail(348)
     const chats = "C:\\Users\\someone\\Mako\\Chats"
     const local = chats + "\\Automations"
+    const extended = "\\\\?\\" + local.toLowerCase()
     const folder = "/Users/you/Mako/Chats/Automations"
     const locals = ["Check local builds", "Triage incoming reports"].map((title, i) => ({
-      path: "/fixture/" + i, nativeId: crypto.randomUUID(), harness: "codex", cwd: i ? local.toLowerCase() : local, title,
+      path: "/fixture/" + i, nativeId: crypto.randomUUID(), harness: "codex", cwd: i ? local : extended, title,
       threadId: crypto.randomUUID(), sessionId: crypto.randomUUID(), updatedAt: new Date().toISOString()
     }))
     const device = crypto.randomUUID()
@@ -179,7 +180,7 @@ async function checkWindow() {
       store.set({ platform: "win32" })
       window.linksRead = 0
       window.openedRuns = []
-      threads.view = ref => window.openedRuns.push([ref.threadId, ref.path])
+      threads.view = ref => window.openedRuns.push([ref.threadId, ref.path, ref.cwd])
       acp.open = key => window.openedRuns.push(key)
       window.mako.projectLink = async (request, path) => {
         if (request.folder !== "${folder}" || path.toLowerCase() !== cwd.toLowerCase()) return null
@@ -201,10 +202,14 @@ async function checkWindow() {
     await capture("runs-together", [group])
     for (const item of [...locals, ...peers]) await click(group + ` [data-thread-id="${item.threadId}"]`)
     assert.deepEqual(await evaluate("window.openedRuns"), [
-      ...locals.map(ref => [ref.threadId, ref.path]), ...peers.map(row => row.session.id),
+      ...locals.map(ref => [ref.threadId, ref.path, ref.cwd]), ...peers.map(row => row.session.id),
     ])
+    // A relist can change the path spelling and the order without changing the project.
+    const relisted = [{ ...locals[0], cwd: extended.replaceAll("\\", "/") }, locals[1]].reverse()
+    await evaluate(`import('/src/state/threads.ts').then(({applyThreads}) => { applyThreads(${JSON.stringify(relisted)}) })`)
     await hostEvent({ type: "live-listed", summaries: peers.map(row => ({ ...row, revision: 2 })) })
     await evaluate("new Promise(resolve => requestIdleCallback(() => requestIdleCallback(() => resolve(true))))")
+    assert.equal(await evaluate(count), 1)
     assert.equal(await evaluate("window.linksRead"), 2, "ordinary updates do not ask the owner again")
 
     await click(group + ' [aria-label="New thread in Automations"]')

@@ -1,4 +1,4 @@
-import { worktreePathKey } from "./worktree-paths.js"
+import { projectPathKey } from "./worktree-paths.js"
 
 /**
  * Chats: Threads started without a project. Each one gets a folder of its
@@ -10,12 +10,12 @@ export const CHATS_FOLDER = ["Mako", "Chats"] as const
 
 /** A candidate only. A matching suffix must never establish a shared folder. */
 export function looksLikePersonalRuns(path: string): boolean {
-  return /[\\/]Mako[\\/]Chats[\\/]Automations$/i.test(path)
+  return /[\\/]Mako[\\/]Chats[\\/]Automations$/i.test(path) && /^(?:[a-z]:\/|\/(?!\/))/.test(projectPathKey(path))
 }
 
 /** Each host supplies its own Chats root. No other Automations folder stands for personal runs. */
 export function personalRunsFolder(path: string, root: string): boolean {
-  return !!root && worktreePathKey(path) === worktreePathKey(root + "/Automations")
+  return !!root && projectPathKey(path) === projectPathKey(root + "/Automations")
 }
 
 export interface ChatFolders {

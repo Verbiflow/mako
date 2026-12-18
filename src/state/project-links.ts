@@ -1,5 +1,6 @@
+import { windowsDevicePath } from "@mako/host/contracts/local-folder"
 import { looksLikePersonalRuns } from "@mako/host/contracts/chat-folders"
-import { worktreePathKey } from "@mako/host/contracts/worktree-paths"
+import { projectPathKey } from "@mako/host/contracts/worktree-paths"
 import { journalId } from "@mako/host/contracts/placed-view"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { workspaceName } from "@/lib/format"
@@ -25,9 +26,9 @@ function publish(confirmed: Connection[]) {
   const paths = new Map<string, string>()
   const projects = new Map<string, Connection[]>()
   for (const item of confirmed) {
-    const local = worktreePathKey(item.local)
+    const local = projectPathKey(item.local)
     for (const id of item.rows) rows.set(id, local)
-    paths.set(worktreePathKey(item.place.folder), local)
+    paths.set(projectPathKey(item.place.folder), local)
     const held = projects.get(local)
     if (held) held.push(item)
     else projects.set(local, [item])
@@ -51,10 +52,11 @@ function candidates(prepared: ReadonlySet<string>) {
       const name = candidateName(path)
       const held = locals.get(name)
       if (held === undefined) locals.set(name, path)
-      else if (worktreePathKey(held) !== worktreePathKey(path)) locals.set(name, "")
+      else if (projectPathKey(held) !== projectPathKey(path)) locals.set(name, "")
+      else if (windowsDevicePath(held) && !windowsDevicePath(path)) locals.set(name, path)
     },
     listed(place: ProjectDevice, id: string) {
-      const path = worktreePathKey(place.folder)
+      const path = projectPathKey(place.folder)
       const key = JSON.stringify([place.source.device, path])
       const other = byPath.get(path)
       if (other && other !== key) {

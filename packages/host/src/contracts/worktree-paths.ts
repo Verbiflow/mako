@@ -1,3 +1,4 @@
+import { linkableLocalFolder } from "./local-folder.js"
 import { worktreeCheckout } from "./thread-worktrees.js"
 
 /** macOS reaches /tmp, /var and /etc through /private, and harnesses record either spelling of one folder. */
@@ -13,6 +14,26 @@ export const pathInside = (folder: string, path: string) => {
   const plain = worktreePathKey(plainPath(path))
   const held = worktreePathKey(plainPath(folder))
   return plain === held || (plain.startsWith(held) && plain[held.length] === "/")
+}
+
+/**
+ * Project headings only. A Windows listing can use the extended spelling of a local drive.
+ * Keep the prefix for names that Win32 could resolve differently. Never use this comparison
+ * to authorize a path, identify a checkout or cut a suffix from the original spelling.
+ */
+export function projectPathKey(path: string): string {
+  if (path.startsWith("\\\\?\\") || path.startsWith("//?/")) {
+    const drive = path.slice(4)
+    if (!drive.includes(path[0] === "/" ? "\\" : "/") && linkableLocalFolder(drive, true)) {
+      const key = worktreePathKey(drive)
+      const tail = key.slice(3).replace(/\/$/, "")
+      if (key.length === 3 || tail.split("/").every(part =>
+        part && !/[. ]$|[<>"|?*]/.test(part) &&
+        !/^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³]) *(\.|$)/.test(part)
+      )) return key
+    }
+  }
+  return worktreePathKey(path)
 }
 
 /** A Thread's checkout, for one of Mako's worktrees: the worktree, or the folder mirroring a project of several repositories. */
