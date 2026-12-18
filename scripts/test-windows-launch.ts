@@ -12,7 +12,7 @@ import { execFile, spawn } from "node:child_process"
 import { once } from "node:events"
 import { createInterface } from "node:readline"
 import { realpathSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -23,6 +23,8 @@ import { isLaunchedProgram } from "@mako/host/base/process-liveness"
 import { processTreeAlive, signalProcessTree } from "@mako/host/base/process-tree"
 import { windowsHelper } from "@mako/host/base/windows-helper"
 import { BatchLaunchError, cmdArgument, npmShimScript, windowsLaunch } from "@mako/host/base/windows-launch"
+import { parseFileHolders, windowsProcessesNamed } from "@mako/host/base/windows-processes"
+import { probeOpenFiles } from "@mako/host/harnesses/open-files-probe"
 
 const windows = process.platform === "win32"
 const scratch = await mkdtemp(join(tmpdir(), "mako-windows-launch-"))
@@ -189,6 +191,40 @@ try {
   program.stdin!.end()
   await new Promise((resolve) => program.once("exit", resolve))
   console.log(`ok   a launched program known by the pid it names${ranInJob(program) ? ", under the job helper" : ""}`)
+
+  // Before a harness's session is reopened, the host asks who has its file open: lsof on a Mac, the helper's Restart
+  // Manager query on Windows. Without an answer the session waits, so on Windows every one waited (2026-12-18).
+  assert.deepEqual(parseFileHolders(["holder 12", "holder 40", "done"]), { kind: "known", pids: [12, 40] })
+  assert.deepEqual(parseFileHolders(["done"]), { kind: "known", pids: [] }, "nobody holds it")
+  assert.deepEqual(parseFileHolders(["holder 12"]), { kind: "unknown", reason: "failed" }, "a list with no end is no answer")
+  assert.deepEqual(parseFileHolders(["failed list 234"]), { kind: "unknown", reason: "failed" })
+  assert.deepEqual(parseFileHolders(undefined), { kind: "unknown", reason: "failed" }, "nor is a helper that failed")
+  await writeFile(join(scratch, "rollout-session.jsonl"), "{}\n")
+  // As a harness's probe asks: by the file's real path, which lsof names (a Mac's temporary folder is a link).
+  const session = await realpath(join(scratch, "rollout-session.jsonl"))
+  const opened = (signal: AbortSignal) => probeOpenFiles({ processNames: ["codex"], sourcePath: session, signal, accept: (path) => path === session })
+  const holder = spawn(process.execPath, ["-e", "require('fs').openSync(process.argv[1], 'a'); process.stdout.write('held'); process.stdin.resume()", session], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true })
+  await new Promise((resolve, reject) => {
+    holder.stdout!.once("data", resolve)
+    holder.once("error", reject)
+  })
+  const held = await opened(AbortSignal.timeout(20_000))
+  assert.equal(held.kind, "available", `who holds a file is known${windows ? " on Windows, by the helper" : ""}`)
+  if (held.kind === "available") {
+    assert.deepEqual(held.paths, [session], "a process with the session's file open holds it")
+    assert.ok(held.pids.includes(holder.pid!), `the holder is named (${held.pids.join(", ")})`)
+  }
+  holder.stdin!.end()
+  await new Promise((resolve) => holder.once("exit", resolve))
+  const released = await opened(AbortSignal.timeout(20_000))
+  assert.deepEqual(released.kind === "available" && released.paths, [], "once it's closed, nothing holds it")
+  if (windows) {
+    const named = await windowsProcessesNamed(["node.exe"], AbortSignal.timeout(20_000))
+    assert.ok(named.some((one) => one.pid === process.pid && one.startedMs > 0), "a process is found by its name, with when it started")
+    const running = await probeOpenFiles({ processNames: ["/^node$/"], signal: AbortSignal.timeout(20_000), accept: () => false, processesOnly: true })
+    assert.ok(running.kind === "available" && running.pids.includes(process.pid), "and the processes of a name are known without reading their files")
+  }
+  console.log(`ok   who holds a session's file: ${windows ? "the helper's Restart Manager query" : "lsof"}, while held and once closed`)
   console.log("PASS: executable lookup, batch-file launches and process-tree ends")
 } finally {
   await rm(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })

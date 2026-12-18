@@ -24,6 +24,18 @@ no matching registry row, the host checks Windows for running Grok CLI
 processes. An unidentified owner or a failed process query keeps the
 message waiting. This check runs only when resuming a specific Session.
 
+Codex, Cursor and Antigravity keep a Session in a file they hold open while
+they use it, and OpenCode keeps its Sessions in a database it holds open. On
+a Mac the host asks `lsof` who has that file open. Windows has no `lsof`, so
+`mako-windows holders <path>` asks the Restart Manager instead, the API that
+tells an installer which programs hold a file. Codex was seen holding its
+session file during a turn and letting go after it. Until the helper could
+answer, every one of these Sessions waited for good on Windows and a move
+into a worktree forked the Thread. Processes are found by name with one CIM
+query (`windowsProcessesNamed`), which OpenCode and Grok use. Windows reads
+no process's list of open files, so activity in Sessions Mako didn't start
+isn't shown there.
+
 ## A checkout from Mac to Windows and back
 
 `device-roundtrip.yml` passes a synthetic Git checkpoint and Thread handoff
