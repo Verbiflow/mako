@@ -77,7 +77,8 @@ export class PageAttempt {
 }
 
 type Transition = "missed" | "gap" | "reconnect" | "retired" | "refusal" | "restored" | "recheck" | "deferred" | "dropped" | "busy"
-type Count = "restoredWait" | Reset | "resetFin" | "resetRenewal" | "resetForeground" | "expiredView" | "expiredRead" |
+type NativeDecision = NonNullable<SaveStats["nativeDecision"]>
+type Count = "restoredWait" | Reset | NativeDecision | "resetFin" | "resetRenewal" | "resetForeground" | "expiredView" | "expiredRead" |
   "expiredOther" | "maxExpiredWaitMs" | "expiredFin" | "renewalAdvanced" | "diskBlocked" | "diskResumed" |
   "maxBusyHeadWaitMs" | "maxRenewedWaitMs" | "maxFinWaitMs" | "completed" | "arrivalHeads" | "overdueHeads" | "finHeads" | "priorityDispatch" |
   "bytes" | "byteMs" | "serviceMs" | "frames" | "maxHeadWaitMs" | "maxEarlierWaitMs" |
@@ -96,7 +97,7 @@ type TurnEvent = "shareWait" | "continued" | TurnDecision | "overtakenHead" | "s
 
 // Keep counts across suppressed details. The keys are random local traces.
 function progress() {
-  const events: Partial<Record<TurnEvent | Reset, number>> & Pick<SaveStats, "complete" | "bounded"> = {}
+  const events: Partial<Record<TurnEvent | Reset | NativeDecision, number>> & Pick<SaveStats, "complete" | "bounded"> = {}
   return {
     ...events, decisions: 0, liveDecisions: 0,
     bytes: 0, byteMs: 0, serviceMs: 0, maxHeadWaitMs: 0, maxEarlierWaitMs: 0,
@@ -226,6 +227,11 @@ export class ReadingDiagnostics {
     const { stage, outcome, reason, stats } = page
     this.count(outcome)
     const copy = this.#copy(job)
+    if (stats.nativeDecision) {
+      const decision = stats.nativeDecision
+      this.count(decision)
+      if (copy) copy[decision] = (copy[decision] ?? 0) + 1
+    }
     if (!page.foreground) {
       const serviceMs = Math.max(0, Date.now() - page.started)
       const totals = this.#counts

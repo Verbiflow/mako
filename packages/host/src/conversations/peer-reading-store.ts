@@ -38,6 +38,7 @@ function outputBytes(file: z.infer<typeof Output>) {
 
 /** Counts from the existing write transaction. No extra reads to measure depth. */
 export interface SaveStats {
+  nativeDecision?: "nativeRetained" | "nativeClipped"
   previousPages?: number
   sameHead?: boolean
   revisionChanged?: boolean
@@ -691,6 +692,7 @@ export class PeerReadingStore {
         this.#floor = 0
         if (stats) {
           stats.reused = true
+          if (tailInfo) stats.nativeDecision = clip ? "nativeClipped" : "nativeRetained"
           stats.pages = pages
           stats.entries = total
           stats.complete = complete

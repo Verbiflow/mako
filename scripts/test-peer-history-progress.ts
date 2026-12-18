@@ -123,6 +123,7 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
   let asked = 0, covered = 0, replaced = 0
   let streamSeen = false, superseded = 0, noProof = 0, certified = false
   let residentProof: unknown
+  let nativeRetained = 0, nativeClipped = 0
   let headCall: string | undefined, missedCall: string | undefined, resetCall: string | undefined
   let earlierCall: string | undefined
   const expirations: Record<string, number> = {}
@@ -158,6 +159,8 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
       traffic.overdue += Number(fields.overdueHeads ?? 0)
     }
     if (scope !== "peer-reading" || fields?.stage !== "progress") return
+    nativeRetained += Number(fields.nativeRetained ?? 0)
+    nativeClipped += Number(fields.nativeClipped ?? 0)
     queued += Number(fields.queuedEarlier)
     missed += Number(fields.missed)
     saved += Number(fields.savedEarlier)
@@ -375,7 +378,7 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
     finish() {
       cleanup.dispose() // Close the desktop and flush the last progress window.
       const joined = !!headCall && headCall === missedCall && headCall === resetCall
-      return { joined, storageOnly, live, foreground, queued, missed, earlier, saved, asked, covered, replaced,
+      return { joined, storageOnly, live, foreground, queued, missed, earlier, saved, asked, covered, replaced, nativeRetained, nativeClipped,
         reset, expired, streamSeen, superseded, noProof, certified, proofFrom, proofMiss, resetCause }
     },
   }
@@ -1063,7 +1066,8 @@ for (const change of ["tail", "append", "complete", "live edit", "base edit", "l
     assert.equal(run.earlier, reads)
   }
   const offline = run.restart(true)
-  const { foreground, asked, covered: proved, reset, resetCause } = run.finish()
+  const { foreground, asked, covered: proved, reset, resetCause, nativeRetained, nativeClipped } = run.finish()
+  assert.deepEqual([nativeRetained, nativeClipped], [retain ? 3 : 0, Number(liveOnly)])
   assert.equal(foreground, 0)
   assert.equal(reset, Number(resetExpected))
   assert.equal(resetCause, resetExpected ? "resetUnconfirmed" : "-")

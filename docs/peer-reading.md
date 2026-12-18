@@ -535,6 +535,12 @@ Use the window totals to distinguish a queue problem from a lost view.
   and `resetRenewal` are overlapping subsets. A renewal means that the
   request followed an expiry. This does not prove that the expiry caused
   the reset.
+- A refresh can keep the live pages and still need older entries again.
+  `nativeRetained` counts refreshes that verified the saved native span.
+  `nativeClipped` counts refreshes that removed that span for a fresh read.
+  Both appear in viewer totals and sampled progress. These count decisions,
+  not entries. A live cursor can include blocks already covered by native
+  history, so adding the two cursors can overstate what remains to download.
 
 Run the backlog replay with workspace dependencies built to exercise the
 owner view budget, interrupted recovery, roster rotation and pruning.
