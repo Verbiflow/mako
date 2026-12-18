@@ -273,6 +273,8 @@ export class WorkspaceSnapshots {
   readonly budget: SnapshotBudget
   private settlement: () => SnapshotSettlement | Promise<SnapshotSettlement> = () => ({ valid: false, settledIds: [], blockedScopes: [] })
   private readonly retention: SnapshotRetentionPolicy
+  /** Runs whose workspace is still being resolved, by id (`open`). */
+  private readonly opening = new Map<string, Promise<ActiveRun | undefined>>()
   /** The watcher's history of file changes, once the workspaces are open: what lets a turn's checkpoint be the last one. */
   private history: FileHistory | undefined
   /** Captures already waiting their turn can share one conservative history watermark. */
@@ -415,15 +417,9 @@ export class WorkspaceSnapshots {
    * each changed file is. Restoring still waits until none runs.
    */
   async beginRun(id: string, cwd: string, frozen?: () => void): Promise<WorkspaceSnapshot> {
-    const { scope } = await this.workspace(cwd)
-    const run: ActiveRun = { scope, shared: new Set(), checkpoints: new Set() }
-    for (const [otherId, other] of this.runs) {
-      if (!foldersOverlap(other.scope, scope) || other.ending) continue
-      other.shared.add(id)
-      run.shared.add(otherId)
-    }
-    this.runs.set(id, run)
-    // The turn's agent waits for this: it's the last checkpoint again when nothing changed since (`sinceLast`).
+    const run = await this.open(id, cwd)
+    if (!run) throw new Error("The turn ended before its checkpoint began")
+    // What the turn's held writes wait for: the last checkpoint again when nothing changed since (`sinceLast`).
     // Called once: at the moment the checkpoint holds the workspace, or else as it ends.
     let told = false
     const tell = () => {
@@ -431,14 +427,46 @@ export class WorkspaceSnapshots {
       told = true
       frozen?.()
     }
-    const snapshot = await this.captureWorkspace(scope, run.shared, true, tell, run).finally(tell)
+    const snapshot = await this.captureWorkspace(run.scope, run.shared, true, tell, run).finally(tell)
     run.snapshotId = snapshot.id
     return snapshot
   }
 
+  /**
+   * A turn's run in the workspace with no checkpoint before it (one whose folder's captures keep running out of time):
+   * it shares the workspace as `beginRun`'s does, and `endRun` still takes the checkpoint after it.
+   */
+  async openRun(id: string, cwd: string): Promise<void> {
+    await this.open(id, cwd)
+  }
+
+  /**
+   * Registers the turn's run once its workspace is known. A turn's message goes as its run opens, so it can end first:
+   * its `endRun` waits for the opening (`opening`), and one abandoned meanwhile never registers, so no run is left behind
+   * to hold rewinds of the workspace.
+   */
+  private open(id: string, cwd: string): Promise<ActiveRun | undefined> {
+    const opening: Promise<ActiveRun | undefined> = this.workspace(cwd).then(({ scope }) => {
+      if (this.opening.get(id) !== opening) return undefined
+      const run: ActiveRun = { scope, shared: new Set(), checkpoints: new Set() }
+      for (const [otherId, other] of this.runs) {
+        if (!foldersOverlap(other.scope, scope) || other.ending) continue
+        other.shared.add(id)
+        run.shared.add(otherId)
+      }
+      this.runs.set(id, run)
+      return run
+    })
+    this.opening.set(id, opening)
+    void opening.finally(() => {
+      if (this.opening.get(id) === opening) this.opening.delete(id)
+    }).catch(() => undefined)
+    return opening
+  }
+
   /** The checkpoint after a turn, naming every run that shared the workspace with it. */
   async endRun(id: string, frozen?: () => void): Promise<WorkspaceSnapshot> {
-    const run = this.runs.get(id)
+    const run = this.runs.get(id) ?? await this.opening.get(id)?.catch(() => undefined)
     if (!run)
       throw new Error("No workspace checkpoint was captured before this turn")
     run.ending = true
@@ -450,6 +478,7 @@ export class WorkspaceSnapshots {
   }
 
   abandonRun(id: string): void {
+    this.opening.delete(id)
     const run = this.runs.get(id)
     if (run) {
       run.released = true
@@ -960,7 +989,7 @@ export class WorkspaceSnapshots {
 
   /**
    * A Git command for a checkpoint: its own index and object stores, and Mako as author. Ahead of the host's other reads
-   * while a turn in the repository waits for its checkpoint to hold the workspace (`waiting`).
+   * while a turn's checkpoint in the repository is still to hold the workspace (`waiting`).
    */
   private snapshotGit(cwd: string, args: string[], index?: string, input?: string, objects?: SnapshotObjects): Promise<string> {
     return snapshotGit(this.git, cwd, args, index, input, objects, this.waiting.has(cwd))
