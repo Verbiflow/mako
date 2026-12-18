@@ -373,16 +373,9 @@ for (const [index, { persist, offered }] of remembered.entries()) {
   resolvePermission(permissionContext, permissionCallbacks, `remember-${index}`, { kind: "choice", optionId: chosen })
   assert.deepEqual(permissionResults.at(-1), { action: "accept", content: {}, _meta: chosen === "acceptAlways" ? { persist: "always" } : { persist: "session" } })
 }
+// A request with nothing to fill and no tool to allow can only be declined.
 const unsupportedConfirmations: JsonObject[] = [
-  { mode: "url" },
   { meta: {} },
-  {
-    requestedSchema: {
-      type: "object",
-      properties: { secret: { type: "string" } },
-      required: ["secret"],
-    },
-  },
 ]
 for (const patch of unsupportedConfirmations) {
   handleServerRequest(
@@ -408,6 +401,38 @@ for (const patch of unsupportedConfirmations) {
     _meta: null,
   })
 }
+// A form to fill is asked as questions, as Claude's and ACP's are, and its answers go back as the form's content.
+handleServerRequest(permissionContext, permissionCallbacks, "form", "mcpServer/elicitation/request", {
+  ...confirmation, meta: {}, message: "Which workspace?",
+  requestedSchema: { type: "object", properties: { workspace: { type: "string", enum: ["alpha", "beta"] }, seats: { type: "integer" } }, required: ["workspace"] },
+})
+await new Promise((resolve) => setImmediate(resolve))
+const form = permissionEvents.at(-1)
+assert.ok(form?.type === "live-permission")
+assert.deepEqual(form.request.questions?.map((question) => question.id), ["workspace", "seats"])
+assert.deepEqual(resolvePermission(permissionContext, permissionCallbacks, "form", { kind: "answers", answers: { seats: ["3"] } }),
+  { kind: "not-submitted", pending: true, reason: "invalid-answer" }, "a required field left empty keeps the form answerable")
+resolvePermission(permissionContext, permissionCallbacks, "form", { kind: "answers", answers: { workspace: ["beta"], seats: ["3"] } })
+assert.deepEqual(permissionResults.at(-1), { action: "accept", content: { workspace: "beta", seats: 3 }, _meta: null })
+handleServerRequest(permissionContext, permissionCallbacks, "form-dismissed", "mcpServer/elicitation/request", {
+  ...confirmation, meta: {}, requestedSchema: { type: "object", properties: { code: { type: "string" } } },
+})
+await new Promise((resolve) => setImmediate(resolve))
+resolvePermission(permissionContext, permissionCallbacks, "form-dismissed", { kind: "choice", optionId: null })
+assert.deepEqual(permissionResults.at(-1), { action: "decline", content: null, _meta: null }, "a dismissed form declines, as Claude's and ACP's do")
+
+// A page to open shows its link, and the answer that opens it is the consent the request asks for.
+handleServerRequest(permissionContext, permissionCallbacks, "url", "mcpServer/elicitation/request", {
+  ...confirmation, meta: {}, mode: "url", message: "Sign in to the fixture", url: "https://example.com/sign-in", elicitationId: "e1",
+})
+const page = permissionEvents.at(-1)
+assert.ok(page?.type === "live-permission")
+assert.deepEqual(page.request.link, { url: "https://example.com/sign-in", opens: "open" })
+resolvePermission(permissionContext, permissionCallbacks, "url", { kind: "choice", optionId: "open" })
+assert.deepEqual(permissionResults.at(-1), { action: "accept", content: null, _meta: null })
+const before = permissionEvents.length
+handleServerRequest(permissionContext, permissionCallbacks, "url-bad", "mcpServer/elicitation/request", { ...confirmation, meta: {}, mode: "url", url: "file:///etc/passwd", elicitationId: "e2" })
+assert.equal(permissionEvents.length, before, "only a web page is offered to open")
 assert.equal(state.nativeRunId, "turn-1")
 
 const compactResults: Array<{ actionId: string; result: unknown }> = []

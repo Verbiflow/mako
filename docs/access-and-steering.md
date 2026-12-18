@@ -37,6 +37,19 @@ project's `permission.toml` (`grok/approval-observer.ts`,
 `test-grok-approvals-live.ts`). An answer no record tells apart stays
 unconfirmed.
 
+An MCP server that asks the person for something (MCP elicitation) is
+answered the same way under every harness that forwards it. A form is asked
+as questions (`elicitationForm`) and its answers go back as the form's
+content (`elicitationContent`): Claude's `onElicitation`, ACP's
+`elicitation/create`, and Codex's `mcpServer/elicitation/request` in `form`
+and `openai/form` mode; a field none of them can ask leaves Decline and
+Cancel, and a dismissed form declines. A `url` request (Codex) shows its
+page on the card (`LivePermissionRequest.link`), and its "Open link" answer
+opens it on the device that answered, which is the consent MCP asks for;
+only an `http` or `https` page is offered. Before, Codex offered only
+Decline and Cancel for both, so the tool call failed
+(`scripts/test-codex-protocol.ts`).
+
 Answering a card hides it at once, and the live step names the call that now
 runs. That handover has an end (`APPROVAL_DELIVERY_MS`, 30 seconds): every
 harness takes an answer in a moment, so one that hasn't by then is hung, and

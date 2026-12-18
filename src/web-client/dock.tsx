@@ -508,6 +508,8 @@ function ApprovalCard({ permission, conversation, harness }: { permission: LiveP
     const allowed = option.kind?.startsWith("allow") === true
     const exchange = lastExchange()
     if (exchange) record(conversation, { id: permission.id, exchange, kind: allowed ? "allowed" : "refused", words: answeredWords(option.name), detail: title })
+    // The answer that consents to a page opens it on this device, where the person chose it.
+    if (permission.link && option.optionId === permission.link.opens) window.open(permission.link.url, "_blank", "noopener,noreferrer")
     acp.answerPermission(option.optionId)
   }
   const busy = chosen !== undefined || inFlight
@@ -519,6 +521,7 @@ function ApprovalCard({ permission, conversation, harness }: { permission: LiveP
         <span className={cn("min-w-0 break-words", !makoTool && !permission.detail && "font-mono")}>{title}</span>
       </p>
       <div className="web-ask-scroll">
+        {permission.link ? <a className="web-ask-hint break-all underline" href={permission.link.url} target="_blank" rel="noreferrer noopener">{permission.link.url}</a> : null}
         {permission.detail ? <p className="web-ask-hint">{permission.detail}</p> : permission.kind === "authentication" ? <p className="web-ask-hint">Continue with the provider's sign-in. Your message waits until it succeeds.</p> : null}
       </div>
       <div className="web-ask-options" role="group" aria-label="Answers">

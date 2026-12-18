@@ -288,6 +288,11 @@ export interface LivePermissionRequest {
    */
   feedbackOption?: string
   /**
+   * A page the request asks the person to open (an MCP server's sign-in or payment link, `url` elicitation): the card
+   * shows it, and choosing `opens` opens it where they answered, which is the consent the request asks for.
+   */
+  link?: { url: string; opens: string }
+  /**
    * The agent process that asked has exited, so no answer can reach it. Set
    * by the host when the process goes while the request waits; the request
    * is shown with Stop or Continue turn instead of its options, and the next

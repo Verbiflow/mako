@@ -368,6 +368,7 @@ const MetadataSchema = z.lazy(() => z.object({
       questions: z.array(LiveInputQuestionSchema).optional(),
       implementsPlan: z.object({ plan: z.string(), approve: z.string() }).optional(),
       feedbackOption: z.string().optional(),
+      link: z.object({ url: z.string(), opens: z.string() }).optional(),
       gone: z.literal(true).optional(),
     })
   ),

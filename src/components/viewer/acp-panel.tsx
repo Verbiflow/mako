@@ -634,7 +634,10 @@ export function GonePermission({ permission }: { permission: LivePermissionReque
 
 function PermissionInput({ permission }: { permission: LivePermissionRequest }) {
   const answer = (option: string | null, answers?: Record<string, string[]>) => {
-    if (activeLiveAcp(acpStore.get())?.permission === permission) acp.answerPermission(option, answers)
+    if (activeLiveAcp(acpStore.get())?.permission !== permission) return
+    // The answer that consents to a page opens it here, where the person chose it.
+    if (permission.link && option === permission.link.opens) window.open(permission.link.url, "_blank", "noopener,noreferrer")
+    acp.answerPermission(option, answers)
   }
   if (permission.questions)
     return <QuestionFormSlot permission={permission} onAnswer={answers => answer(null, answers ?? undefined)} />
@@ -663,6 +666,11 @@ function PermissionInput({ permission }: { permission: LivePermissionRequest }) 
         ) : null
       }
     >
+      {permission.link ? (
+        <a data-request-link href={permission.link.url} target="_blank" rel="noreferrer noopener" className="max-w-prose truncate text-label text-muted-foreground underline underline-offset-2 hover:text-foreground">
+          {permission.link.url}
+        </a>
+      ) : null}
       {permission.detail ? (
         <p data-request-detail className="max-w-prose text-label text-muted-foreground">{permission.detail}</p>
       ) : permission.kind === "authentication" ? (
