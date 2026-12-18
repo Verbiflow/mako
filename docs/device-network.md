@@ -295,7 +295,10 @@ verified, the separate headings retain their own Threads and controls. A folder 
 can narrow the search but cannot establish a match. Both desktops must confirm the current account,
 placement and the complete set of relative repository paths and origins. **Open here** saves a local
 private mapping to the local folder and a digest of the account, both devices and roots, and that set.
-The receipt also works when the local folder has a different name or has no Threads yet. Earlier versions had no receipt. For those
+The receipt also works when the local folder has a different name or has no Threads yet.
+If the local list arrives later, the window keeps the current comparison only for the
+exact checkout the owner check confirmed. Each new window still checks the owner.
+Earlier versions had no receipt. For those
 openings only a unique matching pair with one checkout in Mako’s managed projects folder qualifies.
 An ambiguous match, unavailable source or older peer leaves separate headings. Linking does not
 prepare a checkout, transfer files or change a Thread’s permissions.

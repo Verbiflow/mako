@@ -71,11 +71,28 @@ cursor can expire again if it waits behind the entire backlog. On older turns, r
 cursors rotate ahead of ordinary backfill until complete or stopped by the same limits.
 
 When a newer head replaces a queued older page, the Session keeps its waiting turn.
-Only the turn number survives. The replacement needs its own validated head, token
+Only its place and a count of up to two misses survive. The replacement needs its own validated head, token
 and local generation. These missed turns alternate with ordinary backfill so that
 frequent updates cannot keep sending a working Thread to the back of a large Shiver
-or crowd out idle Sessions. A fresh head can still be the only saved page while
-the owner is busy or many other first pages are waiting.
+or crowd out idle Sessions.
+
+A burst of new Fins can take every available slot between a busy Thread's newest
+page and the next listing. A busy Thread without a live stream can take one
+earlier turn ahead of pending first pages after two such misses without an
+earlier dispatch. One miss suffices if the window has dispatched only one
+head since regular backfill. The owner must have confirmed the prior span
+on the fresh head.
+The window allows this once per ten seconds across all Threads, within the
+existing page and byte budgets. Foreground work and the regular older turn
+after 32 heads still take precedence. This can delay a competing head by a
+page. A relist before dispatch still drops the waiting cursor.
+
+Listings can also interrupt the newest read at the same point on every pass.
+After two consecutive interruptions of a busy direct Thread without a stream,
+the next eligible head lets one other ready page go first. If none can run,
+the same turn serves the head. This changes the order of existing work without
+a retry or timer. An interrupted read still cannot supply a page. If every
+head is overtaken or earlier content keeps changing, depth can stay at one page.
 
 Restart resumes a partial copy only when the epoch, revision and newest page still match.
 
@@ -426,6 +443,23 @@ not establish whether a window was open.
   multiple pages to one. `peakPages`, `pages` and `entries` measure the peak
   and last successful write in that interval. Zero means no recorded write.
 
+For a matched check, keep the Thread unopened. Compare authorized read-only
+metadata for the same active copy and epoch at fixed intervals. Track the saved
+revision and total entries alongside the outstanding live blocks and base entries.
+A rising total alone can reflect appends. Look for both rising depth and a
+shrinking outstanding span across fresh revisions. Check for earlier saves
+on the matching trace. A trimmed source can also reduce the outstanding span.
+Record these states separately.
+
+- With both `complete` and `bounded` clear, the copy is partial.
+- With `bounded` set and `complete` clear, a storage limit stopped backfill.
+  A 64-page copy can hold fewer than 5,120 entries.
+- With `complete` set, `bounded` clear and no outstanding entries, the saved
+  revision is complete. Check its freshness separately.
+
+Treat a missing, retired, refused or uncertain copy as unavailable. Restart
+the comparison after an epoch or scope change. Compare `supersededHead` with
+`dispatchedHead` to distinguish interrupted reads from missed earlier turns.
 A dispatch and its outcome can fall in different intervals.
 Missing detail alone cannot establish that a request never ran. No reading key, owner
 identifier, cursor, revision value, page content or exception text is needed.
