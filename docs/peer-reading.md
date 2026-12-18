@@ -388,7 +388,12 @@ answer ordinary file reads without an output identity. Those reads cannot seed a
 
 ## When the two desktops never overlap
 
-In Settings → Devices & sync, **Read while this computer sleeps** is off by default.
+In Settings → Devices & sync → **Offline reading**, computers that are online together
+sync recent shared messages directly. Each computer can read the pages it already received
+while the other sleeps. A listed title alone does not guarantee a saved page or file.
+
+**Save recent messages on Mako’s servers** is off by default. This separate option
+helps trusted computers catch up when they were never online together.
 Turn it on separately on each publishing desktop. It works without a compute plan.
 The account service can read the message text and encrypts it at rest. It saves up to
 four contiguous pages of 80 entries each, at most 96 KiB per settled, individually
@@ -401,7 +406,8 @@ The desktop reconciles a lost reply against the service's receipts. A cutoff at 
 168 hours since the Session's activity still permits a read. One millisecond later it
 doesn't. Reading a copy never renews it. The account holds up to 128 Sessions and 8 MiB
 of encrypted bodies. A full account keeps its existing copies until they expire or the
-owner deletes them. Turning the setting off deletes this desktop's retained copies.
+owner deletes them. Turning the setting off deletes this desktop's server copies.
+It leaves direct sync and the other computers’ local reading caches alone.
 
 Opening a quiet owner's Session can request a saved tail from a trusted desktop on
 the same account. Each answer belongs to one current listing and placement generation.

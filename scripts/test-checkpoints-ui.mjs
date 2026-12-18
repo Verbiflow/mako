@@ -32,7 +32,7 @@ if (process.versions.electron) {
     cacheDir: join(root, "cache"),
     define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true" },
     plugins: [manualDevUpdates()],
-    server: { host: "127.0.0.1", port: 0 },
+    server: { host: "127.0.0.1", port: Number(process.env.PORT) || 0, strictPort: true },
   })
   await server.listen()
   // The dependencies the whole desk imports, found and bundled before the first page loads, so none is met late and
@@ -174,6 +174,22 @@ async function checkWindow() {
     await open("list")
     await evaluate(`window.dispatchEvent(new CustomEvent("mako:settings", { detail: "account" })); true`)
     await until(`document.querySelector('[data-handoff-in-the-cloud]') !== null`, "the In the cloud row")
+    // The optional service copy must never read like a switch for direct desktop sync.
+    await until(`document.querySelector('[data-setting-row=trusted-devices]') !== null`, "trusted devices after loading the account")
+    const reading = "[data-setting-row=read-while-this-computer-sleeps]"
+    await until(`document.querySelector('${reading} [role=status]') !== null`, "the saved message status")
+    await evaluate(`document.querySelector('${reading}').scrollIntoView({ block: 'center' }); true`)
+    const words = () => evaluate(`document.querySelector('${reading}').innerText`)
+    assert.match(await words(), /already received/)
+    assert.match(await words(), /Mako can read/)
+    assert.match(await words(), /seven days/)
+    assert.match(await words(), /Server copies are off/)
+    await both("reading-off", [reading])
+    await pressAt(page, reading + " button", { text: /^Turn on$/ })
+    await until(`document.querySelector('${reading} [role=status]').innerText.includes("No messages saved yet")`, "enabled without claiming coverage")
+    await both("reading-on", [reading])
+    await pressAt(page, reading + " button", { text: /^Turn off and delete server copies$/ })
+    await until(`document.querySelector('${reading} [role=status]').innerText.includes("Server copies are off")`, "only server copies switched off")
     await evaluate(`document.querySelector('[data-handoff-in-the-cloud]').scrollIntoView({ block: 'center' }); true`)
     assert.ok(await press("Show"), "Show is offered")
     await until(`document.querySelectorAll('[data-cloud-checkpoint]').length === 3`, "three Threads listed")
