@@ -1,4 +1,4 @@
-import { accessModeId, accessTierInfo, accessTierOfModeId, type AccessTier } from "../../contracts/access.js"
+import { accessModeId, accessTierInfo, accessTierOfModeId, LaunchAccessChange, type AccessTier } from "../../contracts/access.js"
 import { OPENCODE_PLAN_AGENT } from "@mako/sessions"
 import type { LiveSessionMode } from "../../contracts/providers-acp.js"
 
@@ -38,13 +38,12 @@ export function openCodeLaunchAccess(...modes: (string | undefined)[]): AccessTi
   return tier ?? "ask"
 }
 
-/** The native agent for a selected mode. A preset other than the launch preset needs a new session. */
+/** The native agent for a selected mode. A preset other than the launch preset needs its process started again on it. */
 export function openCodeAgentForMode(mode: string, launchAccess: AccessTier): string {
   const tier = accessTierOfModeId(mode)
   if (!tier || !mode.startsWith("access:")) return mode
   if (tier === launchAccess) return OPENCODE_BASE_AGENT
-  const label = accessTierInfo(tier).label
-  throw new Error(`OpenCode reads ${label} when its session starts. It will apply to the next conversation you start with OpenCode; this session keeps ${accessTierInfo(launchAccess).label}.`)
+  throw new LaunchAccessChange(`OpenCode reads ${accessTierInfo(tier).label} when its session starts, so this session starts again on it.`)
 }
 
 /** The mode shown for a native agent: Build is whichever preset the session launched with. */

@@ -81,3 +81,17 @@ export function sessionAccessTier(session: { launchMode?: string; currentMode?: 
   const mode = session?.launchMode ?? session?.currentMode ?? ""
   return session?.modes.find((offered) => offered.id === mode)?.access ?? accessTierOfModeId(mode) ?? undefined
 }
+
+/**
+ * A driver's answer to an access change its process can't take while it runs: the harness reads that level only when it
+ * launches (Grok's `--permission-mode`, OpenCode's per-process presets). The conversation starts the process again on
+ * it once it comes to rest (`LiveConversations.setMode`), so the change applies to the next message.
+ */
+export class LaunchAccessChange extends Error {
+  override readonly name = "LaunchAccessChange"
+}
+
+/** Whether `error` is a driver's `LaunchAccessChange`, by name, so it holds across a wrapper that copied the error. */
+export function launchAccessChange(error: Error): boolean {
+  return error.name === "LaunchAccessChange"
+}

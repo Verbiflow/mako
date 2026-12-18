@@ -4,6 +4,7 @@ import {
   accessModeId,
   accessTierInfo,
   accessTierOfModeId,
+  LaunchAccessChange,
   type AccessTier,
 } from "../contracts/access.js"
 import type { LiveSessionMode } from "../contracts/providers-acp.js"
@@ -144,8 +145,8 @@ export type AcpModeChange =
 /**
  * What selecting `modeId` means for this session, now in `current`. A
  * launch-only tier that is not the running session's own launch tier cannot
- * be made true now, so it is refused with the reason rather than shown as
- * applied. Returning to the launch tier from a native mode sends the
+ * be made true by this process: it throws `LaunchAccessChange`, and the
+ * conversation starts the process again on it. Returning to the launch tier from a native mode sends the
  * policy's `launchNativeMode`.
  */
 export function acpModeChange(
@@ -165,13 +166,12 @@ export function acpModeChange(
   if (!mode) throw new Error(`${harness} does not offer that access level`)
   const answeredIn = mode.enforcement === "mako" ? policy?.answered?.[tier] : undefined
   if (answeredIn) return { kind: "native", modeId, nativeModeId: answeredIn }
-  if (policy?.launch?.includes(tier) && tier === launchedTier)
+  if (!policy?.launch?.includes(tier)) throw new Error(`${harness} does not offer that access level`)
+  if (tier === launchedTier)
     return policy.launchNativeMode && current !== null && current !== modeId
       ? { kind: "native", modeId, nativeModeId: policy.launchNativeMode }
       : { kind: "unchanged", modeId }
-  throw new Error(
-    `${harness} reads ${accessTierInfo(tier).label} when its session starts. It will apply to the next conversation you start with ${harness}; this session keeps ${launchedTier ? accessTierInfo(launchedTier).label : "its current level"}.`
-  )
+  throw new LaunchAccessChange(`${harness} reads ${accessTierInfo(tier).label} when its session starts, so this session starts again on it.`)
 }
 
 /** The mode id Mako shows for a mode the agent reports. */

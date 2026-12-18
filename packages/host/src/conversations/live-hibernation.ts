@@ -363,7 +363,7 @@ export class LiveHibernation {
   ): Promise<void> {
     // Input that never reached the provider waits through these, for the provider that starts next (on the new account,
     // folder or values).
-    const recoverAccount = reason === "account-change" || reason === "folder-removed" || reason === "environment"
+    const recoverAccount = reason === "account-change" || reason === "folder-removed" || reason === "environment" || reason === "access-change"
     if (!this.canHibernate(resident, false, recoverAccount)) return
     const binding = activeBinding(resident)
     if (!binding?.nativeId || !binding.path) return

@@ -106,6 +106,17 @@ plugins remain OpenCode's responsibility. Mako forwards every native approval to
 retirement gate in `docs/meta-harness/delivery-plan.md` (OpenCode v2-only migration).
 Antigravity asks before every MCP tool, one its server lists as read-only too, so Mako answers for its own `mako` tools
 it lists so (`asksReadOnlyTools`, `docs/automations.md`); it classifies no other tool.
+A launch-only level chosen in a running session applies to that session
+(`LaunchAccessChange`, `LiveConversations.setMode`). Grok's and OpenCode's
+drivers can't make it true in their process, so they say so with that error,
+and the conversation starts the process again on it: idle, it closes now as a
+hibernation does and the level is recorded for the next launch; while a turn
+runs, an approval waits or anything else holds the process, the choice is
+answered only once it can close (`Resident.relaunch`), and a message sent
+meanwhile waits in `modeChanging` and goes under the new level. Before, a warm
+process refused the change with words promising the next conversation, nothing
+was saved, and the same click succeeded on a session that happened to be
+asleep. `scripts/test-launch-access.ts` covers both.
 Claude maps its own modes, with `bypassPermissions`
 allowed at launch so a later switch is accepted. Codex sends approval policy,
 sandbox, and reviewer with every `turn/start`; a change applies to the next

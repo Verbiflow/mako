@@ -1,5 +1,5 @@
 import { PROMPT_FILE_BYTES, type PromptUpload } from "../contracts/prompt-attachments.js"
-import { carriedPlanReturn } from "../contracts/access.js"
+import { carriedPlanReturn, launchAccessChange } from "../contracts/access.js"
 import { bindAttachments } from "./prompt-chips.js"
 import type { WaitingMessage } from "@mako/protocol/waiting"
 import type { DeviceReceipt } from "@mako/protocol/device-control"
@@ -70,7 +70,7 @@ import { bareCommand } from "@mako/sessions/tool-identity"
 import { questionWaiting, requestWaiting, type Waiting } from "@mako/protocol/attention"
 import { askedWaiting } from "../contracts/agent-asks.js"
 import type { SessionSettings } from "@mako/sessions/settings"
-import { steerHeard, sameNativeSource, type ModelTraceCapability, type VerifiedSignIn } from "../harnesses/index.js"
+import { resumes, steerHeard, sameNativeSource, type ModelTraceCapability, type VerifiedSignIn } from "../harnesses/index.js"
 import { LiveAccounts } from "./live-accounts.js"
 import { LiveCompactions } from "./live-compactions.js"
 import { LiveActions, type SteerInput, type SteerSender } from "./live-actions.js"
@@ -3069,35 +3069,27 @@ export class LiveConversations {
 
   async setMode(id: string, modeId: string): Promise<void> {
     const resident = this.records.require(id)
-    // The next message reopens an unconnected session in the mode recorded here.
-    const { connection, status } = resident.snapshot.session
-    if (!resident.driver && (connection === "hibernated" || connection === "disconnected") && status !== "closed") {
-      if (
-        resident.snapshot.session.modes.length > 0 &&
-        !resident.snapshot.session.modes.some((mode) => mode.id === modeId)
-      )
-        throw new Error("That agent mode is unavailable")
-      resident.snapshot = {
-        ...resident.snapshot,
-        session: { ...resident.snapshot.session, currentMode: modeId },
-      }
-      this.flush(resident)
-      const nativeId = resident.snapshot.session.nativeId
-      if (nativeId)
-        this.dependencies.memory?.remember(
-          resident.snapshot.session.harness,
-          nativeId,
-          { modeId }
-        )
-      return
-    }
+    // A later choice replaces one still waiting for its process to come to rest; the earlier caller's choice was taken.
+    const waiting = resident.relaunch
+    resident.relaunch = undefined
+    waiting?.settle()
+    if (this.recordMode(resident, modeId)) return
     if (!resident.driver) throw new Error("The provider is disconnected")
     const driver = resident.driver
     // A message behind this change waits for the harness's answer (`Resident.modeChanging`), taken or refused: refused,
     // the session is where every window shows it, and the change's own caller says so.
     resident.modeChanging = (resident.modeChanging ?? 0) + 1
     try {
-      await stagedCall(id, "driver.setMode", () => driver.setMode(conversationControl(resident).activeBindingId, modeId))
+      try {
+        await stagedCall(id, "driver.setMode", () => driver.setMode(conversationControl(resident).activeBindingId, modeId))
+      } catch (error) {
+        // A level the harness reads only at launch: its process starts again on it, once it can without cutting work short.
+        if (!(error instanceof Error) || !launchAccessChange(error) || !resumes(this.dependencies.driver(activeBinding(resident)?.provider ?? ""))) throw error
+        await new Promise<void>((resolve, reject) => {
+          resident.relaunch = { modeId, settle: (failure) => failure === undefined ? resolve() : reject(failure) }
+          this.relaunchAtRest(resident)
+        })
+      }
     } finally {
       resident.modeChanging -= 1
       if (!resident.modeChanging) {
@@ -3105,6 +3097,46 @@ export class LiveConversations {
         this.idleChanged(id)
       }
     }
+  }
+
+  /** An unconnected session takes `modeId` at its next launch: recorded, and true. False while a process runs. */
+  private recordMode(resident: Resident, modeId: string): boolean {
+    const { connection, status, modes, nativeId, harness } = resident.snapshot.session
+    if (resident.driver || (connection !== "hibernated" && connection !== "disconnected") || status === "closed") return false
+    if (modes.length > 0 && !modes.some((mode) => mode.id === modeId)) throw new Error("That agent mode is unavailable")
+    resident.snapshot = { ...resident.snapshot, session: { ...resident.snapshot.session, currentMode: modeId } }
+    this.flush(resident)
+    if (nativeId) this.dependencies.memory?.remember(harness, nativeId, { modeId })
+    return true
+  }
+
+  /**
+   * A launch-only level waiting on its process (`Resident.relaunch`): once nothing runs, waits or asks there, the process
+   * closes as a hibernation does and the level is recorded for the next launch, which a message waiting behind the
+   * change wakes at once. Asked as each change is written, so a turn's end, an answered card or the process's exit
+   * each settle it.
+   */
+  private relaunchAtRest(resident: Resident): void {
+    const relaunch = resident.relaunch
+    if (!relaunch || resident.hibernating) return
+    if (resident.driver && !this.hibernation.canHibernate(resident, false, true)) return
+    resident.relaunch = undefined
+    const conversation = resident.snapshot.session.id
+    void (async () => {
+      // Asked from inside a write: record nothing until it has finished.
+      await Promise.resolve()
+      if (resident.driver) {
+        hostLog("live", "a session starts again on a launch-only access level", { conversation, mode: relaunch.modeId })
+        await this.hibernation.hibernate(resident, "access-change")
+      }
+      if (!this.recordMode(resident, relaunch.modeId))
+        throw new Error("The session couldn't start again on that access level. Choose it again.")
+    })().then(() => {
+      relaunch.settle()
+      if (resident.snapshot.session.connection === "hibernated" && resident.snapshot.requests.some((request) => request.status === "queued"))
+        this.hibernation.wake(resident).catch((error) =>
+          hostWarn("live", "a session couldn't wake on its new access level", { conversation, error: errorMessage({ error }) }))
+    }, relaunch.settle)
   }
 
   /**
@@ -3116,6 +3148,11 @@ export class LiveConversations {
     // Read in if it isn't: right after a restart its journal may not be loaded yet, and its times must still stop.
     const resident = this.records.load(id)
     this.restarts.discard(id)
+    const relaunch = resident?.relaunch
+    if (relaunch) {
+      resident.relaunch = undefined
+      relaunch.settle(new Error("The conversation closed before its access could change."))
+    }
     if (resident && this.compactions.withdraw(resident, "close")) this.flush(resident)
     if (resident?.snapshot.requests.some(request => request.signIn && request.status !== "canceled")) this.stopHolds(id)
     if (resident?.snapshot.requests.some((request) => request.status === "held" && (request.retry || request.wake))) {
@@ -3356,6 +3393,7 @@ export class LiveConversations {
     emittedBatches.publish(batch)
     this.dependencies.emit({ type: "live-batch", batch, compact, ...(rostered && { rostered }) })
     this.relocations.changed(resident)
+    if (resident.relaunch) this.relaunchAtRest(resident)
     // A permission, question or edit can end between turns. Restore the idle deadline on that change alone.
     if (session.status === "ready" && !resident.idleTimer && (recoveringStorage || previous.permissions !== snapshot.permissions ||
       previous.control !== snapshot.control || previous.requests !== snapshot.requests)) this.idleChanged(session.id)

@@ -175,6 +175,12 @@ export interface Resident {
    * wider one the session is leaving.
    */
   modeChanging?: number
+  /**
+   * A launch-only access level chosen while the process worked (`LiveConversations.setMode`): once it comes to rest it
+   * closes and the mode is recorded for its next launch, and only then is the choice answered. It counts in
+   * `modeChanging` meanwhile, so nothing goes under the level the person left.
+   */
+  relaunch?: { modeId: string; settle: (error?: Error) => void }
   /** Drivers may await a session lease before they can interrupt it. No successor may start in that interval. */
   cancelling?: number
   /** Changes even when the next dispatch ends before an earlier Stop gets its answer. */
