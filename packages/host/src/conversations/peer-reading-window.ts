@@ -5,7 +5,7 @@ import { COPY_PAGE, copySnapshot, copyThreadPage, type CopyCapture, type CopyCon
 import { peerReadRefusal, type PeerRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { HISTORY_READ_EXPIRED } from "../contracts/history-pages.js"
 import { HISTORY_VIEW_EXPIRED, isHistoryExpired, olderLiveVersion, LiveHistoryChunkSchema, type LiveHistoryChunk, type LiveHistoryRead } from "../contracts/live-history.js"
-import { peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-page.js"
+import { maskReadingEntries, peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-page.js"
 import { foregroundRead, PageAttempt, ReadingDiagnostics, type Retirement, type Turn, type TurnDecision } from "./peer-reading-diagnostics.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
 import { PeerReadingStore, ReadingBusy, readingId, readingRevision, sameBoundary, type SavedPrefix } from "./peer-reading-store.js"
@@ -58,7 +58,7 @@ export interface PeerReadingOptions {
   roster?(key: PeerReadingKey, locations: readonly PeerLocation[], stamp: Stamp): void
 }
 
-type PrefixProof = NonNullable<LiveHistoryChunk["prefix"]> & { displaced?: number }
+type PrefixProof = NonNullable<LiveHistoryChunk["prefix"]> & { displaced?: number; resident?: LiveHistoryChunk["resident"] }
 
 interface Job {
   id: string
@@ -96,6 +96,8 @@ interface Job {
 export class PeerReadingWindow {
   readonly #options: PeerReadingOptions
   readonly #store: PeerReadingStore
+  #viewerMask: WrittenMask | undefined = "unmasked"
+  #projection = ""
   readonly diagnostics = new ReadingDiagnostics(now => {
     let oldestHeadMs = 0, oldestEarlierMs = 0
     for (const job of this.#heads) oldestHeadMs = Math.max(oldestHeadMs, now - (job.headQueued ?? now))
@@ -481,8 +483,14 @@ export class PeerReadingWindow {
         head.revision !== readingRevision(job.row) || job.failed === "read" || job.recheck ||
         (job.row.displayRevision !== undefined && head.version !== job.row.displayRevision) ||
         (job.latest && (head.epoch !== job.latest.epoch || head.version !== job.latest.revision)))) return null
-    const page = (before: number, limit: number) => this.#store.page(id, key, head, before, limit,
-      head.revision === readingRevision(job.row) ? this.#options.enrollment?.() : undefined)
+    // Older pages can predate variables held by this viewer. Mask only
+    // the requested entries, including reads from a previously opened view.
+    const page = (before: number, limit: number) => {
+      const saved = this.#store.page(id, key, head, before, limit,
+        head.revision === readingRevision(job.row) ? this.#options.enrollment?.() : undefined)
+      if (saved) maskReadingEntries(saved.entries)
+      return saved
+    }
     const first = page(head.total, COPY_PAGE)
     if (!first) return null
     const source: CopySource = {
@@ -491,7 +499,13 @@ export class PeerReadingWindow {
     const snapshot = copySnapshot(conversation, copyThreadPage(first, `copy:${key.conversation}`))
     // The scheduler can finish at a budget limit while the owner's cursor still points farther back.
     if (head.blocks > 0 || head.base > 0) snapshot.copy = { at: head.at, partial: true }
-    snapshot.epoch = `peer-${head.stamp}-${head.total}`
+    // CopyHistory caches the newest page by epoch even on an offline refresh.
+    const mask = writtenMaskVersion()
+    if (!mask || mask !== this.#viewerMask) {
+      this.#viewerMask = mask
+      this.#projection = mask === "unmasked" ? "" : `-${crypto.randomUUID()}`
+    }
+    snapshot.epoch = `peer-${head.stamp}-${head.total}${this.#projection}`
     if (!preview && !this.#held.has(id)) {
       this.#held.add(id)
       if (this.#heads.has(job)) this.#rankHeads = true
@@ -868,6 +882,7 @@ export class PeerReadingWindow {
     if (prior && (prior.mask !== mask || prior.enrollment !== enrollment)) job.prefix = undefined
     let proof: PrefixProof | undefined
     let shift: LiveHistoryChunk["shift"]
+    let resident: LiveHistoryChunk["resident"]
     let multipart = false
     const admitted = () => {
       if (controller.signal.aborted) return false
@@ -889,12 +904,13 @@ export class PeerReadingWindow {
         const frame = LiveHistoryChunkSchema.parse(reply)
         if (input.kind === "snapshot" && input.prefix && !frame.outputs && frame.next === null) {
           attempt.priorReturned = attempt.priorAsked && !!(frame.prefix?.prior || frame.shift || frame.prefix?.token === input.prefix)
+          resident = frame.resident
           if (!frame.shift) proof = frame.prefix
           else if (!frame.prefix && frame.shift[0] === input.prefix) shift = frame.shift
         }
         const extra = frame.outputs ? Buffer.byteLength(JSON.stringify(frame.outputs))
           : proof || shift ? Buffer.byteLength(JSON.stringify(proof ?? shift)) : 0
-        const bytes = Buffer.byteLength(frame.data) + extra
+        const bytes = Buffer.byteLength(frame.data) + extra + (resident ? Buffer.byteLength(JSON.stringify(resident)) : 0)
         attempt.frames++
         attempt.bytes += bytes
         const charge = Math.ceil(bytes * 1000 / BYTES_PER_SECOND)
@@ -910,6 +926,7 @@ export class PeerReadingWindow {
       if (!admitted()) return
       if (shift && page?.identity && page.next && page.next.token !== shift[0])
         proof = { token: page.next.token, prior: shift[0], displaced: shift[1] }
+      if (proof?.prior && resident) proof = { ...proof, resident }
       if (!mask || mask !== writtenMaskVersion() || !enrollment || enrollment !== this.#options.enrollment?.()) {
         job.prefix = undefined
         proof = undefined
@@ -1107,14 +1124,15 @@ export class PeerReadingWindow {
     const confirmed = proof && token && proof.token === token && epoch &&
       identity.revision >= (row.displayRevision ?? Infinity) && enrollment && mask && this.#options.authorized(row) && !this.#store.refusal(row)
     const prefix = confirmed && prior && proof.prior === prior.token && prior.mask === mask && prior.enrollment === enrollment
-      ? { stamp: prior.stamp, pages: prior.pages, headBytes: prior.headBytes, displaced: proof.displaced } : undefined
+      ? { stamp: prior.stamp, pages: prior.pages, headBytes: prior.headBytes, native: prior.native,
+        resident: proof.resident, displaced: proof.displaced } : undefined
     attempt.priorCovered = !!prefix
     job.prefix = undefined
     const outputs = job.row === row && !job.opened && page.outputs?.length ? enrollment : undefined
-    const saved = this.#store.save(job.id, row, page, Date.now(), job.earlier, outputs, attempt.stats, prefix)
+    const saved = this.#store.save(job.id, row, page, Date.now(), job.earlier, outputs, attempt.stats, page.identity ? prefix : prior)
     if (saved?.reclaim) this.#prune = 0
     if (confirmed && saved?.headBytes)
-      job.prefix = { epoch, stamp: saved.stamp, token, pages: saved.pages, headBytes: saved.headBytes, mask, enrollment }
+      job.prefix = { epoch, stamp: saved.stamp, token, pages: saved.pages, headBytes: saved.headBytes, native: saved.native, mask, enrollment }
     // A listing can catch up to a revision we have already saved. Keep our
     // own proof only if the owner returned that exact token again and no
     // other writer advanced the saved span. Never adopt one from disk.
@@ -1122,7 +1140,7 @@ export class PeerReadingWindow {
         saved.stamp === prior.stamp && saved.pages === prior.pages)
       job.prefix = prior
     else if (saved && prior && job.earlier?.input.token === prior.token && saved.pages === prior.pages + 1 && saved.stamp === prior.stamp)
-      job.prefix = { ...prior, pages: saved.pages }
+      job.prefix = { ...prior, pages: saved.pages, native: saved.native }
     return saved
   }
 

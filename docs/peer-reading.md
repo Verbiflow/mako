@@ -146,6 +146,12 @@ that lacks a transcript. Project history uses `passive: "project"` for its four 
 confers no access. Each part still needs the same conversation and the usual owner checks.
 Older owners ignore the hint, so readers enforce their limits on every reply.
 
+The viewer masks display text both when saving it and when reading a saved
+page. A device can learn a variable after the page was saved. Changing the
+viewer’s mask gives the offline view a new epoch so the next refresh reads
+the newest page again. Earlier pages are masked as requested, without
+rewriting the database or contacting the owner.
+
 The owner reserves capacity before opening a journal. Of 32 concurrent reads, the last
 four are available to local windows even when older peers leave reads unfinished.
 A bounded page releases its reservation before the first reply. Only unsent frames
@@ -373,6 +379,22 @@ old head. The viewer checks its own contiguous span, the exact displacement of a
 most one full page and the current owner cursor. Both ends check that their masking
 rules still match. Normal access and roster checks still apply.
 
+A page can finish the visible live blocks and start the saved native history.
+The live cursor then stops at the number of blocks covered by native history,
+which can be greater than zero. The native cursor counts down separately.
+Only the end of both histories clears the saved cursor. Adding the two cursor
+coordinates to the display count can double-count covered blocks.
+
+On a single verified head the owner can add `resident` to the prefix or shift
+reply. It gives the covered block count and the first resident native position.
+The owner requires the same immutable base, entry array, source and mapping
+throughout the marked revisions. A catalog read that prepends entries rules
+out this evidence, even if the file reports the same revision or the view
+leaves memory during the read. Older readers ignore the optional field.
+A live proof without it can still keep the verified live entries. The viewer
+splits the mixed page once, hides the unverified native rows immediately and
+resumes at the native boundary once pruning frees the old positions.
+
 When foreground captures or shared memory pressure evict a view, its cursor
 expires immediately. The reader can still check that view's mark on a fresh
 head. Its existing index of the last 256 lost tokens keeps only the binding,
@@ -408,12 +430,15 @@ retires all file references and open readers. Older bodies keep their physical
 positions. A writable SQLite view translates them to end-relative offsets for
 older builds after a table rename. The viewer can combine a short adjacent page
 with displaced entries or drop one oldest page to stay within the existing limits.
+The viewer tracks the mixed row and native totals with the in-memory proof.
+Dropping a row restores each cursor by the entries of its own kind, starting
+at the covered block count even for a previously complete copy.
 Only the new token can continue from the resulting cursor. The same checks apply
 when a live history has reached the beginning. A certified edit of the newest
 page or an append preserves completion if no older page was dropped. A newly
-visible native base requires a fresh copy. A restart across revisions, gap, hidden
-edit, missing commit, cold view, native page or another
-writer advancing the cursor costs a fresh first page. Identical newest text alone
+visible native base requires a fresh copy. A restart across revisions, gap,
+hidden live edit, missing commit, cold view or another writer advancing the
+cursor costs a fresh first page. Identical newest text alone
 cannot prove that older messages stayed the same.
 
 Once updates settle, ordinary backfill can finish the copy if space permits. An offline open
@@ -529,6 +554,12 @@ Use the window totals to distinguish a queue problem from a lost view.
   and `resetRenewal` are overlapping subsets. A renewal means that the
   request followed an expiry. This does not prove that the expiry caused
   the reset.
+- A refresh can keep the live pages and still need older entries again.
+  `nativeRetained` counts refreshes that verified the saved native span.
+  `nativeClipped` counts refreshes that removed that span for a fresh read.
+  Both appear in viewer totals and sampled progress. These count decisions,
+  not entries. A live cursor can include blocks already covered by native
+  history, so adding the two cursors can overstate what remains to download.
 
 Run the backlog replay with workspace dependencies built to exercise the
 owner view budget, interrupted recovery, roster rotation and pruning.

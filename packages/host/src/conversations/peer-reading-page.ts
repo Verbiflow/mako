@@ -7,7 +7,7 @@ import { z } from "zod"
 import type { AttachmentContent } from "@mako/sessions"
 import { EntrySchema, type Entry } from "@mako/sessions/entries"
 import { imageReference, toolImages } from "./tool-images.js"
-import { maskWritten } from "../base/written-mask.js"
+import { hostStopping } from "../base/host-scope.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import { PAGE_ITEMS } from "../contracts/history-pages.js"
 import { olderLiveVersion, PAGE_OUTPUT_BYTES, PEER_PAGE_BYTES, PEER_PAGE_FRAMES, type PageOutput, type LiveHistoryChunk, LiveHistoryCursorSchema, SNAPSHOT_CHUNK_CHARS, type LiveHistoryRead } from "../contracts/live-history.js"
@@ -100,13 +100,13 @@ function locations(value: PeerSnapshot, row: PeerReadingRow): PeerLocation[] | u
 function readingEntry(entry: Entry): Entry {
   const { id, at } = entry
   switch (entry.type) {
-    case "user": return { type: "user", id, at, text: maskWritten(entry.text) }
-    case "text": return { type: "text", id, at, text: maskWritten(entry.text), phase: entry.phase }
-    case "thinking": return { type: "thinking", id, at, text: maskWritten(entry.text) }
-    case "plan": return { type: "plan", id, at, entries: entry.entries.map(item => ({ ...item, content: maskWritten(item.content) })) }
-    case "proposed-plan": return { type: "proposed-plan", id: entry.id, at, text: maskWritten(entry.text), status: entry.status }
-    case "event": return { type: "event", id, at, label: maskWritten(entry.label), tone: entry.tone }
-    case "provider-turn": return { type: "provider-turn", id, at, reason: maskWritten(entry.reason) }
+    case "user": return { type: "user", id, at, text: entry.text }
+    case "text": return { type: "text", id, at, text: entry.text, phase: entry.phase }
+    case "thinking": return { type: "thinking", id, at, text: entry.text }
+    case "plan": return { type: "plan", id, at, entries: entry.entries.map(item => ({ ...item })) }
+    case "proposed-plan": return { type: "proposed-plan", id: entry.id, at, text: entry.text, status: entry.status }
+    case "event": return { type: "event", id, at, label: entry.label, tone: entry.tone }
+    case "provider-turn": return { type: "provider-turn", id, at, reason: entry.reason }
     case "unread": return { type: "unread", id, at, reason: entry.reason, kind: entry.kind, rawOmitted: true }
     case "tool": {
       // Keep the position, never the source name or path. Only a verified read can fill this slot.
@@ -119,6 +119,25 @@ function readingEntry(entry: Entry): Entry {
         ...attachments.length && { attachments } }
     }
     case "attachment": return { type: "event", id, at, label: "Attachment on the other device" }
+  }
+}
+
+// Both paths own fresh display entries. Apply the viewer's current mask
+// in place without rebuilding tool references or touching the source.
+export function maskReadingEntries(entries: Entry[]): void {
+  const mask = hostStopping()?.masked
+  if (!mask) return
+  for (const entry of entries) {
+    switch (entry.type) {
+      case "user": case "text": case "thinking": case "proposed-plan":
+        entry.text = mask(entry.text)
+        break
+      case "event": entry.label = mask(entry.label); break
+      case "provider-turn": entry.reason = mask(entry.reason); break
+      case "plan":
+        for (const item of entry.entries) item.content = mask(item.content)
+        break
+    }
   }
 }
 
@@ -207,6 +226,7 @@ export function peerSnapshot(row: PeerReadingRow, value: PeerSnapshot, earlier?:
       (before && (before.blocks !== blockStart || before.base !== start || !blocks.length && !count))) return
   const source = row.rosterOnly ? [] : [...base?.entries ?? [], ...blocks]
   const entries = source.map(readingEntry)
+  maskReadingEntries(entries)
   const next: Earlier | undefined = before && !row.rosterOnly ? { kind: "earlier", token, before } : undefined
   if (earlier) {
     if (token !== earlier.token || blockEnd !== earlier.before.blocks || start + count !== earlier.before.base) return

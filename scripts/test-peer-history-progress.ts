@@ -80,7 +80,12 @@ function unevenHistory() {
   return parent
 }
 
-interface Load { quiet: number; working: number; rtt: number }
+interface Load {
+  quiet: number
+  working: number
+  rtt: number
+  nativePage?: ConstructorParameters<typeof LiveHistoryReader>[0]
+}
 
 interface Restart {
   folder: string
@@ -112,11 +117,13 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
     generation: 1, runsOn: { kind: "device", deviceId: owner }, state: "working", fins: rows.slice(-LISTED_FINS),
   })
   let row = restart?.listing ?? listing()
-  const reader = new LiveHistoryReader(undefined, undefined, undefined, target => target === id ? resident?.snapshot ?? parent : undefined)
+  const reader = new LiveHistoryReader(load?.nativePage, undefined, undefined, target => target === id ? resident?.snapshot ?? parent : undefined)
   let heads = 0, earlier = 0, foreground = 0, live = 0
   let queued = 0, missed = 0, saved = 0, reset = 0, expired = 0
   let asked = 0, covered = 0, replaced = 0
   let streamSeen = false, superseded = 0, noProof = 0, certified = false
+  let residentProof: unknown
+  let nativeRetained = 0, nativeClipped = 0
   let headCall: string | undefined, missedCall: string | undefined, resetCall: string | undefined
   let earlierCall: string | undefined
   const expirations: Record<string, number> = {}
@@ -152,6 +159,8 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
       traffic.overdue += Number(fields.overdueHeads ?? 0)
     }
     if (scope !== "peer-reading" || fields?.stage !== "progress") return
+    nativeRetained += Number(fields.nativeRetained ?? 0)
+    nativeClipped += Number(fields.nativeClipped ?? 0)
     queued += Number(fields.queuedEarlier)
     missed += Number(fields.missed)
     saved += Number(fields.savedEarlier)
@@ -204,8 +213,10 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
       const reply = await withHostClient("gateway:desktop:" + viewer, () =>
         reader.read(target, input, async () => source, undefined, undefined, undefined, undefined, "fixture"), true, operation.correlationId)
         .then(chunk => {
-          if (target === id && input.kind === "snapshot")
-            certified = !!input.prefix && input.prefix === chunk.prefix?.prior
+          if (target === id && input.kind === "snapshot") {
+            residentProof = "resident" in chunk ? chunk.resident : undefined
+            certified = !!input.prefix && (input.prefix === chunk.prefix?.prior || input.prefix === chunk.shift?.[0])
+          }
           return hostSuccess(operation.id, encodeRuntimeValue(chunk))
         }, error => hostFailure(operation.id, operation.correlationId, runtimeFailure(error)))
       if (load) {
@@ -335,6 +346,9 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
     get offlineAttempts() { return offlineAttempts },
     get parent() { return parent },
     get heads() { return heads },
+    get residentProof() { return residentProof },
+    get certified() { return certified },
+    get resetCause() { return resetCause },
     get earlier() { return earlier },
     commit(offset = 1, streaming = false, entry?: Entry) {
       parent = next(parent, offset, entry, resident)
@@ -348,6 +362,11 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
       parent = { ...old, revision: old.revision + 1, blocks: [...old.blocks, { type: "text", text: "More" }] }
       advancePrefix(old, parent, old.blocks.length)
     },
+    replaceBase(base: LiveSnapshot["base"]) {
+      const old = parent
+      parent = { ...old, base, revision: old.revision + 1 }
+      advancePrefix(old, parent, old.blocks.length)
+    },
     pulse() {
       pulses.push(Date.now())
       for (let i = quiet; i < fins.length; i++) {
@@ -359,7 +378,7 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
     finish() {
       cleanup.dispose() // Close the desktop and flush the last progress window.
       const joined = !!headCall && headCall === missedCall && headCall === resetCall
-      return { joined, storageOnly, live, foreground, queued, missed, earlier, saved, asked, covered, replaced,
+      return { joined, storageOnly, live, foreground, queued, missed, earlier, saved, asked, covered, replaced, nativeRetained, nativeClipped,
         reset, expired, streamSeen, superseded, noProof, certified, proofFrom, proofMiss, resetCause }
     },
   }
@@ -826,14 +845,15 @@ async function verifyOffline(desktop: DesktopPeerReading, source: LiveSnapshot) 
   const headMs = Math.round((performance.now() - began) * 10) / 10
   assert.ok(head.copy && !head.copy.partial)
   const base = source.base?.entries ?? []
-  let before = base.length + source.blocks.length
+  const covered = source.baseCoveredBlocks ?? 0
+  let before = base.length + source.blocks.length - covered
   let page = head.base, cursor = head.history!.before
   for (;;) {
     assert.ok(page && page.entries.length > 0)
     assert.equal(page.start + page.entries.length, before)
     for (const [i, actual] of page.entries.entries()) {
       const at: number = i + page.start
-      const expected: Entry | undefined = at < base.length ? base[at] : source.blocks[at - base.length]
+      const expected: Entry | undefined = at < base.length ? base[at] : source.blocks[at - base.length + covered]
       assert.deepEqual(actual, expected, `offline entry ${at} changed`)
     }
     before = page.start
@@ -957,4 +977,106 @@ test("full offline history across upgrade and restart", async t => {
   console.log("offline " + JSON.stringify({ reopenMs, cold, warm, retainedHeap, fins: run.fins.length, peakHeapMiB: Math.ceil(peakHeap / 1024 ** 2),
     offlineMs: Math.round(performance.now() - coldStart), durationMs: Math.round(performance.now() - began),
     cpuMs: Math.round((used.user + used.system) / 1000) }))
+})
+
+// The oldest live entries are also in the native history. Their cursor
+// stops above zero even when the first visible live entry has been saved.
+for (const change of ["tail", "append", "complete", "live edit", "base edit", "loaded"] as const) test("native overlap " + change, async t => {
+  const began = performance.now()
+  const covered = stress ? 1237 : 43, mixed = 34
+  const visible = (stress ? 304 : 4) * 80 + (80 - mixed)
+  const source = snapshot(covered + visible)
+  source.baseCoveredBlocks = covered
+  const entries: Entry[] = Array.from({ length: stress ? 853 : 213 }, (_, i) => ({ type: "user", text: "Native " + i }))
+  const start = change === "loaded" ? entries.length - mixed : 0
+  source.base = { ref: { harness: "fixture", path: "base", nativeId: "base", revision: "one" },
+    start, entries: entries.slice(start), total: entries.length, hasEarlier: start > 0 }
+  let loads = 0
+  const load: Load = { quiet: 0, working: 0, rtt: 50, nativePage: async (_, before) => {
+    assert.ok(start > 0)
+    assert.equal(before, start)
+    loads++
+    return { ...source.base!, start: 0, entries: entries.slice(0, start), hasEarlier: false }
+  } }
+  using cleanup = new DisposableStack()
+  const run = replay(t, cleanup, source, undefined, load)
+  const saved = () => run.copy.get(run.key)!
+  const left = entries.length - mixed
+  await run.until(() => saved()?.base === left)
+  const boundary = saved()
+  assert.deepEqual([boundary.blocks, boundary.total], [covered, visible + mixed])
+  if (change === "complete") await run.until(() => !!saved().complete)
+  if (change === "loaded") {
+    await run.until(() => !!loads && Number(saved().base) < left)
+    // The old capture fetched this row outside the resident base. A fresh
+    // read now returns a correction with identical page coordinates.
+    entries[start - 1] = { type: "user", text: "Revised earlier row" }
+  }
+  const before = saved()
+  if (change === "base edit") {
+    entries[entries.length - 2] = { type: "user", text: "Corrected" }
+    run.replaceBase({ ...source.base, entries: entries.slice() })
+  } else if (change === "append") run.append()
+  else run.commit(change === "live edit" ? 125 : 1)
+  run.relist()
+  await run.until(() => saved().version === run.parent.revision)
+  const after = saved()
+  const retain = change === "tail" || change === "append" || change === "complete"
+  const liveOnly = change === "loaded"
+  const resetExpected = !retain && !liveOnly
+  const raw = Number(before.blocks) + Number(before.base)
+  const remaining = visible + entries.length - Number(before.total)
+  assert.equal(raw, remaining + (before.complete ? 0 : covered))
+  console.log(`overlap ${change} entries=${before.total}→${after.total} remaining=${remaining} raw=${raw}`,
+    `certified=${run.certified} resident=${!!run.residentProof} reset=${run.resetCause}`)
+  assert.equal(run.certified, !resetExpected)
+  if (retain) {
+    assert.equal(after.total, Number(before.total) + Number(change === "append"))
+    assert.deepEqual([after.blocks, after.base], [before.blocks, before.base])
+  } else if (liveOnly) {
+    // Only live entries are certified. Even the mixed page must lose its
+    // native rows before any reader can see the refreshed generation.
+    assert.deepEqual([after.total, after.blocks, after.base], [visible, covered, entries.length])
+  } else assert.equal(after.total, 80)
+  assert.deepEqual(run.residentProof, retain ? [covered, 0] : undefined)
+  assert.equal(after.complete, before.complete)
+  // Inspect the suffix before any refill can repair a missing or stale page.
+  const expected = [...entries, ...run.parent.blocks.slice(covered)]
+  let seen = 0
+  for (const row of run.disk.prepare("SELECT tail, body, json_array_length(body) n FROM pages WHERE id=? ORDER BY tail").iterate(run.key)) {
+    assert.equal(row.tail, seen)
+    const end = expected.length - seen
+    assert.equal(row.body, JSON.stringify(expected.slice(end - Number(row.n), end)))
+    seen += Number(row.n)
+  }
+  assert.equal(seen, after.total)
+  await run.until(() => !!saved().complete)
+  const complete = Number(saved().total)
+  assert.equal(complete, entries.length + run.parent.blocks.length - covered)
+  if (retain) {
+    const reads = run.earlier
+    run.commit()
+    run.relist()
+    await run.until(() => saved().version === run.parent.revision)
+    assert.equal(saved().total, complete)
+    run.append()
+    run.relist()
+    await run.until(() => saved().version === run.parent.revision)
+    assert.equal(saved().total, complete + 1)
+    assert.equal(run.earlier, reads)
+  }
+  const offline = run.restart(true)
+  const { foreground, asked, covered: proved, reset, resetCause, nativeRetained, nativeClipped } = run.finish()
+  assert.deepEqual([nativeRetained, nativeClipped], [retain ? 3 : 0, Number(liveOnly)])
+  assert.equal(foreground, 0)
+  assert.equal(reset, Number(resetExpected))
+  assert.equal(resetCause, resetExpected ? "resetUnconfirmed" : "-")
+  assert.equal(loads, start ? 2 : 0)
+  assert.equal(proved, retain ? 3 : Number(liveOnly))
+  assert.equal(asked, retain ? 3 : 1)
+  using reopened = new DisposableStack()
+  const local = replay(t, reopened, run.parent, undefined, load, offline)
+  await verifyOffline(local.desktop, { ...run.parent, base: { ...source.base, entries, start: 0, hasEarlier: false } })
+  assert.equal(local.offlineAttempts, 0)
+  console.log(`verified ${change} proofs=${proved}/${asked} reset=${resetCause} loads=${loads} ms=${Math.round(performance.now() - began)}`)
 })

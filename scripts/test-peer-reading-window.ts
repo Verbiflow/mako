@@ -518,6 +518,46 @@ function capture(cache: PeerReadingWindow, row: PeerReadingRow) {
   return cache.capture(row, { conversationId: row.conversation, harness: row.harness, createdAt: row.activity, waiting: [], waitingChanges: 0 })
 }
 
+test("a saved copy applies the current viewer mask after restart and between reads", async t => {
+  const advance = clock(t)
+  const path = folder(t)
+  const row = listed()
+  const source = snapshot(row, 160)
+  const owner = new LiveHistoryReader()
+  const cache = open(t, path, {
+    authorized: () => true,
+    read: async (key, input) => owner.read(key.conversation, input, async () => source),
+  })
+  cache.update(row)
+  await advance()
+  await advance(500)
+  assert.equal((await capture(cache, row))?.snapshot.base?.total, 160)
+  cache.close()
+
+  const host = new HostStopping()
+  let mask = {}
+  host.masked = text => text.replace("line 0", "hidden")
+  host.maskVersion = () => mask
+  await host.run(async () => {
+    const offline = open(t, path, { authorized: () => true, read: async () => assert.fail("unexpected network read") })
+    offline.update({ ...row, online: false })
+    const history = new CopyHistory()
+    const id = row.conversation
+    const call = { conversationId: id, where: "Computer", capture: () => capture(offline, row), retold() {} }
+    const read = (input: LiveHistoryRead) => history.read(id, input, call)
+    const head = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, read)
+    const page = await readHistoryParts<LiveHistoryPage>({ kind: "earlier", before: head.history!.before!, token: head.history!.token }, read)
+    assert.equal(page.base?.entries[0]?.type === "text" && page.base.entries[0].text, "hidden")
+    mask = {}
+    host.masked = text => text.replace("line 159", "redacted")
+    const next = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, read)
+    const last = next.base?.entries.at(-1)
+    assert.equal(last?.type === "text" && last.text, "redacted")
+    assert.notEqual(head.epoch, next.epoch)
+    assert.equal(next.epoch, (await capture(offline, row))?.snapshot.epoch)
+  })
+})
+
 function viewerLog(t: TestContext) {
   const lines: HostLogFields[] = []
   cleanup(t).defer(followHostLog(line => {

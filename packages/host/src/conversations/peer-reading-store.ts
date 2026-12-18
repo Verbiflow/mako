@@ -38,6 +38,7 @@ function outputBytes(file: z.infer<typeof Output>) {
 
 /** Counts from the existing write transaction. No extra reads to measure depth. */
 export interface SaveStats {
+  nativeDecision?: "nativeRetained" | "nativeClipped"
   previousPages?: number
   sameHead?: boolean
   revisionChanged?: boolean
@@ -65,13 +66,25 @@ export const ReadingBusy = z.lazy(() => z.union([
 const Stored = z.lazy(() => z.object({ body: z.string(), tail: z.number() }).optional())
 const Entries = z.lazy(() => z.array(EntrySchema).max(PAGE_ITEMS))
 const Head = z.lazy(() => z.object({
-  stamp: z.string(), at: z.number(), total: z.number(), bytes: z.number(), pages: z.number(),
+  reclaiming: z.number(), stamp: z.string(), at: z.number(), total: z.number(), bytes: z.number(), pages: z.number(),
   first: z.string(), blocks: z.number(), base: z.number(),
   revision: z.string(), epoch: z.string().nullable(), version: z.number(), complete: z.number(), bounded: z.number(),
 }))
 type Head = z.infer<typeof Head>
 
+// Only the current authenticated run can account for the native end of
+// this copy. Its first native row can also contain a suffix of live blocks.
+interface NativeTail {
+  floor: number
+  mixed: number
+  entries: number
+  pages: number
+  bytes: number
+}
+
 export interface SavedPrefix {
+  native?: NativeTail
+  resident?: [number, number]
   stamp: string
   pages: number
   headBytes: number
@@ -79,6 +92,7 @@ export interface SavedPrefix {
 }
 
 interface SavedPage {
+  native?: NativeTail
   stamp: string
   pages: number
   next?: Earlier
@@ -508,22 +522,27 @@ export class PeerReadingStore {
   }
 
   head(id: string): Head | undefined {
-    const row = this.#db.prepare("SELECT * FROM readable WHERE id=?").get(id)
+    const row = this.#db.prepare(`SELECT *, EXISTS (
+      SELECT 1 FROM discarded d WHERE d.id=r.id AND d.start < r.total+r.blocks+r.base+
+        (SELECT min(tail) FROM page_bodies WHERE id=r.id)
+    ) AS reclaiming FROM readable r WHERE id=?`).get(id)
     return row && Head.parse(row)
   }
 
   /** Keep half the file for heads. A long copy also leaves room in the older half
    * for another copy its size, including an allowance for tiny indexed pages. */
-  room(earlier: boolean, held?: Pick<Head, "bytes" | "pages">): boolean {
+  room(earlier: boolean, held?: Pick<Head, "bytes" | "pages" | "reclaiming">): boolean {
     const used = Number(this.#db.prepare("PRAGMA page_count").get()?.page_count) * 4096
     if (!earlier) return used < FILE_BYTES - MIB
+    // After clipping an unproved suffix, wait for prune to free its keys.
+    if (held?.reclaiming) return false
     const share = held ? held.bytes + held.pages * 512 : 0
     return used + share + 2 * PAGE_BYTES < FILE_BYTES / 2
   }
 
   // Read just the old head and, when it fits, the adjacent short page. The
   // owner has proved every displaced entry immutable at this new revision.
-  #shift(id: string, held: Head, count: number, bytes: number) {
+  #shift(id: string, held: Head, count: number, bytes: number, clipping: boolean, native?: NativeTail) {
     const first = Stored.parse(this.#db.prepare("SELECT tail,body FROM page_bodies WHERE id=? ORDER BY tail LIMIT 1").get(id))
     if (!first) return
     const entries = Entries.parse(JSON.parse(first.body))
@@ -535,7 +554,8 @@ export class PeerReadingStore {
     let pages = held.pages + 1
     let total = held.total + count
     let blocks = held.blocks
-    if (held.pages > 1) {
+    let base = held.base
+    if (!clipping && held.pages > 1 + (native?.pages ?? 0)) {
       const third = held.pages > 2 ? this.#db.prepare("SELECT tail FROM page_bodies WHERE id=? ORDER BY tail LIMIT 1 OFFSET 2").get(id) : undefined
       const length = Number(third?.tail ?? first.tail + held.total) - first.tail - PAGE_ITEMS
       if (length + count <= PAGE_ITEMS) {
@@ -554,20 +574,43 @@ export class PeerReadingStore {
     const merge = pages === held.pages
     bytes += Buffer.byteLength(body)
     let drop: number | undefined
-    if (!this.room(true, held)) {
-      // Free at most one oldest row. A native page is never part of this span.
+    if (!clipping && !this.room(true, { ...held, reclaiming: 0 })) {
+      // Invert the oldest page using its actual split. Once a copy is
+      // complete the stored cursor is zero even when the live floor isn't.
       const last = Stored.parse(this.#db.prepare("SELECT tail,body FROM page_bodies WHERE id=? AND tail<? ORDER BY tail DESC LIMIT 1").get(id, first.tail + held.total))
       if (!last || last.tail <= first.tail + (merge ? PAGE_ITEMS : 0)) return
       const removed = Entries.parse(JSON.parse(last.body)).length
       if (last.tail + removed !== first.tail + held.total) return
       drop = last.tail
       total -= removed
-      blocks += removed
-      bytes -= Buffer.byteLength(last.body)
+      const size = Buffer.byteLength(last.body)
+      const saved = Math.min(native?.entries ?? 0, removed)
+      base += saved
+      blocks += removed - saved
+      if (native) native = native.pages === 1 ? undefined : {
+        ...native, entries: native.entries - saved, pages: native.pages - 1, bytes: native.bytes - size,
+      }
+      bytes -= size
       pages--
     }
     if (Buffer.byteLength(body) > PAGE_BYTES) return
-    return { origin, tail, body, pages, total, blocks, bytes, merge, drop }
+    return { origin, tail, body, pages, total, blocks, base, bytes, merge, drop, native }
+  }
+
+  // A live proof never vouches for catalog reads. Keep the live part of a
+  // mixed row and fence the remaining bodies until bounded cleanup runs.
+  #clip(id: string, held: Head, native: NativeTail) {
+    const first = Number(this.#db.prepare("SELECT min(tail) AS start FROM page_bodies WHERE id=?").get(id)?.start)
+    const end = first + held.total - native.entries
+    let keep: string | undefined
+    if (native.mixed) {
+      const row = Stored.parse(this.#db.prepare("SELECT tail,body FROM page_bodies WHERE id=? AND tail=?").get(id, end - native.mixed))
+      if (!row) return
+      const entries = Entries.parse(JSON.parse(row.body))
+      if (entries.length <= native.mixed) return
+      keep = JSON.stringify(entries.slice(-native.mixed))
+    }
+    return { end, keep, tail: end - native.mixed }
   }
 
   save(id: string, row: PeerReadingRow, page: PeerPage, now: number, earlier?: Backfill, enrollment?: string, stats?: SaveStats, prefix?: SavedPrefix): SavedPage | undefined {
@@ -596,27 +639,47 @@ export class PeerReadingStore {
     // Replace the head and any displaced entries. A new stamp retires all open readers and
     // neither explicit nor passive file references can cross this change.
     const count = prefix?.displaced ?? 0
+    const tailInfo = prefix?.native
+    // Native rows replace the covered live prefix. The saved total counts
+    // display entries, while blocks is an absolute journal coordinate.
+    const boundary = PAGE_ITEMS + blocks - count - (held?.total ?? 0) + (tailInfo?.entries ?? 0)
     if (prefix && first && identity?.epoch && held?.epoch === identity.epoch && identity.revision > held.version &&
         held.stamp === prefix.stamp && held.pages === prefix.pages && (held.pages > 1 || count > 0) &&
-        !page.outputs && page.next && held.base === base && held.blocks < blocks && page.entries.length === PAGE_ITEMS &&
-        count <= PAGE_ITEMS && held.total === PAGE_ITEMS + blocks - count - held.blocks && bytes <= PAGE_BYTES) {
+        !page.outputs && page.next && held.base + (tailInfo?.entries ?? 0) === base &&
+        boundary === (tailInfo?.floor ?? held.blocks) && (held.complete || held.blocks === boundary) &&
+        boundary >= 0 && boundary < blocks && page.entries.length === PAGE_ITEMS &&
+        count >= 0 && count <= PAGE_ITEMS && bytes <= PAGE_BYTES) {
       if (!this.room(false)) return skip("disk")
-      const replaced = held.bytes - prefix.headBytes + bytes
-      const shift = count ? this.#shift(id, held, count, replaced) : undefined
-      if (shift || !count) {
+      const native = tailInfo && prefix.resident?.[0] === boundary && prefix.resident[1] <= held.base ? tailInfo : undefined
+      const clip = tailInfo && !native ? this.#clip(id, held, tailInfo) : undefined
+      const span = { ...held, blocks: boundary }
+      if (clip && tailInfo) {
+        span.base = base
+        span.total -= tailInfo.entries
+        span.pages -= tailInfo.pages - Number(!!clip.keep)
+        span.bytes -= tailInfo.bytes - Buffer.byteLength(clip.keep ?? "")
+      }
+      const replaced = span.bytes - prefix.headBytes + bytes
+      const shift = count ? this.#shift(id, span, count, replaced, !!clip, native) : undefined
+      if ((shift || !count) && (!tailInfo || native || clip)) {
         const stamp = randomUUID()
-        const { pages, total, blocks: cursor } = shift ?? held
+        const { pages, total } = shift ?? span
         const size = shift?.bytes ?? replaced
-        const complete = !!held.complete && shift?.drop === undefined
-        const bounded = !!held.bounded && shift?.drop === undefined
+        const complete = !clip && !!held.complete && shift?.drop === undefined
+        const bounded = !clip && !!held.bounded && shift?.drop === undefined
+        const cursor = complete ? { blocks: 0, base: 0 } : { blocks: shift?.blocks ?? boundary, base: shift?.base ?? span.base }
         const ok = this.#write(() => {
           const updated = this.#db.prepare(`UPDATE copies SET stamp=?, at=?, activity=?, first=?, revision=?, version=?, bytes=?, bounded=?, complete=?,
-            pages=?, total=?, blocks=? WHERE id=? AND stamp=? AND pages=? AND retired=0
+            pages=?, total=?, blocks=?, base=? WHERE id=? AND stamp=? AND pages=? AND retired=0
             AND NOT EXISTS (SELECT 1 FROM access.pending WHERE id=?) AND NOT EXISTS (SELECT 1 FROM refusals WHERE id=?)`)
-            .run(stamp, now, row.activity, first, readingRevision(row), identity.revision, size, Number(bounded), Number(complete), pages, total, cursor,
+            .run(stamp, now, row.activity, first, readingRevision(row), identity.revision, size, Number(bounded), Number(complete), pages, total, cursor.blocks, cursor.base,
               id, held.stamp, held.pages, id, id)
           if (!updated.changes) return false
           this.#db.prepare("DELETE FROM outputs WHERE id=? OR producer=?").run(id, id)
+          if (clip) {
+            if (clip.keep) this.#db.prepare("UPDATE page_bodies SET body=? WHERE id=? AND tail=?").run(clip.keep, id, clip.tail)
+            this.#db.prepare("INSERT OR REPLACE INTO discarded VALUES(?,?)").run(id, clip.end)
+          }
           if (shift) {
             this.#db.prepare("DELETE FROM page_bodies WHERE id=? AND tail<=?").run(id, shift.origin + count + (shift.merge ? PAGE_ITEMS : 0))
             if (shift.drop !== undefined) this.#db.prepare("DELETE FROM page_bodies WHERE id=? AND tail=?").run(id, shift.drop)
@@ -631,12 +694,14 @@ export class PeerReadingStore {
         this.#floor = 0
         if (stats) {
           stats.reused = true
+          if (tailInfo) stats.nativeDecision = clip ? "nativeClipped" : "nativeRetained"
           stats.pages = pages
           stats.entries = total
           stats.complete = complete
           stats.bounded = bounded
         }
-        return { stamp, pages, headBytes: bytes, next: bounded || complete ? undefined : { ...page.next, before: { blocks: cursor, base } } }
+        return { stamp, pages, headBytes: bytes, native: shift ? shift.native : native, reclaim: clip ? true : undefined,
+          next: bounded || complete ? undefined : { ...page.next, before: cursor } }
       }
     }
     const previous = identity ? undefined : held
@@ -733,9 +798,18 @@ export class PeerReadingStore {
       stats.complete = reuse ? !!reuse.complete : !page.next
       stats.bounded = !!reuse?.bounded
     }
-    // A prior generation restored by another reader has no local evidence
-    // for its older pages. Only start tracking from a single fresh head.
-    return { stamp: version, next, reclaim: reclaim || undefined, pages: reuse?.pages ?? pages, headBytes: identity && (!reuse || reuse.pages === 1) ? bytes : undefined }
+    // A page can cross into the base only once. Track the split with the
+    // live proof in memory, never infer it from a reopened copy's counts.
+    let native: NativeTail | undefined
+    if (previous && prefix && previous.stamp === prefix.stamp && previous.pages === prefix.pages && previous.base > base) {
+      const added = previous.base - base
+      const mixed = page.entries.length - added
+      if (mixed >= 0 && mixed <= previous.blocks && (!tailInfo || mixed === 0 && previous.blocks === tailInfo.floor))
+        native = { floor: previous.blocks - mixed, mixed: tailInfo?.mixed ?? mixed, entries: (tailInfo?.entries ?? 0) + added,
+          pages: (tailInfo?.pages ?? 0) + 1, bytes: (tailInfo?.bytes ?? 0) + bytes }
+    }
+    // Only a single fresh head can start tracking after restart.
+    return { stamp: version, next, native, reclaim: reclaim || undefined, pages: reuse?.pages ?? pages, headBytes: identity && (!reuse || reuse.pages === 1) ? bytes : undefined }
   }
 
   #incoming(row: PeerReadingRow, enrollment: string, outputs: NonNullable<PeerPage["outputs"]>, reuse?: string) {

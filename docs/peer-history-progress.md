@@ -89,6 +89,40 @@ by `resetStore` means the owner and viewer proved the prefix but the store
 discarded it. An edit 120 entries back must instead invalidate it. Both
 cases compare the newest two saved pages against the owner.
 
+## Crossing into a native base
+
+Run the six overlap cases alone to isolate a loss at the first page
+containing both live and native entries.
+
+```sh
+TSX_TSCONFIG_PATH="$PWD/tsconfig.scripts.json" node --import tsx --test --test-reporter=spec --test-name-pattern='native overlap' scripts/test-peer-history-progress.ts
+```
+
+The resident base already represents the first 43 live blocks. The mixed
+page takes 46 live entries and 34 native entries. Its cursor still says
+43 blocks and 179 base entries. Only 179 entries remain visible. The test
+derives `remaining` from the expected display sequence and compares it
+with the `raw` cursor sum. A completed copy has both cursors at zero.
+Prefix the command with `MAKO_PEER_STRESS=1` for 305 pages through the
+boundary and more covered blocks than native entries.
+
+- `tail` and `append` refresh the mixed page's saved history. `complete`
+  first finishes the base. A certified update must retain the older rows,
+  also through subsequent tail edits and appends after completion. A
+  `resetStore` with `certified=true` isolates a refusal after owner proof.
+- `live edit` and `base edit` change a saved row outside the new head.
+  Both require a fresh head and a refill.
+- In `loaded`, the owner fetched another native page after capture and
+  that page now returns a correction at unchanged coordinates. The owner
+  certifies the live prefix alone. The store must keep exactly those live
+  entries and discard all native rows, including the mixed page's native
+  portion. The test checks the corrected row after refill.
+
+Every case checks the SQLite suffix immediately after refresh. A restarted
+offline desktop then reads back every entry. Native page contents and link
+latency are synthetic. `loads` counts native page fetches, `proofs` counts
+covered requests over prior requests and `ms` measures real test time.
+
 ## Checking a full copy across an upgrade
 
 For a short offline replay, use this command with the workspace packages built.
