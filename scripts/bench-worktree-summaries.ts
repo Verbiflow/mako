@@ -56,7 +56,7 @@ const tally = (ran: readonly string[]) => Object.fromEntries([...new Set(ran)].m
 
 const threads = new ThreadStore(join(root, "threads.sqlite"))
 const noWatch = async () => ({ unsubscribe: async () => {} })
-const service = (runner: Git) => new ThreadWorktreeService(runner, join(root, "worktrees"), threads, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, noWatch)
+const service = (runner: Git) => new ThreadWorktreeService({ git: runner, root: join(root, "worktrees"), threads, watch: noWatch })
 const first = counting()
 let host = service(first.git)
 const second = counting()

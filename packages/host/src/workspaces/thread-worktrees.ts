@@ -527,6 +527,46 @@ export interface PlannedCheckout {
   projectFrom?: string
 }
 
+/** What a `ThreadWorktreeService` works with; everything after `threads` has a default for a host without it. */
+export interface ThreadWorktreeDeps {
+  git: Git
+  /** Where worktrees, their receipts, spares and plans are kept. */
+  root: string
+  threads: ThreadStore
+  /** What is open inside a folder, conversations and shells. */
+  inUse?: (path: string) => Promise<string[]>
+  /** The conversations in a folder that are in the middle of a turn. */
+  working?: (path: string) => Promise<string[]>
+  /** What ends a Thread's running app with its worktree. */
+  environment?: ThreadEnvironmentEnd
+  /** The project's recipe and install records, for what a new checkout takes from the main one. */
+  setup?: CheckoutSetup
+  /** What holds a removal and moves the rest out first. Without it, anything `inUse` names holds a removal. */
+  conversations?: CheckoutConversations
+  /**
+   * Who changed what, once the journal is open: a move takes only the Thread's own changes. Without it nothing is
+   * attributed, so nothing moves unless the person brings it.
+   */
+  ledger?: () => MoveLedger | undefined
+  /**
+   * Every folder a conversation is mid-turn in, read once a summaries pass: `working` for each of a hundred worktrees
+   * would read every conversation a hundred times.
+   */
+  workingFolders?: () => Promise<string[]>
+  /** Whether a window shows pull requests now, so they're worth reading. */
+  pullsVisible?: () => boolean
+  /** A repository's pull requests changed. */
+  pullsChanged?: (repoRoot: string) => Promise<void>
+  watch?: WatchBackend
+  /**
+   * Whether a window shows a worktree now and whether a tree watch covers it: a shown worktree's landing is read ahead
+   * of the others' when the main checkout moves, and its files' events read its status.
+   */
+  looking?: WorktreeLooking
+  /** The branch the person chose for a repository's new Threads in Settings › Projects & Git. */
+  chosenBase?: (repoRoot: string) => Promise<string | undefined>
+}
+
 export class ThreadWorktreeService {
   readonly root: string
   private readonly watch: WatchBackend
@@ -640,41 +680,23 @@ export class ThreadWorktreeService {
   /** What each agent's move asked of its branch (`wantBranch`), by its conversation. */
   private readonly wanted = new Map<string, WorktreeWanted>()
 
-  /**
-   * `inUse` names what is open inside a folder, conversations and shells;
-   * `working`, the conversations there that are in the middle of a turn;
-   * `environment`, what ends a Thread's running app with its worktree;
-   * `setup`, the project's recipe and install records, for what a new
-   * checkout takes from the main one;
-   * `conversations`, what holds a removal and moves the rest out first.
-   * Without it, anything `inUse` names holds a removal.
-   * `ledger`, who changed what, once the journal is open: a move takes only
-   * the Thread's own changes. Without it nothing is attributed, so nothing
-   * moves unless the person brings it.
-   * `workingFolders`, every folder a conversation is mid-turn in, read once a
-   * summaries pass: `working` for each of a hundred worktrees would read every
-   * conversation a hundred times.
-   * `looking`, whether a window shows a worktree now and whether a tree watch covers it: a shown worktree's landing is
-   * read ahead of the others' when the main checkout moves, and its files' events read its status.
-   * `chosenBase`, the branch the person chose for a repository's new Threads in Settings › Projects & Git.
-   */
-  constructor(
-    git: Git,
-    root: string,
-    threads: ThreadStore,
-    inUse: (path: string) => Promise<string[]> = async () => [],
-    working: (path: string) => Promise<string[]> = async () => [],
-    environment?: ThreadEnvironmentEnd,
-    setup?: CheckoutSetup,
-    conversations?: CheckoutConversations,
-    ledger: () => MoveLedger | undefined = () => undefined,
-    workingFolders: () => Promise<string[]> = async () => [],
-    pullsVisible: () => boolean = () => true,
-    pullsChanged: (repoRoot: string) => Promise<void> = async () => {},
-    watch: WatchBackend = childBackend(),
-    looking: WorktreeLooking = {},
-    chosenBase: (repoRoot: string) => Promise<string | undefined> = async () => undefined,
-  ) {
+  constructor({
+    git,
+    root,
+    threads,
+    inUse = async () => [],
+    working = async () => [],
+    environment,
+    setup,
+    conversations,
+    ledger = () => undefined,
+    workingFolders = async () => [],
+    pullsVisible = () => true,
+    pullsChanged = async () => {},
+    watch = childBackend(),
+    looking = {},
+    chosenBase = async () => undefined,
+  }: ThreadWorktreeDeps) {
     this.looking = looking
     this.watch = watch
     this.git = git

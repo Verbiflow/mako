@@ -45,7 +45,7 @@ function failingHook(repo: string): string {
 const threads = new ThreadStore(join(root, "threads.sqlite"))
 const busy = new Map<string, string[]>()
 const worktreesRoot = join(root, "worktrees")
-const service = () => new ThreadWorktreeService(new Git(), worktreesRoot, threads, async (path) => busy.get(path) ?? [])
+const service = () => new ThreadWorktreeService({ git: new Git(), root: worktreesRoot, threads, inUse: async (path) => busy.get(path) ?? [] })
 const receiptFile = (id: string) => join(worktreesRoot, "receipts", `${id}.json`)
 const makoBranches = (repo: string) => git(repo, "branch", "--list", "--format=%(refname:short)", "mako/*")
 const registered = (repo: string) => git(repo, "worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).length

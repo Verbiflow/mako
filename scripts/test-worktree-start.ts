@@ -117,7 +117,7 @@ git(project, "switch", "-q", "main")
 git(project, "reset", "-q", "--hard", "origin/main~1")
 assert.deepEqual((await starts.point(project, false)).standing, { kind: "behind", behind: 1 })
 const threads = new ThreadStore(join(root, "threads.sqlite"))
-const service = new ThreadWorktreeService(gitRunner, join(root, "worktrees"), threads)
+const service = new ThreadWorktreeService({ git: gitRunner, root: join(root, "worktrees"), threads })
 const placed = () => {
   const conversationId = randomUUID()
   threads.registerJournal({ conversationId, createdAt: Date.now(), bindings: [], harness: "codex" }, { kind: "service", name: "migration" })

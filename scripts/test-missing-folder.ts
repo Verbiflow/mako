@@ -136,7 +136,7 @@ try {
     })
     old.close()
     const store = new ThreadStore(database, { oneConversation: true })
-    const service = new ThreadWorktreeService(git, places, store)
+    const service = new ThreadWorktreeService({ git, root: places, threads: store })
     writeFileSync(join(first.path, "note"), "local")
     // Two migrated siblings have independent Sessions, yet both view and
     // continue in the third Thread's checkout. A new tab inherits that place.
@@ -185,7 +185,7 @@ try {
     await git.output(repo, ["add", "."])
     await git.output(repo, ["commit", "-qm", "base"])
     store = new ThreadStore(join(root, "threads.sqlite"))
-    const service = new ThreadWorktreeService(git, join(root, "worktrees"), store)
+    const service = new ThreadWorktreeService({ git, root: join(root, "worktrees"), threads: store })
     const conversation = randomUUID()
     store.registerJournal({ conversationId: conversation, createdAt: Date.now(), bindings: [], harness: "codex" }, { kind: "service", name: "migration" })
     const otherPlatform = localProjectPath(repo, true) ? "/Users/someone/shop" : "C:/src/shop"

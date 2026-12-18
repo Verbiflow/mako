@@ -338,7 +338,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   // What the person set for each project in Settings › Projects & Git, beside the Thread store so every profile reads the same.
   const projectSettings = shared ? new ProjectSettingsStore(join(shared, "project-settings.json")) : null
   const worktrees = store && shared
-    ? new ThreadWorktreeService(git, join(shared, "worktrees"), store, deps.inUse, deps.working, processes && environments ? {
+    ? new ThreadWorktreeService({ git, root: join(shared, "worktrees"), threads: store, inUse: deps.inUse, working: deps.working, environment: processes && environments ? {
         stop: async (thread) => { await processes.stop(AppKeySchema.parse(thread)) },
         cleanup: async (thread, path) => {
           const done = await deps.cleanup(path)?.catch((error: Error) => `cleanup couldn't run: ${error.message}`)
@@ -349,7 +349,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
           await processes.forgetPrepared(path)
           await rm(environments.dataDir(AppKeySchema.parse(thread)), { recursive: true, force: true })
         },
-      } : undefined, processes ? {
+      } : undefined, setup: processes ? {
         recipe: (checkout) => projectRecipe(git, checkout, recipes, deps.approvals),
         prepared: (checkout) => processes.prepared(checkout),
         savePrepared: (checkout, prepared) => processes.savePrepared(checkout, prepared),
@@ -361,14 +361,14 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
           recipe: (checkout) => projectRecipe(git, checkout, recipes, deps.approvals),
           env: (values) => ({ ...commandEnvironment(), ...values }),
         }),
-      } : undefined, deps.conversations, deps.ledger, deps.workingFolders, () => deps.subscribed?.on ?? true, async repoRoot => {
+      } : undefined, conversations: deps.conversations, ledger: deps.ledger, workingFolders: deps.workingFolders, pullsVisible: () => deps.subscribed?.on ?? true, pullsChanged: async repoRoot => {
         await forgetGitHubReads(repoRoot)
         emit({ type: "github-changed" })
-      }, deps.watch, {
+      }, watch: deps.watch, looking: {
         // A row asks for its worktree's branch as it's drawn (`CheckoutHeadService`), so what's followed there is what windows show.
         shown: (path) => checkoutHeads.known(path) !== undefined,
         heard: (path) => deps.trees?.covers(path) ?? false,
-      }, (repoRoot) => projectSettings ? projectSettings.baseBranch(repoRoot) : Promise.resolve(undefined))
+      }, chosenBase: (repoRoot) => projectSettings ? projectSettings.baseBranch(repoRoot) : Promise.resolve(undefined) })
     : null
   // A worktree's files changing is heard from the tree watches the host already keeps, never from one of its own.
   if (worktrees) deps.trees?.follow((root, paths) => worktrees.filesHeard(root, paths))

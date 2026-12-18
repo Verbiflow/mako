@@ -85,7 +85,7 @@ async function unchangedSummaryPassBudget() {
       return hash
     }
     controls.push(mock.method(runner, "readOutput", read), mock.method(runner, "idleOutput", read))
-    service = new ThreadWorktreeService(runner, join(folder, "worktrees"), store, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, async () => ({ unsubscribe: async () => {} }))
+    service = new ThreadWorktreeService({ git: runner, root: join(folder, "worktrees"), threads: store, watch: async () => ({ unsubscribe: async () => {} }) })
     const before = await service.summaries()
     assert.equal(before.length, count)
     store.renameThread({ operationId: randomUUID(), thread: threads[0]!, title: "unrelated title", actor: store.person() })
@@ -189,7 +189,7 @@ const setup: CheckoutSetup = {
     records.set(checkout, prepared)
   },
 }
-const service = (conversations?: CheckoutConversations) => new ThreadWorktreeService(gitRunner, join(root, "worktrees"), threads, async (path) => busy.get(path) ?? [], async (path) => working.get(path) ?? [], undefined, setup, conversations)
+const service = (conversations?: CheckoutConversations) => new ThreadWorktreeService({ git: gitRunner, root: join(root, "worktrees"), threads, inUse: async (path) => busy.get(path) ?? [], working: async (path) => working.get(path) ?? [], setup, conversations })
 let holding: string[] = []
 let stays: string[] = []
 const asked: string[] = []
@@ -801,7 +801,7 @@ assert.equal(existsSync(join(single.path, "dist", "big.js")), false)
 // recipe. This exercises reuse deterministically rather than depending on refill timing.
 recipe = RecipeSchema.parse({ prepare: [INSTALL] })
 const withdrawnRepo = repository("withdrawn-recipe")
-const withdrawn = new ThreadWorktreeService(gitRunner, join(root, "withdrawn-worktrees"), threads, undefined, undefined, undefined, setup)
+const withdrawn = new ThreadWorktreeService({ git: gitRunner, root: join(root, "withdrawn-worktrees"), threads, setup })
 await withdrawn.prepare(randomUUID(), withdrawnRepo, "Warm the old recipe")
 await withdrawn.settled()
 recipe = undefined
@@ -1011,7 +1011,7 @@ assert.equal(git(app, "branch", "--list", stuck.branch), "", "abandoned again, t
   let installsStarted = 0
   let installing = true
   const installed = repository("installed")
-  const own = new ThreadWorktreeService(gitRunner, join(root, "installing-worktrees"), threads, undefined, undefined, undefined, {
+  const own = new ThreadWorktreeService({ git: gitRunner, root: join(root, "installing-worktrees"), threads, setup: {
     ...setup,
     spareInstall: {
       start: async () => {
@@ -1023,7 +1023,7 @@ assert.equal(git(app, "branch", "--list", stuck.branch), "", "abandoned again, t
       critical: async () => false,
       paused: (_app, work) => work(),
     },
-  })
+  } })
   const first = randomUUID()
   await own.prepare(first, installed, "Starts the spares")
   for (const deadline = Date.now() + 60_000; !installsStarted; await new Promise((resolve) => setTimeout(resolve, 50)))
@@ -1125,7 +1125,7 @@ await assert.rejects(worktrees.prepare(randomUUID(), empty, "x"), /no commits ye
   writeFileSync(join(cloned, "ignored.log"), "not tracked\n")
   const long = new Date("2001-02-03T04:05:06Z")
   utimesSync(join(cloned, "audits", "same.txt"), long, long)
-  const own = new ThreadWorktreeService(gitRunner, join(root, "cloned-worktrees"), threads, undefined, undefined, undefined, setup)
+  const own = new ThreadWorktreeService({ git: gitRunner, root: join(root, "cloned-worktrees"), threads, setup })
   await own.want(cloned)
   await own.settled()
   const id = randomUUID()
@@ -1292,7 +1292,7 @@ await assert.rejects(worktrees.prepare(randomUUID(), empty, "x"), /no commits ye
 
 // A Fin started from its Apex's worktree takes a spare of the real project: a worktree has none of its own to take.
 {
-  const own = new ThreadWorktreeService(gitRunner, join(root, "spare-home-worktrees"), threads, undefined, undefined, undefined, setup)
+  const own = new ThreadWorktreeService({ git: gitRunner, root: join(root, "spare-home-worktrees"), threads, setup })
   const lone = repository("spare-home")
   await own.want(lone)
   await own.settled()
@@ -1494,11 +1494,11 @@ await assert.rejects(worktrees.prepare(randomUUID(), empty, "x"), /no commits ye
 // Retirement concerns the checkout alone: no recipe command, app stop or Thread-data deletion.
 {
   const effects: string[] = []
-  const automatic = new ThreadWorktreeService(gitRunner, join(root, "worktrees"), threads, async () => [], async () => [], {
+  const automatic = new ThreadWorktreeService({ git: gitRunner, root: join(root, "worktrees"), threads, inUse: async () => [], working: async () => [], environment: {
     stop: async () => { effects.push("stop") },
     cleanup: async () => { effects.push("cleanup") },
     discard: async () => { effects.push("discard") },
-  })
+  } })
   const id = randomUUID()
   started(id)
   const source = repository("retirement-only")
@@ -1549,7 +1549,7 @@ await assert.rejects(worktrees.prepare(randomUUID(), empty, "x"), /no commits ye
   git(team, "commit", "-q", "-m", "a recipe from the team")
   let teamApproved: RecipeApproved = {}
   const teamApprovals = new RecipeApprovals(gitRunner, { read: () => teamApproved, write: async (next) => { teamApproved = next } })
-  const teamWorktrees = new ThreadWorktreeService(gitRunner, join(root, "team-worktrees"), threads, async () => [], async () => [], undefined, { ...setup, recipe: (checkout) => projectRecipe(gitRunner, checkout, undefined, teamApprovals) })
+  const teamWorktrees = new ThreadWorktreeService({ git: gitRunner, root: join(root, "team-worktrees"), threads, inUse: async () => [], working: async () => [], setup: { ...setup, recipe: (checkout) => projectRecipe(gitRunner, checkout, undefined, teamApprovals) } })
   const unasked = await teamWorktrees.prepare(randomUUID(), team, "Before it's approved")
   assert.equal(existsSync(join(unasked.path, ".env")), false, "nothing the waiting recipe names comes along")
   const waiting = await readProjectRecipe(gitRunner, team, undefined, teamApprovals)

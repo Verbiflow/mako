@@ -86,7 +86,7 @@ const setup: CheckoutSetup = {
     records.set(checkout, prepared)
   },
 }
-const service = (name: string) => new ThreadWorktreeService(runner, join(root, name), threads, undefined, undefined, undefined, setup)
+const service = (name: string) => new ThreadWorktreeService({ git: runner, root: join(root, name), threads, setup })
 
 function begin(): string {
   const id = randomUUID()

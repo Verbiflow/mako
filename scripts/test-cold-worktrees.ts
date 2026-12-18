@@ -181,7 +181,7 @@ async function projectCheckout() {
     const apex = await world.apex("codex", "full")
     const thread = ThreadIdSchema.parse(world.store.journalPlacement(apex.conversation)!.thread)
     world.store.attachWorktree({ path: checkout, thread, repoRoot: project, project, branch, base: members[0]!.base }, members)
-    const service = new ThreadWorktreeService(git, join(root, "group-mako"), world.store)
+    const service = new ThreadWorktreeService({ git, root: join(root, "group-mako"), threads: world.store })
     const account = new FakeAccount()
     service.followColdCheckpoints((hash, file) => account.read(hash, file))
     let captures = 0, replaced = false
@@ -353,7 +353,7 @@ try {
     const apex = await world.apex("codex", "full")
     const thread = ThreadIdSchema.parse(world.store.journalPlacement(apex.conversation)!.thread)
     world.store.attachWorktree({ path: worktree, thread, repoRoot: project, project, branch: "fin/cold", base })
-    const service = new ThreadWorktreeService(git, join(root, "mako"), world.store)
+    const service = new ThreadWorktreeService({ git, root: join(root, "mako"), threads: world.store })
     const account = new FakeAccount()
     service.followColdCheckpoints((sha256, file) => account.read(sha256, file))
     let quietAt: number | undefined = Date.now() - 10 * DAY, open: string[] = [], fins = false
