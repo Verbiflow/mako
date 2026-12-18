@@ -372,8 +372,8 @@ status before admitting provider text. Only that provider-text boundary recognis
 known native wrapper headings. An exact matcher for older saved native-verification
 refusals remains a legacy read path; new verification failures carry their short
 retry kind directly.
-An exception while inspecting native recovery evidence returns a typed retryable
-unavailability. Permanent unavailability still refuses; neither result permits a
+An exception while reading native recovery evidence returns a typed retryable
+unavailability; a probe that throws doesn't, as "Who has a session open" says. Permanent unavailability still refuses; neither result permits a
 replacement session without the existing source and ownership checks.
 When a crash continuation is next in line, its transfer checks who holds the
 native session and reads the interrupted turn before opening a provider. This
@@ -406,6 +406,39 @@ the renderer never guesses a quota from unmarked or legacy error prose.
 "Close fails" here is a source whose close failed and that nothing closes again. A source whose execution admission
 keeps closing it (`AdmittedLiveDriver.lingering`, every registered harness) doesn't take a switch back: the switch
 completes as if the close had succeeded, and a later start of the source's binding waits for its process to be gone.
+
+## Who has a session open
+
+Before a sleeping Thread's harness reopens its session, the host asks that harness's probe whether another program
+has the session open (`inspectNativeSession`). Only a holder the probe sees holds the message. A probe that can't
+answer (none for that harness, `lsof` or the Windows helper failing, a timeout, an inventory it can't finish) is no
+evidence of a holder, so the session reopens, and the host log's "native session assessed" line records why it went
+unchecked (`unchecked`). Holding on an unanswered check held 36 messages on one Mac for 4.7 minutes at the median and
+41 at worst, and every Codex resume on one Windows PC, with nothing else open. A harness that refuses a second writer
+itself keeps two apart where the probe can't: Codex answers "already has an active writer" (`refusesSecondWriter` on
+its driver) and Devin takes its own lock as it opens. Either refusal is the same hold as a seen holder.
+
+A held message waits as `busy` ("another program has this … session open") and goes again after 2, 5, 10 and 30
+seconds, then every minute (`BUSY_STEPS_MS`). A reopened session Mako can't yet confirm is the one it saved waits as
+`verifying`, on 2, 5, 15 and 30 seconds, then every minute, for an hour (`VERIFYING_STEPS_MS`). Neither is called a
+stalled start. Older builds read both as `launch-stalled`, with the exact cause beside it (`retry-cause.ts`).
+
+Mako's own process never counts as another program. A wake first waits, up to 5 seconds, for its own provider of that
+binding to exit (`lingering`, then the provider-children registry, `ownProcessesGone`), and the probes leave the
+host's own process out. Asked sooner, a probe saw the provider Mako had just closed and held its own Thread.
+
+The probe is skipped when Mako closed the session itself and nothing else could have opened it since: every close of
+the binding was confirmed as the Thread went to sleep, its harness refuses a second writer, and the session's
+checkpoint is what it was when Mako closed it. A changed checkpoint means another program wrote the session, so the
+probe runs. That memory stays on the resident and the next wake spends it; a restart forgets it and probes.
+
+A wake reads the ownership verdict beside the launch's tools and environment rather than after them, and a crash
+continuation's reconciliation (`reconcileCut`) reuses that verdict instead of probing a second time. A restart reads
+its conversations' journals and its Fins' origins four at a time (`READ_IN_AT_ONCE`, `ORIGINS_AT_ONCE`) rather than
+one after another. **Send now** on a held message tries once, now, and keeps its retry count: a refusal waits the next
+step. When Send now cleared the count, each press started the steps again, and twelve presses in three seconds ran
+twelve wakes that each failed at once. `test-wake-ownership.ts`, `test-native-verification-retry.ts` and
+`test-recovery-probe-scope.ts` hold these rules.
 
 ## Confirmed compaction failure
 

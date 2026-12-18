@@ -2696,6 +2696,13 @@ as a lost one. A conversation started again after its first start failed
 (`relaunch`) starts under its active binding's ID, which its messages are
 sent to: under the conversation's, a Fin a move had put on Claude failed
 every message "The agent execution owner is unavailable" (2026-11-11).
+A reopening whose ownership check couldn't answer goes on; only a holder the
+check sees holds it ([delivery-queue.md](delivery-queue.md), "Who has a
+session open"). A harness that refuses a second writer itself declares it on
+its driver's native resume (`refusesSecondWriter`, with the refusal it relies
+on and the run that verified it), and its refusal is raised as
+`SessionBusyError` in its own folder. That declaration is also what lets a
+wake after Mako's own clean close skip the probe.
 `npm run test:fin-reopen` reproduces each on a scratch host, with a Fin moved
 from Codex to Claude and a restart before its first turn there.
 `agents_start` and `agents_send` attach another Thread as a person's `@` chip

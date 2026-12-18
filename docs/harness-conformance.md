@@ -36,7 +36,7 @@ No vendor leak turned up that a patch should paper over. Cursor's transcript gro
 
 ## Open steps that can sit quiet
 
-`ProviderStartupWatch` fails a step after 20 seconds with no stdout or stderr, and the launch trace names each phase. Every request an open makes to the harness process is a watched step or has a short deadline of its own:
+`ProviderStartupWatch` fails a step after 20 seconds with no stdout or stderr, and the launch trace names each phase. Both its silence and its total count time the machine was awake: a Mac that slept through a step starts its silence again on waking, and its total waits only for the awake time it has left. Counted on the wall clock, a laptop closed during a Codex `thread/resume` failed it as 957 s of silence (`test-provider-startup.ts`). Every request an open makes to the harness process is a watched step or has a short deadline of its own:
 
 - Watched: Claude's SDK initialization; Codex `initialize`, `thread/start`, `thread/resume`, `thread/fork`; OpenCode's readiness, info, event stream, plugin activation, the catalog read together with each `mcp.add` (one step, since the watch runs one step at a time and they run together), session create, get and fork, `session.move`, `session.switchAgent` and `session.switchModel`; Grok and Devin `initialize`, `session/new`, `session/load`, `session/set_mode`, and their forks' `initialize` and fork request, in the fork's own process. A failed fork names the request it died in.
 - A short deadline of its own: Codex `account/read` (5 s, and identity falls back to unavailable rather than failing the open), Cursor `me` (5 s). Cursor's `hello`, `authStatus`, `models` and `open` are watched; the transcript repair runs inside the watched `open`.
