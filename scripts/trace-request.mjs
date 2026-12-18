@@ -1,0 +1,80 @@
+// Join a request from local files only. Never copy free text from a log to the report.
+import { createReadStream } from "node:fs"
+import { createInterface } from "node:readline"
+import { z } from "zod"
+
+const [id, ...paths] = process.argv.slice(2)
+if (!z.uuid().safeParse(id).success || !paths.length) {
+  console.error("Usage: node scripts/trace-request.mjs <correlation UUID> <host.log or JSONL> [...]")
+  process.exit(2)
+}
+
+const codes = new Set(`
+  info debug warn error gateway gateway-client cloud-conversations peer-reading peer-workspace
+  project-sync worktree-snapshot worktree-copies machine sync mako-desktop mako-gateway mako-web
+  host.live-read host.live-start host.live-snapshot host.peer-workspace host.read-live-file
+  host.live-prompt host.git-status host.list-files host.live-history host.project-here
+  desktop direct relay cloud owner viewer runtime thread client local socket
+  start end queued sent dispatched received accepted refused rejected dropped saved deferred skipped
+  read snapshot earlier head backfill refresh reply request deliver dispatch route retry completed
+  ok success failed unknown unconfirmed superseded expired cancelled aborted timeout lost
+  denied busy offline unavailable owner-unavailable not-found forbidden not-applied
+  placement sharing withdrawn stale partial complete missing disconnected unsupported
+`.trim().split(/\s+/))
+const labels = ["level", "scope", "service", "op", "route", "stage", "outcome", "reason"]
+const counts = ["attempt", "status", "ms", "elapsedMs", "pages", "entries", "bytes"]
+const timestamp = z.union([z.number().int(), z.iso.datetime({ offset: true }).transform(Date.parse)])
+const count = z.union([z.number(), z.string().regex(/^\d{1,12}(?:\.\d{1,18})?$/).transform(Number)])
+  .pipe(z.number().nonnegative().lt(1e12))
+
+function parse(line) {
+  if (line.startsWith("{")) {
+    try {
+      const row = JSON.parse(line)
+      if (row.correlationId === id) return row
+    } catch { /* A truncated line cannot establish a match. */ }
+    return
+  }
+  const head = /^(\S+) (info|warn|error) +(\S+) /.exec(line)
+  if (!head) return
+  // Process logs quote fields containing spaces or equals signs. Skip them as a unit
+  // so a quoted error mentioning another operation cannot join that request.
+  const fields = Object.create(null)
+  for (const token of line.matchAll(/"(?:[^"\\]|\\.)*"|(?:^| )([a-zA-Z]+)=([^ "\r\n]+)/g)) {
+    if (token[1]) fields[token[1]] = token[2]
+  }
+  if (fields.correlationId === id) return { ...fields, at: head[1], level: head[2], scope: head[3] }
+}
+
+const events = []
+let omitted = 0
+for (const [index, path] of paths.entries()) {
+  try {
+    const input = createInterface({ input: createReadStream(path), crlfDelay: Infinity })
+    for await (const line of input) {
+      if (!line.includes(id)) continue
+      const row = parse(line)
+      if (!row) continue
+      if (events.length >= 1000) { omitted++; continue }
+      const time = timestamp.safeParse(row.at ?? row.timestamp).data ?? NaN
+      const at = Number.isFinite(new Date(time).getTime()) ? new Date(time).toISOString() : undefined
+      const parts = [at ?? "undated", `input=${index + 1}`]
+      for (const key of labels) if (codes.has(row[key])) parts.push(`${key}=${row[key]}`)
+      for (const key of counts) {
+        if (row[key] === undefined) continue
+        const value = count.safeParse(row[key])
+        if (value.success) parts.push(`${key}=${value.data}`)
+      }
+      events.push({ time: at ? time : Infinity, line: parts.join(" ") })
+    }
+  } catch {
+    console.error(`Could not read input ${index + 1}. The trace is incomplete.`)
+    process.exitCode = 2
+  }
+}
+for (const event of events.sort((a, b) => a.time - b.time)) console.log(event.line)
+if (omitted) console.error(`Omitted ${omitted} additional events. Narrow the time range.`)
+if (!events.length) {
+  console.error("No matching records in these inputs. A missing log line does not establish delivery.")
+  process.exitCode ??= 1
+}

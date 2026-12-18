@@ -106,6 +106,32 @@ connection never writes it. With no writer it is read `immutable` and
 reopened once the file changes. A plain `--sandbox`
 or `dev` desk changes real conversations and settings.
 
+### Trace a request across computers
+
+Find the same `correlationId` across the calling host, any relay and the host that
+answered. Use the UUID from the affected operation. A conversation ID can span
+many requests. The host keeps a caller's non-UUID correlation value on the wire
+but omits it from structured log fields, including live log subscriptions.
+
+Run this locally with the logs you have permission to inspect. Supply each
+desktop's current or rotated log and any available newline-delimited JSON
+records as separate files, in any order.
+
+```sh
+node scripts/trace-request.mjs "$request_id" viewer.log owner.log relay.jsonl
+```
+
+The command reads files without contacting a service. It numbers inputs from
+one, selects exact IDs and prints known diagnostic codes and counters only.
+It leaves out messages, file names, request bodies and unrecognized values.
+The first 1,000 matches in input order are sorted by reported time. JSON
+records with no `at` or `timestamp` appear last. Use ISO timestamps or epoch
+milliseconds. Clocks can disagree. Use attempt numbers and local durations to
+interpret the sequence. Exit code 1 means no match and 2 means invalid arguments
+or an unreadable input. Rotation, sampling, older versions and a direct connection
+can all leave gaps. Never repeat an uncertain action based on a missing line.
+Test with `node --test scripts/test-trace-request.mjs`.
+
 The host keeps its own log at `<data root>/logs/host.log` (`packages/host/src/base/host-log.ts`,
 rotated to `.1` at 4 MiB) because it is spawned detached with its stdio ignored.
 Every provider spawn, startup step, refused setting, failed prompt and exit is one

@@ -138,16 +138,25 @@ export function installHostLog(
   return log
 }
 
+// Old clients can send free-form correlation values. Keep those on the wire only.
+// An explicit ID belongs to a nested call, so never substitute the outer ID when it is invalid.
+const requestId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+function requestFields(fields?: HostLogFields): HostLogFields | undefined {
+  const explicit = fields?.correlationId
+  const id = explicit === undefined ? hostCorrelation() : String(explicit)
+  if (id === undefined) return fields
+  if (requestId.test(id)) return explicit === undefined ? { ...fields, correlationId: id } : fields
+  if (explicit === undefined) return fields
+  const clean = { ...fields }
+  delete clean.correlationId
+  return clean
+}
+
 /** A line written while a call runs names that call, so one request's lines are found together. */
 function say(level: HostLogLevel, scope: string, message: string, fields?: HostLogFields): void {
   if (!lines.heard) return
-  const correlationId = hostCorrelation()
-  lines.publish({
-    level,
-    scope,
-    message,
-    fields: correlationId && fields?.correlationId === undefined ? { ...fields, correlationId } : fields,
-  })
+  lines.publish({ level, scope, message, fields: requestFields(fields) })
 }
 
 export function hostLog(scope: string, message: string, fields?: HostLogFields): void {
