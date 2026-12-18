@@ -443,6 +443,29 @@ not establish whether a window was open.
   multiple pages to one. `peakPages`, `pages` and `entries` measure the peak
   and last successful write in that interval. Zero means no recorded write.
 
+The following counters share those same six progress lines. An omitted event
+counter means zero in that interval. A decision and its outcome can fall into
+different windows.
+
+- `decisions` counts heads that queued an earlier turn. `liveDecisions` counts
+  those carrying a live stamp at that moment. The desktop preserves a stamp
+  across listings for the same placement, even without a foreground request.
+- Each decision records its first outcome. `ordinaryTurn` means no missed
+  turn was waiting, `waitMisses` means another miss was needed, and `noProof`
+  means the saved turn lacked matching owner evidence. `liveGuard` indicates
+  exclusion by a live stamp. `slotTaken` and `cooldown` record shared limits.
+  `overtakenHead` marks a pinned stream snapshot outside the priority queue.
+- `selected` counts priority reservations, including `selectedLive` with a stamp.
+  `priorityDispatch` used the reservation, `normalSelection` ran in regular
+  rotation, `selectionBlocked` failed a dispatch check, `selectionCancelled`
+  lost priority to a pending head and `selectionLost` lost the whole turn.
+- `lostListing`, `lostHead` and `lostForeground` divide misses by what replaced
+  the cursor. Overlapping details show if the original page or byte wait had
+  yet to end (`beforeBudget`), another newest read started while waiting
+  (`afterOtherHead`), or a foreground request was pending (`pendingForeground`).
+  `followupHeld` counts saved pages with more history that stopped for a pending
+  head. `headYield` counts offers to let other work run after interruptions.
+
 For a matched check, keep the Thread unopened. Compare authorized read-only
 metadata for the same active copy and epoch at fixed intervals. Track the saved
 revision and total entries alongside the outstanding live blocks and base entries.

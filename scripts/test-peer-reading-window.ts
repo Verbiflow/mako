@@ -577,6 +577,8 @@ test("viewer diagnostics distinguish a missed turn, an aborted reply and a saved
     [false, 4, 2, 2])
   assert.deepEqual([progress.supersededEarlier, progress.savedEarlier, progress.reset, progress.peakPages, progress.entries],
     [1, 1, 1, 2, 80])
+  assert.deepEqual([progress.decisions, progress.liveDecisions, progress.lostListing, progress.beforeBudget],
+    [4, 0, 2, 2])
 })
 
 test("copy progress survives detail suppression within the active log budget", async t => {
@@ -586,10 +588,11 @@ test("copy progress survives detail suppression within the active log budget", a
   const rows = Array.from({ length: 40 }, () => ({ ...listed(), busy: true as const, live: { epoch: "first", revision: 1 } }))
   const cache = open(t, folder(t), {
     authorized: () => true,
-    read: async (key, input) => owner.read(key.conversation, input, async () => snapshot(rows.find(r => r.thread === key.thread)!)),
+    read: async (key, input) => owner.read(key.conversation, input, async () => snapshot(rows.find(r => r.thread === key.thread)!, 81)),
   })
   for (const row of rows) cache.update(row)
   for (const _ of rows) await advance(500)
+  await advance(500) // The first copy gets its regular earlier turn after 32 heads.
   cache.close()
   const progress = lines.filter(line => line.stage === "progress")
   assert.equal(new Set(progress.map(line => line.trace)).size, 6)
@@ -598,7 +601,8 @@ test("copy progress survives detail suppression within the active log budget", a
   assert.equal(lines.at(-1)?.dispatchedHead, rows.length)
   for (const line of progress) {
     assert.match(String(line.trace), /^[a-f0-9]{12}$/)
-    assert.deepEqual([line.streamSeen, line.dispatchedHead, line.entries, line.queuedEarlier, line.reset], [true, 1, 1, 0, 0])
+    assert.deepEqual([line.streamSeen, line.dispatchedHead, line.entries, line.queuedEarlier, line.reset], [true, 1, line.savedEarlier ? 81 : 80, 1, 0])
+    assert.deepEqual([line.decisions, line.liveDecisions, line.ordinaryTurn], [1, 1, 1])
   }
   const text = JSON.stringify(lines)
   for (const row of rows) {
@@ -3371,6 +3375,7 @@ for (const change of ["exact", "ahead", "unconfirmed", "enrollment", "mask", "se
 for (const change of ["fixed", "append", "earlier edit", "writer", "refresh", "offline", "gap", "withdrawn", "refusal", "grant", "mask"] as const)
   test(`an unopened Thread missing two earlier turns competes with new Fins after ${change}`, async t => {
     const advance = clock(t)
+    const lines = viewerLog(t)
     const path = folder(t)
     const owner = new LiveHistoryReader()
     const row = { ...listed(), busy: true as const }
@@ -3434,6 +3439,15 @@ for (const change of ["fixed", "append", "earlier edit", "writer", "refresh", "o
       await advance(500)
       if (change !== "fixed" && change !== "append") {
         assert.deepEqual(calls.slice(3), ["fin"])
+        cache.close()
+        const progress = lines.find(line => line.stage === "progress")
+        assert.ok(progress)
+        if (change === "earlier edit") assert.equal(progress.noProof, 1)
+        else {
+          assert.equal(progress.selected, 1)
+          assert.equal(progress.priorityDispatch, undefined)
+          assert.equal(progress.selectionLost ?? progress.selectionBlocked, 1)
+        }
         return
       }
       assert.deepEqual(calls.slice(3), ["earlier"])
@@ -3442,6 +3456,11 @@ for (const change of ["fixed", "append", "earlier edit", "writer", "refresh", "o
       refresh()
       await advance(500)
       assert.deepEqual(calls.slice(3), ["earlier", "fin"])
+      cache.diagnostics.flush()
+      const progress = lines.find(line => line.stage === "progress")
+      assert.ok(progress)
+      assert.deepEqual([progress.decisions, progress.waitMisses, progress.selected, progress.priorityDispatch],
+        [3, 1, 1, 1])
       await advance(9000)
       assert.equal((await capture(cache, current()))?.snapshot.base?.total, total + (change === "append" ? 1 : 0))
     })
