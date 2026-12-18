@@ -2312,7 +2312,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }
   // A message held until a time (a usage limit's reset) sends itself within a tick of it, across restarts.
   // Held messages' times: one timer, armed for the soonest (`LiveConversations.armWakes`), once the host has started.
-  setTimeout(() => live.armWakes(), HELD_WAKES_AFTER_START_MS).unref()
+  // What waited on the last host's own reading of a session is read again at once (`readAgainAfterRestart`).
+  setTimeout(() => {
+    live.armWakes()
+    void live.readAgainAfterRestart()
+  }, HELD_WAKES_AFTER_START_MS).unref()
   /** Filled once the handoffs exist: the cloud Thread each Thread at work keeps ready, which its move takes. */
   let readinessOnce: CloudReadiness | undefined
   // What the cloud's machines run, beside this Mac's builds of a Thread's harnesses as it moves: logged, never weighed.

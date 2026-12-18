@@ -20,7 +20,10 @@ import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts
  * - the probe is skipped only when Mako closed the session itself, nothing wrote it since, and the harness refuses a
  *   second writer on its own, and runs otherwise;
  * - the harness's own refusal of a second writer holds the message as busy, asked again in two seconds;
- * - Send now on a held message goes once, keeping its retry's count rather than starting the steps again.
+ * - Send now on a held message goes once, keeping its retry's count rather than starting the steps again;
+ * - Send now on a message behind a reconnect waiting to go again sends the reconnect now too, keeping its count;
+ * - a restart reads a held message again at once when it waited on the last host's reading of a session, rather than
+ *   at the time that host gave it; a reconnect waiting so keeps no time across a restart, and its message goes on Resume.
  */
 
 async function until(test: () => boolean, message: string) {
@@ -39,6 +42,10 @@ interface Fixture {
   sent: string[]
   record: { checkpoint: string }
   busy: { left: number }
+  /** Verdicts to answer, in order, before answering resumable. */
+  plan: ResumeVerdict[]
+  /** A new host on the same journals, as a restart leaves them; the old one stopped. */
+  restart: () => Promise<void>
   close: () => Promise<void>
 }
 
@@ -50,6 +57,7 @@ async function fixture(options: { refusesSecondWriter: boolean; toolsWaitForVerd
   const sent: string[] = []
   const record = { checkpoint: "v2:closed" }
   const busy = { left: 0 }
+  const plan: ResumeVerdict[] = []
   let verdicts = 0
   let emit: NonNullable<Parameters<ProviderLiveDriver["start"]>[1]["emit"]> | undefined
   let session: LiveSessionState
@@ -90,7 +98,7 @@ async function fixture(options: { refusesSecondWriter: boolean; toolsWaitForVerd
     },
     async close() {}, async cancel() {}, async permission() {}, async setMode() {},
   }
-  const owner = new LiveConversations({
+  const host = () => new LiveConversations({
     root: join(root, "journals"), appPath: root, driver: () => driver, history: async () => null, emit: () => {},
     checkpoint: async () => record.checkpoint,
     ownProcessesClosed: async () => {
@@ -106,22 +114,27 @@ async function fixture(options: { refusesSecondWriter: boolean; toolsWaitForVerd
       verdicts += 1
       order.push("verdict")
       verdictBegun()
-      return { kind: "resumable", record: "same" }
+      return plan.shift() ?? { kind: "resumable", record: "same" }
     },
   })
-  await owner.start("codex", root, { conversationId: id })
+  const f = { owner: host() }
+  await f.owner.start("codex", root, { conversationId: id })
   // The first start had no verdict to wait for.
   verdictBegun()
-  owner.submit(id, randomUUID(), "Seed")
-  await until(() => owner.snapshot(id)?.requests[0]?.status === "completed", "the seed turn did not complete")
+  f.owner.submit(id, randomUUID(), "Seed")
+  await until(() => f.owner.snapshot(id)?.requests[0]?.status === "completed", "the seed turn did not complete")
   begun = new Promise<void>((resolve) => { verdictBegun = resolve })
-  return {
-    owner, id, order, sent, record, busy, verdicts: () => verdicts,
+  return Object.assign(f, {
+    id, order, sent, record, busy, plan, verdicts: () => verdicts,
+    restart: async () => {
+      await f.owner.stop()
+      f.owner = host()
+    },
     close: async () => {
-      await owner.stop()
+      await f.owner.stop()
       rmSync(root, { recursive: true, force: true })
     },
-  }
+  })
 }
 
 async function hibernated(f: Fixture): Promise<void> {
@@ -186,4 +199,57 @@ async function sendAndWait(f: Fixture, text: string): Promise<void> {
   } finally { await f.close() }
 }
 
-console.log("Wake ownership: Mako's own process goes first; the verdict and the tools are read side by side; the probe is skipped only after Mako's own clean close with the record untouched and the harness refusing a second writer; its refusal holds as busy for two seconds; Send now goes once and keeps its count")
+// A message held as busy, then a restart: the new host reads it again at once, not at the old host's time.
+{
+  const f = await fixture({ refusesSecondWriter: false, toolsWaitForVerdict: false })
+  try {
+    await hibernated(f)
+    f.busy.left = 1
+    const reply = randomUUID()
+    f.owner.submit(f.id, reply, "Held, then a restart")
+    const request = () => f.owner.snapshot(f.id)!.requests.find((row) => row.id === reply)!
+    await until(() => request().status === "held" && request().retry?.cause === "busy", "the refusal did not hold the message")
+    const due = request().retry!.at
+    await f.restart()
+    const moved = await f.owner.readAgainAfterRestart()
+    assert.deepEqual(moved, [f.id], "the restart brought the held message forward")
+    await until(() => request().status === "completed", "the message did not go after the restart")
+    assert.ok(Date.now() < due, "it went before the time the last host gave it")
+    assert.deepEqual(f.sent, ["Seed", "Held, then a restart"])
+  } finally { await f.close() }
+}
+
+// A reconnect held as busy, as a Windows PC's was: Send now sends it now. A restart keeps no time of its: the reconnect
+// carried no message of its own and goes, its message waits for Resume, and Resume sends it at once.
+{
+  const f = await fixture({ refusesSecondWriter: false, toolsWaitForVerdict: false })
+  try {
+    await hibernated(f)
+    // The wake reads the record as closed and hands the queue to the session's own reconnect, which finds it held.
+    f.plan.push({ kind: "closed", reason: "Fixture" }, { kind: "held", by: "another Codex process" }, { kind: "held", by: "another Codex process" })
+    const reply = randomUUID()
+    f.owner.submit(f.id, reply, "Behind a reconnect")
+    const transfer = () => f.owner.snapshot(f.id)!.control?.transfers.find((row) => row.retry)
+    await until(() => transfer()?.retry?.cause === "busy", "the reconnect did not wait as busy")
+    const first = transfer()!.retry!
+    assert.equal(first.at - first.since, BUSY_STEPS_MS[0])
+    const asked = f.verdicts()
+    f.owner.editQueued(f.id, { requestId: reply, expectedText: "Behind a reconnect", change: { kind: "resume" } })
+    await until(() => f.verdicts() > asked, "Send now didn't send the reconnect")
+    assert.ok(Date.now() < first.at, "Send now went before the reconnect's own time")
+    await until(() => transfer()?.retry?.attempt === 2, "the reconnect did not wait again, keeping its count")
+    assert.equal(transfer()!.retry!.since, first.since)
+    const due = transfer()!.retry!.at
+    await f.restart()
+    const request = () => f.owner.snapshot(f.id)!.requests.find((row) => row.id === reply)!
+    assert.equal(transfer(), undefined, "no reconnect waits for the last host's time")
+    assert.deepEqual(await f.owner.readAgainAfterRestart(), [], "nothing else waited for a time")
+    assert.equal(request().status, "held")
+    f.owner.editQueued(f.id, { requestId: reply, expectedText: "Behind a reconnect", change: { kind: "resume" } })
+    await until(() => request().status === "completed", "Resume did not send the message after the restart")
+    assert.ok(Date.now() < due, "it went before the time the last host gave the reconnect")
+    assert.deepEqual(f.sent, ["Seed", "Behind a reconnect"])
+  } finally { await f.close() }
+}
+
+console.log("Wake ownership: Mako's own process goes first; the verdict and the tools are read side by side; the probe is skipped only after Mako's own clean close with the record untouched and the harness refusing a second writer; its refusal holds as busy for two seconds; Send now goes once and keeps its count, a reconnect's too; a restart reads a held message again at once and leaves no reconnect waiting on its old time")

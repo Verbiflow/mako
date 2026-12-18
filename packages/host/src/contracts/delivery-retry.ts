@@ -79,6 +79,16 @@ export const BUSY_STEPS_MS = [2_000, 5_000, 10_000, 30_000, 60_000] as const
  */
 export const VERIFYING_STEPS_MS = [2_000, 5_000, 15_000, 30_000, 60_000] as const
 
+/**
+ * Whether a retry waits on this host's own reading of a session (who holds it, whether it reopened as saved, whether
+ * its start answered), not on something outside it: a restart or the person's Send now reads that again at once rather
+ * than keeping its time. An older build put an unanswered ownership check on ten-minute steps, and the build after it
+ * kept that time: a Windows PC's message waited nine minutes past an update whose first check answered in 29 ms.
+ */
+export function readsAgainAtOnce(cause: RetryCause): boolean {
+  return cause === "busy" || cause === "verifying" || cause === "launch-stalled"
+}
+
 const STEPS_MS = {
   "rate-limited": RETRY_STEPS_MS,
   "provider-unavailable": RETRY_STEPS_MS,

@@ -436,9 +436,19 @@ A wake reads the ownership verdict beside the launch's tools and environment rat
 continuation's reconciliation (`reconcileCut`) reuses that verdict instead of probing a second time. A restart reads
 its Fins' native origins four at a time (`ORIGINS_AT_ONCE`) rather than one after another. Their journals are still
 read in one at a time: a window the person opens goes first (`windowsDone`), and four Fin journals in flight would
-share the journal readers with it (`test-windows-first.ts`). **Send now** on a held message tries once, now, and keeps its retry count: a refusal waits the next
+share the journal readers with it (`test-windows-first.ts`).
+
+**Send now** on a held message tries once, now, and keeps its retry count: a refusal waits the next
 step. When Send now cleared the count, each press started the steps again, and twelve presses in three seconds ran
-twelve wakes that each failed at once. `test-wake-ownership.ts`, `test-native-verification-retry.ts` and
+twelve wakes that each failed at once. Behind a reconnect waiting to go again, Send now sends the reconnect now too, with its count kept; only its time
+had gated it. As a host starts, a message waiting on the last host's own reading of a session (`busy`, `verifying` or
+`launch-stalled`, `readsAgainAtOnce`) goes at once instead of at the time that host gave it
+(`readAgainAfterRestart`): its process went with that host, and a newer build may read it otherwise. On a Windows PC an
+older build's ten-minute step outlived the update that fixed its check, and the message waited nine more minutes for a
+check that then answered in 29 ms. A limit's reset, a network's, a provider's and the keychain's waits, and a time the
+person chose, keep theirs. A reconnect with no message of its own keeps no time across a restart: it goes, and its
+message waits for Resume.
+`test-wake-ownership.ts`, `test-delivery-retry.ts`, `test-native-verification-retry.ts` and
 `test-recovery-probe-scope.ts` hold these rules.
 
 ## Confirmed compaction failure

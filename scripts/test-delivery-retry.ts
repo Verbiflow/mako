@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { BUSY_STEPS_MS, GIVE_UP_MS, nextRetry, RETRY_STEPS_MS, retryWords, transientCause, VERIFYING_STEPS_MS, type RetryCause } from "@mako/host/contracts/delivery-retry"
+import { BUSY_STEPS_MS, GIVE_UP_MS, nextRetry, readsAgainAtOnce, RETRY_STEPS_MS, retryWords, transientCause, VERIFYING_STEPS_MS, type RetryCause } from "@mako/host/contracts/delivery-retry"
 import { NATIVE_VERIFICATION_WAITING } from "@mako/host/contracts/native-verification-message"
 import { COOLDOWN_STEPS_MS, THROTTLE_OUTLIVES_MS } from "@mako/host/contracts/limit-cooldown"
 import { classifyProviderText } from "@mako/host/contracts/provider-failure"
@@ -179,6 +179,9 @@ try {
       assert.equal(transientCause(NATIVE_VERIFICATION_WAITING, "resume-failed", false, { kind: "resume-failed", source: "host" }), "verifying", "a reopened session not yet confirmed waits as one, not as a stalled start")
       assert.match(retryWords({ cause: "verifying" }, "Codex"), /confirming Codex reopened this session/)
       assert.match(retryWords({ cause: "busy" }, "Codex"), /another program has this Codex session open/)
+      // A restart or Send now reads again at once only what waited on this host's own reading of a session.
+      const again = (["rate-limited", "provider-unavailable", "network", "launch-stalled", "busy", "keychain", "verifying"] as const satisfies readonly RetryCause[]).filter(readsAgainAtOnce)
+      assert.deepEqual(again, ["launch-stalled", "busy", "verifying"], "a limit's reset, a network's, a provider's and the keychain's waits keep their times")
     }
     // Every cause but a limit ends: past its bound the message fails with its card. A limit waits with the person's
     // one-click ways on above the composer, so it never waits unseen.
