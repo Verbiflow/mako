@@ -179,7 +179,7 @@ for (const reason of ["pressure", "hidden edit", "release", "idle", "enrollment"
       calls.push(input.kind)
       const frame = await reader.read(key.conversation, input, async () => current, undefined, undefined, undefined, undefined, "fixture")
       if (calls.length > 1 && input.kind === "snapshot") {
-        asked = typeof input.prefix === "string"
+        asked = input.prefix !== true && input.prefix !== undefined
         confirmed = asked && frame.prefix?.prior === input.prefix
       }
       return frame
