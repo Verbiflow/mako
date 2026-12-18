@@ -260,9 +260,14 @@ try {
   assert.match((await run()).checkouts[0]!.skip ?? "", /Another retirement/)
   await rmdir(join(root, "settings.json.lock"))
   await rm(join(path, "node_modules"), { recursive: true })
-  await symlink(join(root, "replaced-install"), join(path, "node_modules"))
+  // A directory junction exercises the shared-install guard on Windows without elevated link privileges.
+  const shared = join(root, "replaced-install")
+  const sentinel = join(shared, "keep.txt")
+  await writeFile(sentinel, "shared")
+  await symlink(shared, join(path, "node_modules"), process.platform === "win32" ? "junction" : "dir")
   assert.match((await plan()).packageSkip ?? "", /shared or linked/)
   await rm(join(path, "node_modules"))
+  assert.equal(await readFile(sentinel, "utf8"), "shared")
   uses = 0
   onUse = async () => { if (++uses === 2) finished = undefined }
   assert.match((await plan()).skip ?? "", /resumed/)
