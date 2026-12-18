@@ -14,11 +14,25 @@ tool does, and an agent asks the person only for a decision that's theirs (its q
 
 `packages/host/src/contracts/access.ts` is the one ladder: plan, chat, ask, edits, auto,
 full, deny. A provider mode carries the tier it implements (`access`) and who
-makes it true (`enforcement`): the provider itself or a native launch setting.
+makes it true (`enforcement`): the provider itself, a native launch setting,
+or, in one declared case, Mako answering (`mako`, below).
 The picker orders by tier and shows the provider's own name beside it. Never
 show a tier nobody enforces. Mako selects native policy and forwards the user's
 answers; it must not implement a replacement tool-classification/approval policy.
 `hostAccessDecision` and host-enforced mode declarations have been removed.
+
+One placement is Mako's answering, and it classifies nothing: a harness that
+declares `answered` (`AcpAccessPolicy.answered`) for a tier runs that tier in
+the native mode it names, and Mako allows each of the harness's own tool
+requests itself (`acpAnsweredRequest`). Only Antigravity does, for Full access:
+agy has no session mode that asks nothing, and its
+`--dangerously-skip-permissions` holds for a whole process, so Full access runs
+in its Accept edits and Mako picks the request's own allow option, once, for
+every request whose answers are only allow and reject. It never answers a
+question, a plan approval (`implementsPlan`), agy's `interaction_` calls (which
+put something to the person), or a request with any other kind of answer; those
+reach the person as cards at Full access too. The mode says so in the picker
+("Mako approves each request", `enforcement: "mako"`).
 Legacy journal modes are filtered on read without deleting saved history. A mode id of the form
 `access:<tier>` is Mako's normalized selection id; anything else is the provider's own.
 
