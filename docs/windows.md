@@ -36,6 +36,10 @@ query (`windowsProcessesNamed`), which OpenCode and Grok use. Windows reads
 no process's list of open files, so activity in Sessions Mako didn't start
 isn't shown there.
 
+Devin's lock files haven't been seen on Windows. With no `devin.exe`
+running, nothing can hold a Devin Session and it reopens. While one runs,
+its Sessions wait.
+
 ## A checkout from Mac to Windows and back
 
 `device-roundtrip.yml` passes a synthetic Git checkpoint and Thread handoff
