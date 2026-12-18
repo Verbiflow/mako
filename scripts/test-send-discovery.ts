@@ -729,6 +729,29 @@ try {
       unregister()
     }
   }
+  // A harness that can't list its models says whether it's a sign-in away: signed in here, asking again is what's left.
+  {
+    const id = "listing-failure-test"
+    let signedIn = false
+    const unregister = providerHost.profiles.register({
+      provider: id, label: "Listing", defaults: { work: [] }, transport: "sdk", cacheKey: () => `listing-${signedIn}`,
+      load: async () => { throw new Error("The harness's API does not belong to the launched process") },
+    })
+    const asked = mock.method(providerHost.accounts, "signedIn", async (harness: string) => harness === id && signedIn)
+    try {
+      const out = await profiles.get(id, true, workspace("never"))
+      assert.equal(out.available, false)
+      assert.equal(out.listingFailed, undefined, "signed out, it's a sign-in away")
+      signedIn = true
+      const failed = await profiles.get(id, true, workspace("never"))
+      assert.equal(failed.available, false)
+      assert.equal(failed.listingFailed, true, "signed in, it says the listing failed")
+      assert.match(failed.error ?? "", /does not belong/)
+    } finally {
+      asked.mock.restore()
+      unregister()
+    }
+  }
   console.log(
     "Send discovery: a window's start, the heartbeat, a send and a Fin's start read what is held (memory, disk, the account's list) and discover nothing; the picker asks once; nothing crosses accounts; a runtime change is one discovery; failures back off; a send in a new folder launches on what the folder configures (parsed, lent by a worktree with the same project file, or discovered); a project's own models are its own; option validation, concurrent launches, aliases and the revision fence are preserved"
   )

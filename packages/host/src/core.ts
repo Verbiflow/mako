@@ -1668,6 +1668,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
               ...options,
               accounts: providerHost.accounts,
               capabilities: providerHost.accountCapabilities,
+              // Read behind whatever is starting, once it's idle (`HarnessProfiles.refresh`).
+              arrived: (harness) => void harnesses.profiles.refresh(harness).catch(() => undefined),
             })
             signInsInStep = () => sync.inStep()
             return sync

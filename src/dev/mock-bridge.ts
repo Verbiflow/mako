@@ -983,7 +983,10 @@ export function installMockBridge() {
   // The host gives every profile Mako's default for new conversations.
   const profiles = () =>
     MOCK_PROFILES.map((profile) => ({ ...profile, settings: workDefault(fixtureHarnesses.find((entry) => entry.provider === profile.id)?.defaults, profile.models) ?? profile.settings })).map((profile) =>
-      scene === "setup-fallback" && profile.id === "codex" ? { ...profile, available: false, error: "Not signed in" } : profile
+      scene === "setup-fallback" && profile.id === "codex" ? { ...profile, available: false, error: "Not signed in" }
+        // `?app=listing-failed`: OpenCode is signed in and its models didn't load, as on Windows before its pid check took the job helper.
+        : scene === "listing-failed" && profile.id === "opencode" ? { ...profile, available: false, models: [], listingFailed: true as const, error: "OpenCode API does not belong to the launched process" }
+        : profile
     )
   /** A scripted turn's next updates, delivered the way the host batches them. */
   /** A prompt names the harness it went to, as the host's dispatch stamps it, so each turn keeps its own agent's name after a switch. */

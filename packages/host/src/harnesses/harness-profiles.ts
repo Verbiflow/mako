@@ -648,9 +648,10 @@ export class HarnessProfiles {
         // picker keeps them and says the refresh failed, and a send validates
         // against them while the refresh is retried behind it.
         const last = await this.lastDiscoveredProfile(scope)
+        // With none, whether the harness has a sign-in here says what the person can do: sign in, or ask again.
         profile = last
           ? { ...last, pending: false, configurationError: `${message} Showing the last discovered settings.` }
-          : unavailableProviderProfile(loader, message)
+          : unavailableProviderProfile(loader, message, await this.host.accounts.signedIn(loader.provider).catch(() => false))
       }
       this.assertRevision(loader.provider, revision)
       const loadedAt = Date.now()

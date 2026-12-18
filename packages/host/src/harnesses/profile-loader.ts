@@ -96,11 +96,11 @@ export function withWorkDefault(profile: HarnessProfile, defaults: HarnessDefaul
 
 export function unavailableProviderProfile(
   loader: ProviderProfileLoader,
-  error: string
+  error: string,
+  signedIn = false
 ): HarnessProfile {
-  // The composer will only say "Model unavailable"; the reason lives here.
-  hostWarn("discovery", "provider profile unavailable", { harness: loader.provider, error })
-  return {
+  hostWarn("discovery", "provider profile unavailable", { harness: loader.provider, error, signedIn })
+  const profile: HarnessProfile = {
     id: loader.provider,
     label: loader.label,
     available: false,
@@ -108,6 +108,8 @@ export function unavailableProviderProfile(
     models: [],
     error,
   }
+  if (signedIn) profile.listingFailed = true
+  return profile
 }
 
 /** Discovery has not answered yet. Never persisted; replaced by the first real load. */

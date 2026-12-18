@@ -174,6 +174,11 @@ function inUse(capability: ProviderAccountCapability | undefined, accounts: read
   return active[0] ?? (accounts.length === 1 ? accounts[0] : undefined)
 }
 
+/** An account a run can use now: its credentials are there, it isn't signed out, and it isn't being removed. */
+function usableAccount(account: HarnessAccount): boolean {
+  return !account.missing && !account.signedOut && !account.removing
+}
+
 export class HarnessAccounts {
   /** Where this host keeps accounts, their selection and their leases. */
   readonly root: AccountRoot
@@ -225,11 +230,17 @@ export class HarnessAccounts {
     return accounts
   }
 
+  /** Whether `harness` has a sign-in here to run on: an active account it can use. */
+  async signedIn(harness: string): Promise<boolean> {
+    const capability = this.capabilities.get(harness)
+    if (!capability) return false
+    return (await this.capabilityAccounts(capability)).some((account) => account.active && usableAccount(account))
+  }
+
   /** A move can pin the CLI login even when another account is selected. */
   async deviceAccountReady(harness: string, name: string): Promise<boolean> {
     const capability = this.capabilities.get(harness)
-    return capability?.mode === "selectable" && (await this.capabilityAccounts(capability)).some((account) =>
-      account.name === name && !account.missing && !account.removing && !account.signedOut)
+    return capability?.mode === "selectable" && (await this.capabilityAccounts(capability)).some((account) => account.name === name && usableAccount(account))
   }
 
   async catalog(): Promise<AccountCatalog> {
