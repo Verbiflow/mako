@@ -51,7 +51,8 @@ export interface SaveStats {
 
 const MIB = 1024 * 1024
 const PAGE_BYTES = MIB / 2
-const RECLAIM_PAGES = 8
+const COPY_BYTES = 4 * MIB
+const COPY_PAGES = 64
 const FILE_BYTES = 512 * MIB
 
 class PinnedLog extends Error {}
@@ -82,7 +83,6 @@ interface SavedPage {
   stamp: string
   pages: number
   next?: Earlier
-  reclaim?: true
   headBytes?: number
 }
 
@@ -185,36 +185,30 @@ export class PeerReadingStore {
           AND NOT EXISTS (SELECT 1 FROM outputs WHERE account=OLD.account AND sha=OLD.sha);
       END;
     `)
-    // Old copies stopped at 64 pages or 4 MiB, sometimes calling a suffix complete.
-    // Keep the exact boundary. A fresh owner head must match before any continuation.
-    const legacy = this.#db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pages'").get()
-    const bounded = this.#db.prepare("SELECT 1 FROM pragma_table_info('copies') WHERE name='bounded'").get()
-    if (!bounded || legacy || !this.#db.prepare("PRAGMA user_version").get()?.user_version) {
-      this.#write(() => {
-        if (!bounded) this.#db.exec("ALTER TABLE copies ADD COLUMN bounded INTEGER NOT NULL DEFAULT 0")
-        if (legacy) this.#db.exec("ALTER TABLE pages RENAME TO page_bodies")
-        // Older builds address pages by distance from the newest page. Exclude any old
-        // generation awaiting reclamation from that view too.
-        this.#db.exec(`
-          UPDATE copies SET complete=0, bounded=0 WHERE (complete=1 OR bounded=1) AND (blocks>0 OR base>0);
-          CREATE TABLE IF NOT EXISTS discarded (
-            id TEXT PRIMARY KEY REFERENCES copies(id) ON DELETE CASCADE, start INTEGER NOT NULL
-          ) WITHOUT ROWID;
-          DROP VIEW IF EXISTS pages;
-          CREATE VIEW pages AS SELECT p.id, p.tail - (SELECT min(tail) FROM page_bodies WHERE id=p.id) AS tail, p.body
-            FROM page_bodies p WHERE NOT EXISTS (SELECT 1 FROM discarded d WHERE d.id=p.id AND p.tail>=d.start);
-          CREATE TRIGGER insert_page INSTEAD OF INSERT ON pages BEGIN
-            INSERT INTO page_bodies VALUES(NEW.id, NEW.tail + coalesce((SELECT min(tail) FROM page_bodies WHERE id=NEW.id),0), NEW.body);
-          END;
-          CREATE TRIGGER update_page INSTEAD OF UPDATE OF body ON pages BEGIN
-            UPDATE page_bodies SET body=NEW.body WHERE id=OLD.id AND tail=OLD.tail + (SELECT min(tail) FROM page_bodies WHERE id=OLD.id);
-          END;
-          PRAGMA user_version=1;
-        `)
-      })
-    }
+    // Keep older bodies at fixed coordinates. The first row is the origin,
+    // so moving a head costs no UPDATE of the rows behind it. A metadata-only
+    // rename and a writable view keep the previous build's tail coordinates.
+    if (this.#db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pages'").get())
+      this.#write(() => this.#db.exec(`
+        ALTER TABLE pages RENAME TO page_bodies;
+        CREATE VIEW pages AS SELECT p.id, p.tail - (SELECT min(tail) FROM page_bodies WHERE id=p.id) AS tail, p.body
+          FROM page_bodies p;
+        CREATE TRIGGER insert_page INSTEAD OF INSERT ON pages BEGIN
+          INSERT INTO page_bodies VALUES(NEW.id, NEW.tail + coalesce((SELECT min(tail) FROM page_bodies WHERE id=NEW.id),0), NEW.body);
+        END;
+        CREATE TRIGGER update_page INSTEAD OF UPDATE OF body ON pages BEGIN
+          UPDATE page_bodies SET body=NEW.body WHERE id=OLD.id AND tail=OLD.tail + (SELECT min(tail) FROM page_bodies WHERE id=OLD.id);
+        END;
+      `))
     this.#db.exec(`CREATE TEMP VIEW readable AS SELECT * FROM copies
       WHERE retired=0 AND NOT EXISTS (SELECT 1 FROM access.pending p WHERE p.id=copies.id)`)
+    // Older stores called the last permitted page complete even with an owner cursor.
+    if (!this.#db.prepare("SELECT 1 FROM pragma_table_info('copies') WHERE name='bounded'").get()) {
+      this.#write(() => this.#db.exec(`
+        ALTER TABLE copies ADD COLUMN bounded INTEGER NOT NULL DEFAULT 0;
+        UPDATE copies SET complete=0, bounded=1 WHERE complete=1 AND (blocks>0 OR base>0);
+      `))
+    }
   }
 
   /** Keep the newest passive references without displacing explicit opens. Charge one body per
@@ -452,37 +446,13 @@ export class PeerReadingStore {
     } finally { this.#db.exec("DROP TABLE missing") }
   }
 
-  // A withdrawal closes every cursor immediately. Never cascade a long transcript
-  // through one synchronous DELETE, even on expiry or replacement.
-  #discard(id: string, start: number): boolean {
-    const removed = this.#db.prepare(`DELETE FROM page_bodies WHERE rowid IN
-      (SELECT rowid FROM page_bodies WHERE id=? AND tail>=? ORDER BY tail DESC LIMIT ?)`)
-      .run(id, start, RECLAIM_PAGES)
-    return removed.changes === RECLAIM_PAGES
-  }
-
-  #expire(id: string): void {
-    this.#resetOffers()
-    this.#write(() => {
-      if (this.#discard(id, Number.MIN_SAFE_INTEGER)) this.#retire(id)
-      else this.#db.prepare("DELETE FROM copies WHERE id=?").run(id)
-    })
-  }
-
-  /** Drain at most one batch per turn. Work and open readers delay expiry. Withdrawal never waits. */
+  /** Drain at most one copy per turn. Work and open readers delay expiry. Withdrawal never waits. */
   prune(cutoff: number, held: ReadonlySet<string>, working: ReadonlySet<string>): number | undefined {
     this.#checkLog()
     const retired = this.#db.prepare("SELECT id FROM copies WHERE retired=1 LIMIT 1").get()
     if (retired) {
-      this.#expire(String(retired.id))
-      return 0
-    }
-    const old = this.#db.prepare("SELECT id,start FROM discarded LIMIT 1").get()
-    if (old) {
-      this.#write(() => {
-        if (!this.#discard(String(old.id), Number(old.start)))
-          this.#db.prepare("DELETE FROM discarded WHERE id=? AND start=?").run(old.id, old.start)
-      })
+      this.#resetOffers()
+      this.#db.prepare("DELETE FROM copies WHERE id=?").run(retired.id)
       return 0
     }
     const output = this.#db.prepare("SELECT rowid,at FROM outputs ORDER BY at LIMIT 1").get()
@@ -495,7 +465,8 @@ export class PeerReadingStore {
       .all(held.size + working.size + 1).find(({ id }) => !held.has(String(id)) && !working.has(String(id)))
     if (!first) return output && Number(output.at)
     if (Number(first.activity) >= cutoff) return Math.min(Number(first.activity), output ? Number(output.at) : Infinity)
-    this.#expire(String(first.id))
+    this.#resetOffers()
+    this.#db.prepare("DELETE FROM copies WHERE id=?").run(first.id)
     return 0
   }
 
@@ -512,13 +483,10 @@ export class PeerReadingStore {
     return row && Head.parse(row)
   }
 
-  /** Keep half the file for heads. A long copy also leaves room in the older half
-   * for another copy its size, including an allowance for tiny indexed pages. */
-  room(earlier: boolean, held?: Pick<Head, "bytes" | "pages">): boolean {
+  /** Leave half the file for newest pages when filling older history. Never evict another recent copy for space. */
+  room(earlier: boolean): boolean {
     const used = Number(this.#db.prepare("PRAGMA page_count").get()?.page_count) * 4096
-    if (!earlier) return used < FILE_BYTES - MIB
-    const share = held ? held.bytes + held.pages * 512 : 0
-    return used + share + 2 * PAGE_BYTES < FILE_BYTES / 2
+    return used < (earlier ? FILE_BYTES / 2 : FILE_BYTES - MIB)
   }
 
   // Read just the old head and, when it fits, the adjacent short page. The
@@ -536,7 +504,7 @@ export class PeerReadingStore {
     let total = held.total + count
     let blocks = held.blocks
     if (held.pages > 1) {
-      const third = held.pages > 2 ? this.#db.prepare("SELECT tail FROM page_bodies WHERE id=? ORDER BY tail LIMIT 1 OFFSET 2").get(id) : undefined
+      const third = this.#db.prepare("SELECT tail FROM page_bodies WHERE id=? ORDER BY tail LIMIT 1 OFFSET 2").get(id)
       const length = Number(third?.tail ?? first.tail + held.total) - first.tail - PAGE_ITEMS
       if (length + count <= PAGE_ITEMS) {
         const second = Stored.parse(this.#db.prepare("SELECT tail,body FROM page_bodies WHERE id=? AND tail=?").get(id, first.tail + PAGE_ITEMS))
@@ -554,9 +522,9 @@ export class PeerReadingStore {
     const merge = pages === held.pages
     bytes += Buffer.byteLength(body)
     let drop: number | undefined
-    if (!this.room(true, held)) {
+    if (pages > COPY_PAGES || bytes > COPY_BYTES) {
       // Free at most one oldest row. A native page is never part of this span.
-      const last = Stored.parse(this.#db.prepare("SELECT tail,body FROM page_bodies WHERE id=? AND tail<? ORDER BY tail DESC LIMIT 1").get(id, first.tail + held.total))
+      const last = Stored.parse(this.#db.prepare("SELECT tail,body FROM page_bodies WHERE id=? ORDER BY tail DESC LIMIT 1").get(id))
       if (!last || last.tail <= first.tail + (merge ? PAGE_ITEMS : 0)) return
       const removed = Entries.parse(JSON.parse(last.body)).length
       if (last.tail + removed !== first.tail + held.total) return
@@ -566,7 +534,7 @@ export class PeerReadingStore {
       bytes -= Buffer.byteLength(last.body)
       pages--
     }
-    if (Buffer.byteLength(body) > PAGE_BYTES) return
+    if (bytes > COPY_BYTES || Buffer.byteLength(body) > PAGE_BYTES) return
     return { origin, tail, body, pages, total, blocks, bytes, merge, drop }
   }
 
@@ -597,23 +565,22 @@ export class PeerReadingStore {
     // neither explicit nor passive file references can cross this change.
     const count = prefix?.displaced ?? 0
     if (prefix && first && identity?.epoch && held?.epoch === identity.epoch && identity.revision > held.version &&
-        held.stamp === prefix.stamp && held.pages === prefix.pages && (held.pages > 1 || count > 0) &&
+        held.stamp === prefix.stamp && held.pages === prefix.pages && (held.pages > 1 || count > 0) && !held.complete &&
         !page.outputs && page.next && held.base === base && held.blocks < blocks && page.entries.length === PAGE_ITEMS &&
         count <= PAGE_ITEMS && held.total === PAGE_ITEMS + blocks - count - held.blocks && bytes <= PAGE_BYTES) {
       if (!this.room(false)) return skip("disk")
       const replaced = held.bytes - prefix.headBytes + bytes
       const shift = count ? this.#shift(id, held, count, replaced) : undefined
-      if (shift || !count) {
+      if (shift || !count && replaced <= COPY_BYTES) {
         const stamp = randomUUID()
         const { pages, total, blocks: cursor } = shift ?? held
         const size = shift?.bytes ?? replaced
-        const complete = !!held.complete && shift?.drop === undefined
-        const bounded = !!held.bounded && shift?.drop === undefined
+        const bounded = !!held.bounded || size === COPY_BYTES || pages === COPY_PAGES
         const ok = this.#write(() => {
-          const updated = this.#db.prepare(`UPDATE copies SET stamp=?, at=?, activity=?, first=?, revision=?, version=?, bytes=?, bounded=?, complete=?,
+          const updated = this.#db.prepare(`UPDATE copies SET stamp=?, at=?, activity=?, first=?, revision=?, version=?, bytes=?, bounded=?,
             pages=?, total=?, blocks=? WHERE id=? AND stamp=? AND pages=? AND retired=0
             AND NOT EXISTS (SELECT 1 FROM access.pending WHERE id=?) AND NOT EXISTS (SELECT 1 FROM refusals WHERE id=?)`)
-            .run(stamp, now, row.activity, first, readingRevision(row), identity.revision, size, Number(bounded), Number(complete), pages, total, cursor,
+            .run(stamp, now, row.activity, first, readingRevision(row), identity.revision, size, Number(bounded), pages, total, cursor,
               id, held.stamp, held.pages, id, id)
           if (!updated.changes) return false
           this.#db.prepare("DELETE FROM outputs WHERE id=? OR producer=?").run(id, id)
@@ -633,28 +600,28 @@ export class PeerReadingStore {
           stats.reused = true
           stats.pages = pages
           stats.entries = total
-          stats.complete = complete
+          stats.complete = false
           stats.bounded = bounded
         }
-        return { stamp, pages, headBytes: bytes, next: bounded || complete ? undefined : { ...page.next, before: { blocks: cursor, base } } }
+        return { stamp, pages, headBytes: bytes, next: bounded ? undefined : { ...page.next, before: { blocks: cursor, base } } }
       }
     }
     const previous = identity ? undefined : held
     const size = (previous?.bytes ?? 0) + bytes
     const pages = (previous?.pages ?? 0) + 1
-    if (!reuse && bytes > PAGE_BYTES) {
-      // An oversized page won't improve on reconnect. Disk pressure, by contrast, can clear.
+    if (!reuse && (bytes > PAGE_BYTES || size > COPY_BYTES || pages > COPY_PAGES)) {
+      // A per-copy limit won't improve on reconnect. Disk pressure, by contrast, can clear.
       if (previous) {
         this.#checkLog()
-        this.#db.prepare("UPDATE copies SET bounded=1 WHERE id=? AND stamp=? AND blocks=? AND base=? AND complete=0")
-          .run(id, previous.stamp, previous.blocks, previous.base)
+        this.#db.prepare("UPDATE copies SET bounded=1 WHERE id=? AND stamp=?").run(id, previous.stamp)
       }
       return skip("limit")
     }
-    if (!reuse && !this.room(!!previous, previous)) return skip("disk")
+    if (!reuse && !this.room(!!previous)) return skip("disk")
+    const bounded = !!page.next && (pages >= COPY_PAGES || size >= COPY_BYTES)
     const next = reuse
       ? page.next && !reuse.complete && !reuse.bounded ? { ...page.next, before: { blocks: reuse.blocks, base: reuse.base } } : undefined
-      : page.next
+      : bounded ? undefined : page.next
     const tail = previous?.total ?? 0
     const total = tail + page.entries.length
     const version = reuse?.stamp ?? previous?.stamp ?? randomUUID()
@@ -662,50 +629,30 @@ export class PeerReadingStore {
     // copy can fill empty space, never evict a file someone opened.
     const incoming = identity && enrollment && page.outputs && row.activity >= now - SYNC_WINDOW_MS && row.activity > this.#floor &&
         (!reuse || this.room(false)) ? this.#incoming(row, enrollment, page.outputs, reuse && id) : []
-    let reclaim = false
     const written = this.#write(() => {
       // A second window can replace or withdraw the copy while we prepare
       // the head, including when a shift falls back to a fresh first page.
       if (identity) {
         const current = this.#db.prepare("SELECT stamp,pages FROM readable WHERE id=?").get(id)
-        if (current?.stamp !== held?.stamp || current?.pages !== held?.pages ||
-            !held && this.#db.prepare("SELECT 1 FROM access.pending WHERE id=?").get(id)) return false
+        if (current?.stamp !== held?.stamp || current?.pages !== held?.pages) return false
       }
       if (reuse) {
         this.#db.prepare("UPDATE copies SET revision=?, activity=? WHERE id=?").run(readingRevision(row), row.activity, id)
       } else if (identity && first) {
-        // Leave space below the old origin for the entire incoming generation.
-        // Appends move the origin left, while backfill occupies the reserved span.
-        // Replacing a long history updates only its header and the first page.
-        const old = this.#db.prepare(`SELECT tail FROM page_bodies WHERE id=? AND EXISTS
-          (SELECT 1 FROM page_bodies WHERE id=? LIMIT 1 OFFSET ?) ORDER BY tail LIMIT 1`).get(id, id, RECLAIM_PAGES)
-        if (old) {
-          const origin = Number(old.tail) - Math.max(1, total + blocks + base)
-          if (!Number.isSafeInteger(origin)) return false
-          this.#db.prepare("DELETE FROM outputs WHERE id=? OR producer=?").run(id, id)
-          this.#db.prepare(`UPDATE copies SET activity=?,stamp=?,at=?,total=?,bytes=?,pages=1,first=?,blocks=?,base=?,
-            revision=?,epoch=?,version=?,complete=?,bounded=0,retired=0 WHERE id=?`)
-            .run(row.activity, version, now, total, size, first, blocks, base, readingRevision(row), identity.epoch ?? null,
-              identity.revision, Number(!page.next), id)
-          this.#db.prepare("INSERT INTO page_bodies VALUES(?,?,?)").run(id, origin, body)
-          this.#db.prepare("INSERT OR REPLACE INTO discarded VALUES(?,?)").run(id, old.tail)
-          reclaim = true
-        } else {
-          this.#db.prepare(`INSERT OR REPLACE INTO copies
-            (id,account,device,activity,stamp,at,total,bytes,pages,first,blocks,base,revision,epoch,version,complete) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-            .run(id, digest(row.account), digest(row.device), row.activity, version, now, total, size, pages, first, blocks, base,
-              readingRevision(row), identity.epoch ?? null, identity.revision, Number(!page.next))
-        }
+        this.#db.prepare(`INSERT OR REPLACE INTO copies
+          (id,account,device,activity,stamp,at,total,bytes,pages,first,blocks,base,revision,epoch,version,complete,bounded) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+          .run(id, digest(row.account), digest(row.device), row.activity, version, now, total, size, pages, first, blocks, base,
+            readingRevision(row), identity.epoch ?? null, identity.revision, Number(!page.next), Number(bounded))
       } else if (previous) {
         // Compare again in the write transaction so a concurrent append or
         // withdrawal cannot land between validation and insertion of the body.
-        const updated = this.#db.prepare(`UPDATE copies SET total=?, bytes=?, pages=?, blocks=?, base=?, complete=?
+        const updated = this.#db.prepare(`UPDATE copies SET total=?, bytes=?, pages=?, blocks=?, base=?, complete=?, bounded=?
           WHERE id=? AND stamp=? AND blocks=? AND base=? AND retired=0 AND bounded=0 AND complete=0
           AND NOT EXISTS (SELECT 1 FROM access.pending WHERE id=?)`)
-          .run(total, size, pages, blocks, base, Number(!page.next), id, previous.stamp, previous.blocks, previous.base, id)
+          .run(total, size, pages, blocks, base, Number(!page.next), Number(bounded), id, previous.stamp, previous.blocks, previous.base, id)
         if (!updated.changes) return false
       } else return false
-      if (!reuse && !reclaim) this.#db.prepare("INSERT INTO pages VALUES (?,?,?)").run(id, tail, body)
+      if (!reuse) this.#db.prepare("INSERT INTO pages VALUES (?,?,?)").run(id, tail, body)
       for (const file of incoming) {
         this.#db.prepare("INSERT OR IGNORE INTO output_bytes VALUES (?,?,?)").run(file.account, file.sha, file.bytes)
         this.#db.prepare("INSERT INTO outputs VALUES (?,?,?,?,?,?,NULL)").run(id, file.name, file.account, file.sha, file.mime, now)
@@ -731,11 +678,11 @@ export class PeerReadingStore {
       stats.pages = reuse?.pages ?? pages
       stats.entries = reuse?.total ?? total
       stats.complete = reuse ? !!reuse.complete : !page.next
-      stats.bounded = !!reuse?.bounded
+      stats.bounded = reuse ? !!reuse.bounded : bounded
     }
     // A prior generation restored by another reader has no local evidence
     // for its older pages. Only start tracking from a single fresh head.
-    return { stamp: version, next, reclaim: reclaim || undefined, pages: reuse?.pages ?? pages, headBytes: identity && (!reuse || reuse.pages === 1) ? bytes : undefined }
+    return { stamp: version, next, pages: reuse?.pages ?? pages, headBytes: identity && (!reuse || reuse.pages === 1) ? bytes : undefined }
   }
 
   #incoming(row: PeerReadingRow, enrollment: string, outputs: NonNullable<PeerPage["outputs"]>, reuse?: string) {
@@ -763,7 +710,6 @@ export class PeerReadingStore {
     const row = this.#db.prepare(`SELECT body,tail-(SELECT min(tail) FROM page_bodies WHERE id=?) AS tail
       FROM page_bodies JOIN readable USING(id)
       WHERE id=? AND stamp=? AND tail<=?+(SELECT min(tail) FROM page_bodies WHERE id=?)
-        AND NOT EXISTS (SELECT 1 FROM discarded d WHERE d.id=page_bodies.id AND page_bodies.tail>=d.start)
       ORDER BY page_bodies.tail DESC LIMIT 1`).get(id, id, head.stamp, offset, id)
     const stored = Stored.parse(row)
     if (!stored) return null

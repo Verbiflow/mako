@@ -135,7 +135,6 @@ interface CopyView {
   snapshot: LiveSnapshot
   source: CopySource
   used: number
-  positions?: Map<string, number>
 }
 
 /** How a call to a conversation whose device is off is answered, by whoever reads its copy. */
@@ -201,29 +200,18 @@ export class CopyHistory {
     if (!view || view.id !== id) throw new Error(HISTORY_VIEW_EXPIRED)
     this.#touch(input.token, view)
     if (input.kind === "earlier") {
-      if (view.positions) {
-        const slice = await this.#slice(view, input.token, input.before.base)
-        return historyPage(input.token, slice, input.before, this.#versions)
-      }
       await this.#reach(view, input.before.base === view.snapshot.base?.start ? input.before.base - 1 : input.before.base)
       return historyPage(input.token, view.snapshot, input.before, this.#versions)
     }
     if (input.kind === "range") {
-      if (view.positions) {
-        const slice = await this.#slice(view, input.token, input.to.base, input.from.base)
-        return historyRange(input.token, slice, input.from, input.to, this.#versions)
-      }
       await this.#reach(view, input.from.base)
       return historyRange(input.token, view.snapshot, input.from, input.to, this.#versions)
     }
     if (input.kind === "original") throw new Error(copyRefusals.original(call.where))
     if (input.at.kind === "live") throw new Error("That retained history item is unavailable.")
+    // The view holds each entry of the pages it served whole, as its copy has it: what a page cut, `detail` reads here.
     const entryId = input.at.id
-    const base = view.snapshot.base
-    const head = view.positions && base?.entries.findIndex(entry => entry.id === entryId)
-    const position = view.positions?.get(entryId) ?? (head !== undefined && head >= 0 ? base!.start + head : undefined)
-    const saved = position === undefined ? base : (await this.#slice(view, input.token, position + 1, position)).base
-    const held = saved?.entries.find((entry) => entry.id === entryId)
+    const held = view.snapshot.base?.entries.find((entry) => entry.id === entryId)
     if (!held) throw new Error("That retained history item is unavailable.")
     if (isPartial(held)) throw new Error(`The whole of this output isn't in ${call.where}'s copy: it's read there once it's back.`)
     return held.type === "tool" ? { ...held, historyVersion: this.#versions.of(held) } : held
@@ -242,58 +230,14 @@ export class CopyHistory {
   }
 
   /** A capture held as a view, and its newest page (back to `from`, when a window held that far) as the snapshot answered. */
-  async #capture(captured: CopyCapture, from?: LiveHistoryCursor): Promise<LiveSnapshot> {
+  #capture(captured: CopyCapture, from?: LiveHistoryCursor): LiveSnapshot {
     const { snapshot, source } = captured
     const held = [...this.#views].find(([, view]) => view.id === snapshot.session.id && view.snapshot.epoch === snapshot.epoch && view.snapshot.revision === snapshot.revision && sameListing(view.snapshot, snapshot))
     const token = held?.[0] ?? crypto.randomUUID()
-    const view: CopyView = held?.[1] ?? { id: snapshot.session.id, snapshot, source, used: Date.now(),
-      positions: snapshot.base?.translator === "peer" ? new Map() : undefined }
+    const view = held?.[1] ?? { id: snapshot.session.id, snapshot, source, used: Date.now() }
     this.#touch(token, view)
     for (const [stale] of [...this.#views].slice(0, Math.max(0, this.#views.size - COPY_VIEWS))) this.#views.delete(stale)
-    const base = view.snapshot.base
-    const current = held && view.positions && from && base && from.base < base.start
-      ? await this.#slice(view, token, base.total, from.base, true) : view.snapshot
-    return historyCapture(token, current, this.#versions, from)
-  }
-
-  /** Peer pages support indexed reads. Keep the head and recent detail coordinates,
-   * never the growing array of every page a reader has scrolled past. */
-  async #slice(view: CopyView, token: string, end: number, from?: number, refresh = false): Promise<LiveSnapshot> {
-    const base = view.snapshot.base
-    if (!base || end > base.total || end <= (from ?? 0)) throw new Error("Invalid saved history range")
-    const parts: ThreadPage["entries"][] = []
-    let before = end
-    let chars = 0
-    do {
-      const limit = Math.min(COPY_PAGE, before - (from ?? 0))
-      const page = await view.source.page(before, limit)
-      if (!page || this.#views.get(token) !== view || page.header.stamp !== base.ref.revision || page.total !== base.total ||
-          !page.entries.length || page.entries.length > limit || page.start + page.entries.length !== before)
-        throw new Error(HISTORY_VIEW_EXPIRED)
-      // Keep a single range answer inside the replay budget. Ordinary earlier
-      // reads always take just one stored page, however deep the cursor.
-      if (from !== undefined) {
-        chars += JSON.stringify(page.entries).length
-        if (chars > 16 * 1024 * 1024 || end - page.start > 65_536) {
-          // A refresh may return the newest suffix with its earlier cursor.
-          // An explicit range must be exact or fail.
-          if (refresh) break
-          throw new Error("Saved history range is too large")
-        }
-      }
-      parts.push(page.entries)
-      before = page.start
-      if (parts.length % 8 === 0 && from !== undefined && before > from) await new Promise(resolve => setTimeout(resolve, 0))
-    } while (from !== undefined && before > from)
-    const entries = parts.length === 1 ? parts[0]! : parts.reverse().flat()
-    const positions = view.positions!
-    for (const [index, entry] of entries.entries()) {
-      if (!entry.id || entry.id.length > 512) continue
-      positions.delete(entry.id)
-      positions.set(entry.id, before + index)
-      if (positions.size > 2048) positions.delete(positions.keys().next().value!)
-    }
-    return { ...view.snapshot, base: { ...base, entries, start: before, hasEarlier: before > 0 } }
+    return historyCapture(token, view.snapshot, this.#versions, from)
   }
 
   /** The view's entries read back from its copy until they start at or before `index`. */

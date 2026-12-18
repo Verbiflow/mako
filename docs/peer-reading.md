@@ -64,11 +64,7 @@ For passive newest pages it first serves readers holding a local copy when the o
 returns, then working or waiting Sessions, then the rest. A preview doesn't hold a copy.
 Within each group the most recently active Thread goes first. Updates can change
 the order. Every 32nd head start uses the oldest ready request so that a constant
-flow of busy heads cannot shut out quieter Fins. Halfway through the rotation
-the oldest request also gets a turn if it has already waited a full refresh
-interval. When a compact listing suspends an idle Fin waiting for a first page,
-the viewer removes the job. Only a fresh authorized roster at the same placement
-and revision can restore that wait time. This carries no route or permission.
+flow of busy heads cannot shut out quieter Fins.
 
 The scheduler starts at most four pages per second with two reads in flight and
 at most one per device. The shared 512 KiB/s payload budget runs alongside the
@@ -77,28 +73,10 @@ across devices. At most one start interval of transfer time can count toward
 it. Idle time before dispatch earns nothing. A page can burst up to eight frames
 and 2 MiB of accepted JSON. A continuously changing conversation gets a newest
 read at most every ten seconds. After 32 newest reads an older page gets a turn.
-A disconnected device waits for a link event. After explicit owner expiry the
-viewer can reacquire the newest page once. Only a successful older write extending
-the very same stored generation earns a new recovery. Another expiry before
-that, a replacement generation or a lost multipart head ends that allowance.
-An expired cursor can never read a page. The viewer can still name the old
-mark when asking the owner for a new head. Only a fresh owner proof covering
-the saved span permits continuity across revisions.
-
-The next older turn after renewal gets priority to avoid another eviction
-before useful progress. Each renewal gets up to four ordinary page starts
-at that priority. Large payloads spend the allowance faster, at the same
-byte rate. After four renewed starts across the window the next ready
-ordinary or missed turn goes first. Long copies then rotate alongside the
-rest of the backlog.
-
-When storage pressure blocks a page, the viewer drops the cursor and keeps
-the job off the queue. On a prune that frees space, it checks availability
-for newest and earlier pages separately. It checks the current space owed
-to each copy, rotating past up to eight blocked copies per turn so smaller
-copies can still advance. Eligible jobs rejoin through a
-fresh newest read at the usual pace. A blocked write cannot trigger itself.
-Withdrawal, sign-out and revocation remove waiting jobs too.
+A disconnected device waits for a link event. An expired older cursor or interrupted multipart
+record can reacquire the newest page once if the owner reports expiry. A renewed older
+cursor can expire again if it waits behind the entire backlog. On older turns, renewed
+cursors rotate ahead of ordinary backfill until complete or stopped by the same limits.
 
 A listing can replace an older cursor before its turn. Only its place survives.
 The replacement needs its own validated head, token and local generation.
@@ -161,32 +139,15 @@ four conversations kept resident because a window recently read them.
 The separate SQLite file is capped at 512 MiB. It uses a write-ahead log so an independent
 reader can hold a snapshot without blocking withdrawal. If that reader pins the log, the
 cache stops admitting write batches at 16 MiB until SQLite can recycle the log without waiting.
-The last batch can take it over that threshold. Older reads leave half the file for
-newest pages. Before admitting another older page, the store also reserves room in the
-older half for a second copy of comparable size. It counts the current copy's display
-bytes plus 512 bytes per page for indexing and leaves 1 MiB for the next writes.
-A page still has to fit in 512 KiB. No unexpired copy is evicted to make space.
-
-A copy follows the owner's cursor until there are no earlier entries. If the shared
-budget runs out, its saved suffix stays readable and partial. Space returning can
-let that same boundary advance. An oversized page stops that revision across restarts.
-Copies that stopped at the former 64-page or 4 MiB limit keep their saved pages.
-Opening them offline requires no owner contact. Online, a fresh owner head must
-match the epoch, revision, display bytes and coordinates before the new token can
-continue at the saved cursor. A changed history without a current prefix proof
-starts again at the newest page.
-
-The store retains message text, plans and display markers. Original records, raw tool
-inputs and outputs, attachment bytes and source paths, queued requests, controls and
-routing proofs stay out of display pages. Reading an earlier page seeks to its saved
-position without accumulating previous pages in memory. A reader keeps the newest
-page and up to 2,048 recent entry positions for detail reads. A single range answer
-fits within 16,777,216 UTF-16 code units and 65,536 entries. A larger refresh leaves
-an earlier cursor. These limits do not restrict how far a reader can page back.
-
-Replacement gives the new history a separate span of page positions in the same
-transaction that invalidates old readers. Pruning frees up to eight discarded,
-retired or expired pages per turn, including after a restart.
+The last batch can take it over that threshold. Older reads stop at half capacity to reserve
+room for newest pages. A copy holds at most 64 pages and 4 MiB of display data, with 512 KiB
+per page. A copy is complete only when the owner has no earlier page. If a limit stops the read,
+the saved suffix stays readable and marked partial.
+Restarting or reconnecting does not retry the same copy at its limit. A new revision can
+start a new copy. No unexpired copy is evicted to make space. The store retains message text,
+plans and display markers.
+Original records, raw tool inputs and outputs, attachment bytes and source paths, queued requests,
+controls and routing proofs stay out of display pages. Pruning reclaims at most one copy per event loop turn.
 
 Removing a copy clears its refusal and retires its pages in one transaction. A competing
 writer can prevent that commit. A reader already holding an older database open can also
@@ -408,15 +369,12 @@ retires all file references and open readers. Older bodies keep their physical
 positions. A writable SQLite view translates them to end-relative offsets for
 older builds after a table rename. The viewer can combine a short adjacent page
 with displaced entries or drop one oldest page to stay within the existing limits.
-Only the new token can continue from the resulting cursor. The same checks apply
-when a live history has reached the beginning. A certified edit of the newest
-page or an append preserves completion if no older page was dropped. A newly
-visible native base requires a fresh copy. A restart across revisions, gap, hidden
-edit, missing commit, cold view, native page or another
+Only the new token can continue from the resulting cursor. A restart across
+revisions, gap, hidden edit, missing commit, cold view, native page or another
 writer advancing the cursor costs a fresh first page. Identical newest text alone
 cannot prove that older messages stayed the same.
 
-Once updates settle, ordinary backfill can finish the copy if space permits. An offline open
+Once updates settle, ordinary backfill can again reach the copy limit. An offline open
 shows the last saved view and may trail the last text seen live. Devices
 that never overlap online cannot exchange new text through this local cache.
 
@@ -507,46 +465,6 @@ on the first event after a minute and at close, without a timer. Each interval r
 up to 24 lines each for active Threads, other work and problems. Fin dispatches
 contribute to counters only. `suppressed` counts detail lines omitted by these budgets.
 
-Use the window totals to distinguish a queue problem from a lost view.
-
-- Compare `pendingHeads`, `pendingEarlier`, `pendingRenewed` and `waitingDisk`
-  with `oldestHeadMs` and `oldestEarlierMs`. These are queue snapshots at
-  summary time. A quiet interval with no dispatch can still have old work.
-  An empty queue at close can reflect teardown. `maxBusyHeadWaitMs`,
-  `maxFinWaitMs` and `maxRenewedWaitMs` measure waits at actual dispatch.
-  `restoredWait` counts first-page waits restored by a fresh roster.
-- `expiredView`, `expiredRead` and `expiredOther` separate owner view loss,
-  multipart expiry and other recognized history invalidations. `expiredFin`
-  is a subset. `maxExpiredWaitMs` measures queue time before failed reads.
-  Use matching owner evidence to distinguish memory eviction from release
-  or idle expiry. Queue age alone cannot establish a cause.
-- Compare `renewed` with `renewalAdvanced` (first durable advance in the
-  same generation), `expiredAgain` (allowance spent), `completed` (newly
-  finished copies), `diskBlocked` and `diskResumed`. Each interval can
-  begin or end in the middle of recovery.
-- The four reset causes below are also counted across all copies, even
-  when the page detail was suppressed. `resetFin`, `resetForeground`
-  and `resetRenewal` are overlapping subsets. A renewal means that the
-  request followed an expiry. This does not prove that the expiry caused
-  the reset.
-
-Run the backlog replay with workspace dependencies built to exercise the
-owner view budget, interrupted recovery, roster rotation and pruning.
-
-```sh
-TSX_TSCONFIG_PATH=tsconfig.scripts.json node --import tsx --test --test-reporter=spec scripts/test-peer-reading-backlog.ts
-```
-
-Use `--test-name-pattern='pressure 1'` before the path for one eviction.
-The test advances five minutes in 250 ms turns, with an active parent,
-12 long and 84 short Fins. A separate capture puts pressure on the real
-owner view budget. The `backlog` lines give minute depths and completions.
-`longest` measures the longest observed lack of progress on an incomplete
-Fin, including a stopped recovery. `maxWaitMs` measures only jobs actually
-dispatched. `beforeRefresh` gives the oldest unfinished wait just before
-another authorized listing at minute four. A zero indicates no measured
-wait. This replay uses a synthetic link and does not estimate network latency.
-
 Four active lines are reserved for depth resets. A sampled busy Thread also
 counts each `resetCause` in its progress line. `resetUnrequested` means no
 prior was requested. `resetViewer` means evidence came back but the viewer
@@ -622,9 +540,8 @@ on the matching trace. A trimmed source can also reduce the outstanding span.
 Record these states separately.
 
 - With both `complete` and `bounded` clear, the copy is partial.
-- With `bounded` set and `complete` clear, an oversized page stopped this revision.
-  For temporary storage pressure, check `diskBlocked`, `waitingDisk` and
-  `diskResumed`. A partial copy can continue when space returns.
+- With `bounded` set and `complete` clear, a storage limit stopped backfill.
+  A 64-page copy can hold fewer than 5,120 entries.
 - With `complete` set, `bounded` clear and no outstanding entries, the saved
   revision is complete. Check its freshness separately.
 

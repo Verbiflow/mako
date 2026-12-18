@@ -79,62 +79,6 @@ Even identical display text can hide a changed tool result or original record.
 A running turn with an appended reply exercises reconstruction from journal
 deltas, where the visible text alone cannot establish equivalence.
 
-## Refreshing a complete copy
-
-Filter on `complete history refresh` to test a live-only parent with
-4,800 entries, four long Fins and five short ones. The parent finishes
-before a new live revision arrives. A tail-only update must keep all 60
-pages without fetching another earlier page. `priorCovered=1/1` followed
-by `resetStore` means the owner and viewer proved the prefix but the store
-discarded it. An edit 120 entries back must instead invalidate it. Both
-cases compare the newest two saved pages against the owner.
-
-## Checking a full copy across an upgrade
-
-For a short offline replay, use this command with the workspace packages built.
-
-```sh
-TSX_TSCONFIG_PATH="$PWD/tsconfig.scripts.json" node --expose-gc --import tsx --test --test-reporter=spec --test-name-pattern='full offline history' scripts/test-peer-history-progress.ts
-```
-
-Prefix the command with `MAKO_PEER_STRESS=1` for 186 Fins and a 400 ms
-round trip instead of four Fins and 100 ms. Both run in virtual time. The
-clock moves in 50 ms steps, so a foreground measurement includes up to
-one step on top of the round trip.
-
-1. The unopened parent has 25,545 live entries and 1,076 saved base entries.
-   The desktop fills 64 pages through real owner reads and closes. The test
-   sets the legacy database version and stop flag in this file. The `upgrade`
-   line shows the result of reopening with the same listing. A stuck flag,
-   restarted depth or inability to advance past the old limit fails the test.
-2. After a new page lands, the owner releases its view. The desktop must
-   recover and continue. An edit 4,000 entries back must then invalidate
-   the saved generation. Working Fin updates and foreground opens compete
-   with the refill. The `saved` line shows the times of those transitions
-   since reopen, expiry reasons, main database size and traffic for each run.
-3. A new offline desktop restores the listing and validated Fin routes.
-   The test opens a fresh history cursor twice for the parent and once per
-   Fin. It checks every entry in order through the earliest base page,
-   rejects partial copies and fails on any attempted connection.
-
-In the saved and capacity summaries, `expiredQueueP95` measures sampled
-earlier reads' time in the queue before the failed dispatch. `recheckP95`
-measures time from the parent's sampled expiration requesting a recheck to
-its next head dispatch. `duringRecheck` counts passive Fin requests started
-in those intervals. Check `expiredSamples` and `recheckSamples` before
-interpreting zeros. `recheckPendingMs` gives the age of a still pending
-parent recheck. `rechecks` counts dispatches from window diagnostics
-across all jobs, including reasons other than expiry.
-
-The `offline` line reports real milliseconds. `reopenMs` includes desktop and
-fixture setup. `headMs` measures the first offline page and `allMs` includes
-that page, pagination and comparisons. Cold means a fresh desktop with a
-new SQLite connection. The OS file cache can still be warm. With exposed GC,
-`retainedHeap` estimates the change in JS heap bytes across the offline pass
-after collection. Both the heap and timings include test overhead. The
-fixture simulates the legacy database version and flag on real pages. It
-restarts the desktop reader in process without a prior executable or a network.
-
 ## Comparing capacity
 
 With the same dependencies and TypeScript sources as above, use this filter for
@@ -164,16 +108,13 @@ and viewer per test and use a complete owner roster alongside a compact listing.
 Read `depth` at each minute alongside the remaining live blocks in `left`.
 `firstMinute` counts parent earlier requests in the first minute.
 `first800`, `first2400` and `capped` give elapsed milliseconds to each
-milestone, or zero if never reached. Both idle cases must finish past
-64 pages, including a heavy copy larger than 4 MiB. Other jobs may still
-have work outstanding at four minutes. An 80-entry page is a maximum.
-Partial pages, shifts and larger entries reduce the number that fit.
-`retained` counts the parent's saved body bytes.
+milestone, or zero if never reached. Every fixture here still has older
+content at the owner. The 64-page and 4 MiB limits can stop a copy early.
+An 80-entry page is a maximum. Partial pages, shifts and larger entries
+reduce the number that fit. `retained` counts the parent's saved body bytes.
 
 Use `calls` and `bytes` for passive requests and serialized replies across
-all conversations, including work superseded later. `requestBytes` counts
-serialized passive operations and `openBytes` counts encoded foreground
-replies. These totals exclude transport framing. The viewer charges
+all conversations, including work superseded later. The viewer charges
 payload bytes only. `chargeMs` measures that budget, `priority` counts actual
 expedited starts and `overdue` counts busy heads waiting at least ten seconds.
 Compare `fins` and `finPages` for competing copies and `finPending` for
@@ -186,15 +127,7 @@ memory comparisons.
 All p95 times are in milliseconds. `headP95` measures the time from the first
 unseen parent change to a newer SQLite revision, including listing delay.
 `behind` counts remaining revisions. `finP95` measures completed waits from a
-Fin pulse to a covering passive response observed on disk. `finPending`
-can include Fins served through the separate foreground path. For all
-pulses, `finInclusiveP95` counts every update covered by either path and
-the current ages of `pulsesPending` updates still missing on disk.
-`oldestFin` and `headPendingMs` give the oldest unresolved update ages.
-`firstFinP95` measures time from the initial listing to first observed Fin
-saves, counting each of the
-`firstFinPending` unresolved Fins at the cutoff. Those ages are lower bounds.
-`expirations` groups sampled owner misses by reason. `openP95` times
+Fin pulse to a covering passive response observed on disk. `openP95` times
 separate newest-page probes on a working Fin every twenty seconds, using the
 desktop foreground observer, real owner and a synthetic link outside the
 passive queue. An idle case has no such probes. Rendering, actual transport

@@ -1211,7 +1211,7 @@ for (const pages of [1, 2, 4]) test(`all 58 overflow Fins finish during parent r
   assert.ok(index.get(root.account, row, first.thread))
 })
 
-test("large pages stay paced and pass the old byte ceiling", async (t) => {
+test("a large page runs against the byte budget and the per-copy ceiling leaves a readable tail", async (t) => {
   const advance = clock(t)
   const path = folder(t)
   const row = listed()
@@ -1232,16 +1232,17 @@ test("large pages stay paced and pass the old byte ceiling", async (t) => {
   await advance(300)
   assert.equal(at.length, 1)
   for (let i = 0; i < 35; i++) await advance(650)
-  assert.equal(at.length, 30)
-  const copied = await capture(cache, row)
-  assert.equal(copied?.snapshot.base?.total, 30)
-  assert.deepEqual(copied?.snapshot.copy, { at: at[0] })
+  assert.equal(at.length, 21)
+  const capped = await capture(cache, row)
+  assert.equal(capped?.snapshot.base?.total, 20)
+  assert.deepEqual(capped?.snapshot.copy, { at: at[0], partial: true })
   cache.close()
   const store = new PeerReadingStore(path)
   const head = store.head(readingId(row))!
-  assert.ok(head.bytes > 4 * 1024 * 1024)
-  assert.deepEqual([head.complete, head.bounded], [1, 0])
+  assert.ok(head.bytes <= 4 * 1024 * 1024)
+  assert.deepEqual([head.complete, head.bounded], [0, 1])
   store.close()
+  await checkBoundedRestart(t, path, row, advance)
 })
 
 async function checkBoundedRestart(t: TestContext, path: string, row: PeerReadingRow, advance: ReturnType<typeof clock>) {
@@ -1656,7 +1657,7 @@ test("evicting an idle observation queues one paced check even when the old body
   assert.deepEqual(changes, [1, 0])
 })
 
-test("a copy once marked complete at 64 pages needs a fresh head before its missing base can resume", async (t) => {
+test("the page cap stops work, while remaining owner coordinates distinguish a saved suffix from a full copy", async (t) => {
   const advance = clock(t)
   const row = { ...listed(), online: false }
   const path = folder(t)
@@ -1682,7 +1683,7 @@ test("a copy once marked complete at 64 pages needs a fresh head before its miss
     }
   }
   const head = store.head(id)!
-  assert.deepEqual([head.complete, head.bounded, head.pages, head.blocks, head.base], [0, 0, 64, 0, 1])
+  assert.deepEqual([head.complete, head.bounded, head.pages, head.blocks, head.base], [0, 1, 64, 0, 1])
   store.close()
   // Recreate a prior build's incorrect completion without changing the stored suffix.
   const db = new DatabaseSync(join(path, "peer-reading.db"))
@@ -1696,25 +1697,7 @@ test("a copy once marked complete at 64 pages needs a fresh head before its miss
   const copy = await capture(cache, row)
   assert.deepEqual(copy?.snapshot.copy, { at, partial: true })
   cache.close()
-  const fresh = new LiveHistoryReader()
-  const requests: LiveHistoryRead[] = []
-  const resumed = open(t, path, {
-    authorized: () => true,
-    read: async (_, input) => {
-      requests.push(input)
-      return fresh.read(row.conversation, input, async () => source)
-    },
-  })
-  resumed.update({ ...row, online: true })
-  await advance()
-  await advance(1000)
-  assert.deepEqual(requests.map(request => request.kind), ["snapshot", "earlier"])
-  assert.ok(requests[1]?.kind === "earlier")
-  assert.deepEqual(requests[1].before, { blocks: 0, base: 1 })
-  const full = await capture(resumed, row)
-  assert.deepEqual(full?.snapshot.copy, { at })
-  assert.equal(full?.snapshot.base?.total, 5121)
-  assert.deepEqual((await full?.source.page(1, 1))?.entries, source.base.entries)
+  await checkBoundedRestart(t, path, row, advance)
 })
 
 test("busy Fins keep their real activity through restart and lose the exception when they settle", async (t) => {
@@ -2588,12 +2571,10 @@ test("pinned backfill makes progress during live appends, then resumes an idle r
   assert.equal((await capture(restarted, relisted))?.snapshot.base?.total, 8 * PAGE_ITEMS)
   const before = calls
   restarted.update(relisted)
-  const total = source.blocks.length + source.base!.total
-  const pages = Math.ceil(total / PAGE_ITEMS)
-  for (let i = 0; i < pages; i++) await advance(500)
+  for (let i = 0; i < 70; i++) await advance(500)
   t.diagnostic(JSON.stringify({ settled: inspect(), afterRestart: calls - before }))
-  assert.equal(calls - before, 1 + pages - 8)
-  assert.deepEqual(inspect(), { pages, total, complete: 1, bounded: 0, blocks: 0, base: 0, version: 122 })
+  assert.equal(calls - before, 1 + 64 - 8)
+  assert.deepEqual(inspect(), { pages: 64, total: 5120, complete: 0, bounded: 1, blocks: 16122, base: 1076, version: 122 })
 })
 
 test("streaming backfill uses the overtaken head's token without confirming access or publishing a roster", async t => {
@@ -2840,22 +2821,17 @@ test("an active Thread gets an older turn during a large Shiver restore", async 
   assert.equal(counts.expired, 0)
   relist("idle")
   const idle = Date.now()
-  let finishedMs: number | undefined
+  let boundedMs: number | undefined
   for (let n = 0; n < 1800; n++) {
     await advance(650)
-    if (!finishedMs && head.get(id)?.base === 0) finishedMs = Date.now() - idle
-  }
-  assert.ok(Number(head.get(id)?.pages) > 64)
-  for (let n = 0; n < 500 && !finishedMs; n++) {
-    await advance(650)
-    if (head.get(id)?.base === 0) finishedMs = Date.now() - idle
+    if (!boundedMs && head.get(id)?.bounded) boundedMs = Date.now() - idle
   }
   const settled = status()
-  t.diagnostic(JSON.stringify({ settled, counts, finishedMs }))
+  t.diagnostic(JSON.stringify({ settled, counts, boundedMs }))
   assert.equal(settled.version, source.revision)
-  assert.equal(settled.complete, 187)
-  assert.equal(settled.pages, Math.ceil((source.blocks.length + source.base!.total) / PAGE_ITEMS))
-  assert.deepEqual([settled.blocks, settled.base, settled.bounded], [0, 0, 0])
+  assert.equal(settled.complete, 186)
+  assert.equal(settled.pages, 64)
+  assert.equal(settled.bounded, 1)
 })
 
 test("missed turns keep their order across fresh heads and alternate with ordinary backfill", async t => {
@@ -3138,7 +3114,7 @@ for (const added of [0, 1]) for (const change of ["head", "revision", "first str
     })
   })
 
-test("a growing owner saves displaced messages past 64 pages and continues at the exact cursor", async t => {
+test("a growing owner saves displaced messages through the page cap and continues at the exact cursor", async t => {
   const advance = clock(t)
   const path = folder(t)
   const root = listed()
@@ -3172,7 +3148,7 @@ test("a growing owner saves displaced messages past 64 pages and continues at th
     const held = db.prepare("SELECT pages,bytes,blocks,version FROM copies").get()!
     assert.equal(held.version, source.revision)
     assert.equal(held.blocks, source.blocks.length - total)
-    assert.ok(Number(held.pages) >= Math.ceil(total / PAGE_ITEMS))
+    assert.ok(Number(held.pages) <= 64 && Number(held.bytes) <= 4 * 1024 * 1024)
     assert.deepEqual({ ...db.prepare("SELECT count(*) AS pages,sum(length(cast(body AS blob))) AS bytes FROM pages").get() },
       { pages: held.pages, bytes: held.bytes })
     const actual: LiveSnapshot["blocks"] = []
@@ -3193,7 +3169,7 @@ test("a growing owner saves displaced messages past 64 pages and continues at th
       assert.ok(page?.entries.length)
       expected.unshift(...page.entries)
       earlier = page.next
-      if (expected.length < total) assert.ok(earlier)
+      assert.ok(earlier)
     }
     assert.deepEqual(actual, JSON.parse(JSON.stringify(expected.slice(-total))))
     return total
@@ -3236,26 +3212,10 @@ test("a growing owner saves displaced messages past 64 pages and continues at th
   assert.equal(await append(21), 240)
   for (let i = 0; i < 61; i++) await advance(500)
   assert.equal(await verify(), 5120)
-  assert.equal(await append(6), 5126)
-  assert.equal(await append(74), 5200)
-  assert.equal(await append(80), 5280)
-  for (let i = 0; i < 19; i++) await advance(500)
-  assert.equal(await verify(), source.blocks.length)
-  const full = source.blocks.length
-  const reads = calls.length
-  const inserts = count()
-  for (let i = 0; i < 3; i++) {
-    commit(source.blocks.with(-1, { type: "text", text: "streaming " + i }))
-    await advance(10_000)
-    assert.equal(await verify(), full)
-    assert.equal(calls.length, reads + i + 1)
-    assert.equal(count(), inserts)
-  }
-  assert.equal(await append(1), full + 1)
-  assert.equal((await capture(cache, current()))?.snapshot.copy?.partial, undefined)
+  assert.equal(await append(6), 5046)
+  assert.equal(await append(74), 5120)
+  assert.equal(await append(80), 5120)
   assert.equal(await append(81), 80)
-  for (let i = 0; i < 12; i++) await advance(1)
-  assert.equal(db.prepare("SELECT count(*) AS n FROM discarded").get()?.n, 0)
   await advance(500)
   // An edit at the first displaced position, even if undone before the next head,
   // invalidates the owner's proof for the whole intervening run.
