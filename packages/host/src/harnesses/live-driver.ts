@@ -539,25 +539,23 @@ export interface ProviderLiveDriver extends ProviderCapability {
   projectTrusted?(folder: string): boolean
   /**
    * Where the harness runs Mako's code before each of its agent's tools, every
-   * tool that may write included, and waits for its answer: a turn's first
-   * write waits for the turn's checkpoint to hold the workspace (`WriteHolds`),
-   * so the checkpoint is exact. A turn's message goes at once either way; absent,
-   * the harness's first report of a tool decides whether the checkpoint was in
-   * time (`LiveCheckpoints.begin`).
+   * tool that may write included, and waits for its answer: a turn's message
+   * goes at once, and its first write waits for the turn's checkpoint to hold
+   * the workspace (`WriteHolds`). Absent, the message waits for it instead.
    */
   firstWrite?: {
     via: string
     /**
      * Where the agent can write into a command left running from an earlier turn with no hook between (Codex's
-     * `write_stdin`), why: a turn holds no writes while one of the conversation's commands runs, and its first
-     * reported tool decides instead.
+     * `write_stdin`), why: a turn holds no writes while one of the conversation's commands runs, and its message
+     * waits for the checkpoint instead.
      */
     openCommands?: string
     /**
-     * Whether submitting `text` runs the person's code with no tool call between, which nothing could hold or
-     * report: a message that does waits for the checkpoint itself (`LiveCheckpoints.beforeSubmission`), at most the
-     * checkpoint's wait. Told from the text as it is sent, in the harness's own syntax; where that can't be told
-     * surely, true.
+     * Whether submitting `text` runs the person's code with no tool call between, which nothing could hold: a
+     * message that does waits for the checkpoint itself (`heldSubmission`), as a message of a launch that holds no
+     * writes does. Told from the text as it is sent, in the harness's own syntax; where that can't be told surely,
+     * true.
      */
     submitRuns?(text: string): boolean
   }
@@ -699,8 +697,8 @@ export type AdmittedLiveDriver = Omit<ProviderLiveDriver, "start"> & {
   runtimeOldest?(): string | undefined
   /**
    * Reads what a prompt's admission reads (the launch account's selection and credential revision, who it is signed
-   * in as), ahead of the prompt and deciding nothing: begun as a message leaves the queue, they are read while its
-   * prompt is put together, and its own admission, still made as it is sent, finds them held or under way. Never throws.
+   * in as), ahead of the prompt and deciding nothing: a message that waits for its checkpoint has them read
+   * meanwhile, and its own admission, still made as it is sent, finds them held or under way. Never throws.
    */
   admitAhead?(id: string): void
   /**

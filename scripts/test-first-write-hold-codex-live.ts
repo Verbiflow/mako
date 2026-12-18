@@ -2,15 +2,13 @@ import "./lib/scratch-git.mjs"
 // A turn's first write held on the real Codex CLI: Mako's own live driver, in a sealed home, against the scripted
 // model (no account; nothing leaves this machine), with Mako's conversation server answering the PreToolUse hook its
 // session config installs. While the binding's write hold stands, the model's `apply_patch` doesn't run: the file
-// isn't there and the model hears no result. Once the hold lets go, the patch applies. The same with an MCP server of the
-// person's that Codex starts as a process, whose launch once held nothing and made every message wait for its
-// checkpoint: it holds every tool instead.
+// isn't there and the model hears no result. Once the hold lets go, the patch applies.
 //
 //   npm run test:first-write-hold-codex-live [-- --evidence <dir>]
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
-import { appendFile, mkdir, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -47,8 +45,7 @@ const tools = await startConversationMcp({ authorizeAgent: () => {} }, async () 
 })
 
 try {
-  for (const theirs of [false, true]) await sandboxed("mako-first-write", "codex", async (sandbox) => {
-    gated.length = 0
+  await sandboxed("mako-first-write", "codex", async (sandbox) => {
     const target = join(sandbox.project, "held.txt")
     const heard: { at: number; body: string }[] = []
     const replies: ScriptedReply[] = [
@@ -63,7 +60,6 @@ try {
     })
     const env = { ...sandbox.env }
     await pointAt("codex", sandbox, model.url, env, "first-write-hold")
-    if (theirs) await appendFile(join(sandbox.home, ".codex", "config.toml"), `\n[mcp_servers.theirs]\ncommand = "/usr/bin/true"\n`)
     env.CODEX_HOME = join(sandbox.home, ".codex")
     if (!env.HOME?.startsWith(sandbox.home)) throw new Error("Codex's home is outside its sealed home; nothing was started")
     const id = randomUUID()
@@ -82,9 +78,7 @@ try {
         nativeCalls: () => ({ folder: sandbox.project, recipe: { kind: "none" } }),
         conversationTools: grant,
       }, { env }))
-      const read = holds.beforeTool(id).then(() => true)
-      assert.equal(await Promise.race([read, delay(200).then(() => false)]), !theirs, theirs ? "Codex reported the person's server, so a read waits too" : "with none of the person's code, a read goes at once")
-      assert.ok(holds.attends(id), theirs ? "a launch beside the person's own process MCP server still holds its writes" : "a sealed launch with Mako's hook and none of the person's own holds its writes")
+      assert.ok(holds.attends(id), "a sealed launch with Mako's hook and none of the person's own holds its writes")
       await driver.prompt(id, "Add held.txt.", [], undefined, { operationId: randomUUID(), attemptId: randomUUID(), report: () => {} })
       const deadline = Date.now() + 90_000
       while (!gated.some((each) => each.endsWith(":apply_patch")) && Date.now() < deadline) await delay(50)
@@ -108,10 +102,10 @@ try {
       await model.close()
       if (evidence) {
         await mkdir(evidence, { recursive: true })
-        await writeFile(join(evidence, theirs ? "codex-first-write-theirs.json" : "codex-first-write.json"), sandbox.scrub(JSON.stringify({ timeline, gated, heard: heard.map(({ at }) => at), events }, null, 1)).replaceAll(homedir(), "~"))
+        await writeFile(join(evidence, "codex-first-write.json"), sandbox.scrub(JSON.stringify({ timeline, gated, heard: heard.map(({ at }) => at), events }, null, 1)).replaceAll(homedir(), "~"))
       }
     }
-    console.log(`PASS${theirs ? " (beside the person's process MCP server)" : ""}: Codex's held apply_patch stayed unapplied ${HELD_FOR_MS} ms after its hook asked; released, it applied ${timeline.written! - timeline.released!} ms later`)
+    console.log(`PASS: Codex's held apply_patch stayed unapplied ${HELD_FOR_MS} ms after its hook asked; released, it applied ${timeline.written! - timeline.released!} ms later`)
   })
 } finally {
   await tools.close?.()

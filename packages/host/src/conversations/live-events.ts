@@ -338,8 +338,6 @@ export class LiveEvents {
       actions.result(resident, bindingId, event.actionId, event.result)
     } else if (event.type === "live-agent") {
       const agent = NativeAgentObservationSchema.parse(event.agent)
-      const dispatching = resident.snapshot.requests.find((request) => request.status === "dispatching")
-      if (dispatching && !replaying) checkpoints.acted(resident, dispatching.id)
       const before = resident.snapshot.nativeAgents?.agents.find((current) => current.bindingId === bindingId && current.nativeId === agent.nativeId)
       progressOnly = before?.state.kind === "working" && agent.state.kind === "working" && before.nativeRunId === agent.nativeRunId
       resident.snapshot = {
@@ -348,7 +346,9 @@ export class LiveEvents {
           ...agent,
           bindingId,
           provider: resident.snapshot.session.harness,
-          requestId: dispatching?.id,
+          requestId: resident.snapshot.requests.find(
+            (request) => request.status === "dispatching"
+          )?.id,
           observedAt: Date.now(),
         }),
       }
@@ -415,8 +415,6 @@ export class LiveEvents {
     if (resident.snapshot.nativeActivity?.kind === "retrying" && prepared.some((update) => update.kind !== "user"))
       resident.snapshot = { ...resident.snapshot, nativeActivity: undefined }
     if (dispatching && prepared.some(modelAnswered)) this.noteAnswered(resident, dispatching)
-    // Where nothing holds the turn's writes, its first tool is the earliest Mako knows it may have written.
-    if (dispatching && prepared.some((update) => update.kind === "tool" || update.kind === "tool-update")) this.parts.checkpoints.acted(resident, dispatching.id)
     const { requests } = resident.snapshot
     const unheard = (request: LiveRequest): boolean => unheardDigest(request) || unheardFolded(request, requests)
     if (prepared.some(modelAnswered) && requests.some(unheard))

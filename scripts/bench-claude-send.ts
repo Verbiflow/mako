@@ -5,11 +5,10 @@ import "./lib/scratch-git.mjs"
 // checkout another writer keeps changing, so each turn's checkpoint reads real work.
 //
 // One build, the feature switched: `held` gives the host's write holds to Claude's driver and the conversations, so
-// the first write waits for the turn's checkpoint; `watched` gives neither, so the harness's first report of a tool
-// decides whether the checkpoint was in time, as every harness without a hold does. The message goes at once in both.
-// Runs alternate (ABBA) and every sample is kept. Each run records the machine's load average as it starts and ends
-// (`load`): other work on the machine slows the checkpoint, and so how many before-points are ready, so a loaded run
-// says so.
+// the message goes at once and the first write waits; `waited` gives neither, so the message waits for its turn's
+// checkpoint as every harness without a hold does. Runs alternate (ABBA) and every sample is kept. Each run records the
+// machine's load average as it starts and ends (`load`): other work on the machine slows the checkpoint, and so the
+// waited arm, so a loaded run says so.
 //
 //   npm run bench:claude-send -- [--sends 15] [--files 6000] [--churn 40] [--gap 3000] [--out <file>]
 import assert from "node:assert/strict"
@@ -46,7 +45,7 @@ const { values } = parseArgs({
 })
 const SENDS = Number(values.sends), FILES = Number(values.files), CHURN = Number(values.churn), GAP_MS = Number(values.gap)
 
-type Arm = "watched" | "held"
+type Arm = "waited" | "held"
 interface RunLoad { run: string; arm: Arm; cores: number; start: number[]; end: number[] }
 /** The host log's line for a turn's saved checkpoint: its request, and how long the checkpoint held the turn. */
 const SavedCheckpoint = z.object({ request: z.string(), heldMs: z.number().optional() }).loose()
@@ -110,11 +109,11 @@ await sandboxed("mako-claude-send", "claude", async (sandbox) => {
   const gitRunner = new Git()
   try {
     let sequence = 0
-    for (const [run, arm] of [["A1", "watched"], ["B1", "held"], ["B2", "held"], ["A2", "watched"]] as const) {
+    for (const [run, arm] of [["A1", "waited"], ["B1", "held"], ["B2", "held"], ["A2", "waited"]] as const) {
       const holds = arm === "held" ? new WriteHolds() : undefined
       const raw = sealedDrivers([installClaude], holds ? { writeHolds: holds } : {}).get("claude")
       assert.ok(raw)
-      assert.equal(Boolean(raw.firstWrite), arm === "held", "the held arm's driver holds writes, the watched arm's doesn't")
+      assert.equal(Boolean(raw.firstWrite), arm === "held", "the held arm's driver holds writes, the waited arm's doesn't")
       // As admission hands it: the sealed launch, never the person's own login.
       const driver: ProviderLiveDriver = { ...raw, start: (cwd, options) => raw.start(cwd, admitted("claude", options, { env })) }
       const snapshots = new WorkspaceSnapshots(gitRunner, join(sandbox.root, `snapshots-${run}`))
@@ -165,11 +164,11 @@ await sandboxed("mako-claude-send", "claude", async (sandbox) => {
   }
   const report = {
     files: FILES, churnPerTick: CHURN, written, gapMs: GAP_MS, loads,
-    watched: summary(samples.filter((sample) => sample.arm === "watched").map((sample) => sample.modelMs)),
+    waited: summary(samples.filter((sample) => sample.arm === "waited").map((sample) => sample.modelMs)),
     held: summary(samples.filter((sample) => sample.arm === "held").map((sample) => sample.modelMs)),
-    readyBefore: Object.fromEntries((["watched", "held"] as const).map((arm) => [arm, `${samples.filter((sample) => sample.arm === arm && sample.before === "ready").length}/${samples.filter((sample) => sample.arm === arm).length}`])),
+    readyBefore: Object.fromEntries((["waited", "held"] as const).map((arm) => [arm, `${samples.filter((sample) => sample.arm === arm && sample.before === "ready").length}/${samples.filter((sample) => sample.arm === arm).length}`])),
     samples,
   }
-  console.log(`watched: ${JSON.stringify(report.watched)}\nheld: ${JSON.stringify(report.held)}\nready before-points: ${JSON.stringify(report.readyBefore)}`)
+  console.log(`waited: ${JSON.stringify(report.waited)}\nheld: ${JSON.stringify(report.held)}\nready before-points: ${JSON.stringify(report.readyBefore)}`)
   if (values.out) await writeFile(values.out, JSON.stringify(report, null, 1) + "\n")
 })

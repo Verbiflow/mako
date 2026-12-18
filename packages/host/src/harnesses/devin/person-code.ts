@@ -38,8 +38,7 @@ const anyHook = (events: z.infer<typeof HookEvents> | undefined) => Object.value
  *   `mcp_config.json` or the folder's `.devin/mcp_config.json` and `mcp_config.local.json`.
  *
  * A file that can't be read or isn't what it should be counts too. A launch where this is true holds no writes; its
- * message still goes at once, and its first reported tool decides whether the checkpoint was in time
- * (`LiveCheckpoints.begin`).
+ * message waits for the checkpoint (`WriteHolds.attend`).
  */
 export async function devinPersonCodeRuns(launch: { env: NodeJS.ProcessEnv; cwd: string; servers: readonly { name: string; process: boolean }[] }): Promise<boolean> {
   if (launch.servers.some((server) => server.process)) return true

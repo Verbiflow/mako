@@ -60,8 +60,8 @@ function hasHooks(hook: JsonValue | undefined): boolean {
  * that's neither built in nor Mako's own, or one that failed to load; an MCP server of the launch's that runs as a
  * process; an MCP server it runs that Mako didn't add (from the person's own config, of a kind Mako can't tell). A
  * config's `experimental.hook` naming a command (`config.get`). A request that fails, or an answer Mako can't read,
- * counts too. A launch where this is true holds no writes; its message still goes at once, and its first reported
- * tool decides whether the checkpoint was in time (`LiveCheckpoints.begin`).
+ * counts too. A launch where this is true holds no writes; its
+ * message waits for the checkpoint (`WriteHolds.attend`).
  */
 export async function openCodePersonCodeRuns(ask: OpenCodeAsk, launch: OpenCodeLaunch): Promise<boolean> {
   try {

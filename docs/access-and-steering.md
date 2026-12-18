@@ -2456,14 +2456,12 @@ expiration cannot strand staged blobs. Legacy repository-backed checkpoints rema
 readable; their refs are removed only after ownership checks and a Git compare-and-swap.
 Never run Git GC against a user's repository to enforce Mako's storage policy.
 
-On OpenCode, a message goes while its checkpoint reads the workspace. Mako's
+On OpenCode, a message can go while its checkpoint reads the workspace. Mako's
 plugin holds tools that may write until that read finishes. At launch Mako checks
 for its active plugin by ID and exact path. OpenCode 2.5.1 reports the plugin
 folder, and earlier builds can report its `server.js`. If the plugin is missing,
-the checks fail or the person's own code could run beside it, nothing holds the
-writes and the turn's first reported tool decides whether the checkpoint was in
-time (`openCodePersonCodeRuns`, `test-gate-write-hold.ts`; `docs/hot-path.md`,
-"A message and its checkpoint").
+the checks fail or the person's own code could run beside it, the message waits
+for the checkpoint (`openCodePersonCodeRuns`, `test-gate-write-hold.ts`).
 
 A turn's capture reserves the checkout's real index (`index.lock`) only while it
 copies the index file (`WorkspaceSnapshots.take`); every Git command of the capture
@@ -2476,8 +2474,7 @@ holds the process counts and `test-checkpoint-order.ts` the lock's span.
 
 A turn's checkpoint follows on from the repository's last one when FSEvents'
 history says what changed since (`WorkspaceSnapshots.sinceLast`): only those
-paths are read. The message never waits for it (`docs/hot-path.md`, "A message
-and its checkpoint"). History only
+paths are read, and the agent goes before the checkpoint is saved. History only
 avoids a whole capture, so a mark or read slower than `CHECKPOINT_HISTORY_MS` is
 bypassed. Checkpoints read it in a child of their own
 (`Workspaces.checkpointHistory`) that stays up between turns: in the child the

@@ -14,42 +14,27 @@ import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { join } from "node:path"
 import type { LiveTurnChanges } from "./live-turn-changes.js"
-import { liveStages, type CheckpointBoundary } from "./live-stages.js"
+import { liveStages } from "./live-stages.js"
 
 /**
- * How long a turn's held writes wait for its checkpoint to hold the workspace before they go without it, and how long
- * a capture may take to hold it before it counts as slow (`SLOW_CAPTURES`). Behind a slow save of the last turn's
- * checkpoint, in a checkout under constant builds, a capture once took 127 s. The capture still runs (its run is what
- * the turn's end checkpoints against), but what it holds after the agent first wrote is never the turn's `before`.
+ * How long a turn waits for its checkpoint to hold the workspace before it goes without one. Behind a slow save of the
+ * last turn's checkpoint, in a checkout under constant builds, a send once waited 127 s. The capture still runs (its run
+ * is what the turn's end checkpoints against), but what it holds after the turn went is never the turn's `before`.
  */
 export const BEFORE_CHECKPOINT_WAIT_MS = 10_000
 
-/**
- * Where nothing holds a turn's writes, a tool the harness reports within this long after the checkpoint held the
- * workspace may have started before it: the report crosses the harness's own event queue and a pipe after the tool
- * began, and the tool may write at once.
- */
-export const FIRST_TOOL_GRACE_MS = 500
-
-/** Captures of one folder in a row that took longer than the wait, after which its turns take no checkpoint before them. */
-const SLOW_CAPTURES = 2
-
 /** Turns kept open for reading their files; each holds one object reader. */
 const OPEN_TURNS = 4
-/** A closing capture's read of the live files: still reading, fixed (and when), or overlapped by the next turn's agent. */
-type ClosingCapture = { state: "reading" | "fixed" | "overlapped"; at?: number }
-/** The dispatching turn as its checkpoint judges it (`begin`): what a report of its tools does, and what its submission waits on. */
-interface TurnStart {
-  request: string
-  /** Its writes are held, so its first one is known exactly. */
-  held: boolean
-  /** Its harness reported a tool or an agent of its own at `at` (`acted`). */
-  acted(at: number): void
-  /** Its message runs the person's code as it is submitted, with no tool to hold or report (`beforeSubmission`). */
-  submits(): Promise<void>
-}
+type ClosingCapture = { state: "reading" | "fixed" | "overlapped" }
+/**
+ * How a turn's agent may go once its checkpoint is under way: `waited`, the checkpoint held the workspace (or its wait
+ * ran out) before the message went; `held`, the message goes at once and `binding`'s writes wait on `gate`.
+ */
+type Prepared = { kind: "waited" } | { kind: "held"; binding: string; gate: Promise<void> }
+/** What went before a turn's checkpoint held the workspace, when it's known (`wentAt`): where writes are held, its first write. */
+interface WentFirst { by?: "write" }
 
-/** Captures run boundaries beside dispatch, never ahead of it; rewind creates an idle
+/** Captures run boundaries before dispatch/queue drain; rewind creates an idle
  * historical fork so no irreversible provider rollback participates in recovery. */
 export class LiveCheckpoints {
   private readonly preparing = new Set<string>()
@@ -59,10 +44,6 @@ export class LiveCheckpoints {
   private readonly reads = new WeakMap<Resident, number>()
   /** A closing payload may finish later; only its live-file read must precede the next agent's writes. */
   private readonly endings = new WeakMap<Resident, Set<ClosingCapture>>()
-  /** Each conversation's dispatching turn, as its checkpoint judges it. */
-  private readonly starting = new WeakMap<Resident, TurnStart>()
-  /** Each folder's captures in a row that took longer than the wait (`SLOW_CAPTURES`); a capture in time forgets it. */
-  private readonly slow = new Map<string, number>()
   /** The turns last read, newest last, by their two checkpoints. */
   private readonly turns = new Map<string, CheckpointComparison>()
   private readonly host: LiveAccess
@@ -78,12 +59,7 @@ export class LiveCheckpoints {
     this.changes = changes
   }
 
-  /**
-   * The turn's message goes once the workspace is known to be checkpointable (`assertAvailable`, a few reads): its
-   * "before" checkpoint is taken beside it (`begin`), never ahead of it. A rewind left unfinished in the workspace
-   * fails the start, before the agent is told anything.
-   */
-  async prompt(
+  prompt(
     resident: Resident,
     request: LiveRequest,
     run: () => Promise<void>
@@ -95,59 +71,33 @@ export class LiveCheckpoints {
       return run()
     }
     const generation = resident.generation
-    this.preparing.add(request.id)
-    try {
-      await snapshots.assertAvailable(resident.snapshot.session.cwd)
-    } catch (error) {
+    return this.prepare(resident, request).then(async (prepared) => {
+      if (liveStages.heard) liveStages.publish({ stage: "gate", conversation, request: request.id, kind: prepared.kind })
+      // Held for a binding no longer the one that runs (a switch between): its writes wouldn't wait, so the turn does.
+      if (prepared.kind === "held" && activeBinding(resident)?.id !== prepared.binding) await prepared.gate
+      if (
+        generation !== resident.generation ||
+        resident.snapshot.requests.find((item) => item.id === request.id)
+          ?.status !== "dispatching"
+      ) {
+        snapshots.abandonRun(request.id)
+        this.host.drain(resident)
+        this.host.residencyChanged(resident)
+        return
+      }
+      // A closing capture still reading as the next agent may write could hold its edits. Where writes are held, that
+      // moment is when the hold lets go, not now.
+      if (prepared.kind === "waited" || activeBinding(resident)?.id !== prepared.binding) this.overlapEndings(resident)
+      return run()
+    }).catch((error) => {
       this.host.residencyChanged(resident)
       throw error
-    } finally {
-      this.preparing.delete(request.id)
-    }
-    if (
-      generation !== resident.generation ||
-      resident.snapshot.requests.find((item) => item.id === request.id)?.status !== "dispatching"
-    ) {
-      this.host.drain(resident)
-      this.host.residencyChanged(resident)
-      return
-    }
-    const kind = this.begin(resident, request, snapshots)
-    if (liveStages.heard) liveStages.publish({ stage: "gate", conversation, request: request.id, kind })
-    try {
-      return await run()
-    } catch (error) {
-      this.host.residencyChanged(resident)
-      throw error
-    }
+    })
   }
 
-  /**
-   * The dispatching turn `request` reported a tool or an agent of its own at work. Where nothing holds its writes, the
-   * first report is the earliest Mako knows it may have written (`begin`'s `watched`).
-   */
-  acted(resident: Resident, request: string): void {
-    const turn = this.starting.get(resident)
-    if (turn?.request === request) turn.acted(Date.now())
-  }
-
-  /**
-   * Before a message that runs the person's code as it is submitted goes (`ProviderLiveDriver.firstWrite.submitRuns`):
-   * nothing holds or reports what that code writes, so the message waits as a held write does, for the checkpoint to
-   * hold the workspace, at most `checkpointWaitMs`.
-   */
-  beforeSubmission(resident: Resident, request: string): Promise<void> | undefined {
-    const turn = this.starting.get(resident)
-    return turn?.request === request ? turn.submits() : undefined
-  }
-
-  /**
-   * Closing captures still reading as the next turn's agent may write could hold its edits; so could one fixed within
-   * `grace` before, where the write is known only from the harness's report of it.
-   */
-  private overlapEndings(resident: Resident, at: number, grace = 0): void {
+  private overlapEndings(resident: Resident): void {
     for (const ending of this.endings.get(resident) ?? [])
-      if (ending.state === "reading" || (ending.state === "fixed" && at < (ending.at ?? 0) + grace)) ending.state = "overlapped"
+      if (ending.state === "reading") ending.state = "overlapped"
   }
 
   /** The binding whose writes this turn's checkpoint can hold, when its harness waits for Mako before each tool. */
@@ -176,8 +126,8 @@ export class LiveCheckpoints {
   }
 
   /**
-   * A closing capture's read of the workspace's live files begins: until what it returns is called (its read is fixed,
-   * or the capture ended), what the person sends into a running turn waits (`LiveActions.submit`). Its publication after
+   * A capture's read of the workspace's live files begins: until what it returns is called (its read is fixed, or the
+   * capture ended), what the person sends into a running turn waits (`LiveActions.submit`). Its publication after
    * that holds only moves, rewinds and residency (`hold`).
    */
   private reading(resident: Resident): () => void {
@@ -194,157 +144,154 @@ export class LiveCheckpoints {
   }
 
   /**
-   * The request's `before`, as the journal keeps it; `unset`, only where it has none yet. One sent back to wait
-   * (queued, held or canceled, its run abandoned) keeps none: its next send takes its own.
+   * The turn's checkpoint. Where the harness holds its agent's writes (`writeHolding`), resolves at once and the
+   * writes wait instead; otherwise once it holds the workspace as the turn starts, when its agent may be told, which
+   * for a turn from the last checkpoint is before it's saved (`WorkspaceSnapshots.beginRun`'s `frozen`). Either way it
+   * waits at most `BEFORE_CHECKPOINT_WAIT_MS`. The request says it once it's saved; the agent never waits on that.
    */
-  private setBefore(resident: Resident, request: string, before: RunSnapshots["before"], unset = false): void {
-    const status = resident.snapshot.requests.find((item) => item.id === request)?.status
-    if (status === undefined || status === "queued" || status === "held" || status === "canceled") return
-    resident.snapshot = {
-      ...resident.snapshot,
-      requests: resident.snapshot.requests.map((item) =>
-        item.id === request && !(unset && item.snapshots?.before) ? { ...item, snapshots: { ...item.snapshots, before } } : item
-      ),
-    }
-    this.host.flush(resident)
-  }
-
-  /**
-   * Starts the turn's "before" checkpoint as its message goes, and says how it is judged. The capture is the last
-   * checkpoint again when nothing changed since (`WorkspaceSnapshots.beginRun`), which is most turns, so it holds the
-   * workspace in the time a few reads take; otherwise it reads what changed.
-   * - `held`: the harness holds the agent's writes (`writeHolding`) until the capture holds the workspace, at most
-   *   `checkpointWaitMs`. The checkpoint is the turn's `before` unless a write was let go first (`TurnHold.wrote`).
-   * - `watched`: nothing holds them. The checkpoint is the turn's `before` unless the harness reported a tool or an agent
-   *   of the turn's (`acted`) before the capture held the workspace, or within `FIRST_TOOL_GRACE_MS` after.
-   * - `skipped`: the folder's last `SLOW_CAPTURES` captures each took longer than the wait. The turn has no `before`,
-   *   and nothing waits; its end is checkpointed as ever, and a closing capture in time ends the skipping.
-   * A turn with no `before` can't be rewound to its start; every other boundary stands.
-   */
-  private begin(
+  private async prepare(
     resident: Resident,
-    request: LiveRequest,
-    snapshots: NonNullable<LiveAccess["dependencies"]["workspaceSnapshots"]>
-  ): CheckpointBoundary {
-    const cwd = resident.snapshot.session.cwd
+    request: LiveRequest
+  ): Promise<Prepared> {
+    const snapshots = this.host.dependencies.workspaceSnapshots
+    if (!snapshots) return { kind: "waited" }
+    const release = this.hold(resident)
+    const read = this.reading(resident)
+    this.preparing.add(request.id)
     const generation = resident.generation
     const conversation = resident.snapshot.session.id
-    const wait = this.host.dependencies.checkpointWaitMs ?? BEFORE_CHECKPOINT_WAIT_MS
-    if ((this.slow.get(cwd) ?? 0) >= SLOW_CAPTURES) {
-      this.setBefore(resident, request.id, {
-        kind: "unavailable", timedOut: true,
-        reason: `Not taken: this folder's last ${SLOW_CAPTURES} checkpoints each took over ${Math.round(wait / 1000)} s to hold the workspace`,
-      })
-      hostLog("checkpoints", "a turn went with no checkpoint before it: its folder's last captures were slow", { conversation, request: request.id })
-      // The previous turn's closing capture may still read as this agent writes.
-      this.starting.set(resident, {
-        request: request.id, held: false,
-        acted: (at) => this.overlapEndings(resident, at, FIRST_TOOL_GRACE_MS),
-        submits: async () => this.overlapEndings(resident, Date.now()),
-      })
-      void snapshots.openRun(request.id, cwd).catch((error) =>
-        hostWarn("checkpoints", "a turn's run couldn't be opened for its closing checkpoint", { conversation, request: request.id, error: errorMessage({ error }) }))
-      return "skipped"
-    }
-    const release = this.hold(resident)
     const began = Date.now()
     let heldAt: number | undefined
-    /** When the agent may first have written before the checkpoint held the workspace, and how Mako knows. */
-    let went: { at: number; by: "write" | "tool" } | undefined
+    let wentAt: number | undefined
+    /** What went before the checkpoint held the workspace: the turn's message, or (writes held) its first write. */
+    const went: WentFirst = {}
     let frozen = () => {}
     const held = new Promise<void>((resolve) => (frozen = () => {
-      if (heldAt === undefined) {
-        heldAt = Date.now()
-        const slow = heldAt - began > wait
-        if (slow) this.slow.set(cwd, (this.slow.get(cwd) ?? 0) + 1)
-        else this.slow.delete(cwd)
-      }
+      heldAt ??= Date.now()
+      read()
       resolve()
     }))
-    const wentFirst = (by: "write" | "tool", at: number) => {
-      if (went) return
-      went = { at, by }
-      hostWarn("checkpoints", by === "write" ? "a turn's first write went before its checkpoint held the workspace" : "a turn's agent used a tool before its checkpoint surely held the workspace", { conversation, request: request.id, afterMs: at - began })
-      try {
-        this.host.dependencies.checkpointTimedOut?.(at - began)
-      } catch {
-        // Diagnostics must never prevent or delay provider dispatch.
-      }
-      if (generation === resident.generation)
-        this.setBefore(resident, request.id, { kind: "unavailable", timedOut: true, reason: firstReason(by) }, true)
+    // A workspace that can't be checkpointed fails the start, before the agent is told anything.
+    try {
+      await snapshots.assertAvailable(resident.snapshot.session.cwd)
+    } catch (error) {
+      this.preparing.delete(request.id)
+      read()
+      release()
+      throw error
     }
-    // What a write waits on: the checkpoint holding the workspace, at most the wait. A turn that writes nothing keeps its
-    // checkpoint however long the capture takes.
-    let open = () => {}
-    const writes = new Promise<void>((resolve) => (open = resolve))
-    const timer = setTimeout(open, wait)
-    void held.finally(() => {
-      clearTimeout(timer)
-      open()
-    })
-    const wrote = () => {
-      const at = Date.now()
-      this.overlapEndings(resident, at)
-      wentFirst("write", at)
-    }
-    const holding = this.writeHolding(resident)
-    if (holding) {
-      const unhold = holding.holds.hold(holding.binding, { until: writes, frozen: () => heldAt !== undefined, wrote })
-      void held.finally(unhold)
-      this.starting.set(resident, {
-        request: request.id, held: true,
-        acted: () => {},
-        submits: () => holding.holds.beforeWrite(holding.binding),
-      })
-    } else {
-      this.starting.set(resident, {
-        request: request.id, held: false,
-        acted: (at) => {
-          this.overlapEndings(resident, at, FIRST_TOOL_GRACE_MS)
-          if (heldAt === undefined || at < heldAt + FIRST_TOOL_GRACE_MS) wentFirst("tool", at)
-        },
-        submits: async () => {
-          await writes
-          if (heldAt === undefined) wrote()
-        },
-      })
-    }
-    const kind: CheckpointBoundary = holding ? "held" : "watched"
-    // Its own capture's, so a later send of the request (sent back to wait, then sent again) keeps the boundary it takes.
-    let saved: Promise<void> | undefined = undefined
-    saved = (async () => {
+    const saved = (async () => {
       try {
         let before: RunSnapshots["before"]
         try {
-          const snapshot = await snapshots.beginRun(request.id, cwd, frozen)
-          // A tool reported just after the capture held the workspace may have started before it.
-          if (kind === "watched" && !went && heldAt !== undefined) await pause(heldAt + FIRST_TOOL_GRACE_MS - Date.now())
-          before = went ? { kind: "unavailable", timedOut: true, reason: firstReason(went.by) } : { kind: "ready", snapshot }
+          const snapshot = await snapshots.beginRun(request.id, resident.snapshot.session.cwd, frozen)
+          const late = wentAt === undefined ? 0 : (heldAt ?? Date.now()) - wentAt
+          // Held after the turn went, it may already hold the turn's own edits: a rewind to it would keep them and the
+          // turn's diff would leave them out, so it's never the turn's `before`. The capture still ran for `endRun`.
+          before = late > 0
+            ? { kind: "unavailable", timedOut: true, reason: `The checkpoint held the workspace ${Math.round(late / 1000)} s after ${went.by === "write" ? "the agent first wrote" : "the turn went"}, so it may hold the turn's own edits` }
+            : { kind: "ready", snapshot }
         } catch (error) {
           before = { kind: "unavailable", reason: errorMessage({ error }) }
         }
         // Each turn's checkpoint says how long it took to hold the workspace and to be saved, so a slow one is seen.
         hostLog("checkpoints", "a turn's checkpoint was saved", {
-          conversation, request: request.id, kind: before.kind, boundary: kind, heldMs: heldAt === undefined ? null : heldAt - began,
-          savedMs: Date.now() - began, ...went && { wentFirst: went.by, wentAfterMs: went.at - began },
+          conversation, request: request.id, kind: before.kind, heldMs: heldAt === undefined ? null : heldAt - began,
+          savedMs: Date.now() - began, ...wentAt !== undefined && { wentWithoutMs: wentAt - began },
         })
         // The immutable boundary belongs to this request even if Stop/wake advanced its session generation while
-        // packing; a request removed by rewind keeps no late boundary, and a later send of it takes its own.
-        if (this.saving.get(request.id) === saved) this.setBefore(resident, request.id, before)
+        // packing. Dispatch still checks generation in prompt(); a request removed by rewind keeps no late boundary.
+        if (generation !== resident.generation && !resident.snapshot.requests.some((item) => item.id === request.id)) return
+        resident.snapshot = {
+          ...resident.snapshot,
+          requests: resident.snapshot.requests.map((item) =>
+            item.id === request.id ? { ...item, snapshots: { ...item.snapshots, before } } : item
+          ),
+        }
+        this.host.flush(resident)
       } catch (error) {
+        // Dispatch may already have passed the frozen boundary and stopped waiting on this promise.
         this.host.storageFailed(resident, { error })
         throw error
       } finally {
-        frozen()
+        read()
         release()
       }
     })()
-    const saving = saved
-    this.saving.set(request.id, saving)
-    void saving.finally(() => {
-      if (this.saving.get(request.id) === saving) this.saving.delete(request.id)
+    // A failure after the turn went is the request's `before`, said above; one before it fails the start as ever.
+    this.saving.set(request.id, saved)
+    void saved.finally(() => {
+      if (this.saving.get(request.id) === saved) this.saving.delete(request.id)
     }).catch(() => undefined)
-    return kind
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const waited = new Promise<"late">((resolve) => {
+      timer = setTimeout(() => resolve("late"), this.host.dependencies.checkpointWaitMs ?? BEFORE_CHECKPOINT_WAIT_MS)
+    })
+    const gate = Promise.race([held, saved, waited])
+    // `late`: the turn's message went before the checkpoint held the workspace; `wrote`, where writes are held, its
+    // first write did.
+    const wentWithout = (outcome: "late" | "wrote" | void) => {
+      if (!outcome || heldAt !== undefined || wentAt !== undefined) return
+      // Never a send, nor a write, waiting minutes on its checkpoint: the turn goes, said so, and the capture lands
+      // on it if it ends.
+      wentAt = Date.now()
+      if (outcome === "wrote") went.by = "write"
+      hostWarn("checkpoints", outcome === "wrote" ? "a turn's first write went before its checkpoint held the workspace" : "a turn went before its checkpoint held the workspace", { conversation, request: request.id, waitedMs: wentAt - began })
+      try {
+        this.host.dependencies.checkpointTimedOut?.(wentAt - began)
+      } catch {
+        // Diagnostics must never prevent or delay provider dispatch.
+      }
+      if (generation === resident.generation) {
+        const reason = outcome === "wrote" ? "The checkpoint was still waiting when the agent first wrote" : "The checkpoint was still waiting when the turn went"
+        resident.snapshot = {
+          ...resident.snapshot,
+          requests: resident.snapshot.requests.map((item) =>
+            item.id === request.id && !item.snapshots?.before ? { ...item, snapshots: { ...item.snapshots, before: { kind: "unavailable", reason, timedOut: true } } } : item
+          ),
+        }
+        this.host.flush(resident)
+      }
+    }
+    const settle = () => {
+      clearTimeout(timer)
+      this.preparing.delete(request.id)
+      // Dispatch and Stop can go ahead. Only publication of the baseline ends its move hold.
+    }
+    const holding = this.writeHolding(resident)
+    if (holding) {
+      // The agent is told now; what it may write waits on the same race the message would have. A checkpoint is late
+      // (`wentAt`) only if a write was let go before it held the workspace: a turn that writes nothing keeps it, however
+      // long the capture takes.
+      this.preparing.delete(request.id)
+      // The agent can't write before the hold lets go, so what the person sends into its turn needn't wait for the read.
+      read()
+      let open = () => {}
+      const writes = new Promise<void>((resolve) => (open = resolve))
+      const unhold = holding.holds.hold(holding.binding, {
+        until: writes,
+        frozen: () => heldAt !== undefined,
+        wrote: () => {
+          // A closing capture still reading as the agent writes could hold its edits, as a send's could.
+          this.overlapEndings(resident)
+          wentWithout("wrote")
+        },
+      })
+      void gate.catch(() => undefined).finally(() => {
+        settle()
+        open()
+      })
+      // Held until its capture ends: once the checkpoint holds the workspace, a write goes at once (`TurnHold.frozen`).
+      void saved.catch(() => undefined).finally(unhold)
+      return { kind: "held", binding: holding.binding, gate: writes }
+    }
+    try {
+      // A failure after the turn went is the request's `before`, said above; one before it fails the start as ever.
+      wentWithout(await gate)
+    } finally {
+      settle()
+    }
+    return { kind: "waited" }
   }
 
   cancelBeforeDispatch(resident: Resident, requestId?: string): boolean {
@@ -372,7 +319,6 @@ export class LiveCheckpoints {
   /** A request's turn ended: its "after" checkpoint is captured, and the journal counts what it changed. */
   settle(resident: Resident, requestId: string): void {
     this.changes.ended(resident, requestId)
-    if (this.starting.get(resident)?.request === requestId) this.starting.delete(resident)
     const snapshots = this.host.dependencies.workspaceSnapshots
     if (!snapshots) return
     const release = this.hold(resident)
@@ -381,31 +327,19 @@ export class LiveCheckpoints {
     this.endings.set(resident, endings)
     const ending: ClosingCapture = { state: "reading" }
     endings.add(ending)
-    const cwd = resident.snapshot.session.cwd
-    const began = Date.now()
     void snapshots
       .endRun(requestId, () => {
         read()
-        if (ending.state !== "reading") return
-        const at = Date.now()
-        // A folder whose turns go with no checkpoint before them takes them again once one holds it in time.
-        if (at - began <= (this.host.dependencies.checkpointWaitMs ?? BEFORE_CHECKPOINT_WAIT_MS)) this.slow.delete(cwd)
-        ending.state = "fixed"
-        ending.at = at
+        if (ending.state === "reading") ending.state = "fixed"
       })
       .then(
-        async (snapshot): Promise<NonNullable<RunSnapshots["after"]>> => {
-          // A next turn whose writes aren't held is known to write only by its harness's report, which may come late.
-          const next = this.starting.get(resident)
-          if (ending.state === "fixed" && next && !next.held) await pause((ending.at ?? 0) + FIRST_TOOL_GRACE_MS - Date.now())
-          return ending.state === "overlapped" ? {
-            kind: "unavailable",
-            reason: "The next turn started before this closing checkpoint held the workspace, so it may hold the next turn's edits",
-          } : ({
-            kind: "ready",
-            snapshot,
-          })
-        },
+        (snapshot): NonNullable<RunSnapshots["after"]> => ending.state === "overlapped" ? {
+          kind: "unavailable",
+          reason: "The next turn started before this closing checkpoint held the workspace, so it may hold the next turn's edits",
+        } : ({
+          kind: "ready",
+          snapshot,
+        }),
         (error): NonNullable<RunSnapshots["after"]> => ({
           kind: "unavailable",
           reason: errorMessage({ error }),
@@ -591,15 +525,4 @@ export class LiveCheckpoints {
     }
     return restored
   }
-}
-
-/** Why a turn has no `before`: its agent may have changed the workspace before the checkpoint held it. */
-function firstReason(by: "write" | "tool"): string {
-  return by === "write"
-    ? "The agent first wrote before the checkpoint held the workspace, so it may hold the turn's own edits"
-    : "The agent started a tool before the checkpoint surely held the workspace, so it may hold the turn's own edits"
-}
-
-function pause(ms: number): Promise<void> {
-  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve()
 }

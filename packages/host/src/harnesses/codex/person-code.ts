@@ -44,8 +44,8 @@ function startsServers(value: JsonValue): boolean {
  * run for the folder (`hooks/list`: every config layer, managed requirements and plugins), or an error loading one;
  * an MCP server it starts as a process in any config layer (`config/read`, every layer the folder resolves); an
  * installed, enabled plugin, which may bring both, unless plugins are off; a marketplace that didn't load. A request
- * that fails, or an answer Mako can't read, counts too. A launch where this is true holds every tool, reads included,
- * not only those that may write (`WriteHolds.attend`'s `everyTool`).
+ * that fails, or an answer Mako can't read, counts too. A launch where this is true holds no writes; its message waits
+ * for the checkpoint (`WriteHolds.attend`).
  */
 export async function codexPersonCodeRuns(ask: CodexAsk, cwd: string): Promise<boolean> {
   try {

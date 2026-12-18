@@ -3,10 +3,7 @@
  * - Mako's conversation server answers once the gate does, so a hook's call waits for the turn's hold;
  * - only calls that may write wait, and a call the gate denies never does (it never runs);
  * - a hold past the hooks' own timeout lets the call go first and counts it as an early write;
- * - where the launch holds every tool (the person's own code runs beside Mako's hook), a call that only reads waits
- *   too, and isn't an early write;
- * - whether the person's own Codex hooks, plugins or process MCP servers run beside Mako's, which makes a Codex launch
- *   hold every tool rather than none.
+ * - a Codex launch holds writes only where none of the person's own Codex hooks or plugins run beside Mako's.
  */
 import assert from "node:assert/strict"
 import { mkdtempSync, realpathSync, rmSync } from "node:fs"
@@ -58,22 +55,6 @@ try {
     assert.equal(await settlesWithin(patch, 1_000), true)
     assert.equal(early, 1, "let go before the checkpoint held, it's an early write")
     console.log("PASS: the host's gate holds a call that runs and may write, nothing else")
-  }
-
-  // Beside the person's own code (a Codex launch with their hooks, plugins or process MCP servers), the gate holds a
-  // call that only reads too; let go before the checkpoint held the workspace, it still wrote nothing.
-  {
-    const holds = new WriteHolds()
-    holds.attend("b", true, { everyTool: true })
-    const gate = Promise.withResolvers<void>()
-    let early = 0
-    holds.hold("b", { until: gate.promise, frozen: () => false, wrote: () => { early += 1 } })
-    const read = heldAnswer(holds, "pre", HookCall.parse({ tool_name: "Bash", tool_input: { command: "git status" } }), {}, "b")
-    assert.equal(await settlesWithin(read, 100), false, "a command that only reads waits for the checkpoint")
-    gate.resolve()
-    assert.equal(await settlesWithin(read, 1_000), true)
-    assert.equal(early, 0, "a read let go before the checkpoint held the workspace isn't an early write")
-    console.log("PASS: beside the person's own code, the host's gate holds reads too, and only a write goes early")
   }
 
   // A hold past the deadline lets the call go and says it wrote early; one released in time doesn't.
@@ -149,7 +130,7 @@ try {
     assert.equal(await codexPersonCodeRuns(answers(none, plain, { marketplaces: [], marketplaceLoadErrors: [{ message: "x" }] }), "/p"), true, "a marketplace that didn't load")
     assert.equal(await codexPersonCodeRuns({ hooks: async () => { throw new Error("method not found") }, config: async () => plain, plugins: async () => ({ marketplaces: [] }) }, "/p"), true, "a Codex that can't say fails closed")
     assert.equal(await codexPersonCodeRuns(answers({ unexpected: true }, plain), "/p"), true, "an answer Mako can't read fails closed")
-    console.log("PASS: Codex says whether the person's own code runs beside Mako's hook, failing closed, which makes its launch hold every tool")
+    console.log("PASS: a Codex launch holds writes only where Codex says none of the person's own code runs, and fails closed")
   }
 
   // Whether the person's own OpenCode setup runs code beside Mako's plugin, as OpenCode's server answers once its plugins are active.

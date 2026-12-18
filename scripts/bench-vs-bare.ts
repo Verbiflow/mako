@@ -1228,7 +1228,7 @@ const ROWS = {
   launchDone: { label: "  provider launch ended", why: "the driver patches the session ready, and admission checks the account again (`assertCurrent`)" },
   woke: { label: "  provider woke", why: "`LiveHibernation.wakeNow` binds the resumed session and flushes" },
   dispatching: { label: "  left the queue for its turn", why: "the launch's session lands on the conversation and is flushed; `LiveDispatch.drain` takes the queued message, marks it dispatching and journals it" },
-  gate: { label: "3 checkpoint begun beside it", why: "`LiveCheckpoints.prompt` checks the workspace can be checkpointed (`assertAvailable`) and starts the capture, which the message never waits for" },
+  gate: { label: "3 checkpoint gate released", why: "`LiveCheckpoints.prepare` checks the workspace can be checkpointed (`assertAvailable`) and starts the capture" },
   assembled: { label: "4 prompt assembled, admission passed", why: "`drain`'s run reads control instructions, rules and context and joins Mako's note to the message" },
   submitted: { label: "5 handed to the harness process", why: "admission checks the account again (`ready`), the driver builds the input and tunes the session, and the handoff is journaled before the send" },
   accepted: { label: "  harness echoed the message", why: "the harness read its input and said so (`acknowledge`)", own: true },
