@@ -114,10 +114,6 @@ export interface SessionProvider {
    * or open connections. Throw on conflicting evidence. */
   reviewSidecarRevision?(ref: ThreadRef, file?: NativeFile): string | undefined
 
-  /** The one other spelling of an indexed record after an in-place encoding
-   * change. Review must independently verify the index and the file's absence. */
-  reviewAlternate?(path: string): string | undefined
-
   /**
    * True when `updatedAt` comes from what the provider reads — the newest
    * message's own timestamp — never from the file's mtime. Claude Code appends

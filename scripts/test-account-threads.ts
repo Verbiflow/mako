@@ -6,7 +6,7 @@ import type { CloudAccountState } from "@mako/host/contracts/cloud-account"
 import type { SessionReview } from "@mako/host/contracts/sync-status"
 import { HostMethods } from "@mako/host/transport/methods"
 import { unwatchedWork } from "@mako/host/base/event-loop"
-import { fixtureListener } from "./fixtures/host-listener.js"
+import { startWebHost } from "@mako/host/transport/server"
 import { invokeRuntimeEncoded } from "@mako/host/transport/connection"
 import { withHostClient } from "@mako/host/base/host-client"
 import { hostCallSchema, type HostArguments } from "@mako/host/contracts/host-call-inputs"
@@ -22,14 +22,13 @@ import type { Waiting } from "@mako/protocol/attention"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { z } from "zod"
-import { mkdirSync, mkdtempSync, realpathSync, statSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, statSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { journalOpened } from "@mako/host/conversations/journal-reclaim"
 import { listJournals } from "@mako/host/conversations/live-records"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { zstdCompressSync } from "node:zlib"
 import { MAX_EVENT_BYTES, NUMBERED_LIVE_VERSION, serveRuntime, type Payload } from "@mako/protocol"
 import { LISTED_FINS, LISTED_PER_OWNER, ListedSessionSchema, ReportedSessionSchema, rowsForLink, type ListedFin, type ListedSession, type ReportedSession, type SessionsReport } from "@mako/protocol/thread-listing"
 import { randomUUID } from "node:crypto"
@@ -2254,15 +2253,13 @@ async function reviewTransport(sources: Parameters<typeof declareSessionReview>[
   const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: value => value,
     breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
   declareSessionReview(methods, sources)
-  using setup = new DisposableStack()
-  const listen = fixtureListener(sources.journalRoot, setup)
-  const socket = await listen("review", methods.invoke.bind(methods))
+  const socket = join(tmpdir(), randomUUID().slice(0, 8))
+  const host = await startWebHost(socket, methods.invoke.bind(methods), async () => new Response("fixture"))
   const window = randomUUID()
   let mismatch: unknown
-  setup.defer(followHostLog(line => {
+  const unsubscribe = followHostLog(line => {
     if (line.scope === "sessions") mismatch = line.fields?.["changed"]
-  }))
-  const cleanup = setup.move()
+  })
   const invoke = async (channel: string, args: unknown[], client: string = window) => decodeRuntimeValue(
     await invokeRuntimeEncoded(socket, client, channel, args, 1, { history: true, correlationId: randomUUID() }))
   return {
@@ -2272,7 +2269,7 @@ async function reviewTransport(sources: Parameters<typeof declareSessionReview>[
     },
     confirm: (choices: string[], client?: string) => invoke("mako:confirm-sessions", [choices], client),
     mismatch: () => mismatch,
-    close: () => cleanup.dispose(),
+    close: () => { unsubscribe(); host.close() },
   }
 }
 
@@ -2581,8 +2578,6 @@ test("review confirms exactly the selected local launches for one enrollment, on
           const ref = batch.find(row => row.ref.path === path)?.ref
           return ref ? { ref, entries: [{ type: "text", text: "Saved answer" }], start: 0, total: truncated ? 2 : 1, hasEarlier: false } : null
         } })
-      await using running = new AsyncDisposableStack()
-      running.defer(async () => { await runtime.stop() })
       const transport = await reviewTransport({ ...sources, summaries: () => runtime.summaries(ids),
         waitForReview: async id => {
           if (id === duringReview) await runtime.historyReady(id)
@@ -2636,13 +2631,11 @@ test("review confirms exactly the selected local launches for one enrollment, on
         assert.ok(batch.every(row => store.publication(owner()).sessions.has(row.session)))
       } finally {
         transport.close()
+        await runtime.stop()
       }
     })
     await t.test("a desktop batch signs each rollout, independent of unrelated index writes", async () => {
-      using files = new DisposableStack()
       const metadata = codexIndex(root)
-      files.defer(() => unlinkSync(join(root, ".codex", "state_5.sqlite")))
-      files.defer(() => metadata.db.close())
       const batch = Array.from({ length: 12 }, (_, i) => {
         const entry = launch("Idle " + i)
         metadata.add(entry.ref.nativeId, entry.ref.path)
@@ -2658,8 +2651,6 @@ test("review confirms exactly the selected local launches for one enrollment, on
       let duringCheck: (() => void) | undefined
       let busy = false
       let moveDuringRead = false
-      await using running = new AsyncDisposableStack()
-      running.defer(async () => { await runtime.stop() })
       const transport = await reviewTransport({ ...sources,
         summaries: () => runtime.summaries(ids),
         native: () => {
@@ -2751,108 +2742,8 @@ test("review confirms exactly the selected local launches for one enrollment, on
         assert.ok(batch.every(entry => store.publication(owner()).sessions.has(entry.session)))
       } finally {
         transport.close()
-      }
-    })
-    await t.test("local starts can prove two spellings of one record but never two competing records", async () => {
-      const index = codexIndex(root)
-      const db = new DatabaseSync(store.path)
-      const encoded = (origin: "catalog" | "journal") => {
-        const nativeId = randomUUID()
-        const plain = join(directory, `rollout-2026-01-01T00-00-00-${nativeId}.jsonl`)
-        const zipped = plain + ".zst"
-        const text = rollout(nativeId)
-        const [path, other]: [string, string] = origin === "journal" ? [zipped, plain] : [plain, zipped]
-        const write = (file: string) => writeFileSync(file, file === plain ? text : zstdCompressSync(Buffer.from(text)))
-        write(path)
-        const work = launch("Encoded", undefined, directory, undefined, { nativeId, path, harness: "codex" })
-        unlinkSync(path)
-        write(other)
-        if (origin === "catalog") assert.deepEqual(store.place({ ...work.ref, path: other }, store.person()), { session: work.session, thread: work.thread })
-        else store.registerJournal({ ...work.facts, bindings: [{ provider: "codex", nativeId, path: other }] }, store.person())
-        unlinkSync(other)
-        write(path)
-        index.add(nativeId, plain)
-        return { ...work, zipped }
-      }
-      try {
-        const active = encoded("catalog")
-        const earlier = encoded("journal")
-        const old = launch("Missing elsewhere")
-        const different = launch("Same ID elsewhere")
-        const elsewhere = join(directory, "elsewhere")
-        mkdirSync(elsewhere)
-        store.place({ ...old.ref, path: join(elsewhere, old.ref.nativeId + ".jsonl") }, store.person())
-        const other = join(elsewhere, different.ref.nativeId + ".jsonl")
-        writeFileSync(other, rollout(different.ref.nativeId))
-        store.place({ ...different.ref, path: other }, store.person())
-        const original = join(directory, "physical")
-        mkdirSync(original)
-        const aliased = launch("One file", undefined, original)
-        const link = join(directory, "before-link")
-        const binding = { provider: "codex", nativeId: aliased.ref.nativeId, path: join(link, aliased.ref.nativeId + ".jsonl") }
-        store.registerJournal({ ...aliased.facts, bindings: [binding] }, store.person())
-        symlinkSync(original, link, "junction")
-        const selected = [active, earlier, aliased].map(work => work.session).sort()
-        const ids = new Set<string>([active, earlier, aliased, old, different].map(work => work.facts.conversationId))
-        let interrupt: (() => void) | undefined
-        const hidden = new Set<string>()
-        const local = () => reviewDesk({ ...sources, hidden: () => hidden, summaries: () => live.filter(row => ids.has(row.session.id)),
-          waitForReview: () => { const change = interrupt; interrupt = undefined; change?.(); return undefined } })
-        const view = local()
-        const offered = async () => (await view.read())!.sessions.map(item => item.session).sort()
-        assert.deepEqual(await offered(), selected)
-        const choices = (await view.read())!.sessions.map(item => item.choice)
-        const unshared = () => assert.ok(selected.every(session => !store.publication(owner()).sessions.has(session)))
-        unshared()
-        const conflict = () => writeFileSync(active.zipped, zstdCompressSync(Buffer.from(rollout(randomUUID()))))
-        interrupt = conflict
-        assert.equal(await view.confirm(choices), false, "a second encoding appearing after provider checks invalidates the whole batch")
-        unshared()
-        assert.ok(!(await offered()).includes(active.session))
-        unlinkSync(active.zipped)
-        interrupt = () => {
-          unlinkSync(link)
-          symlinkSync(records, link, "junction")
-        }
-        assert.equal(await view.confirm(choices), false, "redirected folder alias")
-        unlinkSync(link)
-        symlinkSync(original, link, "junction")
-        hidden.add(threadArchiveKey({ kind: "file", path: realpathSync.native(active.ref.path) + ".zst" }))
-        assert.ok(!(await offered()).includes(active.session), "archive on the earlier path")
-        hidden.clear()
-        index.db.prepare("DELETE FROM threads WHERE id=?").run(active.ref.nativeId)
-        assert.ok(!(await offered()).includes(active.session), "an absent alternative needs the authoritative index row")
-        index.add(active.ref.nativeId, active.ref.path)
-        const origin = (value: string) => db.prepare("UPDATE locators SET origin=? WHERE session_id=? AND path=?")
-          .run(value, active.session, realpathSync.native(active.ref.path) + ".zst")
-        const previous = (await view.read())!.sessions.map(item => item.choice)
-        origin("journal")
-        assert.equal(await view.confirm(previous), false, "the exact locator origins must still match")
-        origin("catalog")
-        const foreign = randomUUID()
-        const refreshed = (await view.read())!.sessions.map(item => item.choice)
-        interrupt = () => { db.prepare("INSERT INTO locators VALUES (?, ?, ?, ?, ?, 'catalog')")
-          .run(foreign, active.zipped, active.ref.harness, active.ref.nativeId, active.session) }
-        assert.equal(await view.confirm(refreshed), false)
-        assert.ok(!(await offered()).includes(active.session))
-        db.prepare("DELETE FROM locators WHERE device_id=?").run(foreign)
-        unshared()
-        const reviewed = (await view.read())!.sessions.map(item => item.choice)
-        store.close()
-        store = open()
-        const restarted = local()
-        assert.equal(await restarted.confirm(reviewed), false)
-        const fresh = (await restarted.read())!.sessions
-        assert.deepEqual(fresh.map(item => item.session).sort(), selected)
-        assert.ok(await restarted.confirm(fresh.map(item => item.choice)))
-        store.close()
-        store = open()
-        assert.ok(selected.every(session => store.publication(owner()).sessions.has(session)))
-        assert.ok(selected.every(session => !store.publication(a).sessions.has(session)))
-        assert.ok([old, different].every(work => !store.publication(owner()).sessions.has(work.session)))
-      } finally {
-        index.db.close()
-        db.close()
+        await runtime.stop()
+        metadata.db.close()
       }
     })
   } finally {
@@ -3091,10 +2982,8 @@ test("only the person can assign a split local launch across verified transfers,
     progress()
     assert.equal(await changedScope, false)
     state.device.createdAt = "1"
-    using files = new DisposableStack()
-    const metadata = codexIndex(root)
-    files.defer(() => metadata.db.close())
     const transport = await reviewTransport(sources)
+    const metadata = codexIndex(root)
     try {
       metadata.add(first.nativeId, first.path)
       const review = async () => {
@@ -3161,6 +3050,7 @@ test("only the person can assign a split local launch across verified transfers,
       assert.equal(await save(selected), true)
       assert.ok(advanced, "Fin progress during confirmation cannot invalidate the selection")
     } finally {
+      metadata.db.close()
       transport.close()
     }
     store.close()
@@ -3479,7 +3369,7 @@ test("a native clock change only revives a listable standalone record, never a c
   assert.equal(window.hasPath(ref.path), false)
 })
 
-test("a split move-fork proves the exact answer only after its original local launch is linked", async () => {
+test("a split move-fork proves the exact answer only after its original local launch is linked", async t => {
   const root = mkdtempSync(join(tmpdir(), "review-fork-"))
   const path = join(root, "threads.sqlite")
   const directory = join(root, ".codex", "sessions")
@@ -3567,12 +3457,6 @@ test("a split move-fork proves the exact answer only after its original local la
   const forkDB = new DatabaseSync(join(root, id + ".sqlite"))
   const hidden = new Set<string>()
   let duringCheck: (() => void) | undefined
-  using cleanup = new DisposableStack()
-  cleanup.defer(() => rmSync(root, { recursive: true, force: true }))
-  cleanup.defer(() => store.close())
-  cleanup.defer(() => index.close())
-  cleanup.defer(() => parentDB.close())
-  cleanup.defer(() => forkDB.close())
   const desk = await reviewTransport({
     store: () => store, owner, enrollment: () => "here", journalRoot: root, place: homePlace(root),
     account: () => ({ cloud: "example.com", state }), waitForReview: () => undefined, summaries: () => lines, native: () => native,
@@ -3582,7 +3466,14 @@ test("a split move-fork proves the exact answer only after its original local la
       return line.revision
     },
   })
-  cleanup.defer(() => desk.close())
+  t.after(() => {
+    desk.close()
+    forkDB.close()
+    parentDB.close()
+    index.close()
+    store.close()
+    rmSync(root, { recursive: true, force: true })
+  })
   const only = async (session: string) => {
     const rows = await desk.read()
     assert.deepEqual(rows.map(row => row.session), [session])

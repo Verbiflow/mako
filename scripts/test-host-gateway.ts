@@ -27,8 +27,9 @@ import { hostCorrelation, withHostClient } from "@mako/host/base/host-client"
 import { followHostLog, hostLog, installHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { invokeRuntime, invokeRuntimeEncoded } from "@mako/host/transport/connection"
 import { invokeWithRecovery, type RecoveryLink } from "@mako/host/contracts/host-call-recovery"
-import type { HostInvoke } from "@mako/host/transport/server"
-import { fixtureListener } from "./fixtures/host-listener.js"
+import { onWindows } from "@mako/host/base/platform"
+import { drawHostPipe, publishedHostPipe, publishHostPipe, retractHostPipe, runtimeIdentity, windowsRuntimeDirectory } from "@mako/host/transport/pipe"
+import { startWebHost, type HostInvoke } from "@mako/host/transport/server"
 
 /** Strings tried in order for a string slot, until the slot's schema takes one. */
 const STRING_SAMPLES = ["text", "/text", "/tmp/text", "0".repeat(64), "3f6c2a1e-8b4d-4c7a-9e21-5d0b7f9a6c13"]
@@ -114,8 +115,31 @@ const cleanup = new AsyncDisposableStack()
 const scratch = await mkdtemp(join(tmpdir(), "mako-host-gateway-"))
 cleanup.defer(() => rm(scratch, { recursive: true, force: true }))
 
+// Each Windows listener publishes its own authenticated pipe only after it starts.
+async function listen(name: string, handler: HostInvoke, runtime?: Parameters<typeof startWebHost>[4]) {
+  const path = join(scratch, name + ".sock")
+  const identity = runtimeIdentity(path)
+  const pipe = onWindows() ? drawHostPipe(identity) : undefined
+  const host = await startWebHost(pipe?.pipe ?? path, handler, async () => new Response(""), undefined, runtime,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, pipe?.proof)
+  cleanup.defer(() => host.close())
+  if (!pipe) return path
+  const directory = windowsRuntimeDirectory(identity)
+  publishHostPipe(directory, pipe)
+  cleanup.defer(() => retractHostPipe(directory, identity, pipe))
+  assert.equal(publishedHostPipe(directory, identity), pipe.pipe)
+  return pipe.pipe
+}
+
 try {
-  const listen = fixtureListener(scratch, cleanup)
+  if (onWindows()) {
+    const previous = process.env.LOCALAPPDATA
+    process.env.LOCALAPPDATA = scratch
+    cleanup.defer(() => {
+      if (previous === undefined) delete process.env.LOCALAPPDATA
+      else process.env.LOCALAPPDATA = previous
+    })
+  }
   const logPath = join(scratch, "host.log")
   const kept = installHostLog(logPath)
   cleanup.defer(() => kept.flush())

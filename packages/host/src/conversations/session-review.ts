@@ -7,7 +7,7 @@ import type { CloudAccount } from "../contracts/cloud-account.js"
 import type { LiveSummary } from "../contracts/live-conversations.js"
 import type { SessionReview } from "../contracts/sync-status.js"
 import type { ThreadId } from "../contracts/thread-identity.js"
-import { archivedByKeys, liveArchiveKeys, threadArchiveKey } from "../contracts/thread-lifecycle.js"
+import { archivedByKeys, liveArchiveKeys } from "../contracts/thread-lifecycle.js"
 import type { ThreadStore } from "../threads/index.js"
 import { reviewFork } from "./fork-review.js"
 import { reviewLaunch } from "./live-journal.js"
@@ -74,15 +74,14 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
       const { session, createdAt } = summary
       if (candidate.pairing && createdAt !== (candidate.forkSource ? candidate.pairing.createdAt : candidate.pairing.sourceAt)) return
       if (session.status === "running" || session.status === "starting") return
-      const originals: { ref: ThreadRef; locator: Candidate["records"][number] }[] = []
+      const originals: { ref: ThreadRef; locator: string }[] = []
       for (const record of candidate.records) {
         const ref = records.get(JSON.stringify([record.harness, record.native]))
         if (!ref || ref.sessionId !== candidate.session || ref.threadId !== candidate.thread || !standaloneRecord(ref) ||
           ref.parent?.thread !== candidate.parent?.thread || ref.parent?.session !== candidate.parent?.session ||
           !summary.nativePaths.includes(ref.path) || !summary.nativeIds.some(id =>
             id.provider === ref.harness && id.nativeId === ref.nativeId)) return
-        if (record.alternate && [record.path, record.alternate.path].some(path => hidden.has(threadArchiveKey({ kind: "file", path })))) return
-        originals.push({ ref, locator: record })
+        originals.push({ ref, locator: record.path })
       }
       const active = originals.find(({ ref }) => ref.harness === session.harness && ref.nativeId === session.nativeId)
       if (!active || (summary.threadPath && summary.threadPath !== active.ref.path)) return

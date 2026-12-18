@@ -344,13 +344,13 @@ const ReviewCandidateSchema = z.lazy(() => z.object({
   origin: z.enum(["started", "new", "fork"]), revision: z.number(), title: z.string().nullable(),
 }))
 const ReviewRecordSchema = z.lazy(() => z.object({
-  harness: z.string().min(1), native: z.string().min(1), path: z.string().min(1), located: z.enum(["journal", "catalog"]),
+  harness: z.string().min(1), native: z.string().min(1), path: z.string().min(1),
 }))
 type ReviewCandidate = z.infer<typeof ReviewCandidateSchema> & {
   pairing?: ForkPair
   forkSource?: ReviewCandidate
   source?: ThreadId
-  records: (z.infer<typeof ReviewRecordSchema> & { alternate?: { path: string; origin: "journal" | "catalog" } })[]
+  records: z.infer<typeof ReviewRecordSchema>[]
   split?: { source: ThreadId; sibling: SessionId; siblingJournal?: string; operation: string; at: number; position: number; splitAt: number }
   parent?: { thread: ThreadId; session: SessionId }
   relations: string[]
@@ -1513,27 +1513,6 @@ export class ThreadStore {
     return separate
   }
 
-  // The store retains earlier paths when a record moves. Keep both names in the
-  // choice. Only the reader can prove that the second still means the same file.
-  private reviewRecords(entries: Record<string, SQLOutputValue>[], paired: boolean) {
-    const first = entries[0]!
-    if (entries.length !== first.locatorCount) return
-    const records: ReviewCandidate["records"] = []
-    for (const entry of entries) {
-      const record = ReviewRecordSchema.parse(entry)
-      const previous = records.at(-1)
-      if (previous && previous.harness === record.harness && previous.native === record.native) {
-        if (first.origin !== "started" || paired || this.self.kind !== "device" || previous.alternate) return
-        previous.alternate = { path: record.path, origin: record.located }
-      } else {
-        // Journal locators sort first. A catalog alone cannot prove a launch.
-        if (first.origin === "started" && record.located !== "journal") return
-        records.push(record)
-      }
-    }
-    return records.length === first.identities ? records : undefined
-  }
-
   /** On request only. Review one local launch at a time, even when it started Fins. */
   reviewCandidates(owner: string): ReviewCandidate[] {
     if (!this.writable || !owner) return []
@@ -1542,8 +1521,7 @@ export class ThreadStore {
     // Start with a binding and seek its locator by Session. A device-first plan
     // compared each locator against every undisputed identity in the catalog.
     const rows = this.sql(`SELECT j.conversation_id AS conversation, s.id AS session, t.id AS thread, s.origin, t.revision, t.title,
-        n.harness, n.native, l.path, l.origin AS located, b.identities, x.thread_id AS split,
-        (SELECT count(*) FROM locators WHERE session_id=s.id) AS locatorCount
+        n.harness, n.native, l.path, b.identities, x.thread_id AS split
       FROM journals j JOIN sessions s ON j.session_id=s.id JOIN memberships m ON m.session_id=s.id
       JOIN threads t ON t.id=m.thread_id JOIN journal_natives n ON n.conversation=j.conversation_id
       JOIN (
@@ -1559,7 +1537,8 @@ export class ThreadStore {
       WHERE b.claims=1 AND (s.parent_session IS NULL OR s.id IN (SELECT value FROM json_each(?))) AND l.device_id=?
         AND ((x.thread_id IS NULL AND b.identities=1 AND s.origin='new'
             AND t.id IN (SELECT thread_id FROM thread_places WHERE why='new'))
-          OR (((x.thread_id IS NULL AND s.origin='started') OR (x.session_id=s.id AND s.origin IN ('new','fork') AND l.origin='journal'))
+          OR (((x.thread_id IS NULL AND s.origin='started') OR (x.session_id=s.id AND s.origin IN ('new','fork')))
+            AND l.origin='journal'
             AND EXISTS (SELECT 1 FROM sources WHERE session_id=s.id AND device_id=l.device_id AND harness=n.harness AND key=n.native)
             AND NOT EXISTS (SELECT 1 FROM sources WHERE session_id=s.id AND device_id<>l.device_id)
             AND NOT EXISTS (SELECT 1 FROM native_claims WHERE session_id=s.id AND device_id<>l.device_id)))
@@ -1571,11 +1550,12 @@ export class ThreadStore {
         AND s.id NOT IN (SELECT session FROM session_reservations)
         AND t.id NOT IN (SELECT thread_id FROM memberships GROUP BY thread_id HAVING count(*)>1)
         AND s.id NOT IN (SELECT session_id FROM journals GROUP BY session_id HAVING count(*)>1)
+        AND (SELECT count(*) FROM locators WHERE session_id=s.id)=b.identities
         AND (SELECT count(*) FROM journal_natives WHERE conversation=j.conversation_id)=b.identities
         AND (n.harness,n.native) NOT IN (SELECT harness,native FROM journal_natives GROUP BY harness,native HAVING count(*)>1)
         AND (s.id IN (SELECT value FROM json_each(?)) OR (n.conversation NOT IN (SELECT conversation FROM journal_accounts)
           AND s.id NOT IN (SELECT session FROM journal_accounts) AND t.id NOT IN (SELECT thread FROM journal_accounts)))
-      ORDER BY s.id,n.harness,n.native,l.origin DESC,l.path`).all(JSON.stringify(pairs.map(pair => pair.session)), this.deviceId, this.localPrincipal, originals, originals)
+      ORDER BY s.id,n.harness,n.native`).all(JSON.stringify(pairs.map(pair => pair.session)), this.deviceId, this.localPrincipal, originals, originals)
     if (!rows.length) return []
     const grouped = new Map<SessionId, typeof rows>()
     for (const row of rows) {
@@ -1658,10 +1638,11 @@ export class ThreadStore {
     const candidates: ReviewCandidate[] = []
     for (const entries of grouped.values()) {
       const first = entries[0]!
+      if (entries.length !== first.identities) continue
       const row = ReviewCandidateSchema.parse(first)
       if ((first.split ? splitBlocked : blocked).has(row.thread)) continue
-      const records = this.reviewRecords(entries, paired.has(row.session))
-      if (!records) continue
+      const records = entries.map(entry => ReviewRecordSchema.parse(entry))
+      if (new Set(records.map(record => JSON.stringify([record.harness, record.native]))).size !== entries.length) continue
       const execution = executions.get(row.session)
       if (execution?.state !== "here" || execution.generation !== 1) continue
       const edge = edges.of(row.thread)
