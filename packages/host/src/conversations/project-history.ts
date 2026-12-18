@@ -51,7 +51,7 @@ export function projectOf(deps: ThreadHistoryDeps, caller: string) {
   return { store, own, home, listed, includes }
 }
 
-async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: ReadonlySet<string>, listedOnly = false) {
+async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: ReadonlySet<string>, reference?: string) {
   const scope = projectOf(deps, caller)
   if (!scope?.own.threadId || !deps.project || scope.own.elsewhere || deps.archived?.(caller))
     throw new Error("This Session has no active project here.")
@@ -89,6 +89,13 @@ async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: Re
         excluded.add(session)
         continue
       }
+      // Only an exact attachment can check project membership without a grant. A conflicting
+      // placement leaves the Session unresolved, even if another row matches the attachment.
+      if (reference && (runsOn.kind !== "device" || here || row.continued ||
+          peerReferenceId({ ...row, account: list.account, device: runsOn.deviceId }, row.harness) !== reference)) {
+        excluded.add(session)
+        continue
+      }
       if (held?.local && here) {
         if (held.conversation === conversation && held.harness === row.harness && held.nativeId === row.nativeId) {
           // The account may still echo a file timestamp reported by an older host. This journal owns its activity.
@@ -98,7 +105,9 @@ async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: Re
       }
       if (held?.listed && held.listed.generation >= row.generation) continue
       if (held) rows.delete(session)
-      if (runsOn.kind === "cloud" ? !permission.hosted || list.archived.has(runsOn.threadId) : !here && !permission.devices.has(runsOn.deviceId)) continue
+      if (runsOn.kind === "cloud") {
+        if (!permission.hosted || list.archived.has(runsOn.threadId)) continue
+      } else if (!reference && !here && !permission.devices.has(runsOn.deviceId)) continue
       // A path on a different host cannot be resolved through this host's worktrees.
       const folder = row.project?.folder ?? row.folder
       if (row.repository && !here) {
@@ -144,7 +153,7 @@ async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: Re
     const held = rows.get(session)
     return !held || !!held.nativeId
   })
-  if (!listedOnly && missing?.length) await older({ sessions: missing })
+  if (!reference && missing?.length) await older({ sessions: missing })
   return { rows, identity, permission, older, callerThread, callerSession: own.sessionId }
 }
 
@@ -159,28 +168,30 @@ export async function peerHistory(deps: ThreadHistoryDeps, caller: string, origi
   const session = id.split(":")[1]
   if (!project?.places || !session || !/^peer-v1:[a-f0-9-]{36}:[a-f0-9]{64}$/.test(id)) return
   const resolve = async () => {
-    const { permission, rows, identity, callerThread, callerSession } = await candidates(deps, caller, new Set([session]), true)
-    if (callerThread !== origin.thread || callerSession !== origin.session) return
+    const match = await candidates(deps, caller, new Set([session]), id).catch(() => undefined)
+    if (!match || match.callerThread !== origin.thread || match.callerSession !== origin.session) return
+    const { permission, rows, identity } = match
     const row = rows.get(session)
-    const listed = row?.listed
-    const account = permission.account
-    if (!account || account !== origin.account || permission.device !== origin.device ||
-        !row || row.local || row.harness !== harness || !listed || listed.runsOn.kind !== "device" ||
-        listed.continued || listed.runsOn.deviceId === permission.device || !permission.devices.has(listed.runsOn.deviceId) ||
-        peerReferenceId({ ...listed, account, device: listed.runsOn.deviceId }, harness) !== id) return
-    return { row, permission, identity, source: sourceOf(row) }
+    const owner = row?.listed?.runsOn
+    if (!permission.account || permission.account !== origin.account || permission.device !== origin.device ||
+        permission.partial || project.places?.cloud()?.cloudOrigin?.() !== origin.origin ||
+        !row || row.local || row.harness !== harness || owner?.kind !== "device") return
+    return { row, permission, identity, source: sourceOf(row), readable: permission.devices.has(owner.deviceId) }
   }
+  const needsFiles = { error: "Reading this attached conversation requires a current file grant for this Thread or its Apex. Ask the person to review file access on the other device before retrying." }
   const selected = await resolve()
   if (!selected) return
+  if (!selected.readable) return needsFiles
   // No native ID means historySlice cannot fall through to a record copy.
   const page = await historySlice(project.local, project.places, { ...selected.row, nativeId: undefined }, selected.permission).catch(error => {
     const refusal = error instanceof Error && peerReadRefusal(error.message)
-    if (refusal) throw new Error(PEER_REFUSALS[refusal])
-    return null
+    return refusal ? { error: PEER_REFUSALS[refusal] } : null
   })
-  if (page?.source !== "device") return
   const current = await resolve()
   if (!current || current.identity !== selected.identity || current.source !== selected.source) return
+  if (!current.readable) return needsFiles
+  if (page && "error" in page) return page
+  if (page?.source !== "device") return
   const lines: HistoryLine[] = []
   for (const entry of page.entries) {
     if (entry.type === "user" || entry.type === "text")

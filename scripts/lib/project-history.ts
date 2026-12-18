@@ -54,6 +54,9 @@ export async function checkProjectHistory(own: LiveSnapshot, store: ReturnType<T
   let active = account
   let hosted = false
   let heard = true
+  let trustAvailable = true
+  let fallbackReads = 0
+  let project = "github.com/example/project"
   let duringRead = (_owner: ListedSession) => {}
   const calls: string[] = []
   const views = new Map<string, ListedSession>([[machine.conversation, machine], [peer.conversation, peer]])
@@ -74,15 +77,22 @@ export async function checkProjectHistory(own: LiveSnapshot, store: ReturnType<T
         cloud: () => ({
           accountId: () => active, deviceId: async () => self, accountHeard: () => heard, cloudOrigin: () => env,
           cloudBlocked: async () => hosted ? undefined : "no-cloud",
-          deviceTrust: async () => trust,
+          deviceTrust: async () => {
+            if (!trustAvailable) throw new Error("offline")
+            return trust
+          },
           historyPage: older,
           deviceRecords: async (id) => {
+            fallbackReads++
             assert.ok(id === self || id === device)
             return { id, base: env, authorization: "" }
           },
         }),
         listed: () => ({ account, rows, archived: archives }),
-        projectKey: async () => "github.com/example/project",
+        projectKey: async () => {
+          if (!project) throw new Error("project lookup failed")
+          return project
+        },
         paired: (id, pinned) => id === device && pinned === key.id,
         link: { call: async (target, channel, args, how) => {
           assert.equal(channel, "mako:live-read")
@@ -115,9 +125,9 @@ export async function checkProjectHistory(own: LiveSnapshot, store: ReturnType<T
     const caller = { account, origin: env, device: self, generation: 1, revision: 1,
       thread: ThreadIdSchema.parse(own.threadId), session: SessionIdSchema.parse(own.sessionId) }
     const journal: LiveSnapshot = { ...own, requests: [] }
-    const history = threadHistoryTools({ ...deps, dispatchCaller: () => caller, snapshot: async () => journal })
+    const history = threadHistoryTools({ ...deps, dispatchCaller: () => ({ ...caller }), snapshot: async () => journal })
     referenceAccount(account, self)
-    const fork = { ...row(peer.runsOn), forkOf: peer.session, nativeId: randomUUID(), folder: "/other/worktree",
+    const fork: ListedSession = { ...row(peer.runsOn), forkOf: peer.session, nativeId: randomUUID(), folder: "/other/worktree",
       project: { folder: "/other/project" }, repository: machine.repository, worktree: { branch: "other" } }
     rows.push(fork)
     views.set(fork.conversation, fork)
@@ -128,39 +138,85 @@ export async function checkProjectHistory(own: LiveSnapshot, store: ReturnType<T
       return threadToken(entry.harness, peerReferenceId(source, entry.harness))
     }
     const sibling = mention(peer)
-    const denied = mention(fork)
+    const forkRef = mention(fork)
     const read = (thread = sibling) => history.answer(own.session.id, { action: "read", thread })
     await assert.rejects(read(), /missing or ambiguous/)
     assert.deepEqual(calls, [], "a listing and a device grant do not attach a Session")
-    const draft = "Check " + sibling + " and " + denied
+    trust.grants.pop()
+    const draft = "Check " + sibling + " and " + forkRef
     const conversations = await prepareThreadReferences(draft, [])
-    assert.equal(conversations.get(denied)?.peerTitle, "Release notes")
+    assert.equal(conversations.get(forkRef)?.peerTitle, "Release notes")
     const { text } = writeDraft({ draft, conversations, records: [] })
     assert.ok(!text.includes(device) && !text.includes(account))
     journal.requests = [{ id: randomUUID(), text, attachments: [], status: "completed" }]
+    const needsFiles = { message: "Reading this attached conversation requires a current file grant for this Thread or its Apex. Ask the person to review file access on the other device before retrying." }
+    await assert.rejects(read(), needsFiles)
+    await assert.rejects(read(forkRef), needsFiles)
+    assert.ok(!(await list()).sessions.some(item => item.session === peer.session || item.session === fork.session))
+    await assert.rejects(batch(peer.session), /unavailable/)
+    older = async () => {
+      fallbackReads++
+      return undefined
+    }
+    trustAvailable = false
+    await assert.rejects(read(), /missing or ambiguous/)
+    trustAvailable = true
+    peer.generation++
+    await assert.rejects(read(), /missing or ambiguous/)
+    peer.generation--
+    const checkUnresolved = async () => {
+      rows.push({ ...fork, generation: fork.generation + 1 })
+      await assert.rejects(read(forkRef), /missing or ambiguous/)
+      rows.pop()
+      fork.repository = { url: "https://github.com/example/unrelated" }
+      await assert.rejects(read(forkRef), /missing or ambiguous/)
+      delete fork.repository
+      await assert.rejects(read(forkRef), /missing or ambiguous/)
+      fork.repository = machine.repository
+      project = "github.com/example/project/subfolder"
+      await assert.rejects(read(forkRef), /missing or ambiguous/)
+      project = ""
+      await assert.rejects(read(forkRef), /missing or ambiguous/)
+      project = "github.com/example/project"
+    }
+    await checkUnresolved()
+    rows.pop()
+    await assert.rejects(read(forkRef), /missing or ambiguous/)
+    rows.push(fork)
+    assert.equal(trust.grants.length, 0)
+    trust.grants.push(grant)
+    await checkUnresolved()
+    assert.deepEqual(calls, [], "an attachment needs both a matching project and scoped file access")
+    assert.match(await read(forkRef), /MCP newest/, "the same repository can have a different checkout root")
     duringRead = owner => {
       if (owner === fork) throw new Error("This conversation is no longer shared by this device.")
     }
     assert.match(await read(), /partial[\s\S]*MCP newest/)
-    assert.deepEqual(calls, ["device snapshot"])
+    assert.deepEqual(calls, ["device snapshot", "device snapshot"])
     await assert.rejects(history.answer(own.session.id, { action: "export", thread: sibling }), /only message text/)
-    await assert.rejects(read(denied), /no longer shared/)
-    fork.repository = { url: "https://github.com/example/unrelated" }
-    await assert.rejects(read(denied), /missing or ambiguous/)
-    assert.deepEqual(calls, ["device snapshot", "device snapshot"], "no fallback to the sibling or a copy")
+    await assert.rejects(read(forkRef), /no longer shared/)
+    assert.equal(calls.length, 3, "no fallback to the sibling or a copy")
     unlistLive([peer.conversation, fork.conversation])
     rows.pop()
     views.delete(fork.conversation)
+    duringRead = () => {
+      caller.revision++
+      trust.revokes.push(revoked)
+    }
+    await assert.rejects(read(), /missing or ambiguous/, "a changed caller receives no permission diagnosis")
+    trust.revokes.pop()
     duringRead = () => { trust.revokes.push(revoked) }
-    await assert.rejects(read(), /missing or ambiguous/)
-    assert.equal(calls.length, 3, "revoking access while the page arrives withholds its contents")
+    await assert.rejects(read(), needsFiles)
+    assert.equal(calls.length, 5, "revoking access while the page arrives withholds its contents")
     duringRead = () => {}
     calls.length = 0
-    await assert.rejects(read(), /missing or ambiguous/)
+    await assert.rejects(read(), needsFiles)
     trust.revokes.pop()
     peer.generation++
     await assert.rejects(read(), /missing or ambiguous/)
     peer.generation--
+    assert.equal(fallbackReads, 0, "an attached peer reference cannot search older history or read a backup")
+    older = undefined
     assert.deepEqual(calls, [], "a revoked device or changed generation never reads the owner")
   }
   const first = Batch.parse(JSON.parse(await batch(peer.session)))

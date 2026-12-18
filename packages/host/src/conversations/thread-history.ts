@@ -709,8 +709,10 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
       const page = peerReference(textToken.id)
         ? await peerHistory(deps, conversationId, before, textToken.id, textToken.harness)
         : await deps.saved?.(textToken.id, textToken.harness)
-      if (!page?.lines.length || deps.archived?.(conversationId) || !isDeepStrictEqual(before, deps.dispatchCaller?.(conversationId)))
+      if (!page || deps.archived?.(conversationId) || !isDeepStrictEqual(before, deps.dispatchCaller?.(conversationId)))
         throw missingReference()
+      if ("error" in page) throw new Error(page.error)
+      if (!page.lines.length) throw missingReference()
       const part: Part = { session: 1, harness: textToken.harness, entries: page.lines, turns: [], baseLength: 0, inherited: 0 }
       part.turns = turnsOf(part)
       return { parts: [part], home: part, title: page.title, references: [] }
