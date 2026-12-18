@@ -36,8 +36,7 @@ import {
 } from "@/components/stage/stage-width"
 import { cn } from "@/lib/utils"
 import { useRemoteProjectDraft } from "@/state/run-place"
-import { refreshOnOpen } from "@/state/live-recovery"
-import { ArrowLeftIcon, LaptopIcon, LockIcon, MapPinOffIcon, MoonIcon, RefreshCwIcon } from "lucide-react"
+import { ArrowLeftIcon, LaptopIcon, MoonIcon } from "lucide-react"
 import type { QuietWhy } from "@mako/protocol/thread-listing"
 import { ago, quietFix, quietTitle } from "@/lib/quiet-device"
 import { deskWakeCode } from "@/desk/pieces"
@@ -370,36 +369,28 @@ const CompanionBody = memo(function CompanionBody({
   const kept = useSession((state) => Boolean(off && !focus.peer && state.git?.cwd === focus.cwd && state.elsewhere === focus.elsewhere))
   const why = useAcp(state => {
     const active = activeAcp(state)
-    if (active?.kind === "live" && active.readRefusal) return active.readRefusal === "sharing" ? "sharing" : "placement"
+    if (active?.kind === "live" && active.readRefusal) return "refused"
     if (active?.kind === "live") return refreshingCopy(active) ? "refresh" : active.quietWhy
   })
-  const key = useAcp(state => activeAcp(state)?.key)
-  // A narrow window shows this panel alone, so it carries the notice's Refresh too.
-  const refresh = key ? <Action onClick={() => refreshOnOpen(key)}>Refresh</Action> : undefined
   const draft = useRemoteProjectDraft()
   if (draft && focus.identity === `workspace:${draft.workspace}`)
     return <Blank icon={<LaptopIcon />} title="No checkout selected here" body="Files and changes appear when the Thread starts on its device." />
   if (!off) return <Render />
-  // The same words as the notice over the composer, whose Refresh is the one action. Neither claims the device is off.
-  if (why === "sharing")
-    return <div data-access-closed className="h-full"><Blank icon={<LockIcon />} title={`${off} isn’t sharing this Thread`} body="Its changes and files show here once it’s shared again." action={refresh} /></div>
-  if (why === "placement")
-    return <div data-access-closed className="h-full"><Blank icon={<MapPinOffIcon />} title="The devices disagree about where this Thread runs" body="Its changes and files show here after a refresh finds it." action={refresh} /></div>
+  if (why === "refused") return <div data-access-closed><Blank title="Refresh the Thread once access returns" /></div>
   // The roster comes from the conversation, independently of its folder. Folding and opening a Fin
   // still work while the owner is off. The panel checks the roster's own owner before offering actions.
-  if (panel === APEX_COMPANION) return <><QuietPanelLine device={off} why={why} refresh={refresh} /><div className="min-h-0 flex-1"><Render /></div></>
+  if (panel === APEX_COMPANION) return <><QuietPanelLine device={off} why={why} /><div className="min-h-0 flex-1"><Render /></div></>
   if (kept)
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <QuietPanelLine device={off} why={why} refresh={refresh} />
+        <QuietPanelLine device={off} why={why} />
         {/* Read, not acted on: a commit, a stage or a diff would ask the device that's off. */}
         <fieldset disabled className="m-0 flex min-h-0 min-w-0 flex-1 flex-col border-0 p-0">
           <Render />
         </fieldset>
       </div>
     )
-  if (why === "refresh")
-    return <div data-device-off className="h-full"><Blank icon={<RefreshCwIcon />} title={`Waiting for this Thread on ${off}`} body={`Its changes and files show here once ${off} answers.`} action={refresh} /></div>
+  if (why === "refresh") return <div data-device-off><Blank title="Waiting for the Thread to refresh" /></div>
   const unavailable = (
     <div data-device-off className="h-full">
       <Blank icon={<MoonIcon />} title={quietTitle(off, why)} body={`${quietFix(off, why)} Its changes and files show here once it's back.`} action={<WakeOrContinue device={off} />} />
@@ -411,19 +402,12 @@ const CompanionBody = memo(function CompanionBody({
 })
 
 /** Over a panel kept from a device that's off: that it's off, and as of when. Continue in the cloud is over the composer. */
-function QuietPanelLine({ device, why, refresh }: { device: string; why: QuietWhy | "refresh" | undefined; refresh: React.ReactNode }) {
+function QuietPanelLine({ device, why }: { device: string; why: QuietWhy | "refresh" | undefined }) {
   const at = useAcp((state) => {
     const active = activeAcp(state)
     return active?.kind === "live" ? (active.quietSince ?? active.copy?.at) : undefined
   })
-  if (why === "refresh")
-    return (
-      <div data-device-off="kept" className="flex h-8 shrink-0 items-center gap-2 px-2.5 text-label text-faint">
-        <RefreshCwIcon className="size-3 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">Waiting for this Thread on {device}</span>
-        {refresh}
-      </div>
-    )
+  if (why === "refresh") return <div data-device-off="kept" className="px-2.5 py-2 text-label text-faint">Waiting for the Thread to refresh</div>
   return (
     <div data-device-off="kept" className="flex h-8 shrink-0 items-center gap-2 px-2.5 text-label text-faint">
       <MoonIcon className="size-3 shrink-0" />

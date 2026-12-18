@@ -204,28 +204,9 @@ async function checkWindow() {
     assert.equal(await evaluate("document.querySelector('[data-rail]').clientWidth"), 200)
     await checkProjectNew(1)
     await both("joined", [group])
+    await page.debugger.sendCommand("Emulation.setTouchEmulationEnabled", { enabled: false })
     await evaluate(`document.querySelector('[data-rail]').style.width = "350px"`)
     await settle()
-    // A real mouse can still hover a row when the primary pointer reports no hover.
-    const row = `${remoteRow}[0]`
-    const moveTo = async (element) => {
-      const point = await evaluate(`(() => { const r = ${element}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`)
-      await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...point })
-    }
-    const rest = await evaluate(`getComputedStyle(${row}).backgroundColor`)
-    await moveTo(row)
-    await until(`document.querySelector('[data-rail-tip]')?.innerText.includes("Verify the Windows build")`, "the hovered Thread's tip")
-    await capture("thread-hover", [group, "[data-rail-tip]"])
-    assert.equal(await evaluate(`${row}.matches(':hover')`), true)
-    assert.notEqual(await evaluate(`getComputedStyle(${row}).backgroundColor`), rest)
-    const action = `${row}.querySelector('.rail-row-actions button[aria-label^="Actions for "]')`
-    const idleButton = await evaluate(`getComputedStyle(${action}).backgroundColor`)
-    await moveTo(action)
-    await settle()
-    assert.equal(await evaluate(`${action}.matches(':hover') && ${action}.checkVisibility({ opacityProperty: true, visibilityProperty: true })`), true)
-    assert.notEqual(await evaluate(`getComputedStyle(${action}).backgroundColor`), idleButton)
-    assert.equal(await evaluate(`document.querySelector('[data-rail-tip]') === null`), true)
-    await page.debugger.sendCommand("Emulation.setTouchEmulationEnabled", { enabled: false })
     const toggle = '[data-folder-action="sync"]'
     for (const [index, label] of ["off", "on"].entries()) {
       await click(group + " [data-folder-toggle]", "right")
@@ -373,10 +354,6 @@ async function checkWindow() {
     assert.equal(await evaluate(`document.querySelector('textarea').value`), "Keep this draft")
     assert.match(await evaluate(`document.querySelector('textarea').placeholder`), /Draft a message while this Thread refreshes/)
     assert.match(await evaluate(`document.querySelector('[aria-label="Queued messages"]').innerText`), /Merge it once/)
-    // The panel says the same wait as the composer, named, rather than a bare instruction.
-    assert.match(await evaluate(`document.querySelector('[data-device-off]').innerText`), /Waiting for this Thread on Studio/)
-    assert.ok(await evaluate(`[...document.querySelectorAll('[data-device-off] button')].some(el => el.innerText === 'Refresh' && !el.disabled)`), "the panel can refresh even when the composer is out of view")
-    assert.ok(await evaluate(`Boolean(document.querySelector('[data-copy-notice] svg.lucide-refresh-cw'))`), "a wait shows the refresh mark")
     await capture("studio-refresh-window")
 
     // A definitive refusal replaces the interrupted view. The draft remains local.
@@ -395,26 +372,10 @@ async function checkWindow() {
     assert.equal(await evaluate(`document.querySelector('textarea').value`), "Keep this draft")
     assert.match(await evaluate(`document.querySelector('textarea').placeholder`), /Draft a message until access returns/)
     assert.doesNotMatch(await evaluate("document.body.innerText"), /Conversation could not refresh|Two decoder fixtures changed/)
-    assert.match(await evaluate("document.querySelector('[data-access-closed]').innerText"), /Studio isn’t sharing this Thread/)
-    // A refusal is an answer, so it never wears the mark of a wait.
-    assert.ok(await evaluate(`Boolean(document.querySelector('[data-read-refusal] svg.lucide-lock') && !document.querySelector('[data-read-refusal] svg.lucide-refresh-cw'))`))
+    assert.ok(await evaluate("Boolean(document.querySelector('[data-access-closed]'))"))
     const changeCount = "document.querySelector('[data-surface-id=changes] [data-tab-reading]')?.textContent"
     assert.equal(await evaluate(changeCount), undefined, "a refusal hides the previous workspace's count")
     await capture("studio-access-window")
-    // Narrow and without hover, as a Windows laptop reports itself: the refusal's words and Refresh stay whole.
-    await page.debugger.sendCommand("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 })
-    atSize(window, 900, 760)
-    await until("innerWidth <= 900")
-    // One column: the panel stands alone, so it carries the one action, and a touch lands on it.
-    assert.ok(await evaluate(`(() => {
-      const button = [...document.querySelectorAll('[data-access-closed] button')].find(el => el.innerText === 'Refresh')
-      const box = button?.getBoundingClientRect()
-      return Boolean(box && box.width > 0 && box.right <= innerWidth && button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)))
-    })()`), "Refresh stays on screen in a narrow window")
-    await both("studio-access-narrow", ["[data-access-closed]"])
-    atSize(window, 1280, 900)
-    await page.debugger.sendCommand("Emulation.setTouchEmulationEnabled", { enabled: false })
-    await until("innerWidth > 1200")
 
     // Refresh reads only the selected Session. Its owner now answers and the copy controls go away.
     const live = { ...copySnapshot, copy: undefined, epoch: "studio-live", revision: 1 }
@@ -521,7 +482,7 @@ async function checkWindow() {
     await capture("opened")
     await hostEvent({ type: "live-unlisted", ids: [ID] })
     await until(`!${row}`, "gone from the rail")
-    await until(`document.body.innerText.includes('This conversation is no longer listed here')`, "the one on screen says it left")
+    await until(`document.body.innerText.includes('That conversation left the cloud')`, "the one on screen says it left")
     await both("unlisted", ["[data-sonner-toast]", "[data-thread-row]"])
     // A status frame can reach a new reader before its first owner reply. Even with a local
     // harness update pending, the visible action has to explain why there is no transcript.
@@ -851,10 +812,6 @@ async function checkWindow() {
     await until("document.querySelectorAll('[data-history-row]').length === 2")
     await action("Show older")
     await until("document.querySelectorAll('[data-history-row]').length === 3")
-    // A row titled by its project says the project once, and names the harness as the desk does.
-    const firstRow = await evaluate("document.querySelector('[data-history-row]').innerText")
-    assert.equal(firstRow.split("github.com/example/studio").length, 2, firstRow)
-    assert.match(firstRow, /Codex/)
     await capture("history-threads")
     await click("[data-history-row] button")
     await until("document.querySelector('[data-history-page]')?.innerText.includes('keyboard focus')")
@@ -907,13 +864,7 @@ async function checkWindow() {
     await click('[aria-label="Close history"]')
     assert.equal(await evaluate('historyCalls.filter(call => call === "more").length'), 2, "only the two explicit account page requests")
     await evaluate(`(async () => { delete window.mako.cloudHistory; (await import('/src/state/search.ts')).search.history() })()`)
-    await until(`document.querySelector('[data-cloud-history] [role=alert]')?.innerText.includes('version of Mako')`)
-    assert.ok(await evaluate(`[...document.querySelectorAll('[data-cloud-history] button')].filter(button => button.innerText === 'Refresh').length === 2`), "the retry sits beside the reason")
-    await capture("history-unavailable")
-    await evaluate(`window.mako.cloudHistory = async () => { throw new Error("Unknown failure") }; true`)
-    await evaluate(`[...document.querySelectorAll('[data-cloud-history] button')].find(button => button.innerText === 'Refresh').click()`)
-    await until(`document.querySelector('[data-cloud-history] [role=alert]')?.innerText.includes('Refresh to try again')`)
-    assert.doesNotMatch(await evaluate(`document.querySelector('[data-cloud-history] [role=alert]').innerText`), /update|version|connection/i)
+    await until(`document.querySelector('[data-cloud-history] [role=alert]')?.innerText.includes('refresh')`)
     console.log("Cloud history: on demand, exact Sessions, cached return, earlier messages, Fins, invalidation and older host")
   }
   clearTimeout(watchdog)

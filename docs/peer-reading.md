@@ -259,19 +259,7 @@ copy even if the new revision number is lower.
 Disk updates run separately from the live view. If text arrives faster than a passive read
 can finish, the desktop may save the verified page it just received while the next read
 stays scheduled. That page cannot restore access, change the Fin roster or supply files.
-
-While the same listing streams updates from the same owner epoch, one older page can
-finish against that saved view before its next refresh. It needs the original owner token,
-contiguous cursor and matching local generation. It uses the ordinary older queue and
-byte budget. A pending refresh stops further backfill of that view. A changed listing,
-quiet device, withdrawal or replacement cancels the pending work. A suspended Fin has
-to reacquire its newest page if live updates overtook its cursor.
-
-Each refresh resumes the saved depth only when the epoch, revision and newest display
-page still match. A longer transcript and overlapping entries cannot prove the owner
-didn't also edit an earlier message. A new revision starts over with its own newest page.
-Once updates settle, ordinary backfill can again reach the copy limit. An offline open
-shows the last saved view and may trail the last text seen live. Devices
+An offline open shows the last saved page and may trail the last text seen live. Devices
 that never overlap online cannot exchange new text through this local cache.
 
 A device can answer before the account clears its quiet notice. One passive Session check per
@@ -305,9 +293,7 @@ learn this first, so the local host sends a `live-listed` access change for an o
 It carries no transcript and asks for no read. Old replies and stream gaps cannot bring the
 page back. A status frame can arrive before the first page. It cannot prove access, dismiss a
 refusal or replace the missing transcript. The open window offers Refresh and keeps following
-the same Session. The notice over the composer and the side panel say the same thing: a lock for a
-sharing refusal, a missing place for conflicting placement and the refresh mark only while waiting
-for an answer. Each carries Refresh, because a narrow window shows the panel alone. A new link or a changed listing can prompt a fresh check. If the owner
+the same Session. A new link or a changed listing can prompt a fresh check. If the owner
 restores access silently, Refresh asks for history without sending a message.
 
 A verified new head, even at the same revision, clears the refusal. A window still
@@ -402,12 +388,7 @@ answer ordinary file reads without an output identity. Those reads cannot seed a
 
 ## When the two desktops never overlap
 
-In Settings → Devices & sync → **Offline reading**, computers that are online together
-sync recent shared messages directly. Each computer can read the pages it already received
-while the other sleeps. A listed title alone does not guarantee a saved page or file.
-
-**Save recent messages on Mako’s servers** is off by default. This separate option
-helps trusted computers catch up when they were never online together.
+In Settings → Devices & sync, **Read while this computer sleeps** is off by default.
 Turn it on separately on each publishing desktop. It works without a compute plan.
 The account service can read the message text and encrypts it at rest. It saves up to
 four contiguous pages of 80 entries each, at most 96 KiB per settled, individually
@@ -420,8 +401,7 @@ The desktop reconciles a lost reply against the service's receipts. A cutoff at 
 168 hours since the Session's activity still permits a read. One millisecond later it
 doesn't. Reading a copy never renews it. The account holds up to 128 Sessions and 8 MiB
 of encrypted bodies. A full account keeps its existing copies until they expire or the
-owner deletes them. Turning the setting off deletes this desktop's server copies.
-It leaves direct sync and the other computers’ local reading caches alone.
+owner deletes them. Turning the setting off deletes this desktop's retained copies.
 
 Opening a quiet owner's Session can request a saved tail from a trusted desktop on
 the same account. Each answer belongs to one current listing and placement generation.

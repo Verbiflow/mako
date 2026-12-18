@@ -1,13 +1,15 @@
 import { createHash } from "node:crypto"
 import type { ListedSession } from "@mako/protocol/thread-listing"
-import { placedAddress } from "../contracts/placed-view.js"
+import { VIEW_PREFIX } from "../contracts/placed-view.js"
 
 function digest(parts: unknown[]): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex")
 }
 
 export function viewAddress(account: string, row: ListedSession): string {
-  return placedAddress(account, row.runsOn.kind === "device" && row.runsOn.deviceId, row, row.harness)
+  const scope = digest([account, row.runsOn.kind === "device" && row.runsOn.deviceId, row.generation, row.thread,
+    row.session, row.conversation, row.harness])
+  return VIEW_PREFIX + row.session + ":" + scope + ":" + row.conversation
 }
 
 /**

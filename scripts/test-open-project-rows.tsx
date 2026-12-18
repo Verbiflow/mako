@@ -255,20 +255,6 @@ console.log("PASS: recent projects are the folders worked in, newest first")
   cloudAccountStore.set({ account: { state: { status: "signed-in", account: { id: "person" }, device: { id: "here" }, connection: "connected" } } as never })
   const source = { account: "person", device: "there", generation: 1, conversation: remote.key, thread: "a", session: "a1" }
   const first = { ...remote, cwd: "/worktrees/a", threadId: "a", sessionId: "a1", rail: { source, project: { folder: foreign } } }
-  {
-    const { placedAddress } = await import("@mako/host/contracts/placed-view")
-    const split = { ...source, session: crypto.randomUUID() }
-    const key = placedAddress(split.account, split.device, split, first.harness)
-    const row = { ...first, key, sessionId: split.session, rail: { ...first.rail, source: split } }
-    acpStore.set({ conversations: { [key]: row } })
-    const selected = listedProject(foreign)?.devices[0]
-    assert.ok(selected, "a qualified view still identifies the project")
-    assert.deepEqual(selected.source, split, "the owner receives the journal identity")
-    const state = cloudAccountStore.get().account?.state
-    assert.ok(availableProject(selected, acpStore.get(), state))
-    acpStore.set({ conversations: { remote: first } })
-    assert.equal(availableProject(selected, acpStore.get(), state), false, "a bare journal cannot replace a removed view")
-  }
   const second = { ...first, key: "second", cwd: "/worktrees/b", threadId: "b", sessionId: "b1", rail: { ...first.rail, source: { ...source, conversation: "second", thread: "b", session: "b1" } } }
   acpStore.set({ conversations: { remote: first, second } })
   const now = Date.now()

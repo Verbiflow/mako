@@ -46,22 +46,13 @@ import { AdmissionRefusedError, PEER_FILES_DENIED, PEER_REFUSALS } from "@mako/h
 import { QueuedPromptEditSchema } from "@mako/host/contracts/live-queue"
 import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
 import { finLocation } from "@mako/host/conversations/fin-location"
-import { ACTIVITY_REPORT_MS, ownedSessions, SessionPublisher, SessionReporter, withThreadNames, type SessionLink } from "@mako/host/conversations/session-report"
-import { LiveConversations } from "@mako/host/conversations/live-conversations"
-import { ThreadStore } from "@mako/host/threads/store"
-import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
-import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
-import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-identity"
-import { noCapabilities } from "./fixtures/driver-capabilities"
+import { ACTIVITY_REPORT_MS, ownedSessions, SessionPublisher, withThreadNames, type SessionLink } from "@mako/host/conversations/session-report"
 import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
 import { SessionIdSchema, ThreadIdSchema, type SessionId } from "@mako/host/contracts/thread-identity"
 import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { serveHostThroughGateway } from "@mako/host/transport/gateway"
 import type { AccountListNotice, CloudAccount } from "@mako/host/usage/cloud-account-methods"
-import { withheldFile } from "@mako/host/contracts/git-workspace-search"
-import { viewer, viewerStore } from "../src/state/viewer"
-import { readTranscriptFile, forgetTranscriptFiles } from "../src/state/transcript-media"
 import { transcriptOwner } from "../src/state/transcript-owner"
 import { acpStore } from "../src/state/acp-state"
 import { continueNoticeChoice } from "../src/state/cloud-continues"
@@ -76,7 +67,6 @@ const unexpected = async () => assert.fail("unexpected write, hosted copy or mac
 async function pair(t: TestContext, count = 1, options: {
   /** Missing owner publication before or after a passive reader learned the refusal. */
   unpublished?: "cold" | "known"
-  live?: LiveConversations
   snapshot?: true | "base"
   projectPublisher?: () => SessionPublisher | undefined
   checkout?: string
@@ -149,6 +139,7 @@ async function pair(t: TestContext, count = 1, options: {
     row.folder = options.checkout
   }
   const snapshot = options.snapshot && await (await import("./lib/paired-worktree.js")).pairedWorktree(root, row, mac, windows, options.snapshot === "base")
+  if (snapshot) t.after(snapshot.close)
   const catalog = new Map([["listed-parent", false]])
   const state = {
     requestBytes: 0, offeredBytes: 0, proofs: 0, catalog, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false,
@@ -259,17 +250,17 @@ async function pair(t: TestContext, count = 1, options: {
   }
   const home = await launch(mac)
   let readOutput: (id: string, path: string, purpose?: "preview") => ReturnType<ConversationFiles["read"]> = unexpected
-  const outputs = new DisposableStack()
-  let outputArtifacts: PeerArtifacts | undefined
+  // Register before the pair's cleanup, even when the test opens the media database later.
+  let outputMedia: TurnMedia | undefined
+  t.after(() => outputMedia?.close())
   const output = async (beforeSnapshot?: () => Promise<void>) => {
     const cwd = join(root, "project")
-    const data = (thread: string) => join(root, ".mako", "thread-data", "owned", thread, "data")
+    const data = (thread: string) => join(root, "evidence", thread)
     await mkdir(cwd)
     let at = Date.now()
     const media = new TurnMedia(join(root, "media"), () => at++)
-    outputs.defer(() => media.close())
+    outputMedia = media
     const files = new ConversationFiles(new Git(), new ArtifactPreviews(() => []))
-    outputs.defer(() => files.close())
     const snapshot = page(row)
     snapshot.nativeAgents = { agents: [...agents], limited: false }
     const child = agents[0]!.child
@@ -297,7 +288,6 @@ async function pair(t: TestContext, count = 1, options: {
     })
     const read = async (id: string, path: string, purpose?: "preview") =>
       files.read(cwd, path, undefined, purpose, "transcript", undefined, artifacts.lookup(id, path, purpose))
-    outputArtifacts = artifacts
     readOutput = read
     return { snapshot, media, data, read, root, artifacts, checked }
   }
@@ -336,13 +326,6 @@ async function pair(t: TestContext, count = 1, options: {
       published.set(child.conversation, view)
     }
   }
-  // Closing the transport drops the viewer’s reply but an admitted snapshot can still
-  // be reading Git on the owner. Join those calls before releasing their checkout.
-  const workspaceReads = new Set<Promise<unknown>>()
-  function trackWorkspace<T>(task: Promise<T>) {
-    workspaceReads.add(task)
-    return task.finally(() => workspaceReads.delete(task))
-  }
   const serve = async () => serveHostThroughGateway(await gateway.connectRuntime(), {
     runtimeId: "d-" + mac, build: "test", watch: (ids) => { for (const id of ids) watched.add(id) },
     invoke: async (channel, args, caller = "web", history) => withHostClient(caller, async () => {
@@ -350,15 +333,6 @@ async function pair(t: TestContext, count = 1, options: {
       const id = String(args[0])
       calls.push(channel)
       ids.push(id)
-      if (options.live && channel === "mako:live-start") {
-        const [harness, cwd, start] = hostCallSchema(channel).parse(args)
-        await options.live.start(harness, cwd, start)
-        return encodeRuntimeValue(options.live.snapshot(start.conversationId))
-      }
-      if (options.live && channel === "mako:live-prompt") {
-        const [conversation, request, text, attachments] = hostCallSchema(channel).parse(args)
-        return encodeRuntimeValue(options.live.submit(conversation, request, text, attachments))
-      }
       if (channel === "mako:live-fin") {
         const location = finLocation(row, agents, String(args[1]))
         const child = location?.agent.child
@@ -393,14 +367,14 @@ async function pair(t: TestContext, count = 1, options: {
       }
       if (channel === "mako:project-source" && snapshot) {
         const [request, mode] = hostCallSchema(channel).parse(args)
-        return encodeRuntimeValue(await trackWorkspace(desktopProjectSource({
+        return encodeRuntimeValue(await desktopProjectSource({
           git: snapshot.git,
           current: async target => publishedProject(target, state.account, mac, options.projectPublisher?.()?.listed()),
-        }, snapshot.ownerLinks, snapshot.access, snapshot.store, request, mode)))
+        }, snapshot.ownerLinks, snapshot.access, snapshot.store, request, mode))
       }
       if (channel === "mako:peer-workspace") {
         const [request, proof] = hostCallSchema(channel).parse(args)
-        if (snapshot) return encodeRuntimeValue(await trackWorkspace(snapshot.read(request, proof, outputArtifacts)))
+        if (snapshot) return encodeRuntimeValue(await snapshot.read(request, proof))
         const listing = state.rows.find(item => item.session === request.source.session)
         assert.ok(listing)
         assert.equal(request.source.thread, listing.thread)
@@ -481,9 +455,6 @@ async function pair(t: TestContext, count = 1, options: {
     owner.close()
     reader.released(parent)
     await Promise.all([home.dispose(), router.dispose()])
-    await Promise.allSettled(workspaceReads)
-    outputs.dispose()
-    snapshot?.close()
     await rm(root, { recursive: true, force: true })
   })
   await t.waitFor(() => assert.ok(router.has(row.conversation)))
@@ -521,11 +492,10 @@ async function pair(t: TestContext, count = 1, options: {
       router = await launch(windows)
       await t.waitFor(() => assert.ok(router.has(row.conversation)))
     },
-    offline: async (ready?: string, beforeLaunch?: () => void) => {
+    offline: async (ready?: string) => {
       owner.close()
       state.quiet = true
       await router.dispose()
-      beforeLaunch?.()
       router = await launch(windows)
       await t.waitFor(() => assert.ok(router.has(ready ?? (catalog.has("listed-parent") ? row.conversation : sibling.conversation))))
     },
@@ -537,115 +507,6 @@ async function pair(t: TestContext, count = 1, options: {
     },
   }
 }
-
-test("a peer start keeps its active Session between a driver's first report and binding admission", async t => {
-  const root = await mkdtemp(join(tmpdir(), "peer-start-"))
-  const store = new ThreadStore(join(root, "threads.sqlite"), { oneConversation: true })
-  const id = randomUUID()
-  const sent: string[] = []
-  let reportTurn: () => void = () => assert.fail("prompt before launch")
-  const observe = Promise.withResolvers<() => void>()
-  let modeApplied = false
-  const admitted = Promise.withResolvers<void>()
-  const driver: ProviderLiveDriver = {
-    ...noCapabilities, provider: "codex", available: () => true,
-    launchEnvironment: { kind: "unavailable", reason: "Fixture" },
-    nativeIdentity: { kind: "unavailable", reason: "Fixture" },
-    nativeExclusion: NO_NATIVE_EXCLUSION, nativePromptIdentity: NO_NATIVE_PROMPT_IDENTITY,
-    approvalEvidence: { kind: "submission-only", reason: "Fixture" },
-    planning: { via: "setting", option: "plan", proposal: "Fixture", feedback: { kind: "next-message", reason: "Fixture" } },
-    backgroundStop: { kind: "ends-with-turn", evidence: "Fixture" },
-    turnRecovery: { kind: "manual", reason: "Fixture" },
-    async start(cwd, options) {
-      const session = { id, harness: driver.provider, cwd, nativeId: id, status: "ready" as const, connection: "connected" as const,
-        modes: [{ id: "ask", name: "Ask", access: "ask" as const }], currentMode: null, configOptions: [] }
-      observe.resolve(() => options.emit({ type: "live-session", session }))
-      reportTurn = () => {
-        options.emit({ type: "live-session", session: { ...session, status: "running" } })
-        options.emit({ type: "live-session", session: { ...session, lastStop: "completed" } })
-      }
-      await admitted.promise
-      return session
-    },
-    async prompt(_id, text, _attachments, _settings, dispatch) {
-      dispatch.report({ kind: "submitted", source: "transport-call" })
-      sent.push(text)
-      reportTurn()
-    },
-    async permission() {}, async cancel() {}, close() {},
-    async setMode() {
-      report()
-      modeApplied = true
-    },
-  }
-  const live = new LiveConversations({ root: join(root, "journals"), appPath: root, threads: store,
-    driver: () => driver, history: async () => null, publicationOwner: () => "a", emit() {} })
-  t.after(async () => {
-    admitted.resolve()
-    await live.stop()
-    store.close()
-    await rm(root, { recursive: true, force: true })
-    acpStore.set({ activeKey: null })
-    unlistLive([id])
-  })
-  const d = await pair(t, 0, { live, checkout: root })
-  const source = d.router.summaries().find(summary => summary.session.id === d.row.conversation)!.rail!.source!
-  const start = await d.bridge.liveStart(driver.provider, d.row.project!.folder, {
-    conversationId: id, device: d.mac, listedProject: source, modeId: "ask", initialRequest: { id: randomUUID(), text: "First", attachments: [] },
-  })
-  applyLiveSnapshot(start)
-  acpStore.set({ activeKey: id })
-  const link = await createFakeGateway().connectRuntime()
-  const reporter = new SessionReporter()
-  const hidden = new Set<string>()
-  const report = () => {
-    const rows = ownedSessions({
-      summaries: () => live.summaries(), publication: store.publication("a"), hidden: () => hidden,
-      placement: key => store.journalPlacement(key), executions: ids => store.executionsOf(ids), titles: ids => store.titlesOf(ids),
-      work: () => [], native: () => [], activity: () => undefined, waitingOn: () => undefined, lastMoved: () => undefined, now: Date.now,
-    })
-    for (const frame of reporter.reports(link, rows)) {
-      const sessions = frame.listed.map(row => ({ ...row, listedAt: new Date().toISOString(), runsOn: d.row.runsOn }))
-      const gone = frame.gone.map(row => row.session)
-      d.state.rows = [...d.state.rows.filter(row => !gone.includes(row.session) && !sessions.some(next => next.session === row.session)), ...sessions]
-      if (gone.length) d.change({ type: "sessions-unlisted", sessions: gone })
-      if (sessions.length) d.change({ type: "sessions-listed", sessions })
-    }
-    reporter.sent(rows)
-    for (const event of d.events.splice(0)) {
-      if (event.type === "live-unlisted") unlistLive(decodeRuntimeEvent<Extract<HostEvent, { type: "live-unlisted" }>>(event.payload).ids)
-      if (event.type === "live-listed") listLive(decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries.filter(item => item.session.id === id))
-    }
-    return rows
-  }
-  assert.equal(report()[0]?.session, start.sessionId)
-  const announce = await observe.promise
-  announce()
-  assert.equal(store.publication("a").natives.size, 0)
-  const opening = report()
-  assert.equal(acpStore.get().activeKey, id, "an observation cannot withdraw the selected journal")
-  assert.equal(opening[0]?.session, start.sessionId)
-  assert.equal(opening[0]?.nativeId, undefined)
-  admitted.resolve()
-  await live.opened(id)
-  assert.ok(modeApplied)
-  const listed = report()[0]!
-  assert.equal(listed.nativeId, id)
-  const current = acpStore.get().conversations[id]
-  assert.ok(current)
-  assert.deepEqual([acpStore.get().activeKey, current.threadId, current.sessionId], [id, start.threadId, start.sessionId])
-  await d.bridge.livePrompt(id, randomUUID(), "Next", [])
-  await t.waitFor(() => assert.deepEqual(sent, ["First", "Next"]))
-  assert.equal(d.calls.filter(channel => channel === "mako:live-start").length, 1)
-  hidden.add(threadArchiveKey({ kind: "live", id }))
-  assert.deepEqual(report(), [])
-  assert.equal(acpStore.get().activeKey, null)
-  assert.ok(!d.router.has(id))
-  assert.ok(!acpStore.get().conversations[id])
-  d.notice({ seq: d.state.seq - 1, event: { type: "sessions-listed", sessions: [{ ...listed, runsOn: d.row.runsOn, listedAt: d.row.listedAt }] } })
-  assert.ok(!d.router.has(id), "an older listing cannot restore a withdrawn route")
-  assert.equal(sent.length, 2)
-})
 
 for (const scenario of ["after a bare reconnect", "at the same timestamp across owner restart", "after a lost listing on an open link"]) test(`an unopened desktop gets the last owner edit ${scenario}`, async t => {
   const sameTime = scenario === "at the same timestamp across owner restart"
@@ -1288,8 +1149,8 @@ test("a cold missing grant withholds overflow until membership returns and revoc
 test("route age hides offline overflow on the quiet desktop even without another listing", async t => {
   const d = await pair(t, 102)
   await t.waitFor(() => assert.ok(d.saved().some(body => body.includes(d.row.conversation))))
-  // Let the online router cancel its real save timer before installing the offline clock.
-  await d.offline(d.row.conversation, () => t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() }))
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() })
+  await d.offline()
   const rows = () => d.router.summaries().find(item => item.session.id === d.row.conversation)?.fins?.length
   assert.equal(rows(), 102)
   t.mock.timers.tick(SYNC_WINDOW_MS + 1)
@@ -1432,7 +1293,8 @@ for (const unpublished of ["cold", "known"] as const) test(`a status frame befor
   assert.equal(d.row.fins?.length, 100)
   assert.equal(d.row.nativeId, undefined)
   const reads = () => d.operations.filter(op => !op.passive).map(op => op.op)
-  using disk = new DatabaseSync(join(d.root, d.windows, "peer-reading.db"), { readOnly: true })
+  const disk = new DatabaseSync(join(d.root, d.windows, "peer-reading.db"), { readOnly: true })
+  t.after(() => disk.close())
   const refusals = () => disk.prepare("SELECT count(*) AS n FROM refusals").get()?.n
   if (unpublished === "known") await t.waitFor(() => assert.equal(refusals(), 2))
   else assert.equal(refusals(), 0)
@@ -1587,7 +1449,8 @@ test("idle passive refusals stay silent and an unlisted placement leaves no refu
   await d.restart()
   const id = d.row.conversation
   const cursor = d.events.length
-  using disk = new DatabaseSync(join(d.root, d.windows, "peer-reading.db"), { readOnly: true })
+  const disk = new DatabaseSync(join(d.root, d.windows, "peer-reading.db"), { readOnly: true })
+  t.after(() => disk.close())
   const count = () => disk.prepare("SELECT count(*) AS n FROM refusals").get()?.n
   d.hidden.add(threadArchiveKey({ kind: "live", id }))
   const before = d.operations.length
@@ -1683,7 +1546,7 @@ test("live desktop files use signed reads only after transcript evidence falls s
   await withHostClient("gateway:desktop:" + d.windows, () => assert.rejects(snapshot.read(unsigned), /File access denied/))
   await withHostClient("gateway:desktop:", () => assert.rejects(snapshot.read(unsigned), /Check file access/))
   const before = reads()
-  assert.match((await d.bridge.readLiveFile(id, path, "preview")).withheld ?? "", /saved copy/)
+  assert.equal((await d.bridge.readLiveFile(id, path, "preview")).withheld, PEER_FILES_DENIED)
   const shown = join(d.row.folder!, "shown.png")
   await writeFile(shown, await sharp({ create: { width: 1, height: 1, channels: 3, background: "red" } }).png().toBuffer())
   await output.media.show(shown, { conversation: id })
@@ -1707,120 +1570,6 @@ test("live desktop files use signed reads only after transcript evidence falls s
   await assert.rejects(d.bridge.readLiveFile(id, path), /File access denied/)
   await assert.rejects(d.bridge.liveFilesFind(id, "work"), /File access denied/)
   assert.ok((await d.bridge.readLiveFile(id, shown)).previewUrl, "the shared gallery survives unpairing")
-})
-
-test("an older owner’s successful Settings reply is a transcript miss on either path style", async t => {
-  const cwd = "/Users/someone/Project"
-  const d = await pair(t, 1, { checkout: cwd })
-  const { artifacts } = await d.output()
-  const id = d.row.conversation
-  await d.filled()
-  t.mock.method(artifacts, "lookup", (_id: string, path: string) => async () => withheldFile(path, PEER_FILES_DENIED))
-  const reads = () => d.calls.filter(channel => channel === "mako:peer-workspace").length
-  const before = reads()
-  for (const path of ["C:\\Users\\someone\\Project\\work", cwd + "-other/work", cwd + "/../work", "~/work"]) {
-    assert.match((await d.bridge.readLiveFile(id, path)).withheld ?? "", /saved copy/)
-  }
-  assert.match((await d.bridge.readLiveFile(id, cwd + "/work", "preview")).withheld ?? "", /saved copy/)
-  assert.equal(reads(), before)
-  await d.bridge.readLiveFile(id, cwd + "/work")
-  assert.equal(reads(), before + 1)
-})
-
-test("the viewer requests workspace access for a click, never an inline load or automatic refresh", async t => {
-  const d = await pair(t, 1, { snapshot: true })
-  await d.filled()
-  const { snapshot } = await d.output()
-  const id = d.row.conversation
-  const path = join(d.row.folder!, "work")
-  const before = viewerStore.get()
-  listLive(d.router.summaries())
-  const mako = { ...d.bridge, unwatchFile: async () => {} }
-  Object.defineProperty(globalThis, "window", { configurable: true, value: { mako } })
-  t.after(() => {
-    Reflect.deleteProperty(globalThis, "window")
-    viewerStore.set(before)
-    forgetTranscriptFiles()
-    unlistLive([id, d.sibling.conversation])
-  })
-  const reads = () => d.calls.filter(channel => channel === "mako:peer-workspace").length
-  const count = reads()
-  assert.ok((await readTranscriptFile({ liveId: id, path })).withheld)
-  assert.equal(reads(), count)
-  await viewer.open(path, 7, undefined, id)
-  assert.equal(viewerStore.get().file?.contents, "dirty")
-  assert.equal(viewerStore.get().line, 7)
-  await viewer.refresh(path)
-  assert.equal(reads(), count + 1)
-  const recorded = join(d.row.folder!, "note.md")
-  snapshot.blocks.push({ type: "tool", id: "record", status: "completed", effects: [{ kind: "write", path: recorded, content: "original" }] })
-  await viewer.open(recorded, undefined, undefined, id)
-  assert.equal(viewerStore.get().file?.contents, "original")
-  assert.equal(reads(), count + 1)
-  const nested = join(d.row.folder!, "nested")
-  await mkdir(nested)
-  try {
-    await writeFile(join(nested, "absent"), "a different file")
-    await viewer.open(join(d.row.folder!, "absent"), undefined, undefined, id)
-    assert.match(viewerStore.get().file?.withheld ?? "", /not found/)
-  } finally {
-    await rm(nested, { recursive: true })
-  }
-  await viewer.open(path, undefined, undefined, id)
-  d.state.before = async () => { throw new Error(PEER_FILES_DENIED) }
-  await viewer.open(path, undefined, undefined, id)
-  assert.equal(viewerStore.get().file?.withheld, PEER_FILES_DENIED)
-  d.state.before = async () => {}
-  await d.offline()
-  await viewer.open(path, undefined, undefined, id)
-  assert.match(viewerStore.get().file?.withheld ?? "", /online/)
-})
-
-test("only a deliberate signed open reads a linked file in this Thread’s data folder", async t => {
-  const d = await pair(t, 1, { snapshot: true })
-  const { snapshot, data, root } = await d.output()
-  const id = d.row.conversation
-  const folder = data(d.row.thread)
-  await mkdir(folder, { recursive: true })
-  const path = join(folder, "review.md")
-  const sibling = join(folder, "other.md")
-  const missing = join(folder, "gone.md")
-  const external = join(root, "external.md")
-  const child = join(data(d.agents[0]!.child.thread), "report.md")
-  await writeFile(path, "review")
-  await writeFile(sibling, "unrelated")
-  await writeFile(external, "outside")
-  snapshot.blocks.push({ type: "text", text: `[Review](${path}) [Missing](${missing}) [Outside](${external}) [Child](${child}) ${sibling}` })
-  await d.filled()
-  const reads = () => d.calls.filter(channel => channel === "mako:peer-workspace").length
-  const before = reads()
-  for (const file of [sibling, external, child]) {
-    const reply = await d.bridge.readLiveFile(id, file)
-    assert.match(reply.withheld ?? "", /outside|saved copy/i)
-    assert.equal(reply.contents, "")
-  }
-  assert.ok((await d.bridge.readLiveFile(id, path, "preview")).withheld)
-  assert.equal(reads(), before)
-  const workspace = await d.router.folder(id)
-  assert.ok(workspace)
-  const signed = await workspace.call("mako:read-file", [sibling])
-  assert.ok(signed !== "here")
-  assert.partialDeepStrictEqual(decodeRuntimeValue(signed.value), { contents: "" }, "the owner independently checks the exact link")
-  const opened = await d.bridge.readLiveFile(id, path)
-  assert.equal(opened.contents, "review")
-  assert.equal(opened.generatedSha256, undefined)
-  assert.equal(reads(), before + 2)
-  assert.match((await d.bridge.readLiveFile(id, missing)).withheld ?? "", /no longer|not found/i)
-  await withLinkedEvidence(path, async () => assert.ok((await d.bridge.readLiveFile(id, path)).withheld))
-  await writeFile(path, "private marker")
-  assert.ok((await d.bridge.readLiveFile(id, path)).withheld)
-  await writeFile(path, "x".repeat(256 * 1024 + 1))
-  assert.ok((await d.bridge.readLiveFile(id, path)).withheld)
-  await writeFile(path, "edited")
-  d.snapshot!.unpair()
-  await assert.rejects(d.bridge.readLiveFile(id, path), /File access denied/)
-  await d.offline()
-  await assert.rejects(d.bridge.readLiveFile(id, path), /isn’t saved/)
 })
 
 test("concurrent peer status reads agree on the first member and respect explicit selection", async t => {

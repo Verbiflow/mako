@@ -14,7 +14,7 @@ export const section = {
   rows: [
     { title: "Devices", anchor: "devices", keywords: ["mac", "machine", "phone", "add a machine", "ssh"] },
     { title: "Trusted devices", anchor: "trusted-devices", keywords: ["pair", "verify", "device key", "grants"] },
-    { title: "Offline reading", anchor: "read-while-this-computer-sleeps", keywords: ["messages", "reading copies", "recent", "seven days", "read while this computer sleeps", "server copies"] },
+    { title: "Read while this computer sleeps", keywords: ["messages", "reading copies", "recent", "seven days", "offline"] },
     { title: "Sync", keywords: ["cloud", "upload", "last 7 days", "backup"] },
     { title: "Agents in the cloud", keywords: ["sign-ins", "cloud", "share sign-ins"] },
     { title: "Handing off", keywords: ["sleep", "lid", "hand off", "quit", "cloud"] },

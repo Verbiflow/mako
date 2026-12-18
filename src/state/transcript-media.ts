@@ -2,7 +2,7 @@ import { assetDigest, PEER_IMAGE } from "@mako/host/contracts/retained-image"
 import type { FileContents } from "@/lib/types"
 import type { FileReadPurpose } from "@mako/host/contracts/git-workspace-search"
 import { getMako } from "@/lib/bridge"
-import { peerFile, transcriptOwner } from "./transcript-owner"
+import { transcriptOwner } from "./transcript-owner"
 import { acpStore } from "@/state/acp-state"
 import { hostConnectionStore } from "@/state/host-connection"
 
@@ -142,7 +142,7 @@ async function ask({ path, threadPath, liveId, purpose }: TranscriptFileRead): P
   }
   const bridge = getMako()
   const file = liveId
-    ? await bridge.readLiveFile(liveId, path, peerFile(liveId) ? "preview" : purpose)
+    ? await bridge.readLiveFile(liveId, path, purpose)
     : threadPath
       ? await bridge.readThreadFile(threadPath, path, purpose)
       : await bridge.readFile(path)

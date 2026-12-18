@@ -19,7 +19,7 @@ import type { LiveCheckpoints } from "./live-checkpoints.js"
 import { JournalWriteError } from "./live-journal.js"
 import { releaseExited } from "./live-launches.js"
 import type { LiveQuestions } from "./live-questions.js"
-import { activeBinding, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
+import { revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
 import { observedDriverEvents } from "./live-stages.js"
 import { requestTurnEnd, sessionTurnEnd, settleRequest, turnSpendAt, usageMark } from "./live-settlement.js"
 import { updateBinding } from "./live-sources.js"
@@ -193,14 +193,10 @@ export class LiveEvents {
       // failed with its reason or waiting to go again. Said closed in between, a window drops the session's notices and
       // reads it as ended with no error, and a signed-out first start flashes "closed" before its Sign in.
       const startFailing = event.session.status === "closed" && resident.starting?.bindingId === bindingId && !resident.closing
-      // A fresh driver can announce its native ID before its start is admitted. Publishing it
-      // before the journal owns that binding would withdraw the whole Session from other devices.
-      const unbound = resident.opening && resident.starting?.bindingId === bindingId && !activeBinding(resident)?.nativeId
       resident.snapshot = {
         ...resident.snapshot,
         session: {
           ...event.session,
-          ...unbound && { nativeId: undefined, nativePath: undefined },
           ...startFailing && { status: previousStatus },
           title: event.session.title ?? resident.snapshot.session.title,
           usage: carriedUsage(resident.snapshot.session, event.session),

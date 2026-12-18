@@ -1051,7 +1051,10 @@ function notifyCompletion(
     playFeedback("complete")
 }
 
-/** Removal says only that this device no longer lists the conversation. Its owner may still be working. */
+/**
+ * Conversations the account no longer lists here (another device's cloud conversation that went home with its Thread,
+ * or ended): gone from the rail. The one on screen says so, rather than vanishing under the reader.
+ */
 export function unlistLive(ids: readonly string[]): void {
   const active = acpStore.get().activeKey
   for (const id of ids) {
@@ -1064,7 +1067,7 @@ export function unlistLive(ids: readonly string[]): void {
     })
   }
   if (active && ids.includes(active))
-    toast.info("This conversation is no longer listed here", { duration: ACTION_TOAST_MS })
+    toast.info("That conversation left the cloud", { description: "It went back to the computer it came from, or it ended.", duration: ACTION_TOAST_MS })
 }
 
 /**
@@ -1240,7 +1243,6 @@ function admitSummary(summary: LiveListing, mode: ListingMode) {
     replaceAcpConversation(summary.session.id, {
       ...previous,
       session: summary.session,
-      title: summary.session.title,
       hasSessionQuestions: summary.hasSessionQuestions,
       hydrated: false,
       nativePaths: summary.nativePaths,

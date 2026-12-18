@@ -957,7 +957,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       ])
       if (pick && (!pick.current() || !(await pick.verify()) || !pick.current())) return
       if ([...conversations.values()].some(item => item.unavailable)) {
-        toast.error("Couldn’t verify a referenced conversation. Reconnect or replace the mention and send again. Your draft is saved.")
+        toast.error("Couldn’t verify a saved conversation. Reconnect or replace the mention and send again. Your draft is saved.")
         return
       }
       if (resolvedSkills.failed !== undefined) {

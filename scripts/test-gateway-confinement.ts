@@ -14,7 +14,7 @@ import { Git } from "@mako/git"
 import { declareConversationMethods } from "@mako/host/conversations"
 import { declareAttributionMethods } from "@mako/host/attribution"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
-import { NO_TRANSCRIPT_COPY } from "@mako/host/contracts/git-workspace-search"
+import { PEER_FILES_DENIED } from "@mako/host/contracts/host-connection"
 import { HostMethods } from "@mako/host/transport/methods"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import { withHostClient } from "@mako/host/base/host-client"
@@ -111,11 +111,11 @@ try {
     for (const client of ["gateway:web:phone", "gateway:desktop:", "gateway:desktop:viewer"]) {
       for (const path of ["notes.md", "missing.md", join(root, "notes.md"), join(dataDir, "out.md")]) {
         for (const purpose of [undefined, "preview"] as const)
-          assert.partialDeepStrictEqual(await read(desktop, client, path, "shared", purpose), { contents: "", withheld: NO_TRANSCRIPT_COPY })
+          assert.partialDeepStrictEqual(await read(desktop, client, path, "shared", purpose), { contents: "", withheld: PEER_FILES_DENIED })
       }
       const attachment = attachmentPreview.parse(await read(desktop, client, prompt))
       assert.equal((await verifyFilePreview(new URL("other.html", attachment.previewUrl).href)).kind, "invalid")
-      assert.partialDeepStrictEqual(await read(desktop, client, prompt, "other"), { contents: "", withheld: NO_TRANSCRIPT_COPY })
+      assert.partialDeepStrictEqual(await read(desktop, client, prompt, "other"), { contents: "", withheld: PEER_FILES_DENIED })
     }
     assert.partialDeepStrictEqual(await read(desktop, "window", "notes.md"), { contents: "The Thread's notes" })
     assert.partialDeepStrictEqual(await read(machine, "gateway:web:phone", "notes.md"), { contents: "The Thread's notes" })
@@ -298,16 +298,16 @@ try {
     const drawn = await phone("c1", copy)
     assert.equal(drawn.withheld, undefined, "the phone reads the conversation's kept copy")
     assert.ok(drawn.previewUrl, "signed for it, so it draws")
-    withheld(await phone("c2", copy), "another conversation can't read it", NO_TRANSCRIPT_COPY)
+    withheld(await phone("c2", copy), "another conversation can't read it", PEER_FILES_DENIED)
     const [theirs] = await new ConversationMedia(media, async (id) => histories.get(id) ?? null).confirm("c2", [{ callId: "show2", path: other }])
-    withheld(await phone("c1", theirs?.kind === "kept" ? theirs.media.file : ""), "nor this one theirs", NO_TRANSCRIPT_COPY)
-    withheld(await phone("c1", join(scratch, "media", "media.db")), "and nothing else in the store is read", NO_TRANSCRIPT_COPY)
+    withheld(await phone("c1", theirs?.kind === "kept" ? theirs.media.file : ""), "nor this one theirs", PEER_FILES_DENIED)
+    withheld(await phone("c1", join(scratch, "media", "media.db")), "and nothing else in the store is read", PEER_FILES_DENIED)
     await writeFile(copy, Buffer.alloc(33, 9))
-    withheld(await phone("c1", copy), "a replaced copy no longer satisfies the conversation's grant", NO_TRANSCRIPT_COPY)
+    withheld(await phone("c1", copy), "a replaced copy no longer satisfies the conversation's grant", PEER_FILES_DENIED)
     await rm(copy)
     const linkedSource = await linkToFile(home, copy)
     assert.equal(await realpath(linkedSource), home)
-    withheld(await phone("c1", linkedSource), "a link cannot turn a grant for the copy into a grant for its source", NO_TRANSCRIPT_COPY)
+    withheld(await phone("c1", linkedSource), "a link cannot turn a grant for the copy into a grant for its source", PEER_FILES_DENIED)
     files.close()
     media.close()
   }

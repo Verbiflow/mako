@@ -44,24 +44,18 @@ function fail(message: string) {
   state.set({ folder, error: message })
 }
 
-/** Refreshing can't fix this one. All projects can. */
-export const UNKNOWN_PROJECT = "This folder has no shared repository key. Browse all Cloud history instead."
-const RETRY_HISTORY = "Couldn’t load saved history. Refresh to try again."
-
 async function ask(request: CloudHistoryRequest) {
   const mine = ++generation
   state.set({ busy: true, error: undefined })
-  // An older desk has no reader at all. Saying so beats blaming the connection.
-  if (!getMako().cloudHistory) return fail("This version of Mako can’t read Cloud history. Update Mako, then refresh.")
   try {
     const answer = await getMako().cloudHistory(request)
     if (mine !== generation) return
     if (answer?.kind === "list" || answer?.kind === "page" || answer?.kind === "current" || answer?.kind === "local") return answer
-    if (answer?.kind === "unknown-project") fail(UNKNOWN_PROJECT)
+    if (answer?.kind === "unknown-project") fail("This folder has no shared repository key. Browse all Cloud history instead.")
     else if (answer?.kind === "changed") fail("Access or history changed. Refresh to see which copies are available.")
-    else fail(RETRY_HISTORY)
+    else fail("Cloud history is unavailable. Check the account connection and update Mako, then refresh.")
   } catch {
-    if (mine === generation) fail(RETRY_HISTORY)
+    if (mine === generation) fail("Couldn’t load saved history. Check your connection and Mako version, then refresh.")
   }
 }
 

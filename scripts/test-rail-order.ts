@@ -6,9 +6,7 @@ import { copySnapshot } from "@mako/host/contracts/copy-history"
 import { DONE_FOLDS_AFTER_MS } from "@mako/host/contracts/thread-marks"
 import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
 import type { LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
-import { nativeConversation, ownedSessions, withThreadNames, type NativeRow, type ReportSources } from "@mako/host/conversations/session-report"
-import { titleFrom } from "@mako/sessions"
-import { titleFromPrompt } from "../src/state/acp-start"
+import { nativeConversation, ownedSessions, type NativeRow, type ReportSources } from "@mako/host/conversations/session-report"
 import { listedSummaries } from "../src/web-client/desk-listing"
 import { canonicalThreadRefs, readsThreadRefs, selectAcpPresence, selectSessionOwners } from "../src/state/acp-presence"
 import { acpStore, agentAccess, liveAcpConversations, railAcpStore } from "../src/state/acp-state"
@@ -272,48 +270,6 @@ test("a project sorts the rows it shows before paging, whether a device lists th
       assert.deepEqual(titles(local, "recent"), ["Alpha", "Bravo", "Echo", "Delta"])
       assert.deepEqual(titles(local, "created"), ["Bravo", "Delta", "Echo", "Alpha"])
       assert.deepEqual(titles(local, "name"), ["Alpha", "Bravo", "Charlie", "Delta"])
-    }
-  } finally {
-    acpStore.set(previous)
-  }
-})
-
-test("the owner's catalog and a paired desk use the same Session title before and after a harness switch", () => {
-  const previous = acpStore.get()
-  const prompt = "Check the invoice address when a customer changes their default payment method and requests a copy of the receipt by email."
-  const first = titleFromPrompt(prompt)
-  const native = { ...catalog[0]!, title: titleFrom(prompt) }
-  const moved = { ...native, path: "/shop/moved", harness: "claude", nativeId: "moved", title: first }
-  assert.equal(first?.length, 60)
-  assert.equal(native.title?.length, 120)
-  const id = uuid(711)
-  const rail = (ref: ThreadRef) => canonicalThreadRefs([ref], selectSessionOwners(railAcpStore.get()), [ref.path])[0]?.title
-  try {
-    for (const ref of [native, moved]) {
-      const owner = summary(id, ref.cwd!, T, { threadId: ref.threadId, sessionId: ref.sessionId, threadPath: ref.path,
-        nativePaths: ref === moved ? [native.path, moved.path] : [native.path] })
-      owner.session = { ...owner.session, status: "closed", harness: ref.harness, nativeId: ref.nativeId,
-        title: ref === moved ? "Separate billing addresses" : first }
-      const [row] = withThreadNames(report([owner], [ref], { [id]: { thread: 101, session: 1 } }), harness => harness)
-      assert.ok(row)
-      const listed = listedSummary({ ...row, runsOn: { kind: "device", deviceId: STUDIO }, listedAt }, "Studio", undefined)
-      assert.deepEqual([listed.threadId, listed.sessionId, listed.session.id], [ref.threadId, ref.sessionId, id])
-      assert.equal(listed.threadTitle, owner.session.title)
-      acpStore.set({ activeKey: null, conversations: {} })
-      assert.equal(rail(ref), ref.title, "the catalog can load before the journal")
-      hydrateLiveSummaries([owner])
-      assert.equal(rail(ref), listed.threadTitle, "one visible path after restart")
-      assert.equal(rail({ ...ref, title: "Late native preview" }), listed.threadTitle)
-      assert.equal(rail({ ...ref, sessionId: uuid(712) }), ref.title, "a reused path cannot borrow the name")
-      assert.equal(rail({ ...ref, threadId: uuid(713) }), ref.title)
-      const page = { ...owner, base: null, requests: [], permissions: [], blocks: [], revision: 3 }
-      applyLiveSnapshot(page)
-      applyLiveSnapshot({ ...page, revision: 2, session: { ...owner.session, title: "Earlier title" } })
-      assert.equal(rail(ref), listed.threadTitle, "a stale page cannot change the fallback")
-      acpStore.set({ activeKey: null, conversations: {} })
-      listLive([listed])
-      applyLiveSnapshot(page)
-      assert.equal(selectAcpPresence(railAcpStore.get())[0]?.threadTitle, listed.threadTitle)
     }
   } finally {
     acpStore.set(previous)

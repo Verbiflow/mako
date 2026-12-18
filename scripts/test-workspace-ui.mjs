@@ -285,7 +285,6 @@ async function checkWindow() {
   assert.notEqual(await evaluate(`import('/src/state/session.ts').then(({store}) => store.get().meta?.cwd)`), "/Users/you/api")
   // A folder's actions are its header's, in the rail organised by project.
   await evaluate(`import('/src/lib/bridge.ts').then(({getMako}) => getMako().setPreference('rail.grouping', 'project'))`)
-  await until(`document.querySelector('button[aria-label="New thread in api"]')`)
   await click('button[aria-label="New thread in api"]')
   await until(`import('/src/state/session.ts').then(({store}) => store.get().meta?.cwd === '/Users/you/api')`)
   await until(`document.activeElement?.classList.contains('composer-input')`)
@@ -372,7 +371,7 @@ async function checkWindow() {
   const move = async (x, y) => { await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }) }
   const rowPoint = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(rowSelector)}).getBoundingClientRect(); return {x: Math.round(r.x + 40), y: Math.round(r.y + r.height / 2)} })()`)
   await move(rowPoint.x, rowPoint.y)
-  await until(`document.querySelector(${JSON.stringify(rowSelector)} + ' .rail-row-actions')?.checkVisibility({ opacityProperty: true, visibilityProperty: true })`)
+  await until(`getComputedStyle(document.querySelector(${JSON.stringify(rowSelector)} + ' button[aria-label^="Actions for "]').parentElement.parentElement).display === 'flex'`)
   await click(`${rowSelector} button[aria-label^="Actions for "]`)
   await until(`document.querySelector('[role="menu"] [data-thread-action="archive"]') !== null`)
   await move(rowPoint.x + 700, rowPoint.y + 400)

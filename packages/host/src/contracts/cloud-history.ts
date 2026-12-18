@@ -1,21 +1,8 @@
-import type { ListedProjectSource } from "./live-conversations.js"
-import { sha256Hex } from "./sha256.js"
 import type { ThreadRef } from "@mako/sessions"
 
 /** Only exact saved references use this namespace. They never resolve through native ID prefixes. */
 export function savedReference(id: string) {
   return /^saved-v1:[a-f0-9-]{36}:[a-f0-9]{64}$/.test(id)
-}
-
-/** Reserve this prefix even when a pasted token is incomplete. It must never select a native record. */
-export function peerReference(id: string) {
-  return id.startsWith("peer-v1:")
-}
-
-/** The listing identifies a Session but confers no permission. Keep account and device IDs out of the prompt. */
-export function peerReferenceId(source: ListedProjectSource, harness: string) {
-  const { account, device, thread, session, conversation, generation } = source
-  return "peer-v1:" + session + ":" + sha256Hex(JSON.stringify([account, device, thread, session, conversation, generation, harness]))
 }
 
 /** A window can follow only handles issued by its own search. */

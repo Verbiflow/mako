@@ -1,5 +1,4 @@
 import { useMemo } from "react"
-import { peerReferences, usePeerReferences } from "./peer-references"
 import { selectableTranscripts } from "@/lib/reference-search"
 import { mentionScorer } from "@/lib/fuzzy"
 import { mentionAt, tokenize } from "@/lib/mentions"
@@ -19,8 +18,7 @@ export function composerMention(text: string, caret: number) {
     const score = mentionScorer(query)
     const matches = (title?: string) => title?.includes("#") && score(title.toLowerCase()) !== null
     return selectableTranscripts(threadsStore.get().threads).some((ref) =>
-      matches(ref.title) || matches(referenceName(ref))) ||
-      [...peerReferences().values()].some(row => matches(row.title) || matches(row.alias))
+      matches(ref.title) || matches(referenceName(ref)))
   })
 }
 
@@ -37,11 +35,10 @@ export function useReferenceLabelKey(text: string) {
     : ""
   const needed = Boolean(tokens)
   const name = useThreadTitleLookup(needed)
-  const peers = usePeerReferences(tokens.includes("peer-v1"))
   const threadOf = useThreadGroups((state) => needed ? state.threadOf : undefined)
   const threads = useThreads((state) => needed ? state.threads : undefined)
   const loaded = useThreads((state) => needed && state.loaded)
   return useMemo(() => threadOf && threads
-    ? threadLabelKey(tokens, threads, loaded, (ref) => name(rowThread(ref, threadOf), ref.path) ?? ref.title, peers)
-    : "", [tokens, threads, loaded, threadOf, name, peers])
+    ? threadLabelKey(tokens, threads, loaded, (ref) => name(rowThread(ref, threadOf), ref.path) ?? ref.title)
+    : "", [tokens, threads, loaded, threadOf, name])
 }

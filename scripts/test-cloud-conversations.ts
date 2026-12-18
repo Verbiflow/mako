@@ -617,11 +617,8 @@ test("a new Thread started here on another device starts in that device's checko
     startFolder: (_harness: string, folder: string) => folder,
     snapshot: (id: string) => snapshot?.session.id === id ? snapshot : null,
     start: async (harness: string, cwd: string, options: LiveStartOptions) => {
-      snapshot = {
-        session: { id: options.conversationId, harness, cwd, status: "running", connection: "connected", modes: [], currentMode: null, configOptions: [] },
-        threadId: randomUUID(), sessionId: randomUUID(), epoch: "owner", revision: 1, createdAt: 1,
-        requests: [], permissions: [], base: null, blocks: [],
-      }
+      // SAFETY: the gateway and its viewer read the running Session identity, folder and revision.
+      snapshot = { session: { id: options.conversationId, harness, cwd, status: "running" }, threadId: randomUUID(), sessionId: randomUUID(), revision: 1, createdAt: 1, requests: [] } as never
     },
   }
   const worktrees = {
@@ -763,25 +760,18 @@ test("a new Thread started here on another device starts in that device's checko
     assert.ok(started.handled)
     const shown = router.summaries().find(row => row.session.id === conversationId)!
     assert.equal(shown.session.cwd, "/home/ana/worktrees/second")
-    const reply = StartedThereSchema.parse(decodeRuntimeValue(started.value))
-    assert.deepEqual(reply.rail, shown.rail)
-    assert.equal(reply.threadTitle, shown.threadTitle)
+    assert.deepEqual(StartedThereSchema.parse(decodeRuntimeValue(started.value)).rail, shown.rail)
     return shown
   }
   const fresh = await startWorktree()
   assert.deepEqual(fresh.rail, { project: { folder: root }, worktree: { branch: "retry" } }, "the owner names the worktree project before the first listing")
   duringStart = async reply => {
     const row = { ...listed, conversation: reply.session.id, thread: reply.threadId!, session: reply.sessionId!, folder: reply.session.cwd,
-      threadTitle: "Check the upload", project: { folder: "/home/ana/renamed" }, worktree: { branch: "updated" } }
+      project: { folder: "/home/ana/renamed" }, worktree: { branch: "updated" } }
     for (const listener of listeners) listener({ seq: 2, event: { type: "sessions-listed", sessions: [row] } })
     await until("the account listing before the start answer", () => router.summaries().some(item => item.session.id === row.conversation && !!item.rail?.source))
-    const batch = { id: row.conversation, epoch: reply.epoch, revision: reply.revision + 1, updates: [], sessionChanges: { status: "ready" as const } }
-    runtime.live(row.conversation, Payload.encoded(runtimeEventLine("event", encodeRuntimeEvent({ type: "live-batch", batch })).slice(0, -1)), { n: 1 })
-    await until("a newer batch before the start answer", () => router.summaries().some(item => item.session.id === row.conversation && item.revision === batch.revision))
   }
   const corrected = await startWorktree()
-  assert.equal(corrected.threadTitle, "Check the upload")
-  assert.equal(corrected.session.status, "ready", "the older start answer cannot rewind the stream")
   assert.equal(corrected.rail?.project?.folder, "/home/ana/renamed")
   assert.equal(corrected.rail?.source?.conversation, corrected.session.id)
   assert.deepEqual(calls.map(call => call.channel), Array(3).fill("mako:live-start"))

@@ -95,11 +95,16 @@ const Detach = memo(function Detach({ path }: { path: string }) {
  * title and its time; under the pointer (`rail-calm`) the trailing slot gives way to the row's actions.
  */
 export const ROW_SURFACE =
-  "rail-calm group relative isolate flex h-7 w-full items-center gap-2 pr-1 pl-2 text-left transition-colors duration-100 data-[state=open]:bg-fill-hover data-active:bg-raised data-picked:bg-fill-selected"
+  "rail-calm group relative isolate flex h-7 w-full items-center gap-2 pr-1 pl-2 text-left transition-colors duration-100 hover:bg-fill-hover data-[state=open]:bg-fill-hover data-active:bg-raised data-active:hover:bg-raised data-picked:bg-fill-selected data-picked:hover:bg-fill-selected"
 
-/** Keep the controls above the status mark while `.rail-calm` swaps them in. */
+/**
+ * A row's floating controls, shown while the row (`group`) is hovered or focused, or a menu of theirs is open.
+ * `z-[1]` keeps them over the row's status mark, whose translucent parts paint as their own layers. Focus inside the
+ * row is an arbitrary variant, not `group-has-[…]`: that compiles to `:is(.group:has(…) *)`, and with a universal last
+ * part any element added anywhere restyles the whole of `main`, a frame lost for each transcript row that mounts.
+ */
 export const ROW_ACTIONS =
-  "absolute inset-y-0 right-0 z-[1] flex items-center pl-4 pr-1 transition-opacity duration-100"
+  "pointer-events-none absolute inset-y-0 right-0 z-[1] flex items-center pl-4 pr-1 opacity-0 transition-opacity duration-100 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-visible:pointer-events-auto group-focus-visible:opacity-100 [.group:has(:focus-visible)_&]:pointer-events-auto [.group:has(:focus-visible)_&]:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100"
 
 /** On a two-line row the controls stand where its time does, beside its name, and leave the line under it alone. */
 export const TWO_LINE_ACTIONS = "items-start pt-0.5"
@@ -131,7 +136,7 @@ export function RowEnd({ status, updatedAt, finsWorking, work, dot, children }: 
 export function ApexFold({ thread, open, label, children }: { thread: string; open: boolean; label: string; children: ReactNode }) {
   return (
     <span role="img" aria-label={label} className="relative flex min-h-[18px] min-w-[18px] shrink-0 items-center justify-center">
-      <span data-apex-mark className="flex transition-opacity duration-100">{children}</span>
+      <span data-apex-mark className="flex transition-opacity duration-100 group-hover:opacity-0 [.group:has(:focus-visible)_&]:opacity-0">{children}</span>
       <button
         type="button"
         aria-label={open ? "Hide Fins" : "Show Fins"}
@@ -143,7 +148,7 @@ export function ApexFold({ thread, open, label, children }: { thread: string; op
           event.stopPropagation()
           toggleApexOpen(thread)
         }}
-        className="absolute inset-0 flex items-center justify-center text-faint transition-opacity duration-100 hover:text-foreground"
+        className="absolute inset-0 flex items-center justify-center text-faint opacity-0 transition-opacity duration-100 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100 [.group:has(:focus-visible)_&]:opacity-100"
       >
         <ChevronRightIcon className={cn("size-3.5 transition-transform duration-200 ease-out", open && "rotate-90")} />
       </button>

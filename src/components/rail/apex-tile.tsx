@@ -123,11 +123,11 @@ export const ApexTile = memo(function ApexTile({ threadRef: ref, folded }: { thr
           <span data-row-title className={cn("w-full truncate text-center text-label", lit || ask ? "text-foreground" : "text-foreground/75")}>{title}</span>
         )}
         {/* Its dot (or ⌘N while ⌘ is held) at the tile's corner, which gives way to its menu under the pointer. */}
-        <span data-row-end className="absolute top-1 right-1 flex items-center">
+        <span data-row-end className="absolute top-1 right-1 flex items-center transition-opacity duration-100 group-hover:opacity-0 [.group:has(:focus-visible)_&]:opacity-0">
           <StatusDot state={mark.state} label={mark.label} fins={mark.fins === "dot"} />
           <JumpCap />
         </span>
-        <span data-tip-quiet className="rail-row-actions absolute top-0 right-0 transition-opacity duration-100" onClick={(event) => event.stopPropagation()}>
+        <span data-tip-quiet className="rail-row-actions absolute top-0 right-0 opacity-0 transition-opacity duration-100 group-hover:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100" onClick={(event) => event.stopPropagation()}>
           <ThreadActions {...menu} />
         </span>
       </div>

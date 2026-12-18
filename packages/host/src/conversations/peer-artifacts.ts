@@ -5,14 +5,14 @@ import { scrubSecrets } from "@mako/sessions/process-log"
 import { sensitivePath } from "@mako/git"
 import { heavy } from "../base/heavy-packages.js"
 import { hostClient } from "../base/host-client.js"
-import { INLINE_OUTPUT_BYTES, LINKED_EVIDENCE, MISSING_FILE, withheldFile, type FileContents, type FileReadPurpose } from "../contracts/git-workspace-search.js"
+import { INLINE_OUTPUT_BYTES, type FileContents, type FileReadPurpose } from "../contracts/git-workspace-search.js"
 import { PAGE_OUTPUT_BYTES, PageOutputMime, type PageOutput } from "../contracts/live-history.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import { assetDigest } from "../contracts/retained-image.js"
 import { fileMimeTypeForPath } from "../contracts/file-mime.js"
 import type { KeptMedia } from "../contracts/turn-media.js"
-import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
+import type { ThreadId } from "../contracts/thread-identity.js"
 import { evidenceStat, localEvidencePath, type TurnMedia } from "../media/index.js"
 import { fileIdentity, filePreviewUrl, openConfined } from "../workspaces/index.js"
 import type { finLocation } from "./fin-location.js"
@@ -29,7 +29,6 @@ interface Sources {
   hide(text: string): string
 }
 
-const LIVE = Symbol("signed evidence read")
 const DOCUMENT = /^\.(?:md|markdown|txt|csv|tsv|html?|json)$/i
 
 function document(path: string, contents: string, hide: Sources["hide"]): FileContents | undefined {
@@ -42,12 +41,10 @@ function document(path: string, contents: string, hide: Sources["hide"]): FileCo
 }
 
 /** Hash a single descriptor. Even a retained movie uses only one bounded buffer. The caller
- * supplies a digest for every retained file. Only a signed live read of this Thread’s own
- * linked evidence can read current bytes without an earlier digest. */
-async function verified(path: string, digest: string | typeof LIVE, hide: Sources["hide"], media?: KeptMedia, imageMime?: string): Promise<FileContents | undefined> {
+ * supplies a retained image, a kept copy or the exact path under the reporting Fin's evidence root. */
+async function verified(path: string, digest: string, hide: Sources["hide"], media?: KeptMedia, imageMime?: string): Promise<FileContents | undefined> {
   const file = media?.file ?? path
   const info = await evidenceStat(file)
-  if (!info && digest === LIVE) return withheldFile(path, MISSING_FILE)
   if (!info?.isFile() || info.nlink !== 1 || media && info.size !== media.bytes) return
   const size = info.size
   const mimeType = imageMime ?? media?.mimeType ?? fileMimeTypeForPath(path)
@@ -75,13 +72,10 @@ async function verified(path: string, digest: string | typeof LIVE, hide: Source
       at += length
     }
     const after = await copy.handle.stat()
-    const actual = hash.digest("hex")
-    if (digest !== LIVE && actual !== digest || before.ctimeMs !== after.ctimeMs || before.mtimeMs !== after.mtimeMs || after.nlink !== 1 || after.size !== size) return
+    if (hash.digest("hex") !== digest || before.ctimeMs !== after.ctimeMs || before.mtimeMs !== after.mtimeMs || after.nlink !== 1 || after.size !== size) return
     if (text) {
       const page = document(path, buffer.toString("utf8"), hide)
-      if (!page || page.generatedSha256 !== actual) return
-      if (digest === LIVE) delete page.generatedSha256
-      return page
+      return page?.generatedSha256 === digest ? page : undefined
     }
     if (!size || !mimeType || media?.kind === "html") return
     const kind = media?.kind ?? (mimeType === "application/pdf" ? "pdf" : "image")
@@ -90,7 +84,7 @@ async function verified(path: string, digest: string | typeof LIVE, hide: Source
       : media && filePreviewUrl(copy.real, fileIdentity(after))
     if (!previewUrl) return
     return { path, contents: "", size, binary: true, truncated: false, media: kind, mimeType, previewUrl,
-      width: media?.width, height: media?.height, generatedSha256: digest === LIVE ? undefined : digest }
+      width: media?.width, height: media?.height, generatedSha256: digest }
   } finally {
     await copy.handle.close()
   }
@@ -120,17 +114,6 @@ function eligible(path: string): boolean {
   return path.length <= 4096 && localEvidencePath(path) && path === resolve(path) &&
     !sensitivePath(path.toLowerCase().replaceAll("\\", "/")) &&
     !path.split(sep).some(part => part.startsWith(".") && part !== ".mako" || part.toLowerCase() === "keychains")
-}
-
-function linked(text: string, path: string) {
-  if (!text.includes(path)) return false
-  for (const link of text.matchAll(/\[[^[\]\r\n]{0,512}\]\(/g)) {
-    const start = link.index + link[0].length
-    if (!text.startsWith(path, start)) continue
-    const end = start + path.length
-    if (/^(?::\d+|#[^()\r\n]*)?\)/.test(text.slice(end, end + 512))) return true
-  }
-  return false
 }
 
 /** A link never grants a read of its target. Recover a conversation's own output from its records instead. */
@@ -211,7 +194,7 @@ export class PeerArtifacts {
     else this.#running--
   }
 
-  lookup(id: string, path: string, purpose?: FileReadPurpose, signedThread?: string) {
+  lookup(id: string, path: string, purpose?: FileReadPurpose) {
     const { access } = this.#sources
     if (!access || !hostClient().startsWith("gateway:desktop:") || !assetDigest(path) && !eligible(path)) return
     // The reader joins duplicates only until its next batch. A later open needs a fresh owner decision.
@@ -223,7 +206,7 @@ export class PeerArtifacts {
         await new Promise<void>(start => waiting.push(start))
       } else this.#running++
       try {
-        const read = () => this.#read(id, path, purpose, signedThread)
+        const read = () => this.#read(id, path, purpose)
         return await (queued ? readPeerHistory(access, id, read) : read())
       } finally {
         this.#release()
@@ -231,39 +214,29 @@ export class PeerArtifacts {
     })
   }
 
-  async #read(id: string, path: string, purpose?: FileReadPurpose, signedThread?: string): Promise<FileContents | undefined> {
+  async #read(id: string, path: string, purpose?: FileReadPurpose): Promise<FileContents | undefined> {
     const digest = assetDigest(path)
     if (digest) {
-      if (signedThread) return
       const mime = this.#sources.toolImage(id, path)
       return mime ? verified(path, digest, this.#sources.hide, undefined, mime) : undefined
     }
     const shown = this.#sources.shown?.(id, path)
     if (shown === null) return // An ambiguous show must not fall through to a different recorded write.
     if (shown?.digest) {
-      if (signedThread || purpose && shown.bytes > INLINE_OUTPUT_BYTES) return
+      if (purpose && shown.bytes > INLINE_OUTPUT_BYTES) return
       return verified(path, shown.digest, this.#sources.hide, shown)
     }
-    // Inline loads never inspect a full snapshot or ask for live evidence.
+    // Only an intentional open loads a full snapshot. No tool inputs, commands or prose.
     if (purpose) return
     const textFile = DOCUMENT.test(extname(path))
     if (!textFile && !/\.(?:png|jpe?g|gif|webp|pdf)$/i.test(path)) return
     const snapshot = await this.#sources.snapshot(id)
-    if (!snapshot || snapshot.session.id !== id || signedThread && signedThread !== snapshot.threadId) return
-    const pages = [snapshot.base?.entries, snapshot.blocks]
-    const text = textFile ? wholeWrite(pages, path) : undefined
+    if (!snapshot) return
+    if (!textFile) return this.#reported(id, path, snapshot)
+    const text = wholeWrite([snapshot.base?.entries, snapshot.blocks], path)
     if (text === null) return
-    if (text !== undefined) return signedThread ? undefined : document(path, text, this.#sources.hide)
-    // Only the owner knows the actual data directory. Check the same reply and folder again
-    // under the signed request. A link to another Thread still needs its original Fin report.
-    const thread = ThreadIdSchema.safeParse(snapshot.threadId).data
-    const root = thread && this.#sources.data(thread)
-    if (root && path.startsWith(root + sep)) {
-      if (!pages.some(page => page?.some(entry => entry.type === "text" && linked(entry.text, path)))) return
-      if (!signedThread) return withheldFile(path, LINKED_EVIDENCE)
-      return verified(path, LIVE, this.#sources.hide)
-    }
-    if (!signedThread) return this.#reported(id, path, snapshot)
+    if (text !== undefined) return document(path, text, this.#sources.hide)
+    return this.#reported(id, path, snapshot)
   }
 
   /** A Fin's digest alone grants nothing. Both journals must still be shared and the report must

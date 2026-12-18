@@ -105,32 +105,13 @@ The receiving host resolves links before checking workspace roots. It excludes t
 folder and its ancestors, filesystem roots, Windows drive roots and network share roots.
 An ordinary project folder below one of these roots can still be shared.
 
-Opening a link first asks for the exact bytes the Thread shared. A retained attachment,
-a gallery copy, a complete recorded write or a verified report can answer without a
-workspace grant. A Fin report needs the original digest, the exact file under that Fin’s
-data folder, its current place in the parent and both shared journals. A link in the parent
-alone gives no access to the Fin’s folder.
-
-When the person opens a file with no saved copy, the desktop requests a signed
-`mako:peer-workspace` read for that Thread. An absolute path in the listed checkout names
-one file there, even when another folder has a file of the same name. A reply can also
-link directly to a small document, raster image or PDF in its own Thread data folder.
-The owner checks the exact Markdown link and the folder again under the signed request.
-It rejects directory links, file links, hidden or sensitive paths, changed descriptors
-and files over 256 KiB. These live bytes stay out of the offline transcript cache.
-Neither scratch nor the shared app data folder is an evidence root.
-
-Inline loads, tab refreshes and link detection never ask for a desktop file grant.
-The viewer distinguishes a missing file, an unsupported path, a copy that was never
-saved and an offline owner. Only a refusal from the file access check calls for Settings.
-An older owner can return the same Settings sentence on a successful transcript miss,
-so the reader treats that reply as a miss. The owner and reader use the existing file
-arguments and withheld replies. No link version change is needed.
-
-Folder listings, name searches and text searches use the same
-[verified desktop access](device-network.md). A desktop refuses direct gateway requests
-for the live index or journal file references before routing them. A cloud machine still
-answers these requests for its own workspace.
+When the person opens a link with no saved copy, a desktop asks for the file inside the
+listed checkout through `mako:peer-workspace`. Folder listings, name searches and text searches
+use that same [verified desktop access](device-network.md). Automatic previews and link detection
+never request a grant. A desktop refuses direct gateway requests for the live index or journal
+file references before routing them. A cloud machine still answers these requests for its own
+workspace. This changes the receiving host's permission checks and uses the existing call
+arguments and replies, so the link version stays the same.
 
 A window asks for folders a few at a time (`mako:files-folders`, `mako:live-files-folders` for a conversation's),
 each listed folders first and to 2,000 entries, a chain of lone folders folded into one row, and says which version

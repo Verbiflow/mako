@@ -4,14 +4,11 @@ import type { ListedProjectSource } from "@mako/host/contracts/live-conversation
 import { projectFolder, worktreePathKey } from "@mako/host/contracts/worktree-paths"
 import { acpStore, railAcpStore, type AcpConversation, type AcpState } from "./acp-state"
 import { cloudAccountStore } from "./cloud-account"
-import { listedDesktop } from "./listed-desktop"
 import { checkProjectLinks, projectLinks, type ProjectCandidates } from "./project-links"
 import { worktreesStore } from "./worktrees"
 import { threadsStore } from "./thread-store"
 
 export interface ProjectDevice {
-  /** A collision qualifies the window key only. Owner requests always use the source journal. */
-  view?: string
   name: string
   folder: string
   source: ListedProjectSource
@@ -28,21 +25,22 @@ type Account = CloudAccount["state"]
 
 /** A rail path is an address on its owner. Only the owner's project, never an individual worktree, accepts a new Thread. */
 function owner(row: AcpConversation, account?: Account): ProjectDevice | undefined {
-  const project = row.rail?.project
-  const source = listedDesktop(row, account)
-  if (!source || !row.elsewhere || !project || account?.status !== "signed-in") return
+  const { source, project } = row.rail ?? {}
+  if (!row.elsewhere || !source || !project || account?.status !== "signed-in" ||
+      source.account !== account.account.id || source.device === account.device.id ||
+      source.conversation !== row.key || source.thread !== row.threadId || source.session !== row.sessionId) return
   // A refusal clears the quiet clock. A saved page can outlast it too, until its owner answers.
   const offline = row.quietSince !== undefined || !!row.copy || (row.kind === "live" && !!row.readRefusal) || account.connection !== "connected"
-  return { source, folder: project.folder, name: row.elsewhere, offline, ...row.key !== source.conversation && { view: row.key } }
+  return { source, folder: project.folder, name: row.elsewhere, offline }
 }
 
 export function availableProject(choice: ProjectDevice, state: AcpState, account?: Account): boolean {
   const { source } = choice
-  const row = state.conversations[choice.view ?? source.conversation]
+  const row = state.conversations[source.conversation]
   const current = row && owner(row, account)
   return !!current && !current.offline && current.folder === choice.folder && current.source.account === source.account &&
     current.source.device === source.device && current.source.thread === source.thread && current.source.session === source.session &&
-    current.source.conversation === source.conversation && current.source.generation === source.generation
+    current.source.generation === source.generation
 }
 
 interface Group {

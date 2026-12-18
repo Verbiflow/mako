@@ -2,14 +2,10 @@ import { randomUUID } from "node:crypto"
 import { HISTORY_DEVICES, type HistoryPosition as Earlier, type HistoryQuery } from "@mako/protocol/session-history"
 import { projectKey, ProjectKeySchema } from "@mako/protocol/account-rules"
 import type { Entry } from "@mako/sessions/entries"
-import { peerReferenceId, type HistoryLine } from "../contracts/cloud-history.js"
-import { peerReadRefusal, PEER_REFUSALS } from "../contracts/host-connection.js"
-import { maskWritten } from "../base/written-mask.js"
 import { pathInside, projectFolderOf, worktreeIn } from "../contracts/worktree-paths.js"
 import { isPartial } from "../contracts/history-pages.js"
 import { rootThread } from "./thread-tree.js"
 import { access, historySlice, type HistoryPlaces, type HistoryPosition, type HistorySession, type HistorySlice, type LocalHistory } from "./history-pages.js"
-import type { DispatchCaller } from "./dispatch-origin.js"
 import type { ThreadHistoryDeps, ThreadHistoryInput } from "./thread-history.js"
 
 export interface ProjectReads {
@@ -51,7 +47,7 @@ export function projectOf(deps: ThreadHistoryDeps, caller: string) {
   return { store, own, home, listed, includes }
 }
 
-async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: ReadonlySet<string>, reference?: string) {
+async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: ReadonlySet<string>) {
   const scope = projectOf(deps, caller)
   if (!scope?.own.threadId || !deps.project || scope.own.elsewhere || deps.archived?.(caller))
     throw new Error("This Session has no active project here.")
@@ -89,13 +85,6 @@ async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: Re
         excluded.add(session)
         continue
       }
-      // Only an exact attachment can check project membership without a grant. A conflicting
-      // placement leaves the Session unresolved, even if another row matches the attachment.
-      if (reference && (runsOn.kind !== "device" || here || row.continued ||
-          peerReferenceId({ ...row, account: list.account, device: runsOn.deviceId }, row.harness) !== reference)) {
-        excluded.add(session)
-        continue
-      }
       if (held?.local && here) {
         if (held.conversation === conversation && held.harness === row.harness && held.nativeId === row.nativeId) {
           // The account may still echo a file timestamp reported by an older host. This journal owns its activity.
@@ -105,9 +94,7 @@ async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: Re
       }
       if (held?.listed && held.listed.generation >= row.generation) continue
       if (held) rows.delete(session)
-      if (runsOn.kind === "cloud") {
-        if (!permission.hosted || list.archived.has(runsOn.threadId)) continue
-      } else if (!reference && !here && !permission.devices.has(runsOn.deviceId)) continue
+      if (runsOn.kind === "cloud" ? !permission.hosted || list.archived.has(runsOn.threadId) : !here && !permission.devices.has(runsOn.deviceId)) continue
       // A path on a different host cannot be resolved through this host's worktrees.
       const folder = row.project?.folder ?? row.folder
       if (row.repository && !here) {
@@ -153,51 +140,12 @@ async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: Re
     const held = rows.get(session)
     return !held || !!held.nativeId
   })
-  if (!reference && missing?.length) await older({ sessions: missing })
-  return { rows, identity, permission, older, callerThread, callerSession: own.sessionId }
+  if (missing?.length) await older({ sessions: missing })
+  return { rows, identity, permission, older }
 }
 
 function sourceOf(row: HistorySession) {
   return JSON.stringify([row.thread, row.session, row.conversation, row.harness, row.nativeId, row.local, row.copy, row.listed?.runsOn, row.listed?.generation])
-}
-
-/** A person's chip selects one live placement. The caller still needs the same project and signed
- * device access as a batch read. A refusal cannot switch the reference to a backup or another fork. */
-export async function peerHistory(deps: ThreadHistoryDeps, caller: string, origin: DispatchCaller, id: string, harness: string) {
-  const project = deps.project
-  const session = id.split(":")[1]
-  if (!project?.places || !session || !/^peer-v1:[a-f0-9-]{36}:[a-f0-9]{64}$/.test(id)) return
-  const resolve = async () => {
-    const match = await candidates(deps, caller, new Set([session]), id).catch(() => undefined)
-    if (!match || match.callerThread !== origin.thread || match.callerSession !== origin.session) return
-    const { permission, rows, identity } = match
-    const row = rows.get(session)
-    const owner = row?.listed?.runsOn
-    if (!permission.account || permission.account !== origin.account || permission.device !== origin.device ||
-        permission.partial || project.places?.cloud()?.cloudOrigin?.() !== origin.origin ||
-        !row || row.local || row.harness !== harness || owner?.kind !== "device") return
-    return { row, permission, identity, source: sourceOf(row), readable: permission.devices.has(owner.deviceId) }
-  }
-  const needsFiles = { error: "Reading this attached conversation requires a current file grant for this Thread or its Apex. Ask the person to review file access on the other device before retrying." }
-  const selected = await resolve()
-  if (!selected) return
-  if (!selected.readable) return needsFiles
-  // No native ID means historySlice cannot fall through to a record copy.
-  const page = await historySlice(project.local, project.places, { ...selected.row, nativeId: undefined }, selected.permission).catch(error => {
-    const refusal = error instanceof Error && peerReadRefusal(error.message)
-    return refusal ? { error: PEER_REFUSALS[refusal] } : null
-  })
-  const current = await resolve()
-  if (!current || current.identity !== selected.identity || current.source !== selected.source) return
-  if (!current.readable) return needsFiles
-  if (page && "error" in page) return page
-  if (page?.source !== "device") return
-  const lines: HistoryLine[] = []
-  for (const entry of page.entries) {
-    if (entry.type === "user" || entry.type === "text")
-      lines.push({ type: entry.type, text: maskWritten(project.hide(entry.text)) })
-  }
-  return { lines, title: current.row.title }
 }
 
 type Selection = { session: string; thread: string; activity: number }

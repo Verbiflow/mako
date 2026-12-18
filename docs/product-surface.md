@@ -547,8 +547,6 @@ selection, or in the row's tip (`rail-tip.tsx`). A Thread row is 28 px: the fin 
 the title in 14 px fading at its edge (`.rail-fade`) and a trailing slot (`RowEnd`). The title uses 80% ink,
 full ink when open, unread or waiting on the person, and muted ink once Done. The slot holds the status glyph the person set
 (`WorkGlyph`), then the time, or "Failed" in faint grey. Under the pointer the slot gives way to Archive and `⋯`.
-The row lights up and shows its actions together, even when Windows reports no hover capability.
-Moving onto an action dismisses the row tip so the button can show its own label.
 The branch, worktree, Sessions, setup purpose, pin, app and the Thread's handle went to the tip. The top rows are quiet with one count,
 the Inbox's in the attention hue; Pull requests and Automations say theirs in their tips, and an automation whose
 last run failed since Automations was opened counts in the Inbox (`failedAutomationRuns`), as a proposal does

@@ -33,33 +33,27 @@ export function RecentReading({ account, device }: { account: string; device: st
   if (!status && !uncertain) return null
   return (
     <ListCard>
-      <ListCardRow data-setting-row="read-while-this-computer-sleeps">
-        <div className="text-ui font-medium">Offline reading</div>
-        <p className="mt-0.5 text-label text-muted-foreground">
-          Your computers sync shared Sessions directly when both are online. While this computer sleeps, the others can still read recent messages they already received. Longer histories may be partial.
-        </p>
-        <div className="mt-3">
-          <div className="text-ui font-medium">Save recent messages on Mako’s servers</div>
+      <ListCardRow className="flex items-start justify-between gap-4">
+        <div>
+          <div className="text-ui font-medium">Read while this computer sleeps</div>
           <p className="mt-0.5 text-label text-muted-foreground">
-            This lets trusted computers catch up even if they were offline. Mako can read the text and stores it encrypted for up to seven days after Session activity. Server copies exclude files and tool output.
+            Your other trusted computers can read recent messages from shared Sessions. Mako can read this text and stores it encrypted for up to seven days after activity. Files and tool output stay here.
+          </p>
+          <p className="mt-1 text-label text-muted-foreground" role="status">
+            {uncertain ? "Couldn’t confirm what’s saved. Check again before changing this setting."
+              : !status?.on ? "Off on this computer."
+              : status.full ? "Storage is full. Older copies expire automatically."
+              : status.count === 0 ? "On. No copies saved yet."
+              : `On. ${status.count} ${status.count === 1 ? "Session has" : "Sessions have"} saved messages. Longer histories may be partial.`}
           </p>
         </div>
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <p className="text-label text-muted-foreground" role="status">
-            {uncertain ? "Couldn’t confirm what’s saved on Mako’s servers."
-              : !status?.on ? "Server copies are off for this computer."
-              : status.full ? "Server storage is full. Older copies expire automatically."
-              : status.count === 0 ? "Server copies are on. No messages saved yet."
-              : `Messages saved on Mako’s servers for ${status.count} ${status.count === 1 ? "Session" : "Sessions"}.`}
-          </p>
-          <div className="flex flex-wrap items-center gap-1">
-            {uncertain || status?.on ? <Action disabled={saving} onClick={() => void check()}>Check again</Action> : null}
-            {status && !uncertain ? (
-              <Action tone="tonal" disabled={saving} onClick={() => void check({ on: !status.on, previous: status.version })}>
-                {status.on ? "Turn off and delete server copies" : "Turn on"}
-              </Action>
-            ) : null}
-          </div>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          {status && !uncertain ? (
+            <Action tone="tonal" disabled={saving} onClick={() => void check({ on: !status.on, previous: status.version })}>
+              {status.on ? "Turn off and delete copies" : "Turn on"}
+            </Action>
+          ) : null}
+          {uncertain || status?.on ? <Action disabled={saving} onClick={() => void check()}>Check again</Action> : null}
         </div>
       </ListCardRow>
     </ListCard>

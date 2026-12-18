@@ -28,7 +28,6 @@ import { closeWorkbenchPane, engageWorkbenchPane, focusWorkbenchPane } from "@/s
 import { useTabDrag, type DropSide } from "@/state/tab-drag"
 import { TranscriptSourceContext, useOwnedSource } from "@/components/transcript/source-context"
 import { desktop, useCanOpenHere } from "@/state/desktop"
-import { peerFile } from "@/state/transcript-owner"
 import { prefsStore } from "@/state/prefs"
 import { store } from "@/state/session"
 import {
@@ -396,7 +395,7 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
             <IconAction
               label="Re-read from disk"
               size="xs"
-              onClick={() => peerFile(document.liveId) ? viewer.retry(document.id) : viewer.refresh(document.path)}
+              onClick={() => viewer.refresh(document.path)}
             >
               <RefreshCwIcon />
             </IconAction>

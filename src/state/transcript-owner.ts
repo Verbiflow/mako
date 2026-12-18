@@ -1,4 +1,3 @@
-import { CLOUD_FOLDER_WHERE } from "@mako/host/contracts/listed-conversations"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { useCallback, useSyncExternalStore } from "react"
 import { acpConversations, acpStore } from "./acp-state"
@@ -54,11 +53,6 @@ export function transcriptOwner(liveId?: string): TranscriptOwner {
   owners.set(liveId ?? "", { key, owner })
   if (owners.size > 2_000) owners.delete(owners.keys().next().value!)
   return owner
-}
-
-/** Background reads must not request a file grant on another desktop. */
-export function peerFile(liveId?: string): boolean {
-  return !!liveId && transcriptOwner(liveId).remote && acpConversations.get(liveId)?.elsewhere !== CLOUD_FOLDER_WHERE
 }
 
 /** Listen once around the transcript, independent of the number of links and streaming updates. */

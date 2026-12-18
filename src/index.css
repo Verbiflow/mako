@@ -3664,38 +3664,12 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   white-space: nowrap;
   mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
 }
-/* A mouse can hover on Windows even when (hover: hover) is false. Use the same actual
-   row state for its fill, time and controls. Selected and dragged rows keep their own fill. */
-@layer components {
-  .rail-calm > .rail-row-actions {
-    opacity: 0;
-    pointer-events: none;
-  }
-  .rail-calm > .rail-row-actions button:enabled:hover {
-    background-color: var(--fill-hover);
-    color: var(--foreground);
-  }
-  .rail-calm [data-apex-fold] {
-    opacity: 0;
-  }
-  .rail-calm:is(:hover, :focus-visible, :has(:focus-visible), :has([data-state="open"])) {
-    &:is([data-thread-row], [data-apex-folder]) {
-      background-color: var(--fill-hover);
-    }
-    & [data-row-end] {
-      visibility: hidden;
-    }
-    & [data-apex-mark] {
-      opacity: 0;
-    }
-    & [data-apex-fold] {
-      opacity: 1;
-    }
-    & > .rail-row-actions {
-      opacity: 1;
-      pointer-events: auto;
-    }
-  }
+/* Hover, focus or an open menu swaps a row's trailing slot (time, status) for its actions (`.rail-row-actions`). */
+.rail-calm:hover [data-row-end],
+.rail-calm:focus-visible [data-row-end],
+.rail-calm:has(:focus-visible) [data-row-end],
+.rail-calm:has([data-state="open"]) [data-row-end] {
+  visibility: hidden;
 }
 
 /*
