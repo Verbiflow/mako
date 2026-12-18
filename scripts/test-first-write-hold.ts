@@ -624,6 +624,68 @@ try {
     console.log("PASS: a folder whose captures keep running out of time skips them until a closing capture is in time")
   }
 
+  // A closing capture that reads after the next turn's own checkpoint holds its writes too: what the next agent writes
+  // before that read is fixed would be the turn before's after. Let go by the deadline instead, the write makes that
+  // after unavailable, and a rewind to it refuses.
+  for (const expires of [false, true]) {
+    await owner.stop()
+    owner = new LiveConversations(dependencies)
+    writeFileSync(file, "initial")
+    const id = randomUUID(), first = randomUUID(), next = randomUUID()
+    await owner.start("test", cwd, { conversationId: id })
+    await until(() => owner.snapshot(id)?.session.status === "ready")
+    const requestOf = (request: string) => owner.snapshot(id)?.requests.find((item) => item.id === request)
+    owner.submit(id, first, "first")
+    await until(() => requestOf(first)?.snapshots?.before !== undefined && captures.size === 0)
+    writeFileSync(file, "the first turn's edit")
+    const closing = Promise.withResolvers<void>()
+    let closingStarted = false
+    const slowEnd = mock.method(snapshots, "endRun", (...args: Parameters<WorkspaceSnapshots["endRun"]>) => tracked((async () => {
+      closingStarted = true
+      await closing.promise
+      return end(...args)
+    })()))
+    const deadline = holdDeadline()
+    try {
+      finish(id, "first done")
+      await until(() => closingStarted && owner.snapshot(id)?.session.status === "ready")
+      const sentBefore = sent.length
+      owner.submit(id, next, "next")
+      await until(() => sent.length === sentBefore + 1 && requestOf(next)?.snapshots?.before !== undefined && deadline.armed())
+      assert.equal(requestOf(next)?.snapshots?.before?.kind, "ready", "the next turn's own checkpoint holds the workspace")
+      const write = holds.beforeWrite(bindingOf(id))
+      assert.equal(await settlesWithin(write, 50), false, "its write still waits for the turn before's closing read")
+      if (expires) {
+        deadline.expire()
+        assert.equal(await settlesWithin(write, 10_000), true, "the deadline lets the write go")
+        writeFileSync(file, "the next turn's edit")
+        closing.resolve()
+        await until(() => requestOf(first)?.snapshots?.after !== undefined)
+        const after = requestOf(first)?.snapshots?.after
+        assert.ok(after?.kind === "unavailable" && /next turn started/.test(after.reason), "a closing read the next write went ahead of is never the turn's after")
+        finish(id, "next done")
+        await until(() => requestOf(next)?.snapshots?.after !== undefined && captures.size === 0)
+        await assert.rejects(owner.previewRewind(id, first, "after"), /no workspace checkpoint at that point/, "a rewind to it refuses")
+      } else {
+        closing.resolve()
+        assert.equal(await settlesWithin(write, 10_000), true, "once that read is fixed, the write goes")
+        writeFileSync(file, "the next turn's edit")
+        await until(() => requestOf(first)?.snapshots?.after !== undefined)
+        assert.equal(requestOf(first)?.snapshots?.after?.kind, "ready", "the turn before keeps its after")
+        finish(id, "next done")
+        await until(() => requestOf(next)?.snapshots?.after !== undefined && captures.size === 0)
+        const preview = await owner.previewRewind(id, first, "after")
+        await owner.rewind(id, { id: randomUUID(), requestId: first, position: "after", expectedId: preview.current.id })
+        assert.equal(readFileSync(file, "utf8"), "the first turn's edit", "a rewind to it restores the first turn's edit, not the next's")
+      }
+    } finally {
+      closing.resolve()
+      deadline.restore()
+      slowEnd.mock.restore()
+    }
+  }
+  console.log("PASS: a held write waits for the turn before's closing read; let go early, it makes that after unavailable")
+
   // Whether the person's own code runs beside Mako's hook, from Claude Code's own resolution of its settings.
   {
     const resolved = (settings: ResolvedSettings["sources"][number]["settings"], didNotLoad: false | ("profile" | "registry" | "file")[] = false): ResolvedSettings => ({
