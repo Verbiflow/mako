@@ -6,9 +6,43 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
+import { withHostClient } from "@mako/host/base/host-client"
+import { keepHostLog, openHostLog } from "@mako/host/base/host-log"
+import { WorkspaceLog } from "@mako/host/base/workspace-log"
+import { PageAttempt, ReadingDiagnostics } from "@mako/host/conversations/peer-reading-diagnostics"
 
 const script = fileURLToPath(new URL("./trace-request.mjs", import.meta.url))
 const trace = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" })
+
+test("the trace understands the actual workspace and history decision logs", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "decisions-"))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const log = openHostLog(join(dir, "host.log"))
+  const stop = keepHostLog(log)
+  const request = randomUUID()
+  const job = { row: { busy: true } }
+  const page = new PageAttempt(job, "head", 42)
+  try {
+    withHostClient("app", () => new WorkspaceLog().note("worktree-snapshot", "placement", "refused", "shared-place"), false, request)
+    const diagnostics = new ReadingDiagnostics()
+    diagnostics.dispatch(job, page, "head", { heads: 3, earlier: 1, missed: 0, renewed: 0, headsRead: 2 })
+    Object.assign(page.stats, { previousPages: 2, pages: 1, entries: 80, revisionChanged: true, sameHead: true, complete: false })
+    page.stored()
+    diagnostics.finish(job, page)
+  } finally {
+    stop()
+    await log.flush()
+  }
+  const workspace = trace(request, log.path)
+  assert.equal(workspace.status, 0)
+  assert.match(workspace.stdout, /op=worktree-snapshot stage=placement outcome=refused reason=shared-place/)
+  const history = trace(page.correlationId, log.path)
+  assert.equal(history.status, 0)
+  assert.equal(history.stdout.trim().split("\n").length, 2)
+  assert.match(history.stdout, /stage=dispatched page=head turn=head .*queueMs=42/)
+  assert.match(history.stdout, /stage=stored outcome=saved page=head complete=false sameHead=true revisionChanged=true .*pages=1 entries=80 .*previousPages=2/)
+  assert.doesNotMatch(history.stdout, /trace=|correlationId=/)
+})
 
 test("one correlation across two hosts and a relay excludes unrelated and free-form data", async t => {
   const dir = await mkdtemp(join(tmpdir(), "request-"))

@@ -20,9 +20,21 @@ const codes = new Set(`
   ok success failed unknown unconfirmed superseded expired cancelled aborted timeout lost
   denied busy offline unavailable owner-unavailable not-found forbidden not-applied
   placement sharing withdrawn stale partial complete missing disconnected unsupported
+  peer-git peer-files worktree-copy file-open source prepare mapping checkout verification permission
+  capture inventory fetch install reuse queue open transcript workspace base stale-placement opt-out
+  ineligible-journal unsupported-checkout missing-permission shared-place owner-offline withheld
+  incomplete changed unchanged budget disk pinned unverified publication foreground connection
+  signer listing directory session-folder worktree-placement worktree-registration registered-root
+  repository-boundary selection selected-root target evidence
+  stored reused paused account close scope removed suspended revoked aged gap retired refusal older
+  order roster invalid write recheck exhausted overtaken capacity pending stamp limit renewed missed
+  ordinary none
 `.trim().split(/\s+/))
-const labels = ["level", "scope", "service", "op", "route", "stage", "outcome", "reason"]
-const counts = ["attempt", "status", "ms", "elapsedMs", "pages", "entries", "bytes"]
+const labels = ["level", "scope", "service", "op", "route", "stage", "outcome", "reason", "page", "turn", "next", "skipped"]
+const flags = ["complete", "bounded", "sameHead", "revisionChanged", "reused"]
+const counts = ["attempt", "status", "ms", "elapsedMs", "pages", "entries", "bytes", "suppressed",
+  "frames", "queueMs", "previousPages", "heads", "earlier", "missed", "renewed", "headsRead",
+  "repositories", "files", "withheld", "blobs", "reused", "ineligible", "duplicates", "overLimit"]
 const timestamp = z.union([z.number().int(), z.iso.datetime({ offset: true }).transform(Date.parse)])
 const count = z.union([z.number(), z.string().regex(/^\d{1,12}(?:\.\d{1,18})?$/).transform(Number)])
   .pipe(z.number().nonnegative().lt(1e12))
@@ -60,6 +72,9 @@ for (const [index, path] of paths.entries()) {
       const at = Number.isFinite(new Date(time).getTime()) ? new Date(time).toISOString() : undefined
       const parts = [at ?? "undated", `input=${index + 1}`]
       for (const key of labels) if (codes.has(row[key])) parts.push(`${key}=${row[key]}`)
+      for (const key of flags) {
+        if ([true, false, "true", "false"].includes(row[key])) parts.push(`${key}=${row[key]}`)
+      }
       for (const key of counts) {
         if (row[key] === undefined) continue
         const value = count.safeParse(row[key])

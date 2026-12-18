@@ -602,7 +602,7 @@ test("viewer logs count expiry and refusal without exposing inbound identifiers,
   assert.ok(lines.some(line => line.outcome === "expired" && line.reason === "recheck"))
   assert.ok(lines.some(line => line.turn === "renewed"))
   assert.ok(lines.some(line => line.outcome === "failed" && line.reason === "read"))
-  assert.ok(lines.some(line => line.page === "foreground" && line.correlationId === null))
+  assert.ok(lines.some(line => line.page === "foreground" && !Object.hasOwn(line, "correlationId")))
   assert.ok(lines.some(line => line.page === "foreground" && line.correlationId === valid))
   assert.ok(lines.some(line => line.outcome === "refusal"))
   for (const word of [marker, row.thread, row.session, row.conversation, "line 1", "sharing", HISTORY_VIEW_EXPIRED])
