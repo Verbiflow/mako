@@ -92,9 +92,11 @@ export async function sourcePresent(git: Git, folder: string): Promise<boolean> 
   return Boolean(back && sameFolder(resolve(dir, back.trimEnd()), join(folder, ".git")))
 }
 
+export class UnavailableSource extends Error {}
+
 export async function verifySource(git: Git, member: { path: string; repoRoot: string }): Promise<void> {
   const { path, repoRoot } = member
   if (sameFolder(path, repoRoot) || key(await realpath(path)) !== key(path) || !await sourcePresent(git, repoRoot))
-    throw new Error(`Restore the original project at ${repoRoot} before retiring this checkout.`)
+    throw new UnavailableSource(`Restore the original project at ${repoRoot} before retiring this checkout.`)
   await verifyReturningWorktree(git, path, repoRoot)
 }

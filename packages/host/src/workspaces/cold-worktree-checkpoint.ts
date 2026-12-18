@@ -6,7 +6,7 @@ import type { Git } from "@mako/git"
 import { MOVE_CHECKPOINT_MAX_BYTES, type MoveCheckpoint } from "@mako/protocol/moves"
 import { PROJECT_CHECKOUT_FILE, projectCheckoutText, type ThreadWorktree } from "../contracts/thread-worktrees.js"
 import { copyBytes } from "./cloud-carry-read.js"
-import { captureMoveCheckpoint, verifyReturningWorktree, type CheckpointTrees } from "./move-checkpoint.js"
+import { captureMoveCheckpoint, MoveCheckpointError, verifyReturningWorktree, type CheckpointTrees } from "./move-checkpoint.js"
 import { generatedEntry, privateIgnored, type HeldByRepository } from "./worktree-rebuildable.js"
 
 type Repository = Pick<ThreadWorktree, "path" | "repoRoot">
@@ -77,6 +77,7 @@ async function ignoredFiles(git: Git, { path, repoRoot }: Repository, held: Held
   // Git add also skips assume-unchanged and sparse entries. Keep those checkouts.
   for (const item of await listing(git, path, ["--stage", "-v"])) {
     if (item.startsWith("? ") && !item.endsWith("/")) continue
+    if (item.startsWith("M ")) throw new MoveCheckpointError("conflicts", "Resolve the Git conflicts before retiring this checkout.")
     if (!item.startsWith("H ") || item.startsWith("H 160000 ")) throw changed()
   }
   const entries = (await listing(git, path, ["--ignored", "--directory"])).filter(entry => !generatedEntry(entry))
@@ -96,7 +97,8 @@ export async function captureColdRepository(git: Git, worktree: Repository, fold
     Object.freeze(checkpoint)
     proofs.set(checkpoint, { trees, identity: before, ignored: own.join("\0") })
     return { checkpoint, file, verify: () => verifyColdRepository(git, worktree, folder, held, checkpoint) }
-  } catch {
+  } catch (error) {
+    if (error instanceof MoveCheckpointError) throw error
     throw changed()
   }
 }

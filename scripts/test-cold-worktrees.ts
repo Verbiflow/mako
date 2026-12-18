@@ -12,6 +12,7 @@ import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { PROJECT_CHECKOUT_FILE, projectCheckoutText, worktreeCheckout } from "@mako/host/contracts/thread-worktrees"
 import { ColdWorktrees, type ColdAccount } from "@mako/host/workspaces/cold-worktrees"
 import { verifyColdRepository } from "@mako/host/workspaces/cold-worktree-checkpoint"
+import { MoveCheckpointError } from "@mako/host/workspaces/move-checkpoint"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
@@ -116,6 +117,44 @@ async function backgroundPass() {
   const items = await cold.items()
   assert.equal(items.length, folders.length, "explicit review still checks every checkout")
   assert.equal(items.filter(item => item.class === "now").length, 7)
+}
+
+async function repeatedBlockers() {
+  const area = join(root, "retry")
+  const rows = Array.from({ length: 4 }, (_, index) => ({
+    path: join(area, String(index)), thread: ThreadIdSchema.parse(randomUUID()),
+    repoRoot: area, project: area, base: "a".repeat(40), branch: "topic", createdAt: 1,
+  }))
+  for (const row of rows) await mkdir(row.path, { recursive: true })
+  const account = new FakeAccount()
+  let now = DAY * 10, attempts = 0, scans = 0
+  const cold = new ColdWorktrees({
+    root: area, scratch: join(root, "retry-scratch"), now: () => now,
+    worktrees: () => rows, settings: async () => ({ days: 7, kept: [] }),
+    closedFinished: () => false, leadsOpenFins: () => false, quietAt: () => 1,
+    title: () => undefined, using: async () => [], account: () => account,
+    openFiles: async () => { scans++; return [] },
+    capture: async row => {
+      attempts++
+      throw new MoveCheckpointError(row.path === rows[0]?.path ? "too-large" : "conflicts", "private detail")
+    },
+    retire: async () => assert.fail("blocked capture cannot retire"),
+  })
+  for (let hour = 0; hour < 24; hour++) {
+    await cold.run()
+    now += DAY / 24
+  }
+  assert.equal(attempts, 20, "four blocked checkouts run only at hours 0, 1, 3, 7 and 15")
+  assert.equal(scans, 25, "deferred candidates need no open-file scan")
+  rows[0]!.thread = ThreadIdSchema.parse(randomUUID())
+  await cold.run()
+  assert.equal(attempts, 21, "a different owner gets an immediate check")
+  const items = await cold.items()
+  assert.equal(items.length, 4)
+  const reasons = await cold.reclaim(items)
+  assert.equal(attempts, 25, "manual checks bypass the delay")
+  assert.equal(account.sent, 0)
+  for (const reason of reasons.values()) assert.doesNotMatch(String(reason), /private detail/)
 }
 
 async function projectCheckout() {
@@ -282,6 +321,7 @@ async function projectCheckout() {
 
 try {
   await backgroundPass()
+  await repeatedBlockers()
   await projectCheckout()
   const project = join(root, "project"), remote = join(root, "remote.git"), worktree = join(root, "worktrees", "cold")
   await mkdir(project, { recursive: true })

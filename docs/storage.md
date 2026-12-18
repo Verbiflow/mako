@@ -80,6 +80,14 @@ between groups of age checks. It checks up to 16 candidates for open files and
 active processes, stopping when it finds four to try. The next pass continues
 with the remaining candidates. An explicit storage review still shows all checkouts.
 
+An oversized checkpoint, unresolved Git conflict or unavailable source can keep
+failing without any new work. Automatic checks for that checkout back off from
+one hour to two, four, eight, sixteen and then at most 24 hours. A new owner,
+changed registration, changed Thread activity or host restart clears the delay.
+The next automatic pass still checks eligibility from scratch. An explicit
+cleanup attempt bypasses the delay and repeats every safety check immediately.
+The host remembers up to 256 delays in memory and schedules no extra timers.
+
 Records have a separate queue. On external power the host schedules a slice
 every two minutes while a round has work. A batch checks up to 24 Threads
 and 24 Sessions. Each slice attempts at most three Session removals, even

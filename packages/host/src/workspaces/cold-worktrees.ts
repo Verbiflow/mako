@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
 import { isAbsolute, join, relative, sep } from "node:path"
 import { setImmediate } from "node:timers/promises"
@@ -8,6 +9,8 @@ import type { ReclaimItem } from "../contracts/storage.js"
 import type { ThreadId } from "../contracts/thread-identity.js"
 import { worktreeCheckout, type ThreadWorktree, type WorktreeRetentionSettings } from "../contracts/thread-worktrees.js"
 import { coveredCheckout, type ColdCapture } from "./cold-worktree-checkpoint.js"
+import { MoveCheckpointError } from "./move-checkpoint.js"
+import { UnavailableSource } from "./worktree-sources.js"
 
 /** How many checkouts one of Mako's own passes takes to the account: each is a capture and an upload. */
 const PASS_CHECKOUTS = 4
@@ -51,6 +54,23 @@ interface Deps {
 
 class Kept extends Error {}
 
+const HOUR = 3_600_000
+const blockers = {
+  source: "Restore the original project before retiring this checkout.",
+  conflicts: "Resolve the Git conflicts before retiring this checkout.",
+  "too-large": "This checkout exceeds the checkpoint size limit. It stays local.",
+}
+interface Retry {
+  reason: keyof typeof blockers
+  registration: string
+  hours: number
+  time: number
+}
+
+function registration(members: ThreadWorktree[], quietAt: number): string {
+  return createHash("sha256").update(JSON.stringify([quietAt, members])).digest("hex")
+}
+
 /**
  * Cold Threads' worktrees, on the cloud plan (docs/storage.md): a Thread quiet past the hot days gives back its checkout,
  * uncommitted work, unpushed commits and ignored files only it holds included, once the account holds each repository
@@ -66,6 +86,8 @@ export class ColdWorktrees {
   readonly #deps: Deps
   #pass: Promise<number> | undefined
   #remaining = new Set<string>()
+  // Scheduling hints only. Never cache evidence that a checkout may be removed.
+  readonly #retries = new Map<string, Retry>()
 
   constructor(deps: Deps) { this.#deps = deps }
 
@@ -108,11 +130,23 @@ export class ColdWorktrees {
     return outcome
   }
 
-  async #takeResult(path: string): Promise<true | string> {
+  async #takeResult(path: string, background?: { members: ThreadWorktree[]; at: number }): Promise<true | string> {
+    const previous = this.#retries.get(path)
+    this.#retries.delete(path)
     try {
       await this.#takeToAccount(path)
       return true
     } catch (error) {
+      const reason = error instanceof UnavailableSource ? "source" : error instanceof MoveCheckpointError &&
+        (error.kind === "too-large" || error.kind === "conflicts") ? error.kind : undefined
+      if (reason) {
+        if (background) {
+          const hours = previous?.reason === reason ? Math.min(previous.hours * 2, 24) : 1
+          if (this.#retries.size >= 256) this.#retries.delete(this.#retries.keys().next().value!)
+          this.#retries.set(path, { reason, hours, registration: registration(background.members, background.at), time: this.#now() })
+        }
+        return blockers[reason]
+      }
       return error instanceof Kept ? error.message : "The checkout could not be verified or retired."
     }
   }
@@ -128,16 +162,19 @@ export class ColdWorktrees {
     const account = this.#deps.account()
     if (!account || await account.unavailable()) {
       this.#remaining.clear()
+      this.#retries.clear()
       return 0
     }
     const settings = await this.#deps.settings()
     const scan = performance.now()
     const rows = this.#deps.worktrees()
-    const candidates: Array<{ path: string; thread: ThreadId; at: number }> = []
+    const candidates: Array<{ path: string; thread: ThreadId; at: number; members: ThreadWorktree[] }> = []
+    const groups = this.#checkouts(rows)
+    for (const path of this.#retries.keys()) if (!groups.has(path)) this.#retries.delete(path)
     // Establish age once, without building Maintenance rows. Looking up quiet time can
     // touch several journals synchronously. Even a pass that finds nothing must yield.
-    let count = 0, started = scan
-    for (const [path, members] of this.#checkouts(rows)) {
+    let count = 0, started = scan, deferred = 0
+    for (const [path, members] of groups) {
       if (++count > 8 || performance.now() - started >= 4) {
         await setImmediate()
         started = performance.now()
@@ -147,7 +184,16 @@ export class ColdWorktrees {
       if (!first) continue
       try {
         const at = this.#cold(path, first.thread, settings)
-        if (at !== undefined) candidates.push({ path, thread: first.thread, at })
+        const retry = this.#retries.get(path)
+        if (retry) {
+          const elapsed = this.#now() - retry.time
+          if (at === undefined || elapsed < 0 || retry.registration !== registration(members, at)) this.#retries.delete(path)
+          else if (elapsed < retry.hours * HOUR) {
+            deferred++
+            continue
+          }
+        }
+        if (at !== undefined) candidates.push({ path, thread: first.thread, at, members })
       } catch { /* Unknown or explicitly kept. */ }
     }
     candidates.sort((a, b) => a.at - b.at)
@@ -158,26 +204,26 @@ export class ColdWorktrees {
     const probe = performance.now()
     let files: Promise<string[]> | undefined
     const openFiles = () => files ??= this.#backgroundFiles()
-    const batch: string[] = []
+    const batch: typeof candidates = []
     let inspected = 0
-    for (const { path, thread } of round) {
+    for (const candidate of round) {
       if (inspected === PASS_PROBES || batch.length === PASS_CHECKOUTS) break
       inspected++
       try {
-        await this.#available(path, thread, openFiles, rows)
-        batch.push(path)
+        await this.#available(candidate.path, candidate.thread, openFiles, rows)
+        batch.push(candidate)
       } catch { /* A busy or unverifiable checkout stays. */ }
     }
     this.#remaining = new Set(round.slice(inspected).map(item => item.path))
     const capture = performance.now()
     let went = 0
-    for (const path of batch) {
-      const result = await this.#takeResult(path)
+    for (const candidate of batch) {
+      const result = await this.#takeResult(candidate.path, candidate)
       if (result === true) went++
       else hostLog("storage", "a cold worktree stayed", { why: result })
     }
     if (rows.length) hostLog("storage", "checked quiet worktrees", {
-      candidates: candidates.length, inspected, attempted: batch.length, retired: went,
+      candidates: candidates.length + deferred, deferred, inspected, attempted: batch.length, retired: went,
       setupMs: Math.round(scan - start), scanMs: Math.round(probe - scan),
       probeMs: Math.round(capture - probe), transferMs: Math.round(performance.now() - capture),
     })
