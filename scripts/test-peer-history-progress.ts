@@ -122,6 +122,7 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
   let queued = 0, missed = 0, saved = 0, reset = 0, expired = 0
   let asked = 0, covered = 0, replaced = 0
   let streamSeen = false, superseded = 0, noProof = 0, certified = false
+  let residentProof: unknown
   let headCall: string | undefined, missedCall: string | undefined, resetCall: string | undefined
   let earlierCall: string | undefined
   const expirations: Record<string, number> = {}
@@ -209,8 +210,10 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
       const reply = await withHostClient("gateway:desktop:" + viewer, () =>
         reader.read(target, input, async () => source, undefined, undefined, undefined, undefined, "fixture"), true, operation.correlationId)
         .then(chunk => {
-          if (target === id && input.kind === "snapshot")
+          if (target === id && input.kind === "snapshot") {
+            residentProof = "resident" in chunk ? chunk.resident : undefined
             certified = !!input.prefix && (input.prefix === chunk.prefix?.prior || input.prefix === chunk.shift?.[0])
+          }
           return hostSuccess(operation.id, encodeRuntimeValue(chunk))
         }, error => hostFailure(operation.id, operation.correlationId, runtimeFailure(error)))
       if (load) {
@@ -340,6 +343,7 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
     get offlineAttempts() { return offlineAttempts },
     get parent() { return parent },
     get heads() { return heads },
+    get residentProof() { return residentProof },
     get certified() { return certified },
     get resetCause() { return resetCause },
     get earlier() { return earlier },
@@ -1015,14 +1019,23 @@ for (const change of ["tail", "append", "complete", "live edit", "base edit", "l
   await run.until(() => saved().version === run.parent.revision)
   const after = saved()
   const retain = change === "tail" || change === "append" || change === "complete"
+  const liveOnly = change === "loaded"
+  const resetExpected = !retain && !liveOnly
   const raw = Number(before.blocks) + Number(before.base)
   const remaining = visible + entries.length - Number(before.total)
   assert.equal(raw, remaining + (before.complete ? 0 : covered))
   console.log(`overlap ${change} entries=${before.total}→${after.total} remaining=${remaining} raw=${raw}`,
-    `certified=${run.certified} reset=${run.resetCause}`)
-  assert.equal(run.certified, retain)
-  assert.equal(after.total, retain ? Number(before.total) + Number(change === "append") : 80)
-  if (retain) assert.deepEqual([after.blocks, after.base], [before.blocks, before.base])
+    `certified=${run.certified} resident=${!!run.residentProof} reset=${run.resetCause}`)
+  assert.equal(run.certified, !resetExpected)
+  if (retain) {
+    assert.equal(after.total, Number(before.total) + Number(change === "append"))
+    assert.deepEqual([after.blocks, after.base], [before.blocks, before.base])
+  } else if (liveOnly) {
+    // Only live entries are certified. Even the mixed page must lose its
+    // native rows before any reader can see the refreshed generation.
+    assert.deepEqual([after.total, after.blocks, after.base], [visible, covered, entries.length])
+  } else assert.equal(after.total, 80)
+  assert.deepEqual(run.residentProof, retain ? [covered, 0] : undefined)
   assert.equal(after.complete, before.complete)
   // Inspect the suffix before any refill can repair a missing or stale page.
   const expected = [...entries, ...run.parent.blocks.slice(covered)]
@@ -1052,10 +1065,10 @@ for (const change of ["tail", "append", "complete", "live edit", "base edit", "l
   const offline = run.restart(true)
   const { foreground, asked, covered: proved, reset, resetCause } = run.finish()
   assert.equal(foreground, 0)
-  assert.equal(reset, Number(!retain))
-  assert.equal(resetCause, retain ? "-" : "resetUnconfirmed")
+  assert.equal(reset, Number(resetExpected))
+  assert.equal(resetCause, resetExpected ? "resetUnconfirmed" : "-")
   assert.equal(loads, start ? 2 : 0)
-  assert.equal(proved, retain ? 3 : 0)
+  assert.equal(proved, retain ? 3 : Number(liveOnly))
   assert.equal(asked, retain ? 3 : 1)
   using reopened = new DisposableStack()
   const local = replay(t, reopened, run.parent, undefined, load, offline)

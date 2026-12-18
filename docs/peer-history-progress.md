@@ -111,9 +111,12 @@ boundary and more covered blocks than native entries.
   also through subsequent tail edits and appends after completion. A
   `resetStore` with `certified=true` isolates a refusal after owner proof.
 - `live edit` and `base edit` change a saved row outside the new head.
-  In `loaded`, the owner fetched another native page after capture and
-  that page now returns a correction at unchanged coordinates. These
-  controls require a fresh generation and check the correction after refill.
+  Both require a fresh head and a refill.
+- In `loaded`, the owner fetched another native page after capture and
+  that page now returns a correction at unchanged coordinates. The owner
+  certifies the live prefix alone. The store must keep exactly those live
+  entries and discard all native rows, including the mixed page's native
+  portion. The test checks the corrected row after refill.
 
 Every case checks the SQLite suffix immediately after refresh. A restarted
 offline desktop then reads back every entry. Native page contents and link
