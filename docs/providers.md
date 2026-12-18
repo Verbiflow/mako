@@ -2875,6 +2875,11 @@ that serves several providers can gain models with it while nothing its model
 list is cached by moves. OpenCode 2 keeps its logins in its database, not the
 `auth.json` its list is keyed by, so a provider signed in on another device
 stayed out of the picker and Settings until the list went stale hours later.
+A harness that hasn't made the store it keeps sign-ins in (OpenCode's database,
+made the first time it runs) has the sign-in wait (`SignInStoreNotMade`): the
+row reads waiting, the log says so once, and the first check after the harness
+has run writes it. It once failed every minute in the log and told the person
+in Settings to run OpenCode.
 
 A stopping host takes away what it made and nothing else
 (`removeRuntimeDirectory`): its socket, its published pipe, the leases of

@@ -25,7 +25,7 @@ import {
 import type { ProviderAccountCapability } from "./account-capability.js"
 import type { HarnessAccounts } from "./accounts.js"
 import { credentialFingerprint } from "./accounts-common.js"
-import { chainFingerprint, type CloudSignInCapability, type CloudSignInMirror, type CloudSignInPlace } from "./cloud-sign-in.js"
+import { chainFingerprint, SignInStoreNotMade, type CloudSignInCapability, type CloudSignInMirror, type CloudSignInPlace } from "./cloud-sign-in.js"
 import type { ProviderRegistry } from "./registry.js"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -237,6 +237,8 @@ export class CloudSignInSync {
   #taken = 0
   /** Told of each sign-in written here from another device (`arrived`). */
   readonly #arrived: (harness: CloudSignInHarness) => void
+  /** Harnesses whose sign-in waits for the store the harness makes as it first runs (`SignInStoreNotMade`), logged once. */
+  readonly #storeless = new Set<CloudSignInHarness>()
   /** The cloud's list as last read, when its cloud says its changes; `stale` once something may have changed it. */
   #listedHeld: { listed: CloudSignInsListed; at: number; stale: boolean } | undefined
   /** Counts what made the list stale, so a word heard during a read isn't lost to it. */
@@ -725,6 +727,14 @@ export class CloudSignInSync {
       return row(await this.#send(harness, adapter, env, local!, here))
     } catch (error) {
       const problem = problemOf(error)
+      if (error instanceof SignInStoreNotMade) {
+        // Each minute's check tries again, and the first after the harness has run writes it.
+        if (!this.#storeless.has(harness)) hostLog("cloud", "a sign-in waits for its harness to make its store", { harness, problem })
+        this.#storeless.add(harness)
+        const waiting: CloudSignInRow = { harness, status: "waiting", label: kept?.label ?? null, expiresAt: kept?.expiresAt ?? null, rotates: true }
+        if (kept) waiting.kept = kept
+        return waiting
+      }
       hostWarn("cloud", "a sign-in wasn't kept in step with Mako Cloud", { harness, problem })
       // Behind the cloud and unwritten, the harness holds a pair the cloud moved past: try again in seconds.
       if (kept?.source === "shared" && kept.mine && this.#inStep[harness]?.token !== kept.token) this.#behind = true
@@ -732,6 +742,12 @@ export class CloudSignInSync {
       if (kept) failed.kept = kept
       return failed
     }
+  }
+
+  /** A sign-in from another device written here: no longer waiting on a store, and its harness's models read again. */
+  #landed(harness: CloudSignInHarness): void {
+    if (this.#storeless.delete(harness)) hostLog("cloud", "a sign-in that waited for its harness's store was written", { harness })
+    this.#arrived(harness)
   }
 
   /** Sends this Mac's sign-in; one the cloud has moved past is replaced here by the cloud's. */
@@ -766,7 +782,7 @@ export class CloudSignInSync {
     this.#writable.add(harness)
     this.#taken += 1
     this.#agree(harness, taken.token)
-    this.#arrived(harness)
+    this.#landed(harness)
     hostLog("cloud", "took the account's sign-in on this Mac", { harness, token: taken.token })
     return (await this.#listed())?.kept.find((signIn) => signIn.harness === harness)
   }
@@ -798,7 +814,7 @@ export class CloudSignInSync {
     }
     this.#taken += 1
     this.#agree(harness, pulled.token)
-    this.#arrived(harness)
+    this.#landed(harness)
     const listed = (await this.#listed())?.kept.find((signIn) => signIn.harness === harness)
     // Why the cloud refreshed it, and since when it held it for this Mac: what tells a sleep's catch-up apart.
     hostLog("cloud", why, { harness, from: expected, to: pulled.token, because: listed?.refreshedBecause ?? null, waitedFrom: listed?.waitedFrom ?? null, held: this.#held.has(harness) })
@@ -890,7 +906,7 @@ export class CloudSignInSync {
           if (kept) {
             this.#keysTaken.add(harness)
             hostLog("cloud", "took the account's key on this Mac", { harness, kind: taken?.kind ?? null })
-            this.#arrived(harness)
+            this.#landed(harness)
             ;({ name, exported } = await read())
           }
         }
