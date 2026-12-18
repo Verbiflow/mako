@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import { test, type TestContext } from "node:test"
 import { withHostClient } from "@mako/host/base/host-client"
 import { followHostLog, type HostLogFields } from "@mako/host/base/host-log"
+import { HostStopping } from "@mako/host/base/host-stopping"
 import { hostCallInput, toHostOperation } from "@mako/host/contracts/host-operations"
 import { AdmissionRefusedError, PEER_REFUSALS } from "@mako/host/contracts/host-connection"
 import { HISTORY_READ_EXPIRED } from "@mako/host/contracts/history-pages"
@@ -295,10 +296,19 @@ for (const pressure of ["foreground", "memory"] as const)
 for (const [event, why] of [
   ["page", "paged"], ["release", "released"], ["reload", "loaded"], ["hidden", "changed"],
   ["gap", "untracked"], ["epoch", "identity"], ["grant", "scope"], ["device", "scope"],
-  ["base", "base"], ["idle", "idle"], ["other reader", "missing"], ["mark limit", "mark-lost"],
+  ["base", "base"], ["replaced base", "base"], ["mask", "mask"],
+  ["idle", "idle"], ["other reader", "missing"], ["mark limit", "mark-lost"],
 ] as const) test(`eviction leaves no usable proof across ${event}`, async t => {
   const f = fixture(t)
-  const first = await f.read({ ...head, prefix: true })
+  const host = new HostStopping()
+  let mask = {}
+  host.masked = text => text
+  host.maskVersion = () => mask
+  if (event === "replaced base") f.view.base = {
+    ref: { harness: f.view.session.harness, path: "base", nativeId: privateText },
+    entries: [], start: 0, total: 0, hasEarlier: false,
+  }
+  const first = await host.run(() => f.read({ ...head, prefix: true }))
   assert.ok(first.prefix)
   const input = { ...head, prefix: first.prefix.token }
   const revise = () => {
@@ -310,7 +320,7 @@ for (const [event, why] of [
   }
   for (let i = 0; i < 4; i++) {
     revise()
-    if (event === "mark limit") await f.read({ ...head, prefix: true })
+    if (event === "mark limit") await host.run(() => f.read({ ...head, prefix: true }))
     else f.reader.capture({ ...f.view })
   }
   await assert.rejects(f.read({ kind: "earlier", token: first.prefix.token, before: { blocks: 85, base: 0 } }),
@@ -321,6 +331,8 @@ for (const [event, why] of [
   if (event === "epoch") f.view.epoch = randomUUID()
   if (event === "grant") f.owner.enrollment = "changed"
   if (event === "base") f.view.baseCoveredBlocks = 1
+  if (event === "replaced base") f.view.base = { ...f.view.base! }
+  if (event === "mask") mask = {}
   if (event === "idle") {
     const later = Date.now() + 610_000
     t.mock.method(Date, "now", () => later)
@@ -328,9 +340,9 @@ for (const [event, why] of [
   revise()
   const correlation = randomUUID()
   const reader = event === "other reader" ? new LiveHistoryReader() : f.reader
-  const result = await withHostClient("gateway:desktop:" + (event === "device" ? "other" : privateText),
+  const result = await host.run(() => withHostClient("gateway:desktop:" + (event === "device" ? "other" : privateText),
     () => readPeerChunk(f.access, f.id, input, (published, grant, scope) =>
-      reader.read(f.id, input, async () => ({ ...f.view }), undefined, undefined, published, grant, scope)), true, correlation)
+      reader.read(f.id, input, async () => ({ ...f.view }), undefined, undefined, published, grant, scope)), true, correlation))
   assert.ok(result.prefix)
   assert.equal(result.prefix.prior, undefined)
   assert.equal(f.lines.find(line => line.correlationId === correlation)?.proofMiss, why)
