@@ -661,10 +661,7 @@ for (const scenario of ["after a bare reconnect", "at the same timestamp across 
   const start = Date.parse(d.row.activityAt)
   t.mock.timers.enable({ apis: ["Date"], now: start })
   const folder = join(d.root, d.mac)
-  // Close the current owner before pair's earlier teardown hook removes its directory.
-  await using owner = new AsyncDisposableStack()
   let journal = new LiveJournal(folder, id)
-  owner.defer(() => journal.close())
   const initial = { ...d.page(d.row), activityAt: start }
   journal.commit(initial)
   const rows = () => d.owned(Date.now(), false, journal.lastMoved, journal.summary()!.revision)
@@ -674,7 +671,7 @@ for (const scenario of ["after a bare reconnect", "at the same timestamp across 
     rows, rowsOf: () => ({ rows: rows(), threads: new Set([d.row.thread]) }),
   })
   let publisher = startPublisher()
-  owner.defer(() => publisher.close())
+  t.after(() => { publisher.close(); journal.close() })
   const current: SessionLink = {
     link: await createFakeGateway().connectRuntime(),
     served: { version: LINK_VERSION, live: () => true, ephemeral: () => true, sessions: report => {
@@ -738,7 +735,7 @@ for (const scenario of ["after a bare reconnect", "at the same timestamp across 
     journal.commit({ ...d.page(d.row), activityAt: start }, edited)
     d.state.text = "only the journal has the replacement"
     publisher.close()
-    await journal.close()
+    journal.close()
     journal = new LiveJournal(folder, id)
     assert.equal(journal.lastMoved, start)
     t.mock.timers.setTime(start + ACTIVITY_REPORT_MS * 2)

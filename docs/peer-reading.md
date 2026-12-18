@@ -58,45 +58,39 @@ cannot grant access. It has no machine route, archive client, provider, credenti
 
 ## Bounds and failure behavior
 
-The scheduler admits 8,192 rows. A foreground request goes directly to the owner.
-The viewer consumes an observed foreground answer before dispatching another passive page.
-For passive newest pages it first serves readers holding a local copy when the owner
-returns, then working or waiting Sessions, then the rest. A preview doesn't hold a copy.
-Within each group the most recently active Thread goes first. Updates can change
-the order. Every 32nd head start uses the oldest ready request so that a constant
-flow of busy heads cannot shut out quieter Fins.
-
-The scheduler starts at most four pages per second with two reads in flight and
-at most one per device. The shared 512 KiB/s payload budget runs alongside the
-250 ms start interval. Each frame adds its charge to a single running deadline
-across devices. At most one start interval of transfer time can count toward
-it. Idle time before dispatch earns nothing. A page can burst up to eight frames
-and 2 MiB of accepted JSON. A continuously changing conversation gets a newest
-read at most every ten seconds. After 32 newest reads an older page gets a turn.
+The scheduler admits 8,192 rows. Pending first pages for working or waiting Sessions come first.
+Within each group the most recently active Thread goes first, even if its listing arrived last.
+An update can change the order while a page is waiting. Equal priorities keep their order.
+The scheduler starts at most four pages per second, with two reads in
+flight and at most one per device. Received payload bytes delay subsequent pages at 512 KiB/s.
+A page can burst up to eight frames and 2 MiB of accepted JSON. A continuously changing conversation
+gets a newest read at most every ten seconds. After 32 newest reads an older page gets a turn.
 A disconnected device waits for a link event. An expired older cursor or interrupted multipart
 record can reacquire the newest page once if the owner reports expiry. A renewed older
 cursor can expire again if it waits behind the entire backlog. On older turns, renewed
 cursors rotate ahead of ordinary backfill until complete or stopped by the same limits.
 
-A listing can replace an older cursor before its turn. Only its place survives.
-The replacement needs its own validated head, token and local generation.
-Missed turns alternate with ordinary backfill. A busy direct Thread can also
-advance between competing heads when it has a verified first page, a refreshed head
-that confirms the previous span, or a successful continuation in the same owner
-view. Each such cursor joins the end of a shared queue and remains eligible
-for ordinary rotation. The viewer checks the local boundary, current access,
-mask and enrollment again at dispatch. A relist still drops the waiting cursor.
-A live stamp alone grants nothing. A due head for the same Thread or a foreground
-read takes precedence. An earlier read can only extend its original saved version.
+When a newer head replaces a queued older page, the Session keeps its waiting turn.
+Only its place and a count of up to two misses survive. The replacement needs its own validated head, token
+and local generation. These missed turns alternate with ordinary backfill so that
+frequent updates cannot keep sending a working Thread to the back of a large Shiver
+or crowd out idle Sessions.
 
-The cost of each page is the larger of the start interval and its payload time.
-After one expedited older page, other work must earn the next opportunity.
-For equal-sized pages, this takes one ordinary page, three busy heads or six
-busy heads that waited at least one refresh interval. Their contributions add
-together and never accumulate past a single opportunity. Expediting a page
-leaves the regular older turn after 32 heads intact. The scheduler still serves
-ordinary work, including that same cursor, whenever no head needs the slot.
-This shares available capacity without a separate timer or extra request.
+A burst of new Fins can take every available slot between a busy Thread's newest
+page and the next listing. A busy direct Thread can take one
+earlier turn ahead of pending first pages after two such misses without an
+earlier dispatch. One miss suffices if the window has dispatched only one
+head since regular backfill. The owner must have confirmed the prior span
+on the fresh head. The same rule applies with or without a live stamp.
+A stream frame can queue a new head while its cooldown still prevents a read.
+The pinned earlier turn keeps its place during that wait. A due head for the
+same Thread or a foreground read takes precedence. An earlier read can only
+extend its original saved version.
+
+The window allows this once per ten seconds across all Threads, within the
+existing page and byte budgets. Foreground work and the regular older turn
+after 32 heads still take precedence. This can delay a competing head by a
+page. A relist before dispatch still drops the waiting cursor.
 
 Listings can also interrupt the newest read at the same point on every pass.
 After two consecutive listing interruptions of a busy direct Thread,
@@ -504,26 +498,16 @@ different windows.
 - `decisions` counts heads that queued an earlier turn. `liveDecisions` counts
   those carrying a live stamp at that moment. The desktop preserves a stamp
   across listings for the same placement, even without a foreground request.
-- `ordinaryTurn` means normal rotation and `noProof` means the saved turn
-  lacked matching evidence for priority. `overtakenHead` counts heads that
-  queued an earlier page on their own version after a stream update.
-- `selected` counts eligible turns after heads, including `selectedLive` with
-  a stamp. `continued` counts eligible turns after older saves. `shareWait`
-  means some service was still owed to other work when a cursor joined.
-  `priorityDispatch` used the opportunity, `normalSelection` ran in regular
+- Each decision records its first outcome. `ordinaryTurn` means no missed
+  turn was waiting, `waitMisses` means another miss was needed, and `noProof`
+  means the saved turn lacked matching owner evidence. `slotTaken` and
+  `cooldown` record shared limits. Separately, `overtakenHead` counts heads
+  that queued an earlier page on their own version after a stream update.
+- `selected` counts priority reservations, including `selectedLive` with a stamp.
+  `priorityDispatch` used the reservation, `normalSelection` ran in regular
   rotation, `selectionBlocked` failed a dispatch check and `selectionLost`
   lost the whole turn. `headBehindSelection` means a new head joined the
-  queue while the earlier turn was waiting.
-- `maxHeadWaitMs` and `maxEarlierWaitMs` measure dispatch delay including
-  cooldowns. `serviceMs` sums elapsed passive reads, including processing.
-  Different devices can overlap. `bytes` counts charged payload and `byteMs`
-  its budget cost. These overlap service time. High service time and low
-  byte cost suggest checking device serialization and round trips first.
-  The window totals also give `frames`, `finHeads`, `arrivalHeads` and
-  `overdueHeads` (busy heads queued for at least ten seconds).
-  `complete` and `bounded` describe saved coverage when observed. Missing
-  fields are unknown. A refused older write at the copy limit also sets
-  `bounded` on the progress line.
+  queue while the earlier turn was reserved.
 - `lostListing`, `lostHead` and `lostForeground` divide misses by what replaced
   the cursor. Overlapping details show if the original page or byte wait had
   yet to end (`beforeBudget`), another newest read started while waiting
