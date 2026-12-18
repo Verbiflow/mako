@@ -71,16 +71,12 @@ try {
         `${scenario}: the second person's different answer is refused, in words their window recognizes`)
       await assert.rejects(owner.permission(id, request, first), /already saved/, `${scenario}: the same answer twice is one answer`)
       if (scenario === "keep-planning-with-words")
-        await assert.rejects(owner.permission(id, request, { ...keep, feedback: "Something else" }), /already saved/,
-          "a second click with other words is the same decision, not a conflicting one")
-      if (scenario === "keep-planning-with-words")
-        await assert.rejects(owner.permission(id, request, { ...keep, feedback: "Something else" }), /already saved/,
-          "a second click with other words is the same decision, not a conflicting one")
+        await assert.rejects(owner.permission(id, request, { ...keep, feedback: "Something else" }), (error: Error) => error.message.includes(ANSWERED_DIFFERENTLY),
+          "a second window's other words are a different answer, told so, never dropped as if they were the first")
       gate.resolve()
       if (scenario === "unconfirmed") await assert.rejects(answering, /did not confirm/)
       else await answering
       assert.equal(calls, 1, `${scenario}: the agent hears one answer`)
-      assert.deepEqual(received, [first], `${scenario}: the driver gets the answer as given, words included`)
       assert.deepEqual(received, [first], `${scenario}: the driver gets the answer as given, words included`)
       if (scenario === "approve-first") {
         assert.equal(builds.length, 1, "an approval the agent took records its plan built, once")
@@ -94,7 +90,7 @@ try {
       }
     } finally {
       await owner.close(id)
-    await owner.stop()
+      await owner.stop()
     }
   }
   console.log("Plan approvals: first answer wins across windows, the loser is told, words reach the driver, and only a confirmed approve records the build")

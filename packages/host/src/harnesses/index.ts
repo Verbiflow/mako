@@ -73,7 +73,7 @@ export function loadModelTrace(): Promise<typeof import("./model-trace.js")> {
 }
 export { resumes } from "./live-capabilities.js"
 export { nativeRoutingReadings } from "./native-routing.js"
-export { approvalAnswerDigest } from "./approval-evidence.js"
+export { approvalAnswerDigest, approvalIntentDigest } from "./approval-evidence.js"
 export { dropUncarried, nativeHarnesses, type NativeCommand, type NativePrompt, type NativeRunOptions, type NativeRunner } from "./native-runner.js"
 export { nativeRecord } from "./native-source.js"
 export { sameNativeSource } from "./native-source.js"

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { approvalAnswerDigest } from "../harnesses/index.js"
+import { approvalAnswerDigest, approvalIntentDigest } from "../harnesses/index.js"
 import { isDeepStrictEqual } from "node:util"
 import { ANSWERED_DIFFERENTLY, ApprovalSubmissionSchema, NativeApprovalDecisionSchema, sameNativeApproval, type NativeApprovalDecision, type NativeApprovalIdentity, type ApprovalEndSource, type ApprovalOrigin, type ApprovalResponse, type ApprovalSubmission } from "../contracts/approval-response.js"
 import type { LivePermissionRequest, LivePermissionResponse } from "../contracts/providers-acp.js"
@@ -175,7 +175,7 @@ export class LiveApprovals {
 
   async respond(id: string, requestId: string, response: LivePermissionResponse): Promise<void> {
     const resident = this.host.require(id)
-    const digest = approvalAnswerDigest(response)
+    const digest = approvalIntentDigest(response)
     const control = this.host.control(resident)
     const existing = control.approvalResponses?.find(item => item.id === requestId)
     if (existing) {
@@ -203,7 +203,9 @@ export class LiveApprovals {
     const receipt: ApprovalResponse = {
       id: request.id, origin: request.origin, digest, createdAt: Date.now(), state: { kind: "dispatching" },
     }
-    const nativeAnswerDigest = driver.approvalAnswerDigest?.(request, response)
+    // A harness's record of the answer names the decision alone: words hashed into `digest` must not make it a mismatch.
+    const nativeAnswerDigest = driver.approvalAnswerDigest?.(request, response) ??
+      (digest !== approvalAnswerDigest(response) ? approvalAnswerDigest(response) : undefined)
     if (nativeAnswerDigest !== undefined) receipt.nativeAnswerDigest = nativeAnswerDigest
     this.save(resident, receipt)
     const evidence: SubmissionEvidence = {}

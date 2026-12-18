@@ -581,8 +581,12 @@ from the call's result with `planFeedbackOf`, live and saved. Elsewhere, and
 for a reply with attachments, the plan is refused first and the reply is the
 next message. Each driver declares which as `planning.feedback`, with what
 carries the words or why they can't go with the refusal. `LiveApprovals`
-refuses words on any other answer, and a receipt's digest leaves them out. The
-IPC schema keeps them. `scripts/test-grok-plan-feedback-live.ts` checks the
+refuses words on any other answer. A receipt keeps no words, only their hash
+inside its digest (`approvalIntentDigest`), so "Keep planning" from a second
+window with other words reads as a different answer and is refused as one,
+where before it read as the first and its words were dropped; the harness's
+record of the decision is still matched without them (`nativeAnswerDigest`).
+The IPC schema keeps them. `scripts/test-grok-plan-feedback-live.ts` checks the
 real grok, sealed, with a stand-in model: the words come back as the result
 of `exit_plan_mode`, live and in the saved session.
 
