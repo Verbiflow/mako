@@ -102,14 +102,13 @@ function RailIssues() {
       )}
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          {/* The same box as the footer's first row (identity-row.tsx: 4px down, 32px tall), so the two centre together. */}
           <button
             type="button"
             data-rail-issues={count || undefined}
             data-needs-you={needsYou || undefined}
             aria-label={`${count} to resolve`}
             hidden={!count && !open}
-            className="pressable mt-1 mr-2 flex h-8 shrink-0 items-center gap-2 px-2 text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-foreground aria-expanded:bg-fill-selected aria-expanded:text-foreground"
+            className="pressable mt-2.5 mr-2 flex h-7 shrink-0 items-center gap-2 px-2 text-label text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-foreground aria-expanded:bg-fill-selected aria-expanded:text-foreground"
           >
             <span aria-hidden className={cn("size-1.5 rounded-full", needsYou ? "bg-attention" : "bg-foreground/35")} />
             <span className="tabular">{count} to resolve</span>

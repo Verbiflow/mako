@@ -57,8 +57,8 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
   what Agents and the rail read on each.
 - On Glass the title bar, rails, resize handles and rail footer share one continuous background.
   The active Thread and the open tabs share one accent fill. The two rails divide groups by space and
-  tone. The Thread list and the Overview fade their rows out only at an edge with more rows beyond it. A mask
-  does it, not a painted shadow, so the edge needs no colour to match the look or the artwork under it.
+  tone. The Thread list and the Overview show a soft shadow only at an edge with more rows beyond it. CSS scroll
+  state queries do this without a scroll handler. Browsers without those queries keep their usual scrollbars.
 - **One count and one vocabulary for an Apex's Fins.** Every surface (the
   composer's chip, the Shiver card, the rail Apex's tip, the Overview, the stop
   card, the phone's row) counts from the Thread's one roster

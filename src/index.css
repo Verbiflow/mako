@@ -2842,24 +2842,49 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   scrollbar-width: thin;
 }
 
-/*
- * Rows fade out at an edge with more of the list beyond it (use-scroll-edges.ts). A mask fades the rows themselves, so
- * the edge has no colour to match: it reads the same on every look and over the window's artwork.
- */
-.rail-scroll:is([data-more-above], [data-more-below]) {
-  mask-image: linear-gradient(
-    to bottom,
-    transparent,
-    #000 var(--fade-above, 0px),
-    #000 calc(100% - var(--fade-below, 0px)),
-    transparent
-  );
-}
-.rail-scroll[data-more-above] {
-  --fade-above: 16px;
-}
-.rail-scroll[data-more-below] {
-  --fade-below: 24px;
+/* Sticky gradients belong to the list. Only an edge with more rows beyond it casts a shadow.
+ * Their negative margins give the scroller exactly the same height with and without the cues. */
+@supports (container-type: scroll-state) {
+  .rail-scroll {
+    container-type: scroll-state;
+  }
+  .rail-scroll::before,
+  .rail-scroll::after {
+    content: "";
+    display: block;
+    position: sticky;
+    pointer-events: none;
+    z-index: 2;
+    margin-inline: -0.5rem;
+    height: 18px;
+    visibility: hidden;
+    background: linear-gradient(
+      var(--edge),
+      color-mix(in oklab, var(--shadow-ink) 18%, var(--shell)),
+      color-mix(in oklab, var(--shell) 42%, transparent) 40%,
+      transparent
+    );
+  }
+  .rail-scroll::before {
+    --edge: to bottom;
+    top: 0;
+    margin-bottom: -18px;
+  }
+  .rail-scroll::after {
+    --edge: to top;
+    bottom: 0;
+    margin-top: -18px;
+  }
+  @container scroll-state(scrollable: top) {
+    .rail-scroll::before {
+      visibility: visible;
+    }
+  }
+  @container scroll-state(scrollable: bottom) {
+    .rail-scroll::after {
+      visibility: visible;
+    }
+  }
 }
 
 /*

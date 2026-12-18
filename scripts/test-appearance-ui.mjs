@@ -177,19 +177,18 @@ async function checkWindows() {
     assert.equal(await ink("faint"), await ink("muted-foreground"), `${selector} uses text contrast over the artwork`)
   }
   assert.match(await evaluate(second, "getComputedStyle(document.querySelector('.window-backdrop'), '::after').maskImage"), /mako-ocean-engraving\.webp/, "the full engraving")
-  const edges = `(({ dataset }) => [dataset.moreAbove !== undefined, dataset.moreBelow !== undefined].join())(document.querySelector('[data-rail-scroller]'))`
+  const edge = (pseudo) => `getComputedStyle(document.querySelector('[data-rail-scroller]'), '::${pseudo}').visibility`
   const scroll = (top) => evaluate(second, `document.querySelector('[data-rail-scroller]').scrollTop = ${top}`)
   await scroll(0)
-  await until(second, `${edges} === 'false,true'`, "the rail starts fading only at its lower edge")
-  assert.match(await evaluate(second, "getComputedStyle(document.querySelector('[data-rail-scroller]')).maskImage"), /linear-gradient/, "the rows fade, with no shadow painted over the artwork")
+  await until(second, `${edge("before")} === 'hidden' && ${edge("after")} === 'visible'`, "the rail starts with only a lower shadow")
   await scroll(40)
-  await until(second, `${edges} === 'true,true'`, "both rail edges have rows beyond them")
+  await until(second, `${edge("before")} === 'visible' && ${edge("after")} === 'visible'`, "both rail edges have rows beyond them")
   await scroll(10000)
-  await until(second, `${edges} === 'true,false'`, "the rail ends without a lower fade")
+  await until(second, `${edge("before")} === 'visible' && ${edge("after")} === 'hidden'`, "the rail ends without a lower shadow")
   await driftwood("solid")
   await until(second, "!document.querySelector('.window-backdrop')", "Solid clears the scene")
   assert.notEqual(await colour("[data-live-conversation]"), clear, "Solid restores the conversation surface")
-  console.log("PASS: Driftwood shows its engraving through the desk and the rail fades only where rows are hidden")
+  console.log("PASS: Driftwood shows its engraving through the desk and the rail shadows follow hidden rows")
   guard.done()
   app.exit(0)
 }
