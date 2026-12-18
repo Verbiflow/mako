@@ -333,6 +333,23 @@ export class PeerReadingStore {
     if (row?.reason) return row.reason === "sharing" ? "sharing" : "placement"
   }
 
+  /** Read only listed identities. A pending withdrawal shadows the main row even when it clears the reason. */
+  refusals(ids: readonly string[]): Map<string, PeerRefusal> {
+    const found = new Map<string, PeerRefusal>()
+    if (!ids.length) return found
+    const query = this.#db.prepare(`SELECT keys.value AS id,
+      CASE WHEN pending.id IS NULL THEN stored.reason ELSE pending.reason END AS reason
+      FROM json_each(?) AS keys
+      LEFT JOIN access.pending AS pending ON pending.id = keys.value
+      LEFT JOIN refusals AS stored ON stored.id = keys.value
+      WHERE pending.reason IS NOT NULL OR (pending.id IS NULL AND stored.reason IS NOT NULL)`)
+    for (let start = 0; start < ids.length; start += 512) {
+      for (const row of query.all(JSON.stringify(ids.slice(start, start + 512))))
+        if (row.reason) found.set(String(row.id), row.reason === "sharing" ? "sharing" : "placement")
+    }
+    return found
+  }
+
   confirmed(id: string): boolean {
     if (this.#db.prepare("SELECT 1 FROM access.pending WHERE id=?").get(id))
       return this.#db.prepare("UPDATE access.pending SET reason=NULL WHERE id=? AND reason IS NOT NULL").run(id).changes !== 0

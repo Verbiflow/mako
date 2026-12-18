@@ -1595,8 +1595,50 @@ test("idle passive refusals stay silent and an unlisted placement leaves no refu
   await t.waitFor(() => assert.equal(count(), 1))
   assert.deepEqual(d.operations.slice(before), [{ op: "host.live-read", passive: true }])
   assert.equal(accessNotices(d.events.slice(cursor)).length, 0)
+  assert.equal(d.router.summaries().find(item => item.session.id === id)?.listedRefusal, "sharing")
   d.change({ type: "sessions-unlisted", sessions: [d.row.session] })
   assert.equal(count(), 0)
+  d.hidden.clear()
+  d.change({ type: "sessions-listed", sessions: [d.row] })
+  const relisted = d.router.summaries().find(item => item.session.id === id)
+  assert.ok(relisted && !relisted.listedRefusal, "a withdrawn refusal does not survive relisting")
+})
+
+test("a later window and a restarted desktop see the exact refusal until a confirmed read", async t => {
+  const d = await pair(t, 0)
+  await d.filled()
+  const id = d.row.conversation
+  const read = () => d.bridge.liveRead(id, { kind: "snapshot" })
+  const listed = () => d.router.summaries().find(item => item.session.id === id)!
+  assert.equal(listed().listedRefusal, undefined)
+  d.hidden.add(threadArchiveKey({ kind: "live", id }))
+  await assert.rejects(read(), /no longer shared/)
+  assert.equal(listed().listedRefusal, "sharing")
+  assert.equal(d.router.summaries().find(item => item.session.id === d.sibling.conversation)?.listedRefusal, undefined)
+  await d.restart()
+  const before = d.operations.length
+  const first = listed()
+  assert.equal(first.listedRefusal, "sharing")
+  const activeKey = acpStore.get().activeKey
+  acpStore.set({ activeKey: d.sibling.conversation })
+  t.after(() => {
+    acpStore.set({ activeKey })
+    unlistLive([id])
+  })
+  hydrateLiveSummaries([first])
+  const held = () => acpStore.get().conversations[id]
+  const closed = held()
+  assert.ok(closed?.kind === "live" && closed.readRefusal === "sharing" && !closed.hydrated)
+  assert.equal(d.operations.length, before)
+  const cursor = d.events.length
+  d.hidden.clear()
+  d.change({ type: "sessions-listed", sessions: [{ ...d.row, changedAt: new Date().toISOString() }] })
+  await t.waitFor(() => assert.equal(accessNotices(d.events.slice(cursor))[0]?.readRefusal, null), { timeout: 15_000 })
+  listLive(accessNotices(d.events.slice(cursor)))
+  assert.ok(d.operations.slice(before).every(call => call.passive), "an inactive row needs no foreground read")
+  assert.equal(listed().listedRefusal, undefined)
+  const reopened = held()
+  assert.ok(reopened?.kind === "live" && !reopened.readRefusal && !reopened.hydrated)
 })
 
 test("a fresh foreground head can clear an old Session's refusal without renewing its history", async t => {

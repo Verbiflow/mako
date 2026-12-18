@@ -1081,14 +1081,24 @@ export function listLive(summaries: LiveListing[], ownerBack = false): void {
     void hydrateLive(active.key)
 }
 
-function accessChanged(summary: LiveSummary, refusal: PeerRefusal | null): void {
+function samePeer(held: LiveAcpConversation, summary: LiveSummary): boolean {
+  const before = held.rail?.source
+  const after = summary.rail?.source
+  return held.threadId === summary.threadId && held.sessionId === summary.sessionId && held.harness === summary.session.harness &&
+    before?.account === after?.account && before?.device === after?.device &&
+    before?.thread === after?.thread && before?.session === after?.session &&
+    before?.conversation === after?.conversation && before?.generation === after?.generation
+}
+
+function accessChanged(summary: LiveListing, refusal: PeerRefusal | null): void {
   const id = summary.session.id
   const { activeKey, conversations } = acpStore.get()
   const held = conversations[id]
-  if (held?.kind !== "live" || !held.elsewhere || held.elsewhere !== summary.elsewhere ||
-      held.threadId !== summary.threadId || held.sessionId !== summary.sessionId || held.harness !== summary.session.harness) return
-  if (refusal) refuseTranscript(id, held, refusal)
-  else if (held.readRefusal && activeKey === id) refreshOnOpen(id)
+  if (held?.kind !== "live" || !held.elsewhere || held.elsewhere !== summary.elsewhere || !samePeer(held, summary)) return
+  if (refusal) {
+    if (held.readRefusal !== refusal || summary.listedRefusal === undefined) refuseTranscript(id, held, refusal)
+  } else if (held.readRefusal && activeKey === id) refreshOnOpen(id)
+  else if (held.readRefusal) replaceAcpConversation(id, { ...held, readRefusal: undefined })
   else if (summary.rail?.source && sameListedFolder(held.rail, summary.rail) && held.cwd === summary.session.cwd) {
     // On restart the host can still hold a refusal this window never saw. Its first Files
     // and Git reads may have failed even though the same-version transcript is already live.
@@ -1097,7 +1107,7 @@ function accessChanged(summary: LiveSummary, refusal: PeerRefusal | null): void 
 }
 
 export function hydrateLiveSummaries(
-  summaries: LiveSummary[],
+  summaries: LiveListing[],
   reconnect = false
 ): void {
   admitLiveSummaries(summaries, reconnect ? "reconnect" : "boot")
@@ -1148,12 +1158,15 @@ function admitLiveSummaries(summaries: LiveListing[], mode: ListingMode) {
   // One change to the store for the whole list (`admitAcpConversations`), said while the door is open for each of them.
   receiveLiveList([...summaries.map((summary) => summary.session.id), ...split], () => admitAcpConversations(() => {
     for (const summary of summaries) {
-      if (summary.readRefusal !== undefined) {
+      // A refusal can reach a new window first. Admit its row before closing the transcript.
+      if (summary.readRefusal !== undefined && (!summary.readRefusal || acpStore.get().conversations[summary.session.id])) {
         accessChanged(summary, summary.readRefusal)
         continue
       }
       const said: Received = { from: "said", revision: summary.revision, ...(summary.epoch && { epoch: summary.epoch }) }
       if (receiveLive(summary.session.id, said, () => admitSummary(summary, mode)) === "refresh") refresh = summary.session.id
+      const reason = summary.listedRefusal ?? summary.readRefusal
+      if (reason) accessChanged(summary, reason)
     }
     for (const id of split) {
       const local = acpStore.get().conversations[id]
@@ -1236,10 +1249,13 @@ function admitSummary(summary: LiveListing, mode: ListingMode) {
     return follow === "refresh" ? "refresh" : undefined
   }
   if (mode !== "boot" && previous?.kind === "live") {
-    supersedeHydration(summary.session.id)
+    const readRefusal = previous.readRefusal && samePeer(previous, summary) ? previous.readRefusal : undefined
+    // Repeating an old refusal beside a rename must not cancel an explicit Refresh.
+    if (mode !== "listing" || !readRefusal || readRefusal !== summary.listedRefusal) supersedeHydration(summary.session.id)
     replaceAcpConversation(summary.session.id, {
       ...previous,
-      session: summary.session,
+      readRefusal,
+      session: readRefusal ? { ...summary.session, connection: "disconnected" } : summary.session,
       title: summary.session.title,
       hasSessionQuestions: summary.hasSessionQuestions,
       hydrated: false,
