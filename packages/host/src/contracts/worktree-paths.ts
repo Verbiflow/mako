@@ -5,6 +5,12 @@ import { worktreeCheckout } from "./thread-worktrees.js"
 /** macOS reaches /tmp, /var and /etc through /private, and harnesses record either spelling of one folder. */
 export const plainPath = (path: string) => (path.startsWith("/private/") ? path.slice("/private".length) : path)
 
+/** Keep Git's paths in the same spelling as the folder the caller used. */
+export function spelledLike(path: string, folder: string): string {
+  if (plainPath(folder) === folder) return plainPath(path)
+  return /^\/(tmp|var|etc)\//.test(path) ? `/private${path}` : path
+}
+
 /** Only for comparing folders. Keep the original paths for the checkout and for tools that use it. */
 export const worktreePathKey = (path: string) => windowsPath(path) ? path.replaceAll("\\", "/").toLowerCase() : path
 
