@@ -80,17 +80,9 @@ type Count = Outcome | Transition | "queuedHead" | "queuedEarlier" | "dispatched
 const MINUTE = 60_000
 const PROGRESS_LINES = 6
 
-export type TurnDecision = "ordinaryTurn" | "waitMisses" | "noProof" | "slotTaken" | "cooldown" |
-  "selected"
-type TurnEvent = TurnDecision | "overtakenHead" | "selectedLive" | "priorityDispatch" | "normalSelection" | "selectionLost" | "headBehindSelection" |
-  "selectionBlocked" | "lostListing" | "lostHead" | "lostForeground" | "beforeBudget" | "pendingForeground" |
-  "afterOtherHead" | "followupHeld" | "headYield"
-
 // Keep counts across suppressed details. The keys are random local traces.
 function progress() {
-  const events: Partial<Record<TurnEvent, number>> = {}
   return {
-    ...events, decisions: 0, liveDecisions: 0,
     streamSeen: false, dispatchedHead: 0, queuedEarlier: 0, missed: 0, dispatchedEarlier: 0,
     savedEarlier: 0, finishedEarlier: 0, supersededEarlier: 0, supersededHead: 0, expired: 0, reset: 0,
     replaced: 0, priorAsked: 0, priorCovered: 0, peakPages: 0, pages: 0, entries: 0,
@@ -137,23 +129,6 @@ export class ReadingDiagnostics {
     }
     counts.streamSeen ||= !!job.row.live
     return counts
-  }
-
-  // Count decisions and exits, never scans of a job waiting for its slot.
-  turn(job: Tracked, event: TurnEvent): void {
-    const copy = this.#copy(job)
-    if (copy) copy[event] = (copy[event] ?? 0) + 1
-  }
-
-  decision(job: Tracked, reason: TurnDecision): void {
-    const copy = this.#copy(job)
-    if (!copy) return
-    copy.decisions++
-    if (job.row.live) {
-      copy.liveDecisions++
-      if (reason === "selected") copy.selectedLive = (copy.selectedLive ?? 0) + 1
-    }
-    copy[reason] = (copy[reason] ?? 0) + 1
   }
 
   queuedEarlier(job: Tracked): void {
