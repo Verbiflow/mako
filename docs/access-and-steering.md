@@ -681,8 +681,8 @@ environments + actors" read "previews", its name, after its host restarted. A
 Fin given no title starts under its name, which names nothing, so a generated
 title may still name it; `test-fin-row-words.ts` (in `test:fin-states`) holds it.
 `test-thread-groups-host.ts` covers it. A captured or terminal session is named as any other: the
-generated title is for a Thread whose harness gave none, and with no API key
-or Title Threads off, the harness's title or the first message's stands.
+generated title is for a Thread whose harness gave none, and with no route to
+a model or Title Threads off, the harness's title or the first message's stands.
 The account's list holds the Threads of the sync window (`SYNC_WINDOW_MS`, a
 week) and every Apex's, however quiet (`ownedSessions`): an Apex stays on the
 phone as it stays on its Mac's rail. `test-session-choice.ts` covers it.
@@ -692,13 +692,31 @@ written by `ThreadTitler` (`threads/thread-titler.ts`), the one place that
 asks a model for a title. A row shows it as it shows a rename, through the
 same `thread-titles` event and `threadTitle` on a listed row, so no surface
 reads it specially; a person's rename and a frozen name replace it and it
-never replaces them (`UNNAMED`). It is off until the person turns on Settings
-› Conversation › Title Threads (`THREAD_TITLES` in the utility choices file), because a
-title sends the Thread's first prompt and the start of its first answer to
-the provider of the API connection commit messages use, which need not be
-the provider the Thread's harness talks to. It runs only on that connection
-(`UtilityWork.resolve("commit")`), never on a harness: with no key, or the
-switch off, nothing is asked and nothing is recorded against the Thread.
+never replaces them (`UNNAMED`).
+
+Titles and next-prompt suggestions share one privacy rule: the Thread's words
+go only to a model the person already uses, on their own sign-in, never to a
+provider they haven't signed into or connected. `OneShotRoutes`
+(`harnesses/one-shot-routes.ts`) tries, in order, the Thread's own harness on
+the account its session runs on, where that harness declares a one-shot call
+(`oneShot` in the harness contract); then each other harness the person is
+signed into, in their harness order; then their API connection
+(`UtilityWork.resolve("commit")`). A route that fails hands the call on, and a
+harness's error is logged by name only. A one-shot runs the harness's CLI once
+in the temporary folder with no tool, no session kept and none of the person's
+settings, MCP servers or rules, the material on standard input and never on
+the command line: Claude Code as `claude -p` on Haiku, Codex as
+`codex exec --ephemeral --ignore-user-config` on the account's smallest model
+at low effort. Cursor, OpenCode, Grok, Devin and Antigravity declare none, with
+why; their Threads borrow Claude's or Codex's one-shot when the person is
+signed in there, else the API key. So someone with only a subscription gets
+titles and suggestions, and someone with nothing signed in that has a one-shot
+and no key gets neither, with nothing sent anywhere.
+
+Because of that rule titles are on unless the person turns off Settings ›
+Conversation › Title Threads (`THREAD_TITLES` in the utility choices file,
+which stores only `false`; an older build's `true` reads as on). Off, nothing
+is asked and nothing is recorded against the Thread.
 
 A Thread a split, a fork or a `+` made is named apart from the one it came
 from. Its harness often names it the same: a fork carries its source's
@@ -724,7 +742,10 @@ the conversation is held, else from the first message its journal keeps
 can be large. A second pass finds them named. `test:thread-titles` covers it,
 and `scripts/prove-split-titles.ts` shows it on a real host.
 
-A turn's end sets a timer (`QUIET_MS`), and the look that follows asks
+A Thread's first turn starting asks at once, beside the turn, from the first
+message alone (`turnStarted`, `firstMessage`), so the title is usually there
+before the answer; that request carries no answer. A turn's end sets a timer
+(`QUIET_MS`) for a Thread the start missed, and the look that follows asks
 nothing for a Thread with a name, a Fin or a linked run (any Thread with a
 parent edge), a Thread started for a purpose, a conversation that isn't its
 Thread's first Session, one running a turn or with a message waiting, one
@@ -741,7 +762,13 @@ Thread is asked about once, once more at a later turn's end when the first
 request failed or its reply was no title (`generatedTitle`: longer than 50
 characters, empty, a refusal), and never a third time, across restarts and
 hosts sharing the store; `title_pending*` is the lease of the host asking.
-A rename or a dropped name settles it for good. Threads from before are not
+A rename or a dropped name settles it for good, except that the person can
+ask again: the Thread menu's Regenerate title (`mako:thread-title-regenerate`,
+`ThreadTitler.regenerate`) asks from the first exchange and replaces a title
+Mako wrote (`claimRegeneratedTitle`), never one somebody chose. A written
+title also names the harness's own session where its live driver declares
+`sessionTitle` (Codex's `thread/name/set`), so its own list reads the same;
+the others say why not. Threads from before are not
 backfilled: one is titled the next time a turn of its first Session ends,
 if its record still begins with its first exchange. Each request is a helper
 run (`thread-title`) in Settings › Usage, and neither the prompt nor the
@@ -767,18 +794,25 @@ comes from is the harness contract's `promptSuggestions`: Claude Code
 (`pushed`) is asked as the session launches (the SDK's `promptSuggestions`,
 only for the person's Thread with the switch on) and sends one after a turn's
 `result`, which the driver passes on as `live-prompt-suggestion`; Codex
-(`asked`) is sampled with `thread/sample` on the turn's own id; the others
-declare none, with why, and the person's utility model suggests for them,
-one short call with the last message (800 characters) and the end of the
-reply (1,200), a helper run (`prompt-suggestion`, "Mako: Next-prompt
-suggestions") whose excerpt and reply are never logged. Nothing is made for
-a Thread nobody looks at: a window asks (`mako:live-suggest`, routed to the
-Thread's host like any conversation call) only once the turn has settled and
-while it's shown (`usePromptSuggestion`), and the host makes at most one a
-turn however many windows and devices ask. Settings › General › Suggest
+(`asked`) is sampled with `thread/sample` on the turn's own id, as soon as a
+person-sent turn ends while a window shows the Thread (`turnEnded`,
+`LiveHistory.shown`), and its reply's tokens make it a helper run like any
+other; the others declare none, with why, and a one-shot under the privacy
+rule above suggests for them, one short call with the last message (800
+characters) and the end of the reply (1,200). Each is a helper run
+(`prompt-suggestion`, "Mako: Next-prompt suggestions") whose excerpt and
+reply are never logged. A newer turn's start cancels an ask still running for
+the turn before (`turnStarted`). A suggestion that only repeats what Mako puts
+around the person's messages is dropped (`echoesMako`: a Fin's digest or
+brief, Mako's note, an attachment line, an automatic notification), and both
+prompts say never to mimic them. Nothing is made for a Thread nobody looks
+at: a hidden Thread is asked only when a window asks (`mako:live-suggest`,
+routed to the Thread's host like any conversation call) once the turn has
+settled and while it's shown (`usePromptSuggestion`), and the host makes at
+most one a turn however many windows and devices ask. Settings › General › Suggest
 the next prompt (`PROMPT_SUGGESTIONS`) is on unless turned off; off, no
-harness is asked and no call is made. `test-prompt-suggestions.ts` (in
-`test:thread-titles`) and `test-claude-sdk.ts` cover it, and
+harness is asked and no call is made. `test-prompt-suggestions.ts` and
+`test-one-shot.ts` (in `test:thread-titles`) and `test-claude-sdk.ts` cover it, and
 `test:prompt-suggestions-ui` takes it by Tab on the mock desk and by a tap
 on the phone, light and dark.
 

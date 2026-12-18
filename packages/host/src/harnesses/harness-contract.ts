@@ -231,7 +231,7 @@ export const HARNESS_CONTRACT = {
   },
   promptSuggestions: {
     area: "turns", label: "Next-prompt suggestion",
-    asks: "Its own suggestion of the person's next prompt once a turn they sent completes, offered in the empty composer; without one, the person's utility model suggests it.",
+    asks: "Its own suggestion of the person's next prompt once a turn they sent completes, offered in the empty composer; without one, a one-shot on the person's own sign-in suggests it (`oneShot`).",
     declared: "`live.promptSuggestions`",
     proof: "`scripts/test-prompt-suggestions.ts`",
     read: ({ definition: { live } }) => {
