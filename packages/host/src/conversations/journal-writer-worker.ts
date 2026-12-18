@@ -1,6 +1,7 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite"
 import { parentPort } from "node:worker_threads"
 import { z } from "zod"
+import { prepareRangeWrite } from "./journal-append-ranges.js"
 import { STREAM_ACTIVITY } from "./last-moved.js"
 import { errorMessage } from "../base/error-message.js"
 
@@ -16,7 +17,7 @@ import { errorMessage } from "../base/error-message.js"
 const OpSchema = z.lazy(() => z.union([
   z.tuple([z.literal("block"), z.number().int().nonnegative(), z.string(), z.tuple([z.string(), z.number(), z.string().nullable(), z.string().nullable()]).nullable()]),
   z.tuple([z.literal("activity"), z.number().nonnegative()]),
-  z.tuple([z.literal("append"), z.number().int().nonnegative(), z.number().int().nonnegative(), z.string()]),
+  z.tuple([z.literal("append"), z.number().int().nonnegative(), z.number().int().nonnegative(), z.string(), z.string().nullable()]),
 ]))
 const AskSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("open"), key: z.number(), path: z.string(), cell: z.instanceof(SharedArrayBuffer), keptBytes: z.number() }),
@@ -31,6 +32,7 @@ interface Connection {
   block: StatementSync
   clear: StatementSync
   append: StatementSync
+  rangeWrite?: StatementSync
   /** The turn index's line of a block, written or dropped with the block, and the revision the index is whole through. */
   turn: StatementSync
   noTurn: StatementSync
@@ -99,7 +101,13 @@ parentPort?.on("message", (message) => {
           connection.clear.run(op[1])
           if (op[3]) connection.turn.run(op[1], ...op[3])
           else connection.noTurn.run(op[1])
-        } else connection.append.run(op[1], op[2], op[3])
+        } else {
+          connection.append.run(op[1], op[2], op[3])
+          if (op[4] !== null) {
+            connection.rangeWrite ??= prepareRangeWrite(db)
+            connection.rangeWrite.run(op[1], op[2], op[4])
+          }
+        }
       }
       db.exec("COMMIT")
     } catch (error) {

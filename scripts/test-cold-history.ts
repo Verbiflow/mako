@@ -312,6 +312,9 @@ try {
   console.log(`cold history: a 3,000-turn journal's first read held the loop at most ${Math.round(longest)} ms`)
   console.log(`cold history: ${pages + 1} pages and a call's whole output read where the journal lies, the same as memory gives, nothing read in; reading it in lets the view go`)
 } finally {
+  // The reader owns cold transactions even for conversations that never became resident.
+  for (const id of [quiet, running, shrunk, recorded, raced, long]) reader.released(id)
+  await reclaims.stop()
   await live.stop()
   rmSync(root, { recursive: true, force: true })
 }
