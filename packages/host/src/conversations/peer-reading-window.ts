@@ -5,7 +5,7 @@ import { COPY_PAGE, copySnapshot, copyThreadPage, type CopyCapture, type CopyCon
 import { peerReadRefusal, type PeerRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { HISTORY_READ_EXPIRED } from "../contracts/history-pages.js"
 import { HISTORY_VIEW_EXPIRED, isHistoryExpired, olderLiveVersion, LiveHistoryChunkSchema, type LiveHistoryChunk, type LiveHistoryRead } from "../contracts/live-history.js"
-import { peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-page.js"
+import { maskReadingEntries, peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-page.js"
 import { foregroundRead, PageAttempt, ReadingDiagnostics, type Retirement, type Turn, type TurnDecision } from "./peer-reading-diagnostics.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
 import { PeerReadingStore, ReadingBusy, readingId, readingRevision, sameBoundary, type SavedPrefix } from "./peer-reading-store.js"
@@ -96,6 +96,8 @@ interface Job {
 export class PeerReadingWindow {
   readonly #options: PeerReadingOptions
   readonly #store: PeerReadingStore
+  #viewerMask: WrittenMask | undefined = "unmasked"
+  #projection = ""
   readonly diagnostics = new ReadingDiagnostics(now => {
     let oldestHeadMs = 0, oldestEarlierMs = 0
     for (const job of this.#heads) oldestHeadMs = Math.max(oldestHeadMs, now - (job.headQueued ?? now))
@@ -481,8 +483,14 @@ export class PeerReadingWindow {
         head.revision !== readingRevision(job.row) || job.failed === "read" || job.recheck ||
         (job.row.displayRevision !== undefined && head.version !== job.row.displayRevision) ||
         (job.latest && (head.epoch !== job.latest.epoch || head.version !== job.latest.revision)))) return null
-    const page = (before: number, limit: number) => this.#store.page(id, key, head, before, limit,
-      head.revision === readingRevision(job.row) ? this.#options.enrollment?.() : undefined)
+    // Older pages can predate variables held by this viewer. Mask only
+    // the requested entries, including reads from a previously opened view.
+    const page = (before: number, limit: number) => {
+      const saved = this.#store.page(id, key, head, before, limit,
+        head.revision === readingRevision(job.row) ? this.#options.enrollment?.() : undefined)
+      if (saved) maskReadingEntries(saved.entries)
+      return saved
+    }
     const first = page(head.total, COPY_PAGE)
     if (!first) return null
     const source: CopySource = {
@@ -491,7 +499,13 @@ export class PeerReadingWindow {
     const snapshot = copySnapshot(conversation, copyThreadPage(first, `copy:${key.conversation}`))
     // The scheduler can finish at a budget limit while the owner's cursor still points farther back.
     if (head.blocks > 0 || head.base > 0) snapshot.copy = { at: head.at, partial: true }
-    snapshot.epoch = `peer-${head.stamp}-${head.total}`
+    // CopyHistory caches the newest page by epoch even on an offline refresh.
+    const mask = writtenMaskVersion()
+    if (!mask || mask !== this.#viewerMask) {
+      this.#viewerMask = mask
+      this.#projection = mask === "unmasked" ? "" : `-${crypto.randomUUID()}`
+    }
+    snapshot.epoch = `peer-${head.stamp}-${head.total}${this.#projection}`
     if (!preview && !this.#held.has(id)) {
       this.#held.add(id)
       if (this.#heads.has(job)) this.#rankHeads = true

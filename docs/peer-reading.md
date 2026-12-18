@@ -146,6 +146,12 @@ that lacks a transcript. Project history uses `passive: "project"` for its four 
 confers no access. Each part still needs the same conversation and the usual owner checks.
 Older owners ignore the hint, so readers enforce their limits on every reply.
 
+The viewer masks display text both when saving it and when reading a saved
+page. A device can learn a variable after the page was saved. Changing the
+viewer’s mask gives the offline view a new epoch so the next refresh reads
+the newest page again. Earlier pages are masked as requested, without
+rewriting the database or contacting the owner.
+
 The owner reserves capacity before opening a journal. Of 32 concurrent reads, the last
 four are available to local windows even when older peers leave reads unfinished.
 A bounded page releases its reservation before the first reply. Only unsent frames
