@@ -310,12 +310,17 @@ for (const { label, captures, supersede, edit } of gaps) test(`passive depth aft
   assert.equal(expired, 0)
   assert.equal(superseded, Number(!!supersede))
   assert.equal(Number(after.version) - Number(before.version), 12)
+  // A passing depth check must actually exercise eviction at the fourth capture.
+  assert.equal(retained, captures < 4)
   if (edit) {
     assert.equal(certified, false)
+    assert.equal(proofMiss, "changed")
+    assert.equal(resetCause, "resetUnconfirmed")
     assert.equal(reset, 1)
     assert.deepEqual([after.pages, after.total, after.blocks], [1, 80, 23830], "discard stale history after a hidden edit")
   } else {
     assert.ok(certified, "owner must prove the unchanged prefix again before carrying depth")
+    if (!retained) assert.equal(proofFrom, "replaced")
     assert.equal(reset, 0)
     assert.deepEqual([after.pages, after.total, after.blocks, after.base], [13, 930, 22980, 1076])
   }
