@@ -2869,6 +2869,12 @@ opened, reads them then (`state`). A host isolated from the person's Mako
 that runs in their own home shares none: it would read their sign-ins for an
 account that isn't theirs. One in a home of its own (`scratchHostHome`) reads
 that home's keychain alone, which is all `security` searches there.
+A sign-in or key another device gave the account, once written here, has its
+harness's models read again (`arrived`, `HarnessProfiles.refresh`): a harness
+that serves several providers can gain models with it while nothing its model
+list is cached by moves. OpenCode 2 keeps its logins in its database, not the
+`auth.json` its list is keyed by, so a provider signed in on another device
+stayed out of the picker and Settings until the list went stale hours later.
 
 A stopping host takes away what it made and nothing else
 (`removeRuntimeDirectory`): its socket, its published pipe, the leases of

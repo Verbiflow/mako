@@ -235,6 +235,8 @@ export class CloudSignInSync {
   readonly #held = new Set<CloudSignInHarness>()
   /** Pairs taken from the cloud, counted for what a wake reports. */
   #taken = 0
+  /** Told of each sign-in written here from another device (`arrived`). */
+  readonly #arrived: (harness: CloudSignInHarness) => void
   /** The cloud's list as last read, when its cloud says its changes; `stale` once something may have changed it. */
   #listedHeld: { listed: CloudSignInsListed; at: number; stale: boolean } | undefined
   /** Counts what made the list stale, so a word heard during a read isn't lost to it. */
@@ -249,6 +251,11 @@ export class CloudSignInSync {
     /** Where the person's choice is kept. */
     dataRoot: string
     onChange: (state: CloudSignInsState) => void
+    /**
+     * Another device's sign-in or key was written here. The models its harness lists can change with it (a harness
+     * that serves several providers gains one), while what its model list is cached by stays the same.
+     */
+    arrived?: (harness: CloudSignInHarness) => void
     /** How often the harnesses are read while there's somewhere to send; shorter in tests. */
     checkMs?: number
     /** The waits between checks after a wake; shorter in tests. */
@@ -286,6 +293,7 @@ export class CloudSignInSync {
     }
     this.#choicePath = join(options.dataRoot, "cloud", "sign-ins.json")
     this.#onChange = options.onChange
+    this.#arrived = options.arrived ?? (() => {})
     this.#loaded = readFile(this.#choicePath, "utf8").then(
       (text) => {
         const choice = ChoiceSchema.parse(JSON.parse(text))
@@ -758,6 +766,7 @@ export class CloudSignInSync {
     this.#writable.add(harness)
     this.#taken += 1
     this.#agree(harness, taken.token)
+    this.#arrived(harness)
     hostLog("cloud", "took the account's sign-in on this Mac", { harness, token: taken.token })
     return (await this.#listed())?.kept.find((signIn) => signIn.harness === harness)
   }
@@ -789,6 +798,7 @@ export class CloudSignInSync {
     }
     this.#taken += 1
     this.#agree(harness, pulled.token)
+    this.#arrived(harness)
     const listed = (await this.#listed())?.kept.find((signIn) => signIn.harness === harness)
     // Why the cloud refreshed it, and since when it held it for this Mac: what tells a sleep's catch-up apart.
     hostLog("cloud", why, { harness, from: expected, to: pulled.token, because: listed?.refreshedBecause ?? null, waitedFrom: listed?.waitedFrom ?? null, held: this.#held.has(harness) })
@@ -880,6 +890,7 @@ export class CloudSignInSync {
           if (kept) {
             this.#keysTaken.add(harness)
             hostLog("cloud", "took the account's key on this Mac", { harness, kind: taken?.kind ?? null })
+            this.#arrived(harness)
             ;({ name, exported } = await read())
           }
         }

@@ -502,10 +502,12 @@ else process.exit(1);
     const elsewhere = { auth: { "https://auth.x.ai::client": { key: "grok-key-elsewhere", refresh_token: "grok-refresh-elsewhere", oidc_issuer: "https://auth.x.ai", oidc_client_id: "client" } } }
     const token = chainFingerprint(tokenOf("grok", elsewhere))
     cloud.set("grok", { harness: "grok", label: "grok@example.invalid", state: "connected", expiresAt: null, connectedAt: "", refreshedAt: null, problem: null, token, source: "shared", mine: false, held: [token], payload: elsewhere })
-    const second = new CloudSignInSync({ accounts: new HarnessAccounts(registry, accountRoot), capabilities: registry, store, dataRoot: join(root, "second-mac"), onChange: () => {} })
+    const arrived: CloudSignInHarness[] = []
+    const second = new CloudSignInSync({ accounts: new HarnessAccounts(registry, accountRoot), capabilities: registry, store, dataRoot: join(root, "second-mac"), onChange: () => {}, arrived: (harness) => arrived.push(harness) })
     calls.length = 0
     let state = await second.check()
     assert.deepEqual([...calls].filter((call) => call.endsWith("grok")), ["join grok"], "taken, not signed in again")
+    assert.deepEqual(arrived, ["grok"], "the sign-in that came from another device is said, so its models are read again")
     assert.equal((await readStores()).grok["https://auth.x.ai::client"].refresh_token, "grok-refresh-elsewhere", "written where Grok reads it")
     assert.equal(row(state, "grok")?.status, "sent")
     assert.equal(row(state, "grok")?.kept?.mine, true)
@@ -515,6 +517,7 @@ else process.exit(1);
     await second.check()
     assert.deepEqual([...calls].filter((call) => call.endsWith("grok")), ["pull grok"])
     assert.equal((await readStores()).grok["https://auth.x.ai::client"].refresh_token, next)
+    assert.deepEqual(arrived, ["grok", "grok"], "and so is the cloud's pair, taken")
     // Signed out here: this Mac leaves it, and doesn't take it back by itself, but offers it.
     await rm(join(mac, ".grok", "auth.json"))
     calls.length = 0
