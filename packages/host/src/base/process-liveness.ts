@@ -1,4 +1,5 @@
-import { hostCommand, hostProbe } from "./host-command.js"
+import type { ChildProcess } from "node:child_process"
+import { hostCommand, hostProbe, ranInJob } from "./host-command.js"
 import { hostStopping } from "./host-stopping.js"
 import { readFile, readlink, realpath } from "node:fs/promises"
 import { basename, isAbsolute } from "node:path"
@@ -84,6 +85,19 @@ async function windowsProcess(pid: number, signal: AbortSignal): Promise<{ start
   const startedAt = Number(stdout.slice(0, cut))
   if (cut < 0 || !Number.isSafeInteger(startedAt) || startedAt <= 0) throw new Error("Process start time is unreadable")
   return { startedAt, executable: stdout.slice(cut + 1).trim() }
+}
+
+/**
+ * Whether the process `pid` names itself is the program the host launched as `child` (`hostSpawnTree`): `child` itself,
+ * or on Windows, where `child` is the job helper, the one process the helper started. While `child` runs, Windows
+ * can't give its pid to another process, so a process whose parent is that pid is the helper's own child.
+ */
+export async function isLaunchedProgram(child: ChildProcess, pid: number, signal?: AbortSignal): Promise<boolean> {
+  if (pid === child.pid) return true
+  if (!child.pid || !ranInJob(child) || child.exitCode !== null || child.signalCode !== null) return false
+  const script = `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${Math.trunc(pid)}"; if ($p) { [Console]::Out.Write([string]$p.ParentProcessId) }`
+  const { stdout } = await run(windowsPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", script], { maxBuffer: 1_024, timeout: 10_000, windowsHide: true, ...(signal && { signal }) })
+  return Number(stdout.trim()) === child.pid
 }
 
 /** Bracket the executable read so a recycled PID cannot acquire an old record. */
