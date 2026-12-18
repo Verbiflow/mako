@@ -14,7 +14,10 @@ interface PeerReference {
   device: string
   branch?: string
   detail: string
+  /** A refusal the owner gave: the row can't be picked. */
   blocked?: string
+  /** What's known of the owner now, said beside the row. Linking doesn't read, so it stays pickable. */
+  status?: string
 }
 
 type PeerIndex = ReadonlyMap<string, PeerReference>
@@ -37,10 +40,11 @@ export function peerReferences(state = railAcpStore.get(), current = cloudAccoun
     const branch = live.rail?.worktree?.branch
     const project = live.rail?.project?.folder
     const detail = [project, branch, live.cwd, live.elsewhere, live.harness, handleSearchKey(source.thread, project)].join(" ").toLowerCase()
-    const blocked = live.readRefusal === "sharing" ? "No longer shared" : live.readRefusal ? "Session moved"
-      : live.quietSince !== undefined || live.copy ? "Device offline" : undefined
+    const blocked = live.readRefusal === "sharing" ? "No longer shared" : live.readRefusal ? "Session moved" : undefined
+    // Only the account's word that the device went quiet says offline. A saved copy alone may be a slow answer.
+    const status = !blocked && live.quietSince !== undefined ? "Offline" : undefined
     rows.set(id, { id, harness: live.harness, title: live.threadTitle ?? live.session.title ?? live.title ?? "Untitled conversation",
-      alias: live.session.title, session: source.session, device: live.elsewhere, branch, detail, blocked })
+      alias: live.session.title, session: source.session, device: live.elsewhere, branch, detail, blocked, status })
   }
   indexes.set(state.conversations, { account, reader, rows })
   return rows

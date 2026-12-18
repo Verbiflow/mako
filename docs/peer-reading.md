@@ -305,7 +305,9 @@ learn this first, so the local host sends a `live-listed` access change for an o
 It carries no transcript and asks for no read. Old replies and stream gaps cannot bring the
 page back. A status frame can arrive before the first page. It cannot prove access, dismiss a
 refusal or replace the missing transcript. The open window offers Refresh and keeps following
-the same Session. A new link or a changed listing can prompt a fresh check. If the owner
+the same Session. The notice over the composer and the side panel say the same thing: a lock for a
+sharing refusal, a missing place for conflicting placement and the refresh mark only while waiting
+for an answer. Each carries Refresh, because a narrow window shows the panel alone. A new link or a changed listing can prompt a fresh check. If the owner
 restores access silently, Refresh asks for history without sending a message.
 
 A verified new head, even at the same revision, clears the refusal. A window still

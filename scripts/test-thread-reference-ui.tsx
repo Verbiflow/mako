@@ -435,6 +435,13 @@ assert.match(unresolved, /thread:cursor:nobody/, "a token naming nothing stays a
   assert.equal(matchingPeers(peerReferences(), "Payment", new Set())[0]?.item.blocked, "No longer shared")
   assert.equal((await prepareThreadReferences(peerToken, catalog)).get(peerToken)?.unavailable, true)
   unlistLive([id])
+  // A quiet owner is said, not refused: linking reads nothing, and thread_history checks access when it reads.
+  listLive([{ ...fork, quietSince: 5 }])
+  const quiet = matchingPeers(peerReferences(), "Payment", new Set())[0]?.item
+  assert.equal(quiet?.blocked, undefined)
+  assert.equal(quiet?.status, "Offline")
+  assert.equal((await prepareThreadReferences(peerToken, catalog)).get(peerToken)?.peerTitle, "Payment improvements")
+  unlistLive([id])
   listLive([{ ...fork, rail: { ...fork.rail, source: { ...source, generation: 3 } } }])
   assert.equal((await prepareThreadReferences(peerToken, catalog)).get(peerToken)?.unavailable, true)
   unlistLive([id])
