@@ -311,6 +311,9 @@ for (const [event, why] of [
   const first = await host.run(() => f.read({ ...head, prefix: true }))
   assert.ok(first.prefix)
   const input = { ...head, prefix: first.prefix.token }
+  const start = Date.now()
+  let now = start + 540_000
+  if (event === "idle") t.mock.method(Date, "now", () => now)
   const revise = () => {
     const before = { ...f.view }
     const at = event === "hidden" ? 45 : before.blocks.length - 1
@@ -333,10 +336,8 @@ for (const [event, why] of [
   if (event === "base") f.view.baseCoveredBlocks = 1
   if (event === "replaced base") f.view.base = { ...f.view.base! }
   if (event === "mask") mask = {}
-  if (event === "idle") {
-    const later = Date.now() + 610_000
-    t.mock.method(Date, "now", () => later)
-  }
+  // Eviction nine minutes into the lease must leave only the last minute.
+  now = start + 610_000
   revise()
   const correlation = randomUUID()
   const reader = event === "other reader" ? new LiveHistoryReader() : f.reader
@@ -346,4 +347,16 @@ for (const [event, why] of [
   assert.ok(result.prefix)
   assert.equal(result.prefix.prior, undefined)
   assert.equal(f.lines.find(line => line.correlationId === correlation)?.proofMiss, why)
+})
+
+test("a roster alias can still page its own view but cannot certify a new roster", async t => {
+  const f = fixture(t)
+  const first = await f.read({ ...head, prefix: true })
+  assert.ok(first.prefix)
+  const token = first.prefix.token
+  f.view.nativeAgents = { agents: [], limited: true }
+  const correlation = randomUUID()
+  assert.equal((await f.read({ ...head, prefix: token }, correlation)).prefix, undefined)
+  assert.equal(f.lines.find(line => line.correlationId === correlation)?.proofMiss, "roster-replaced")
+  assert.ok((await f.read({ kind: "earlier", token, before: { blocks: 85, base: 0 } })).data)
 })

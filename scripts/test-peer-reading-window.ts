@@ -3221,9 +3221,15 @@ test("a growing owner saves displaced messages through the page cap and continue
   assert.equal(await append(2), 80)
 })
 
-for (const table of ["blocks", "base"] as const)
-  test(`a repeat sweep of unchanged ${table} keeps the owner's proof for a growing Thread`, async t => {
+for (const table of ["blocks", "base"] as const) for (const pressure of ["none", "captures", "captures and paging"])
+  test(`a repeat sweep of ${table} checks the journal proof under pressure from ${pressure}`, async t => {
     const advance = clock(t)
+    const paging = pressure === "captures and paging"
+    const lines = viewerLog(t)
+    const reads: HostLogFields[] = []
+    cleanup(t).defer(followHostLog(line => {
+      if (line.scope === "history" && line.fields?.stage === "owner.read") reads.push(line.fields)
+    }))
     const path = folder(t)
     const row = { ...listed(), busy: true as const, displayRevision: 1, live: { epoch: "first", revision: 1 } }
     const source = snapshot(row, 521)
@@ -3244,32 +3250,54 @@ for (const table of ["blocks", "base"] as const)
     let notifications = 0
     records.add(resident)
     try {
-      await records["pageOut"](resident)
-      assert.equal(notifications, 1)
+      if (!paging) await records["pageOut"](resident)
+      assert.equal(notifications, paging ? 0 : 1)
       const first = entries.slice()
       const calls: string[] = []
-      const cache = open(t, path, { authorized: () => true, enrollment: () => "viewer", read: async (key, input) => {
+      const cache = open(t, path, { authorized: () => true, enrollment: () => "viewer", read: async (key, input, _, correlation) => {
         calls.push(input.kind)
-        return owner.read(key.conversation, input, async () => resident.snapshot, undefined, undefined, undefined, undefined, "scope")
+        return withHostClient("gateway:desktop:viewer", () =>
+          owner.read(key.conversation, input, async () => resident.snapshot, undefined, undefined, undefined, undefined, "scope"), true, correlation)
       } })
       cache.update(row)
       await advance()
       await advance(500)
       assert.equal((await capture(cache, row))?.snapshot.base?.total, 160)
+      const commit = (blocks: LiveSnapshot["blocks"]) => {
+        const previous = resident.snapshot
+        const next = { ...previous, revision: previous.revision + 1, blocks }
+        journal.commit(next, previous)
+        resident.snapshot = resident.journalSnapshot = next
+        advancePrefix(previous, next, changedEntryStart(previous.blocks, blocks))
+        return next
+      }
+      if (pressure !== "none") {
+        for (let i = 0; i < 4; i++)
+          owner.capture(commit(resident.snapshot.blocks.with(-1, { type: "text", text: "change " + i })))
+        await turn()
+        assert.deepEqual(owner.viewsOf(row.conversation).map(view => view.revision), [2, 3, 4, 5])
+      }
       await records["pageOut"](resident)
-      assert.ok(entries.every((entry, i) => first[i] === entry))
-      const next = { ...source, revision: 2, blocks: [...source.blocks, { type: "text" as const, text: "appended" }] }
-      journal.commit(next, source)
-      resident.snapshot = resident.journalSnapshot = next
-      advancePrefix(source, next, changedEntryStart(source.blocks, next.blocks))
-      const updated = { ...row, displayRevision: 2, revision: "two", live: { epoch: "first", revision: 2 } }
+      const after = resident.snapshot.base?.entries ?? resident.snapshot.blocks
+      assert.equal(after[1] !== first[1], paging)
+      const next = commit([...resident.snapshot.blocks, { type: "text", text: "appended" }])
+      const updated = { ...row, displayRevision: next.revision, revision: "next", live: { epoch: "first", revision: next.revision } }
       cache.update(updated)
       await advance(9500)
       assert.deepEqual(calls, ["snapshot", "earlier", "snapshot"])
-      assert.equal((await capture(cache, updated))?.snapshot.base?.total, 161)
+      const expected = paging ? 80 : 161
+      assert.equal((await capture(cache, updated))?.snapshot.base?.total, expected)
       assert.equal(notifications, 1)
+      const head = lines.find(line => line.previousPages === 2 && line.page === "head")
+      assert.ok(head?.correlationId)
+      if (paging) {
+        assert.equal(head.resetCause, "resetUnconfirmed")
+        assert.equal(reads.find(read => read.correlationId === head.correlationId)?.proofMiss, "paged")
+      } else if (pressure === "captures") {
+        assert.equal(reads.find(read => read.correlationId === head.correlationId)?.proofFrom, "replaced")
+      }
       await advance(500)
-      assert.equal((await capture(cache, updated))?.snapshot.base?.total, 241)
+      assert.equal((await capture(cache, updated))?.snapshot.base?.total, expected + 80)
     } finally {
       await records.stop()
       await records.closeWrites()
