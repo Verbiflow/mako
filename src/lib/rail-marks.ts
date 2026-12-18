@@ -118,27 +118,17 @@ export function finNeedsYou(ask: string): string {
 }
 
 /** A label only. The folder's existing tip still has its path. Never show a home, drive or network share here. */
-export function projectHints(folders: readonly { name: string; key: string; remote?: string }[]): Map<string, string> {
+export function projectHints(folders: readonly { name: string; key: string }[]): Map<string, string> {
   const groups = new Map<string, string[]>()
-  const owners = new Map<string, string>()
-  for (const { name, key, remote } of folders) {
-    if (remote) owners.set(key, remote)
-    const label = name.toLowerCase()
-    const group = groups.get(label)
+  for (const { name, key } of folders) {
+    const group = groups.get(name)
     if (group) group.push(key)
-    else groups.set(label, [key])
+    else groups.set(name, [key])
   }
   const hints = new Map<string, string>()
   for (const group of groups.values()) {
     if (group.length < 2) continue
     group.sort()
-    if (group.some(key => owners.has(key))) {
-      // The owner disambiguates most groups. Never expose a remote parent folder as a hint.
-      const devices = group.map(key => owners.get(key) ?? "Local")
-      const unique = new Set(devices).size === group.length
-      group.forEach((key, i) => hints.set(key, unique ? devices[i]! : devices[i] + " · #" + (i + 1)))
-      continue
-    }
     const parents = group.map((path) => {
       const parent = path.slice(0, path.lastIndexOf("/"))
       if (/^(?:\/\/|(?:[a-z]:)?\/(?:users|home)\/[^/]+$)/i.test(parent)) return ""

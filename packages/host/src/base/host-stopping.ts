@@ -78,7 +78,6 @@ export class HostStopping {
    * makes them: each value the same length in bytes as its mask.
    */
   masked: ((text: string) => string) | undefined
-  maskVersion?: () => object
 
   get signal(): AbortSignal { return this.controller.signal }
 

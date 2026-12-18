@@ -103,7 +103,6 @@ import { syncMemory } from "./live-ledger.js"
 import { LiveMoves } from "./live-moves.js"
 import { LiveQuestions } from "./live-questions.js"
 import type { ColdView } from "./live-history-reader.js"
-import { advancePrefix } from "./peer-history-prefix.js"
 import { LiveRecords, wakeAt, type ColdOptions, type ColdRefusal } from "./live-records.js"
 import { LiveFolderHolds } from "./live-folder-holds.js"
 import { isPaged } from "./paged-entries.js"
@@ -3329,7 +3328,6 @@ export class LiveConversations {
             ? (snapshot.nativeActivity ?? null)
             : undefined,
     }
-    advancePrefix(previous, snapshot, batch.changedFrom)
     // A sampled batch says when it left and carries a trace every hop logs (`traceOf`).
     const trace = traceOf(batch, () => randomUUID().slice(0, 13))
     if (trace) {

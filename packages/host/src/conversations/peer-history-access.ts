@@ -95,7 +95,7 @@ function checkPath(access: PeerHistoryAccess | undefined, id: string, via: FinPa
 /** Only a passive desktop can discover a branch. A leaf of a listed parent needs no extra
  * work. For deeper routes the owner checks each child before advertising its generation. */
 export async function readPeerChunk(access: (() => PeerHistoryAccess | undefined) | undefined, id: string, input: LiveHistoryRead,
-  read: (published?: SessionPublication, grant?: FinGrant, scope?: string) => Promise<LiveHistoryChunk>): Promise<LiveHistoryChunk> {
+  read: (published?: SessionPublication, grant?: FinGrant) => Promise<LiveHistoryChunk>): Promise<LiveHistoryChunk> {
   const via = "via" in input ? input.via : undefined
   if (!access || !hostClient().startsWith("gateway:desktop:")) return read()
   const started = performance.now()
@@ -104,12 +104,11 @@ export async function readPeerChunk(access: (() => PeerHistoryAccess | undefined
     denied("owner.access", "path-mode")
     throw new AdmissionRefusedError(PEER_REFUSALS.placement)
   }
-  const frame = await readPeerHistory(access, id, (published, current, approved) => {
+  const frame = await readPeerHistory(access, id, (published, current) => {
     if (!current || input.kind !== "snapshot" || input.passive !== "peer" || (via?.length ?? 1) >= FIN_PATH_LIMIT) return read(published)
-    const scope = input.prefix && !via && approved ? JSON.stringify([hostClient(), approved]) : undefined
     const parent = current.store.journalPlacement(id)
     const edges = current.store.edges?.()
-    if (!parent || !edges) return read(published, undefined, scope)
+    if (!parent || !edges) return read(published)
     return read(published, (thread, session, conversation, harness, nativeId) => {
       const branch = edges.children(thread).slice(0, NATIVE_AGENT_LIMIT).some(edge =>
         !edge.remote && !edge.placed && edge.parentSession === session && published?.threads.has(edge.child))
@@ -117,7 +116,7 @@ export async function readPeerChunk(access: (() => PeerHistoryAccess | undefined
       const grant = peerGrant(conversation, current)
       if (grant && grant.thread === thread && grant.session === session && grant.harness === harness && grant.nativeId === nativeId)
         return { generation: grant.generation ?? 1, branch }
-    }, scope)
+    })
   }, via, denied)
   if (input.kind !== "part" && frame.data.length) historyReading(access, input, started, {
     stage: "owner.delivery", outcome: "returned", reason: frame.next === null ? "single" : "multipart",
@@ -125,7 +124,7 @@ export async function readPeerChunk(access: (() => PeerHistoryAccess | undefined
   return via ? { ...frame, verifiedPath: true } : frame
 }
 
-export async function readPeerHistory<T>(access: (() => PeerHistoryAccess | undefined) | undefined, id: string, read: (published?: SessionPublication, current?: PeerHistoryAccess, approved?: ReturnType<typeof peerGrant>) => Promise<T>, via?: FinPath, denied?: Denied): Promise<T> {
+export async function readPeerHistory<T>(access: (() => PeerHistoryAccess | undefined) | undefined, id: string, read: (published?: SessionPublication, current?: PeerHistoryAccess) => Promise<T>, via?: FinPath, denied?: Denied): Promise<T> {
   if (!access || !hostClient().startsWith("gateway:desktop:")) return read()
   let stage: Parameters<Denied>[0] = "owner.access"
   const refuse = (reason: GateReason, message: string): never => {
@@ -136,7 +135,7 @@ export async function readPeerHistory<T>(access: (() => PeerHistoryAccess | unde
   const before = grantFor(id, current)
   if ("reason" in before) return refuse(before.reason, PEER_REFUSALS.sharing)
   if (via) checkPath(current, id, via, refuse)
-  const answer = await read(current?.published, current, before)
+  const answer = await read(current?.published, current)
   stage = "owner.recheck"
   const latest = access()
   if (via) checkPath(latest, id, via, refuse)

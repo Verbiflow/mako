@@ -798,7 +798,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // machine's host reads its agent's placed values only to hide them in what it records.
   const variableValues = new VariableValues(heldPrintsWriter(records, environment.dataRoot))
   // What it writes beside its records (streams, unknown records, its log) masks them too, not only what it captures.
-  shell.stopping.maskVersion = () => variableValues.maskVersion()
   shell.stopping.masked = (text) => variableValues.redaction()?.maskText(text) ?? text
   const projectVariables = fixtureDesk || config.machineAgentFd !== undefined
     ? undefined

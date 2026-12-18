@@ -710,7 +710,7 @@ export function AgentThreads() {
     <FolderSection
       key={folder.key}
       folder={folder}
-      hint={hints.get(folder.key) ?? folder.remote}
+      hint={folder.remote ?? hints.get(folder.key)}
       now={now}
       fold={fold}
       times={rowTimes}

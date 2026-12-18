@@ -28,20 +28,6 @@ assert.deepEqual(plainMediaPaths("Saved to /tmp/shots/home.png."), [{ index: 9, 
 assert.deepEqual(plainMediaPaths("See ~/Desktop/flow.mp4, ./out/report.html and ../site/index.htm!").map((found) => found.path), ["~/Desktop/flow.mp4", "./out/report.html", "../site/index.htm"])
 assert.deepEqual(plainMediaPaths("Edit /etc/hosts and /src/app.ts, then open https://example.test/a.png or a/b.png"), [])
 assert.deepEqual(plainMediaPaths("(/private/tmp/x/rec.webm)").map((found) => found.path), ["/private/tmp/x/rec.webm"])
-const report = "D:\\Review\\report.md"
-const driveImage = "D:\\Review\\shot.png"
-for (const href of [report, "D:/Review/report.md", "file:///D:/Review/report.md", "vscode://file/D:/Review/report.md"]) {
-  const [link] = links("[Report](" + href + "#L7)")
-  assert.equal(markdownFileTarget(link)?.path, report)
-  assert.equal(markdownFileTarget(link)?.line, 7)
-}
-assert.equal(markdownFileTarget(links("Read `D:\\Review files\\report.md`")[0])?.path, "D:\\Review files\\report.md")
-assert.deepEqual(inlineFileLinks(firstParagraph("Saved to D:\\Review\\shot.png and /tmp/shot.png.")), [driveImage, "/tmp/shot.png"])
-assert.deepEqual(inlineFileLinks(firstParagraph("Saved to D:/Review/shot.png.")), [driveImage])
-assert.deepEqual(plainMediaPaths("https://example.com/D:/shot.png and D:\\Review\\report.md"), [])
-for (const href of ["file://server/share/a.png", "D://server/a.png", "D:%5C%5Cserver/a.png", "D:report.md", "D:/a.md:stream", "D:/a%00.png", "\\\\server\\share\\a.png", "https://example.com/a.png", "javascript:alert(1)"]) {
-  assert.equal(markdownFileTarget(href), null, href)
-}
 assert.deepEqual(plainMediaPaths("no paths here"), [])
 assert.deepEqual(links("The screenshot is at /tmp/shots/home.png and the run at ~/runs/flow.mp4."), ["/tmp/shots/home.png", "~/runs/flow.mp4"])
 assert.deepEqual(links("Code keeps it: `/tmp/a.png`, and\n\n```\n/tmp/b.png\n```"), ["/tmp/a.png"], "a backticked path links as before; a code block stays code")

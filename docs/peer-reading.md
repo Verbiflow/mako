@@ -269,38 +269,15 @@ can finish, the desktop may save the verified page it just received while the ne
 stays scheduled. That page cannot restore access, change the Fin roster or supply files.
 
 While the same listing streams updates from the same owner epoch, one older page can
-finish against that saved view before its next refresh. It needs the original owner token
-and the saved generation and cursor must still match at dispatch and at the disk write.
-This also stops two windows from appending the same page twice. The ordinary queue,
-byte budget and refresh schedule still apply.
+finish against that saved view before its next refresh. It needs the original owner token,
+contiguous cursor and matching local generation. It uses the ordinary older queue and
+byte budget. A pending refresh stops further backfill of that view. A changed listing,
+quiet device, withdrawal or replacement cancels the pending work. A suspended Fin has
+to reacquire its newest page if live updates overtook its cursor.
 
-A changed listing cancels that work with one exception. For a busy Thread listed directly
-by its owner, a single report catching up to a revision already seen live in the same
-epoch can let a dispatched older frame finish. The viewer checks access again before
-saving it to the original view. It asks for no further parts or pages of that view.
-A second change, a quiet device, a gap, a withdrawal or a replacement cancels the read.
-A suspended Fin has to reacquire its newest page if live updates overtook its cursor.
-
-Within one revision the same epoch and newest display page let the viewer resume
-at its saved cursor. Across revisions a busy Thread can keep earlier live pages only
-with fresh evidence from its owner. Each resident journal commit already identifies
-the first changed block. The owner carries a marker through consecutive revisions
-only while every block below the newest page remains unchanged. This takes constant
-work without reading the old pages. A direct passive snapshot can ask for that marker
-with the optional `prefix` field. Its single reply identifies the current view and,
-when verified, the prior view it covers. Neither field grants a read. Older builds
-can ignore the request or omit the answer and still exchange ordinary pages.
-
-The owner needs both views, the same desktop grant and enrollment, an unexpired
-prior view, matching identity and epoch, the same base and an unchanged page boundary.
-The viewer must have saved the entire contiguous span itself. Both ends check that
-their masking rules still match. The viewer replaces the newest page and retires
-all file references and open readers in the same transaction. Only the new token
-can continue from the verified boundary. Normal access and roster checks still apply.
-A restart, gap, hidden edit, shifted boundary after an append, missing commit, cold
-view, native page or another writer advancing the cursor costs a fresh first page.
-Identical newest text alone cannot prove that older messages stayed the same.
-
+Each refresh resumes the saved depth only when the epoch, revision and newest display
+page still match. A longer transcript and overlapping entries cannot prove the owner
+didn't also edit an earlier message. A new revision starts over with its own newest page.
 Once updates settle, ordinary backfill can again reach the copy limit. An offline open
 shows the last saved view and may trail the last text seen live. Devices
 that never overlap online cannot exchange new text through this local cache.
@@ -380,11 +357,9 @@ transfers report total frames and bytes once. Subsequent parts keep their own ca
   the copy is complete or bounded. `next` shows the pending queue, with a head taking
   precedence when both are present.
 - For a copy that keeps showing 80 entries, look for an earlier page saved at depth two,
-  followed by a new head at depth one. An earlier page saved with reason `overtaken`
-  finished on its original view despite a newer listing. `sameHead` compares the newest
-  display page and boundary. `revisionChanged` covers a change of epoch or revision.
-  A `reused` head with `revisionChanged` and depth above one means the owner
-  certified the earlier messages for that new revision.
+  followed by a new head at depth one. `sameHead` compares the newest display page and
+  boundary. `revisionChanged` covers a change of epoch or revision. Even identical
+  newest pages cannot prove that older pages stayed the same.
 
 `Viewer totals` counts work across the window, including Fins, dropped observations,
 missed and renewed turns, cancellations, replacements and depth resets. A summary runs
@@ -395,11 +370,6 @@ Missing detail alone cannot establish that a request never ran. No reading key, 
 identifier, cursor, revision value, page content or exception text is needed.
 
 ## Opening files generated on another desktop
-
-A transcript link names a file on the owner. On any viewing desktop, drive-letter links,
-backticked paths and plain media paths accept either slash. A local file URL such as
-`file:///D:/Review/report.md` addresses `D:\Review\report.md`. The viewer passes the
-drive path to the usual file checks. It never substitutes its own project root.
 
 An absolute link can point outside a project, including to a temporary file the owner has removed.
 A personal desktop first checks the usual folder and attachment permissions. If those fail, the

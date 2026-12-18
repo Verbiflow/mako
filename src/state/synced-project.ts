@@ -1,7 +1,7 @@
 import { SYNC_WINDOW_MS } from "@mako/host/contracts/sync-window"
 import type { CloudAccount, ThreadRef } from "@/lib/types"
 import type { ListedProjectSource } from "@mako/host/contracts/live-conversations"
-import { projectFolder, projectPathKey } from "@mako/host/contracts/worktree-paths"
+import { projectFolder, worktreePathKey } from "@mako/host/contracts/worktree-paths"
 import { acpStore, railAcpStore, type AcpConversation, type AcpState } from "./acp-state"
 import { cloudAccountStore } from "./cloud-account"
 import { listedDesktop } from "./listed-desktop"
@@ -62,14 +62,14 @@ function include(target: Group, key: string, row: AcpConversation, account?: Acc
   if (row.elsewhere) {
     target.listed = true
     const place = owner(row, account)
-    if (!place || projectPathKey(place.folder) !== key) return
+    if (!place || worktreePathKey(place.folder) !== key) return
     const held = target.devices.get(place.source.device)
     // For a new draft prefer an owner that actually answered over a catalog row alone.
     // Never replace an existing draft’s source or treat a live answer as permission.
     const live = row.kind === "live" && !!row.hydrated && !place.offline
     if (!held || (held.place.offline && !place.offline) || (live && !held.live))
       target.devices.set(place.source.device, { place, live })
-  } else if (row.kind === "live" && row.session.nativeId && projectPathKey(row.cwd) === key) {
+  } else if (row.kind === "live" && row.session.nativeId && worktreePathKey(row.cwd) === key) {
     target.local = row.cwd
   } else return
   // A fresh snapshot or prompt may already be ahead of the account's last listing.
@@ -106,21 +106,21 @@ function* recentProjects(rows: AcpState["conversations"], account: Account, thre
   let count = 0
   for (const id in rows) {
     const row = rows[id]!
-    const key = projectPathKey(row.elsewhere ? row.rail?.project?.folder ?? row.cwd : row.cwd)
+    const key = worktreePathKey(row.elsewhere ? row.rail?.project?.folder ?? row.cwd : row.cwd)
     include(get(key), key, row, account)
     if (row.elsewhere) {
       const place = owner(row, account)
       if (place) matching.listed(place, row.key)
     } else if (row.kind === "live" && row.cwd) matching.local(folderMap(row.cwd) ?? row.cwd)
     // A worktree spelling must still block fallback to an unrelated local folder on a cold or warm click.
-    if (row.elsewhere && projectPathKey(row.cwd) !== key) get(projectPathKey(row.cwd)).listed = true
+    if (row.elsewhere && worktreePathKey(row.cwd) !== key) get(worktreePathKey(row.cwd)).listed = true
     if (++count % 256 === 0) yield
   }
   for (const thread of threads) {
     const root = nativeRoot(thread)
     if (root) {
       if (!thread.workspaceMissing) matching.local(folderMap(root) ?? root)
-      const target = get(projectPathKey(root))
+      const target = get(worktreePathKey(root))
       target.local ??= root
       target.at = Math.max(target.at, Date.parse(thread.updatedAt ?? thread.startedAt ?? "") || 0)
     }
@@ -220,7 +220,7 @@ export function prepareRecentProjects() {
 }
 
 export function listedProject(folder: string): SyncedProject | undefined {
-  const key = projectPathKey(folder)
+  const key = worktreePathKey(folder)
   const links = projectLinks.get().projects.get(key)
   if (links?.length) {
     const current = links.filter(item => availableProject(item.place, acpStore.get(), cloudAccountStore.get().account?.state))
@@ -232,13 +232,13 @@ export function listedProject(folder: string): SyncedProject | undefined {
   const account = cloudAccountStore.get().account?.state
   for (const row of Object.values(acpStore.get().conversations)) {
     const root = row.rail?.project?.folder
-    if (projectPathKey(row.cwd) === key || (root && projectPathKey(root) === key)) include(target, key, row, account)
+    if (worktreePathKey(row.cwd) === key || (root && worktreePathKey(root) === key)) include(target, key, row, account)
   }
   const project = location(folder, target)
   if (project && !project.local) {
     for (const thread of threadsStore.get().threads) {
       const root = nativeRoot(thread)
-      if (root && projectPathKey(root) === key) {
+      if (root && worktreePathKey(root) === key) {
         project.local = root
         break
       }

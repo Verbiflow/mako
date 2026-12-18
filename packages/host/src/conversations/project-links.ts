@@ -1,29 +1,16 @@
 import { createHash } from "node:crypto"
-import { lstat, mkdir, readdir, readFile, realpath } from "node:fs/promises"
-import { homedir } from "node:os"
+import { mkdir, readdir, readFile, realpath } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { z } from "zod"
 import type { Json } from "@mako/protocol"
 import type { Git } from "@mako/git"
-import { chatsRoot } from "../base/chats.js"
-import { CHATS_FOLDER, looksLikePersonalRuns, personalRunsFolder } from "../contracts/chat-folders.js"
 import { WorkspaceRefusal } from "../base/workspace-log.js"
 import { nameOf } from "../base/path-style.js"
 import type { ProjectPreview, ProjectRequest, ProjectSyncScope } from "../contracts/synced-project.js"
 import { worktreePathKey } from "../contracts/worktree-paths.js"
 import type { ClonePermission } from "./placed-checkouts.js"
 import { projectOrigins } from "./synced-project.js"
-
-// This candidate response describes a heading only. It is never a Git identity or a saved opening.
-const personalRuns = "personal-automation-runs"
-
-async function runsHere() {
-  // Resolve only the host's own ordinary path, never a device spelling from a listing.
-  const [path, home] = await Promise.all([realpath(join(chatsRoot(), "Automations")), realpath(homedir())])
-  if (!personalRunsFolder(path, join(home, ...CHATS_FOLDER))) return false
-  return lstat(join(path, ".git")).then(() => false, error => error.code === "ENOENT")
-}
 
 const digest = (parts: readonly unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex")
 const key = (account: string, device: string, folder: string) => digest([account, device, worktreePathKey(folder)])
@@ -97,19 +84,15 @@ export class ProjectLinks {
 
   private saving = Promise.resolve()
   private policyLifetime = new AbortController()
-  private published: { folders: Iterable<string>; profile: string; keys: Map<string, string>; runs: boolean } | undefined
+  private published: { folders: Iterable<string>; profile: string; keys: Map<string, string> } | undefined
 
   private indexed(folders: Iterable<string>, account: string, device: string) {
     const profile = digest([account, device])
-    if (this.published?.folders === folders && this.published.profile === profile) return this.published
+    if (this.published?.folders === folders && this.published.profile === profile) return this.published.keys
     const keys = new Map<string, string>()
-    let runs = false
-    for (const folder of folders) {
-      keys.set(key(account, device, folder), folder)
-      if (!runs && looksLikePersonalRuns(folder)) runs = personalRunsFolder(folder, chatsRoot())
-    }
-    this.published = { folders, profile, keys, runs }
-    return this.published
+    for (const folder of folders) keys.set(key(account, device, folder), folder)
+    this.published = { folders, profile, keys }
+    return keys
   }
 
   /** An opt-out applies to the enrollment that made it, including before a renderer opens. */
@@ -245,7 +228,6 @@ export class ProjectLinks {
   }
 
   async identity(git: Git, folder: string, requireOpening: boolean) {
-    if (personalRunsFolder(folder, chatsRoot())) return await runsHere() ? personalRuns : null
     const opening = await this.opening(folder)
     // Independently chosen folders of the same name require no repository scans.
     if (requireOpening && !opening.managed && !opening.opened) return null
@@ -258,25 +240,17 @@ export class ProjectLinks {
     const { account, device } = request.source
     const saved = await this.saved(request, here)
     const published = () => this.indexed(known(), account, here)
-    let local = saved?.local ?? (hint && published().keys.get(key(account, here, hint))) ?? ""
+    let local = saved?.local ?? (hint && published().get(key(account, here, hint))) ?? ""
     const opening = local ? await this.opening(local) : undefined
-    const reply = await read(opening?.managed || opening?.opened ? "paired" : "candidate")
-    if (await destination() !== here) return null
-    if (reply === personalRuns) {
-      if (saved || opening?.opened || !looksLikePersonalRuns(request.folder) ||
-          !personalRunsFolder(hint, chatsRoot()) || !published().runs || !await runsHere()) return null
-      if (await destination() !== here || !published().runs) return null
-      return join(chatsRoot(), "Automations")
-    }
-    const there = proof.safeParse(reply)
-    if (!there.success) return null
+    const there = proof.safeParse(await read(opening?.managed || opening?.opened ? "paired" : "candidate"))
+    if (!there.success || await destination() !== here) return null
     // On the original computer the other desktop can have a differently named checkout.
     // Resolve its opaque source against our own published roots, never an arbitrary peer path.
-    if (!saved && there.data.from) local = published().keys.get(there.data.from) ?? ""
+    if (!saved && there.data.from) local = published().get(there.data.from) ?? ""
     if (!local) return null
     const ours = await this.identity(git, local, false)
-    if (!ours || ours === personalRuns || ours.slots !== there.data.slots || await destination() !== here) return null
-    if (!saved && published().keys.get(key(account, here, local)) !== local) return null
+    if (!ours || ours.slots !== there.data.slots || await destination() !== here) return null
+    if (!saved && published().get(key(account, here, local)) !== local) return null
     const a = key(account, here, local)
     const b = key(account, device, request.folder)
     if (ours.opened || there.data.opened)

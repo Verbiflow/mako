@@ -14,11 +14,3 @@ export function maskWritten(text: string): string {
   const masked = hostStopping()?.masked
   return masked ? masked(text) : text
 }
-
-export type WrittenMask = object | "unmasked"
-
-/** A custom mask without a version cannot certify an older projection. */
-export function writtenMaskVersion(): WrittenMask | undefined {
-  const host = hostStopping()
-  return host?.masked ? host.maskVersion?.() : "unmasked"
-}

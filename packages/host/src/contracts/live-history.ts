@@ -37,8 +37,6 @@ export const LiveHistoryReadSchema = z.lazy(() => z.discriminatedUnion("kind", [
     opening: z.literal(true).optional(),
     // The reader may acknowledge two recently saved shows from this owner. Neither digest grants a read.
     outputs: z.union([z.literal(true), z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(2)]).optional(),
-    // Only an authenticated direct passive head can certify the live prefix of a prior view.
-    prefix: z.union([z.literal(true), z.uuid()]).optional(),
     from: LiveHistoryCursorSchema.optional(), epoch: z.string().optional(),
     ifCurrent: z.object({ token: z.string().uuid(), revision: z.number().int().nonnegative() }).optional() }),
   z.object({ kind: z.literal("earlier"), passive: PassivePage.optional(), via: FinPath.optional(), token: z.string().uuid(), before: LiveHistoryCursorSchema }),
@@ -100,7 +98,6 @@ export const LiveHistoryChunkSchema = z.lazy(() => z.object({
   /** This host serves parts ahead of the one last read (`HISTORY_PARTS_IN_FLIGHT`); one from before it rebuilt the answer for each. */
   ahead: z.literal(true).optional(),
   verifiedPath: z.literal(true).optional(),
-  prefix: z.object({ token: z.uuid(), prior: z.uuid().optional() }).optional().catch(undefined),
   outputs: PageOutputs.optional().catch(undefined),
 }))
 export type LiveHistoryChunk = z.infer<typeof LiveHistoryChunkSchema>

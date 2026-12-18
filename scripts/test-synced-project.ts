@@ -1,11 +1,8 @@
 import { dirtyCheckout, init, linkedProject, localGit, LocalGit, source } from "./lib/synced-project.js"
 import assert from "node:assert/strict"
-import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { personalRunsFolder } from "@mako/host/contracts/chat-folders"
-import { linkableLocalFolder } from "@mako/host/contracts/local-folder"
-import { projectPathKey, worktreePathKey } from "@mako/host/contracts/worktree-paths"
 import { Git, type RunOptions } from "@mako/git"
 import { withHostClient } from "@mako/host/base/host-client"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
@@ -19,17 +16,6 @@ const scratch = realpathSync(mkdtempSync(join(tmpdir(), "project-here-")))
 const git = new LocalGit()
 const request = { source, folder: join(scratch, "source") }
 const destination = join(scratch, "different-name")
-
-function replacePointer(path: string, bytes: Buffer) {
-  // Git hides this file on Windows, where opening it with a create flag can fail.
-  const fd = openSync(path, "r+")
-  try {
-    ftruncateSync(fd, 0)
-    writeFileSync(fd, bytes)
-  } finally {
-    closeSync(fd)
-  }
-}
 
 async function checkoutCandidates(empty: string[]) {
   const projects = join(scratch, "managed")
@@ -117,73 +103,6 @@ try {
   await assert.rejects(here(), /GitHub origin/)
   assert.equal(git.calls, 0)
   const web = init(request.folder, "web")
-  // The host may report its home through an alias while a Session holds the physical path.
-  const variable = process.platform === "win32" ? "USERPROFILE" : "HOME"
-  const savedHome = process.env[variable]
-  const personal = join(scratch, "Mako", "Chats", "Automations")
-  const otherRuns = join(scratch, "examples", "Automations")
-  const peerRuns = { source, folder: "D:\\Users\\someone\\Mako\\Chats\\Automations" }
-  const runs = new ProjectLinks(join(scratch, "receiver"))
-  mkdirSync(personal, { recursive: true })
-  mkdirSync(otherRuns, { recursive: true })
-  try {
-    process.env[variable] = scratch
-    const answer = await runs.identity(git, personal, true)
-    assert.ok(answer, "the host can identify its built-in folder without a checkout receipt")
-    assert.equal(await runs.identity(git, otherRuns, true), null)
-    const match = (folder: string, read: () => Promise<typeof answer | null>, known = [folder]) =>
-      runs.resolve(git, folder, peerRuns, device, read, () => known)
-    assert.equal(await match(personal, async () => answer), personal)
-    for (const alias of ["\\\\?\\" + peerRuns.folder, "//?/" + peerRuns.folder.toLowerCase().replaceAll("\\", "/")]) {
-      assert.ok(personalRunsFolder(alias, "D:\\Users\\someone\\Mako\\Chats"))
-      assert.equal(projectPathKey(alias), projectPathKey(peerRuns.folder))
-      assert.notEqual(worktreePathKey(alias), worktreePathKey(peerRuns.folder))
-      assert.equal(linkableLocalFolder(alias, true), false, "a heading does not grant device path access")
-      const peer = { source, folder: alias }
-      assert.equal(await runs.resolve(git, personal, peer, device, async () => answer, () => [personal]), personal)
-      assert.equal(await runs.resolve(git, personal, peer, device, async () => null, () => [personal]), null)
-    }
-    if (process.platform === "win32") {
-      const alias = "\\\\?\\" + personal.toLowerCase()
-      assert.equal(await runs.identity(git, alias, true), answer)
-      assert.equal(await match(alias, async () => answer, [personal]), personal)
-      assert.equal(await match(personal, async () => answer, [alias]), personal)
-    }
-    for (const prefix of ["//?/UNC/server/", "//server/", "//./", "//?/GLOBALROOT/", "//?/Volume{0000}/"]) {
-      const folder = prefix + "D:/Users/someone/Mako/Chats/Automations"
-      assert.equal(await runs.resolve(git, personal, { source, folder }, device, async () => answer, () => [personal]), null)
-    }
-    assert.equal(await match(personal, async () => null), null, "an older owner's path alone is no proof")
-    assert.equal(await match(otherRuns, async () => answer), null)
-    assert.equal(await match(personal, async () => answer, []), null)
-    assert.equal(await runs.resolve(git, personal, { source, folder: "/work/Automations" },
-      device, async () => answer, () => [personal]), null)
-    const runsAlias = join(scratch, "linked-runs")
-    symlinkSync(personal, runsAlias, "junction")
-    init(personal, "private")
-    await assert.rejects(projectOrigins(git, runsAlias), /original device/)
-    assert.equal(git.calls, 0, "a link to personal runs never advertises nested repositories")
-    mkdirSync(join(personal, ".git"))
-    assert.equal(await match(personal, async () => answer), null, "a repository is not a personal runs folder")
-    assert.equal(await runs.identity(git, personal, true), null)
-    await assert.rejects(projectOrigins(git, personal), /original device/)
-    assert.equal(git.calls, 0)
-    assert.ok(!existsSync(join(scratch, "receiver")))
-  } finally {
-    if (savedHome === undefined) delete process.env[variable]
-    else process.env[variable] = savedHome
-  }
-  const alias = join(scratch, "home-alias")
-  symlinkSync(request.folder, alias, "junction")
-  try {
-    process.env[variable] = alias
-    for (const home of [alias, request.folder]) await assert.rejects(projectOrigins(git, home), /original device/)
-    assert.equal(git.calls, 0, "no Git probes inside Home")
-    assert.deepEqual(await projectOrigins(git, web), [{ path: "", remote: "https://github.com/example/web" }])
-  } finally {
-    if (savedHome === undefined) delete process.env[variable]
-    else process.env[variable] = savedHome
-  }
   const local = init(destination, "web")
   const single = { ...request, folder: web }
   const direct = new PlacedCheckouts({ git, projects: join(scratch, "projects"), known: () => [local] })
@@ -420,15 +339,9 @@ try {
     assert.deepEqual(listed, [{ path: "", remote: "https://github.com/example/engine" }])
     const pointer = join(linked, ".git")
     const original = readFileSync(pointer)
-    const other = readFileSync(join(cwd, ".git"))
-    try {
-      replacePointer(pointer, other)
-      assert.deepEqual(readFileSync(pointer), other)
-      await assert.rejects(peer())
-    } finally {
-      replacePointer(pointer, original)
-    }
-    assert.deepEqual(readFileSync(pointer), original)
+    writeFileSync(pointer, readFileSync(join(cwd, ".git")))
+    await assert.rejects(peer())
+    writeFileSync(pointer, original)
     assert.equal(localGit(linked, "rev-list", "--count", "@{upstream}..HEAD").trim(), "1")
     keep()
     store.placeOf = () => "unrelated"
