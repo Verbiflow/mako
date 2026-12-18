@@ -387,11 +387,11 @@ const CompanionBody = memo(function CompanionBody({
     return <div data-access-closed className="h-full"><Blank icon={<MapPinOffIcon />} title="The devices disagree about where this Thread runs" body="Its changes and files show here after a refresh finds it." action={refresh} /></div>
   // The roster comes from the conversation, independently of its folder. Folding and opening a Fin
   // still work while the owner is off. The panel checks the roster's own owner before offering actions.
-  if (panel === APEX_COMPANION) return <><QuietPanelLine device={off} why={why} /><div className="min-h-0 flex-1"><Render /></div></>
+  if (panel === APEX_COMPANION) return <><QuietPanelLine device={off} why={why} refresh={refresh} /><div className="min-h-0 flex-1"><Render /></div></>
   if (kept)
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <QuietPanelLine device={off} why={why} />
+        <QuietPanelLine device={off} why={why} refresh={refresh} />
         {/* Read, not acted on: a commit, a stage or a diff would ask the device that's off. */}
         <fieldset disabled className="m-0 flex min-h-0 min-w-0 flex-1 flex-col border-0 p-0">
           <Render />
@@ -411,7 +411,7 @@ const CompanionBody = memo(function CompanionBody({
 })
 
 /** Over a panel kept from a device that's off: that it's off, and as of when. Continue in the cloud is over the composer. */
-function QuietPanelLine({ device, why }: { device: string; why: QuietWhy | "refresh" | undefined }) {
+function QuietPanelLine({ device, why, refresh }: { device: string; why: QuietWhy | "refresh" | undefined; refresh: React.ReactNode }) {
   const at = useAcp((state) => {
     const active = activeAcp(state)
     return active?.kind === "live" ? (active.quietSince ?? active.copy?.at) : undefined
@@ -420,7 +420,8 @@ function QuietPanelLine({ device, why }: { device: string; why: QuietWhy | "refr
     return (
       <div data-device-off="kept" className="flex h-8 shrink-0 items-center gap-2 px-2.5 text-label text-faint">
         <RefreshCwIcon className="size-3 shrink-0" />
-        <span className="min-w-0 truncate">Waiting for this Thread on {device}</span>
+        <span className="min-w-0 flex-1 truncate">Waiting for this Thread on {device}</span>
+        {refresh}
       </div>
     )
   return (

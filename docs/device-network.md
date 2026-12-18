@@ -70,6 +70,10 @@ journal under its original Thread and Session, adding the native ID once the bin
 the selected conversation open through startup. An actual withdrawal still clears it immediately. The
 notice says only that the conversation is no longer listed here, since it can still be running on its owner.
 
+While a returning computer is still answering, a panel can refresh the selected Thread even when the
+composer is out of view. A failed history request offers a refresh. Only a desk without a history reader
+asks for an update.
+
 Signing in lets the account show shared projects and transcripts. Preparing a local checkout
 does not give the new computer control of the original. If a private checkout stops because
 this computer still needs verification, **Review trusted devices** opens its row under

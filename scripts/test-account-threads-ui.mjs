@@ -375,6 +375,7 @@ async function checkWindow() {
     assert.match(await evaluate(`document.querySelector('[aria-label="Queued messages"]').innerText`), /Merge it once/)
     // The panel says the same wait as the composer, named, rather than a bare instruction.
     assert.match(await evaluate(`document.querySelector('[data-device-off]').innerText`), /Waiting for this Thread on Studio/)
+    assert.ok(await evaluate(`[...document.querySelectorAll('[data-device-off] button')].some(el => el.innerText === 'Refresh' && !el.disabled)`), "the panel can refresh even when the composer is out of view")
     assert.ok(await evaluate(`Boolean(document.querySelector('[data-copy-notice] svg.lucide-refresh-cw'))`), "a wait shows the refresh mark")
     await capture("studio-refresh-window")
 
@@ -909,6 +910,10 @@ async function checkWindow() {
     await until(`document.querySelector('[data-cloud-history] [role=alert]')?.innerText.includes('version of Mako')`)
     assert.ok(await evaluate(`[...document.querySelectorAll('[data-cloud-history] button')].filter(button => button.innerText === 'Refresh').length === 2`), "the retry sits beside the reason")
     await capture("history-unavailable")
+    await evaluate(`window.mako.cloudHistory = async () => { throw new Error("Unknown failure") }; true`)
+    await evaluate(`[...document.querySelectorAll('[data-cloud-history] button')].find(button => button.innerText === 'Refresh').click()`)
+    await until(`document.querySelector('[data-cloud-history] [role=alert]')?.innerText.includes('Refresh to try again')`)
+    assert.doesNotMatch(await evaluate(`document.querySelector('[data-cloud-history] [role=alert]').innerText`), /update|version|connection/i)
     console.log("Cloud history: on demand, exact Sessions, cached return, earlier messages, Fins, invalidation and older host")
   }
   clearTimeout(watchdog)
