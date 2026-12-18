@@ -6,10 +6,9 @@
 // - mid-text: a slow answer stops, the session is ready and still connected, and the next message is answered by the
 //   same process;
 // - mid-tool: a command that would write a file after six seconds never writes it;
-// - with a message queued in the process (a steer it holds until the command returns): the model never hears it and
-//   the command never finishes. This is the one case Stop still closes the process for: the CLI, asked to interrupt
-//   with a message queued, drops the message but lets the command run to its end, and Stop doesn't wait for that. The
-//   session then resumes on a new process, as it always did after a Stop;
+// - with a steer queued in the process (read at the next step, once the command returns): the model never hears it,
+//   the command never finishes, and the process is kept. The CLI, asked to interrupt with a message queued, lets the
+//   command run to its end, so Stop first withdraws Mako's own queued steers (`cancel_async_message`);
 // - with a background task running: its process is gone, and Claude starts no turn of its own on its end;
 // - twice in a row, and with no turn running: each Stop answers, and the session stays connected;
 // - Stop then a message at once: the model is asked with that message, in the time a message takes.
@@ -168,19 +167,14 @@ await sandboxed("mako-claude-stop", "claude", async (sandbox) => {
     const beganQueued = performance.now()
     await driver.cancel(id)
     const tookTool = performance.now() - beganQueued
-    assert.equal(session()?.status, "ready", "with a message queued: the turn ended")
+    assert.equal(session()?.status, "ready", "with a steer queued: the turn ended")
     assert.equal(session()?.lastStop, "interrupted")
-    assert.equal(session()?.connection, "disconnected", "with a message queued the process is closed, as Stop always did")
-    assert.equal(closes.length, 1, `and only then: ${closes.join("; ")}`)
+    assert.equal(session()?.connection, "connected", `with a steer queued the process is kept: ${closes.join("; ")}`)
+    assert.deepEqual(closes, [], "Stop closed nothing")
     const steerEnded = await Promise.race([steered, delay(3_000).then(() => "still waiting")])
     assert.notEqual(steerEnded, "still waiting", "the queued steer's fate is said, one way or the other")
     await delay(6_500)
     assert.equal(existsSync(written), false, "the stopped command never finished")
-    // The session goes on from its record, on a new process.
-    await driver.start(sandbox.project, admitted("claude", {
-      conversationId: id, resume: session()?.nativeId, emit: (event) => events.push(event), modeId: "bypassPermissions",
-      mcpSnapshot: async () => ({ cwd: sandbox.project, generatedAt: Date.now(), servers: [], providers: [] }),
-    }, { env }))
 
 
     // 6. And the session goes on: what the model is asked next holds the stopped turns, never the queued steer.
@@ -188,9 +182,9 @@ await sandboxed("mako-claude-stop", "claude", async (sandbox) => {
     await until(() => session()?.status === "ready" && session()?.lastStop === "completed", "the last turn to end")
     assert.equal(heard.some((each) => each.text.includes("STOP-QUEUED")), false, "the model never heard the message Stop dropped from the queue")
     assert.equal(heard.at(-1)?.text.includes("STOP-TOOL"), true, "the session's history is whole: the same session went on")
-    assert.equal(launches, 2, "one process served everything but the Stop with a message queued")
+    assert.equal(launches, 1, "one process served everything")
     const round = (value: number) => Math.round(value)
-    console.log(`PASS: Stop on Claude Code keeps its process: mid-text ${round(tookText)} ms, mid-tool with a queued steer ${round(tookTool)} ms by closing the process (the steer ${steerEnded}), with a background task ${round(tookBackground)} ms, both ${round(tookBoth)} ms, again ${round(tookAgain)} ms; the next message reached the model ${nextMs} ms after it was sent; two launches, the second after the Stop that closed`)
+    console.log(`PASS: Stop on Claude Code keeps its process: mid-text ${round(tookText)} ms, mid-tool with a queued steer ${round(tookTool)} ms (the steer ${steerEnded}), with a background task ${round(tookBackground)} ms, both ${round(tookBoth)} ms, again ${round(tookAgain)} ms; the next message reached the model ${nextMs} ms after it was sent; one launch`)
   } finally {
     unlog()
     await Promise.resolve(driver.close(id)).catch(() => {})

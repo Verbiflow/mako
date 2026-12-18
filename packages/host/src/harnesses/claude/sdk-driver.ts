@@ -81,6 +81,11 @@ type ClaudeQuery = Pick<
    * honours by dropping every message it still had queued.
    */
   interrupt(options?: { cancelQueued?: boolean }): ReturnType<Query["interrupt"]>
+  /**
+   * The SDK's `cancel_async_message` control request, which its implementation sends and its types leave out (0.3.351):
+   * drops a message still in the CLI's queue by its uuid; false once the CLI dequeued it.
+   */
+  cancelAsyncMessage?(uuid: string): Promise<boolean>
 }
 
 /** The capability a CLI says at each turn's `init` when an interrupt can also drop what it had queued. */
@@ -90,6 +95,12 @@ const CANCELS_QUEUED = "interrupt_cancel_queued_v1"
  * each background task's stop, together. Past it Stop closes the process, as it always did, so Stop never hangs.
  */
 const STOP_KEPT_MS = 2_000
+/**
+ * How long a Stop that couldn't keep the process waits for a plain interrupt before it closes the process. With
+ * `STOP_KEPT_MS` it stays inside the host's own deadline on every Stop (`STOP_DEADLINE_MS`, ten seconds), so the
+ * process is ended here, by Claude's own driver, rather than let go by the host.
+ */
+const INTERRUPT_MS = 5_000
 
 /** Past Mako's own pipe release, so the SDK's stream can still report the exit first. */
 const PROCESS_EXIT_GRACE_MS = 1_500
@@ -134,6 +145,11 @@ interface Live {
   /** A Stop that keeps the process is under way (`keepStopped`): the next result is the stopped turn's, and ends it. */
   interrupt?: { ended(): void }
   receipts: Map<string, Receipt>
+  /**
+   * Steers the CLI took into its queue (`command_lifecycle` `queued`) and hasn't read into the turn yet, by uuid. A Stop
+   * withdraws them before it interrupts: the CLI lets a running command finish when a message waits behind it.
+   */
+  unread: Set<string>
   closed: boolean
   steered: boolean
   finishing: boolean
@@ -189,6 +205,7 @@ export interface ClaudeSdkDependencies {
   }): Promise<ClaudeQuery>
   /** Loads what `query` loads, apart from it, so a launch's trace says how long the package took. */
   loadSdk?(): Promise<void>
+  /** How long a Stop that couldn't keep the process waits for the CLI's interrupt before closing it (`INTERRUPT_MS`). */
   interruptTimeoutMs?: number
   /** How long a Stop that keeps the process waits for the CLI before it closes it instead (`STOP_KEPT_MS`). */
   stopKeptMs?: number
@@ -257,6 +274,7 @@ function endStopped(engine: Engine, live: Live, nativePath: string | undefined):
   live.interrupt = undefined
   live.awaitingTurn = undefined
   live.steered = false
+  live.unread.clear()
   live.finishing = false
   live.promptReceipt = undefined
   live.compaction = undefined
@@ -289,6 +307,9 @@ async function keepStopped(engine: Engine, live: Live, withinMs: number): Promis
     if (running) {
       const run = live.state.nativeRunId
       const ended = new Promise<void>((resolve) => { live.interrupt = { ended: resolve } })
+      // Mako's own steers still queued go first, so the interrupt finds nothing waiting behind the running command.
+      const withdraw = live.query.cancelAsyncMessage?.bind(live.query)
+      if (withdraw) for (const uuid of [...live.unread]) if (await withdraw(uuid)) live.unread.delete(uuid)
       const receipt = await live.query.interrupt({ cancelQueued: true })
       if (receipt?.still_queued.length) throw new Error("the interrupt left messages queued")
       // Its own message never started (it was still queued, and went with the rest): no turn is left to report an end.
@@ -326,6 +347,11 @@ async function keepStopped(engine: Engine, live: Live, withinMs: number): Promis
 
 function acknowledge(live: Live, message: SDKMessage): void {
   const ids = claudeAcknowledged(message)
+  const lifecycle = claudeCommandLifecycle(message)
+  const queued = lifecycle?.state === "queued" ? lifecycle.command_uuid : undefined
+  // Read into the turn, or gone from the queue: either way no longer a steer the CLI holds.
+  for (const id of ids) if (id !== queued) live.unread.delete(id)
+  if (lifecycle?.state === "cancelled") live.unread.delete(lifecycle.command_uuid)
   const prompt = live.promptReceipt
   if (prompt && ids.has(prompt.id)) {
     live.promptReceipt = undefined
@@ -336,6 +362,7 @@ function acknowledge(live: Live, message: SDKMessage): void {
     if (!receipt) continue
     clearTimeout(receipt.timer)
     live.receipts.delete(id)
+    if (id === queued) live.unread.add(id)
     live.stream?.steered(receipt.text, receipt.shown)
     receipt.resolve({ kind: "accepted" })
   }
@@ -594,6 +621,7 @@ async function pump(engine: Engine, live: Live): Promise<void> {
       if (live.awaitingTurn && claudeOwnTurnEnded(message, live.awaitingTurn)) continue
       live.awaitingTurn = undefined
       live.steered = false
+      live.unread.clear()
       live.finishing = true
       live.permissions.close()
       const nativeForkId = message.is_error
@@ -960,6 +988,7 @@ export function createClaudeSdkDriver(
         requests: new ClaudeRequests(),
         capabilities: new Set(),
         receipts: new Map(),
+        unread: new Set(),
         closed: false,
         steered: false,
         finishing: false,
@@ -1226,7 +1255,7 @@ export function createClaudeSdkDriver(
                     "Claude interrupt timed out; the process was closed"
                   )
                 ),
-              dependencies.interruptTimeoutMs ?? 20_000
+              dependencies.interruptTimeoutMs ?? INTERRUPT_MS
             )
           }),
         ])

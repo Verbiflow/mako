@@ -38,7 +38,7 @@ export class LiveActions {
   /** The queued message goes first once the turn its harness started by itself ends (`LiveConversations.steerHarnessTurn`). */
   private readonly harnessTurn: (id: string, queued: string) => void
   private readonly compactions: () => LiveCompactions
-  /** Steers waiting for their turn to start (`runStarts`), each re-checked after every flush of its conversation. */
+  /** Steers waiting for their turn to run (`runStarts`), each re-checked after every flush of its conversation. */
   private readonly starts = new Set<{ resident: Resident; check(): void; end(): void }>()
   /** The receipts of those steers: dispatching, but holding nothing back, least of all the message that starts their turn. */
   private readonly parked = new Set<string>()
@@ -132,22 +132,24 @@ export class LiveActions {
 
   /**
    * Where the turn of request `requestId` stands for a steer: `running` once its run has started on the active binding
-   * with nothing between it and a steer, `starting` while it opens, reads its checkpoint or waits for its prompt to be
-   * taken, `gone` once it isn't the conversation's turn.
+   * with nothing between it and a steer; `waiting` while it opens, reads its checkpoint, waits for its prompt to be
+   * taken, or waits on an approval card, which a steer must never cancel; `gone` once it isn't the conversation's turn.
    */
-  private turnAt(resident: Resident, requestId: string): "running" | "starting" | "gone" {
+  private turnAt(resident: Resident, requestId: string): "running" | "waiting" | "gone" {
     const request = resident.snapshot.requests.find((item) => item.id === requestId)
     // Opening, the message to go first is still queued: the turn it starts is the one steered.
     if (request?.status === "queued")
-      return resident.opening && resident.snapshot.requests.find((item) => item.status === "dispatching" || item.status === "queued") === request ? "starting" : "gone"
+      return resident.opening && resident.snapshot.requests.find((item) => item.status === "dispatching" || item.status === "queued") === request ? "waiting" : "gone"
     if (request?.status !== "dispatching") return "gone"
-    return resident.driver && !resident.opening && !resident.checkpointReading && resident.snapshot.session.status === "running" &&
-      request.nativeRun?.bindingId === this.host.control(resident).activeBindingId ? "running" : "starting"
+    const binding = this.host.control(resident).activeBindingId
+    const asking = resident.snapshot.permissions.some((permission) => !permission.gone && (permission.origin?.bindingId ?? permission.sessionId) === binding)
+    return resident.driver && !resident.opening && !resident.checkpointReading && !asking && resident.snapshot.session.status === "running" &&
+      request.nativeRun?.bindingId === binding ? "running" : "waiting"
   }
 
   /**
-   * Resolves once request `requestId`'s run starts (true) or it stops being the turn (false): looked at after each flush
-   * of the conversation and, for what changes without one (a checkpoint's read ending), every quarter second.
+   * Resolves once request `requestId`'s run takes a steer (true) or it stops being the turn (false): looked at after
+   * each flush of the conversation and, for what changes without one (a checkpoint's read ending), every quarter second.
    */
   private runStarts(resident: Resident, requestId: string): Promise<boolean> {
     return new Promise((resolve) => {
@@ -160,7 +162,7 @@ export class LiveActions {
         resident,
         check: () => {
           const at = resident.closing || resident.storageFault ? "gone" : this.turnAt(resident, requestId)
-          if (at !== "starting") settle(at === "running")
+          if (at !== "waiting") settle(at === "running")
         },
         end: () => settle(false),
       }
@@ -308,7 +310,8 @@ export class LiveActions {
         throw new AdmissionRefusedError("The compaction recovery no longer owns this retry")
     }
     // A steer for a turn still starting (its process opening, its checkpoint reading the files, its prompt not yet
-    // taken) waits on its own receipt and goes into the run the moment it starts, never demoted to a later message.
+    // taken), or waiting on the person's approval, waits on its own receipt and goes into the run the moment it can,
+    // never demoted to a later message and never cancelling the card.
     const target = input.kind !== "compact" && input.requestId !== HARNESS_TURN ? this.turnAt(resident, input.requestId) : undefined
     const driver = resident.driver
     if (
@@ -316,7 +319,7 @@ export class LiveActions {
       resident.transferring ||
       resident.rewinding ||
       resident.storageFault ||
-      (target !== "starting" && (
+      (target !== "waiting" && (
         !driver ||
         resident.opening ||
         // Only a capture still reading the live files: a closing checkpoint's publication runs beside the next turn,
@@ -391,11 +394,11 @@ export class LiveActions {
       const { text, displayText } = retained
       const requestId = input.requestId
       perform = async () => {
-        if (target === "starting") {
+        if (target === "waiting") {
           const parked = Date.now()
           const started = await this.runStarts(resident, requestId).finally(() => this.parked.delete(input.id))
-          if (!started) return { kind: "not-accepted", reason: "The turn ended before it started, so this goes as the next message." }
-          hostLog("live", "a steer sent as its turn started went in once it ran", { conversation: id, provider: this.provider(resident), parkedMs: Date.now() - parked })
+          if (!started) return { kind: "not-accepted", reason: "The turn ended before it could take this, so it goes as the next message." }
+          hostLog("live", "a steer held for its turn went in once the turn could take it", { conversation: id, provider: this.provider(resident), parkedMs: Date.now() - parked })
         }
         // The driver, binding and run as they are once the turn runs: a steer parked through a wake finds them new.
         const current = resident.driver
@@ -465,7 +468,7 @@ export class LiveActions {
         return { kind: "accepted" }
       }
     }
-    if (target === "starting") this.parked.add(input.id)
+    if (target === "waiting") this.parked.add(input.id)
     const action: LiveAction = {
       input: retained,
       digest,

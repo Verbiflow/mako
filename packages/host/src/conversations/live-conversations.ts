@@ -201,6 +201,14 @@ function withPlanReturn(previous: LiveSessionState, next: LiveSessionState): Liv
   return kept
 }
 
+/**
+ * How long Stop waits for a harness to end its turn before Mako ends it: the turn reads as stopped, the binding's
+ * process is closed and the queue goes on, its next message opening the session again. A harness's own Stop answers in
+ * well under a second (`scripts/probe-steer-semantics.ts`); one that doesn't (Codex waiting on a turn's end it never
+ * reports) held every queued message behind it with no limit.
+ */
+export const STOP_DEADLINE_MS = 10_000
+
 /** A conversation read cold for a search, or why it isn't (`LiveConversations.coldSearch`). */
 export type ColdSearch = { journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | { refused: ColdRefusal }
 
@@ -3396,9 +3404,9 @@ export class LiveConversations {
    * interrupted is never left unexplained: the person's Stop, a handoff, a goal at its budget, or a conversation
    * Mako can't save.
    */
-  private stopProvider(resident: Resident, why: ProviderStop, error?: string): Promise<void> {
+  private async stopProvider(resident: Resident, why: ProviderStop, error?: string): Promise<void> {
     const driver = resident.driver
-    if (!driver) return Promise.resolve()
+    if (!driver) return
     const id = resident.snapshot.session.id
     const request = this.activeRequest(id)
     const fields = {
@@ -3410,7 +3418,26 @@ export class LiveConversations {
     }
     if (why === "not-saved") hostWarn("live", "Mako stops the provider's turn", fields)
     else hostLog("live", "Mako stops the provider's turn", fields)
-    return stagedCall(id, "driver.cancel", () => driver.cancel(conversationControl(resident).activeBindingId))
+    const bindingId = conversationControl(resident).activeBindingId
+    const cancel = stagedCall(id, "driver.cancel", () => driver.cancel(bindingId))
+    const deadlineMs = this.dependencies.stopDeadlineMs ?? STOP_DEADLINE_MS
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), deadlineMs) })
+    try {
+      if (await Promise.race([cancel, late]) !== "late") return
+    } finally {
+      clearTimeout(timer)
+    }
+    // What the harness answers later finds its turn ended and its process let go.
+    cancel.catch(() => {})
+    if (resident.driver !== driver || this.records.isReleased(resident)) return
+    hostWarn("live", "the provider didn't end its turn within Stop's deadline; Mako ends it and closes its process", { ...fields, deadlineMs })
+    const session = resident.connections.get(bindingId)?.session ?? resident.snapshot.session
+    // Fenced first: anything the process still says of this binding is no longer the conversation's.
+    resident.bindingGenerations.set(bindingId, (resident.bindingGenerations.get(bindingId) ?? 0) + 1)
+    // As the harness would say it had its process ended: the turn settles stopped, the process is closed
+    // (`releaseExited`), and the next message opens the session again.
+    this.events.observe({ type: "live-session", session: { ...session, id: bindingId, status: "ready", connection: "disconnected", lastStop: "interrupted", error: undefined, failureEvidence: undefined } })
   }
 
   /**

@@ -567,6 +567,8 @@ export interface Dependencies {
   saveAgainMs?: number
   /** Test override for `APPROVAL_DELIVERY_MS`, how long an answer's handover to the harness may take. */
   approvalDeliveryMs?: number
+  /** Test override for `STOP_DEADLINE_MS`, how long Stop waits for a harness before Mako ends the turn itself. */
+  stopDeadlineMs?: number
   /** Test override for ready provider residency. */
   providerIdleMs?: number
   /** Test override for the number of ready transports retained for fast reuse: a fixed number in place of `warmLimit`. */

@@ -272,6 +272,28 @@ try {
   }
   console.log("PASS: starting: a steer sent before the run starts goes in once it does, and is refused if the turn ends first")
 
+  // A steer sent while the agent waits on the person's approval waits too, and goes in once the card is answered: it
+  // never cancels the card, whatever the harness would do with a message sent then.
+  {
+    const w = await world("devin", "approval")
+    try {
+      await w.running()
+      const binding = w.owner.snapshot(w.id)!.control!.activeBindingId
+      w.owner.observe({ type: "live-permission", request: { id: "card", observationId: "card-seen", sessionId: binding, title: "Allow npm run build?", options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] } })
+      await until("the card to show", () => w.owner.snapshot(w.id)!.permissions.some((permission) => permission.title === "Allow npm run build?" && !permission.gone))
+      const receipt = w.owner.act(w.id, { kind: "steer", id: randomUUID(), requestId: w.first, text: "use the existing parser", attachments: [] })
+      assert.ok(await pending(receipt, 300), "it waits while the card is open")
+      assert.deepEqual(w.steers, [], "nothing reaches the harness while it asks")
+      assert.ok(w.owner.snapshot(w.id)!.permissions.some((permission) => permission.title === "Allow npm run build?" && !permission.gone), "the card is still open")
+      w.owner.observe({ type: "live-permission-ended", id: binding, requestId: "card", observationId: "card-seen", source: "native-resolution" })
+      await until("the steer to go in once the card is answered", () => w.steers.length === 1)
+      w.answer.resolve({ kind: "accepted" })
+      assert.equal((await receipt).state.kind, "accepted")
+      assert.equal(w.cancels, 0)
+    } finally { await w.close() }
+  }
+  console.log("PASS: approval: a steer sent while a card is open waits for its answer and never cancels it")
+
   // On a cloud Thread, as the Mac calls its machine: through the gateway to the machine's host.
   {
     const w = await world("cursor", "cloud")
