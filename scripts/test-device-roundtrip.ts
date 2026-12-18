@@ -1,3 +1,4 @@
+import "./lib/scratch-git.mjs"
 import { dirtyCheckout, init, linkedProject, localGit, LocalGit, source } from "./lib/synced-project.js"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
