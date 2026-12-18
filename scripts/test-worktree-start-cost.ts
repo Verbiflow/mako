@@ -74,14 +74,19 @@ function others(children: readonly unknown[]): string[] {
 const threads = new ThreadStore(join(root, "threads.sqlite"))
 const records = new Map<string, Prepared>()
 const recipe = RecipeSchema.parse({ carry: [".env"], prepare: [{ command: "npm install", inputs: ["package-lock.json"], outputs: ["node_modules"], link: false }] })
+/** Each recipe read, by the checkout it was read for. */
+const recipeReads: string[] = []
 const setup: CheckoutSetup = {
-  recipe: async () => recipe,
+  recipe: async (checkout) => {
+    recipeReads.push(checkout)
+    return recipe
+  },
   prepared: async (checkout) => records.get(checkout) ?? { done: {} },
   savePrepared: async (checkout, prepared) => {
     records.set(checkout, prepared)
   },
 }
-const service = (name: string) => new ThreadWorktreeService(runner, join(root, name), threads, undefined, undefined, undefined, setup)
+const service = (name: string) => new ThreadWorktreeService({ git: runner, root: join(root, name), threads, setup })
 
 function begin(): string {
   const id = randomUUID()
@@ -161,8 +166,10 @@ try {
   await carriedAsTheVolumeAllows(plain, fresh, "a project's first start")
 
   // The background fill made spares behind that start; the next takes one.
+  recipeReads.length = 0
   const spared = await start(plain, cold, "With a spare")
   assert.equal(spared.made.spare, true, "a spare was ready")
+  assert.equal(recipeReads.filter((checkout) => checkout === spared.made.path).length, 1, "a start taking a spare reads the worktree's recipe once")
   assert.equal(git(spared.made.path, "status", "--porcelain"), "", "the spare's checkout is whole and clean")
   assert.equal(git(spared.made.path, "symbolic-ref", "--short", "HEAD"), spared.made.branch)
   assert.equal(packagesIn(spared.made.path), clones, "with its install outputs already in, where the volume clones them")

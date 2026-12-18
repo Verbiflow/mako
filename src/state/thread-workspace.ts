@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
-import type { WorkspaceMoveHold, WorkspaceMoveTarget } from "@mako/host/contracts/workspace-moves"
+import type { WorkspaceMoveHold, WorkspaceMoveRequest, WorkspaceMoves, WorkspaceMoveTarget } from "@mako/host/contracts/workspace-moves"
 import type { MessageAnchor } from "@/lib/types"
 import { isReplyEntry } from "@mako/sessions/entries"
 import { getMako, hasBridge } from "@/lib/bridge"
@@ -13,11 +13,12 @@ import { nativeThreadTarget, threadLifecycle, type ThreadTarget } from "@/state/
 import type { ThreadsState } from "@/state/thread-state"
 import { threadsStore } from "@/state/threads"
 import { refreshWorktrees, worktreeAt, worktreesStore } from "@/state/worktrees"
-import { movedToast, stayingLine } from "@/state/workspace-moves"
+import { movedToast, stayingLine, workspaceMoveFor } from "@/state/workspace-moves"
 
 /**
  * Whether the conversation on screen can move into a worktree now: it needs
- * an answer to go on from, and not one being written.
+ * an answer to go on from, and while one is being written (`running`) its
+ * move can only be queued.
  */
 export type MoveReadiness = "ready" | "running" | "unanswered" | "loading" | "unsupported"
 
@@ -76,16 +77,32 @@ export interface MoveOffer {
   disabled: boolean
 }
 
-/** `MoveOffer` as things stand: something still running in the Thread's Sessions here holds it, named, until that's done. */
-export function moveOffer(ready: MoveReadiness, hold: WorkspaceMoveHold | undefined, place: { hasWorktree?: boolean; changed: number }): MoveOffer {
-  if (ready === "running") return { detail: "After this answer finishes", disabled: true }
+/**
+ * The Session on screen, when it's live: only its move can be queued behind what holds it, and `queued` is the move
+ * already waiting for it, the person's or its agent's. Undefined for a Thread in the viewer.
+ */
+export function liveMove(acp: AcpState, threads: ThreadsState, moves: WorkspaceMoves): { queued?: WorkspaceMoveRequest } | undefined {
+  const source = sourceOnScreen(acp, threads)
+  if (source?.kind !== "live") return undefined
+  const request = workspaceMoveFor(moves, source.live.key)
+  return request?.state === "allowed" ? { queued: request } : {}
+}
+
+/**
+ * `MoveOffer` as things stand. Something still running in the Thread's Sessions here holds it, named; for a live
+ * Session (`live`) the move can be chosen anyway and is queued until that's done, else it waits to be chosen.
+ */
+export function moveOffer(ready: MoveReadiness, hold: WorkspaceMoveHold | undefined, place: { hasWorktree?: boolean; changed: number }, live?: { queued?: WorkspaceMoveRequest }): MoveOffer {
+  if (live?.queued) return { detail: "Moves once its turns end. Cancel it above the composer", disabled: true }
+  if (ready === "running") return live ? { detail: "Moves when this answer finishes", disabled: false } : { detail: "After this answer finishes", disabled: true }
   if (ready === "unanswered") return { detail: "After its first answer", disabled: true }
   if (ready === "loading") return { detail: "Once the conversation has loaded", disabled: true }
   if (ready === "unsupported") return { detail: "This agent can't go on in another folder yet", disabled: true }
   if (hold?.moving) return { detail: "Mako is moving this thread onto its own branch now", disabled: true }
   if (hold?.held) {
     const done = hold.held.includes("; ") ? "they're" : "that's"
-    return { detail: `${hold.held.charAt(0).toUpperCase()}${hold.held.slice(1)}. Move once ${done} done`, disabled: true }
+    const held = `${hold.held.charAt(0).toUpperCase()}${hold.held.slice(1)}`
+    return live ? { detail: `${held}. Moves once ${done} done`, disabled: false } : { detail: `${held}. Move once ${done} done`, disabled: true }
   }
   const others = along(hold)
   const shares = hold?.shares
@@ -115,8 +132,8 @@ const HOLD_POLL_MS = 1_000
  * Sessions it brings along and what holds it (`WorkspaceMoves.hold`). It
  * asks at once, again when a conversation starts or ends a turn, and each
  * second while the move is held. `told` hears each answer, or `undefined`
- * when the host can't say; a move chosen then still waits briefly and
- * refuses on its own. Returns the stop.
+ * when the host can't say; a move chosen then is queued by the host if
+ * something holds it. Returns the stop.
  */
 export function watchMoveHold(place: { thread: string; cwd: string }, told: (hold: WorkspaceMoveHold | undefined) => void): () => void {
   let stopped = false
@@ -173,14 +190,20 @@ export function useMoveHold(open: boolean, thread: string | undefined, cwd: stri
   return answer && answer.key === key ? answer.hold : undefined
 }
 
-async function forkIntoWorktree(source: Source): Promise<{ fork: LiveSnapshot; leaving: ThreadTarget }> {
+/**
+ * The person's move as the host answered it: `fork`, the conversation that goes on in the worktree, or, `queued`
+ * behind a turn or what its Thread is finishing, the conversation itself still in its own folder.
+ */
+async function forkIntoWorktree(source: Source): Promise<{ fork: LiveSnapshot; leaving: ThreadTarget; queued: boolean }> {
   const id = crypto.randomUUID()
   if (source.kind === "live") {
     const { live } = source
-    const last = live.requests?.findLast((request) => request.status === "completed")
-    if (!last || live.session.status === "running") throw new Error("Wait for the answer to finish, then move it to its own branch.")
+    // While an answer is being written the move is queued, and the host moves it from the latest answer once it's done.
+    const last = live.requests?.findLast((request) => request.status === "completed") ?? live.requests?.at(-1)
+    if (!last) throw new Error("Move it to its own branch after its first answer.")
+    const from = live.session.cwd
     const fork = await readLive(id, () => getMako().liveFork(live.key, { id, provider: live.harness, point: { kind: "run", requestId: last.id }, thread: "parent", worktree: true, move: true }))
-    return { fork, leaving: { kind: "live", id: live.key } }
+    return { fork, leaving: { kind: "live", id: live.key }, queued: fork.session.id === live.key && fork.session.cwd === from }
   }
   const { ref } = source.viewing
   const anchor = lastAnswer(source.viewing)
@@ -196,7 +219,7 @@ async function forkIntoWorktree(source: Source): Promise<{ fork: LiveSnapshot; l
     worktree: true,
     move: true,
   }))
-  return { fork, leaving: nativeThreadTarget(ref) }
+  return { fork, leaving: nativeThreadTarget(ref), queued: false }
 }
 
 /**
@@ -206,10 +229,12 @@ async function forkIntoWorktree(source: Source): Promise<{ fork: LiveSnapshot; l
  * harness resumes the same session in another folder, or else a fork from
  * its last answer, and the one it leaves is archived, so the Thread moves
  * rather than splits. The host brings the Thread's other Sessions in the
- * same checkout along after it (`WorkspaceMoves.moveNow`), and refuses,
- * moving nothing, while one of them is still busy. A new worktree takes the
- * project folder's uncommitted changes along; joining the Thread's worktree
- * moves nothing.
+ * same checkout along after it (`WorkspaceMoves.choose`). While one of them
+ * is still busy the host queues the move instead, to go once they're done;
+ * its card above the composer cancels it, and the host's `workspace-moved`
+ * says where it went (`workspaceMoved`). A new worktree takes the project
+ * folder's uncommitted changes along; joining the Thread's worktree moves
+ * nothing.
  */
 export async function moveToWorktree(changed: number): Promise<boolean> {
   if (!hasBridge()) return false
@@ -219,7 +244,11 @@ export async function moveToWorktree(changed: number): Promise<boolean> {
   try {
     const { acp } = await import("@/state/acp")
     // The fork is taken as it's answered (`readLive`).
-    const { fork, leaving } = await forkIntoWorktree(source)
+    const { fork, leaving, queued } = await forkIntoWorktree(source)
+    if (queued) {
+      toast("Moves to its own branch when its turns end", { description: "Nothing moves under a running turn. Cancel it above the composer." })
+      return true
+    }
     acp.activate(fork.session.id)
     await refreshWorktrees()
     const relocated = leaving.kind === "live" && leaving.id === fork.session.id

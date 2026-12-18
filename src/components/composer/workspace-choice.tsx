@@ -16,7 +16,8 @@ import { useDrafts } from "@/state/drafts"
 import { setPref, usePrefs } from "@/state/prefs"
 import { composerDraftKey, useRunPlace } from "@/state/run-place"
 import { useSession } from "@/state/session"
-import { moveOffer, moveReadiness, moveToWorktree, useMoveHold } from "@/state/thread-workspace"
+import { liveMove, moveOffer, moveReadiness, moveToWorktree, useMoveHold } from "@/state/thread-workspace"
+import { useWorkspaceMoves, workspaceMoveFor, workspaceMovesStore } from "@/state/workspace-moves"
 import { useOnScreen } from "@/state/thread-sessions"
 import { threadsStore, useThreads } from "@/state/threads"
 import { chooseWorktreeStart, useWorktrees, useWorktreeStart, useWorktreeStartChoices, wantSpareWorktrees, type WorktreeStartChoice } from "@/state/worktrees"
@@ -253,13 +254,16 @@ function ThreadWorkspace({ thread, cwd }: { thread: string; cwd: string | undefi
   useAcp((acp) => moveReadiness(acp, threadsStore.get()))
   useThreads((threads) => moveReadiness(acpStore.get(), threads))
   const ready = moveReadiness(acpStore.get(), threadsStore.get())
+  // A move already queued for the Session on screen, which its card above the composer cancels.
+  useWorkspaceMoves((moves) => workspaceMoveFor(moves, acpStore.get().activeKey)?.state)
+  const live = liveMove(acpStore.get(), threadsStore.get(), workspaceMovesStore.get())
   const [moving, setMoving] = useState(false)
   const [open, setOpen] = useState(false)
   const hold = useMoveHold(open && !!selected && !checking && !worktree && !outside, thread, cwd)
   if (!cwd) return null
   if (!selected) return <span className={triggerClass}>{message}</span>
   const { changed, label } = selected
-  const offer = moveOffer(ready, hold, { hasWorktree, changed })
+  const offer = moveOffer(ready, hold, { hasWorktree, changed }, live)
   const own = worktree ?? outside
   const description = moving ? "Moving to its own branch" : `${where} · ${label}`
   const choices: Record<Workspace, Choice> = own

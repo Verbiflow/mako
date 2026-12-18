@@ -24,7 +24,7 @@ const root = await realpath(await mkdtemp(join(tmpdir(), "mako-worktree-remote-"
 const project = join(root, "project"), binary = join(root, "gh"), calls = join(root, "calls"), mode = join(root, "mode")
 const previous = process.env.GH_PATH
 const git = new Git(), store = new ThreadStore(join(root, "threads.sqlite"))
-const worktrees = new ThreadWorktreeService(git, join(root, "worktrees"), store)
+const worktrees = new ThreadWorktreeService({ git, root: join(root, "worktrees"), threads: store })
 const run = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()
 try {
   await mkdir(project)

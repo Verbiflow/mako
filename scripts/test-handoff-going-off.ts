@@ -155,7 +155,7 @@ async function host(name: string, options: { readyNever?: boolean; unserved?: bo
     await tracker.settled()
   }
 
-  const worktrees = new ThreadWorktreeService(git, join(base, "worktrees"), world.store, undefined, undefined, undefined, undefined, undefined, () => ledger)
+  const worktrees = new ThreadWorktreeService({ git, root: join(base, "worktrees"), threads: world.store, ledger: () => ledger })
   const archived = new Set<string>()
   const threadMoves = new ThreadWorktreeMoves({
     conversations: world.live,

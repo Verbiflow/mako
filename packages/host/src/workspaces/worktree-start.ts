@@ -9,6 +9,20 @@ const FETCH_EVERY_MS = 60_000
 /** A remote that hasn't answered by now is treated as unreachable; the start uses what was fetched before. */
 const FETCH_TIMEOUT_MS = 15_000
 
+/**
+ * How long a start waits for its upstream's fetch, when the last one is a minute old: about what a fetch from a hosted
+ * remote takes, so a start nobody's composer fetched for (a Fin, an automation) begins on a current base, and a slow
+ * remote holds it no longer than this.
+ */
+const START_FETCH_WAIT_MS = 2_000
+
+/** What `work` answers within `ms`, or undefined: it goes on, and a failure is nobody's to hear. */
+async function within<T>(work: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<undefined>((done) => { timer = setTimeout(() => done(undefined), ms) })
+  return Promise.race([work.catch(() => undefined), late]).finally(() => clearTimeout(timer))
+}
+
 /** `git fetch` that never asks for credentials and gives up after the timeout. */
 export async function fetchQuietly(git: Git, repoRoot: string, args: string[]): Promise<void> {
   await git.run({ cwd: repoRoot, args: ["fetch", "--quiet", "--no-tags", ...args], timeoutMs: FETCH_TIMEOUT_MS })
@@ -43,7 +57,7 @@ interface Fetch {
  * Where a new Thread's branch starts in a repository, and the background
  * fetch that keeps the project folder's upstream current for it. The fetch
  * runs at most once a minute per upstream and never asks for credentials;
- * a start reads the refs as they are and never waits on the network.
+ * a start waits for it two seconds at most (`forStart`).
  *
  * A point is read once for what it depends on (`pointKey`): the main checkout's HEAD, its branch's commit, its
  * upstream's, and the configuration that names the upstream. All of those are in Git's files, so asking again while
@@ -76,6 +90,23 @@ export class WorktreeStarts {
     const base = await this.chosen(repoRoot).catch(() => undefined)
     const chosen = base ? await this.chosenPoint(repoRoot, base, fetch).catch(() => undefined) : undefined
     return chosen ?? this.automatic(repoRoot, fetch)
+  }
+
+  /**
+   * `point` for a Thread's start. A person's composer fetches the upstream while they write (`useWorktreeStart`), so
+   * their send finds it fetched within the minute and waits for nothing; a Fin's, an automation's or an API run's start
+   * has no composer, and began on whatever was fetched last, hours old perhaps. So a start fetches too, when the last
+   * fetch is a minute old, and waits `waitMs` at most: past that it begins on the refs as they are, and the fetch goes on
+   * for the starts after it.
+   */
+  async forStart(repoRoot: string, waitMs = START_FETCH_WAIT_MS): Promise<WorktreeStartPoint> {
+    return (await within(this.point(repoRoot, true), waitMs)) ?? this.point(repoRoot, false)
+  }
+
+  /** `forStart` for a start from `ref`: a remote's branch (`origin/main`) is fetched first, as long. */
+  async fetchForStart(repoRoot: string, ref: string, waitMs = START_FETCH_WAIT_MS): Promise<void> {
+    const remote = await this.remoteOf(repoRoot, ref).catch(() => undefined)
+    if (remote) await within(this.fetch(repoRoot, { remote, ref: `refs/heads/${ref.slice(remote.length + 1)}` }), waitMs)
   }
 
   /**
