@@ -270,6 +270,11 @@ assert.equal(stripTabTitle(lone, true, undefined), sessionTabTitle(lone), "a Thr
   assert.match(strip(), />First prompt prefix</, "a continuation keeps the published Thread name")
   listLive([{ ...summary, threadTitle: undefined }])
   assert.match(strip(), />Native label</)
+  const retitled = { ...summary, revision: 2, threadTitle: undefined, session: { ...summary.session, title: "Updated session name" } }
+  listLive([retitled])
+  assert.equal(acpStore.get().conversations[id]?.title, retitled.session.title, "a new Session label replaces the old preview")
+  assert.equal(palette()[0]?.title, retitled.session.title)
+  assert.match(strip(), />Updated session name</)
   unlistLive([id])
 
   const overrides = prefsStore.get().titleOverrides
