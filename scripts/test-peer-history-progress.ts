@@ -309,7 +309,9 @@ for (const label of ["passive", "stream", "late"] as const) test(`unopened histo
       const child = children.get(key)!
       console.log(`${label} ${(ms + 100) / 1000}s version=${result.version}/${parent.revision} pages=${result.pages}`,
         `entries=${result.total} left=${result.blocks} heads=${heads} earlier=${run.earlier} fins=${child.n} finPages=${child.pages}`)
-      assert.equal(result.bounded, 0)
+      assert.equal(result.complete, 0)
+      assert.equal(result.bounded, Number(result.pages === 64))
+      assert.equal(result.total, Number(result.pages) * 80)
       assert.equal(result.total, bodies.get(key)?.entries)
       assert.equal(Number(result.blocks) + Number(result.total), parent.blocks.length)
       assert.ok(parent.revision - Number(result.version) <= 5, "new head is falling behind")
@@ -676,5 +678,13 @@ for (const load of [
     openP95, headP95: p95(ages), behind: run.parent.revision - version,
     cpuMs: Math.round((used.user + used.system) / 1000), peakHeapMiB: Math.ceil(peakHeap / 1024 ** 2) }))
   if (!load.working) assert.equal(row.bounded, 1)
-  if (load.mode === "interrupt") assert.ok(falls && reset)
+  if (load.mode === "interrupt") assert.equal(reset, 2, "the gap and the hidden edit must invalidate the old proof")
+  else assert.equal(falls, 0)
+  if (load.quiet) {
+    assert.ok(first800 > 0 && first800 < 90_000 && first2400 > 0, "active history lost its share")
+    assert.ok(Number(fins.n) > load.working && traffic.finEarlier > 0, "quiet Fins stalled")
+    assert.ok(traffic.priority && traffic.chargeMs)
+    assert.ok(p95(run.finWaits) <= (load.rtt > 400 ? 26_000 : 15_000))
+    if (load.mode !== "interrupt") assert.ok(p95(ages) <= 16_000)
+  }
 })

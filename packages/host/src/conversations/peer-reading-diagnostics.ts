@@ -32,7 +32,7 @@ type Reason = Retirement | "refresh" | "offline" | "foreground" | "gap" | "retir
   "roster" | "invalid" | "read" | "write" | "disconnected" | "recheck" | "exhausted" | "overtaken" |
   "capacity" | NonNullable<SaveStats["skipped"]>
 
-export type Turn = "renewed" | "missed" | "head" | "ordinary"
+export type Turn = "priority" | "renewed" | "missed" | "head" | "ordinary"
 
 export class PageAttempt {
   readonly attempt: number
@@ -48,6 +48,7 @@ export class PageAttempt {
   priorCovered = false
   frames = 0
   bytes = 0
+  byteMs = 0
 
   readonly page: "head" | "earlier" | "foreground"
   readonly queueMs: number
@@ -75,25 +76,27 @@ export class PageAttempt {
 }
 
 type Transition = "missed" | "gap" | "reconnect" | "retired" | "refusal" | "restored" | "recheck" | "deferred" | "dropped" | "busy"
-type Count = Outcome | Transition | "queuedHead" | "queuedEarlier" | "dispatchedHead" | "dispatchedEarlier" |
+type Count = "arrivalHeads" | "overdueHeads" | "finHeads" | "priorityDispatch" |
+  "bytes" | "byteMs" | "serviceMs" | "frames" | "maxHeadWaitMs" | "maxEarlierWaitMs" |
+  Outcome | Transition | "queuedHead" | "queuedEarlier" | "dispatchedHead" | "dispatchedEarlier" |
   "received" | "observed" | "suppressed" | "reset" | "unchanged" | "restore" | "renewed" | "missedDispatch" |
   "cancelled" | "acceptedEarlier" | "savedEarlier" | "replaced" | "revisionOnly" | "expiredAgain"
 const MINUTE = 60_000
 const PROGRESS_LINES = 6
 const RESET_LINES = 4
 
-export type TurnDecision = "ordinaryTurn" | "waitMisses" | "noProof" | "slotTaken" | "cooldown" |
-  "selected"
+export type TurnDecision = "ordinaryTurn" | "noProof" | "selected"
 type Reset = "resetUnrequested" | "resetUnconfirmed" | "resetViewer" | "resetStore"
-type TurnEvent = TurnDecision | "overtakenHead" | "selectedLive" | "priorityDispatch" | "normalSelection" | "selectionLost" | "headBehindSelection" |
+type TurnEvent = "shareWait" | "continued" | TurnDecision | "overtakenHead" | "selectedLive" | "priorityDispatch" | "normalSelection" | "selectionLost" | "headBehindSelection" |
   "selectionBlocked" | "lostListing" | "lostHead" | "lostForeground" | "beforeBudget" | "pendingForeground" |
   "afterOtherHead" | "followupHeld" | "headYield"
 
 // Keep counts across suppressed details. The keys are random local traces.
 function progress() {
-  const events: Partial<Record<TurnEvent | Reset, number>> = {}
+  const events: Partial<Record<TurnEvent | Reset, number>> & Pick<SaveStats, "complete" | "bounded"> = {}
   return {
     ...events, decisions: 0, liveDecisions: 0,
+    bytes: 0, byteMs: 0, serviceMs: 0, maxHeadWaitMs: 0, maxEarlierWaitMs: 0,
     streamSeen: false, dispatchedHead: 0, queuedEarlier: 0, missed: 0, dispatchedEarlier: 0,
     savedEarlier: 0, finishedEarlier: 0, supersededEarlier: 0, supersededHead: 0, expired: 0, reset: 0,
     replaced: 0, priorAsked: 0, priorCovered: 0, peakPages: 0, pages: 0, entries: 0,
@@ -190,7 +193,14 @@ export class ReadingDiagnostics {
     queues: { heads: number; earlier: number; missed: number; renewed: number; headsRead: number }): void {
     this.count(turn === "head" ? "dispatchedHead" : "dispatchedEarlier")
     const copy = this.#copy(job)
-    if (copy) copy[turn === "head" ? "dispatchedHead" : "dispatchedEarlier"]++
+    const wait = turn === "head" ? "maxHeadWaitMs" : "maxEarlierWaitMs"
+    this.#counts[wait] = Math.max(this.#counts[wait] ?? 0, page.queueMs)
+    if (copy) {
+      copy[turn === "head" ? "dispatchedHead" : "dispatchedEarlier"]++
+      copy[wait] = Math.max(copy[wait], page.queueMs)
+    }
+    if (turn === "priority") this.count("priorityDispatch")
+    if (turn === "head" && job.row.parent) this.count("finHeads")
     if (turn === "renewed") this.count("renewed")
     if (turn === "missed") this.count("missedDispatch")
     if (job.row.parent || !this.#allow(job)) return
@@ -204,6 +214,19 @@ export class ReadingDiagnostics {
     const { stage, outcome, reason, stats } = page
     this.count(outcome)
     const copy = this.#copy(job)
+    if (!page.foreground) {
+      const serviceMs = Math.max(0, Date.now() - page.started)
+      const totals = this.#counts
+      totals.bytes = (totals.bytes ?? 0) + page.bytes
+      totals.byteMs = (totals.byteMs ?? 0) + page.byteMs
+      totals.frames = (totals.frames ?? 0) + page.frames
+      totals.serviceMs = (totals.serviceMs ?? 0) + serviceMs
+      if (copy) {
+        copy.bytes += page.bytes
+        copy.byteMs += page.byteMs
+        copy.serviceMs += serviceMs
+      }
+    }
     if (copy) {
       if (page.priorAsked) copy.priorAsked++
       if (page.priorCovered) copy.priorCovered++
@@ -214,7 +237,10 @@ export class ReadingDiagnostics {
         copy.savedEarlier++
         if (reason === "overtaken") copy.finishedEarlier++
       }
+      if (stats.skipped === "limit" && page.page === "earlier") copy.bounded = true
       if (stats.pages) {
+        copy.complete = stats.complete
+        copy.bounded = stats.bounded
         copy.pages = stats.pages
         copy.entries = stats.entries ?? 0
         copy.peakPages = Math.max(copy.peakPages, stats.pages)
