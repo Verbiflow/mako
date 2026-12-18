@@ -31,7 +31,7 @@ try {
   run("remote", "add", "origin", "https://github.com/fixture/project.git")
   run("remote", "set-url", "--push", "origin", origin)
   await writeFile(state, "repo")
-  await writeFile(binary, `#!${process.execPath}\nimport{readFileSync,appendFileSync}from'node:fs';\nconst a=process.argv.slice(2), mode=readFileSync(${JSON.stringify(state)},'utf8');\nappendFileSync(${JSON.stringify(calls)},a[0]+' '+(a[1]||'')+'\\n');\nconst fail=()=>{if(a.includes('--include'))process.stdout.write('HTTP/2.0 403 Forbidden\\nRetry-After: 180\\n\\n{}');process.stderr.write('HTTP 403: You have exceeded a secondary rate limit. DO-NOT-SHOW-FIXTURE-DETAIL');process.exit(1)};\nif(a[0]==='--version')console.log('gh fixture');\nelse if(a[0]==='api'&&a[1]==='user'){if(mode==='user')fail();if(mode==='down'){process.stderr.write('HTTP 502: Bad Gateway (https://api.github.com/user)');process.exit(1)}if(mode==='out'){process.stderr.write('To get started with GitHub CLI, please run:  gh auth login');process.exit(4)}if(a.includes('--include'))process.stdout.write('HTTP/2.0 200 OK\\n\\n');console.log('{"login":"fixture","id":7}')}\nelse if((a[0]==='api'&&a[1]==='repos/{owner}/{repo}')){if(mode!=='pull')fail();console.log('{"html_url":"https://github.com/fixture/project","full_name":"fixture/project","default_branch":"main"}')}else if(a[0]==='api'&&a[1]==='graphql')fail();else process.exit(1);\n`, { mode: 0o700 })
+  await writeFile(binary, `#!${process.execPath}\nimport{readFileSync,appendFileSync}from'node:fs';\nconst a=process.argv.slice(2), mode=readFileSync(${JSON.stringify(state)},'utf8');\nappendFileSync(${JSON.stringify(calls)},a[0]+' '+(a[1]||'')+'\\n');\nconst fail=()=>{if(a.includes('--include'))process.stdout.write('HTTP/2.0 403 Forbidden\\nRetry-After: 180\\n\\n{}');process.stderr.write('HTTP 403: You have exceeded a secondary rate limit. DO-NOT-SHOW-FIXTURE-DETAIL');process.exit(1)};\nif(a[0]==='--version')console.log('gh fixture');\nelse if(a[0]==='api'&&a[1]==='user'){if(mode==='user')fail();if(mode==='down'){process.stderr.write('HTTP 502: Bad Gateway (https://api.github.com/user)');process.exit(1)}if(mode==='out'){process.stderr.write('To get started with GitHub CLI, please run:  gh auth login');process.exit(4)}if(mode==='locked'){if(a.includes('--include'))process.stdout.write('HTTP/2.0 401 Unauthorized\\n\\n{\\"message\\":\\"Requires authentication\\"}');process.stderr.write('gh: Requires authentication (HTTP 401)');process.exit(1)}if(mode==='refused'){if(a.includes('--include'))process.stdout.write('HTTP/2.0 401 Unauthorized\\n\\n{\\"message\\":\\"Bad credentials\\"}');process.stderr.write('gh: Bad credentials (HTTP 401)');process.exit(1)}if(a.includes('--include'))process.stdout.write('HTTP/2.0 200 OK\\n\\n');console.log('{"login":"fixture","id":7}')}\nelse if((a[0]==='api'&&a[1]==='repos/{owner}/{repo}')){if(mode!=='pull')fail();console.log('{"html_url":"https://github.com/fixture/project","full_name":"fixture/project","default_branch":"main"}')}else if(a[0]==='api'&&a[1]==='graphql')fail();else process.exit(1);\n`, { mode: 0o700 })
   process.env.GH_PATH = binary
   const tools = pullRequestTools({ git, place: async () => ({ folder: repo, repositories: [{ name: "repo", root: repo, startedFrom: null }] }), changed: () => { throw new Error("A limited request cannot publish a change") } })
   registerPullRequestTools(server, tools, () => "fixture", () => true)
@@ -86,6 +86,27 @@ try {
       else {
         assert.ok(status.repoLookup, `GitHub ${mode} reads as a lookup that failed`)
         assert.doesNotMatch(reason, /gh auth login|Sign in/, "a failed lookup never asks the person to sign in")
+      }
+    } finally { await each.stop() }
+  }
+  // gh signed in but unable to read its token (a locked Keychain) asks GitHub with none, which answers "Requires
+  // authentication": not a sign-in to redo, not a rate limit; the one thing that fixes it, and a retry. A token GitHub
+  // refused ("Bad credentials") is one to sign in again for.
+  for (const [mode, locked] of [["locked", true], ["refused", false]] as const) {
+    await writeFile(state, mode)
+    const each = new HostStopping()
+    try {
+      const before = Date.now()
+      const status = await each.run(() => githubStatus(repo))
+      const reason = pullSetupReason(status) ?? ""
+      assert.equal(status.limited, undefined, `${mode}: never a rate limit`)
+      if (locked) {
+        assert.ok(status.locked && status.locked.until >= before + 60_000, "a locked sign-in is asked about again in a minute")
+        assert.match(reason, /Keychain is locked/)
+        assert.doesNotMatch(reason, /gh auth login|rate limit/)
+      } else {
+        assert.equal(status.locked, undefined)
+        assert.match(reason, /gh auth login/, "a token GitHub refused is one to sign in again for")
       }
     } finally { await each.stop() }
   }

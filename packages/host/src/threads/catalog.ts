@@ -31,6 +31,7 @@ import { ReaderHistory } from "./reader-history.js"
 import type { SessionReaderHistory } from "../contracts/session-reader.js"
 import { syncdLogPath } from "@mako/sessions/process-log"
 import {
+  savedNativeRows,
   connectDaemon,
   connectDaemonPort,
   daemonMemoryUnsafe,
@@ -97,7 +98,7 @@ import {
 import type { ExternalThreadActivity, HostEvent } from "../contracts/host-events-boot.js"
 import type { FileContents, FileReadPurpose } from "../contracts/git-workspace-search.js"
 import type { ThreadFileContext } from "../contracts/conversation-session.js"
-import { internalReviewSession, listedAsThread, THREAD_LIST_CAP, threadList, unlistedThreadSessions } from "../contracts/thread-list.js"
+import { coldHistoryRow, internalReviewSession, listedAsThread, THREAD_LIST_CAP, threadList, unlistedThreadSessions } from "../contracts/thread-list.js"
 import { listedUnderApex } from "../contracts/agents.js"
 
 const TEMPORARY_ROOTS = [
@@ -288,6 +289,12 @@ export interface ThreadCatalog {
   /** For Settings › Maintenance: each time the reader serving this host was adopted or lost, and why. */
   readerHistory(): SessionReaderHistory
   list(filter?: { cwd?: string; harness?: string }): ThreadRef[]
+  /** Account review sees duplicates beyond the rail cap, without placing anything on disk. */
+  reviewRows(paths?: ReadonlySet<string>): ThreadRef[]
+  /** Already placed native Sessions, without the sidebar limit or any new placements. */
+  retentionRows(): ThreadRef[]
+  /** A reference needs every exact match, even a conflicting row past the rail's cap. */
+  referenceRows(harness: string, id: string): ThreadRef[]
   /**
    * The window's rail list, by the same rule the window applies to every push.
    * The cap is cut before rows are placed, so the rows past it that share a
@@ -368,10 +375,10 @@ export interface ThreadCatalog {
    */
   evictCold(sessions: readonly HeldQuery[], evict: boolean): Promise<ColdOutcome[]>
   /**
-   * The catalogued rows the sync window may take: each moved at or after `since`, and each other Session of a Thread
-   * one of those is in, placed in their Threads and Sessions; never cut to the rail's length.
+   * Candidates for the owner list, including older siblings and local Fins. A journal can also need an older
+   * singleton's path even though its native row doesn't qualify. Index those paths in the same pass.
    */
-  recent(since: string): ThreadRef[]
+  recent(since: string, paths?: Map<string, string>, kept?: Map<string, string>): ThreadRef[]
   /** A page of the copy another device keeps of a Session, at its records in the account (`SessionCatalog.copyPage`). */
   copyPage(link: RecordsLink, harness: string, nativeId: string, before: number | undefined, limit: number): Promise<CopyPage | null>
   /** Sends the sessions at `paths` to a remote store now and through to their newest, as a move hands them on (`SessionCatalog.sendRecords`). */
@@ -631,6 +638,8 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
   let stopNudges: (() => void) | undefined
   const providerActivity = new Map<string, ProviderActivitySession[]>()
   let emittedActivity = new Map<string, ExternalThreadActivity>()
+  // Only the rail sees this preview. Lookups, launches and sync wait for the serving reader's rows.
+  let preview: ThreadRef[] = []
   /** Daemon mode's synchronous view: filled once, patched by events. */
   const mirror = new Map<string, ThreadRef>()
   let activityIndex: ActivityIndex | null = null
@@ -1056,6 +1065,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
       if (signal.aborted || daemon !== client || hydrated || mirror.size) return
       activityIndex = null
       nativeFolders = null
+      preview = []
       for (const ref of refs) mirror.set(ref.path, ref)
       placeCatalog(refs)
       hostLog("threads", "catalog drawn from the last run's list", { sessions: mirror.size, ms: Math.round(performance.now() - started), kind })
@@ -1064,6 +1074,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
       await client.list({}, (refs) => {
         signal.throwIfAborted()
         if (daemon !== client) return
+        preview = []
         mirror.clear()
         activityIndex = null
         nativeFolders = null
@@ -1276,6 +1287,25 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     return true
   }
 
+  async function previewRail(identity: string, signal: AbortSignal): Promise<void> {
+    const started = performance.now()
+    const rows = await savedNativeRows(identity)
+    if (signal.aborted || daemon || catalog || mirror.size || !rows.length) return
+    const edges = threadEdges()
+    const recent = threadList(rows.filter((ref) => !edges?.childNative(ref.harness, ref.nativeId) && !internalReviewSession(withParent(ref, edges))))
+    const placed = threadStore?.savedPlacements(recent)
+    preview = recent.flatMap((ref) => {
+      const found = placed?.get(ref.path)
+      if (placed && !found) return []
+      const row = annotated(ref)
+      return [withParent(found ? { ...row, threadId: found.thread, sessionId: found.session } : row, edges)]
+    }).filter(listedAsThread)
+    if (preview.length) {
+      push()
+      hostLog("threads", "showing recent Threads while the reader starts", { rows: preview.length, ms: Math.round(performance.now() - started) })
+    }
+  }
+
   /**
    * Watch from this host: on a worker thread, or in-process when the worker
    * cannot start. Either way the renderer sees one catalog.
@@ -1291,6 +1321,9 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
         script: daemonScript(app),
         identity,
         start: !catalogReadOnly,
+        onStart: () => {
+          if (!mirror.size && !preview.length) void previewRail(identity, signal).catch(() => undefined)
+        },
         writer: deps.writer,
         onExit: (exit) => readers.note("exited", "shared", { pid: exit.pid, reason: exit.signal ? `signal ${exit.signal}` : `code ${exit.code}` }),
       })
@@ -1332,6 +1365,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     try {
       await source.prepare()
       signal.throwIfAborted()
+      preview = []
       catalog = source
       refreshFollowForReader(source)
       if (recordsLink) source.syncRecords(recordsLink)
@@ -1422,6 +1456,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     daemon = null
     daemonKind = null
     void stopCatalogWorker()
+    preview = []
     mirror.clear()
     activityIndex = null
     nativeFolders = null
@@ -1449,6 +1484,8 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
   function railThreads(
     filter: { cwd?: string; harness?: string } = {}
   ): ThreadRef[] {
+    if (preview.length) return preview.filter((ref) =>
+      (!filter.cwd || ref.cwd === filter.cwd) && (!filter.harness || ref.harness === filter.harness))
     const edges = threadEdges()
     const refs = catalogRefs(filter).filter((ref) => !edges?.childNative(ref.harness, ref.nativeId) && !internalReviewSession(withParent(ref, edges)))
     const listed = annotateAll(threadList(refs)).filter(listedAsThread)
@@ -1603,16 +1640,29 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     return outcomes
   }
 
-  function recentThreads(since: string): ThreadRef[] {
-    const refs = catalogRefs({})
-    const listed = annotateAll(refs.filter((ref) => (ref.updatedAt ?? "") >= since))
-    if (!threadStore || refs.length <= listed.length) return listed
-    // Each other Session of a Thread in the window: the window takes a Thread whole.
-    const missing = unlistedThreadSessions(listed, threadStore.groups())
-    if (!missing.size) return listed
-    const paths = new Set(listed.map((ref) => ref.path))
-    const companions = withThreadPlacements(refs.filter((ref) => !paths.has(ref.path) && (ref.updatedAt ?? "") < since))
-      .filter((ref) => ref.sessionId !== undefined && missing.has(ref.sessionId))
+  function recentThreads(since: string, paths?: Map<string, string>, kept?: Map<string, string>): ThreadRef[] {
+    const cutoff = Date.parse(since)
+    const recent: ThreadRef[] = []
+    const older: ThreadRef[] = []
+    for (const ref of catalogRefs({})) {
+      const status = emittedActivity.get(ref.path)?.status
+      if (Date.parse(ref.updatedAt ?? "") >= cutoff || status === "active" || status === "needs-input") recent.push(ref)
+      else older.push(ref)
+    }
+    const listed = annotateAll(recent)
+    if (!threadStore || !older.length) return listed
+    // Keep the index usable when only a journal moves. Placing a large cold catalog waits for the rail's slices.
+    const groups = new Set<string>(threadStore.groups().map(group => group.id))
+    const edges = threadEdges()
+    const companions: ThreadRef[] = []
+    for (const ref of withPlacedThreads(older)) {
+      if (ref.threadId && (groups.has(ref.threadId) || edges?.of(ref.threadId))) companions.push(ref)
+      else if (kept && coldHistoryRow(ref) && listedAsThread(ref)) kept.set(`${ref.harness}\n${ref.nativeId}`, ref.path)
+      else if (paths && !ref.archived && !ref.copyOnly && !ref.nativeArchived && !internalReviewSession(ref)) {
+        const key = `${ref.harness}\n${ref.nativeId}`
+        if (!paths.has(key)) paths.set(key, ref.path)
+      }
+    }
     return [...listed, ...annotateAll(companions)]
   }
 
@@ -1838,14 +1888,13 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     followedReader = null
   }
 
-  const transcriptArtifacts = new Map<
-    string,
-    { version: string; artifact: TranscriptArtifact }
-  >()
+  // The content can stay the same while the Session moves. Rebuild its note on every read.
+  type CachedTranscript = { version: string; artifact: Omit<TranscriptArtifact, "note"> }
+  const transcriptArtifacts = new Map<string, CachedTranscript>()
 
   function rememberTranscriptArtifact(
     key: string,
-    value: { version: string; artifact: TranscriptArtifact }
+    value: CachedTranscript
   ) {
     transcriptArtifacts.delete(key)
     transcriptArtifacts.set(key, value)
@@ -1860,21 +1909,28 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     path: string,
     upto?: MessageAnchor
   ): Promise<TranscriptArtifact | null> {
-    const known = listThreads().find((ref) => ref.path === path)
     const point =
       upto === undefined ? "all" : (upto.id ?? upto.at ?? String(upto.index))
     const cacheKey = `${path}:${point}`
     // A child agent can go on writing after its session last did, so its stamp is part of the transcript's.
     const listed = await threadChildren(path).catch(() => null)
     const children = listed?.children.map((child) => `${child.nativeId}:${child.state.kind}:${child.updatedAt ?? ""}`).join("|") ?? ""
-    const version = `${known?.bytes ?? "?"}:${known?.updatedAt ?? "?"}:${children}`
+    const row = catalogued(path)
+    const known = row && annotate(row)
+    const version = JSON.stringify([known?.harness, known?.nativeId, known?.identity, known?.sessionId, known?.revision, known?.bytes, known?.updatedAt, known?.title, children])
     // A path the list doesn't name (a child agent's transcript) has no stamp to tell a stale copy by.
     const cached = known ? transcriptArtifacts.get(cacheKey) : undefined
-    if (cached?.version === version && existsSync(cached.artifact.file))
-      return cached.artifact
+    const withNote = (artifact: CachedTranscript["artifact"], ref: ThreadRef): TranscriptArtifact => {
+      // A saved ref may still name a Session that this store did not place.
+      const placement = threadStore?.placedAlready([ref]).get(ref.path)
+      const source = placement && threadStore?.transcriptSource(placement.session)
+      return { ...artifact, note: transcriptNote(artifact.file, artifact, harnesses.label(ref.harness), source) }
+    }
+    if (known && cached?.version === version && existsSync(cached.artifact.file))
+      return withNote(cached.artifact, known)
 
     const opened = await openThread(path)
-    if (!opened) return null
+    if (!opened || (known && (threadIdentity(known) !== threadIdentity(opened.ref) || known.nativeId !== opened.ref.nativeId))) return null
     let index: number | undefined
     if (upto) {
       index = resolveAnchor(opened.entries, 0, upto, isReplyEntry)
@@ -1892,14 +1948,12 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
       harness,
       label: (id) => harnesses.label(id),
       ...thread.ref.title !== undefined && { title: thread.ref.title },
-      ...thread.ref.cwd !== undefined && { cwd: thread.ref.cwd },
       children: carried.children,
     })
     const file = await writeTranscript(transcriptsRoot(deps.userRoot), built)
-    const artifact: TranscriptArtifact = {
+    const artifact: CachedTranscript["artifact"] = {
       kind: "file",
       file,
-      note: transcriptNote(file, built, harness),
       harness: thread.ref.harness,
       turns: built.turns,
       digest: built.digest,
@@ -1907,7 +1961,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
       ...thread.ref.title !== undefined && { title: thread.ref.title },
     }
     rememberTranscriptArtifact(cacheKey, { version, artifact })
-    return artifact
+    return withNote(artifact, thread.ref)
   }
 
   function push(): void {
@@ -1925,6 +1979,38 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     daemonStatus,
     readerHistory,
     list: listThreads,
+    retentionRows() {
+      if (!threadsReady() || !threadStore) return []
+      const refs = daemon ? [...mirror.values()] : catalog?.list() ?? []
+      const placed = threadStore.placedAlready(refs)
+      const rows: ThreadRef[] = []
+      for (const ref of refs) {
+        const found = placed.get(ref.path)
+        if (found) rows.push({ ...ref, threadId: found.thread, sessionId: found.session })
+      }
+      return rows
+    },
+    reviewRows(paths) {
+      // Discovery already indexed the older paths. Resolving a few archive entries must
+      // not sort the entire catalog and annotate every workspace on each report.
+      const refs = !paths ? catalogRefs({}) : daemon
+        ? [...paths].flatMap(path => mirror.get(path) ?? [])
+        : (catalog?.list() ?? []).filter(row => paths.has(row.path))
+      const placed = threadStore?.placedAlready(refs)
+      const edges = threadEdges()
+      return refs.map(ref => {
+        const found = placed?.get(ref.path)
+        if (!found) return { ...ref, threadId: undefined, sessionId: undefined }
+        return withParent({ ...annotated(ref), threadId: found.thread, sessionId: found.session }, edges)
+      })
+    },
+    referenceRows(harness, id) {
+      const rows = daemon ? mirror.values() : (catalog?.list({ harness }) ?? [])
+      const matches: ThreadRef[] = []
+      for (const row of rows)
+        if (row.harness === harness && (row.identity === id || row.nativeId === id)) matches.push(row)
+      return annotateAll(matches)
+    },
     rail: railThreads,
     ref: catalogRef,
     thread: catalogThread,

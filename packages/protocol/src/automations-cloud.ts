@@ -5,8 +5,9 @@ import { nextCron, parseCron } from "./automations-cron.js"
 /**
  * An automation between a Mac and its Mako account: what a Mac registers, what the account fires and records, and what
  * a run's agent may read of the event that started it. The definition stays the person's, in the project's
- * `.mako/automations.json`, and whether it's on stays on their Mac; a Mac registers each automation that's on and has a
- * trigger the account holds (a schedule, or a GitHub, Slack, Linear, Sentry or signed webhook event). The account fires
+ * `.mako/automations.json`. Whether it's on is one switch for the whole account (`SWITCHES_PATH`), the same on every
+ * device; a Mac registers each automation that's on and has a trigger the account holds (a schedule, or a GitHub,
+ * Slack, Linear, Sentry or signed webhook event). The account fires
  * it, decides who runs it (`placeOrder`: its preferred place, else another of the person's devices, else the cloud,
  * else it waits, as its `away` order says) and records each run under its client key, `automation:<id>:<occurrence>`,
  * so a repeat anywhere reaches the same run, and neither side runs one the other claimed.
@@ -20,11 +21,12 @@ import { nextCron, parseCron } from "./automations-cron.js"
  *   - `POST /claim` `{ project, id, occurrence, cause }` claims an occurrence before the device runs it: 200
  *     `{ ok: true, run }`, or 409 `{ ok: false, run, why }` with the run that holds it.
  *   - `POST /decline` `{ project, id, occurrence, why }` declines one offered to the device.
+ *   - `GET /switches` and `PUT /switches`: every automation's one switch, read and set (`SWITCHES_PATH`).
  *   - `POST /hooks` `{ name, provider, secret?, rotate? }` makes or rotates a hook: `{ hook, secret?, url }`, the secret
  *     shown this once.
  *
  * And on the account's stream, `{ type: "automations-changed", seq }` (`account-events.ts`) says runs changed up to
- * `seq`: a device reads `/runs` on from its last then, its poll kept as the fallback.
+ * `seq`, or a switch did: a device reads `/switches`, and `/runs` on from its last, then, its poll kept as the fallback.
  */
 
 export const AUTOMATIONS_PATH = "/v1/automations"
@@ -155,8 +157,69 @@ export function graceWords(ms: number): string {
   return ms < HOUR_MS ? `${Math.round(ms / MINUTE_MS)} min` : `${Math.round(ms / HOUR_MS)} h`
 }
 
+/** A person's approved address. IDs, never handles, scope both the senders and where a reply may go. */
+const ExternalId = z.string().regex(/^[A-Za-z0-9._-]{1,120}$/)
+export const ExternalAddressSchema = z.lazy(() => z.strictObject({
+  service: z.enum(["github", "linear", "slack"]),
+  installation: ExternalId,
+  /** Repository ID, team ID or channel ID. */
+  scope: ExternalId,
+  actors: z.array(ExternalId).min(1).max(64),
+  apex: z.uuid(),
+  delegates: z.array(z.uuid()).max(8).optional(),
+}))
+export type ExternalAddress = z.infer<typeof ExternalAddressSchema>
+
+/** Only an isolated Fin here can take one. An older account must refuse the dedicated registration path. */
+export function externalTrigger(address: ExternalAddress, trigger: { kind: string; event?: string }): boolean {
+  return trigger.kind === address.service && (trigger.kind === "github" ? trigger.event === "issue_comment"
+    : trigger.kind === "linear" ? trigger.event === "comment" : trigger.event === "message" || trigger.event === "mention")
+}
+
+const ExternalTurnSchema = z.lazy(() => z.strictObject({ conversation: z.uuid(), request: z.uuid() }))
+/** The destination is exactly the source conversation. No private reply text travels with a run or a work receipt. */
+export const ExternalRequestSchema = z.lazy(() => z.strictObject({
+  account: z.uuid(),
+  id: z.uuid(),
+  service: z.enum(["github", "linear", "slack"]),
+  installation: ExternalId,
+  scope: ExternalId,
+  actor: ExternalId,
+  destination: ExternalId,
+  owner: z.uuid(),
+  /** Once claimed this stays the Apex that started the Fin, even if responsibility moves. */
+  executor: z.uuid().optional(),
+  turn: ExternalTurnSchema.optional(),
+  work: z.enum(["accepted", "claimed", "running", "stopping", "cancelled", "finished", "failed", "uncertain"]),
+  reply: z.discriminatedUnion("state", [
+    z.strictObject({ state: z.literal("owed") }),
+    z.strictObject({ state: z.literal("uncertain"), attempt: z.uuid() }),
+    z.strictObject({ state: z.literal("confirmed"), attempt: z.uuid(), post: ExternalId }),
+  ]),
+}))
+export type ExternalRequest = z.infer<typeof ExternalRequestSchema>
+
+/** The account authenticates the device. Every decision compares the current row sequence and request ID. */
+export const ExternalDecisionSchema = z.lazy(() => z.strictObject({
+  project: z.string().min(1).max(4096),
+  id: CloudAutomationIdSchema,
+  occurrence: z.string().min(1).max(200),
+  request: z.uuid(),
+  seq: z.number().int().positive(),
+  action: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("receipt"), turn: ExternalTurnSchema, work: z.enum(["running", "cancelled", "finished", "failed"]) }),
+    z.strictObject({ kind: z.literal("stop") }),
+    z.strictObject({ kind: z.literal("assign"), apex: z.uuid() }),
+    z.strictObject({ kind: z.literal("reply"), text: z.string().trim().min(1).max(3000) }),
+  ]),
+}))
+export type ExternalDecision = z.infer<typeof ExternalDecisionSchema>
+export const ExternalClaimSchema = z.lazy(() => z.strictObject({ request: z.uuid(), seq: z.number().int().positive(), fingerprint: z.string().min(1).max(80) }))
+export type ExternalClaim = z.infer<typeof ExternalClaimSchema>
+
 /** One automation as a Mac registers it with the account. */
 export const CloudAutomationSchema = z.lazy(() => z.object({
+  address: ExternalAddressSchema.optional(),
   /**
    * The project's stable key: its GitHub repository and the folder in it (`github.com/<owner>/<name>[/<folder>]`),
    * never a path on one Mac, so two Macs with the same project register one automation. Echoed back on each run.
@@ -180,7 +243,7 @@ export const CloudAutomationSchema = z.lazy(() => z.object({
     access: z.string().min(1).max(40).default("edits"),
     /**
      * The preferred place: `cloud`, `device:<name>` (a device of the person's by its name), or `here`: the device that
-     * turned it on first, of those that registered it (the earliest `enabledAt`).
+     * turned it on (its switch's), else the one that did first of those that registered it (the earliest `enabledAt`).
      */
     place: z.string().min(1).max(120).default("here"),
     /** The first word for `away`, nearest it (`whenAwayWord`): what an account from before `away` reads. */
@@ -234,10 +297,11 @@ export const OccurrenceStatusSchema = z.enum(["offered", "device", "queued", "st
 export type OccurrenceStatus = z.infer<typeof OccurrenceStatusSchema>
 
 /**
+ * Version 3 carries addressed work. An older reader never gets an executable offer or its external event.
  * The runs feed's version a Mac reads (`GET /runs?v=`). 2: `missed` and `placedBecause`. A reader without it gets
  * `runForReader`'s run: a missed one as `skipped`, saying why.
  */
-export const AUTOMATIONS_RUNS_VERSION = 2
+export const AUTOMATIONS_RUNS_VERSION = 3
 
 /**
  * Why an occurrence went where it went, the step of its order that took it:
@@ -262,6 +326,7 @@ export type Placement = z.infer<typeof PlacementSchema>
 
 /** One occurrence as the account keeps it and a Mac reads it (`GET /runs`). Read leniently: a newer field is passed over. */
 export const CloudRunSchema = z.lazy(() => z.object({
+  external: ExternalRequestSchema.optional(),
   /** The account's sequence: a Mac reads on from the last it took. */
   seq: z.number().int().positive(),
   project: z.string(),
@@ -306,6 +371,10 @@ export const CloudRunsSchema = z.lazy(() => z.object({ runs: z.array(CloudRunSch
  * since that reader's schema has no `missed`. What the account sends each Mac.
  */
 export function runForReader(run: CloudRun, version: number | undefined): CloudRun {
+  if (run.external && (version ?? 1) < 3) {
+    const { external: _external, event: _event, ...rest } = run
+    return { ...rest, status: "skipped", why: "Update Mako to handle external requests." }
+  }
   if ((version ?? 1) >= 2 || run.status !== "missed") return run
   const { placedBecause, ...rest } = run
   const grace = placedBecause?.graceMs
@@ -447,8 +516,80 @@ function randomMarker(): string {
   return `<<<EVENT-${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}>>>`
 }
 
-/** The account's word that its automations' runs changed, up to `seq`. */
+/** The account's word that its automations' runs changed, up to `seq`, or one of its switches. */
 export const AutomationsChangedEventSchema = z.lazy(() => z.object({ type: z.literal("automations-changed"), seq: z.number().int().positive() }))
+
+/**
+ * An automation's one switch, for every device of the account: on or off is the automation's, never a device's.
+ *
+ * `GET SWITCHES_PATH` answers `{ switches: StandingSwitch[] }`; `PUT SWITCHES_PATH` with an `AutomationSwitch` answers the
+ * `StandingSwitch` that stands after it, which is the one sent or a later decision made elsewhere (`switchStands`).
+ * Every host mirrors them. Off, the account drops every device's registration and refuses a new one, so nothing runs
+ * it, not even a device that was away when it was turned off. An account from before them answers 404, and each device
+ * then keeps its own as it did.
+ */
+export const SWITCHES_PATH = `${AUTOMATIONS_PATH}/switches`
+/** The most switches one account keeps; those of deleted automations go first, then the longest unchanged. */
+export const SWITCHES_MAX = 500
+
+export const AutomationSwitchSchema = z.lazy(() => z.object({
+  /** As its registration names it: a GitHub repository's key, `user:`, or `device:<id>/<hash>` for a folder with no repository. */
+  project: z.string().min(1).max(4096),
+  id: CloudAutomationIdSchema,
+  name: z.string().trim().min(1).max(120),
+  on: z.boolean(),
+  /** When it was decided. The account never keeps one from its future. */
+  at: z.number().int().nonnegative(),
+  /**
+   * `decision`: the person's (or a pause after failures). `kept`: what a device had when its Mako first shared its
+   * switches. `default`: a default Mako turned on by itself on a new device, which never overrides anything.
+   */
+  by: z.enum(["decision", "kept", "default"]),
+  /** The definition the person approved, so the same one is approved on every device. */
+  fingerprint: z.string().min(1).max(80).optional(),
+  /** On, but stopped after failures in a row, everywhere, until it's turned on again. */
+  paused: z.object({ reason: z.string().max(1000), at: z.number().int().nonnegative() }).optional(),
+  /** It was deleted: off, and listed nowhere. */
+  gone: z.literal(true).optional(),
+  /** Whether the device deciding has the automation itself: one that does becomes its `here` as it's turned on. */
+  here: z.boolean(),
+  /** The deciding device's name, as the person named it. Its id is its sign-in's. */
+  device: z.string().min(1).max(120).optional(),
+}))
+export type AutomationSwitch = z.infer<typeof AutomationSwitchSchema>
+
+const SwitchDeviceSchema = z.lazy(() => z.object({ id: z.string(), name: z.string().optional() }))
+/** A switch as the account keeps it and a device reads it. Read leniently: a newer field is passed over. */
+export const StandingSwitchSchema = z.lazy(() => z.object({
+  project: z.string(),
+  id: z.string(),
+  name: z.string(),
+  on: z.boolean(),
+  at: z.number(),
+  by: z.enum(["decision", "kept", "default"]).catch("decision"),
+  fingerprint: z.string().optional(),
+  paused: z.object({ reason: z.string(), at: z.number() }).optional(),
+  gone: z.literal(true).optional(),
+  /** The one device that runs it while it can, while it's on: the others leave its runs to the account. */
+  home: SwitchDeviceSchema.optional(),
+}))
+export type StandingSwitch = z.infer<typeof StandingSwitchSchema>
+export const StandingSwitchesSchema = z.lazy(() => z.object({ switches: z.array(StandingSwitchSchema) }))
+
+type SwitchDecision = Pick<AutomationSwitch, "on" | "at" | "by" | "paused">
+
+/**
+ * Whether `next` takes the place of the switch that stands. The latest decision does. What devices had before they
+ * shared one: on wins over off, since it was running, and of two on the earlier stands, so it keeps running where it
+ * was. A default never replaces anything, and a pause never turns on what's off.
+ */
+export function switchStands(was: SwitchDecision | undefined, next: SwitchDecision): boolean {
+  if (!was) return true
+  if (next.by === "default") return false
+  if (next.by === "kept") return was.by === "default" || (was.by === "kept" && next.on && (!was.on || next.at < was.at))
+  if (next.paused && !was.on) return false
+  return was.by !== "decision" || next.at >= was.at
+}
 
 /**
  * The pull requests the person's Threads opened, as the account keeps them for Fix failing checks: each Thread's host

@@ -1,7 +1,7 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, mkdir, readFile, realpath, rename, rm, rmdir, symlink, utimes, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, rmdir, stat, symlink, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git } from "@mako/git"
@@ -76,11 +76,28 @@ try {
     // Actual global Thread records and read-only journals, including a top-level Thread with no Fin edge.
     const dataRoot = join(root, "host"), id = randomUUID()
     let snapshot = { ...auditSnapshot(0, "fixture", 0, 0), session: { ...auditSnapshot(0, "fixture", 0, 0).session, id, status: "closed" as const, connection: "disconnected" as const } }
-    const journal = new LiveJournal(join(dataRoot, "conversations"), id)
+    const journals = join(dataRoot, "conversations")
+    const file = join(journals, id + ".sqlite")
+    const original = new LiveJournal(journals, id)
     try {
-      journal.commit(snapshot)
-      const placed = store.registerJournal({ conversationId: id, createdAt: 1, harness: "codex", bindings: [] }, { kind: "service", name: "migration" })
-      const state = new WorktreeThreadState({ store, dataRoot })
+      original.commit(snapshot)
+    } finally { await original.close() }
+    const placed = store.registerJournal({ conversationId: id, createdAt: 1, harness: "codex", bindings: [] }, { kind: "service", name: "migration" })
+    const state = new WorktreeThreadState({ store, dataRoot })
+    const old = new Date(Date.now() - 10 * 86_400_000)
+    await utimes(file, old, old)
+    await writeFile(file + "-wal", "", { flag: "wx" })
+    const written = (await stat(file)).mtimeMs
+    assert.equal(state.quietSince(placed.thread), written, "opening an idle journal can leave a new empty WAL without any work")
+    assert.equal(state.finished(placed.thread), written, "checking again must not postpone retirement")
+    const journal = new LiveJournal(journals, id)
+    try {
+      const first = snapshot
+      snapshot = { ...first, revision: first.revision + 1, requests: [{ id: "done", text: "fixture", createdAt: Date.now(), status: "completed", attachments: [] }] }
+      journal.commit(snapshot, first)
+      const wal = await stat(file + "-wal")
+      assert.ok(wal.size > 0 && wal.mtimeMs > written)
+      assert.ok(state.quietSince(placed.thread)! >= wal.mtimeMs, "a fresh commit keeps its Thread local before checkpoint")
       assert.ok(state.finished(placed.thread) !== undefined, "an ended top-level Thread qualifies without a Shiver or Fin edge")
       assert.ok(state.quietSince(placed.thread) !== undefined, "a settled local journal can age out registered scratch")
       const active = new WorktreeThreadState({ store, dataRoot, busy: () => true })
@@ -110,12 +127,13 @@ try {
   let users: string[] = [], open: string[] = []
   let remoteProof = false, blocked: string | null = "dirty", ignored = [".env.local"]
   let head = "a", reads = 0, fetches = 0, invalidated = 0, failInvalidation = false, failOpen = false
+  let archived = false, snapshots = 0
   let onUse: (() => Promise<void>) | undefined
   const removed: string[] = []
   const retention = new WorktreeRetention({
     file: join(root, "settings.json"), root: join(root, "checkouts"), worktrees: () => rows,
-    finished: () => finished, using: async () => { await onUse?.(); return users },
-    openFiles: async () => { if (failOpen) throw new Error("unknown files"); return open },
+    finished: () => finished, archived: () => archived, using: async () => { await onUse?.(); return users },
+    openFiles: async () => { snapshots++; if (failOpen) throw new Error("unknown files"); return open },
     repository: async (_row, refresh) => { reads++; await refresh("common"); return { head, blocked, remote: remoteProof, ignored } },
     fetch: async () => { fetches++ },
     remove: async p => { removed.push(p) },
@@ -129,17 +147,26 @@ try {
   assert.equal(dirty.skip, null)
   assert.equal(dirty.packageSkip, null)
   assert.equal(dirty.packages.length, 1, "recent dirty/unpushed checkout still has a reinstallable package candidate")
-  assert.equal(dirty.checkoutSkip, "dirty")
+  assert.match(dirty.checkoutSkip ?? "", /Thread finished within 7 days/)
+  assert.equal(reads, 0, "a recent Thread needs no Git inspection in preview")
   const before = reads
   await run()
   assert.equal(reads, before, "preview mode does no automatic scans/fetches")
+  archived = true
+  const beforeHot = snapshots
+  const hot = (await run()).checkouts[0]!
+  assert.match(hot.skip ?? "", /Thread finished within 7 days/)
+  assert.deepEqual(hot.packages, [], "the default pass leaves a recent archive's installs alone")
+  assert.equal(snapshots, beforeHot, "an all-recent default pass needs no open-file snapshot")
+  assert.equal(reads, before)
+  archived = false
   finished = undefined
   assert.match((await plan()).skip ?? "", /not finished|unknown/)
   finished = now
   users = ["provider"]
   assert.match((await plan()).skip ?? "", /open/)
   users = []
-  open = [join(path, "node_modules", "example", "index.js")]
+  open = [...Array.from({ length: 1_024 }, (_, index) => join(root, "elsewhere", String(index))), join(path, "node_modules", "example", "index.js")]
   assert.match((await plan()).skip ?? "", /open/, "an open file protects packages even when process cwd is elsewhere")
   open = []
   failOpen = true
@@ -148,9 +175,26 @@ try {
   rows.push({ ...rows[0]!, thread: other })
   assert.match((await plan()).skip ?? "", /Shared/)
   rows.pop()
+  if (process.platform === "win32") {
+    const alias = path.toUpperCase().replaceAll("\\", "/")
+    rows.push({ ...rows[0]!, thread: other, path: alias })
+    const shared = (await retention.preview()).checkouts
+    assert.equal(shared.length, 2)
+    assert.match(shared.find(row => row.path === path)?.skip ?? "", /Shared/, "another spelling still holds the native checkout")
+    assert.match(shared.find(row => row.path === alias)?.skip ?? "", /Shared|outside its owned root or uses a link/, "the alias is also held")
+    rows.pop()
+    await retention.configure({ mode: "packages", days: 7, kept: [alias] })
+    assert.match((await plan()).skip ?? "", /Explicitly kept/)
+  }
   await retention.configure({ mode: "packages", days: 7, kept: [path] })
   assert.match((await plan()).skip ?? "", /Explicitly kept/)
   await configure("packages")
+  let inspections = 0
+  onUse = async () => { if (++inspections === 2) open = [join(path, "source.ts")] }
+  assert.match((await run()).checkouts[0]!.skip ?? "", /conditions changed/, "a handle opened after planning still protects the install")
+  assert.equal(invalidated, 0)
+  onUse = undefined
+  open = []
   const gitBeforePackages = reads, fetchBeforePackages = fetches
   await Promise.all([run(), run()])
   assert.equal(invalidated, 1)
@@ -167,27 +211,39 @@ try {
   await mkdir(join(path, ".venv"))
   await writeFile(join(path, ".venv", "pyvenv.cfg"), "FIXTURE=1")
   assert.equal((await plan()).packages.length, 2)
+  finished = 1
+  const old = new Date(now - 8 * 86400000)
+  await utimes(join(path, "source.ts"), old, old)
+  assert.match((await plan()).checkoutSkip ?? "", /checkout changed within 7 days/)
+  assert.equal(reads, 0, "a recently created checkout needs no Git inspection either")
+  rows = rows.map(row => ({ ...row, createdAt: 1 }))
+  assert.equal((await plan()).checkoutSkip, "dirty")
   blocked = null
   assert.match((await plan()).checkoutSkip ?? "", /not reachable/)
   remoteProof = true
   await writeFile(join(path, ".env.local"), "PRIVATE_FIXTURE=1")
+  await utimes(join(path, ".env.local"), old, old)
   assert.match((await plan()).checkoutSkip ?? "", /Ignored private/)
   await configure("checkout")
   await run()
   assert.equal(await readFile(join(path, ".env.local"), "utf8"), "PRIVATE_FIXTURE=1")
   assert.deepEqual(removed, [])
   await rm(join(path, ".env.local")); ignored = []
+  const beforeRecent = reads
+  await utimes(join(path, "source.ts"), new Date(now), new Date(now))
   assert.match((await plan()).checkoutSkip ?? "", /within 7 days/)
-  finished = 1
-  rows = rows.map(row => ({ ...row, createdAt: 1 }))
-  const old = new Date(now - 8 * 86400000)
+  assert.equal((await run()).repositoryFetches, 0)
+  assert.equal(reads, beforeRecent, "a recent file keeps the checkout before Git or fetch")
+  assert.deepEqual(removed, [])
   await utimes(join(path, "source.ts"), old, old)
   const eligible = await retention.preview()
   assert.equal(eligible.checkouts[0]!.checkoutSkip, null)
   assert.equal(eligible.repositoryFetches, 0, "Settings preview never fetches or prunes, even when it evaluates remote reachability")
   const beforeAutomaticFetch = fetches
+  const beforeAutomaticReads = reads
   await run()
   assert.deepEqual(removed, [path])
+  assert.equal(reads - beforeAutomaticReads, 4, "both Git proofs run in the plan and again before checkout removal")
   assert.equal(fetches - beforeAutomaticFetch, 1, "the automatic checkout pass still refreshes each repository only once")
 
   // Rechecks preserve ownership and physical install identity without gating packages on Git changes.
@@ -215,13 +271,22 @@ try {
   assert.match((await run()).checkouts[0]!.skip ?? "", /Another retirement/)
   await rmdir(join(root, "settings.json.lock"))
   await rm(join(path, "node_modules"), { recursive: true })
-  await symlink(join(root, "replaced-install"), join(path, "node_modules"))
+  // A directory junction exercises the shared-install guard on Windows without elevated link privileges.
+  const shared = join(root, "replaced-install")
+  const sentinel = join(shared, "keep.txt")
+  await writeFile(sentinel, "shared")
+  await symlink(shared, join(path, "node_modules"), process.platform === "win32" ? "junction" : "dir")
   assert.match((await plan()).packageSkip ?? "", /shared or linked/)
   await rm(join(path, "node_modules"))
+  assert.equal(await readFile(sentinel, "utf8"), "shared")
   uses = 0
   onUse = async () => { if (++uses === 2) finished = undefined }
   assert.match((await plan()).skip ?? "", /resumed/)
-  onUse = undefined
-  retention.close()
+  finished = now
+  const beforeClose = reads
+  onUse = async () => { retention.close() }
+  await assert.rejects(retention.preview(), /host is stopping/, "closing during a Settings preview cancels it before Git inspection")
+  assert.equal(reads, beforeClose)
+  await assert.rejects(retention.items(), /host is stopping/, "storage cannot start a new scan while the host drains")
   console.log("worktree retention: independent immediate packages; global/top-level Thread records; remote/current/detached HEAD; fetch cache; private data; open files; identity/resumption/claim/failure controls passed")
 } finally { await rm(root, { recursive: true, force: true }) }

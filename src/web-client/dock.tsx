@@ -1,3 +1,4 @@
+import { useCloudHold } from "@/state/cloud-recovery"
 import { use, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { useAccountList } from "./account-list"
 import { PartOfApexLine } from "@/components/apexes/part-of-apex"
@@ -16,7 +17,7 @@ import { latestPendingQuestion, activeInputQuestions, type LiveInputQuestion } f
 import type { LivePermissionRequest, PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { bareCommand, identifyTool } from "@mako/sessions/tool-identity"
 import { PromptQueue } from "@/components/composer/prompt-queue"
-import { useCopyLine, useReadingCopy, WAITING_PLACEHOLDER } from "@/components/composer/copy-notice"
+import { useCopyLine, WAITING_PLACEHOLDER } from "@/components/composer/copy-notice"
 import { QuietDeviceLine } from "./quiet-line"
 import type { QueueTarget } from "@/state/acp-queue"
 import { beginQueuedEdit, cancelQueuedEdit, editStanding, endQueuedEdit, heldMessage, markQueuedEditLoaded, queuedBody, queuedEditKey, saveQueuedEdit, useEditStanding, useQueuedEdit } from "@/state/queued-edit"
@@ -116,13 +117,13 @@ export interface SendElsewhere {
 }
 
 export function WebDock({ conversation, harness, target, draftKey, away, jump, reconnect, elsewhere, sendsTo }: DockProps) {
+  const held = useCloudHold(conversation)
   const ask = useAsk()
   // Its own ask goes first. While the Shiver card is drawn, a Fin's ask lives there; the dock keeps only this Thread's own asks, plus one line when the card has scrolled away.
   const threadId = useAcp((state) => state.conversations[conversation]?.threadId)
   const card = useShiverCardVisible(threadId)
   const finAsks = useThreadAsks(threadId).filter(ask => !ask.limit?.waiting)
   const fin = ask || card !== null ? undefined : finAsks[0]
-  const typedFin = fin !== undefined && fin.ask.kind !== "approval"
   const running = useAcp((state) => {
     const live = activeLiveAcp(state)
     return live?.session.status === "running" || live?.session.status === "starting"
@@ -137,6 +138,7 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
   const [sure, setSure] = useState(false)
   const asksFirst = elsewhere && !sure ? elsewhere : undefined
   const addressee = useAddressee((state) => state.to[conversation])
+  const answering = !addressee && ask?.kind === "question"
   const leads = useLeadsFins(threadId)
   // "Part of <Apex>": the Thread's Mac's word on where it belongs, one tap to file it there.
   // A terminal's session this page hasn't read yet names its Thread only on its row.
@@ -144,10 +146,9 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
   const partOf = useApexOffer(leads ? undefined : (threadId ?? listedThread))
   const switchTo = useSwitchTo(conversation)
   const send = async (text: string, attachments: PromptAttachment[], id: string): Promise<boolean> => {
-    // A question waiting: the words are its answer, not a message.
-    if ((ask?.kind === "question" || typedFin) && attachments.length === 0 && typed.current?.(text)) return true
     // Written to one of an Apex's Fins: it goes there straight, under the message's ID, so a retry delivers it once.
     if (addressee) return Boolean(await sendDirect(conversation, addressee, id, text, attachments))
+    if (answering && attachments.length === 0 && typed.current?.(text)) return true
     // Comments on a turn's lines waiting in this Session's draft go with it, as its context, marked with its ID
     // while it goes, so a reload never sends them twice (`review-notes.ts`).
     // Another harness chosen for it (its chip, or a move's Use <harness>): the Thread goes on there with these words.
@@ -169,17 +170,17 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
   const editing = useEditingQueued(draftKey, send, steering)
   // Read from its Mac's copy while that Mac is off: a message waits in the account for it, its words alone, so nothing
   // to attach and no choices to make here, as on the desk.
-  const waits = useReadingCopy() !== null
   // Its Mac off, what it is and what brings it back, over the words, as the desk's notice says it.
   const copyLine = useCopyLine()
+  const waits = Boolean(copyLine)
   const quiet = copyLine?.line
   // Where the line over the field names the Session, the placeholder doesn't say its harness again.
   const whom = sendsTo ? "" : ` ${harness}`
-  const placeholder = ask?.kind === "question" || typedFin ? "Tap an answer above, or type your own" : addressee ? `Message ${addressee.title}` : waits ? WAITING_PLACEHOLDER : switchTo ? `Reply — moves this conversation to ${webHarnessLabel(switchTo)}` : running ? (steering.canSteer && steerByDefault ? `Steer${whom}` : `Queue${sendsTo ? "" : ` for ${harness}`}`) : leads ? `Ask anything, or @ a ${FIN_WORD}` : "Ask anything"
+  const placeholder = answering ? "Tap an answer above, or type your own" : addressee ? `Send a note to ${addressee.title}` : copyLine?.draftOnly ? `Draft a message until ${copyLine.device} reconnects` : waits ? WAITING_PLACEHOLDER : switchTo ? `Reply — moves this conversation to ${webHarnessLabel(switchTo)}` : running ? (steering.canSteer && steerByDefault ? `Steer${whom}` : `Queue${sendsTo ? "" : ` for ${harness}`}`) : leads ? `Ask anything, or @ a ${FIN_WORD}` : "Ask anything"
   return (
     <div className="web-dock shrink-0" data-asking={ask ? ask.kind : fin ? "fin" : undefined}>
       <div aria-hidden className="web-dock-fade" />
-      <StatusCapsule conversation={conversation} cloudThread={target.cloudThread} asking={Boolean(ask ?? fin)} away={away} jump={jump} reconnect={reconnect} />
+      {!held && <StatusCapsule conversation={conversation} cloudThread={target.cloudThread} asking={Boolean(ask ?? fin)} away={away} jump={jump} reconnect={reconnect} />}
       {/* Answered, an ask leaves into the composer and the transcript comes down into its room (`exit.tsx`). */}
       <ExitScene scene={conversation}>
         {ask ? (
@@ -190,7 +191,7 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
         {card !== null ? <FinsNeedYou thread={threadId} compact /> : null}
         {fin ? (
           <Exit key={`${fin.fin}:${fin.ask.id}`} id={`fin-ask:${fin.fin}:${fin.ask.id}`} transcript>
-            <FinAskCard apex={conversation} ask={fin} more={finAsks.length - 1} answerTyped={answerTyped} />
+            <FinAskCard apex={conversation} ask={fin} more={finAsks.length - 1} />
           </Exit>
         ) : null}
       </ExitScene>
@@ -202,7 +203,7 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
             <li key={message.id} className="web-unsent">
               <p className="min-w-0 flex-1 truncate text-ui">{message.text}</p>
               <span className="shrink-0 text-label text-negative">Not sent</span>
-              <button type="button" className="web-quiet-button web-unsent-action" onClick={() => void retryUnsent(target, message.id)}>
+              <button type="button" className="web-quiet-button web-unsent-action" disabled={!!held} onClick={() => void retryUnsent(target, message.id)}>
                 Retry
               </button>
               <button type="button" aria-label="Discard this message" className="web-icon-button size-9" onClick={() => dropUnsent(message.id)}>
@@ -224,7 +225,8 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
             key={draftKey}
             draftKey={draftKey}
             placeholder={placeholder}
-            running={running}
+            sendable={!held && !copyLine?.draftOnly}
+            running={running && !held}
             stopping={canceling}
             onStop={() => void acp.cancel()}
             stopFor={conversation}
@@ -232,11 +234,11 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
             onWrite={target.cloudThread ? () => void wakeThread(target.cloudThread!, conversation) : undefined}
             onUnsent={(message: Outgoing) => keepUnsent({ ...message, conversation })}
             // A question is answered in words: nothing to attach, and the hint gets the room.
-            attach={ask?.kind !== "question" && !typedFin && !waits}
-            // A question waiting, its own or a Fin's: typed words are its answer, which a send takes; nothing steers past it.
+            attach={!answering && !waits}
+            // The Thread's own question can take typed words. Fin cards have a separate field for each answer.
             // A message onto another harness is the switch itself: nothing steers the turn it leaves.
-            steering={ask?.kind === "question" || typedFin || addressee || switchTo ? undefined : steering}
-            answering={ask?.kind === "question" || typedFin}
+            steering={answering || addressee || switchTo ? undefined : steering}
+            answering={answering}
             straight={Boolean(addressee)}
             editing={editing.current}
             waiting={switching ? "Switching access…" : undefined}
@@ -343,6 +345,7 @@ function useEditingQueued(draftKey: string, send: (text: string, attachments: Pr
         // The words the person changed, before what Mako appended to them, which goes as it was.
         const words = text + edit.expectedText.slice(body.length)
         const now = editStanding(edit)
+        if (now.kind === "missing") return false
         if (now.kind === "sent" || now.kind === "removed") {
           const files = heldMessage(edit)?.attachments ?? []
           const id = crypto.randomUUID()
@@ -460,6 +463,7 @@ function AgentAskCard({ ask, conversation, harness }: { ask: AgentAsk; conversat
       </div>
       {fields ? (
         <WebVariablesFields
+          key={JSON.stringify([conversation, ask.id])}
           provide={fields}
           allow="Provide"
           keep="Not now"

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
+import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 
 // Settings › Maintenance from `scripts/storage-check.html` (src/dev/storage-check.tsx), light and dark: the parts as
 // measured, the line Free up space leaves, and the warning on a disk under the line. The fixture is built once and
@@ -38,6 +39,7 @@ try {
         "--hide-scrollbars",
         "--allow-file-access-from-files",
         `--user-data-dir=${join(work, "profile")}`,
+        ...ownProfileChromiumFlags(),
         "--window-size=768,3000",
         "--virtual-time-budget=10000",
         ...flags,

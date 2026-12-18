@@ -1,3 +1,4 @@
+import { useCloudHistory } from "@/state/cloud-account"
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import { BotIcon, ChevronRightIcon, FolderIcon, GitMergeIcon, GitPullRequestClosedIcon, GitPullRequestIcon, InboxIcon, PlusIcon, SearchIcon, SettingsIcon, SlashIcon, SparklesIcon, TimerIcon, XIcon, ZapIcon } from "lucide-react"
@@ -12,12 +13,11 @@ import { rank as rankFiles } from "@/lib/fuzzy"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { githubRepository } from "@mako/host/contracts/projects"
 import type { FileFindResults } from "@mako/host/contracts/file-index"
-import { actions, useCanChooseFolder, useSession } from "@/state/session"
+import { actions, useCanChooseFolder } from "@/state/session"
 import { prefsStore } from "@/state/prefs"
 import { openProjectPalette } from "@/state/open-project"
 import { openProjectSettings } from "@/state/project-settings"
 import { useWorkspaceFiles } from "@/state/files"
-import { workspaceFiles } from "@/state/file-tree"
 import { viewer } from "@/state/viewer"
 import { search } from "@/state/search"
 import { usePullRequestSearch } from "@/state/pull-request-search"
@@ -32,6 +32,7 @@ import {
   splitPrefix,
   type GlyphName,
   type PaletteCategory,
+  type PaletteGroup,
   type PaletteIcon,
   type PaletteItem,
   type PaletteRow,
@@ -90,6 +91,7 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
   const [category, setCategory] = useState<PaletteCategory>("all")
   const [scope, setScope] = useState<PaletteScope>()
   const [query, setQuery] = useState("")
+  const [pages, setPages] = useState<Partial<Record<PaletteGroup, number>>>({})
   const [cursor, setCursor] = useState(0)
   const [now, setNow] = useState(0)
   const listRef = useRef<HTMLDivElement>(null)
@@ -120,6 +122,7 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
       }
       if (step.fresh) {
         setQuery("")
+        setPages({})
         setCursor(0)
         ranRef.current = false
         // Times and recency are read as of the open, so nothing reorders while it's up.
@@ -169,16 +172,17 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
   const canChooseFolder = useCanChooseFolder()
   const sections = useMemo((): PaletteSection[] => {
     if (now === 0) return []
-    const found = searchPalette({ items, query: searched, category, scope, now, boost: memoryBoost })
+    const found = searchPalette({ items, query: searched, category, scope, now, pages, boost: memoryBoost })
     // A path or a GitHub address is Open project's, as typed; what a title doesn't say, a conversation might (the
     // host's full-text search, where the window has its Search everything command); nothing matched, a new Thread.
     return withPaletteExtras(found, { raw: searched.trim(), prefix, category, scope, canChooseFolder, canSearchConversations: commands.get("view.search") !== undefined }, { openProject: typedProject, searchConversations, newThread: newThreadWith })
-  }, [now, items, searched, category, scope, canChooseFolder, prefix])
+  }, [now, items, searched, category, scope, canChooseFolder, prefix, pages])
   const rows = useMemo(() => flatRows(sections), [sections])
 
   const [lastSearch, setLastSearch] = useState({ searched, category, scope })
   if (lastSearch.searched !== searched || lastSearch.category !== category || lastSearch.scope !== scope) {
     setLastSearch({ searched, category, scope })
+    setPages({})
     setCursor(0)
   }
   const at = Math.min(cursor, Math.max(rows.length - 1, 0))
@@ -356,7 +360,19 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
                 <div key={`${section.group}:${section.label}`} role="group" aria-label={section.label} data-palette-group={section.group}>
                   <div className="flex h-7 items-end justify-between px-2.5 pb-1 text-label font-medium text-faint">
                     <span>{section.label}</span>
-                    {section.more > 0 ? <span className="tabular font-normal">{section.more} more</span> : null}
+                    {section.more > 0 ? (
+                      <button
+                        type="button"
+                        aria-label={`Show more ${section.label}`}
+                        className="tabular font-normal hover:text-foreground"
+                        onClick={() => {
+                          setPages((current) => ({ ...current, [section.group]: (current[section.group] ?? 0) + 1 }))
+                          inputRef.current?.focus()
+                        }}
+                      >
+                        {section.more} more
+                      </button>
+                    ) : null}
                   </div>
                   {section.rows.map((row) => {
                     index += 1
@@ -366,7 +382,7 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
               ))
             )}
           </div>
-          <PaletteFooter row={active} scope={scope} />
+          <PaletteFooter row={active} scope={scope} onHistory={() => { close(true); search.history() }} />
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
@@ -374,7 +390,8 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
 }
 
 /** The keys that do something for the row under the cursor, said along the bottom. */
-function PaletteFooter({ row, scope }: { row: PaletteRow | undefined; scope: PaletteScope | undefined }) {
+function PaletteFooter({ row, scope, onHistory }: { onHistory: () => void; row: PaletteRow | undefined; scope: PaletteScope | undefined }) {
+  const cloud = useCloudHistory()
   const item = row?.item
   return (
     <div data-palette-footer className="flex h-9 shrink-0 pointer-coarse:hidden items-center gap-4 bg-shell/60 px-4 text-label text-faint">
@@ -382,6 +399,7 @@ function PaletteFooter({ row, scope }: { row: PaletteRow | undefined; scope: Pal
       {item?.alternate ? <Hint keys={["⌘", "↩"]} label={item.alternate.label} /> : null}
       {item?.scope?.kind === "project" ? <Hint keys={["⇥"]} label={`In ${item.scope.name}`} /> : null}
       <span className="flex-1" />
+      {cloud && !scope ? <button type="button" className="text-muted-foreground hover:text-foreground" onClick={onHistory}>Cloud history</button> : null}
       {scope ? <Hint keys={["Esc"]} label="Back" /> : <Hint keys={["←", "→"]} label="Tabs" />}
     </div>
   )
@@ -554,23 +572,22 @@ interface FileRows {
 
 function useFileItems(active: boolean, term: string): FileRows {
   const index = useWorkspaceFiles(active)
-  const cwd = useSession((state) => state.meta?.cwd)
-  const finder = useMemo(() => (cwd ? workspaceFiles(cwd) : undefined), [cwd])
+  const finder = index.source
   const [found, setFound] = useState<FileFindResults & { root: string }>()
   useEffect(() => {
-    if (!active || !term || !finder || !cwd) return
+    if (!active || !term || !finder) return
     let current = true
     void finder.find(term, 60).then((next) => {
-      if (current) setFound({ ...next, root: cwd })
+      if (current) setFound({ ...next, root: finder.key })
     }, () => undefined)
     return () => {
       current = false
     }
-  }, [active, term, finder, cwd])
+  }, [active, term, finder])
   const items = useMemo((): PaletteItem[] => {
     if (!active) return []
     const ordered = term
-      ? found && found.root === cwd && found.query === term
+      ? found && found.root === finder?.key && found.query === term
         ? found.hits.map((hit) => hit.path)
         : rankFiles(index.files, term, (file) => file.path).slice(0, 60).map((file) => file.path)
       : [...index.files].sort((a, b) => Number(Boolean(b.changed)) - Number(Boolean(a.changed))).slice(0, 60).map((file) => file.path)
@@ -590,6 +607,6 @@ function useFileItems(active: boolean, term: string): FileRows {
         run: () => void viewer.open(path),
       }
     })
-  }, [active, term, found, cwd, index.files])
+  }, [active, term, found, finder, index.files])
   return { items, status: index.kind === "loading" ? "loading" : index.kind === "failed" ? "failed" : "ready", ...(index.kind === "failed" && { error: index.error }) }
 }

@@ -1,5 +1,6 @@
 import { readFile, readdir } from "node:fs/promises"
-import { basename, join } from "node:path"
+import { basename, dirname, join, resolve, sep } from "node:path"
+import { setImmediate } from "node:timers/promises"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { SnapshotBudgetSettingsSchema, type SnapshotBudgetEntry, type SnapshotBudgetReport, type SnapshotBudgetSettings, type SnapshotSettlement } from "../contracts/snapshot-budget.js"
@@ -64,7 +65,7 @@ export class SnapshotBudget {
   /** When each checkpoint's eviction was last refused. */
   #refused = new Map<string, number>()
   /** Whether each workspace is blocked, by the settlement evidence that says so: each pass asks it of every record. */
-  #blocked = new WeakMap<SnapshotSettlement, Map<string, boolean>>()
+  #blocked = new WeakMap<SnapshotSettlement, (scope: string) => boolean>()
   constructor(deps: Deps) { this.#deps = deps }
   async settings(): Promise<SnapshotBudgetSettings> {
     this.#load ??= (async () => {
@@ -117,11 +118,12 @@ export class SnapshotBudget {
     return sum
   }
   #scopeBlocked(proof: SnapshotSettlement, scope: string): boolean {
-    let scopes = this.#blocked.get(proof)
-    if (!scopes) this.#blocked.set(proof, scopes = new Map())
-    let blocked = scopes.get(scope)
-    if (blocked === undefined) scopes.set(scope, blocked = proof.blockedScopes.some(other => overlaps(other, scope)))
-    return blocked
+    let blocked = this.#blocked.get(proof)
+    if (!blocked) {
+      blocked = overlapsScopes(proof.blockedScopes)
+      this.#blocked.set(proof, blocked)
+    }
+    return blocked(scope)
   }
   #eligible(record: SnapshotRecord, proof: SnapshotSettlement, settled: ReadonlySet<string>, held: ReadonlySet<string>): string | undefined {
     if (this.#closed || this.#configuring) return "The host is stopping."
@@ -211,9 +213,15 @@ export class SnapshotBudget {
     // the store grew to 2.6 times its budget. A running total of what's left, not a fresh sum per attempt.
     let remaining = report.payloadBytes
     const over = () => remaining > Math.max(0, this.#settings.maxBytes - this.#reservedBytes)
-    let removedCount = 0, attempts = 0
+    let removedCount = 0, attempts = 0, slice = performance.now()
     for (const entry of report.entries.filter(row => row.eligible)) {
       if (removedCount >= PASS_REMOVALS || attempts >= PASS_ATTEMPTS || !over()) break
+      // Immediate refusals can otherwise keep the host in one chain of promises for the entire pass.
+      if (performance.now() - slice >= 4) {
+        await setImmediate()
+        slice = performance.now()
+      }
+      if (this.#closed || this.#configuring) break
       const record = this.#deps.record(entry.id)
       if (!record) continue
       if ((this.#refused.get(entry.id) ?? Number.NEGATIVE_INFINITY) > Date.now() - REFUSED_RETRY_MS) {
@@ -267,7 +275,7 @@ export class SnapshotBudget {
   /** Eviction is best effort. Missing evidence or overage never denies a new rewind point. */
   async prepareCapture(additionalBytes: number): Promise<void> {
     try {
-      if ((await this.settings()).mode === "evict" && !this.withinTarget(additionalBytes, "")) await this.run(additionalBytes)
+      if ((await this.settings()).mode === "evict" && !this.#closed && !this.withinTarget(additionalBytes, "")) await this.run(additionalBytes)
     } catch {
       hostWarn("checkpoints", "Rewind eviction is unavailable; retaining the new checkpoint over budget.")
     }
@@ -291,6 +299,30 @@ export class SnapshotBudget {
   }
   close(): void { this.#closed = true; clearTimeout(this.#timer); this.#timer = undefined }
 }
-function overlaps(left: string, right: string): boolean {
-  return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`)
+
+/**
+ * Compare a catalog with one reading of the active workspaces. Each check walks the folder's parents
+ * once. Taking relative paths between every pair repeatedly dominated eviction on a busy host.
+ */
+export function overlapsScopes(scopes: readonly string[]): (scope: string) => boolean {
+  if (!scopes.length) return () => false
+  const key = (scope: string) => sep === "/" ? resolve(scope) : resolve(scope).toLowerCase()
+  const active = new Set(scopes.map(key))
+  const ancestors = new Set<string>()
+  for (let scope of active) {
+    while (!ancestors.has(scope)) {
+      ancestors.add(scope)
+      scope = dirname(scope)
+    }
+  }
+  return (path) => {
+    let scope = key(path)
+    if (ancestors.has(scope)) return true
+    for (;;) {
+      const parent = dirname(scope)
+      if (scope === parent) return false
+      if (active.has(parent)) return true
+      scope = parent
+    }
+  }
 }

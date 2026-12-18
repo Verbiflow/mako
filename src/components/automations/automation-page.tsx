@@ -4,6 +4,7 @@ import { AutomationRuns } from "@/components/automations/automation-runs"
 import { WeekLine } from "@/components/automations/automation-week"
 import { RunsOnLine } from "@/components/automations/automation-placement"
 import { ProposalBlock } from "@/components/automations/automation-proposal"
+import { AccessLowered } from "@/components/automations/automation-access"
 import { NextRuns } from "@/components/automations/trigger-fields"
 import { Action, Keys, Toggle } from "@/components/ui/kit"
 import { nextRunOf, nextRunTitle, zoneDate, projectName, standingNote } from "@/lib/automation-words"
@@ -15,7 +16,6 @@ import { approvedNow, automations, automationView, useAutomations } from "@/stat
 import { AutomationFormView, DefinitionChange } from "@/components/automations/automation-form-view"
 import { z } from "zod"
 import { automationsBack, duplicateAutomation, editAutomation, goAutomations } from "@/state/automations-view"
-import { localWords } from "@mako/protocol/computer-words"
 
 /**
  * One automation: its switch, Run now and Edit at the top; a proposal for it, answerable; then when it runs (each
@@ -72,12 +72,12 @@ export function AutomationPage({ project, id }: { project: string; id: string })
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-title font-semibold text-foreground">{definition.name}</h1>
           <p className="truncate text-label text-faint">
-            {projectName(project)} · {definition.id} · {next ? <span data-page-next title={nextRunTitle(next)}>next {zoneDate(next.at, next.zone)}</span> : local.enabled ? (view.standing === "paused" ? "paused" : definition.triggers.some((trigger) => trigger.kind !== "manual") ? "starts when its triggers fire" : "only by Run now") : localWords("off on this Mac")}
+            {projectName(project)} · {definition.id} · {next ? <span data-page-next title={nextRunTitle(next)}>next {zoneDate(next.at, next.zone)}</span> : local.enabled ? (view.standing === "paused" ? "paused" : definition.triggers.some((trigger) => trigger.kind !== "manual") ? "starts when its triggers fire" : "only by Run now") : "off"}
           </p>
         </div>
-        <label className="flex items-center gap-2 pr-1 text-label text-muted-foreground" title={localWords("Whether it runs on this Mac (T)")}>
-          <Toggle label={localWords(`${definition.name} on this Mac`)} on={local.enabled} onChange={() => void automations.setEnabled(project, id, !local.enabled)} />
-          <span data-automation-switch-words>{local.enabled ? "On" : "Off"} {localWords("on this Mac")}</span>
+        <label className="flex items-center gap-2 pr-1 text-label text-muted-foreground" title="On or off, on all your devices (T)">
+          <Toggle label={`${definition.name} ${local.enabled ? "on" : "off"}`} on={local.enabled} onChange={() => void automations.setEnabled(project, id, !local.enabled)} />
+          <span data-automation-switch-words>{local.enabled ? "On" : "Off"}</span>
         </label>
         <Action tone="tonal" data-automation-page-run onClick={() => void automations.runNow(project, id)} title="Run now (R)">
           <PlayIcon />
@@ -119,16 +119,17 @@ export function AutomationPage({ project, id }: { project: string; id: string })
 
           {/* What each run runs, as the form the editor fills in: its prompt, when, and what it starts with. */}
           <AutomationFormView after={shown} nameOf={nameOf} cloudRegistered={local.cloudRegistered} triggerExtra={nextRunsOf} afterTriggers={<RunsOnLine view={view} />} className="-mx-2" />
+          <AccessLowered harness={definition.start.harness} access={definition.start.access} />
           <Part title="Shared and local">
             {isUserAutomations(project) ? (
               <p data-automation-page-yours className="text-label leading-relaxed text-muted-foreground">
                 {view.shipped
-                  ? "Mako ships this one and turns it on for you. It reads only what this device keeps and spends at most its token budget a run. Edit it and the edit is yours; turn it off and it stays off."
+                  ? "Mako ships this one and turns it on for you. It reads only what this device keeps and spends at most its token budget a run. Edit it and the edit is yours; turn it off and it stays off, on every device."
                   : "Yours alone: it isn't in any project's files, and its runs work in a Chats folder of their own."}
               </p>
             ) : (
               <p className="text-label leading-relaxed text-muted-foreground">
-                Its definition is in <span className="font-mono">{projectName(project)}/.mako/automations.json</span>{localWords(", committed with the repo. Whether it runs is this Mac's alone: a clone never turns it on, and a change to the file after you turned it on pauses it until you turn it on again.")}
+                Its definition is in <span className="font-mono">{projectName(project)}/.mako/automations.json</span>, committed with the repo. Whether it's on is yours alone and the same on all your devices: a clone never turns it on for anyone else, and a change to the file after you turned it on pauses it until you approve it.
               </p>
             )}
           </Part>

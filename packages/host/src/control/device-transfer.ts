@@ -1,8 +1,13 @@
+import { ScratchReceiver, type Capacity } from "./device-transfer-receive.js"
+import { digest, SCRATCH_WINDOW, ScratchSource, type Check, type Receive } from "./device-transfer-scratch.js"
 import { createHash, randomUUID } from "node:crypto"
-import { constants } from "node:fs"
-import { chmod, lstat, mkdir, open, readdir, readFile, readlink, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises"
-import { basename, dirname, join, relative, sep } from "node:path"
-import { z } from "zod"
+import type { Stats } from "node:fs"
+import { lstat, mkdir, open, readdir, readlink, rename, rm, stat, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
+import { MAX_CHUNK, MAX_ENTRIES, MAX_PIECES, MIN_CHUNK, TransferTree, pageOf, type Entry, type ManifestPage, type Piece } from "./device-transfer-manifest.js"
+import { checkParents, destination, existing, portable, statKey, writeTransfer } from "./device-transfer-write.js"
+import { mapLimit } from "@mako/protocol/map-limit"
+export { EntriesSchema, EntrySchema, MANIFEST_PAGE, pageOf, type Entry, type ManifestPage, type Piece } from "./device-transfer-manifest.js"
 
 /*
  * Files and folders between devices, by content (`control.device(name).pull` and `.push`). A file is cut where its
@@ -14,20 +19,15 @@ import { z } from "zod"
  * from the pieces it had taken. Files are written whole beside the destination and renamed over it.
  */
 
-const MIN_CHUNK = 256 * 1024
-const MAX_CHUNK = 4 * 1024 * 1024
 /** About 1 MiB between cuts: a cut where the hash's top 20 bits are zero. */
 const CUT_MASK = 0xfffff000
 /** How much of a file is read at once while it's cut. */
-const READ_BYTES = 8 * 1024 * 1024
-/** The most entries one page of a manifest carries. */
-export const MANIFEST_PAGE = 4_000
-/** The most entries one tree may have. */
-const MAX_ENTRIES = 500_000
+const READ_BYTES = 1024 * 1024
 /** The pieces kept between transfers, oldest used dropped first past this. */
 const STORE_BYTES = 4 * 1024 ** 3
 /** A manifest or a transfer under way is forgotten after this long unused. */
 const KEPT_MS = 30 * 60_000
+const LISTING_MS = 10 * 60_000
 
 /** The gear table: one fixed pseudo-random word per byte value, so both ends cut the same content in the same places. */
 const GEAR = (() => {
@@ -42,42 +42,43 @@ const GEAR = (() => {
   return table
 })()
 
-/** A piece of a file: its SHA-256 (hex) and its size. */
-export type Piece = [hash: string, size: number]
-
-export const EntrySchema = z.lazy(() => z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("dir"), path: z.string(), mode: z.number().int() }).strict(),
-  z.object({ kind: z.literal("file"), path: z.string(), mode: z.number().int(), mtime: z.number(), size: z.number().int().min(0), pieces: z.array(z.tuple([z.string().regex(/^[0-9a-f]{64}$/), z.number().int().min(0)])) }).strict(),
-  z.object({ kind: z.literal("link"), path: z.string(), target: z.string().max(4096) }).strict(),
-]))
-export type Entry = z.infer<typeof EntrySchema>
-
 /** Cuts one file into pieces, reading it once. */
-export async function cutFile(path: string): Promise<Piece[]> {
+export async function cutFile(path: string, expected?: number): Promise<Piece[]> {
   const handle = await open(path, "r")
   try {
     const pieces: Piece[] = []
-    const buffer = Buffer.allocUnsafe(READ_BYTES)
+    const buffer = Buffer.allocUnsafe(Math.min(READ_BYTES, (expected ?? READ_BYTES) + 1))
     let hash = createHash("sha256")
     let length = 0
     let gear = 0
-    for (;;) {
-      const { bytesRead } = await handle.read(buffer, 0, READ_BYTES, null)
-      if (bytesRead === 0) break
-      let start = 0
-      for (let i = 0; i < bytesRead; i += 1) {
-        gear = ((gear << 1) + GEAR[buffer[i]!]!) >>> 0
-        length += 1
-        if ((length >= MIN_CHUNK && (gear & CUT_MASK) === 0) || length >= MAX_CHUNK) {
-          hash.update(buffer.subarray(start, i + 1))
+    const cut = (bytesRead: number) => {
+      for (let start = 0; start < bytesRead;) {
+        const limit = Math.min(bytesRead, start + MAX_CHUNK - length)
+        const first = start + MIN_CHUNK - length
+        // Each shift forgets one bit. Only the last 32 bytes can influence the first eligible cut.
+        let end = Math.min(limit, Math.max(start, first - 32))
+        while (end < limit) {
+          gear = ((gear << 1) + GEAR[buffer[end]!]!) | 0
+          end++
+          if (end >= first && (gear & CUT_MASK) === 0) break
+        }
+        length += end - start
+        hash.update(buffer.subarray(start, end))
+        start = end
+        if (length === MAX_CHUNK || (length >= MIN_CHUNK && (gear & CUT_MASK) === 0)) {
           pieces.push([hash.digest("hex"), length])
           hash = createHash("sha256")
-          start = i + 1
           length = 0
           gear = 0
         }
       }
-      if (start < bytesRead) hash.update(buffer.subarray(start, bytesRead))
+    }
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null)
+      if (bytesRead === 0) break
+      if (expected !== undefined && expected <= MIN_CHUNK && bytesRead === expected && !length)
+        return [[hash.update(buffer.subarray(0, bytesRead)).digest("hex"), bytesRead]]
+      cut(bytesRead)
     }
     if (length > 0 || pieces.length === 0) pieces.push([hash.digest("hex"), length])
     return pieces
@@ -92,21 +93,25 @@ export async function cutFile(path: string): Promise<Piece[]> {
  */
 type Located = { path: string; offset: number; size: number; key: string }
 
-const statKey = (info: { dev: number; ino: number; size: number; mtimeMs: number }) => `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}`
-
 /**
  * A file's pieces, kept by what says it's unchanged (device, inode, size and modification time), so a tree read again
  * cuts only what changed since.
  */
 class CutCache {
+  #count = 0
   readonly #kept = new Map<string, { key: string; pieces: Piece[] }>()
 
-  async pieces(path: string, info: { dev: number; ino: number; size: number; mtimeMs: number }): Promise<Piece[]> {
+  async pieces(path: string, info: Stats): Promise<Piece[]> {
     const key = statKey(info)
     const kept = this.#kept.get(path)
     if (kept?.key === key) return kept.pieces
-    const pieces = await cutFile(path)
-    if (this.#kept.size > 200_000) this.#kept.clear()
+    const pieces = await cutFile(path, info.size)
+    if (statKey(await lstat(path)) !== key) throw new Error(`File changed while reading "${path}".`)
+    this.#count += pieces.length - (kept?.pieces.length ?? 0)
+    if (this.#kept.size >= 200_000 || this.#count > MAX_PIECES) {
+      this.#kept.clear()
+      this.#count = pieces.length
+    }
     this.#kept.set(path, { key, pieces })
     return pieces
   }
@@ -114,8 +119,6 @@ class CutCache {
 
 /** A tree's manifest as read on this side, and where each of its pieces is. */
 export type Manifest = { id: string; root: string; single: boolean; entries: Entry[]; bytes: number; at: number }
-
-const posix = (path: string) => sep === "/" ? path : path.split(sep).join("/")
 
 /** The pieces this side holds between transfers, by hash, and where else each piece it read lies. */
 export class TransferStore {
@@ -126,8 +129,54 @@ export class TransferStore {
   readonly #plans = new Map<string, Plan>()
   #trimming: Promise<void> | undefined
 
-  constructor(root: string) {
+  readonly #listings = new Map<string, { source: ScratchSource; count: number; expires: number; timer: NodeJS.Timeout }>()
+  readonly #writers = new Set<string>()
+  readonly #capacity?: Capacity
+
+  readonly window: typeof SCRATCH_WINDOW
+
+  constructor(root: string, capacity?: Capacity, window = SCRATCH_WINDOW) {
+    this.window = window
     this.#root = root
+    this.#capacity = capacity
+  }
+
+  #dropListing(key: string) {
+    clearTimeout(this.#listings.get(key)?.timer)
+    this.#listings.delete(key)
+  }
+
+  /** Only unselected metadata is cached. Copy opens a fresh source and verifies its revision. */
+  async listScratch(root: string, scope: string, options: { cursor?: number; revision?: string }, check: Check) {
+    const key = (revision: string) => digest(JSON.stringify([scope, root, revision]))
+    for (const [id, held] of this.#listings) if (held.expires <= Date.now()) this.#dropListing(id)
+    if (options.cursor) {
+      const held = options.revision && this.#listings.get(key(options.revision))
+      if (!held) throw new Error("The scratch listing expired or belongs to another scope. List the folder again.")
+      await held.source.checkRoot()
+      await check()
+      return held.source.page(options.cursor)
+    }
+    const source = new ScratchSource(root)
+    const page = await source.scan(options, check)
+    if (page.next !== undefined) {
+      const id = key(page.revision)
+      this.#dropListing(id)
+      let count = page.count
+      for (const held of this.#listings.values()) count += held.count
+      for (const [old, held] of this.#listings) {
+        if (count <= MAX_ENTRIES && this.#listings.size < 8) break
+        this.#dropListing(old)
+        count -= held.count
+      }
+      const timer = setTimeout(() => this.#listings.delete(id), LISTING_MS).unref()
+      this.#listings.set(id, { source, count: page.count, expires: Date.now() + LISTING_MS, timer })
+    }
+    return page
+  }
+
+  receive(dest: string, scope: string, options: Receive) {
+    return new ScratchReceiver(dest, join(this.#root, "resume", digest(scope)), options, this.#writers, this.#capacity, this.window.chunk, this.window.batch)
   }
 
   #piecePath(hash: string): string {
@@ -140,11 +189,36 @@ export class TransferStore {
     const info = await lstat(root)
     const entries: Entry[] = []
     let bytes = 0
+    let count = 0
+    const files: { path: string; at: Stats; entry: Extract<Entry, { kind: "file" }> }[] = []
+    // A large tree keeps the manifest, but file metadata lives for only one batch.
+    const cut = async () => {
+      await mapLimit(files.splice(0), 4, async ({ path, at, entry }) => {
+        const pieces = await this.#cuts.pieces(path, at)
+        count += pieces.length
+        if (count > MAX_PIECES) throw new Error("Too many transfer pieces. Send part of the tree.")
+        entry.pieces = pieces
+        let offset = 0
+        const key = statKey(at)
+        for (const [hash, size] of pieces) {
+          this.#located.delete(hash)
+          this.#located.set(hash, { path, offset, size, key })
+          // Evict in batches, retaining at least the most recent full manifest.
+          if (this.#located.size > MAX_PIECES + MAX_PIECES / 4) {
+            for (const old of this.#located.keys()) {
+              this.#located.delete(old)
+              if (this.#located.size <= MAX_PIECES) break
+            }
+          }
+          offset += size
+        }
+      })
+    }
     const skip = new Set(exclude)
     const visit = async (path: string, rel: string) => {
       if (entries.length >= MAX_ENTRIES) throw new Error(`${root} holds more than ${MAX_ENTRIES} entries; exclude some (exclude: ["node_modules"]) or send part of it.`)
       const at = await lstat(path)
-      if (at.isSymbolicLink()) return void entries.push({ kind: "link", path: rel, target: await readlink(path) })
+      if (at.isSymbolicLink()) return void entries.push({ kind: "link", path: rel, target: portable(await readlink(path)) })
       if (at.isDirectory()) {
         if (rel) entries.push({ kind: "dir", path: rel, mode: at.mode & 0o7777 })
         const names = (await readdir(path)).sort()
@@ -152,20 +226,16 @@ export class TransferStore {
         return
       }
       if (!at.isFile()) return
-      const pieces = await this.#cuts.pieces(path, at)
-      let offset = 0
-      const key = statKey(at)
-      for (const [hash, size] of pieces) {
-        this.#located.set(hash, { path, offset, size, key })
-        offset += size
-      }
+      const entry: Extract<Entry, { kind: "file" }> = { kind: "file", path: rel, mode: at.mode & 0o777, mtime: at.mtimeMs, size: at.size, pieces: [] }
+      files.push({ path, at, entry })
+      entries.push(entry)
       bytes += at.size
-      entries.push({ kind: "file", path: rel, mode: at.mode & 0o7777, mtime: at.mtimeMs, size: at.size, pieces })
+      if (files.length === 128) await cut()
     }
-    if (info.isDirectory()) await visit(root, "")
-    else if (info.isFile() || info.isSymbolicLink()) await visit(root, "")
-    else throw new Error(`${root} is neither a file nor a folder.`)
-    const manifest: Manifest = { id: randomUUID(), root, single: !info.isDirectory(), entries: entries.map((entry) => ({ ...entry, path: posix(entry.path) })), bytes, at: Date.now() }
+    if (!info.isDirectory() && !info.isFile()) throw new Error(`${root} is neither a regular file nor a folder.`)
+    await visit(root, "")
+    await cut()
+    const manifest: Manifest = { id: randomUUID(), root, single: !info.isDirectory(), entries, bytes, at: Date.now() }
     this.#manifests.set(manifest.id, manifest)
     return manifest
   }
@@ -178,39 +248,52 @@ export class TransferStore {
     return pageOf(manifest.entries, cursor)
   }
 
-  /**
-   * Whether this side has a piece: in its store, or in a file a manifest read that hasn't changed since (its device,
-   * inode, size and time the same). Its bytes are checked against its hash when they're read.
-   */
+  /** A prior destination scan already verified this file. A store entry left by an interrupted transfer
+   * needs its own check before we tell a sender it can skip the piece. */
   async has(hash: string): Promise<boolean> {
-    if (await stat(this.#piecePath(hash)).then(() => true, () => false)) return true
     const located = this.#located.get(hash)
-    if (!located) return false
-    const info = await stat(located.path).catch(() => undefined)
-    if (info && statKey(info) === located.key) return true
-    this.#located.delete(hash)
-    return false
+    if (located) {
+      const info = await lstat(located.path).catch(() => undefined)
+      if (info?.isFile() && statKey(info) === located.key) return true
+      if (this.#located.get(hash) === located) this.#located.delete(hash)
+    }
+    return !!await this.#stored(hash)
   }
 
-  /** A piece's bytes, from the store or from where a manifest found it (checked against its hash), or undefined. */
-  async read(hash: string): Promise<Buffer | undefined> {
-    const stored = await readFile(this.#piecePath(hash)).catch(() => undefined)
-    if (stored) return stored
-    const located = this.#located.get(hash)
-    if (!located) return undefined
-    const handle = await open(located.path, "r").catch(() => undefined)
+  /** Even a corrupt store entry cannot cause an unbounded allocation or be published unchecked. */
+  async #stored(hash: string): Promise<Buffer | undefined> {
+    const path = this.#piecePath(hash)
+    const info = await lstat(path).catch(() => undefined)
+    if (!info?.isFile() || info.size > MAX_CHUNK) return undefined
+    return this.#verified(path, hash, info.size, 0, statKey(info))
+  }
+
+  async #verified(path: string, hash: string, size: number, offset: number, key: string): Promise<Buffer | undefined> {
+    const handle = await open(path, "r").catch(() => undefined)
     if (!handle) return undefined
     try {
-      const bytes = Buffer.allocUnsafe(located.size)
-      const { bytesRead } = await handle.read(bytes, 0, located.size, located.offset)
-      if (bytesRead !== located.size || createHash("sha256").update(bytes).digest("hex") !== hash) {
-        this.#located.delete(hash)
-        return undefined
+      const info = await handle.stat()
+      if (!info.isFile() || statKey(info) !== key) return undefined
+      const bytes = Buffer.allocUnsafe(size)
+      for (let at = 0; at < size;) {
+        const { bytesRead } = await handle.read(bytes, at, size - at, offset + at)
+        if (!bytesRead) return undefined
+        at += bytesRead
       }
-      return bytes
+      return createHash("sha256").update(bytes).digest("hex") === hash ? bytes : undefined
     } finally {
       await handle.close()
     }
+  }
+
+  async read(hash: string): Promise<Buffer | undefined> {
+    const located = this.#located.get(hash)
+    if (located) {
+      const bytes = await this.#verified(located.path, hash, located.size, located.offset, located.key)
+      if (bytes) return bytes
+      if (this.#located.get(hash) === located) this.#located.delete(hash)
+    }
+    return this.#stored(hash)
   }
 
   /** Keeps a piece taken from the other side, checked against its hash. */
@@ -219,8 +302,13 @@ export class TransferStore {
     const path = this.#piecePath(hash)
     await mkdir(dirname(path), { recursive: true })
     const part = `${path}.${process.pid}.${randomUUID().slice(0, 8)}.part`
-    await writeFile(part, bytes)
-    await rename(part, path)
+    try {
+      await writeFile(part, bytes, { flag: "wx", mode: 0o600 })
+      await rename(part, path)
+    } catch (error) {
+      await rm(part, { force: true })
+      throw error
+    }
   }
 
   /**
@@ -229,28 +317,50 @@ export class TransferStore {
    */
   async plan(dest: string, options: { replace: boolean }): Promise<string> {
     this.#forgetOld()
-    const exists = await lstat(dest).catch(() => undefined)
+    dest = destination(dest)
+    await checkParents(dest)
+    const exists = await existing(dest)
     // What's there already: its pieces are found where they lie, and they needn't cross.
-    if (exists && (exists.isDirectory() || exists.isFile())) await this.manifest(dest).catch(() => undefined)
+    if (exists && (exists.isDirectory() || exists.isFile())) await this.manifest(dest).then(({ id }) => this.#manifests.delete(id))
     const id = randomUUID()
-    this.#plans.set(id, { dest, replace: options.replace, entries: [], at: Date.now() })
+    this.#plans.set(id, { dest, replace: options.replace, tree: new TransferTree(), at: Date.now() })
     return id
   }
 
   async planEntries(id: string, entries: readonly Entry[]): Promise<string[]> {
     const plan = this.#plan(id)
-    plan.entries.push(...entries)
+    try {
+      return await this.missing([...plan.tree.add(entries, true)])
+    } catch (error) {
+      this.#plans.delete(id)
+      throw error
+    }
+  }
+
+  async missing(hashes: string[]): Promise<string[]> {
     const missing = new Set<string>()
-    for (const entry of entries) if (entry.kind === "file") for (const [hash] of entry.pieces) if (!missing.has(hash) && !(await this.has(hash))) missing.add(hash)
-    return [...missing]
+    await mapLimit(hashes, 8, async (hash) => {
+      if (!await this.has(hash)) missing.add(hash)
+    })
+    return hashes.filter((hash) => missing.has(hash))
   }
 
   async commit(id: string): Promise<{ files: number; bytes: number; removed: number }> {
-    const plan = this.#plan(id)
+    return this.takePlan(id).write()
+  }
+
+  /** Detach the plan before hashing it. Late pages cannot change the bytes a keyed commit will write. */
+  takePlan(id: string, check?: () => Promise<void>) {
+    const { dest, tree, replace } = this.#plan(id)
     this.#plans.delete(id)
-    const written = await this.assemble(plan.dest, plan.entries, plan.replace)
-    this.trimSoon()
-    return written
+    return {
+      content: { dest, entries: tree.entries, replace },
+      write: async () => {
+        const written = await this.#write(dest, tree, replace, check)
+        this.trimSoon()
+        return written
+      },
+    }
   }
 
   #plan(id: string): Plan {
@@ -266,67 +376,22 @@ export class TransferStore {
    * entries don't name is removed.
    */
   async assemble(dest: string, entries: readonly Entry[], replace: boolean): Promise<{ files: number; bytes: number; removed: number }> {
-    const single = entries.length === 1 && entries[0]!.path === ""
-    let files = 0
-    let bytes = 0
-    if (!single) await mkdir(dest, { recursive: true })
-    const place = (path: string) => single ? dest : join(dest, ...path.split("/"))
-    for (const entry of entries) {
-      const at = place(entry.path)
-      if (!single && relative(dest, at).startsWith("..")) throw new Error(`${entry.path} is outside the destination.`)
-      if (entry.kind === "dir") {
-        await mkdir(at, { recursive: true })
-        await chmod(at, entry.mode).catch(() => undefined)
-        continue
-      }
-      await mkdir(dirname(at), { recursive: true })
-      if (entry.kind === "link") {
-        await rm(at, { force: true, recursive: false }).catch(() => undefined)
-        await symlink(entry.target, at)
-        continue
-      }
-      const current = await stat(at).catch(() => undefined)
-      if (current?.isFile() && current.size === entry.size && await this.#same(at, current, entry.pieces)) continue
-      const part = join(dirname(at), `.${basename(at)}.mako-${randomUUID().slice(0, 8)}.part`)
-      const handle = await open(part, constants.O_CREAT | constants.O_WRONLY | constants.O_TRUNC, entry.mode)
-      try {
-        for (const [hash] of entry.pieces) {
-          const piece = await this.read(hash)
-          if (!piece) throw new Error(`A piece of ${entry.path} is missing here (${hash.slice(0, 12)}): send it again.`)
-          await handle.write(piece)
-        }
-      } catch (error) {
-        await handle.close()
-        await rm(part, { force: true })
-        throw error
-      }
-      await handle.close()
-      await chmod(part, entry.mode).catch(() => undefined)
-      await utimes(part, new Date(), new Date(entry.mtime)).catch(() => undefined)
-      await rename(part, at)
-      files += 1
-      bytes += entry.size
-    }
-    let removed = 0
-    if (replace && !single) {
-      const named = new Set(entries.map((entry) => entry.path))
-      const sweep = async (path: string, rel: string) => {
-        for (const name of await namesIn(path)) {
-          const childRel = rel ? `${rel}/${name}` : name
-          const child = join(path, name)
-          if (!named.has(childRel)) {
-            await rm(child, { recursive: true, force: true })
-            removed += 1
-          } else if ((await lstat(child)).isDirectory()) await sweep(child, childRel)
-        }
-      }
-      await sweep(dest, "")
-    }
-    return { files, bytes, removed }
+    const tree = new TransferTree()
+    tree.add(entries, false)
+    return this.#write(destination(dest), tree, replace)
+  }
+
+  #write(dest: string, tree: TransferTree, replace: boolean, check?: () => Promise<void>) {
+    tree.validate()
+    return writeTransfer(tree, dest, replace, {
+      check,
+      read: (hash) => this.read(hash),
+      same: (path, info, entry) => this.#same(path, info, entry.pieces),
+    })
   }
 
   /** Whether a file already holds exactly these pieces: its cut kept from a read of it, or cut again. */
-  async #same(path: string, info: { dev: number; ino: number; size: number; mtimeMs: number }, pieces: readonly Piece[]): Promise<boolean> {
+  async #same(path: string, info: Stats, pieces: readonly Piece[]): Promise<boolean> {
     const now = await this.#cuts.pieces(path, info).catch(() => undefined)
     return !!now && now.length === pieces.length && now.every(([hash], i) => hash === pieces[i]![0])
   }
@@ -357,6 +422,11 @@ export class TransferStore {
     }
   }
 
+  forget(id: string): void {
+    this.#manifests.delete(id)
+    this.#plans.delete(id)
+  }
+
   #forgetOld(): void {
     const now = Date.now()
     for (const [id, manifest] of this.#manifests) if (now - manifest.at > KEPT_MS) this.#manifests.delete(id)
@@ -364,7 +434,7 @@ export class TransferStore {
   }
 }
 
-type Plan = { dest: string; replace: boolean; entries: Entry[]; at: number }
+type Plan = { dest: string; replace: boolean; tree: TransferTree; at: number }
 
 /** A folder's names, none when it's gone or isn't a folder. */
 async function namesIn(path: string): Promise<string[]> {
@@ -375,28 +445,3 @@ async function namesIn(path: string): Promise<string[]> {
     return []
   }
 }
-
-/** The most JSON one page of entries is: a page is cut at this or `MANIFEST_PAGE` entries, whichever comes first. */
-const PAGE_CHARS = 2 * 1024 * 1024
-
-/** One page of a manifest: its entries, and where the next page starts when there is one. */
-export type ManifestPage = { entries: Entry[]; next?: number }
-
-/** The entries from `cursor` that fit one page, and where the next page starts. */
-export function pageOf(entries: readonly Entry[], cursor: number): ManifestPage {
-  const page: Entry[] = []
-  let chars = 0
-  let at = cursor
-  while (at < entries.length && page.length < MANIFEST_PAGE) {
-    const entry = entries[at]!
-    const size = JSON.stringify(entry).length
-    if (page.length && chars + size > PAGE_CHARS) break
-    page.push(entry)
-    chars += size
-    at += 1
-  }
-  return { entries: page, ...(at < entries.length && { next: at }) }
-}
-
-/** Entries cross as JSON: a manifest's page is read back by its schema. */
-export const EntriesSchema = z.lazy(() => z.array(EntrySchema).max(MANIFEST_PAGE))

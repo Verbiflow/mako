@@ -25,12 +25,14 @@ export type Segment =
 export type CapabilityKind = "skill" | "mcp"
 export type CapabilitySigil = "$" | "/"
 
-/**
- * A file token runs to the next whitespace. Paths do not contain spaces often
- * enough to justify a quoting syntax, and a wrong split is visible and
- * immediately fixable, whereas a quoting rule is neither.
- */
-const TOKEN = /(^|\s)([@$/])([^\s]+)/g
+/** Keep workspace references as names in the prompt. Quote a path that
+ * would split into several tokens or be mistaken for a different kind. */
+export function fileToken(path: string): string {
+  return "@" + (/[\s"\\]|^(?:ctx|thread):/.test(path) ? JSON.stringify(path) : path)
+}
+
+// Recognize a complete JSON string before the ordinary single-word form.
+const TOKEN = /(^|\s)(?:@("(?:[^"\\\r\n]|\\.)*")|([@$/])([^\s]+))/g
 
 /**
  * A `/` later in a sentence invokes only a skill-shaped name or an MCP
@@ -67,9 +69,23 @@ export function tokenize(text: string, leading = true): Segment[] {
   }
 
   for (const match of text.matchAll(TOKEN)) {
-    const [, lead, sigil, matchedBody] = match
+    const [, lead, quoted, sigil, matchedBody] = match
     const start = (match.index ?? 0) + lead.length
-    if (!matchedBody || start < cursor) continue
+    if (start < cursor) continue
+    if (quoted) {
+      let path: string
+      try {
+        path = JSON.parse(quoted)
+      } catch {
+        // A pasted phrase with an invalid escape stays prose.
+        continue
+      }
+      if (start > cursor) segments.push({ kind: "text", text: text.slice(cursor, start) })
+      segments.push({ kind: "file", path, raw: "@" + quoted })
+      cursor = start + 1 + quoted.length
+      continue
+    }
+    if (!matchedBody) continue
 
     // A thread token or a `$skill` is commonly followed by sentence
     // punctuation ("use $grilling, then…"). Keep that punctuation as prose
@@ -175,31 +191,45 @@ export interface ActiveMention {
   end: number
 }
 
-export function mentionAt(text: string, caret: number): ActiveMention | null {
-  // Scan back from the caret to the sigil, stopping at whitespace. A `/`
-  // opens the same menu at the start of the draft, where it offers commands
-  // too, and later in a sentence, where it offers skills and MCP servers; a
-  // second `/` in the word makes it a path, which opens nothing.
-  let index = caret - 1
-  while (index >= 0 && !/\s/.test(text[index]!)) {
-    const char = text[index]
-    if (char === "@" || char === "/" || char === "#") {
-      // A sigil only opens a mention at a word boundary.
-      const before = index === 0 ? " " : text[index - 1]!
-      if (!/\s/.test(before)) return null
-      const query = text.slice(index + 1, caret)
-      if (char === "/" && query.includes("/")) return null
-      return { sigil: char, query, start: index, end: caret }
-    }
-    index -= 1
+export function mentionAt(text: string, caret: number, matchesName?: (query: string) => boolean): ActiveMention | null {
+  // Bound the lookbehind by the host's title limit. Only the latest standalone
+  // trigger on this line owns the query. An embedded issue number can be a name.
+  const from = Math.max(0, caret - 401)
+  const line = text.slice(from, caret)
+  let start = -1
+  let hash = -1
+  for (const match of line.matchAll(/[@/#]/g)) {
+    const at = from + match.index
+    if (at && !/\s/.test(text[at - 1]!)) continue
+    if (match[0] === "#") hash = at
+    else start = at
   }
-  return null
+  if (hash > start && (text[start] !== "@" || (matchesName && !matchesName(text.slice(start + 1, caret))))) start = hash
+  const sigil = text[start]
+  if (sigil !== "@" && sigil !== "/" && sigil !== "#") return null
+  const query = text.slice(start + 1, caret)
+  if (sigil === "#") return /\s/.test(query) ? null : { sigil, query, start, end: caret }
+  if (/[\r\n\t@$"]| {2}|[!?,;()[\]{}]|:\/\/|^(?:thread:|ctx:)/.test(query)) return null
+  if (sigil === "/" && query.includes("/")) return null
+  // A spaced slash in a sentence ("yes / no") is usually punctuation. A leading
+  // slash may start a command, and an inline /skill can still grow a second word.
+  if (query.startsWith(" ") && start && text.slice(0, start).trim()) {
+    if (sigil === "/" || /^ [0-9:]+$/.test(query)) return null
+  }
+  if (query.endsWith(".") || query.includes(". ")) return null
+  return { sigil, query, start, end: caret }
 }
 
 export function replaceMention(text: string, mention: ActiveMention, value: string) {
-  const inserted = `${value} `
+  // An edit in the middle of a word replaces its unfinished suffix too,
+  // without consuming punctuation or the following words.
+  const tail = text.slice(mention.end)
+  const right = mention.query && !mention.query.endsWith(" ") ? tail.replace(/^[\p{L}\p{N}_-]+/u, "") : tail
+  const file = value.startsWith("@") && !value.startsWith("@thread:") && !value.startsWith("@ctx:")
+  const gap = /^\s/.test(right) || (!file && /^[,.;!?)]/.test(right)) ? "" : " "
+  const inserted = value + gap
   return {
-    text: text.slice(0, mention.start) + inserted + text.slice(mention.end),
+    text: text.slice(0, mention.start) + inserted + right,
     caret: mention.start + inserted.length,
   }
 }

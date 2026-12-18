@@ -10,6 +10,7 @@ import { readClaudeTurn } from "./turn-outcome.js"
 import { claudeSessionCheckpoint } from "./session-checkpoint.js"
 import { claudeProcessProbe } from "./process-probe.js"
 import { claudeLayer } from "./layer.js"
+import { CLAUDE_MODEL_TRACE_UNKNOWABLE, CLAUDE_MODEL_TRACE_VIA } from "./model-trace-words.js"
 import type { ClaudeSdkDependencies } from "./sdk-driver.js"
 
 /**
@@ -71,6 +72,7 @@ export function claudeLiveDeclared(dependencies: Pick<ClaudeSdkDependencies, "wr
     nativeAgents: { kind: "observed", via: "Agent and Workflow tool calls and their sidechain messages." },
     nativeRouting: { kind: "per-call", via: "The PreToolUse callback Mako registers refuses every `Agent` (`Task`) call, in the turn or the background and of any type but Mako's own `fin`, and every `Workflow`, with words naming `agents_start` that the model reads as the call's result; agent teams are off; SubagentStart adds the native-child paragraph to a subagent that runs anyway.", verified: { version: "2.1.334", how: "test:native-routing-live (2026-12-03), against the scripted model in a scratch home: on an ordinary Thread and an Apex the model's `Agent` call (in the turn, `general-purpose`) was refused and the model read the agents_start message next, no subagent asked the model or was observed; with no Mako tools the child ran and was observed" }, spawns: CLAUDE_SPAWNS },
     layer: claudeLayer.capabilities,
+    modelTrace: { kind: "recorded", via: CLAUDE_MODEL_TRACE_VIA, unknowable: CLAUDE_MODEL_TRACE_UNKNOWABLE, read: async (path) => (await import("./model-trace.js")).readClaudeModelTrace(path) },
     modelRoutes: { kind: "planned", wires: ["anthropic"], via: "`ANTHROPIC_BASE_URL` and a key in one launch's environment, the account profile's own sign-in left as it is; no adapter uses it yet." },
     accountContinuation: { kind: "resumes", via: "Every account's profile links the CLI's own `projects` store, so `resume` under another account opens the same session file, and its next turn sends the transcript to the API on that account's credentials; nothing of the session is kept on Anthropic's side.", verified: "Claude Code 2.1.335, 2026-12-03 (`scripts/prove-claude-account-switch.ts`): in a scratch home with no `~/.claude`, one account signed in through Mako's login and an older one with a store of its own, a session started on the first resumed under the second; the scripted model heard only the second account's token, with the first account's prompt, answer and thinking block and signature in the request, and the older store was merged into the shared one at its launch." },
     modeSwitching: { kind: "native", via: "Claude Code's permission modes, set on the running query with `setPermissionMode`." },

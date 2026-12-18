@@ -46,6 +46,9 @@ let paused = false
 bridge.nativeWindowVideo = Boolean(source)
 bridge.controlPreviewSource = async () => source
 bridge.controlPreview = async (id) => {
+  // A streaming host answers a held read once its source has a newer frame: at the source's pace, in a later task.
+  // Answering at once kept the watcher reading in one chain of microtasks, so the page could stop painting.
+  if (sequence !== undefined) await new Promise((resolve) => setTimeout(resolve, (step * 1000) / 60))
   if (sequence !== undefined) {
     sequence += step
     sourceAt += (step * 1000) / 60
@@ -217,7 +220,7 @@ async function run() {
       large.top >= paneBox.top && large.bottom <= paneBox.bottom,
     `Enlarging grows the preview inside its task (${Math.round(small.width)} → ${Math.round(large.width)} px wide)`
   )
-  check(document.activeElement === pane.querySelector('[aria-label="Shrink preview"]'), "Enlarging moves focus to Shrink")
+  check(document.activeElement === pane.querySelector("section"), "Enlarging moves focus to the enlarged card")
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
   await until(() => Boolean(pane.querySelector('[aria-label="Enlarge preview"]')))
   const back = await settled()
@@ -225,17 +228,16 @@ async function run() {
     controlPreviewStore.get().zoomed === null && Math.abs(back.width - small.width) < 1,
     "Esc returns the preview to its corner"
   )
+  check(document.activeElement === pane.querySelector('[aria-label="Enlarge preview"]'), "Shrinking gives focus back to what enlarged it")
   pane.querySelector<HTMLButtonElement>('[aria-label="Enlarge preview"]')!.click()
   await until(() => Boolean(pane.querySelector(".control-preview-scrim")))
   pane.querySelector<HTMLElement>(".control-preview-scrim")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }))
   await until(() => Boolean(pane.querySelector('[aria-label="Enlarge preview"]')))
   check(controlPreviewStore.get().zoomed === null, "A press outside the enlarged preview shrinks it")
   panes.querySelector<HTMLButtonElement>('[aria-label="Hide preview"]')!.click()
-  await until(() => !panes.querySelector("section"))
-  check(
-    !controlPreviewStore.get().previews.one,
-    "Dismissal releases the preview frame"
-  )
+  // The card leaves toward its corner first; its frame goes with its watch once it has.
+  await until(() => !panes.querySelector("section") && !controlPreviewStore.get().previews.one)
+  check(true, "Dismissal releases the preview frame")
   check(
     Boolean(panes.querySelector("button")),
     "Dismissed preview can be reopened inside the same task"

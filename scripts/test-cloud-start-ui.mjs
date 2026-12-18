@@ -363,6 +363,13 @@ async function checkWindow() {
     })()`)
     await frames()
   }
+  const pickOpus = async () => {
+    await press('[data-device-harness="claude"]')
+    await until(`Boolean(document.querySelector('[data-device-model="opus"]'))`, "Claude Code's models on build-box")
+    await press('[data-device-model="opus"]')
+    await until(`document.querySelector('[data-device-model-picker]')?.getAttribute('aria-label') === 'Model on build-box: Opus 4.6'`, "Opus chosen there")
+    await until(`!document.querySelector('[role="menu"]')`, "the menu closed by the choice")
+  }
   const deviceLine = () => evaluate(`document.querySelector('[data-device-start]')?.dataset.deviceHarnessBlock ?? null`)
   await open("", false)
   await setHarness("claude")
@@ -379,19 +386,49 @@ async function checkWindow() {
   assert.match(rows.find(([harness]) => harness === "grok")[2], /Not signed in there$/, "a harness build-box can't sign in from elsewhere")
   await both("cloud-start-16-machine-harnesses", [...composer, '[role="menu"]'])
   // Opus there, on the work account there: what the start carries, nothing of this Mac's.
-  await press('[data-device-harness="claude"]')
-  await until(`Boolean(document.querySelector('[data-device-model="opus"]'))`, "Claude Code's models on build-box")
-  await press('[data-device-model="opus"]')
-  await until(`document.querySelector('[data-device-model-picker]')?.getAttribute('aria-label') === 'Model on build-box: Opus 4.6'`, "Opus chosen there")
-  await until(`!document.querySelector('[role="menu"]')`, "the menu closed by the choice")
+  await pickOpus()
   await press("[data-device-model-picker]")
   await press('[data-device-accounts="claude"]')
   await until(`Boolean(document.querySelector('[data-device-account="work"]'))`, "build-box's Claude Code accounts")
   await both("cloud-start-17-machine-accounts", [...composer, '[role="menu"]'])
   await press('[data-device-account="work"]')
   await until(`document.querySelector('[data-device-model-picker] [data-picker-account]')?.dataset.pickerAccount === 'work'`, "the work account there, on the chip")
-  await evaluate(`(window.__mockDeviceStarts.length = 0, true)`)
-  assert.equal(await evaluate(`import('/src/state/new-thread-start.ts').then(({ startNewThread }) => startNewThread('claude', '/Users/you/mako', 'profile the importer', []))`), true)
+  await evaluate(`(() => {
+    window.__mockDeviceStarts.length = 0
+    const read = window.mako.deviceHarnesses
+    window.mako.deviceHarnesses = async (...args) => {
+      if (window.stale === "offline") throw new Error("Offline")
+      const catalog = await read(...args)
+      const harness = catalog.harnesses.find(each => each.harness === "claude")
+      if (window.stale === "model") harness.models = harness.models.filter(each => each.id !== "opus")
+      if (window.stale === "account") harness.accounts = harness.accounts.filter(each => each.name !== "work")
+      if (window.stale === "signed-out") harness.accounts.find(each => each.name === "work").signedOut = true
+      return catalog
+    }
+    return true
+  })()`)
+  await evaluate("document.querySelector('.composer-input').focus()")
+  await page.insertText("profile the importer")
+  const send = (missing) => evaluate(`import('/src/state/new-thread-start.ts').then(({ startNewThread }) => {
+    window.stale = ${JSON.stringify(missing)}
+    return startNewThread('claude', '/Users/you/mako', 'profile the importer', [])
+  })`)
+  for (const missing of ["model", "account", "signed-out", "offline"]) {
+    assert.equal(await send(missing), false, `a stale ${missing} choice holds the send`)
+    assert.equal(await evaluate("window.__mockDeviceStarts.length"), 0)
+    assert.equal(await evaluate("document.querySelector('.composer-input').value"), "profile the importer")
+    if (missing === "offline") continue
+    await until(`Boolean(document.querySelector('[data-device-start-act="defaults"]'))`, "a choice before switching to the device defaults")
+    if (missing === "account") await both("device-choice-unavailable", [...composer, "[data-device-start]"])
+  }
+  await evaluate("window.stale = 'ready'")
+  await click('[data-device-start-act="defaults"]')
+  await until(`!document.querySelector('[data-device-start]')`, "only the missing account reset")
+  assert.equal(await evaluate("window.__mockDeviceStarts.length"), 0, "the reset does not resend")
+  await press("[data-device-model-picker]")
+  await press('[data-device-accounts="claude"]')
+  await press('[data-device-account="work"]')
+  assert.equal(await send("ready"), true, "the original choices still stand when both return")
   await until(`window.__mockDeviceStarts.length === 1`, "the start sent to build-box")
   const [loaded] = await evaluate("window.__mockDeviceStarts")
   assert.deepEqual([loaded.harness, loaded.tuning, loaded.account], ["claude", { model: "opus" }, "work"], "build-box's model and account")
@@ -444,6 +481,136 @@ async function checkWindow() {
   await until(`document.querySelector('[data-place-option="${box}"]')?.getAttribute('aria-disabled') === 'true'`, "no remote to clone")
   assert.equal(await text(`[data-place-option="${box}"]`), "build-box This project has no remote build-box can clone")
   await both("cloud-start-15-no-remote", [...composer, "[data-place-picker]"])
+
+  // The host tab for a listed project is only a placeholder. The composer owns the model and destination.
+  await open("&app=synced-project", false)
+  const welcome = "[data-empty-transcript]"
+  await until(`document.querySelector('[data-empty-transcript]')?.innerText.includes('Claude Opus 5')`, "an ordinary local session retains its own model")
+  await evaluate(`import('/src/state/session.ts').then(({ actions }) => actions.newConversationIn('/unlisted/example', 'remote'))`)
+  await until(`document.querySelector('[data-project-chip]')?.textContent === "example"`, "a draft with no owner selected")
+  assert.doesNotMatch(await text(welcome), /Claude Opus 5/)
+  const newStore = async () => {
+    await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', newThreadsInWorktree: false}))`)
+    await until(`Boolean(document.querySelector('[aria-label="New thread in store"]'))`, "the listed project")
+    await click('[aria-label="New thread in store"]')
+    await until(`document.querySelector('[data-run-place]')?.innerText.includes("Choose device")`, "a remote project awaits a destination")
+    await choose(box)
+    await until(`!document.querySelector('[data-place-picker]')`, "the destination picker finished closing")
+    await setHarness("claude")
+    await until(`document.querySelector('[data-device-model-picker]')?.ariaLabel === 'Model on build-box: Sonnet 4.6'`, "the device default")
+    assert.equal(await text(welcome), "What are we working on? store")
+  }
+  const enterDraft = async (value) => {
+    await evaluate("document.querySelector('.composer-input').focus()")
+    await page.insertText(value)
+    await until(`document.querySelector('.composer-input').value === ${JSON.stringify(value)}`)
+  }
+  const enter = async () => {
+    await evaluate("document.querySelector('.composer-input').focus()")
+    page.sendInputEvent({ type: "keyDown", keyCode: "Enter" })
+    page.sendInputEvent({ type: "keyUp", keyCode: "Enter" })
+  }
+  const submit = async (tuning) => {
+    await enter()
+    await until("window.__mockDeviceStarts.length === 1", "a single start on the chosen device")
+    assert.deepEqual(await evaluate("window.__mockDeviceStarts"), [
+      { device: box, harness: "claude", cwd: "/home/example/store", worktree: false, cloud: false, tuning },
+    ])
+  }
+  await newStore()
+  await enterDraft("Check the device default")
+  await capture("project-default")
+  await submit({})
+
+  await open("&app=synced-project", false)
+  await newStore()
+  await evaluate(`(() => {
+    const { liveStart, projectHere } = window.mako
+    window.starts = []
+    window.previews = []
+    window.mako.projectHere = (request, approved) => {
+      window.previews.push(request)
+      if (window.previews.length === 1) throw new Error("AdmissionRefusedError: This conversation is no longer shared by this device.")
+      return projectHere(request, approved)
+    }
+    window.mako.liveStart = (harness, cwd, input) => {
+      window.starts.push({ cwd, away: Boolean(input.device || input.cloud || input.listedProject) })
+      return liveStart(harness, cwd, input)
+    }
+  })()`)
+  await enterDraft("Keep this on the device")
+  await openPicker()
+  const checkout = label => evaluate(`[...document.querySelectorAll('[data-place-picker] button')].find(button => button.innerText === '${label}').click(), true`)
+  await checkout("Start here…")
+  await until(`document.querySelector('[data-place-picker]')?.innerText.includes("shared on build-box")`)
+  assert.doesNotMatch(await text("[data-place-picker]"), /GitHub|AdmissionRefused|Open here|Review trusted devices/)
+  assert.equal(await evaluate("window.previews.length"), 1)
+  await capture("project-sharing")
+  await checkout("Start here…")
+  await until(`document.querySelector('[data-place-picker]')?.innerText.includes('Open here')`)
+  assert.match(await text("[data-place-picker]"), /clone the default branch/)
+  await capture("project-review")
+  await checkout("Open here")
+  await until(`document.querySelector('[data-run-place="local"]') && document.querySelector('.composer-input').value === ""`, "a separate local composer")
+  assert.equal(await evaluate("window.__mockDeviceStarts.length"), 0)
+  const previews = await evaluate("window.previews")
+  assert.deepEqual(previews, Array(3).fill(previews[0]), "no quiet fallback to a different source")
+  assert.equal(await evaluate("import('/src/state/session.ts').then(({ store }) => store.get().meta.cwd)"), "/Users/someone/store")
+  assert.ok(await evaluate(`Boolean(document.querySelector('[data-tip="Keep this on the device"]'))`), "the remote draft stays in Drafts")
+  assert.doesNotMatch(await text(welcome), /Claude Opus 5/, "the new local project draft uses its own composer")
+  await capture("project-start-here")
+  assert.deepEqual(await evaluate("window.starts"), [], "approval opens a composer without starting the Thread")
+  await enterDraft("Work here")
+  await enter()
+  await until("window.starts.length === 1", "a local start in the verified checkout")
+  assert.deepEqual(await evaluate("window.starts"), [{ cwd: "/Users/someone/store", away: false }])
+  await open("&app=synced-project", false)
+  await until(`Boolean(document.querySelector('[data-tip="Keep this on the device"]'))`, "the original draft after reload")
+  await click('[data-tip="Keep this on the device"]')
+  await until(`document.querySelector('.composer-input').value === 'Keep this on the device' && document.querySelector('[data-device-model-picker]')?.ariaLabel === 'Model on build-box: Sonnet 4.6'`, "the reopened draft on its device")
+  await press("[data-device-model-picker]")
+  await pickOpus()
+  assert.equal(await text(welcome), "What are we working on? store")
+  await capture("project-reopened")
+  await submit({ model: "opus" })
+
+  await open("&app=synced-project", false)
+  await newStore()
+  const { PROJECT_GITHUB_VERIFICATION_REQUIRED, PROJECT_SIGNER_UNLISTED } = await import("@mako/host/contracts/synced-project")
+  await evaluate(`(() => {
+    const { projectHere, deviceTrust } = window.mako
+    const failures = ${JSON.stringify([PROJECT_SIGNER_UNLISTED, PROJECT_GITHUB_VERIFICATION_REQUIRED])}
+    window.mako.projectHere = (request, approved) => {
+      if (approved) throw new Error("Error invoking remote method 'mako:project-here': Error: " + failures.shift())
+      return projectHere(request)
+    }
+    window.mako.deviceTrust = async () => {
+      const view = await deviceTrust()
+      return { ...view, key: { ...view.key, listed: false }, asks: [], pairings: [] }
+    }
+    window.trustActions = 0
+    window.mako.deviceTrustAct = () => { window.trustActions++ }
+  })()`)
+  await openPicker()
+  await checkout("Start here…")
+  await until(`document.querySelector('[data-place-picker]')?.innerText.includes('Open here')`)
+  await checkout("Open here")
+  await until(`document.querySelector('[data-place-picker]')?.innerText.includes('Review trusted devices')`)
+  assert.doesNotMatch(await text("[data-place-picker]"), /sign in to Mako/)
+  await checkout("Start here…")
+  await until(`document.querySelector('[data-place-picker]')?.innerText.includes('Open here')`)
+  await checkout("Open here")
+  await until(`document.querySelector('[data-place-picker]')?.innerText.includes('sign in to Mako with GitHub')`)
+  await capture("project-verification", ["[data-place-picker]"])
+  await checkout("Review trusted devices")
+  const verification = '[data-setting-row="trusted-devices"][data-device-key="unlisted"]'
+  await until(`(() => {
+    const rect = document.querySelector('${verification}')?.getBoundingClientRect()
+    return rect && rect.top > 0 && rect.bottom < innerHeight
+  })()`, "the device verification row in view")
+  await capture("project-trusted-devices", [verification])
+  assert.equal(await evaluate("window.trustActions"), 0, "opening Settings never pairs or grants access")
+  assert.equal(await evaluate("window.__mockDeviceStarts.length"), 0)
 
   clearTimeout(watchdog)
   console.log(`Cloud start UI passed. Screenshots: ${shots}`)

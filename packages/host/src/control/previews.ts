@@ -12,6 +12,7 @@ import type {
   BrowserTarget,
   ControlActivity,
   ControlImage,
+  ControlPointer,
   ControlPreview,
 } from "@mako/control-runtime/contracts"
 import { heavy } from "../base/heavy-packages.js"
@@ -21,17 +22,24 @@ import type { PreviewFrames } from "./preview-frames.js"
 
 interface PreviewEntry {
   preview: ControlPreview
+  /** Private binding facts, including the grant marker. Only the random lifetime id leaves this host. */
+  source?: PreviewSource
+  /** Stops the live pointer on the shown tab, while a watcher watches it (`point`). */
+  unpoint?: () => void
+  /** The lifetime the pointer follows, while it is starting or running. */
+  pointing?: { sourceId: string }
   generation: number
   watchers: Map<string, number>
   /** The host client each watcher reads through. */
   clients: Map<string, string>
   /** The box each watcher draws the frame into, in device pixels. */
   boxes: Map<string, PreviewBox>
-  /** The watchers' combined box last passed to the stream, as `widthxheight`; `full` when a watcher gave none. */
+  /** The last requested sizes of the host capture and the independent frame server cast. */
   demand?: string
   /** Coalesces a viewer's resize drag into one screencast restart. */
   resizeTimer?: NodeJS.Timeout
   target?: BrowserTarget
+  picking?: AbortController
   owner?: string
   starting?: Promise<void>
   stopStream?: () => Promise<void>
@@ -64,14 +72,42 @@ interface PreviewEntry {
   fresh: Set<() => void>
   /** Watchers that paint the desk page (`page`) from their desktop's own capture, by the page each paints. */
   painting: Map<string, string>
-  /** The frame server's stream the tab's transport sends its frames to, which windows read instead of the host. */
-  tap?: { stream: string; outKey: string; owner: string; target: BrowserTarget }
+  /**
+   * The frame server's stream the tab's frames go to, which windows read instead of the host. `cast`: the frame server
+   * screencasts the tab itself, apart from this side's screencast (a browser reached over its debugging port); without
+   * it the transport forwards this side's own frames (the extension's native host).
+   */
+  tap?: { stream: string; outKey: string; owner: string; target: BrowserTarget; cast: boolean }
 }
 type PreviewFrame = NonNullable<ControlPreview["frame"]>
+type PreviewSource = ({ tab: BrowserTarget; owner: string } | { window: AppshotTarget; owner?: string; visit?: string }) & { session?: symbol }
+
+/** A label can stay the same across a new lease, a reconnect or a different window. */
+function sourceChanged(entry: PreviewEntry, source: PreviewSource): boolean {
+  const prior = entry.source
+  if (!prior) return false
+  if (prior.session !== source.session || prior.owner !== source.owner) return true
+  if ("window" in source)
+    return !("window" in prior) || prior.visit !== source.visit || prior.window.pid !== source.window.pid || prior.window.windowId !== source.window.windowId
+  if (!("tab" in prior)) return true
+  const shown = prior.tab
+  return (
+    shown.browser !== source.tab.browser ||
+    shown.tab !== source.tab.tab ||
+    shown.generation !== source.tab.generation ||
+    shown.lease !== source.tab.lease
+  )
+}
+
 export interface PreviewBox {
   width: number
   height: number
 }
+/**
+ * The most this side's own frames of a tab the frame server casts take: no window paints them while it follows the
+ * cast, so the browser encodes one stream at the viewers' size and a thumbnail, rather than two at the viewers' size.
+ */
+const CAST_THUMBNAIL: PreviewBox = { width: 320, height: 320 }
 
 type Thumbnail = (image: ControlImage) => Promise<ControlImage | null>
 
@@ -108,7 +144,7 @@ export interface PreviewVideoOptions extends BrowserVideoOptions {
 }
 /** The part of the browser a preview reads: its tab's screencast, and its transport's own sink for it. */
 export type PreviewBrowser = Pick<BrowserService, "previewStream" | "previewResized" | "previewPoster"> &
-  Partial<Pick<BrowserService, "previewTap" | "previewUntap">>
+  Partial<Pick<BrowserService, "previewTap" | "previewUntap" | "previewPointer">>
 /** What previews need of the frame server (`PreviewFrames`); casting only where it casts browsers itself. */
 export type PreviewFrameStreams = Pick<PreviewFrames, "open" | "close"> & Partial<Pick<PreviewFrames, "cast" | "resize">>
 
@@ -135,15 +171,19 @@ export class ControlPreviews {
   private readonly videoCapture: PreviewCapture | undefined
   private readonly frames: PreviewFrameStreams | undefined
   private readonly deskPage: ((target: BrowserTarget) => string | undefined) | undefined
+  private readonly pointed: ((pointer: ControlPointer) => void) | undefined
   constructor(
     browser: PreviewBrowser,
     thumbnail: Thumbnail,
     changed: (activity: ControlActivity) => void,
-    videoOptions: PreviewVideoOptions = {}
+    videoOptions: PreviewVideoOptions = {},
+    /** Hears where the agent's pointer goes next on a watched tab, for the live view to draw it. */
+    pointed?: (pointer: ControlPointer) => void
   ) {
     this.browser = browser
     this.thumbnail = thumbnail
     this.changed = changed
+    this.pointed = pointed
     const { capture, frames, deskPage, ...options } = videoOptions
     this.videoOptions = options
     this.videoCapture = capture
@@ -155,15 +195,16 @@ export class ControlPreviews {
    * `surface` says the activity names what the preview should show: a bound
    * tab or a native window. Anything else (a failure, a program, a script, a
    * browser call before it knows its tab) reports its status over the picture
-   * already shown, so a failed call never blanks the card.
+   * already shown, so a failed call never blanks the card. Pass the source
+   * when known so the previous one leaves before we start the new thumbnail.
    */
   observe(
-    activity: Omit<ControlActivity, "updatedAt">,
+    activity: Omit<ControlActivity, "updatedAt" | "sourceId" | "sourceEnded">,
     image?: ControlImage,
-    surface = activity.status !== "error"
+    surface: boolean | PreviewSource = activity.status !== "error"
   ) {
     let entry = this.entries.get(activity.conversationId)
-    let next = { ...activity, updatedAt: Date.now() }
+    let next = { ...activity, updatedAt: Date.now(), sourceId: entry?.preview.activity.sourceId ?? randomUUID() }
     if (entry && !surface)
       next = { ...next, kind: entry.preview.activity.kind, target: entry.preview.activity.target }
     if (!entry) {
@@ -187,27 +228,52 @@ export class ControlPreviews {
       }
       this.entries.set(activity.conversationId, entry)
     }
-    if (
-      entry.preview.activity.kind !== next.kind ||
-      entry.preview.activity.target !== next.target
-    ) {
-      // The old picture stays until the new target's first frame replaces it, so the card never blanks.
-      this.stop(entry)
-      entry.target = undefined
-      entry.owner = undefined
-      entry.authorize = undefined
-      entry.preview.window = undefined
-      entry.oversized = false
-      entry.snapshots++
-      entry.video?.show(undefined)
-    }
+    const source = surface && surface !== true ? surface : undefined
+    const changed = entry.preview.activity.kind !== next.kind ||
+      (source && entry.source ? sourceChanged(entry, source) : entry.preview.activity.target !== next.target)
+    if (changed) next.sourceId = this.leaveSource(entry)
+    if (source) entry.source = source
     entry.preview.activity = next
     if (image && surface) void this.snapshot(activity.conversationId, entry, image)
     this.wake(entry)
-    this.publish(entry)
+    this.publish(entry, changed)
+    return next.sourceId
   }
 
-  private publish(entry: PreviewEntry) {
+  sourceId(conversationId: string): string | undefined {
+    return this.entries.get(conversationId)?.preview.activity.sourceId
+  }
+
+  isCurrent(conversationId: string, sourceId: string): boolean {
+    return this.sourceId(conversationId) === sourceId
+  }
+
+  /** Stop alone keeps the last frame for a pause. Only a source change retires it and any unfinished thumbnails. */
+  private leaveSource(entry: PreviewEntry) {
+    this.stop(entry)
+    entry.picking?.abort()
+    entry.picking = undefined
+    entry.target = undefined
+    entry.owner = undefined
+    entry.authorize = undefined
+    entry.source = undefined
+    const sourceId = randomUUID()
+    entry.preview = { activity: { ...entry.preview.activity, sourceId }, frame: null }
+    entry.painting.clear()
+    entry.sourceFrames = 0
+    entry.sourceSlot = entry.nextFrameAt = undefined
+    entry.oversized = false
+    entry.snapshots++
+    entry.video?.retire()
+    return sourceId
+  }
+
+  private publish(entry: PreviewEntry, immediate = false) {
+    if (immediate) {
+      clearTimeout(entry.publish)
+      entry.publish = undefined
+      return this.changed(entry.preview.activity)
+    }
     if (entry.publish) return
     entry.publish = setTimeout(() => {
       entry.publish = undefined
@@ -231,34 +297,39 @@ export class ControlPreviews {
     conversationId: string,
     target: BrowserTarget,
     authorize: () => void,
-    owner = conversationId
+    owner = conversationId,
+    session?: symbol
   ) {
     const entry = this.entries.get(conversationId)
     if (!entry || entry.preview.activity.kind !== "browser") return
-    if (
-      entry.owner !== owner ||
-      JSON.stringify(entry.target) !== JSON.stringify(target)
-    ) {
-      this.stop(entry)
+    const source = { tab: target, owner, session }
+    const changed = sourceChanged(entry, source)
+    if (changed) this.leaveSource(entry)
+    entry.source = source
+    if (!entry.target) {
       entry.target = target
-      entry.oversized = false
+      entry.picking = new AbortController()
+      entry.preview.pickSource = randomUUID()
     }
     entry.owner = owner
     entry.authorize = authorize
     this.capture(entry)
     this.showVideo(entry)
+    if (changed) this.publish(entry, true)
   }
 
   /**
    * A remote viewer watches a conversation's preview as live video of its tab (`preview-video.ts`), or watches again
    * with another box. Its stream ends when no turn drives the tab, the preview ends, or the video fails.
    */
-  watchVideo(conversationId: string, stream: string, box: VideoBox | undefined, sender: PreviewVideoSender) {
+  watchVideo(conversationId: string, stream: string, box: VideoBox | undefined, sender: PreviewVideoSender, sourceId?: string) {
     const watching = this.videoStreams.get(stream)
     if (watching !== undefined && watching !== conversationId)
       return sender.end({ kind: "failed", reason: "This stream watches another conversation" })
     const entry = this.entries.get(conversationId)
     if (!entry) return sender.end({ kind: "gone", reason: NOTHING_SHOWN })
+    if (sourceId && sourceId !== entry.preview.activity.sourceId)
+      return sender.end({ kind: "gone", reason: NOTHING_SHOWN })
     if (entry.preview.activity.kind !== "browser" && !(entry.preview.activity.kind === "computer" && this.videoCapture))
       return sender.end({ kind: "failed", reason: "Only a browser tab's preview streams as video here; an app's window needs Mako's desktop app, or an X display" })
     const video = (entry.video ??= new PreviewVideo(() => this.paused(entry), this.videoOptions))
@@ -269,7 +340,7 @@ export class ControlPreviews {
         if (this.videoStreams.get(stream) === conversationId) this.videoStreams.delete(stream)
         sender.end(why)
       },
-    })
+    }, sourceId !== undefined)
     this.showVideo(entry)
   }
 
@@ -312,13 +383,14 @@ export class ControlPreviews {
     const { target } = entry
     const owner = entry.owner ?? entry.preview.activity.conversationId
     if (!target || !entry.authorize) return video.show(undefined)
+    const sourceId = entry.preview.activity.sourceId
     const encoded = this.videoCapture?.tab(target)
     video.show({
       key: JSON.stringify([owner, target]),
       sources: {
         frames: async (consumer) => {
           const stop = await this.browser.previewStream(owner, target, () => {
-            if (entry.target !== target) throw new Error("Preview target changed")
+            if (entry.target !== target || entry.preview.activity.sourceId !== sourceId) throw new Error("Preview target changed")
             entry.authorize?.()
           }, consumer.frame, consumer.ended, consumer.size)
           return { stop, resized: () => this.browser.previewResized(owner, target) }
@@ -326,7 +398,7 @@ export class ControlPreviews {
         encoded,
         // A capture that encodes for itself has no frame here to paint while its first key frame is made.
         poster: encoded && ((size) => this.browser.previewPoster(owner, target, () => {
-          if (entry.target !== target) throw new Error("Preview target changed")
+          if (entry.target !== target || entry.preview.activity.sourceId !== sourceId) throw new Error("Preview target changed")
           entry.authorize?.()
         }, size)),
       },
@@ -336,19 +408,38 @@ export class ControlPreviews {
   computerTarget(
     conversationId: string,
     target: AppshotTarget,
-    authorize: () => void
+    authorize: () => void,
+    owner?: string,
+    session?: symbol,
+    visit?: string
   ) {
     const entry = this.entries.get(conversationId)
     if (!entry || entry.preview.activity.kind !== "computer") return
+    const source = { window: target, owner, session, visit }
+    const changed = sourceChanged(entry, source)
+    if (changed) this.leaveSource(entry)
+    entry.source = source
+    entry.owner = owner
     entry.preview.window = target
     entry.authorize = authorize
     this.showVideo(entry)
+    if (changed) this.publish(entry, true)
+  }
+
+  /** Whether someone watches a conversation's preview of an app's window now, for the agent's pointer there. */
+  watching(conversationId: string): boolean {
+    const entry = this.entries.get(conversationId)
+    if (!entry || entry.preview.activity.kind !== "computer") return false
+    const now = Date.now()
+    for (const until of entry.watchers.values()) if (until >= now) return true
+    return false
   }
 
   /** The browser tab a conversation's preview shows, for a person to pick in. */
-  browserTab(conversationId: string): { browser: string; tab: string } | null {
-    const target = this.entries.get(conversationId)?.target
-    return target ? { browser: target.browser, tab: target.tab } : null
+  browserTab(conversationId: string, source: string): { target: BrowserTarget; signal: AbortSignal } | null {
+    const entry = this.entries.get(conversationId)
+    if (!entry?.target || !entry.picking || entry.preview.pickSource !== source) return null
+    return { target: entry.target, signal: entry.picking.signal }
   }
 
   nativeWindow(conversationId: string): AppshotTarget | null {
@@ -578,12 +669,15 @@ export class ControlPreviews {
   }
 
   /** The largest box any live watcher draws into; none when one of them gave no box. */
-  private demand(entry: PreviewEntry): PreviewBox | undefined {
+  private demand(entry: PreviewEntry, forCast = false): PreviewBox | undefined {
     let width = 0,
       height = 0
     for (const [id, until] of entry.watchers) {
       if (until < Date.now()) continue
       const box = entry.boxes.get(id)
+      // A one-shot read without a box needs full pixels from this host. Only a window following the stream
+      // (a held read) needs the frame server to send full pixels before it measures its canvas.
+      if (forCast && !box && !entry.held.has(id)) continue
       if (!box) return undefined
       width = Math.max(width, box.width)
       height = Math.max(height, box.height)
@@ -591,24 +685,27 @@ export class ControlPreviews {
     return width && height ? { width: Math.ceil(width), height: Math.ceil(height) } : undefined
   }
 
+  /**
+   * What this side's own screencast of the tab is asked for: its viewers' box, or a thumbnail while the frame server
+   * casts the tab to them. A boxless read (a full-size frame) still takes full size.
+   */
+  private ownSize(entry: PreviewEntry): PreviewBox | undefined {
+    const demand = this.demand(entry)
+    if (!demand || !entry.tap?.cast) return demand
+    return { width: Math.min(demand.width, CAST_THUMBNAIL.width), height: Math.min(demand.height, CAST_THUMBNAIL.height) }
+  }
+
   /** The stream learns its viewers draw another size; the tab's capture decides whether that needs other frames. */
   private resize(entry: PreviewEntry) {
-    const demand = this.demand(entry)
-    const key = demand ? `${demand.width}x${demand.height}` : "full"
+    const key = JSON.stringify([this.demand(entry), this.demand(entry, true)])
     if (key === entry.demand) return
     entry.demand = key
     clearTimeout(entry.resizeTimer)
-    const { owner, target } = entry
-    if (!(entry.stopStream || entry.starting) || !target) return
+    if (!(entry.stopStream || entry.starting) || !entry.target) return
     entry.resizeTimer = setTimeout(() => {
       // The frame server's own screencast of the tab follows its viewers too.
-      if (entry.tap) this.frames?.resize?.(entry.tap.stream, this.demand(entry))
-      void Promise.resolve(entry.starting)
-        .then(() => {
-          if (entry.stopStream && entry.target === target)
-            return this.browser.previewResized(owner ?? entry.preview.activity.conversationId, target)
-        })
-        .catch(() => {})
+      if (entry.tap) this.frames?.resize?.(entry.tap.stream, this.demand(entry, true))
+      this.refit(entry)
     }, 150)
     entry.resizeTimer.unref()
   }
@@ -633,10 +730,68 @@ export class ControlPreviews {
     this.frames?.close(tap.stream)
     void this.browser.previewUntap?.(tap.owner, tap.target, tap.stream).catch(() => {})
     this.wake(entry)
+    // Windows read this side's frames again: at their own size.
+    if (tap.cast) this.refit(entry)
+  }
+
+  /** This side's screencast takes `ownSize` again, once it runs. */
+  private refit(entry: PreviewEntry) {
+    const { owner, target } = entry
+    if (!target) return
+    void Promise.resolve(entry.starting)
+      .then(() => {
+        if (entry.stopStream && entry.target === target)
+          return this.browser.previewResized(owner ?? entry.preview.activity.conversationId, target)
+      })
+      .catch(() => {})
+  }
+
+  /**
+   * Follows the agent's pointer on the shown tab while someone watches, so the live view draws it moving before each
+   * input. A watcher keeps it; when the last one leaves, the tab changes or the turn ends, `unpoint` stops it and the
+   * agent's input goes through without waiting again.
+   */
+  private point(entry: PreviewEntry) {
+    const { target, authorize } = entry
+    const follow = this.browser.previewPointer
+    const owner = entry.owner ?? entry.preview.activity.conversationId
+    const sourceId = target && entry.preview.activity.sourceId
+    if (entry.pointing?.sourceId === sourceId) return
+    this.unpoint(entry)
+    if (!follow || !target || !authorize || !this.pointed || !entry.watchers.size || !sourceId) return
+    const key = { sourceId }
+    entry.pointing = key
+    const conversationId = entry.preview.activity.conversationId
+    const pointed = this.pointed
+    void follow
+      .call(this.browser, owner, target, () => {
+        if (entry.pointing !== key) throw new Error("Preview target changed")
+        entry.authorize?.()
+      }, (sample) => {
+        if (entry.pointing === key) pointed({ conversationId, ...sample, sourceId })
+      })
+      .then(
+        (stop) => {
+          if (entry.pointing === key) entry.unpoint = stop
+          else stop()
+        },
+        () => {
+          // A tab that can't be followed shows no pointer; its input is never held.
+          if (entry.pointing === key) entry.pointing = undefined
+        }
+      )
+  }
+
+  private unpoint(entry: PreviewEntry) {
+    entry.pointing = undefined
+    const stop = entry.unpoint
+    entry.unpoint = undefined
+    stop?.()
   }
 
   private stop(entry: PreviewEntry) {
     this.untap(entry)
+    this.unpoint(entry)
     this.wake(entry)
     entry.generation++
     clearTimeout(entry.expiry)
@@ -649,6 +804,10 @@ export class ControlPreviews {
     void stop?.().catch(() => {})
   }
   private capture(entry: PreviewEntry) {
+    this.captureFrames(entry)
+    this.point(entry)
+  }
+  private captureFrames(entry: PreviewEntry) {
     clearTimeout(entry.expiry)
     entry.expiry = setTimeout(() => {
       for (const [id, until] of entry.watchers)
@@ -721,7 +880,7 @@ export class ControlPreviews {
         () => {
           if (entry.generation === generation) this.stop(entry)
         },
-        () => this.demand(entry)
+        () => this.ownSize(entry)
       )
       .then(async (stop) => {
         if (entry.generation !== generation || !entry.watchers.size)
@@ -758,9 +917,13 @@ export class ControlPreviews {
     const casting = frames.cast
     // A tab the frame server screencasts itself (a browser reached over its debugging port): sized to the viewers, and
     // if it's lost (the browser connection or the tab gone), the windows go back to this thread's reads.
-    const cast = casting && ((source: CastSource) => casting.call(frames, opened.stream, source, () => this.demand(entry), () => {
-      if (entry.tap?.stream === opened.stream) this.untap(entry)
-    }))
+    let casts = false
+    const cast = casting && ((source: CastSource) => {
+      casts = true
+      return casting.call(frames, opened.stream, source, () => this.demand(entry, true), () => {
+        if (entry.tap?.stream === opened.stream) this.untap(entry)
+      })
+    })
     let tapped = false
     if (current())
       tapped = await tapping.call(this.browser, owner, target, () => {
@@ -772,15 +935,18 @@ export class ControlPreviews {
       if (tapped) void this.browser.previewUntap?.(owner, target, opened.stream).catch(() => {})
       return
     }
-    entry.tap = { stream: opened.stream, outKey: opened.outKey, owner, target }
+    entry.tap = { stream: opened.stream, outKey: opened.outKey, owner, target, cast: casts }
     // A window waiting for its next frame hears where frames come from now.
     this.wake(entry)
+    if (casts) this.refit(entry)
   }
 
   /** The agent closed a tab: a preview showing it ends. */
-  closed(conversationId: string, target: { browser: string; tab: string }) {
+  closed(conversationId: string, target: Pick<BrowserTarget, "browser" | "tab"> & Partial<Pick<BrowserTarget, "lease" | "generation">>) {
     const shown = this.entries.get(conversationId)?.target
-    if (shown?.browser === target.browser && shown.tab === target.tab) this.end(conversationId)
+    if (shown?.browser === target.browser && shown.tab === target.tab &&
+      (target.lease === undefined || shown.lease === target.lease) &&
+      (target.generation === undefined || shown.generation === target.generation)) this.end(conversationId)
   }
 
   /** A binding's grant ended with its Local Control session: what it was showing ends too. */
@@ -793,12 +959,13 @@ export class ControlPreviews {
   private end(conversationId: string) {
     const activity = this.entries.get(conversationId)?.preview.activity
     this.remove(conversationId)
-    if (activity) this.changed({ ...activity, updatedAt: Date.now() })
+    if (activity) this.changed({ ...activity, sourceEnded: true, updatedAt: Date.now() })
   }
 
   remove(conversationId: string) {
     const entry = this.entries.get(conversationId)
     if (entry) {
+      entry.picking?.abort()
       entry.target = undefined
       entry.watchers.clear()
       entry.clients.clear()

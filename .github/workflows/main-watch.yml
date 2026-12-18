@@ -1,7 +1,6 @@
 name: Main watch
 
-# CI on main is the whole of it (`ci` in checks.yml): the heavy jobs a pull request skips unless its paths reach them
-# run there after every merge. When it fails, this names the commit, each failed job's suites and their logs in a
+# The full suite runs after each merge to main. When it fails, this names the commit, each failed job's suites and their logs in a
 # `main-red` issue, and makes the revert ready on `revert/<sha>` (`scripts/ci-main-watch.mjs`): fixed or reverted
 # within the hour, never left standing.
 

@@ -1,14 +1,17 @@
+import { RAIL_DENSITIES, RAIL_GROUPINGS, RAIL_SCOPES, RAIL_SORTS, type RailDensity, type RailGrouping, type RailScope, type RailSortBy } from "@mako/host/contracts/rail-choices"
 import { z } from "zod"
+import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { terminalGroupSchema, type TerminalGroup } from "@/lib/terminal-layout"
 import { SessionSettingsSchema, SettingsPreferenceSchema, type SessionSettings, type SettingsPreference } from "@mako/sessions/settings"
+import { preferenceScope } from "./preference"
 import { createHook, createStore } from "@/state/store"
-import { threadFolderKey } from "@/lib/thread-folders"
 import type { AppshotShortcut } from "@mako/host/contracts/appshot-shortcut"
 import { USAGE_WINDOWS, type UsageWindowId } from "@mako/host/contracts/usage-windows"
+import type { PreferenceName } from "@mako/host/contracts/preferences"
 import type { UnitPrices } from "@mako/host/contracts/usage-ledger"
 import { NO_APEX_PLACES, readApexPlaces, type ApexPlaces } from "@mako/host/contracts/apex-places"
 import { AppearanceSchema, SavedThemesSchema, type Appearance, type Theme as Palette } from "@mako/host/contracts/appearance"
-import { paintAppearance, paintedCss, themePainted, withoutTransitions } from "@/state/appearance"
+import { paintAppearance, themePainted, withoutTransitions } from "@/state/appearance"
 
 /**
  * Durable UI preferences. Written through a microtask-batched save so that
@@ -20,20 +23,7 @@ export type Theme = "dark" | "light" | "system"
 /** What the left rail is showing: your conversations, or the project. */
 export type RailMode = "threads" | "agents" | "files"
 
-/** How the session rail is scoped and grouped, mirroring ORCA's sidebar model. */
-export type RailScope = "workspace" | "all"
-export type RailSortBy = "recent" | "created" | "name"
-
-/**
- * How the rail organises Threads: Apexes on top and every other Thread below (the default); the same with each Apex's
- * Fins all shown; by project; every Thread newest first; or the archive.
- */
-export const RAIL_GROUPINGS = ["apexes", "apex-fins", "project", "recent", "archived"] as const
-export type RailGrouping = (typeof RAIL_GROUPINGS)[number]
-
-/** How much an Apex's row says: its name, its project and its Fins on two lines (the default), or its name alone. */
-export const RAIL_DENSITIES = ["detailed", "compact"] as const
-export type RailDensity = (typeof RAIL_DENSITIES)[number]
+export { RAIL_DENSITIES, RAIL_GROUPINGS, type RailDensity, type RailGrouping, type RailScope, type RailSortBy }
 
 interface PreferenceStringMap {
   [key: string]: string
@@ -63,11 +53,6 @@ export interface Prefs {
   /** `provider/id` keys, most recent first. */
   favoriteModels: string[]
   recentModels: string[]
-  /**
-   * The five models a build before Your models (Settings › Models, `model-order.ts`) kept in this window. Read only to
-   * merge them into that list once (`mergeLoadout`), then cleared.
-   */
-  modelLoadout: { harness: string; model: string }[]
   showThinking: boolean
   denseTools: boolean
   /** An Original button on each answer and marker, for reading the bytes a harness wrote, and where Mako continued a turn: a debugging aid, off by default. */
@@ -117,9 +102,15 @@ export interface Prefs {
   /** Archiving a Thread removes its worktree too, once its work is in its project's branch and nothing is left uncommitted. */
   removeLandedOnArchive: boolean
   selectedDiffs: PreferenceStringMap
-  /** Threads kept at the top of both rails, by session path. */
+  /** Project placement, hiding and pinning by independent Threads filed in that project. */
+  railProjectSlots: string[]
+  railHiddenProjects: string[]
+  railProjectPins: string[]
+  /** Thread IDs in pin order. A native row without a Thread can only be pinned locally. */
+  railPins: string[]
   pinnedThreads: string[]
   pinnedProjects: string[]
+  localProjectOrder: string[]
   /** Projects kept out of the rail's project list, by folder; working in one brings it back. */
   hiddenProjects: string[]
   /** Apexes whose every Fin in play shows under them, by Thread; the rest show only the Fins that need the person. */
@@ -132,9 +123,11 @@ export interface Prefs {
   agentsAddServers: boolean
   agentsEditRules: boolean
   agentsEditHooks: boolean
+  /** Settings › Usage: spend an account's reset by itself at a limit that would hold work for hours (`limits.autoReset`). */
+  autoResetCredits: boolean
   /**
    * The palette the theme wears (`appearance`, which follows the account; `contracts/appearance.ts`): none for Mako's
-   * own. Kept here too, so a window paints it before the host answers.
+   * own. The host selects the palette once it knows the account.
    */
   appearance: Appearance | null
   /** The palettes the person keeps by name (`appearance.saved`). */
@@ -200,9 +193,10 @@ export interface Prefs {
 const UnitPriceSchema = z.number().nonnegative().finite().optional().catch(undefined)
 const UnitPricesSchema = z.object({ credits: UnitPriceSchema, ACUs: UnitPriceSchema }).catch({})
 
-const KEY = "mako.prefs.v1"
-/** The look as a window last wore it, mode and palette stylesheet, which `index.html` reads before the first paint. */
-const EARLY_THEME_KEY = "mako.theme-early"
+// Desktop keeps the old window file intact. Its account values and pins have no verifiable owner.
+const desktop = !!globalThis.window?.mako
+const PREVIOUS_KEY = "mako.prefs.v1"
+const KEY = desktop ? "mako.prefs.v2" : PREVIOUS_KEY
 const LEGACY_KEY = "pi.prefs.v1"
 
 /**
@@ -224,7 +218,6 @@ const defaults: Prefs = {
   apexCompanions: {},
   favoriteModels: [],
   recentModels: [],
-  modelLoadout: [],
   showThinking: true,
   denseTools: false,
   showOriginals: false,
@@ -255,8 +248,13 @@ const defaults: Prefs = {
   newThreadsInWorktree: false,
   scanGuardedFolders: false,
   selectedDiffs: {},
+  railProjectSlots: [],
+  railHiddenProjects: [],
+  railProjectPins: [],
+  railPins: [],
   pinnedThreads: [],
   pinnedProjects: [],
+  localProjectOrder: [],
   hiddenProjects: [],
   openApexes: [],
   railApexes: NO_APEX_PLACES,
@@ -264,6 +262,7 @@ const defaults: Prefs = {
   agentsAddServers: false,
   agentsEditRules: false,
   agentsEditHooks: false,
+  autoResetCredits: true,
   appearance: null,
   savedThemes: [],
   railNav: { search: true, inbox: true, pulls: true, automations: true, setup: false },
@@ -291,6 +290,39 @@ const defaults: Prefs = {
   appshotShortcutOn: false,
   appshotShortcut: DEFAULT_APPSHOT_SHORTCUT,
   appshotThenMako: false,
+}
+
+const RAIL_VIEW = [
+  ["rail.grouping", "railGrouping"],
+  ["rail.density", "railDensity"],
+  ["rail.sortBy", "railSortBy"],
+  ["rail.scope", "railScope"],
+  ["rail.harnesses", "agentHarnessFilter"],
+  ["rail.nav", "railNav"],
+] as const
+
+/** Local storage has no account identity. Only the host can restore these fields on the desk. */
+export const FOLLOWED = [
+  ["theme", "theme"],
+  ["appearance", "appearance"],
+  ["appearance.saved", "savedThemes"],
+  ["keybindings", "keybindings"],
+  ["models.defaults", "providerSettings"],
+  ["rail.apexes", "railApexes"],
+  ["rail.projectSlots", "railProjectSlots"],
+  ["rail.hiddenProjects", "railHiddenProjects"],
+  ["rail.projectPins", "railProjectPins"],
+  ["rail.pins", "railPins"],
+  ...RAIL_VIEW,
+  ["agents.addTools", "agentsAddTools"],
+  ["agents.addServers", "agentsAddServers"],
+  ["agents.editRules", "agentsEditRules"],
+  ["agents.editHooks", "agentsEditHooks"],
+  ["limits.autoReset", "autoResetCredits"],
+] as const satisfies readonly (readonly [PreferenceName, keyof Prefs])[]
+
+export function followedDefault<Key extends typeof FOLLOWED[number][1]>(key: Key, local: boolean): Prefs[Key] {
+  return local && RAIL_VIEW.some(([, field]) => field === key) ? initial[key] : defaults[key]
 }
 
 interface JsonObject {
@@ -352,17 +384,6 @@ function readChoice<const Choice extends string>(
 function readStringList(value: StoredValue, fallback: string[]): string[] {
   if (!isJsonArray(value) || !value.every(isJsonString)) return fallback
   return value
-}
-
-function readLoadout(value: StoredValue): { harness: string; model: string }[] {
-  if (!isJsonArray(value)) return []
-  return value.flatMap((entry) =>
-    isJsonObject(entry) &&
-    isJsonString(entry.harness) &&
-    isJsonString(entry.model)
-      ? [{ harness: entry.harness, model: entry.model }]
-      : []
-  )
 }
 
 function readNumberRecord(value: StoredValue): SurfaceWidthMap {
@@ -460,6 +481,15 @@ function readAppshotShortcut(value: StoredValue): AppshotShortcut {
   return parsed.success ? parsed.data : defaults.appshotShortcut
 }
 
+function readLocalPaths(value: JsonObject) {
+  return {
+    pinnedThreads: readStringList(value.pinnedThreads, []),
+    pinnedProjects: readStringList(value.pinnedProjects, []),
+    hiddenProjects: readStringList(value.hiddenProjects, []),
+    localProjectOrder: readStringList(value.localProjectOrder, []),
+  }
+}
+
 function parsePrefs(value: JsonValue): Prefs | null {
   if (!isJsonObject(value)) return null
   const prefs: Prefs = {
@@ -480,7 +510,6 @@ function parsePrefs(value: JsonValue): Prefs | null {
       defaults.favoriteModels
     ),
     recentModels: readStringList(value.recentModels, defaults.recentModels),
-    modelLoadout: readLoadout(value.modelLoadout),
     showThinking: readBoolean(value.showThinking, defaults.showThinking),
     denseTools: readBoolean(value.denseTools, defaults.denseTools),
     showOriginals: readBoolean(value.showOriginals, defaults.showOriginals),
@@ -491,12 +520,12 @@ function parsePrefs(value: JsonValue): Prefs | null {
     ),
     railScope: readChoice(
       value.railScope,
-      ["workspace", "all"],
+      RAIL_SCOPES,
       defaults.railScope
     ),
     railSortBy: readChoice(
       value.railSortBy,
-      ["recent", "created", "name"],
+      RAIL_SORTS,
       defaults.railSortBy
     ),
     collapsedGroups: readStringList(
@@ -521,18 +550,18 @@ function parsePrefs(value: JsonValue): Prefs | null {
     cloneInto: readOptionalString(value.cloneInto)?.slice(0, 1024),
     scanGuardedFolders: readBoolean(value.scanGuardedFolders, defaults.scanGuardedFolders),
     selectedDiffs: readStringRecord(value.selectedDiffs),
-    pinnedThreads: readStringList(value.pinnedThreads, defaults.pinnedThreads),
-    pinnedProjects: readStringList(
-      value.pinnedProjects,
-      defaults.pinnedProjects
-    ),
-    hiddenProjects: readStringList(value.hiddenProjects, defaults.hiddenProjects),
+    railProjectSlots: defaults.railProjectSlots,
+    railHiddenProjects: defaults.railHiddenProjects,
+    railProjectPins: defaults.railProjectPins,
+    railPins: defaults.railPins,
+    ...readLocalPaths(value),
     openApexes: ThreadIdListSchema.parse(value.openApexes),
     railApexes: readApexPlaces(value.railApexes),
     agentsAddTools: readBoolean(value.agentsAddTools, defaults.agentsAddTools),
     agentsAddServers: readBoolean(value.agentsAddServers, defaults.agentsAddServers),
     agentsEditRules: readBoolean(value.agentsEditRules, defaults.agentsEditRules),
     agentsEditHooks: readBoolean(value.agentsEditHooks, defaults.agentsEditHooks),
+    autoResetCredits: readBoolean(value.autoResetCredits, defaults.autoResetCredits),
     // Parsed only when one is kept: Mako's own palette, the default, reads nothing at start.
     appearance: value.appearance === undefined || value.appearance === null ? null : (AppearanceSchema.safeParse(value.appearance).data ?? null),
     savedThemes: value.savedThemes === undefined ? [] : (SavedThemesSchema.safeParse(value.savedThemes).data ?? []),
@@ -603,7 +632,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
 
 function load(): Prefs {
   try {
-    const raw = localStorage.getItem(KEY) ?? localStorage.getItem(LEGACY_KEY)
+    const raw = localStorage.getItem(KEY) ?? (desktop ? localStorage.getItem(PREVIOUS_KEY) : null) ?? localStorage.getItem(LEGACY_KEY)
     if (!raw) return defaults
     const parsed: JsonValue = JSON.parse(raw)
     return parsePrefs(parsed) ?? defaults
@@ -612,8 +641,46 @@ function load(): Prefs {
   }
 }
 
-export const prefsStore = createStore<Prefs>(load())
+const initial = load()
+const accountDefaults = desktop ? Object.fromEntries(FOLLOWED.map(([, key]) => [key, followedDefault(key, true)])) : {}
+export const prefsStore = createStore<Prefs>({ ...initial, ...accountDefaults })
 export const usePrefs = createHook(prefsStore)
+
+// Paths never go to the host. The original unowned lists only belong to the signed-out desktop.
+function localPaths(prefs: Prefs) {
+  const { pinnedThreads, pinnedProjects, hiddenProjects, localProjectOrder } = prefs
+  return { pinnedThreads, pinnedProjects, hiddenProjects, localProjectOrder }
+}
+
+let paths = localPaths(initial)
+export function restoreLocalPaths(scope: string | undefined): void {
+  if (!desktop) return
+  paths = localPaths(scope === "local" ? initial : defaults)
+  try {
+    const raw = scope && localStorage.getItem("mako.rail.paths." + scope)
+    if (raw) {
+      const stored: JsonValue = JSON.parse(raw)
+      if (isJsonObject(stored)) paths = readLocalPaths(stored)
+    }
+  } catch {
+    // A damaged list has no authority over another partition.
+  }
+  prefsStore.set(paths)
+}
+
+prefsStore.subscribe(() => {
+  const { localScope: partition, generation } = preferenceScope.get()
+  if (!desktop || !generation || !partition) return
+  const next = localPaths(prefsStore.get())
+  if (next.pinnedThreads === paths.pinnedThreads && next.pinnedProjects === paths.pinnedProjects &&
+      next.hiddenProjects === paths.hiddenProjects && next.localProjectOrder === paths.localProjectOrder) return
+  paths = next
+  try {
+    localStorage.setItem("mako.rail.paths." + partition, JSON.stringify(paths))
+  } catch {
+    // Keep the window's choices even if storage is full.
+  }
+})
 
 let queued = false
 let receiving = false
@@ -624,7 +691,7 @@ globalThis.window?.addEventListener?.("storage", (event) => {
     const next = parsePrefs(value)
     if (!next) return
     receiving = true
-    prefsStore.set({ providerModes: next.providerModes, providerSettings: next.providerSettings, settingsOverrides: next.settingsOverrides, modelSettings: next.modelSettings, dismissedRecoveryRequests: next.dismissedRecoveryRequests, quitWithAgents: next.quitWithAgents, whenQuit: next.whenQuit })
+    prefsStore.set({ providerModes: next.providerModes, ...(!desktop && { providerSettings: next.providerSettings }), settingsOverrides: next.settingsOverrides, modelSettings: next.modelSettings, dismissedRecoveryRequests: next.dismissedRecoveryRequests, quitWithAgents: next.quitWithAgents, whenQuit: next.whenQuit })
   } catch {
     return
   } finally {
@@ -639,6 +706,8 @@ prefsStore.subscribe(() => {
     try {
       const stored = {
         ...prefsStore.get(),
+        ...accountDefaults,
+        ...(desktop && localPaths(initial)),
         railScopeMigrated: true,
         railOrganiseMigrated: true,
         openCodeProviderDefaultMigrated: true,
@@ -668,42 +737,16 @@ type BooleanPref = {
   [K in keyof Prefs]-?: Prefs[K] extends boolean ? K : never
 }[keyof Prefs]
 
-/** Pin or unpin a thread by its session path, newest pin first. */
-export function togglePinned(path: string) {
-  const current = prefsStore.get().pinnedThreads
-  setPref(
-    "pinnedThreads",
-    current.includes(path)
-      ? current.filter((entry) => entry !== path)
-      : [path, ...current]
-  )
-}
-
-export function togglePinnedProject(path: string) {
-  const current = prefsStore.get().pinnedProjects
-  setPref(
-    "pinnedProjects",
-    current.includes(path)
-      ? current.filter((entry) => entry !== path)
-      : [path, ...current]
-  )
-}
-
-export function setProjectHidden(path: string, hidden: boolean) {
-  const current = prefsStore.get().hiddenProjects
-  if (current.includes(path) === hidden) return
-  setPref("hiddenProjects", hidden ? [path, ...current] : current.filter((entry) => entry !== path))
-}
-
-/**
- * You worked in `cwd`: a prompt went out or a thread started there, which
- * brings a hidden project back. Where the project sits isn't this device's
- * to say: its Sessions' hosts keep when you last sent each a message
- * (`workedFolderRanks`).
- */
-export function revealWorkedProject(cwd: string | undefined) {
-  const key = threadFolderKey({ cwd })
-  if (key) setProjectHidden(key, false)
+/** Only a deliberate pin can add a Thread to the account. Never offer an existing file path. */
+export function togglePinned(path: string | undefined, thread: string | undefined) {
+  const { pinnedThreads, railPins } = prefsStore.get()
+  if (path && pinnedThreads.includes(path)) {
+    setPref("pinnedThreads", pinnedThreads.filter((entry) => entry !== path))
+    if (!thread || !railPins.includes(thread)) return
+  }
+  if (thread && ThreadIdSchema.safeParse(thread).success) {
+    setPref("railPins", railPins.includes(thread) ? railPins.filter((id) => id !== thread) : [thread, ...railPins].slice(0, 400))
+  } else if (path) setPref("pinnedThreads", [path, ...pinnedThreads])
 }
 
 export function togglePref(key: BooleanPref) {
@@ -757,7 +800,6 @@ export function bindTheme(): () => void {
   const media = window.matchMedia("(prefers-color-scheme: light)")
   // Every change of prefs comes here: the palette is painted only when it's a different one.
   let appearance: Prefs["appearance"] | undefined
-  let shown: string | undefined
   const paint = () => {
     const prefs = prefsStore.get()
     const light = prefs.theme === "light" || (prefs.theme === "system" && media.matches)
@@ -772,15 +814,6 @@ export function bindTheme(): () => void {
     if (prefs.appearance !== appearance) {
       appearance = prefs.appearance
       paintAppearance(appearance)
-    }
-    // What `index.html` puts on before the next window's first paint, written only when it changed.
-    const early = JSON.stringify({ mode: prefs.theme, css: paintedCss() })
-    if (early === shown) return
-    shown = early
-    try {
-      localStorage.setItem(EARLY_THEME_KEY, early)
-    } catch {
-      // A full store keeps the last look it held; the window still paints the right one once its script runs.
     }
   }
   paint()

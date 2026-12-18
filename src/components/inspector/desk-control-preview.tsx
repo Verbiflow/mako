@@ -17,18 +17,23 @@ interface CountedTrack extends MediaStreamTrack {
  */
 export function DeskControlPreview({
   id,
+  sourceId,
   page,
   frame,
   label,
   className,
   onRate,
+  onSize,
 }: {
   id: string
+  sourceId?: string
   page: string
   frame?: NonNullable<ControlPreview["frame"]>
   label: string
   className?: string
   onRate?: (rate: ControlPreviewRate | null) => void
+  /** The capture's own pixel size, once it plays and whenever it changes: the card takes its shape from it. */
+  onSize?: (size: { width: number; height: number }) => void
 }) {
   const video = useRef<HTMLVideoElement>(null)
   const [playing, setPlaying] = useState(false)
@@ -57,7 +62,7 @@ export function DeskControlPreview({
       setPlaying(false)
       setFailed(true)
     }
-    void controlPreviewPageStream(id, page)
+    void controlPreviewPageStream(id, page, sourceId)
       .then(async (value) => {
         stream = value ?? undefined
         const track: CountedTrack | undefined = stream?.getVideoTracks()[0]
@@ -97,7 +102,7 @@ export function DeskControlPreview({
       element.srcObject = null
       stream?.getTracks().forEach((track) => track.stop())
     }
-  }, [id, page, visible, failed])
+  }, [id, sourceId, page, visible, failed])
   const still = frame && (failed || !playing) ? (
     <ControlPreviewImage frame={frame} label={label} className={className} onRate={failed ? onRate : undefined} />
   ) : null
@@ -112,6 +117,10 @@ export function DeskControlPreview({
           playsInline
           aria-label={label}
           className={playing ? className : "hidden"}
+          onResize={(event) => {
+            const { videoWidth: width, videoHeight: height } = event.currentTarget
+            if (width && height) onSize?.({ width, height })
+          }}
         />
       )}
     </>

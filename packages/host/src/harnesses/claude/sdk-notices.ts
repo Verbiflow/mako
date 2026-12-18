@@ -179,6 +179,11 @@ export function claudeUncheckedActions(message: SDKResultMessage): string | unde
   if (!unchecked.length) return undefined
   const tools = [...new Set(unchecked.map((denial) => denial.tool_name))]
   const named = tools.length === 1 ? tools[0]! : `${tools.slice(0, -1).join(", ")} and ${tools.at(-1)!}`
+  // Since 2.1.346 a call outside auto mode that needed a person's approval, with nobody to ask, is refused the same
+  // way. Auto mode had no part in it, so it isn't named.
+  if (unchecked.every((denial) => denial.auto_mode_unchecked === "nobody_to_ask")) {
+    return `Claude didn't run ${named}: it needed an approval and nobody could be asked`
+  }
   // A check that never runs here refuses the same call again; one that gave no verdict (an outage) may answer later.
   const why = unchecked.every((denial) => denial.auto_mode_unchecked === "no_check_in_session")
     ? "its safety check doesn't run in this session"
@@ -198,6 +203,9 @@ const TERMINAL = {
   hook_stopped: "A hook ended the turn",
   max_turns: "Reached the turn limit",
   budget_exhausted: "Reached the spending limit",
+  // Since 2.1.346: the share of the 5-hour usage limit the person set for this session is used up, so Claude
+  // finished the step it was on and stopped.
+  five_hour_line_reached: "Reached this session's share of the 5-hour limit",
   structured_output_retry_exhausted: "Structured output kept failing validation",
   tool_deferred_unavailable: "A deferred tool was unavailable",
   turn_setup_failed: "The turn could not start",

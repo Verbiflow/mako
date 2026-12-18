@@ -17,13 +17,14 @@ import { cn } from "@/lib/utils"
 import { acpForThread, activeAcp } from "@/state/acp"
 import { useRailAcp } from "@/state/acp-state"
 import { useApexFins, useShownApexAsk } from "@/state/fin-pips"
-import { togglePinned, usePrefs } from "@/state/prefs"
+import { togglePinned } from "@/state/prefs"
 import { useSession } from "@/state/session"
 import { archivedThread, nativeThreadTarget, useThreadArchives, type ThreadTarget } from "@/state/thread-lifecycle"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useThreadMarks } from "@/state/thread-marks"
 import { openFoldedThread } from "@/state/thread-sessions"
-import { renameThreadTitle, useThreadTitles } from "@/state/thread-titles"
+import { ThreadNameInput } from "@/components/rail/thread-name-input"
+import { useThreadTitle } from "@/state/thread-titles"
 import { threadLiveKey } from "@/state/thread-status"
 import { sameThreadStatus, threadStatus, threads, useThreads } from "@/state/threads"
 import { useWorktrees } from "@/state/worktrees"
@@ -45,9 +46,8 @@ export const ApexTile = memo(function ApexTile({ threadRef: ref, folded }: { thr
   const foldState = useThreads((state) => (folded ? foldedThreadState(folded.members, (member) => threadStatus(member, state)) : null), sameFoldedThreadState)
   const status = foldState?.status ?? ownStatus
   const thread = useThreadGroups((state) => folded?.thread ?? rowThread(ref, state.threadOf))
-  const override = usePrefs((prefs) => prefs.titleOverrides[ref.path])
-  const named = useThreadTitles((state) => (thread ? state.byThread[thread]?.title : undefined))
-  const title = override ?? named ?? threadName(undefined, ref, harnessLabel)
+  const named = useThreadTitle(thread, ref.path)
+  const title = named ?? threadName(undefined, ref, harnessLabel)
   const [editing, setEditing] = useState<string | null>(null)
   const archived = useThreadArchives((state) => archivedThread(ref, state.keys))
   const fins = useApexFins(thread, true)
@@ -88,7 +88,7 @@ export const ApexTile = memo(function ApexTile({ threadRef: ref, folded }: { thr
     cwd: ref.cwd,
     archiveTargets: folded?.members.map(foldRowTarget),
     pinned: true,
-    onPin: () => togglePinned(ref.path),
+    onPin: () => togglePinned(ref.path, thread),
     onRename: () => setEditing(title),
   }
   return (
@@ -112,31 +112,22 @@ export const ApexTile = memo(function ApexTile({ threadRef: ref, folded }: { thr
       >
         <ApexAvatar project={project} size={34} />
         {editing !== null ? (
-          <input
-            autoFocus
-            value={editing}
-            onClick={(event) => event.stopPropagation()}
-            onChange={(event) => setEditing(event.target.value)}
-            onKeyDown={(event) => {
-              event.stopPropagation()
-              if (event.key === "Enter") {
-                void renameThreadTitle({ thread, path: ref.path, title: editing, shown: title, native: ref.title })
-                setEditing(null)
-              }
-              if (event.key === "Escape") setEditing(null)
-            }}
-            onBlur={() => setEditing(null)}
+          <ThreadNameInput
+            thread={thread}
+            row={ref}
+            shown={editing}
+            close={() => setEditing(null)}
             className="w-full min-w-0 bg-raised px-1 text-center text-label text-foreground ring-1 ring-hairline focus:outline-none"
           />
         ) : (
           <span data-row-title className={cn("w-full truncate text-center text-label", lit || ask ? "text-foreground" : "text-foreground/75")}>{title}</span>
         )}
         {/* Its dot (or ⌘N while ⌘ is held) at the tile's corner, which gives way to its menu under the pointer. */}
-        <span data-row-end className="absolute top-1 right-1 flex items-center transition-opacity duration-100 group-hover:opacity-0 [.group:has(:focus-visible)_&]:opacity-0">
+        <span data-row-end className="absolute top-1 right-1 flex items-center">
           <StatusDot state={mark.state} label={mark.label} fins={mark.fins === "dot"} />
           <JumpCap />
         </span>
-        <span data-tip-quiet className="rail-row-actions absolute top-0 right-0 opacity-0 transition-opacity duration-100 group-hover:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100" onClick={(event) => event.stopPropagation()}>
+        <span data-tip-quiet className="rail-row-actions absolute top-0 right-0 transition-opacity duration-100" onClick={(event) => event.stopPropagation()}>
           <ThreadActions {...menu} />
         </span>
       </div>

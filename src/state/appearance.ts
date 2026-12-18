@@ -9,7 +9,7 @@ import { PAGE_THEME_TOKENS } from "@mako/host/contracts/page-frame"
  * wears it does nothing here, at start or after.
  *
  * The background is read here by what draws it: the scene behind an empty Thread (`OceanScene`), and, with glass
- * chrome, its frosted, still copy behind the whole window that the title bar and sidebars show (`WindowBackdrop`).
+ * chrome, its still counterpart behind the title bar, sidebars and conversation (`WindowBackdrop`).
  * Glass is the stylesheet's too: one rule that clears the chrome's planes.
  */
 
@@ -26,7 +26,7 @@ interface Look {
 /** The look chosen, and one shown for a moment while the person looks at another in the picker. */
 let chosen: Look = { theme: undefined, background: appearanceBackground(undefined), sidebar: sidebarInEffect(undefined) }
 let previewing: Partial<Look> | undefined
-/** The background on the page, and whether the chrome is glass, so its frosted copy lies behind the whole window. */
+/** The background on the page, and whether the chrome is glass, so its still counterpart lies behind the whole window. */
 export const backgroundStore = createStore<{ background: BackgroundId; glass: boolean }>({ background: chosen.background, glass: false })
 
 /**
@@ -64,18 +64,12 @@ function paint(): void {
   if (css === painted) return
   painted = css
   const sheet = document.getElementById(SHEET_ID)
-  // The page's head may already wear it (`index.html` puts the last look on before the first paint).
   if (sheet?.textContent === css) return
   const written = sheet ?? document.head.appendChild(Object.assign(document.createElement("style"), { id: SHEET_ID }))
   withoutTransitions(() => {
     written.textContent = css
   })
   themePainted()
-}
-
-/** The stylesheet's text in effect, for the look kept to paint before a window's first frame. */
-export function paintedCss(): string {
-  return painted
 }
 
 /**

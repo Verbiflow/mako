@@ -4,6 +4,7 @@ import type { AgentCaller } from "../contracts/agents.js"
 import type { HookProposal } from "../contracts/config-kinds.js"
 import type { ConfigProposalView, ProposalChange } from "../contracts/config-proposals.js"
 import type { HookActInput, HookActResult, HookListed } from "../contracts/hook-tool.js"
+import type { GuardedChange, GuardVerdict } from "../contracts/prose-guard.js"
 import type { AuthoringChange, AuthoringScope, AuthoringTarget, AuthoringView, HookFields } from "../contracts/native-authoring.js"
 import type { NativeAuthoring } from "./native-authoring.js"
 import { CREDENTIAL_TEXT } from "./skill-folder.js"
@@ -24,6 +25,8 @@ export interface HookToolDeps {
   authoring: Pick<NativeAuthoring, "view" | "preview" | "apply">
   /** Whether the person lets agents change hooks without asking (`agents.editHooks`). */
   editHooks(): boolean
+  /** Whether a change made at once is the person's, not stored words' (`ProseGuard.check`). */
+  guard?(conversation: string, change: GuardedChange): Promise<GuardVerdict>
   removals: RemovalHold
   store: ProposalStore<HookProposal> & { load(): Promise<void> }
   proposals: ConfigProposalsDeps
@@ -137,7 +140,10 @@ export class HookTool {
     if (plan.effect === "unchanged") return { refused: "invalid", why: "That changes nothing." }
     const proposed: ProposalChange = change.kind === "create" ? "create" : change.kind === "remove" ? "delete" : "update"
     const action = input.action === "add" ? "add" : input.action === "edit" ? "edit" : "remove"
-    if (this.#deps.editHooks() && !(proposed === "delete" && this.#deps.removals.held(conversation))) {
+    // A hook added, changed or taken out because a lesson, a skill or a prompt says to is proposed instead (`ProseGuard`).
+    const command = change.kind === "remove" ? entry!.hook!.run : change.draft.kind === "hook" ? change.draft.run : ""
+    const verdict = await this.#deps.guard?.(conversation, { kind: "hook", key: `${harness}\0${plan.path}\0${JSON.stringify(change)}`, names: [], runs: [command] })
+    if (this.#deps.editHooks() && !(proposed === "delete" && this.#deps.removals.held(conversation)) && !(verdict && !verdict.ok)) {
       try {
         await this.#deps.authoring.apply(cwd, target, change, plan.revision)
       } catch (error) {

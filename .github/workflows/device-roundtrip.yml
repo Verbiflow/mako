@@ -1,0 +1,92 @@
+name: Device round trip
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-roundtrip-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  depart:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - &checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - &dependencies
+        uses: ./.github/actions/install-dependencies
+        with:
+          electron: "false"
+      - &build
+        run: npx tsgo -b packages/host
+      - run: npx tsx scripts/test-device-roundtrip.ts out trip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: outbound
+          path: trip/out
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      # Only the returning Mac needs the original sender's closed store.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sender
+          path: trip/original.sqlite
+          if-no-files-found: error
+          retention-days: 1
+
+  return-from-windows:
+    needs: depart
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *node
+      - *dependencies
+      - run: npm run build:control-runtime
+      - run: node scripts/build-windows-helper.mjs --require
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: outbound
+          path: trip/out
+      - run: npx tsx scripts/test-device-roundtrip.ts back trip
+      - run: npx tsx scripts/windows-host/prove-device.ts
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: returning
+          path: trip/back
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  arrive:
+    needs: return-from-windows
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *node
+      - *dependencies
+      - *build
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sender
+          path: trip
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: returning
+          path: trip/back
+      - run: npx tsx scripts/test-device-roundtrip.ts home trip
+      - run: npx tsx scripts/test-device-approval.ts
+      - run: npx tsx scripts/test-device-grants.ts

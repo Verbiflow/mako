@@ -36,6 +36,9 @@ import { readStreamNotice } from "@mako/protocol/live-tail"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { DirectWatchers } from "@mako/host/transport/direct-server"
 import { DIRECT_TAILNET_PORT, DirectRoutesHost, REMOVED_HELD_MS, localNetworkAddresses, serveHolder, tailnetName, type TailscaleRun } from "@mako/host/transport/direct-network"
+import { gatewayHostCalls } from "@mako/host/transport/gateway-client"
+import { OperationLog } from "@mako/host/transport/operation-log"
+import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { CarriedOperations } from "@mako/host/transport/gateway"
 import { SessionPublisher } from "@mako/host/conversations/session-report"
 
@@ -109,7 +112,8 @@ const hostOptions: ConstructorParameters<typeof DirectRoutesHost>[0] = {
   addresses: () => ["127.0.0.1"],
   webSockets: () => import("ws"),
 }
-const host = new DirectRoutesHost(hostOptions)
+let addresses = ["127.0.0.1"], changes = 0
+const host = new DirectRoutesHost({ ...hostOptions, addresses: () => addresses, addressesChanged: () => { changes += 1 } })
 after(async () => {
   await within(host.stop("the test ended"), "the device's listener stopping")
   cloud.close()
@@ -161,6 +165,20 @@ const lan = (): DirectRoute => {
   assert.ok(route, "the device says its local-network route")
   return route
 }
+
+test("the existing listener check reports only a changed address set", bounded, async () => {
+  assert.equal(changes, 0, "the initial reading is the baseline")
+  addresses = ["127.0.0.1", "127.0.0.1"]
+  await host.check()
+  assert.equal(changes, 0)
+  addresses = []
+  await host.check()
+  await host.check()
+  assert.equal(changes, 1)
+  addresses = ["127.0.0.1"]
+  await host.check()
+  assert.equal(changes, 2)
+})
 
 test("the device listens only on its own network's addresses, never a tunnel, a bridge or a public one", () => {
   const entry = (address: string, internal = false) => ({ address, netmask: "255.255.255.0", family: "IPv4" as const, mac: "00:00:00:00:00:00", internal, cidr: `${address}/24` })
@@ -385,19 +403,32 @@ test("a client reaches the device directly, falls back to the gateway when it st
   routed.close()
 })
 
-test("a repeat of a call that went through the gateway stays on the gateway", bounded, async () => {
+test("a repeat stays on the gateway and the log distinguishes a new direct call", bounded, async t => {
   const gateway = standInGateway(() => host.routes())
-  const routed = directRoutedSession(gateway.session, {
+  const operationLog = new OperationLog("gateway-client")
+  const lines: HostLogLine[] = []
+  t.after(followHostLog(line => { if (line.scope === "gateway-client") lines.push(line) }))
+  const routed = directRoutedSession(operationLog.gateway(gateway.session), {
     learn: async () => host.routes(),
     usable: () => true,
     open: (route) => connect(route, clientsPath, token(phone)),
   })
-  const operation: Operation = { v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") }
-  await routed.call(operation)
+  const calls = gatewayHostCalls({ ...routed, operationLog }, { runtimeId, actor: { kind: "client", client: "desktop", deviceId: phone } })
+  const correlationId = randomUUID()
+  const send = calls.call("mako:boot", [], correlationId)
+  const before = ran.length
+  assert.equal(await send(1), JSON.stringify("gateway"))
   await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route taken")
-  const repeat = await routed.call({ ...operation, attempt: 2 })
-  assert.equal(repeat.ok && repeat.value?.text, "\"gateway\"")
-  assert.equal(ran.includes(operation.id), false)
+  assert.equal(await send(2), JSON.stringify("gateway"))
+  assert.equal(ran.length, before)
+  assert.equal(await calls.call("mako:boot", [])(1), JSON.stringify({ ran: "host.boot" }))
+  for (const stage of ["send", "reply"]) {
+    const rows = lines.filter(line => line.fields?.stage === stage)
+    assert.deepEqual(rows.map(row => [row.fields?.route, row.fields?.attempt]), [["gateway", 1], ["gateway", 2], ["direct", 1]])
+    assert.ok(rows.slice(0, 2).every(row => row.fields?.correlationId === correlationId))
+    assert.notEqual(rows[2]?.fields?.correlationId, correlationId)
+  }
+  assert.ok(!JSON.stringify(lines).includes(phone))
   routed.close()
 })
 

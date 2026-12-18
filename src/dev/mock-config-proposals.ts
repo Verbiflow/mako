@@ -9,6 +9,7 @@ export const PROPOSAL_ASKS = {
   mcp: "a7000000-ask0-4000-8000-0000000000ac",
   rule: "a7000000-ask0-4000-8000-0000000000ad",
   hook: "a7000000-ask0-4000-8000-0000000000ae",
+  memory: "a7000000-ask0-4000-8000-0000000000af",
 } as const satisfies Record<CardKind, string>
 
 /** The mock desk's pending proposals: an agent asks to add a project skill, a server, a project rule and a hook. */
@@ -38,13 +39,19 @@ export function configProposalsMock(cwd: string) {
       why: "A hook runs lint before each commit whatever the agent remembers.",
       form: { fields: [{ label: "Event", after: "PreToolUse" }, { label: "Matches", after: "Bash" }, { label: "Runs", after: "npm run lint", code: true }] },
     }],
+    ["p-memory-tests", {
+      of: "memory", id: "p-memory-tests", change: "update", status: "pending", scope: "project", target: "tests", path: cwd, project: cwd,
+      why: "Three lessons say the same about running tests; one keeps it and the note has room for others.",
+      form: { fields: [], prose: { unit: "rule", before: ["tests: Run npm test before a pull request.", "test command: Use npm test, not vitest directly.", "testing: Run the tests before pushing."], after: ["tests: Run npm test, never vitest directly, before pushing or opening a pull request."] } },
+    }],
   ])
-  const ids = { skill: "p-skill-release-notes", mcp: "p-mcp-linear", rule: "p-rule-lint", hook: "p-hook-lint" } as const satisfies Record<CardKind, string>
+  const ids = { skill: "p-skill-release-notes", mcp: "p-mcp-linear", rule: "p-rule-lint", hook: "p-hook-lint", memory: "p-memory-tests" } as const satisfies Record<CardKind, string>
   const wants: AgentAskWant[] = [
     { kind: "proposal", proposal: ids.skill, of: "skill", change: "create", target: "release-notes", cwd },
     { kind: "proposal", proposal: ids.mcp, of: "mcp", change: "create", target: "linear" },
     { kind: "proposal", proposal: ids.rule, of: "rule", change: "update", target: "folder", name: "for this folder", cwd },
     { kind: "proposal", proposal: ids.hook, of: "hook", change: "create", target: "PreToolUse", name: "PreToolUse in Claude Code", cwd },
+    { kind: "proposal", proposal: ids.memory, of: "memory", change: "update", target: "tests", cwd },
   ]
   return {
     wants,

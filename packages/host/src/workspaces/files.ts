@@ -1,5 +1,6 @@
+import { openStaged, REATTACH } from "../base/staged-attachments.js"
 import type { Git } from "@mako/git"
-import { confinedRoots, openConfined } from "./confined-read.js"
+import { confinedRoots, openConfined, type KeptFile } from "./confined-read.js"
 import { diagnosticFormat, officeFormat } from "../contracts/file-preview.js"
 import { fileContentType, mediaForContentType } from "./file-media.js"
 import type { ArtifactPreviews } from "./artifact-previews.js"
@@ -22,7 +23,7 @@ import {
   resolve,
   sep,
 } from "node:path"
-import type { FileContents, FileReadPurpose, WorkspaceFile } from "../contracts/git-workspace-search.js"
+import { NO_TRANSCRIPT_COPY, withheldFile, type FileContents, type FileReadPurpose, type WorkspaceFile } from "../contracts/git-workspace-search.js"
 import { WorkspaceGit } from "../git/index.js"
 import { workspaceWrites } from "../base/workspace-writes.js"
 import { FolderIndex, type FolderIndexOptions } from "./file-index.js"
@@ -36,6 +37,8 @@ import { localWords } from "@mako/protocol/computer-words"
  * renderer. Above it the head is shown and the viewer says the rest was cut.
  */
 const FILE_VIEW_LIMIT = 2_000_000
+export class MissingWorkspaceFile extends Error {}
+type GeneratedFile = () => Promise<FileContents | undefined>
 type ConversationDataDir = () => Promise<string | string[] | undefined>
 /**
  * `preview`: the read is for a preview the transcript shows unasked (an
@@ -44,7 +47,7 @@ type ConversationDataDir = () => Promise<string | string[] | undefined>
  * else comes back `withheld`, so an answer's `![](~/.ssh/id_rsa)` stays a
  * link rather than a key on screen.
  */
-type FileReadOptions = { relativeTo?: "cwd"; dataDir?: ConversationDataDir; preview?: boolean; confined?: boolean; kept?: (real: string) => Promise<boolean> }
+type FileReadOptions = { relativeTo?: "cwd"; dataDir?: ConversationDataDir; preview?: boolean; confined?: boolean | "transcript"; kept?: KeptFile; generated?: GeneratedFile }
 
 /**
  * Said of a file another device asked for that resolves, after its symlinks, outside the Thread's folders (its folder,
@@ -171,34 +174,55 @@ export class WorkspaceFiles {
    * applied — a truncated file that does not say so is a lie about the code.
    */
   async read(requested: string, options?: FileReadOptions): Promise<FileContents> {
-    const located = await this.locate(requested, options)
-    const { path } = located
-    // Another device's read is opened once, verified, and read only through that descriptor (`openConfined`).
-    const confined = options?.confined
-      ? await openConfined(located.absolute, await confinedRoots([this.cwdValue, await this.git.root().catch(() => null), await options.dataDir?.()].flat()), options.kept)
-      : undefined
-    if (options?.confined && !confined) return { path, contents: "", size: 0, binary: false, truncated: false, withheld: OUTSIDE_THREAD_WORDS }
+    // Transcript readers get no workspace roots, suffix search, or clues about which names exist.
+    const transcript = options?.confined === "transcript"
+    const output = transcript && await options.generated?.()
+    if (output) return output
+    const { path, absolute } = transcript ? { path: requested, absolute: requested } : await this.locate(requested, options)
+    // Check the retained name before resolving it. An arbitrary transcript link must not probe the disk.
+    let kept = options?.kept
+    if (transcript) {
+      const allowed = isAbsolute(absolute) && await kept?.(absolute)
+      if (!allowed) return withheldFile(path, NO_TRANSCRIPT_COPY)
+      kept = async real => real === absolute && allowed
+    }
+    // Every remote read goes through the descriptor the owner verified.
+    const roots = options?.confined && !transcript
+      ? await confinedRoots([this.cwdValue, await this.git.root().catch(() => null), await options.dataDir?.()].flat()) : []
+    const confined = options?.confined && isAbsolute(absolute) ? await openConfined(absolute, roots, kept) : undefined
+    if (options?.confined && !confined)
+      return withheldFile(path, transcript ? NO_TRANSCRIPT_COPY : OUTSIDE_THREAD_WORDS)
     try {
-      return await this.readAt(path, confined?.real ?? located.absolute, options, confined?.handle)
+      return await this.readAt(path, confined?.real ?? absolute, options, confined?.handle, confined?.bytes)
     } finally {
       await confined?.handle.close()
     }
   }
 
-  private async readAt(path: string, absolute: string, options: FileReadOptions | undefined, held: FileHandle | undefined): Promise<FileContents> {
+  async readStaged(root: string, path: string): Promise<FileContents> {
+    const file = await openStaged(root, path).catch(() => undefined)
+    if (!file) throw new Error(REATTACH)
+    try {
+      return await this.readAt(path, path, undefined, file)
+    } finally {
+      await file.close()
+    }
+  }
+
+  private async readAt(path: string, absolute: string, options: FileReadOptions | undefined, held: FileHandle | undefined, verified?: Buffer): Promise<FileContents> {
     const info = held ? await held.stat() : await stat(absolute)
     if (info.isDirectory()) throw new Error(`${path} is a directory`)
     const prefixFile = held ?? await open(absolute, "r")
-    const prefix = Buffer.alloc(Math.min(info.size, 4096))
+    const prefix = verified?.subarray(0, 4096) ?? Buffer.alloc(Math.min(info.size, 4096))
     try {
-      await prefixFile.read(prefix, 0, prefix.length, 0)
+      if (!verified) await prefixFile.read(prefix, 0, prefix.length, 0)
     } finally {
       if (!held) await prefixFile.close()
     }
-    const mimeType = await fileContentType(path, prefix)
+    const mimeType = await fileContentType(options?.confined === "transcript" ? absolute : path, prefix)
     const media = mediaForContentType(mimeType)
     const page = mimeType === "text/html"
-    if (options?.preview && !(media && media.media !== "spreadsheet") && !page && !(await this.inside(absolute, options.dataDir)))
+    if (options?.preview && !(media && media.media !== "spreadsheet") && !page && (options.confined === "transcript" || !(await this.inside(absolute, options.dataDir))))
       return { path, contents: "", size: info.size, binary: false, truncated: false, mimeType, withheld: "It's outside this Thread's folders, so it isn't previewed. Open it to read it." }
     const identity = fileIdentity(info)
     const diagnostic = diagnosticFormat(path)
@@ -237,8 +261,8 @@ export class WorkspaceFiles {
     const handle = held ?? await open(absolute, "r")
     try {
       const length = Math.min(info.size, FILE_VIEW_LIMIT)
-      const buffer = Buffer.alloc(length)
-      await handle.read(buffer, 0, length, 0)
+      const buffer = verified?.subarray(0, length) ?? Buffer.alloc(length)
+      if (!verified) await handle.read(buffer, 0, length, 0)
       // A NUL byte in the first few KB is the same heuristic git uses, and it
       // is right far more often than sniffing extensions.
       if (buffer.subarray(0, 8000).includes(0)) {
@@ -278,8 +302,10 @@ export class WorkspaceFiles {
         binary: false,
         truncated: info.size > FILE_VIEW_LIMIT,
         artifactPreview,
-        // A page is shown by URL, so it loads the styles, scripts and pictures beside it.
-        ...(page && { mimeType, previewUrl: filePreviewUrl(absolute, identity, { folder: true, root: await this.rootOf(absolute, options?.dataDir) }) }),
+        // A retained gallery page has a dedicated folder of assets. A verified prompt attachment shares
+        // storage with other conversations and may grant only its own bytes.
+        ...(page && { mimeType, previewUrl: filePreviewUrl(absolute, identity, options?.confined === "transcript"
+          ? { folder: !verified } : { folder: true, root: await this.rootOf(absolute, options?.dataDir) }) }),
       }
     } finally {
       if (!held) await handle.close()
@@ -346,7 +372,7 @@ export class WorkspaceFiles {
     if (found) return { absolute, path: requested }
     if (isAbsolute(requested) || requested.startsWith("~/") ||
       (relativeTo === "cwd" && (requested.startsWith("./") || requested.startsWith("../"))))
-      throw new Error(`No file at ${requested}`)
+      throw new MissingWorkspaceFile(`No file at ${requested}`)
     // Agents also write into MAKO_THREAD_DATA_DIR and cite its relative path.
     // The owner's exact artifact root, then its unchanged app/legacy root, precede the project suffix index;
     // never walk data folders or let a relative traversal select another owner.
@@ -368,7 +394,7 @@ export class WorkspaceFiles {
     if (only && matches.length === 1)
       return { absolute: await this.resolvePath(only), path: only }
     if (matches.length === 0)
-      throw new Error(`No file named ${requested} in this project`)
+      throw new MissingWorkspaceFile(`No file named ${requested} in this project`)
     const shown = matches.slice(0, 4).join(", ")
     throw new Error(
       `${matches.length} files are named ${requested} — ${shown}${matches.length > 4 ? ", and more" : ""}. Open it by its full path.`
@@ -428,9 +454,8 @@ export class ConversationFiles {
     this.watch = watch
   }
 
-  /** `confined`: the caller is another device, through the gateway, which reads only the Thread's folders. */
-  /** `kept`: whether a resolved path outside the Thread's folders is one of its conversation's kept media copies. */
-  read(cwd: string, path: string, dataDir?: ConversationDataDir, purpose?: FileReadPurpose, confined = false, kept?: (real: string) => Promise<boolean>): Promise<FileContents> {
+  /** A confined workspace read accepts the Thread's roots. A transcript read accepts only retained copies and verified outputs. */
+  read(cwd: string, path: string, dataDir?: ConversationDataDir, purpose?: FileReadPurpose, confined: boolean | "transcript" = false, kept?: KeptFile, generated?: GeneratedFile): Promise<FileContents> {
     const key = resolve(cwd)
     const now = Date.now()
     for (const [folder, held] of this.held)
@@ -447,7 +472,7 @@ export class ConversationFiles {
       reader?.files.index.close()
       if (oldest !== undefined) this.held.delete(oldest)
     }
-    return held.files.read(path, { relativeTo: "cwd", dataDir, preview: purpose === "preview", confined, ...kept && { kept } })
+    return held.files.read(path, { relativeTo: "cwd", dataDir, preview: purpose === "preview", confined, kept, generated })
   }
 
   /** The index of a conversation's folder, kept and watched until nobody has looked at it for `INDEX_KEPT_MS`. */

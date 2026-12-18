@@ -618,3 +618,444 @@ test("a copy written whose capture didn't land is captured at the next look, and
     await rm(folder, { recursive: true, force: true })
   }
 })
+
+test("a new link cannot push a previous account's copy, even before the new scope arrives", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-owner-copies-"))
+  const first = new MemoryRemote("first")
+  const second = new MemoryRemote("second")
+  const views = {
+    view: async (path) => sessionView(path, [{ id: "entry", type: "text", text: path }]),
+    stamp: () => "n:1",
+    translator: () => "t-1",
+  }
+  const copies = new ReadingCopies(folder, views, () => {}, { remote: holder => holder.current.id === first.id ? first : second })
+  const scope = name => ({
+    sessions: [{ harness: "claude", nativeId: name, path: name, thread: "t", busy: true, tier: "now" }],
+    paused: false,
+    inventory: { copies: name, originals: name + "/originals", keys: ["claude\n" + name], history: "on" },
+  })
+  const link = id => ({ id, base: "https://example.com/" + id, authorization: "fixture" })
+  const reader = new ReceivedCopies(join(folder, "reader"), { remote: () => second })
+  try {
+    copies.scope(scope("first"))
+    copies.link(link("first"))
+    await copies.settled()
+    assert.deepEqual(first.pushed, ["first"])
+    copies.link(null)
+    copies.link(link("second"))
+    await copies.settled()
+    assert.deepEqual(second.pushed, [])
+    copies.scope(scope("second"))
+    await copies.settled()
+    assert.deepEqual(second.pushed, ["second"])
+    assert.equal(await reader.page(link("second"), "claude", "first", undefined, 100), null)
+    assert.equal((await reader.page(link("second"), "claude", "second", undefined, 100)).entries[0].text, "second")
+  } finally {
+    reader.close()
+    copies.stop()
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("history copies need an explicit path and the right account, share the background budget and resume after restart", async () => {
+  const { HistoryLane } = await import("../dist/scoped-uploads.js")
+  const { parseDaemonRequest, serializeDaemonFrame } = await import("../dist/daemon-wire.js")
+  const folder = await mkdtemp(join(tmpdir(), "mako-history-copies-"))
+  const remote = new MemoryRemote("copies")
+  const link = { id: remote.id, base: "https://example.com", authorization: "fixture" }
+  const reader = new ReceivedCopies(join(folder, "reader"), { remote: () => remote })
+  const drawn = []
+  let oldStamp = "n:1"
+  const views = {
+    view: async name => {
+      drawn.push(name)
+      return sessionView(name, [{ id: name, type: "text", text: name }])
+    },
+    stamp: name => name === "old" ? oldStamp : "n:1",
+    translator: () => "t-1",
+  }
+  const key = name => "claude\n" + name
+  const inventory = { copies: remote.id, originals: "originals", history: "on", keys: ["live", "recent", "fin", "old", "pathless"].map(key) }
+  const readings = ["unassigned", "old", "fin", "recent"].map(path => ({ path, key: key(path) }))
+  const scope = { paused: false, sessions: ["live", "recent"].map(path => ({
+    harness: "claude", nativeId: path, path, thread: path, busy: path === "live", tier: path === "live" ? "now" : "week",
+  })), inventory: { ...inventory, readings } }
+  for (const wire of [scope, { ...scope, inventory }]) {
+    const request = { op: "sync-scope", id: 1, scope: wire }
+    assert.deepEqual(parseDaemonRequest(serializeDaemonFrame(request)), request)
+  }
+  const lane = new HistoryLane({ sessions: 1, intervalMs: 60_000, bytesPerSecond: 1e9 })
+  let now = 1_800_000_000_000
+  const open = () => new ReadingCopies(folder, views, () => {}, { history: lane, now: () => now, remote: () => remote })
+  let copies = open()
+  try {
+    copies.scope({ ...scope, inventory })
+    copies.link(link)
+    await copies.settled()
+    assert.deepEqual(remote.pushed, ["live", "recent"], "older host requests window copies only")
+    copies.scope({ ...scope, inventory: { ...scope.inventory, history: "paused" } })
+    await copies.settled()
+    assert.deepEqual(drawn, ["live", "recent"])
+    copies.scope(scope)
+    await copies.settled()
+    assert.deepEqual(remote.pushed, ["live", "recent", "fin"])
+    copies.stop()
+    now += 60_001
+    copies = open()
+    copies.scope(scope)
+    copies.link(link)
+    await copies.settled()
+    assert.deepEqual(remote.pushed, ["live", "recent", "fin", "old"])
+    assert.deepEqual(drawn, remote.pushed)
+    assert.equal((await reader.page(link, "claude", "old", undefined, 100)).entries[0].text, "old")
+    console.log("reading copies, including restart", remote.pushed)
+    oldStamp = "n:2"
+    now += 60_001
+    copies.scope(scope)
+    await copies.settled()
+    assert.deepEqual(remote.pushed, ["live", "recent", "fin", "old", "old"], "a changed old transcript is redrawn")
+    assert.deepEqual(drawn, remote.pushed)
+  } finally {
+    reader.close()
+    copies.stop()
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("a sliced reading copy survives SQLite reader eviction and releases the old snapshot", async () => {
+  const { ViewCache, hiddenView } = await import("../dist/view-cache.js")
+  const folder = await mkdtemp(join(tmpdir(), "mako-copy-snapshot-"))
+  const cache = new ViewCache(join(folder, "views"), () => "t-1")
+  const { ref } = sessionView("active", [])
+  const stamp = { bytes: 10, mtimeMs: 1 }
+  const entries = Array.from({ length: 150 }, (_, n) => ({ type: "text", id: String(n), text: String(n) }))
+  const remote = new MemoryRemote("copies")
+  const failures = []
+  const slices = []
+  let snapshot
+  const copies = new ReadingCopies(folder, {
+    stamp: () => "v1", translator: () => "t-1",
+    view: async () => {
+      snapshot = await cache.view(ref.path, stamp)
+      const release = snapshot.retain()
+      const view = hiddenView(snapshot, { hideJson: () => undefined })
+      const json = view.json
+      view.json = async (start, end, frames) => {
+        const part = await json(start, end, frames)
+        slices.push(start)
+        if (start === 0) {
+          for (let n = 0; n < 12; n++) {
+            const path = join(folder, String(n))
+            await cache.write(path, stamp, { ref: { ...ref, path }, entries: entries.slice(0, 1) }, 50)
+            await cache.view(path, stamp)
+          }
+          if (slices.length === 1) for (let n = 0; n < 100; n++) copies.changed(ref.harness, ref.nativeId)
+        }
+        return part
+      }
+      return { ref, view, release }
+    },
+  }, (_level, _message, fields) => { if (fields.error) failures.push(fields.error) }, { remote: () => remote })
+  try {
+    await cache.write(ref.path, stamp, { ref, entries }, 50)
+    copies.scope({ sessions: [{ ...ref, thread: "t", busy: true, tier: "now" }], paused: false })
+    copies.link({ id: remote.id, base: "https://example.com", authorization: "fixture" })
+    await copies.settled()
+    assert.deepEqual(failures, [])
+    assert.deepEqual(slices, [0, 64, 128])
+    assert.deepEqual(remote.pushed, [ref.nativeId])
+    const lines = (await readFile(copyFile(folder, ref.harness, ref.nativeId), "utf8")).trimEnd().split("\n")
+    assert.deepEqual(lines.slice(1).map(line => JSON.parse(line)), entries)
+    assert.throws(() => snapshot.at(0), /database is not open/)
+  } finally {
+    copies.stop()
+    cache.close()
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("a Fin promoted while drawing its history gets one copy under repeated scope changes", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-promoted-copy-"))
+  const remote = new MemoryRemote("copies")
+  const key = "claude\nfin"
+  const inventory = { copies: remote.id, originals: "originals", history: "on", keys: [key], readings: [{ key, path: "fin" }] }
+  const live = { harness: "claude", nativeId: "fin", path: "fin", thread: "t", busy: true, tier: "now" }
+  const drawing = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  let draws = 0
+  const copies = new ReadingCopies(folder, {
+    stamp: () => "v1", translator: () => "t-1",
+    view: async name => {
+      draws++
+      drawing.resolve()
+      await release.promise
+      return sessionView(name, [{ id: "one", type: "text", text: "one" }])
+    },
+  }, () => {}, { remote: () => remote })
+  try {
+    copies.scope({ paused: false, sessions: [], inventory })
+    copies.link({ id: remote.id, base: "https://example.com", authorization: "fixture" })
+    await drawing.promise
+    for (let n = 0; n < 100; n++) {
+      copies.scope({ paused: false, sessions: [live], inventory: { ...inventory, readings: [] } })
+      copies.changed(live.harness, live.nativeId)
+    }
+    release.resolve()
+    await copies.settled()
+    assert.equal(draws, 1)
+    assert.deepEqual(remote.pushed, ["fin"])
+    assert.equal(copies.readable(live), true)
+  } finally {
+    release.resolve()
+    copies.stop()
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("revoking the claim during a slice releases the source without publishing or retrying it", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "mako-revoked-copy-"))
+  const remote = new MemoryRemote("copies")
+  const inventory = { copies: remote.id, originals: "originals", history: "on", keys: ["claude\nfin"] }
+  const live = { harness: "claude", nativeId: "fin", path: "fin", thread: "t", busy: true, tier: "now" }
+  const revoked = { paused: false, sessions: [live], inventory: { ...inventory, keys: [] } }
+  let draws = 0
+  let releases = 0
+  const copies = new ReadingCopies(folder, {
+    stamp: () => "v1", translator: () => "t-1",
+    view: async name => {
+      draws++
+      const source = sessionView(name, [{ id: "one", type: "text", text: "one" }])
+      const json = source.view.json
+      source.view.json = async (...args) => {
+        copies.scope(revoked)
+        return json(...args)
+      }
+      return { ...source, release: () => releases++ }
+    },
+  }, () => {}, { remote: () => remote })
+  try {
+    copies.scope({ paused: false, sessions: [live], inventory })
+    copies.link({ id: remote.id, base: "https://example.com", authorization: "fixture" })
+    await copies.settled()
+    copies.changed(live.harness, live.nativeId)
+    await copies.settled()
+    assert.deepEqual([draws, releases], [1, 1])
+    assert.deepEqual(remote.pushed, [])
+    assert.equal(await readCopyHeader(copyFile(folder, live.harness, live.nativeId)), null)
+  } finally {
+    copies.stop()
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("a matching display file without a capture cannot strand a history upload after restart", async () => {
+  const root = await mkdtemp(join(tmpdir(), "missing-display-"))
+  const remote = new MemoryRemote("copies")
+  const link = { id: remote.id, base: "https://example.com", authorization: "fixture" }
+  const path = "older"
+  const key = "claude\n" + path
+  const scope = { paused: false, sessions: [],
+    inventory: { history: "on", keys: [key], readings: [{ key, path }], copies: remote.id, originals: "originals" } }
+  let draws = 0
+  const open = () => new ReadingCopies(root, {
+    view: async name => {
+      draws++
+      return sessionView(name, Array.from({ length: 137 }, (_, i) => ({ id: String(i), type: "text", text: "Turn " + i })))
+    },
+    stamp: () => "n:1", translator: () => "t-1",
+  }, () => {}, { remote: () => remote })
+  const reader = new ReceivedCopies(join(root, "reader"), { remote: () => remote })
+  try {
+    for (let pass = 0; pass < 3; pass++) {
+      const copies = open()
+      try {
+        copies.scope(scope)
+        copies.link(link)
+        await copies.settled()
+        assert.equal(copies.status().failures.length, 0)
+        assert.equal(draws, pass ? 2 : 1)
+      } finally {
+        copies.stop()
+      }
+      if (!pass) await rm(join(root, "store"), { recursive: true })
+    }
+    const page = await reader.page(link, "claude", path, 65, 2)
+    assert.deepEqual(page.entries.map(row => row.id), ["63", "64"])
+  } finally {
+    reader.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("a large history resumes from per-identity receipts under the normal background limits", async () => {
+  const { HistoryLane, HISTORY_PACE } = await import("../dist/scoped-uploads.js")
+  const root = await mkdtemp(join(tmpdir(), "history-backlog-"))
+  const remote = new MemoryRemote("copies")
+  const link = { id: remote.id, base: "https://example.com", authorization: "fixture" }
+  const ids = Array.from({ length: 158 }, (_, n) => "older-" + n)
+  const key = path => "claude\n" + path
+  const scope = (paths, history = "on") => ({ paused: false, sessions: [],
+    inventory: { keys: ids.map(key), readings: [...paths].reverse().map(path => ({ key: key(path), path })),
+      history, copies: remote.id, originals: "originals" } })
+  let busy = false
+  const lane = new HistoryLane({ ...HISTORY_PACE, busy: () => busy })
+  let now = 1_800_000_000_000
+  const draws = []
+  let active = 0
+  let peak = 0
+  const open = () => new ReadingCopies(root, {
+    view: async path => {
+      peak = Math.max(peak, ++active)
+      draws.push(path)
+      return { ...sessionView(path, [{ id: path, type: "text", text: path }]), release: () => { active-- } }
+    },
+    stamp: () => "n:1", translator: () => "t-1",
+  }, () => {}, { remote: () => remote, history: lane, now: () => now })
+  const held = ids.filter((_, index) => index < 37 || (index >= 75 && index < 110))
+  const backlog = ids.filter(path => !held.includes(path))
+  let copies = open()
+  const run = async paths => {
+    const before = draws.length
+    copies.scope(scope(paths))
+    await copies.settled()
+    assert.equal(draws.length - before, Math.min(HISTORY_PACE.sessions, paths.length - before))
+    now += HISTORY_PACE.intervalMs + 1
+  }
+  try {
+    copies.scope(scope(held))
+    copies.link(link)
+    for (let i = 0; i < held.length; i += HISTORY_PACE.sessions) await run(held)
+    assert.deepEqual(remote.pushed, held)
+    copies.stop()
+    copies = open()
+    copies.scope(scope(ids, "paused"))
+    copies.link(link)
+    await copies.settled()
+    busy = true
+    copies.scope(scope(ids))
+    await copies.settled()
+    assert.equal(draws.length, held.length)
+    busy = false
+    const started = performance.now()
+    for (let i = 0; i < backlog.length; i += HISTORY_PACE.sessions) await run(ids)
+    await run(ids)
+    assert.deepEqual(draws, [...held, ...backlog])
+    assert.deepEqual(remote.pushed, draws)
+    assert.equal(peak, 1)
+    assert.equal(active, 0)
+    console.log("History backlog with simulated intervals", { held: held.length, added: backlog.length,
+      total: remote.pushed.length, peak, ms: Math.round(performance.now() - started) })
+  } finally {
+    copies.stop()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("a short page cannot publish a partial display, and a missing source never opens a restore", async () => {
+  const root = await mkdtemp(join(tmpdir(), "short-display-"))
+  const remote = new MemoryRemote("copies")
+  const paths = ["missing", "partial", "ready"]
+  const key = path => "claude\n" + path
+  const opened = []
+  const copies = new ReadingCopies(root, {
+    view: async path => {
+      opened.push(path)
+      const served = sessionView(path, [turn(1)])
+      if (path === "partial") served.view.total = 65
+      return served
+    },
+    stamp: path => path === "missing" ? null : "n:1", translator: () => "t-1",
+  }, () => {}, { remote: () => remote, now: () => 1_800_000_000_000 })
+  try {
+    copies.scope({ paused: false, sessions: [], inventory: {
+      copies: remote.id, originals: "originals", history: "on", keys: paths.map(key), readings: paths.map(path => ({ key: key(path), path })),
+    } })
+    copies.link({ id: remote.id, base: "https://example.com", authorization: "fixture" })
+    await copies.settled()
+    assert.deepEqual(opened, ["partial", "ready"])
+    assert.deepEqual(remote.pushed, ["ready"])
+    assert.equal(await readCopyHeader(copyFile(root, "claude", "partial")), null)
+  } finally {
+    copies.stop()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("an unindexed display store resumes on the current link and pushes a reused capture number", async () => {
+  const { DatabaseSync } = await import("node:sqlite")
+  const root = await mkdtemp(join(tmpdir(), "mako-copy-restart-"))
+  const remote = new MemoryRemote("owner")
+  const stale = new MemoryRemote("previous")
+  const session = { harness: "claude", nativeId: "s1", path: "s1", thread: "t", busy: true, tier: "now" }
+  const scope = { sessions: [session], paused: false }
+  const link = id => ({ id, base: "https://example.com/" + id, authorization: "fixture" })
+  let text = "first"
+  let now = 1_000_000
+  let draws = 0
+  const open = () => new ReadingCopies(root, {
+    view: async path => {
+      draws++
+      return sessionView(path, [{ id: "1", type: "text", text }])
+    },
+    stamp: () => text, translator: () => "t-1",
+  }, () => {}, { now: () => now, remote: holder => holder.current.id === remote.id ? remote : stale })
+  let copies = open()
+  const reader = new ReceivedCopies(join(root, "reader"), { remote: () => remote })
+  const disk = () => new DatabaseSync(join(root, "store", "records.sqlite"))
+  try {
+    copies.scope(scope)
+    copies.link(link(remote.id))
+    await copies.settled()
+    copies.stop()
+    const db = disk()
+    try {
+      // A second session has a long timing history. The session in the
+      // window is on the earliest page and already has a real receipt.
+      db.exec(`INSERT INTO sessions (harness, native_id, layout)
+        SELECT harness, 'older', layout FROM sessions WHERE native_id = 's1';
+        WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n < 50000)
+        INSERT INTO captures (session, at, versions, new_bytes, stored_bytes, ms, waited_ms, reads, longest_read_ms, rows_read, rows_matched)
+        SELECT (SELECT id FROM sessions WHERE native_id = 'older'), n, 0, 0, 0, 100, 0, 0, 0, 0, 0 FROM seq`)
+    } finally {
+      db.close()
+    }
+    copies = open()
+    copies.scope(scope)
+    copies.link(link(stale.id))
+    copies.link(link(remote.id))
+    copies.link(link(remote.id))
+    await copies.settled()
+    assert.equal(draws, 1)
+    assert.deepEqual(stale.pushed, [])
+    assert.deepEqual(remote.pushed, ["s1"])
+    assert.ok(copies.readable(session))
+
+    // Draw once to take the newest capture number, then retire that copy.
+    now += 2000
+    text = "second"
+    copies.scope(scope)
+    await copies.settled()
+    copies.scope({ sessions: [], paused: false })
+    await copies.settled()
+    await copies.drop(session.harness, session.nativeId)
+    assert.equal(copies.readable(session), false)
+    const check = disk()
+    try {
+      assert.equal(check.prepare("SELECT count(*) n FROM captures").get().n, 50000)
+      assert.equal(check.prepare("SELECT count(*) n FROM sqlite_master WHERE name LIKE 'captures_by_session%'").get().n, 0)
+    } finally {
+      check.close()
+    }
+    text = "returned"
+    copies.scope(scope)
+    await copies.settled()
+    assert.ok(copies.readable(session))
+    const page = await reader.page(link(remote.id), "claude", "s1", undefined, 10)
+    assert.equal(page.entries[0].text, text)
+    assert.deepEqual(remote.pushed, ["s1", "s1", "s1"])
+  } finally {
+    reader.close()
+    copies.stop()
+    await rm(root, { recursive: true, force: true })
+  }
+})

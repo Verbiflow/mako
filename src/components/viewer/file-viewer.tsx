@@ -26,7 +26,9 @@ import { PlanDocumentView } from "@/components/viewer/plan-view"
 import { TranscriptControls } from "@/components/viewer/transcript-controls"
 import { closeWorkbenchPane, engageWorkbenchPane, focusWorkbenchPane } from "@/state/session-panes"
 import { useTabDrag, type DropSide } from "@/state/tab-drag"
-import { desktop } from "@/state/desktop"
+import { TranscriptSourceContext, useOwnedSource } from "@/components/transcript/source-context"
+import { desktop, useCanOpenHere } from "@/state/desktop"
+import { peerFile } from "@/state/transcript-owner"
 import { prefsStore } from "@/state/prefs"
 import { store } from "@/state/session"
 import {
@@ -258,6 +260,7 @@ const FilePane = memo(function FilePane({
     <section
       aria-label="Workbench pane"
       data-pane-id={pane.id}
+      data-chat={agent || undefined}
       data-slide-anchor="start"
       onPointerDownCapture={(event) => {
         const target = event.target instanceof Element ? event.target : null
@@ -333,6 +336,9 @@ function PaneDropOverlay({ paneId }: { paneId: string }) {
 }
 
 export function DocumentView({ document }: { document: ViewerDocument }) {
+  const source = useOwnedSource(document)
+  const canOpenHere = useCanOpenHere(source, document.path)
+  const stale = document.fileOwner !== undefined && document.fileOwner !== source.owner.generation
   if (document.kind === "plan" && document.plan) return <PlanDocumentView document={document} of={document.plan} />
   const previewable =
     document.kind === "transcript" ||
@@ -390,11 +396,11 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
             <IconAction
               label="Re-read from disk"
               size="xs"
-              onClick={() => viewer.refresh(document.path)}
+              onClick={() => peerFile(document.liveId) ? viewer.retry(document.id) : viewer.refresh(document.path)}
             >
               <RefreshCwIcon />
             </IconAction>
-            <IconAction
+            {canOpenHere && !stale ? <IconAction
               label="Open in your editor"
               size="xs"
               onClick={() =>
@@ -405,7 +411,7 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
               }
             >
               <ExternalLinkIcon />
-            </IconAction>
+            </IconAction> : null}
           </>
         ) : null}
       </div>
@@ -416,7 +422,7 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
           document.loading && "opacity-60"
         )}
       >
-        {document.error ? (
+        {document.error || stale ? (
           <Unread document={document} />
         ) : document.loading ? (
           <GitLoading kind="diff" label={`Reading ${document.kind === "transcript" ? document.title : document.path}`} />
@@ -425,13 +431,15 @@ export function DocumentView({ document }: { document: ViewerDocument }) {
         ) : (document.kind === "file" || document.kind === "transcript") && document.file ? (
           <LazyBoundary fallback={() => <LazyFailed what="The file" />}>
             <Suspense fallback={<PatientFallback what="the file"><GitLoading kind="diff" label={`Opening ${document.title}`} /></PatientFallback>}>
-              <View
-                file={document.file}
-                line={document.line}
-                mode={document.renderMode}
-                query={document.query}
-                commentPath={document.kind === "file" ? document.path : undefined}
-              />
+              <TranscriptSourceContext value={source}>
+                <View
+                  file={document.file}
+                  line={document.line}
+                  mode={document.renderMode}
+                  query={document.query}
+                  commentPath={document.kind === "file" ? document.path : undefined}
+                />
+              </TranscriptSourceContext>
             </Suspense>
           </LazyBoundary>
         ) : (
@@ -485,8 +493,6 @@ const LazyDiff = lazy(async () => {
         lineAnnotations={annotations}
         renderAnnotation={(annotation) => range && isPickEnd(range, annotation) ? (
           <Annotation
-            workspace={root}
-            path={path}
             line={annotation.lineNumber}
             side={annotation.side}
             comments={[]}

@@ -1,3 +1,9 @@
+import { USAGE_SHOWN_MS } from "@mako/host/contracts/account-usage"
+import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
+import type { CloudMachineTimeView } from "@mako/host/contracts/cloud-machines"
+import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
+import { DESK_SCOPE } from "@/state/desk-refetch"
+import { pageRefetch } from "@/state/view-refetch"
 import type { ChangeUsage } from "@mako/host/contracts/thread-changes"
 import { UsageSummarySchema } from "@mako/host/contracts/automations-usage-updates"
 import { getMako, hasBridge } from "@/lib/bridge"
@@ -23,7 +29,30 @@ export function loadChangeUsage(): Promise<ChangeUsage | null> {
   return hasBridge() ? getMako().changeUsage() : Promise.resolve(null)
 }
 
-/** What every place of the account spent, and its plans, as each last said; null with no account, or a cloud that doesn't keep them. */
-export function loadAccountUsage(): Promise<import("@mako/protocol/account-usage").AccountUsageAnswer | null> {
-  return hasBridge() ? getMako().accountUsagePlaces() : Promise.resolve(null)
+/** Read both account views while Settings is visible. A slow machine-time read must not delay the spend rows. */
+export function watchAccountUsage(
+  id: string,
+  spend: (answer: AccountUsageAnswer | null | undefined) => void,
+  time: (answer: CloudMachineTimeView | null) => void,
+  reads = pageRefetch(),
+  bridge: Pick<MakoBridge, "accountUsagePlaces" | "cloudMachineTime"> = getMako(),
+): () => void {
+  const lease = reads.watch(id, {
+    scope: DESK_SCOPE, domain: "account", key: "usage", fields: ["all"], every: () => USAGE_SHOWN_MS,
+    read: async (current) => {
+      await Promise.all([
+        bridge.accountUsagePlaces().then(
+          (answer) => { if (current()) spend(answer) },
+          () => { if (current()) spend(undefined) }
+        ),
+        bridge.cloudMachineTime().then((answer) => { if (current()) time(answer) }, () => undefined),
+      ])
+    },
+  })
+  return () => lease.release()
+}
+
+/** A manual read includes the account even when this machine's local ledger has no entries. */
+export function refreshAccountUsage(reads = pageRefetch()): void {
+  reads.invalidate(DESK_SCOPE, "account", ["usage"])
 }

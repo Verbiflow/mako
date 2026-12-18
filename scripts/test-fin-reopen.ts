@@ -67,7 +67,8 @@ async function lostSession(restart: "closed" | "crashed"): Promise<void> {
   const said = await f.send("What did you label first?")
   assert.ok(!("refused" in said), `the message was refused: ${"refused" in said ? said.why : ""}`)
   assert.equal(said.delivery, "turn", said.hears)
-  assert.match(said.hears, /opened labels's session again/)
+  assert.equal(said.continuity, "fresh")
+  assert.match(said.hears, /fresh session received the transcript and message for labels/)
   await until("the message to reach its harness", () => f.prompts().length === before + 1)
   const prompt = f.prompts().at(-1)!
   assert.equal(prompt.harness, "claude", "on its own harness")
@@ -116,6 +117,7 @@ async function movedThenRestarted(restart: "closed" | "crashed", via: "apex" | "
   if (via === "apex") {
     const said = await f.send("Which labels are left?")
     assert.ok(!("refused" in said), `the message was refused: ${"refused" in said ? said.why : ""}`)
+    assert.equal(said.continuity, "fresh", "the move had not established a native session")
   } else f.w.live.submit(f.conversation(), randomUUID(), "Which labels are left?", [])
   await until("the message to reach Claude", () => f.prompts().length === before + 1 || snapshot().requests.some((request) => request.status === "failed"))
   assert.deepEqual(snapshot().requests.filter((request) => request.status === "failed").map((request) => request.error), [], "the message failed")
@@ -248,6 +250,22 @@ async function movedThenHeld(): Promise<void> {
   await f.w.close()
 }
 
+/** A located native session can take the next message without reconstructing the conversation. */
+async function reopenKnown(): Promise<void> {
+  const f = await world("claude")
+  await f.w.restart()
+  const message = { to: f.child, clientKey: "reconnect", text: "Continue labeling" }
+  const sent = await f.w.agents.send(f.apex.caller, message)
+  assert.ok(!("refused" in sent), JSON.stringify(sent))
+  assert.equal(sent.continuity, "reopen")
+  await f.w.settle(40)
+  await f.w.restart()
+  const repeated = await f.w.agents.send(f.apex.caller, message)
+  assert.ok(!("refused" in repeated) && repeated.deduped && repeated.request === sent.request)
+  assert.equal(f.prompts().filter(turn => turn.text.includes(message.text)).length, 1)
+  await f.w.close()
+}
+
 /** A reopening that fails is said as failed, never as taken. */
 async function reopenFails(): Promise<void> {
   const f = await world("claude")
@@ -377,8 +395,47 @@ async function unresumableRefused(located: boolean): Promise<void> {
   await f.w.close()
 }
 
+/** A host that comes back with less room must recover the same Fins, one at a time. */
+async function lessRoom(): Promise<void> {
+  for (const shutdown of ["restart", "crashed"] as const) {
+    let limit = 3
+    const started: string[] = []
+    const w = new AgentsWorld({
+      root: join(root, shutdown), finLimit: () => limit, resumeInSlices: true, noRoomWatch: true,
+      script: async turn => {
+        started.push(turn.conversation)
+        await turn.world.hold(turn.conversation)
+        return "Finished."
+      },
+    })
+    try {
+      const apex = await w.apex("claude", "full")
+      for (const name of ["one", "two", "three"]) {
+        const fin = await w.agents.start(apex.caller, { name, clientKey: name, harness: "codex", brief: { objective: name }, cwd: w.root, wake: "never" })
+        assert.ok(!("refused" in fin) && fin.conversation)
+      }
+      await until("the three original turns", () => started.length === 3)
+      const original = new Set(started)
+      started.length = 0
+      limit = 1
+      await w[shutdown]()
+      for (let i = 0; i < 3; i += 1) {
+        await until(`${shutdown} recovery ${i + 1}`, () => started.length > i)
+        assert.equal(started.length, i + 1)
+        assert.equal([...original].filter(id => w.live.atWork(id)).length, 1)
+        w.release(started[i]!)
+      }
+      await w.settle()
+      assert.deepEqual(new Set(started), original)
+      assert.equal(started.length, 3)
+    } finally {
+      await w.close()
+    }
+  }
+}
+
 /** `CASE=<name>` runs that one alone. */
-const cases = { lostAfterExit: () => lostSession("closed"), lostAfterCrash: () => lostSession("crashed"), movedThenExit: () => movedThenRestarted("closed", "apex"), movedThenCrash: () => movedThenRestarted("crashed", "apex"), movedThenPerson: () => movedThenRestarted("closed", "person"), movedThenCrashPerson: () => movedThenRestarted("crashed", "person"), movedThenCut, movedStartFailed, movedThenHeld, reopenFails, unresumableInMemory: () => unresumableRefused(true), unresumableUnlocated: () => unresumableRefused(false), sameHarnessModel, carriedAcross }
+const cases = { lessRoom, lostAfterExit: () => lostSession("closed"), lostAfterCrash: () => lostSession("crashed"), movedThenExit: () => movedThenRestarted("closed", "apex"), movedThenCrash: () => movedThenRestarted("crashed", "apex"), movedThenPerson: () => movedThenRestarted("closed", "person"), movedThenCrashPerson: () => movedThenRestarted("crashed", "person"), movedThenCut, movedStartFailed, movedThenHeld, reopenKnown, reopenFails, unresumableInMemory: () => unresumableRefused(true), unresumableUnlocated: () => unresumableRefused(false), sameHarnessModel, carriedAcross }
 try {
   for (const [name, run] of Object.entries(cases)) if (!process.env.CASE || process.env.CASE === name) await run()
   console.log("fin reopen ok")

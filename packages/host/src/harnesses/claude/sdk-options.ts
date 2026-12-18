@@ -101,6 +101,10 @@ export async function claudeSdkOptions(
     // settings say: flag settings rank above theirs. The object form, and `includeCoAuthoredBy`, are what a configured
     // older build reads.
     settings: { attribution: { commit: "", pr: "", sessionUrl: false }, includeCoAuthoredBy: false, ...tuning.fast !== undefined && { fastMode: tuning.fast } },
+    // These settings hold no credential, so the command line (`--settings`) is safe, and every build reads it, a
+    // configured older one too. Said outright: SDK 0.3.346 warns once a process when it's unset beside
+    // spawnClaudeCodeProcess, and a later SDK moves the default to stdin.
+    settingsDelivery: "argv",
     settingSources: ["user", "project", "local"],
     systemPrompt: { type: "preset", preset: "claude_code", ...appended && { append: appended } },
     ...primer && tools?.makoUrl && { agents: { [CLAUDE_FIN_AGENT]: CLAUDE_FIN_DEFINITION } },

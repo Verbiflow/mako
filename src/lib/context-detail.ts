@@ -1,4 +1,12 @@
 import { z } from "zod"
+import { DiffCommentOwnerSchema } from "@mako/host/contracts/diff-comments"
+
+/** Local to the draft and its receipt. Neither the clipboard nor the prompt owns the original note. */
+export const FeedbackSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("diff"), owner: DiffCommentOwnerSchema, id: z.string(), editId: z.string().optional() }),
+  z.object({ kind: z.literal("pin"), id: z.string(), frame: z.string(), editId: z.string().optional() }),
+])
+export type Feedback = z.infer<typeof FeedbackSchema>
 
 /**
  * What a context chip Mako made from something on screen holds, beyond a file.
@@ -115,11 +123,10 @@ export type ContextDetail = z.infer<typeof ContextDetailSchema>
  * crop).
  */
 export interface ContextInput {
+  feedback?: Feedback
   detail: ContextDetail
   label: string
   image?: File
   /** Words to put after the chip, such as a comment typed with it. */
   text?: string
-  /** Send the message once this chip is placed, as an annotation's ⌘↩ does; set on the last of a batch. */
-  send?: boolean
 }

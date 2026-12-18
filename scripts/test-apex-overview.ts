@@ -1,12 +1,16 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { test } from "node:test"
-import { parsePlan } from "@mako/host/contracts/apexes"
+import { personQuestions, rollup } from "@mako/host/contracts/children"
+import { apexDigest, newFins, parsePlan } from "@mako/host/contracts/apexes"
 import { childEntry, ThreadParentSchema, type ChildState } from "@mako/host/contracts/agents"
 import type { LiveBatch, LiveSummary } from "@mako/host/contracts/live-conversations"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { ThreadWorktree, WorktreeSummary } from "@mako/host/contracts/thread-worktrees"
+import { threadAsking } from "../src/state/fin-rollup"
+import { apexAskOf, pipsCounts, pipsOf } from "../src/state/fin-pips"
+import { buildRows } from "../src/lib/shiver-rows"
 import { acpStore, railAcpStore } from "../src/state/acp-state"
 import { agentsOffered, apexOnScreen, rosterOnScreen } from "../src/state/agents-offered"
 import { apexViewStore } from "../src/state/apex-fins"
@@ -99,6 +103,48 @@ test("every Fin is in one section, in the order the panel draws them", () => {
   assert.deepEqual(section("done"), ["newer", "older"], "the newest result first")
   const total = OVERVIEW_SECTIONS.reduce((sum, name) => sum + overviewSection(state, apexThread, name).length, 0)
   assert.equal(total, overviewChildren(state, apexThread).length, "none is left out or listed twice")
+})
+
+test("retained questions keep one Fin in Needs you through reorder, refresh and the last answer", () => {
+  const others = roster()
+  const swipe = fin("swipe", { kind: "ended", outcome: "done" }, 0)
+  const question = (id: string) => ({
+    done: true as const, question: "Include archived Threads?", ask: { kind: "report" as const, id, subject: `#${id}` },
+  })
+  const current = (ids: string[]) => ({ ...swipe, child: { ...swipe.child!, questions: ids.map(question) } })
+  boot([...others, current(["371", "372"])])
+  const check = (ids: string[]) => {
+    const state = railAcpStore.get()
+    const children = overviewChildren(state, apexThread)
+    const needs = overviewSection(state, apexThread, "needs")
+    const count = ids.length ? 3 : 2
+    assert.equal(needs.length, count)
+    assert.equal(rollup(children).needs, count)
+    assert.deepEqual(pipsCounts(pipsOf(children, rollup(children))), rollup(children))
+    assert.deepEqual(threadAsking(state, apexThread), needs)
+    const agent = children.find(each => each.nativeId === swipe.nativeId)!
+    assert.equal(OVERVIEW_SECTIONS.flatMap(section => overviewSection(state, apexThread, section)).filter(each => each === agent).length, 1)
+    assert.equal(needs.includes(agent), ids.length > 0)
+    const digest = apexDigest(children, undefined, T - 1)
+    assert.equal(newFins(digest).has(swipe.child!.thread), !ids.length)
+    assert.deepEqual(digest.needs.filter(item => item.fin?.thread === swipe.child!.thread).map(item => item.key), ids.map(id => `ask:${swipe.child!.thread}:${id}`))
+    const rows = buildRows(children, true)
+    assert.deepEqual(rows[0], { kind: "heading", group: "needs", count })
+    assert.deepEqual(rows.flatMap(row => row.kind === "child" && row.agent === agent && row.question ? [row.question.ask?.id] : []), ids)
+    if (ids.length) assert.match(apexAskOf([agent])!.text, new RegExp(`^#${ids[0]}`))
+  }
+  check(["371", "372"])
+  let revision = 2
+  for (const ids of [["372", "371"], ["371"], ["371"], []]) {
+    applyLiveBatch(batch(APEX, ++revision, { nativeAgents: { agents: [current(ids), ...others], limited: false } }))
+    check(ids)
+  }
+  for (const on of ["lead", "person"] as const) {
+    const agent = current(["371", "372", "372"])
+    agent.child.state = { kind: "ended", outcome: "done", decision: { ...question("371"), on } }
+    assert.deepEqual(personQuestions(agent).map(open => open.ask?.id), on === "lead" ? ["372"] : ["371", "372"])
+    assert.equal(apexDigest([agent], undefined, 0).new.length, 0)
+  }
 })
 
 test("a token batch in any conversation runs no section's selector", () => {

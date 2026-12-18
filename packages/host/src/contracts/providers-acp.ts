@@ -246,6 +246,10 @@ export interface PromptAttachment {
   size?: number
   data?: string
   path?: string
+  /** The owner kept the image as a file. Restore its bytes only for the harness call. */
+  inlineImage?: true
+  /** A completed upload by the calling desktop. Consumed before the journal is written. */
+  upload?: string
 }
 
 export type { LiveInputQuestion } from "./live-questions.js"

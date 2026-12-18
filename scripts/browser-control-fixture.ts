@@ -4,6 +4,8 @@ import { z } from "zod"
 import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 
 const screenshotPixels = (await sharp({ create: { width: 1600, height: 1200, channels: 3, background: "white" } }).png().toBuffer()).toString("base64")
+const CaptureFormatSchema = z.enum(["png", "jpeg"]).default("png")
+const CaptureClipSchema = z.object({ width: z.number(), height: z.number(), scale: z.number() }).optional()
 
 const commandSchema = z.object({
   id: z.number(),
@@ -28,8 +30,8 @@ function targetInfo(targetId: string, info: FixtureTarget): JsonObject {
   return reported
 }
 type HeldInputType = "mouseMoved" | "mousePressed" | "mouseReleased" | "keyDown" | "rawKeyDown" | "keyUp"
-export async function browserFixture() {
-  const server = new WebSocketServer({ port: 0, host: "127.0.0.1" })
+export async function browserFixture(portNumber = 0) {
+  const server = new WebSocketServer({ port: portNumber, host: "127.0.0.1" })
   await new Promise<void>((resolve) => server.once("listening", resolve))
   const { port } = z.object({ port: z.number() }).parse(server.address())
   let connections = 0
@@ -53,6 +55,9 @@ export async function browserFixture() {
     editable: boolean
     focusTakes: boolean
     activeEditable: boolean
+    input: { composing: boolean; focus: number; revision: number; geometry: string; frame: boolean; generation: string }
+    wrongField?: boolean
+    covered?: boolean
     hidden: boolean
     scroll: { x: number; y: number }
     downloadOnClick: boolean
@@ -63,13 +68,24 @@ export async function browserFixture() {
     historyIndex: number
     history: string[]
     selectorPresent: boolean
+    /** The syntax error a one-off look at the selector answers, as a page does for a selector that isn't CSS. */
+    selectorError?: string
     inflight: number
     coarseView: boolean
+    /** window.devicePixelRatio. Screenshots come back at this many pixels per CSS pixel. */
+    density: number
+    /** Pixels a classic scrollbar takes from the 800-px CSS view: window.innerWidth includes it, clientWidth doesn't. */
+    scrollbar: number
+    /** Pixels per CSS pixel of an unclipped capture, when the view changed after its density was read. */
+    captureDensity?: number
+    /** What Browser.getVersion reports; a headless Chrome says HeadlessChrome here. */
+    userAgent: string
   }
   const page: FixturePage = {
     editable: true,
     focusTakes: true,
     activeEditable: true,
+    input: { composing: false, focus: 1, revision: 0, geometry: "800,600", frame: false, generation: "original" },
     hidden: false,
     scroll: { x: 0, y: 0 },
     /** Whether the next click starts a download. */
@@ -82,13 +98,21 @@ export async function browserFixture() {
     selectorPresent: false,
     inflight: 0,
     coarseView: false,
+    density: 2,
+    scrollbar: 0,
+    userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/156.0.0.0 Safari/537.36",
   }
   let delayed: (() => void) | undefined
+  const heldWaits: Array<() => void> = []
+  let holdLook = false
+  let waitArrives: ((answer: (value: JsonValue) => void) => void) | undefined
+  const waitFailures: string[] = []
   let holdStop = false
   let delayedStop: (() => void) | undefined
   let recordingFrame: string | undefined
   let holdCookies = false
   let delayedCookies: (() => void) | undefined
+  let holdProof: ((resume: () => void) => void) | undefined
   let holdAxRead = false
   let lostSession = "Session with given id not found"
   let delayedAxRead: (() => void) | undefined
@@ -204,16 +228,35 @@ export async function browserFixture() {
           break
         case "Runtime.evaluate": {
           const expression = z.string().parse(command.params.expression)
-          if (expression === "document.visibilityState")
+          if (expression.includes("Symbol.for('mako.input')")) {
+            const waiting = holdProof
+            holdProof = undefined
+            const answer = () => reply({ result: { value: page.input } })
+            if (waiting) waiting(answer)
+            else answer()
+          } else if (expression === "document.visibilityState")
             reply({ result: { value: page.hidden ? "hidden" : "visible" } })
           else if (expression.includes("width: window.innerWidth"))
-            reply({ result: { value: { density: 2, width: 800, height: 600 } } })
+            reply({ result: { value: { density: page.density, width: 800 + page.scrollbar, height: 600 } } })
           else if (expression === "window.devicePixelRatio")
-            reply({ result: { value: 2 } })
+            reply({ result: { value: page.density } })
           else if (expression.includes("window.scrollX"))
             reply({ result: { value: { x: page.scroll.x, y: page.scroll.y } } })
-          else if (expression.includes("wantSelector"))
-            reply({ result: { value: { met: page.selectorPresent, ms: 0 } } })
+          else if (expression.includes("MutationObserver")) {
+            // A page-side wait answers once the selector appears, as a real page's mutation would; until then it is
+            // held, as on a page whose timers never run, and the session must end it at its deadline.
+            const failure = waitFailures.shift()
+            const arrives = waitArrives
+            waitArrives = undefined
+            if (failure !== undefined) fail(failure)
+            else if (arrives) arrives((value) => reply({ result: { value } }))
+            else if (page.selectorPresent) reply({ result: { value: { met: true, ms: 0 } } })
+            else heldWaits.push(() => reply({ result: { value: { met: true, ms: 0 } } }))
+          } else if (expression.includes("wantSelector")) {
+            // A held look is a page that answers nothing at all.
+            if (holdLook) holdLook = false
+            else reply({ result: { value: page.selectorError ?? { met: page.selectorPresent, ms: 0 } } })
+          }
           else if (command.params.contextId !== undefined)
             reply({
               result: { value: `frame-context-${command.params.contextId}` },
@@ -238,7 +281,9 @@ export async function browserFixture() {
           break
         case "Runtime.callFunctionOn": {
           const source = z.string().parse(command.params.functionDeclaration)
-          if (source.includes("typeof this.value")) {
+          if (source.startsWith("function(){return this.isConnected &&"))
+            reply({ result: { value: source.includes("elementFromPoint") ? !page.covered : !page.wrongField } })
+          else if (source.includes("typeof this.value")) {
             const backendId = Number(
               String(command.params.objectId).replace("object-", "")
             )
@@ -254,15 +299,7 @@ export async function browserFixture() {
             })
           } else if (source.includes("this.options")) {
             if (source.includes('"missing"'))
-              reply({
-                exceptionDetails: {
-                  text: "Uncaught",
-                  exception: {
-                    description:
-                      "Error: No option matches; options are: Red=r, Blue=b",
-                  },
-                },
-              })
+              reply({ result: { value: { refused: "No option matches. Observe the available options again." } } })
             else reply({ result: { value: { value: "b", label: "Blue" } } })
           } else if (source.includes("elementFromPoint")) {
             if (page.hidden)
@@ -365,13 +402,26 @@ export async function browserFixture() {
           break
         }
         case "Page.captureScreenshot": {
-          if (!page.coarseView) {
+          const format = CaptureFormatSchema.parse(command.params.format)
+          const clip = CaptureClipSchema.parse(command.params.clip)
+          if (!page.coarseView && page.density === 2 && !page.scrollbar && page.captureDensity === undefined) {
             reply({ data: screenshotPixels })
+            break
+          }
+          if (!page.coarseView) {
+            // A capture as Chromium makes it: the requested format, a clip at its scale times the density, else the
+            // whole window (its scrollbar too) at the density.
+            const ratio = page.captureDensity ?? page.density
+            const [width, height] = clip
+              ? [Math.round(clip.width * clip.scale * page.density), Math.round(clip.height * clip.scale * page.density)]
+              : [Math.round((800 + page.scrollbar) * ratio), Math.round(600 * ratio)]
+            const image = sharp({ create: { width, height, channels: 3, background: "white" } })
+            void (format === "jpeg" ? image.jpeg() : image.png()).toBuffer()
+              .then((bytes) => reply({ data: bytes.toString("base64") }))
             break
           }
           // The 800×600 CSS view returned 2.5% below one pixel per CSS pixel;
           // clips honour their requested scale.
-          const clip = z.object({ width: z.number(), height: z.number(), scale: z.number() }).optional().parse(command.params.clip)
           const [width, height] = clip
             ? [Math.round(clip.width * clip.scale * 2), Math.round(clip.height * clip.scale * 2)]
             : [780, 585]
@@ -505,6 +555,9 @@ export async function browserFixture() {
           if (command.params.text === "delay") delayed = () => reply({})
           else reply({})
           break
+        case "Browser.getVersion":
+          reply({ product: "Chrome/156.0.0.0", userAgent: page.userAgent })
+          break
         default:
           reply({})
       }
@@ -537,11 +590,30 @@ export async function browserFixture() {
         },
       }
     },
+    /** The awaited selector appears: every page-side wait still held answers that it is met. */
+    revealSelector() {
+      page.selectorPresent = true
+      for (const answer of heldWaits.splice(0)) answer()
+    },
+    /** The next one-off look at a wait's condition is never answered, as by a page that has stopped answering. */
+    holdNextLook() {
+      holdLook = true
+    },
+    /** The next page-side wait is handed to this as it arrives, with what answers it, instead of being held. */
+    whenWaitArrives(handler: (answer: (value: JsonValue) => void) => void) {
+      waitArrives = handler
+    },
+    /** The next page-side wait fails with this protocol error, such as a navigation destroying its context. */
+    failNextWait(message: string) {
+      waitFailures.push(message)
+    },
     setRecordingFrame: (frame: string) => { recordingFrame = frame },
     holdNextRecordingStop: () => { holdStop = true },
     completeRecordingStop: () => { delayedStop?.(); delayedStop = undefined },
     holdNextCookieWrite: () => { holdCookies = true },
     completeCookieWrite: () => { delayedCookies?.(); delayedCookies = undefined },
+    /** Resolve with the release function once an input check is in flight. */
+    holdNextProof: () => new Promise<() => void>(resolve => { holdProof = resolve }),
     holdNextAxRead: () => { holdAxRead = true },
     completeAxRead: () => { delayedAxRead?.(); delayedAxRead = undefined },
     completeDelayed: () => {

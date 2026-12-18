@@ -66,8 +66,9 @@ assert.equal(hostCallReplay("mako:live-steer-queued"), "replay", "queued steerin
 
 const { createMakoBridge } = await import("@mako/host/contracts/renderer-bridge")
 const routed: string[] = []
+let argumentsSent: unknown[] = []
 const bridge = createMakoBridge({
-  invoke: async (channel) => { routed.push(channel); throw Error("routing probe") },
+  invoke: async (channel, ...args) => { routed.push(channel); argumentsSent = args; throw Error("routing probe") },
   onEvent: () => () => {}, onTerminalEvent: () => () => {},
   pathForFile: () => null, resolveFileUrl: (url) => url,
 })
@@ -75,6 +76,23 @@ const action = { ...queuedSteer, kind: "steer-queued" as const }
 await assert.rejects(bridge.liveAction("conversation", action), /routing probe/)
 await assert.rejects(bridge.liveAction("conversation", { ...action, kind: "steer" }), /routing probe/)
 assert.deepEqual(routed, ["mako:live-steer-queued", "mako:live-action"], "web and desktop advertise queued steering separately while preserving ordinary steering")
+
+assert.ok(!("offerPreference" in bridge), "current windows never offer unowned settings")
+await assert.rejects(bridge.preferences(), /routing probe/)
+assert.equal(routed.at(-1), "mako:preferences")
+assert.deepEqual(hostCallSchema("mako:preference-set").parse(["theme", "dark"]), ["theme", "dark"])
+await assert.rejects(bridge.setPreference("rail.grouping", "project", "local"), /routing probe/)
+assert.equal(routed.at(-1), "mako:preference-set")
+assert.deepEqual(hostCallSchema("mako:preference-set").parse(["rail.grouping", "project", "local"]), ["rail.grouping", "project", "local"])
+assert.deepEqual(hostCallSchema("mako:preference-offer").parse(["theme", "dark", 0]), ["theme", "dark", 0], "older windows still offer their theme to the shared host")
+
+// The same desktop order edit also saves a harness order. Only a snapshot with an owner adds an argument.
+await assert.rejects(bridge.saveHarnessOrder(["codex"], "first"), /routing probe/)
+assert.deepEqual(hostCallSchema("mako:harness-order").parse(argumentsSent), [["codex"], "first"])
+await assert.rejects(bridge.saveRoleRules("forFins", "Draft", "first"), /routing probe/)
+assert.deepEqual(hostCallSchema("mako:fin-role-rules-save").parse(argumentsSent), ["forFins", "Draft", "first"])
+await assert.rejects(bridge.saveRoleRules("forFins", "Draft"), /routing probe/)
+assert.deepEqual(hostCallSchema("mako:fin-role-rules-save").parse(argumentsSent), ["forFins", "Draft"])
 
 // The Shiver notice extends existing UI calls; old Thread calls remain valid, with bounded exact work for a new press.
 const choice = { notice: "limit:fixture", place: "codex", waits: [{ thread: "21111111-1111-4111-8111-111111111111", request: "31111111-1111-4111-8111-111111111111" }] }
@@ -111,6 +129,14 @@ for (const call of mainOwn)
 assert.throws(() => own.of("mako:pick-folder").parse([42]), "a folder chooser's default path is a path")
 assert.throws(() => own.of("mako:open-url").parse([]), "a link to open is named")
 assert.throws(() => own.of("mako:control-preview-frame").parse(["stream"]), "a frame read names its stream, key and place")
+
+const previewSource = crypto.randomUUID()
+for (const args of [["task", "page"], ["task", "page", previewSource]])
+  assert.deepEqual(own.of("mako:control-preview-page").parse(args), args)
+for (const args of [["task"], ["task", previewSource]])
+  assert.deepEqual(hostCallSchema("mako:control-preview-source").parse(args), args)
+for (const args of [["task", "viewer"], ["task", "viewer", { width: 640, height: 400 }], ["task", "viewer", null, previewSource]])
+  assert.deepEqual(hostCallSchema("mako:control-video").parse(args), args)
 
 // What main's relay branches on: each call is one it checks, or one it routes without reading its arguments.
 const { readFile } = await import("node:fs/promises")

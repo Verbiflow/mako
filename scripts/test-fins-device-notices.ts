@@ -16,10 +16,12 @@ import {
   type TreeEdge, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer,
   TREE_FINS_OPEN,
 } from "@mako/protocol/tree-notices"
+import { SHIVER_WAIT } from "@mako/host/contracts/turn-waits"
+import { DeviceIdSchema, MoveIdSchema, RuntimeIdSchema } from "@mako/host/contracts/thread-execution"
 import { treeCut } from "@mako/protocol/moves"
 import { linkAdvertisement } from "@mako/host/base/advertiser"
 import { unwatchedWork } from "@mako/host/base/event-loop"
-import { FINISHED_CLOSE, HOUR_MS, TREE_BUDGET, type AgentsNoticeFrom, type AgentsNoticeInput, type Report, type ThreadParent } from "@mako/host/contracts/agents"
+import { reviewedTarget, FINISHED_CLOSE, HOUR_MS, TREE_BUDGET, type AgentsNoticeFrom, type AgentsNoticeInput, type AgentsRespondInput, type Report, type ThreadParent } from "@mako/host/contracts/agents"
 import { FINISHED_CLOSE_MS, FINISHED_SWEEP_MS } from "@mako/host/conversations/agents"
 import type { AgentsStarted, AgentsStartResult } from "@mako/host/contracts/agent-tools"
 import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
@@ -68,6 +70,7 @@ interface Account {
   /** The notices whose next post the account admits and loses the answer of: the Fin's device never hears. */
   lose: Set<string>
   /** How many asks of the records the account does and loses the answer of, from the next. */
+  source?: string
   loseAsks: number
   /** How long the account takes to answer an ask of its records, as a round trip to the deployed one can. */
   askMs: number
@@ -80,7 +83,7 @@ interface Account {
 
 function accountOf(how: { versions?: VersionRange; edges?: Account["edges"]; notices?: Account["notices"]; askMs?: number } = {}): Account {
   const gateway = createFakeGateway(how.versions ? { versions: how.versions } : {})
-  return { gateway, devices: [], edges: how.edges ?? "up", notices: how.notices ?? "up", posts: [], asks: [], lose: new Set(), loseAsks: 0, askMs: how.askMs ?? 0, refuse: new Map(), calls: [], close: () => gateway.close() }
+  return { gateway, source: "example", devices: [], edges: how.edges ?? "up", notices: how.notices ?? "up", posts: [], asks: [], lose: new Set(), loseAsks: 0, askMs: how.askMs ?? 0, refuse: new Map(), calls: [], close: () => gateway.close() }
 }
 
 /** One of the account's devices: a host served to the gateway as its runtime, reaching the others' runtimes and the account as itself. */
@@ -96,7 +99,7 @@ interface Device {
   /** Every operation the gateway delivered to this host, as its runtime took it. */
   delivered: Operation[]
   /** Its runtime joins the gateway, says the Sessions it owns and that it takes notices, and its host hears the link is up. */
-  online(): Promise<void>
+  online(generation?: number): Promise<void>
   /** Its lid closes: its runtime leaves, and nothing it sends reaches the account or another device. */
   offline(): void
   /** It reaches the account again with its runtime still off, as a host does in the moments before its link is up. */
@@ -108,7 +111,7 @@ interface Device {
  * A device's host. `tree: false` is a build from before the account held a device's notices: it keeps no record and
  * posts nothing. `now`: its engine's clock, which a case moves on.
  */
-function device(account: Account, name: string, script: Script, how: { tree?: boolean; now?: () => number; finLimit?: () => number } = {}): Device {
+function device(account: Account, name: string, script: Script, how: { ceiling?: () => "auto" | "ask"; tree?: boolean; now?: () => number; finLimit?: () => number } = {}): Device {
   const id = randomUUID()
   let reach = true
   let session: Promise<ClientSession> | undefined
@@ -127,6 +130,8 @@ function device(account: Account, name: string, script: Script, how: { tree?: bo
     },
   }
   const tree: TreeAccount = {
+    source: () => account.source,
+    carries: () => true,
     open: () => (made.agreed ?? 0) >= TREE_NOTICES_LINK_VERSION,
     post: async (body) => {
       if (!reach) return { kind: "failed", why: unreachable().message }
@@ -165,6 +170,7 @@ function device(account: Account, name: string, script: Script, how: { tree?: bo
     script,
     noRoomWatch: true,
     ...(how.now && { now: how.now }),
+    ...(how.ceiling && { placedCeiling: how.ceiling }),
     ...(how.finLimit && { finLimit: how.finLimit }),
     away,
     ...(how.tree !== false && { tree }),
@@ -182,7 +188,7 @@ function device(account: Account, name: string, script: Script, how: { tree?: bo
     owns: [],
     agreed: undefined,
     delivered: [],
-    online: async () => {
+    online: async (generation = 1) => {
       reach = true
       const reported = account.gateway.reports(`d-${id}`).length
       served = await serveHostThroughGateway(await account.gateway.connectRuntime(), {
@@ -194,7 +200,7 @@ function device(account: Account, name: string, script: Script, how: { tree?: bo
         },
       })
       made.agreed = served.version
-      served.sessions({ owned: made.owns.map((each) => ({ session: each, generation: 1 })), listed: [], gone: [] })
+      served.sessions({ owned: made.owns.map((each) => ({ session: each, generation })), listed: [], gone: [] })
       served.advertise(linkAdvertisement({ capabilities: [], slots: { used: 0, of: 4 }, at: Date.now() }))
       // A host hears its link is up once it's enrolled (`onRuntimeLinked`), by when the account has its Sessions' report.
       await until(`${name}'s Sessions to be listed`, () => account.gateway.reports(`d-${id}`).length > reported)
@@ -1078,7 +1084,234 @@ async function placedByFacts(): Promise<void> {
   }
 }
 
+/** The parent pauses before the selected Fin. Its turn is continuing, so no new wait should block release. */
+async function pausedDeparture(): Promise<void> {
+  const account = accountOf()
+  let resuming = false
+  const mac = device(account, "MacBook", async turn => {
+    if (resuming) return "Carried on here."
+    await turn.world.hold(turn.conversation)
+    const session = turn.world.live.snapshot(turn.conversation)!.session
+    turn.world.live.observe({ type: "live-session", session: { ...session, status: "ready", lastStop: "cancelled" } })
+    return new Promise<string>(() => {})
+  })
+  const { store, agents, live } = mac.world
+  try {
+    const parent = await mac.world.apex("claude")
+    const { thread, session } = store.journalPlacement(parent.conversation)!
+    mac.owns.push(session)
+    await mac.online()
+    const fin = started(await agents.start(parent.caller, { access: "ask", brief: { objective: "Write the docs" }, harness: "codex", name: "docs", clientKey: "docs", cwd: mac.world.root }))
+    assert.ok(fin.child && fin.conversation)
+    await until("the Fin to run", () => mac.world.prompts.some(turn => turn.conversation === fin.conversation))
+    const request = mac.world.say(parent.conversation, "Check the docs")
+    await until("the parent to run", () => mac.world.prompts.some(turn => turn.conversation === parent.conversation))
+    const selected = [store.edges().of(fin.child)!]
+    const check = () => agents.checkMovingFins(thread, selected, "t-0000000000000001", false)
+    check()
+    assert.equal((await live.handOff(parent.conversation))?.requestId, request)
+    await until("the parent to pause", () => !live.atWork(parent.conversation))
+    assert.equal(live.held(parent.conversation)?.requests.find(row => row.id === request)?.interruption?.reason, "handed-off")
+    assert.ok(live.atWork(fin.conversation))
+    check()
+    assert.equal(store.armedTurnWaitOf(parent.conversation), undefined)
+
+    // If release fails, the source continues the same turn here. Its real end schedules the check-in.
+    resuming = true
+    const resumed = randomUUID()
+    live.continueTurn(parent.conversation, { requestId: resumed, reason: "handed-off", continues: request, stayed: true, actor: { kind: "service", name: "handoff" } })
+    await until("the resumed turn to finish", () => live.held(parent.conversation)?.requests.some(row => row.id === resumed && row.status === "completed") === true)
+    assert.equal(store.armedTurnWaitOf(parent.conversation)?.armedBy, "mako")
+    assert.throws(check, /wait/, "a pre-existing check-in still blocks departure")
+    const own = await agents.turnWait(parent.caller, { description: "Waiting for docs", on: [{ fin: "docs" }], clientKey: "docs-wait" })
+    assert.ok("outcome" in own && own.outcome === "armed")
+    assert.throws(check, /wait/, "an agent's own wait still prevents moving")
+    await agents.turnWait(parent.caller, { action: "cancel", clientKey: "cancel-docs-wait" })
+    check()
+    void mac.world.ask(fin.conversation, "Approve the docs change?")
+    assert.throws(check, /approvals/, "a Fin awaiting permission must stay here")
+  } finally {
+    await mac.close()
+    await account.close()
+  }
+}
+
+/** A normal Thread, never made an Apex. Its execution moves. Its three running providers do not. */
+async function localDeparture(): Promise<void> {
+  const account = accountOf()
+  let ceiling: "auto" | "ask" = "auto"
+  const mac = device(account, "MacBook", held, { ceiling: () => ceiling })
+  const pc = device(account, "Windows", held)
+  const { store, agents } = mac.world
+  try {
+    const parent = await mac.world.apex("claude")
+    const { thread, session } = store.journalPlacement(parent.conversation)!
+    mac.owns.push(session)
+    await mac.online()
+    const start = (name: string) => agents.start(parent.caller, { access: name === "one" ? "ask" : name === "two" ? "edits" : "auto", brief: { objective: "Work on " + name }, harness: "codex", name, clientKey: name, cwd: mac.world.root }).then(started)
+    const guard = await agents.prepareTree(thread, pc.id)
+    const first = start("one")
+    assert.throws(guard, /changed/, "a start between the preview and release holds the parent")
+    await first
+    for (const name of ["two", "three"]) await start(name)
+    await until("three active providers", () => mac.world.prompts.filter(({ text }) => isBrief(text)).length === 3)
+    const local = store.edges().children(thread)
+    const conversations = local.map((edge) => store.conversationsOf(store.thread(edge.child)!.sessions[0]!).at(-1)!)
+    const levels = () => store.edges().children(thread).map(edge => [edge.child, edge.asked.access])
+    const original = levels()
+    assert.deepEqual(original.map(([, access]) => access).sort(), ["ask", "auto", "edits"])
+    const eligible = agents.movableFins(thread)
+    assert.deepEqual(eligible.map(({ name }) => name).sort(), ["one", "three", "two"])
+    const checkWork = (i: number, following = false) => agents.checkMovingFins(thread, [local[i]!], pc.id, following)
+    checkWork(0)
+    assert.throws(() => checkWork(0, true), /changed/, "a child cannot lead its parent to the destination")
+    const wait = randomUUID()
+    store.armTurnWait({ id: wait, thread: local[2]!.child, conversation: conversations[2]!, description: SHIVER_WAIT, items: [], returnWhen: "any", endsBy: Date.now() + 3_600_000, createdAt: Date.now(), met: {}, state: "armed", armedBy: "mako" })
+    assert.throws(() => checkWork(2), /wait/, "a Fin with an armed wait keeps its work here")
+    const report = (i: number, key: string) => reportAs(mac, conversations[i]!, key, key, "Which branch?")
+    const check = () => treeCut(agents.treePlace(thread, true), true)
+    assert.deepEqual(treeCut(agents.treePlace(thread), true), { kind: "open-fins", open: 3 })
+    assert.equal(check(), undefined, "an explicit move can record all three")
+    assert.equal(account.asks.length, 0, "planning is read only")
+    account.edges = "none"
+    await assert.rejects(agents.prepareTree(thread, pc.id))
+    account.edges = "up"
+    account.loseAsks = 1
+    await assert.rejects(agents.prepareTree(thread, pc.id))
+    assert.ok(store.edges().children(thread).every((edge) => !edge.remote))
+    const began = performance.now()
+    const prepare = () => agents.prepareTree(thread, pc.id)
+    const release = (fins: Awaited<ReturnType<typeof prepare>>) => {
+      assert.ok(fins)
+      const move = MoveIdSchema.parse(randomUUID())
+      const actor = store.person()
+      store.beginMove({ move, thread, target: pc.world.store.self, actor })
+      return store.release({ move, actor, operationId: randomUUID(), fins: () => {
+        assert.equal(check(), undefined)
+        return fins()
+      } })
+    }
+    const before = await prepare()
+    account.source = undefined
+    assert.throws(before, /changed/, "the device switch was turned off while preparing")
+    account.source = "example"
+    const granted = await prepare()
+    ceiling = "ask"
+    assert.throws(granted, /changed/, "a grant reduced after registration cannot authorize release")
+    const restricted = prepare()
+    ceiling = "auto"
+    await assert.rejects(restricted, /changed/, "a change while registration is pending requires a fresh preparation")
+    const prepared = await prepare()
+    const note = { to: reviewedTarget(local[2]!.child), text: "Check the preview", request: randomUUID(), exchange: { group: randomUUID() } }
+    const crossing = agents.direct(parent.conversation, { ...note, request: randomUUID() })
+    const refused = release(prepared)
+    assert.ok("refused" in await crossing, "a note still preparing at release cannot reach the Fin")
+    console.log("Three idempotent route acknowledgements and release (ms)", Math.round(performance.now() - began))
+    assert.deepEqual(levels(), original)
+    const staged = await agents.report(mac.world.caller(conversations[2]!), {
+      status: "done", clientKey: "staged", summary: "Choose a branch", question: "Which branch?", decides: "person",
+      options: [{ label: "Main" }, { label: "Preview" }],
+    })
+    assert.ok(!("refused" in staged))
+    const wire: AgentsRespondInput = { fin: local[2]!.child, ask: reviewedTarget(staged.id), option: 1, request: randomUUID(), staged: true }
+    assert.ok("refused" in await agents.respond(parent.conversation, wire), "an in-transit parent cannot take a staged answer")
+    assert.ok("refused" in await agents.direct(parent.conversation, note), "an in-transit parent cannot deliver a reviewed note")
+    await report(0, "refusing")
+    assert.equal(account.posts.length, 0, "nobody owns the parent yet")
+    store.reclaim({ operationId: randomUUID(), actor: store.person(), refusal: pc.world.store.refuse({ handoff: refused, operationId: randomUUID(), actor: pc.world.store.person(), reason: "not here" }) })
+    agents.resumeTree(thread)
+    assert.ok(store.edges().children(thread).every((edge) => !edge.remote))
+    await until("the parent takes the held report", () => undelivered(mac).length === 0)
+    const delivered = await agents.respond(parent.conversation, wire)
+    assert.ok(!("refused" in delivered) && delivered.ask === staged.id)
+    assert.deepEqual(await agents.respond(parent.conversation, wire), { ...delivered, deduped: true })
+    assert.deepEqual(levels(), original)
+    const handoff = release(await prepare())
+    const staleStart = await agents.start(parent.caller, { brief: { objective: "Too late" }, harness: "codex", name: "late", clientKey: "late", cwd: mac.world.root })
+    assert.ok("refused" in staleStart)
+    await report(1, "crossing")
+    assert.equal(account.posts.length, 0)
+    const carry = agents.carriedTree(thread)!
+    assert.equal(carry.fins.length, 3)
+    const to = pc.world.store
+    const adopt = () => assert.equal(pc.world.agents.adoptTree(carry, thread), 3)
+    assert.throws(() => to.claim({ operationId: randomUUID(), handoff, actor: to.person(), adopt: () => {
+      adopt()
+      throw new Error("interrupted claim")
+    } }), /interrupted claim/)
+    assert.equal(to.edges().children(thread).length, 0)
+    assert.equal(to.arrivalAnswer(handoff.move), undefined)
+    const receipt = to.claim({ operationId: randomUUID(), handoff, actor: to.person(), adopt })
+    for (const edge of local) assert.equal(to.edges().of(edge.child)?.asked.access, edge.asked.access)
+    assert.equal(to.openReportAsks(local[0]!.child).length, 1, "a retained question arrived without a second wake")
+    pc.owns.push(session)
+    await pc.online(receipt.sessions[0]!.generation)
+    store.confirm({ operationId: randomUUID(), receipt, actor: store.person() })
+    agents.resumeTree(thread)
+    assert.throws(() => checkWork(0, true), /report/, "a retained question stays in the source’s custody")
+    await until("the crossing question reaches Windows", () => summaries(pc, local[1]!.child).includes("crossing"))
+    const ask = to.openReportAsks(local[1]!.child)[0]!.id
+    const reply = { to: local[1]!.child, ask, answer: "Main", clientKey: "reply" }
+    const caller = { kind: "agent" as const, session }
+    assert.ok("refused" in await agents.answer(parent.caller, reply), "the old owner cannot take the question")
+    assert.equal(store.turnWait(wait)?.state, "armed")
+    const read = await pc.world.agents.read(caller, { child: reply.to, report: ask })
+    assert.ok(!("refused" in read) && read.text.includes("crossing"))
+    const answered = await pc.world.agents.answer(caller, reply)
+    assert.ok(!("refused" in answered) && answered.ask === ask, JSON.stringify(answered))
+    assert.equal(store.openReportAsks(local[1]!.child).length, 0)
+    assert.equal(to.openReportAsks(local[1]!.child).length, 0)
+    assert.deepEqual(await pc.world.agents.answer(caller, reply), { ...answered, deduped: true })
+    assert.throws(() => checkWork(1, true), /queued messages/, "the reply waiting for its provider stays on the source")
+    account.source = "different"
+    assert.throws(() => checkWork(1, true), /changed/)
+    await report(2, "after")
+    assert.ok(undelivered(mac).includes(`report:${local[2]!.child}:after`))
+    assert.ok(!account.posts.some((post) => post.notice.includes(":after")))
+    account.source = "example"
+    agents.knock()
+    await until("the third Fin reports to Windows", () => summaries(pc, local[2]!.child).includes("after"))
+    assert.equal(direct(account, mac), 0)
+    assert.equal(mac.world.prompts.filter(({ text }) => isBrief(text)).length, 3, "no restart")
+    assert.ok(conversations.every((id) => mac.world.live.atWork(id)))
+    assert.ok(local.every((edge) => to.edges().of(edge.child)?.asked.place === "device:MacBook"))
+    assert.equal(store.execution(session)?.state, "elsewhere")
+    assert.equal(to.execution(session)?.state, "here")
+    const move = MoveIdSchema.parse(randomUUID())
+    to.beginMove({ move, thread, target: store.self, actor: to.person() })
+    const back = to.release({ operationId: randomUUID(), move, actor: to.person() })
+    const returned = store.claim({ operationId: randomUUID(), handoff: back, actor: store.person() })
+    to.confirm({ operationId: randomUUID(), receipt: returned, actor: to.person() })
+    pc.offline()
+    mac.offline()
+    await mac.online(returned.sessions[0]!.generation)
+    assert.ok(store.edges().children(thread).every((edge) => !edge.remote && !edge.placed))
+    assert.equal(store.openReportAsks(local[1]!.child).length, 0, "the answer remained with its Fin")
+    store.keepEdge({ ...local[1]!, closedAt: Date.now() })
+    const leaving = MoveIdSchema.parse(randomUUID())
+    const target = { kind: "cloud" as const, runtime: RuntimeIdSchema.parse(randomUUID()) }
+    const routes = await agents.prepareTree(thread, "t-00000000000000c1")
+    assert.equal(routes().length, 2, "a closed Fin stays in history")
+    store.beginMove({ move: leaving, thread, target, actor: store.person() })
+    const sent = store.release({ move: leaving, operationId: randomUUID(), actor: store.person(), fins: routes })
+    const generation = sent.sessions[0]!.generation + 1
+    store.confirm({ operationId: randomUUID(), receipt: { move: leaving, owner: target, sessions: [{ id: session, generation }] }, actor: store.person() })
+    const readBack = () => agents.read({ kind: "apex", thread, session, device: pc.id, access: "auto" }, { child: local[0]!.child })
+    assert.ok("refused" in await readBack(), "the previous device has no control after the move")
+    const taken = { from: target, to: { kind: "device" as const, device: DeviceIdSchema.parse(pc.id) }, sessions: [{ id: session, generation: generation + 1 }], actor: store.person() }
+    assert.equal(store.movedOn(taken), 1)
+    assert.equal(store.movedOn(taken), 0)
+    assert.ok(!("refused" in await readBack()), "a confirmed take from the cloud follows the Session’s new owner")
+  } finally {
+    await pc.close()
+    await mac.close()
+    await account.close()
+  }
+}
+
 const cases: Array<[string, () => Promise<void>]> = [
+  ["paused-departure", pausedDeparture],
+  ["local-departure", localDeparture],
   ["placed-by-facts", placedByFacts],
   ["moved-at-once", movedAtOnce],
   ["never-on-at-once", neverOnAtOnce],

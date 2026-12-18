@@ -1,9 +1,19 @@
+import { copyRefusals } from "../contracts/copy-history.js"
+import { WorkspaceLog } from "../base/workspace-log.js"
+import { readPeerWorkspace, type WorkspacePermission } from "./peer-workspace.js"
+import type { PeerWorkspaceRead, ProjectPreview, ProjectRequest, ProjectSyncScope, SavedWorktreeReply, SavedWorktreeRequest } from "../contracts/synced-project.js"
+import { desktopProjectSource, type ProjectSync } from "./project-sync.js"
+export { ProjectSync, publishedProject } from "./project-sync.js"
+import { ProjectLinks } from "./project-links.js"
+import type { PromptUpload } from "../contracts/prompt-attachments.js"
+import type { JsonValue } from "../contracts/json.js"
 import { cloudFinLimits } from "./fin-capacity.js"
 import type { ProjectRules } from "@mako/protocol/account-rules"
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
 import type { CloudStartPlan } from "../contracts/cloud-start.js"
 import type { HeldRedaction } from "@mako/sessions/held-redaction"
 import { redactHeld } from "../base/variable-values.js"
+import { ModelTraceTargetSchema, ModelTraceTurnSchema, type ModelTraceTarget, type ModelTraceTurn } from "../contracts/model-trace.js"
 import { SnapshotBudgetSettingsSchema } from "../contracts/snapshot-budget.js"
 import type { SnapshotBudget } from "../workspaces/index.js"
 import { SnapshotSettlementReader } from "./live-journal.js"
@@ -11,7 +21,7 @@ import { edgeStopped, FIN_WORD, type LimitNoticeChoice, type LimitWaitChoice, ty
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
 import { noteCarried } from "@mako/sessions/record-carried"
 import { runsInCloud } from "../contracts/cloud-placement.js"
-import { GATEWAY_CLIENT, hostClient, machineCall, NOT_THE_PERSON } from "../base/host-client.js"
+import { GATEWAY_CLIENT, hostClient, hostHistoryPaging, hostSocketCall, machineCall, NOT_THE_PERSON } from "../base/host-client.js"
 import type { Foreground } from "../base/foreground.js"
 import { markedOrOwned, markedProcesses } from "../base/marked-processes.js"
 import { SESSION_VARIABLE } from "../contracts/agent-tools.js"
@@ -23,7 +33,7 @@ import { makoRecords } from "@mako/sessions/record-streams"
 import type { Git } from "@mako/git"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { isFolder } from "../base/folder-return.js"
+import { isFolder, localFolderPath } from "../base/folder-return.js"
 import { join } from "node:path"
 import type { Admission } from "../base/admission.js"
 import { readPull, RequiredChecks } from "../git/index.js"
@@ -41,6 +51,7 @@ import { listJournals, type ListedJournal } from "./live-records.js"
 import type { Dependencies as LiveDependencies } from "./live-runtime.js"
 import { NativeRequests } from "./native-requests.js"
 import { SharedConversations, type ConversationRoutingResult } from "./shared-conversations.js"
+import { finLocation } from "./fin-location.js"
 import { LiveHistoryReader } from "./live-history-reader.js"
 import { LiveHistoryReadSchema, type LiveHistoryRead } from "../contracts/live-history.js"
 import { createContinuationPlanner, type ContinuationPlanner } from "./continuation.js"
@@ -48,6 +59,9 @@ import { WorkspaceSnapshots, type ConversationFiles, type Workspaces, type Works
 import { priceEstimate } from "../usage/index.js"
 import type { OwnPrices } from "../contracts/own-prices.js"
 import { harnessCloud, harnessLabel, nativeRoutingReadings, resumes, type FinDefaultsStore, type HarnessProfiles, type Harnesses, type WriteHolds } from "../harnesses/index.js"
+import { PeerArtifacts } from "./peer-artifacts.js"
+import { publishedWork } from "./fin-window.js"
+import { peerLocation, readPeerChunk, readPeerHistory, type PeerHistoryAccess } from "./peer-history-access.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { decodeRuntimeValue, EncodedAnswer } from "../contracts/runtime-value.js"
 import { SessionHeldError, discardChatFolder, newChatFolder, standsForNoProject, type Threads, type ThreadLifecycle } from "../threads/index.js"
@@ -64,6 +78,7 @@ import { ThreadIdSchema } from "../contracts/thread-identity.js"
 import { AutomationRoutes } from "./automation-routes.js"
 import { Apexes } from "./apexes.js"
 import type { RuleProposals } from "./rule-proposals.js"
+import type { MemoryMerges } from "./memory-merges.js"
 import { placeLink, type DeviceCallSigner } from "./place-link.js"
 import { machinePlaceLink, machineTree, type RunnerSigner } from "./apex-cloud.js"
 import type { PlaceLink } from "./agent-places.js"
@@ -101,11 +116,11 @@ import { ReviewTargetSchema, type ReviewTarget } from "../contracts/live-reviews
 import type { ForkInput, TransferInput } from "../contracts/conversation-control.js"
 import { REWIND_CUT_SHORT, type HostEvent } from "../contracts/host-events-boot.js"
 import type { LivePermissionResponse, PromptAttachment } from "../contracts/providers-acp.js"
-import type { CloudCheckpointItem, CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
+import type { CloudCheckpointItem, CloudPrepareLaunch, CloudPrepareOutcome, CloudProjectsOffer, HandOffCandidate, HandOffChange, HandOffResult, HandOffSettings, ThreadContinueOffer, ThreadContinueOutcome, ThreadHandOff, MoveTarget, ThreadMoveTarget, ThreadMoveOutcome, ThreadReturnOptions, ThreadReturnOutcome } from "../contracts/cloud-threads.js"
 import type { ContinueReading } from "../contracts/cloud-continues.js"
 import { DEVICE_MOVES_VERSION } from "@mako/protocol/moves"
 import { DeviceArrivals, DeviceHandOverInputSchema, DeviceMoveAnswerInputSchema, DeviceMoveRefuseInputSchema, type DeviceHandOverWire, type DeviceMoveAnswerInput, type DeviceMoveRefuseWire } from "./device-moves.js"
-import { arriveMove, MoveArrivalInputSchema, MoveReadyInputSchema, MoveStageInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveArrivalWire, type MoveReadyInput, type MoveStageInput } from "./move-arrival.js"
+import { arriveMove, MoveArrivalInputSchema, MoveReadyInputSchema, MoveStageInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveArrivalWire, type MoveReadyWire, type MoveStageInput } from "./move-arrival.js"
 import type { SlotFolders } from "./slot-folders.js"
 import { departMove, followMove, MoveDepartureInputSchema, MoveFollowInputSchema, MoveStayInputSchema, stayMove, type MoveDepartureDeps, type MoveDepartureInput, type MoveFollowInput, type MoveStayInput } from "./move-departure.js"
 import type { LiveStartOptions } from "../contracts/live-conversations.js"
@@ -124,6 +139,8 @@ export { CloudConversations, folderRepository } from "./cloud-conversations.js"
 export { cloudFinLimits } from "./fin-capacity.js"
 export { deviceCallArgs, placeLink } from "./place-link.js"
 export { RuleProposals } from "./rule-proposals.js"
+export { MemoryMerges } from "./memory-merges.js"
+export type { MemoryProposals } from "./memory-proposals.js"
 export { SlotFolders, sameClone, type SlotFolder } from "./slot-folders.js"
 export { DeviceArrivals, type DeviceArrivalsDeps } from "./device-moves.js"
 export { PlacedCheckouts } from "./placed-checkouts.js"
@@ -141,10 +158,13 @@ export { CloudMoves, namedUuid } from "./cloud-moves.js"
 export { CloudStartPlans } from "./cloud-start-plan.js"
 export { CloudContinues } from "./cloud-continues.js"
 export { CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, workingThreads, WorkingSet } from "./cloud-handoffs.js"
-export { conversationShown, finAsking, ownedSessions, sessionOrderIn, REPORT_WORK, SessionPublisher, SessionReporter, withThreadNames, type FinAsking, type ReportSources, type SessionLink } from "./session-report.js"
+export { QuietSessions, historyProject } from "./quiet-sessions.js"
+export { conversationShown, finAsking, ownedSessions, ReportWindow, sessionOrderIn, REPORT_WORK, SessionPublisher, SessionReporter, withThreadNames, type ArchiveSource, type FinAsking, type ReportSources, type SessionLink } from "./session-report.js"
 export { ApexBelonging, belongingThreadsOf, filedByPerson, type BelongingThread } from "./apex-belonging.js"
 export { MovesUnderWay } from "./moves-under-way.js"
 export { CloudTurnOnFollower, declareTurnOnMethods, TURN_ON_POLL_MS, turnOnOf, type TurnOnReading, type TurnOnSources } from "./cloud-turn-on.js"
+export { ReadingPublisher, declareReadingSettings } from "./retained-history.js"
+export { declareSessionReview } from "./session-review.js"
 export { SessionUploads, SessionUploadLooks, declareSyncMethods, readBackfill, syncStatusOf, uploadScope, type UploadSources } from "./session-uploads.js"
 export { SYNC_WINDOW_MS, syncTier, windowStart } from "./sync-window.js"
 export { CloudReadiness, READY_EVERY_MS, type ReadinessLedger } from "./cloud-readiness.js"
@@ -222,6 +242,7 @@ export interface Conversations {
    * another device starts here, works.
    */
   checkouts: PlacedCheckouts
+  projectLinks: ProjectLinks
   /** A folder's `origin` remote, undefined outside a repository or where it has none. */
   folderRemote(folder: string): Promise<string | undefined>
   /** What credits Mako, and no harness, on each agent commit and pull request (`commit-attribution.ts`). */
@@ -246,8 +267,12 @@ export interface Conversations {
 export interface ConversationsDeps {
   /** The proof a Session's agent is started with (`MAKO_SESSION_PROOF`, `SessionProofs`); none where no key is kept. */
   sessionProof?(session: string): string | undefined
+  /** The active account's layers and lessons, or the local files when signed out. */
+  rulesRoot?(): string
   /** An agent's change to a rule layer, applied or proposed as the person's switch says (`RuleProposals`). */
   ruleProposals?(): RuleProposals | undefined
+  /** An agent's merge of the person's lessons, always proposed (`MemoryProposals`). */
+  memoryMerges?(): MemoryMerges | undefined
   /** Every saved journal's listing, read ahead on worker threads (`listJournalsAhead`); listed here when none, or one left out. */
   journals?: Promise<ReadonlyMap<string, ListedJournal> | undefined>
   /** The person's variables' values this host holds, hidden in every update a conversation records (`redactHeld`). */
@@ -265,6 +290,9 @@ export interface ConversationsDeps {
   /** Remote routing owns continued conversations, even after the local journal closes. */
   elsewhere?(conversation: string): boolean
   git: Git
+  knownCheckout?(folder: string): boolean
+  publicationOwner?: () => string | undefined
+  checkWebStart?: LiveDependencies["checkWebStart"]
   threads: Threads
   harnesses: Harnesses
   workspaces: Workspaces
@@ -281,8 +309,12 @@ export interface ConversationsDeps {
   start?: import("../base/host-start.js").HostStart
   /** A new conversation was written and placed, before its harness starts (`Dependencies.opened`). */
   opened?(conversationId: string): void
+  dispatchHost?: LiveDependencies["dispatchHost"]
   /** Since when a conversation of this Mac's waits to hear its account before it runs a turn (`Dependencies.ownerCheck`). */
   ownerCheck?: LiveDependencies["ownerCheck"]
+  watchedElsewhere?: LiveDependencies["watchedElsewhere"]
+  terminalActiveUntil?: LiveDependencies["terminalActiveUntil"]
+  workspaceBusy?: LiveDependencies["workspaceBusy"]
   emit(event: HostEvent): void
   /** What each agent can call: Mako's tools and Local Control. */
   tools: NonNullable<LiveDependencies["tools"]>
@@ -351,7 +383,7 @@ export interface ConversationsDeps {
    * The Mako account this host is signed in to, through which it reaches the person's other devices: with it a Fin can
    * be placed on one, and one placed here reports to its Apex's device. Without it Fins start here only.
    */
-  account?(): Pick<CloudAccount, "deviceId" | "devices" | "session" | "heldCloudFinLimits" | "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "apiRunBound" | "apiRunHanded" | "carriesTree" | "holdsApexMail" | "postApexMail" | "accountId" | "cloudHarnesses" | "reserveCloudFin" | "startCloudFin" | "cancelCloudFin"> | undefined
+  account?(): Pick<CloudAccount, "desktopGitRead" | "deviceId" | "devices" | "session" | "heldCloudFinLimits" | "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "apiRunBound" | "apiRunHanded" | "carriesTree" | "holdsApexMail" | "postApexMail" | "accountId" | "cloudHarnesses" | "reserveCloudFin" | "startCloudFin" | "cancelCloudFin"> | undefined
   /** The person's Apexes the account lists, every device's and the cloud's, as an Apex reaches them by mail (`AccountApex`). */
   accountApexes?(): readonly AccountApex[]
   /** That list read again where it's read over the network (a cloud machine's, `MachinePeers`), before a send or a list needs it. */
@@ -364,6 +396,7 @@ export interface ConversationsDeps {
    * Apex's device with.
    */
   machineNotices?(): NoticeLink | null
+  treeConsent?: Parameters<typeof deviceTree>[1]
   /** What signs this device's calls on its Fins elsewhere, under the grant that device gave (`placeLink`). */
   deviceSigner?: DeviceCallSigner
   /** A relayed call of a cloud Apex on its Fin here, held to this device's grant (`AgentsDeps.relayedTrust`). */
@@ -384,7 +417,7 @@ type CloudFinAccount = Pick<CloudAccount, "cloudHarnesses" | "reserveCloudFin" |
  * A host's cloud Fins, through the account it's signed in to: each call says why when it isn't. Whether the account
  * starts one is its own word (its plan, its spend ceiling, a cloud that keeps them closed), said in each refusal.
  */
-function accountCloudFins(git: Git, account: () => CloudFinAccount | undefined): CloudFins {
+export function accountCloudFins(git: Git, account: () => CloudFinAccount | undefined): CloudFins {
   const call = <Name extends keyof CloudFinAccount>(name: Name): NonNullable<CloudFinAccount[Name]> => {
     const method = account()?.[name]
     if (!method) throw new Error("this host isn't signed in to an account that starts cloud Fins")
@@ -392,7 +425,8 @@ function accountCloudFins(git: Git, account: () => CloudFinAccount | undefined):
   }
   return {
     harnesses: async () => Object.keys((await call("cloudHarnesses")())?.harnesses ?? {}),
-    capture: (folder) => captureFinSource(git, folder),
+    // Every argument goes through: a start's workspace branch or base is what its source is captured at.
+    capture: (folder, start) => captureFinSource(git, folder, start),
     reserve: (start) => call("reserveCloudFin")(start),
     start: (place) => call("startCloudFin")(place),
     cancel: (start) => call("cancelCloudFin")(start),
@@ -456,7 +490,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   const remakeWorktree = (id: string, cwd: string): Promise<WorktreeRestored | undefined> | undefined => {
     const worktrees = workspaces.worktrees
     const retired = threads.store?.retiredWorktrees().some((each) => cwd === each.path || cwd.startsWith(`${each.path}/`)) ?? false
-    if (!worktrees || (!retired && existsSync(cwd))) return undefined
+    if (!worktrees || !localFolderPath(cwd) || (!retired && existsSync(cwd))) return undefined
     return worktrees.remakeGone(cwd).then((restored) => {
       if (restored?.kind === "restored")
         live.recordNote(id, "Worktree made again", retired
@@ -503,9 +537,15 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ...(deps.writeHolds && { writeHolds: deps.writeHolds }),
     opened: deps.opened,
     ownerCheck: deps.ownerCheck,
+    watchedElsewhere: deps.watchedElsewhere,
+    terminalActiveUntil: deps.terminalActiveUntil,
+    workspaceBusy: deps.workspaceBusy,
+    dispatchHost: deps.dispatchHost,
     memory: memory ?? undefined,
     ...(deps.start && { start: deps.start }),
     threads: threads.store ?? undefined,
+    publicationOwner: deps.publicationOwner,
+    checkWebStart: deps.checkWebStart,
     mcpSnapshot: deps.mcpSnapshot,
     workspaceSnapshots,
     rewindWriters: deps.rewindWriters,
@@ -579,7 +619,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     startable: (provider) => host.liveDrivers.startable(provider, environment.appRoot),
     accountRemoving: harnesses.accountRemoval.removing,
     history: catalog.page,
-    historyPaged: (id) => history.paged(id),
+    historyPaged: (id, unchanged) => history.paged(id, unchanged),
     historyReleased: (id) => history.released(id),
     historyLoaded: (id) => history.loaded(id),
     historyHeld: () => history.coldBytes(),
@@ -636,7 +676,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   })
   const continueOn = continuing({
     live,
-    resolveLaunch: (provider, cwd, tuning) => harnesses.profiles.resolveLaunch(provider, cwd, tuning),
+    resolveLaunch: (provider, cwd, tuning, changedModel) => harnesses.profiles.resolveLaunch(provider, cwd, tuning,
+      changedModel && !deps.unattended && hostClient().startsWith(GATEWAY_CLIENT) ? { fromDevice: true } : undefined),
     carried: (provider, cwd, tuning) => harnesses.profiles.carried(provider, cwd, tuning),
     resumesUnderAccount: (harness) => host.liveDrivers.get(harness)?.accountContinuation?.kind === "resumes",
     switched: (provider) => deps.telemetry.feature("harness.switched", provider),
@@ -650,9 +691,12 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   void machineFins?.read()
   const folderRemote = (folder: string) => deps.git.output(folder, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined)
   const checkouts = new PlacedCheckouts({
+    knownCheckout: deps.knownCheckout,
+    desktop: deps.machineNotices ? undefined : deps.account,
     git: deps.git,
     projects: join(environment.userRoot, "projects"),
-    known: () => [...(threads.store?.worktrees().map((worktree) => worktree.repoRoot) ?? []), ...live.summaries().flatMap((summary) => summary.session.cwd ?? [])],
+    worktrees: () => threads.store?.worktrees() ?? [],
+    known: () => live.summaries().flatMap(summary => summary.session.cwd ?? []),
   })
   // The checks each repository's branches require, read once and kept: a pull request wait settles only once they ran.
   const requiredChecks = new RequiredChecks()
@@ -789,7 +833,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.machineNotices && { post: accountNotices(deps.machineNotices) }),
       // A device's own sign-in to the account, for its trees; a cloud machine has none, and posts on its machine's credential.
       // The machine an Apex moved to ends and keeps its Fins' records on its own credential, as its device did.
-      ...(deps.machineNotices ? { tree: machineTree(deps.machineNotices) } : deps.account && { tree: deviceTree(deps.account) }),
+      ...(deps.machineNotices ? { tree: machineTree(deps.machineNotices) } : deps.account && { tree: deviceTree(deps.account, deps.treeConsent) }),
       // Mail between Apexes on different hosts: a device's on its own sign-in, a machine's on its machine's credential.
       ...(deps.machineNotices ? { mail: machineMail(deps.machineNotices) } : deps.account ? { mail: deviceMail(deps.account) } : {}),
       ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
@@ -825,6 +869,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       worktrees: async (conversation, cwd, name) => (await workspaces.worktrees?.plannedCheckout(conversation, cwd, name)) !== undefined,
       ...(deps.archived && { archived: deps.archived }),
       userRoot: environment.userRoot,
+      rulesRoot: deps.rulesRoot,
       emit,
       // The name a conversation's row shows from its harness's own record (its summary), as the rail reads it.
       sessionTitle: (conversation) => {
@@ -836,6 +881,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.accountApexes && { accountApexes: deps.accountApexes }),
       ...(deps.pausedAutomations && { pausedAutomations: deps.pausedAutomations }),
       ...(deps.ruleProposals && { rules: deps.ruleProposals }),
+      ...(deps.memoryMerges && { merges: deps.memoryMerges }),
       ...(away && {
         devices: async () => {
           const [devices, self] = await Promise.all([away.devices(), away.self()])
@@ -1007,6 +1053,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     history,
     route: (channel, args) => shared ? shared.route(channel, args) : Promise.resolve({ handled: false }),
     checkouts,
+    projectLinks: new ProjectLinks(environment.userRoot),
     folderRemote,
     harnessLabel: (harness) => harnessLabel(host, harness),
     nativeRouting: () => nativeRoutingReadings(host),
@@ -1039,12 +1086,18 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
 }
 
 export interface ConversationMethodsDeps {
+  workspacePermission?: WorkspacePermission
+  savedWorktree?(request: SavedWorktreeRequest): Promise<SavedWorktreeReply | null>
+  projectSync?: ProjectSync
+  /** The current account's publication on a personal device. */
+  peerHistory?(): PeerHistoryAccess | undefined
   /** Where the `mako` command's refused calls are kept, beside those of the `mako` server (`mako:tool-told`). */
   toolRefusals?: Pick<ToolRefusals, "heard">
   /** Another device's call on its Fins here, held to the grant this device gave its Apex (`declareAgentMethods`). */
   agentCallTrust?: AgentCallTrust
   /** The values this host holds or held, hidden in what an agent writes through Mako's tools (`redactHeld`). */
   heldRedaction?(): HeldRedaction | null
+  shownFile?: import("../media/index.js").TurnMedia["shownFile"]
   /** Whether a resolved path is a copy Mako kept of a file this conversation's records name (`ConversationMedia.kept`). */
   keptMedia?: (conversation: string, real: string) => Promise<boolean>
   conversations: Conversations
@@ -1131,6 +1184,10 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return result.transport === "attached" ? result.snapshot : null
   })
   methods.handle("mako:live-start", async (harness: string, asked: string, options: LiveStartOptions) => {
+    // Only the account router can confirm a listed project. A disconnected router cannot turn it into a local start.
+    if (options.listedProject) throw new Error("Reconnect to the project’s device before starting a Thread.")
+    if (options.webSource && (options.resume || options.threadPath || options.parent || options.apex || options.apiRun || options.worktree || options.worktreeStart || options.device || options.cloud || options.purpose || !options.initialRequest))
+      throw new Error("Open the project again to start a conversation.")
     // On a slot, a conversation begun in the cloud (a new tab of the Thread) names the device's folder: it's the slot's.
     const cwd = deps.slotFolders?.here(asked) ?? asked
     const began = performance.now()
@@ -1189,16 +1246,17 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const startCwd = worktree?.cwd ?? chat ?? landed
     // A conversation already open (a move's, opened as it arrived) answers as it stands: its start reads nothing again.
     const opened = Boolean(live.snapshot(options.conversationId))
-    // Mako's copy first: its models are what the tuning is read against, and the start's row says how far it got.
-    if (!opened) await deps.ownCopyReady?.(harness)
-    trace("copy")
-    const tuning = opened ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings)
-    trace("profile")
-    // A Fin's start is its Apex's choice, and a resume names no new one: neither says what the person uses.
-    if (!options.parent && !options.resume) deps.used?.(harness, options.tuning)
-    // A resume goes on in the mode its session ran in; a new session starts in the person's, unless its start said one.
-    const modeId = options.modeId ?? (options.resume ? undefined : deps.accessMode?.(harness))
     try {
+      // Mako's copy first: its models are what the tuning is read against, and the start's row says how far it got.
+      if (!opened) await deps.ownCopyReady?.(harness)
+      trace("copy")
+      const device = fresh && !options.parent && deps.deviceArrivals && hostClient().startsWith(GATEWAY_CLIENT)
+      const tuning = opened ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings, device ? { fromDevice: true, account: options.account } : undefined)
+      trace("profile")
+      // A Fin's start is its Apex's choice, and a resume names no new one: neither says what the person uses.
+      if (!options.parent && !options.resume) deps.used?.(harness, options.tuning)
+      // A resume goes on in the mode its session ran in; a new session starts in the person's, unless its start said one.
+      const modeId = options.modeId ?? (options.resume ? undefined : deps.accessMode?.(harness))
       // A Fin its Apex stopped while its worktree and profile were prepared writes no edge: its worktree goes back below.
       if (options.parent && !options.resume && conversations.agents && !conversations.agents.startWanted(options.parent.op)) throw new Error("The Thread that started it stopped it before it started.")
       await live.start(
@@ -1223,7 +1281,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (worktree)
       void worktrees?.attach(options.conversationId).catch((error) =>
         hostWarn("threads", "a worktree could not be recorded against its Thread; the next list attaches it", { conversation: options.conversationId, error: error instanceof Error ? error.message : String(error) }))
-    return live.snapshot(options.conversationId)
+    const snapshot = live.snapshot(options.conversationId)
+    // The first listing can arrive after this answer. Only the owner knows which worktree was actually made.
+    if (worktree && !opened && !options.parent && snapshot?.session.cwd === worktree.cwd && hostClient().startsWith("gateway:desktop:"))
+      return { ...snapshot, rail: { project: { folder: cwd }, worktree: { branch: worktree.branch } } }
+    return snapshot
   })
   methods.handle("mako:native-receipt", (id: string) => native.receipt(id) ?? null)
   methods.handle("mako:native-dismiss", (id: string) => native.dismiss(id))
@@ -1249,6 +1311,12 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     return rewound
   })
   methods.handle("mako:live-rewind-recover", () => live.recoverRewinds())
+  // Only the remote router starts transfers. Local messages keep the staged paths they already have.
+  const localFiles: (id: string, files: PromptAttachment[], attempt: string) => PromptAttachment[] = (_id, files) => files
+  const nothingUploading: (attempt: string) => void = () => undefined
+  methods.handle("mako:prepare-prompt-files", localFiles)
+  methods.handle("mako:cancel-prompt-files", nothingUploading)
+  methods.handle("mako:prompt-upload", (input: PromptUpload) => live.uploadPrompt(input))
   methods.handle("mako:live-prompt-versions", (id: string) => live.promptVersions(id))
   methods.handle("mako:unopened-conversations", () => live.unopened())
   methods.handle("mako:live-action", async (id: string, input: LiveActionInput) => {
@@ -1275,11 +1343,28 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   methods.handle("mako:live-capture", (id: string, path: string) => live.capture(id, path))
   methods.handle("mako:live-transfer", async (id: string, input: TransferInput) => {
-    const transferred = await conversations.continueOn(id, { kind: "words", input: TransferInputSchema.parse(input) })
-    if (!transferred) throw new Error("This conversation is no longer available")
-    return transferred
+    const parsed = TransferInputSchema.parse(input)
+    await live.holdAttachments(parsed.id, parsed.attachments)
+    try {
+      const transferred = await conversations.continueOn(id, { kind: "words", input: parsed })
+      if (!transferred) throw new Error("This conversation is no longer available")
+      return transferred
+    } finally {
+      live.releaseAttachments(parsed.id)
+    }
   })
-  methods.handle("mako:live-edit-queued", (id: string, input: QueuedPromptEdit) => live.editQueued(id, input))
+  methods.handle("mako:live-edit-queued", async (id: string, input: QueuedPromptEdit, intent?: "queue") => {
+    if (intent === "queue") throw new Error(copyRefusals.returned)
+    if (input.change.kind !== "edit" || !input.change.attachments?.length) return live.editQueued(id, input)
+    // An edit can attach a new file. Keep its bytes under their hash just as a newly admitted prompt does.
+    const key = randomUUID()
+    await live.holdEditAttachments(id, input.requestId, key, input.change.attachments)
+    try {
+      return live.editQueued(id, input, key)
+    } finally {
+      live.releaseAttachments(key)
+    }
+  })
   methods.handle("mako:live-clear-queue", (id: string) => live.clearQueue(id))
   methods.handle("mako:live-sign-in-readiness", (id: string) => live.signInReadiness(id))
   methods.handle("mako:live-sign-in-resume", (id: string, anyway: boolean) => live.resumeSignIn(id, anyway))
@@ -1287,13 +1372,32 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-folder-choose", (id: string, folder: string) => live.folderChoose(id, folder))
   methods.handle("mako:live-earlier", (id: string) => live.earlier(id))
   methods.handle("mako:live-bind", (id: string, path: string) => live.bind(id, path))
+  const localFin = (parent: string, thread: string) => {
+    const placement = threads.store?.journalPlacement(parent)
+    const location = placement && conversations.agents ? finLocation(placement, conversations.agents.roster(parent), thread) : null
+    return peerLocation(deps.peerHistory, parent, location)
+  }
+  const workspaceLog = new WorkspaceLog()
+  const artifacts = new PeerArtifacts({
+    fin: localFin,
+    access: deps.peerHistory,
+    shown: deps.shownFile,
+    toolImage: (id, path) => live.toolImage(id, path, history.imageRow(id, path)),
+    snapshot: id => live.historySnapshot(id),
+    data: thread => deps.workspaces.threadData?.path(thread),
+    hide: text => redactHeld(text, deps.heldRedaction?.()),
+  })
   methods.handle("mako:read-live-file", (id: string, path: string, purpose?: FileReadPurpose) => {
     const session = live.session(id)
     if (!session) throw new Error("That conversation is unavailable")
     const dataDir = environments ? () => environments.fileDataDir({ conversationId: id, cwd: session.cwd }) : undefined
-    // Another device reads through the gateway: only the Thread's folders, never a path anywhere on this Mac.
-    const kept = deps.keptMedia
-    return files.read(session.cwd, path, dataDir, purpose, hostClient().startsWith(GATEWAY_CLIENT), kept && ((real) => kept(id, real)))
+    // Only a cloud machine has arrival. A desktop serves transcript copies here, even inside the checkout.
+    const remote = hostClient().startsWith(GATEWAY_CLIENT)
+    const kept = async (real: string) => live.keptPrompt(id, real) ?? Boolean(await deps.keptMedia?.(id, real))
+    if (!remote) return files.read(session.cwd, path, dataDir, purpose, false, kept)
+    if (deps.arrival) return workspaceLog.file("workspace", () => files.read(session.cwd, path, dataDir, purpose, true, kept))
+    return workspaceLog.file("transcript", () => readPeerHistory(deps.peerHistory, id, () =>
+      files.read(session.cwd, path, undefined, purpose, "transcript", kept, artifacts.lookup(id, path, purpose))))
   })
   /** A conversation's folder, browsed from wherever its window is: another device's Files view. */
   const folderIndex = (id: string) => {
@@ -1304,13 +1408,34 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-files-folders", (id: string, paths: string[], options?: FileFoldersOptions) => folderIndex(id).folders(paths, options))
   methods.handle("mako:live-files-find", (id: string, query: string, limit?: number) => folderIndex(id).find(query, limit))
   methods.handle("mako:live-files-grep", (id: string, query: string, options?: FileGrepOptions) => folderIndex(id).grep(query, options))
-  methods.handle("mako:live-snapshot", (id: string) => live.refreshedSnapshot(id))
+  // Only the desk's router can resolve a Fin on another host.
+  const noRemoteFin: (parent: string, thread: string) => null = () => null
+  methods.handle("mako:remote-fin", noRemoteFin)
+  methods.handle("mako:live-fin", localFin)
+  methods.handle("mako:live-snapshot", (id: string) => readPeerHistory(deps.peerHistory, id, async published => {
+    const snapshot = await live.refreshedSnapshot(id)
+    if (!snapshot || !published) return snapshot
+    return publishedWork(hostHistoryPaging() ? history.capture(snapshot) : snapshot, published)
+  }))
   methods.handle("mako:live-context-breakdown", (id: string) => live.contextBreakdown(id))
+  // What the model saw in a turn: this computer's desk alone may ask (`LOCAL_ONLY` in `transport/callers.ts`).
+  // Its readers load on the first trace asked for: few ask, and every start would carry them.
+  methods.handle("mako:model-trace", async (target: ModelTraceTarget, turn: ModelTraceTurn) =>
+    (await import("./model-trace.js")).readModelTrace(ModelTraceTargetSchema.parse(target), ModelTraceTurnSchema.parse(turn), {
+      live: (id) => live.session(id) ?? undefined,
+      saved: (path) => threads.catalog.ref(path),
+      capability: (harness) => live.modelTrace(harness),
+      hide: (value) => redactHeld(value, deps.heldRedaction?.()),
+    })
+  )
   // A window showing the Thread asks once its turn settles; one turn is asked about once, whoever asks.
   methods.handle("mako:live-suggest", (id: string) => conversations.suggestions?.ask(id) ?? null)
-  methods.handle("mako:live-read", (id: string, input: LiveHistoryRead) =>
-    history.read(id, LiveHistoryReadSchema.parse(input), () => live.windowSnapshot(id), () => live.coldView(id))
-  )
+  methods.handle("mako:live-read", (id: string, request: LiveHistoryRead) => {
+    const input = LiveHistoryReadSchema.parse(request)
+    return readPeerChunk(deps.peerHistory, id, input, (published, grant, scope) =>
+      history.read(id, input, () => live.windowSnapshot(id), (passive) => live.coldView(id, { passive }),
+        (view, known) => artifacts.offer(id, view, known), published, grant, scope))
+  })
   methods.handle("mako:live-state", (id: string) => live.session(id) ?? null)
   methods.handle("mako:live-continue", async (id: string, bindingId: string,
     requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings) => {
@@ -1330,15 +1455,18 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   // `options.actor`: Mako's own words a move carries (a wait the move ended), drawn and read as Mako's, never the
   // person's. A host that answers `mako:move-ready` with `promptActor` takes it; the device sends none to one that doesn't.
-  methods.handle("mako:live-prompt", async (id: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings, options?: { actor?: { kind: "service"; name: "turn-wait" } }) => {
+  methods.handle("mako:live-prompt", async (id: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings, options?: "queue" | { actor?: { kind: "service"; name: "turn-wait" } }, carried?: { displayText?: string; hold?: "stop" | { at: number; after: string; since?: number } }) => {
     const session = live.session(id)
     if (!session) throw new Error("This conversation is no longer available")
+    if (options === "queue") throw new Error(copyRefusals.returned)
     deps.used?.(session.harness, tuning)
     // The settings and the attachments' files are readied together; the message is admitted in one turn after both.
     const held = live.holdAttachments(requestId, attachments)
-    const ready = Promise.all([stagedWait(id, "launch settings", () => profiles.resolveLaunch(session.harness, session.cwd, tuning)), held]).then(([selected]) => selected)
+    const changed = tuning?.model && tuning.model !== session.settings?.model && deps.deviceArrivals && hostClient().startsWith(GATEWAY_CLIENT)
+    const ready = Promise.all([stagedWait(id, "launch settings", () => profiles.resolveLaunch(session.harness, session.cwd, tuning, changed ? { fromDevice: true } : undefined)), held]).then(([selected]) => selected)
     return live.admitInOrder(id, ready,
-      (selected) => live.submit(id, requestId, text, attachments, selected, undefined, undefined, options?.actor))
+      (selected) => live.submit(id, requestId, text, attachments, selected, undefined, carried?.displayText, options?.actor,
+        carried?.hold === "stop" ? { pause: "stop" } : carried?.hold ? { wake: carried.hold } : {}))
       .finally(() => live.releaseAttachments(requestId))
   })
   // A message whose history its provider refused goes on in a new session with the conversation ("Continue with history").
@@ -1355,11 +1483,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     live.permission(id, requestId, response)
   )
   methods.handle("mako:live-mode", (id: string, modeId: string) => live.setMode(id, modeId))
-  methods.handle("mako:live-cancel", async (id: string) => {
-    await live.cancel(id)
-    // The person's Stop ends the wait the turn armed: nothing goes by itself after a Stop.
-    conversations.agents?.threadStopped(id, "stop")
-  })
+  // Cancel the wait at admission. By the time the provider answers a newer turn may have armed another.
+  const stopped = (id: string) => conversations.agents?.threadStopped(id, "stop")
+  methods.handle("mako:live-cancel", (id: string) => live.cancel(id, "person", stopped))
+  methods.handle("mako:live-cancel-request", (id: string, requestId: string | null) =>
+    live.cancelCurrent(id, requestId, stopped))
   methods.handle("mako:live-stop-agent", (id: string, nativeId: string) => live.stopNativeAgent(id, nativeId))
   // Pause all, the person's: every turn here stops and every message waits, until Resume (all, or an Apex's own).
   methods.handle("mako:pause-all", async (): Promise<number> => (machineCall() ? 0 : live.pauseAll()))
@@ -1395,7 +1523,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   const planNowhere: (folder: string) => CloudStartPlan = () => ({ kind: "away", why: "not-git" })
   methods.handle("mako:cloud-start-plan", planNowhere)
   /** Where no person's Mac moves Threads to the cloud (a cloud machine, the fixture desk); on a Mac, `CloudMoves` answers first. */
-  const moveNowhere: (conversationId: string, move: string, handOff?: ThreadHandOff, to?: MoveTarget) => ThreadMoveOutcome = () => ({ kind: "kept-here", reason: "This Mako doesn't move Threads to the cloud." })
+  const moveNowhere: (conversationId: string, move: string, handOff?: ThreadHandOff, to?: ThreadMoveTarget) => ThreadMoveOutcome = () => ({ kind: "kept-here", reason: "This Mako doesn't move Threads to the cloud." })
   methods.handle("mako:thread-move", moveNowhere)
   /** Where no person's Mac moves Threads to the cloud, nothing is weighed and the move itself says why it stays; on a Mac, `CloudMoves.harnessCheck` answers first. */
   const weighNothing: (conversationId: string) => ThreadHarnessCheck = () => ({ kind: "moves" })
@@ -1466,13 +1594,54 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (!cloneableRemote(remote)) return { refused: "That project's remote is a folder on another computer, so it can't be cloned here." }
     return conversations.checkouts.reach(remote)
   })
+  const sync = deps.projectSync
+  const project = sync?.desktop
+  methods.handle("mako:peer-workspace", async (request: PeerWorkspaceRead, proof?: JsonValue) => {
+    if (!project || !deps.workspacePermission || !deps.peerHistory || !threads.store) throw new Error("Open this project on its computer.")
+    return readPeerWorkspace(request, proof, {
+      git: project.git, files, artifacts, store: threads.store, access: deps.peerHistory, permission: deps.workspacePermission,
+      current: async () => await project.current(request, request.cwd) === true && live.session(request.source.conversation)?.cwd === request.cwd,
+    })
+  })
+  methods.handle("mako:project-source", async (request: ProjectRequest, identity?: "candidate" | "paired" | "sync") => {
+    if (!project || !deps.peerHistory || !threads.store) throw new Error("The project is no longer available.")
+    return desktopProjectSource(project, conversations.projectLinks, deps.peerHistory, threads.store, request, identity)
+  })
+  const desktopOnly = () => !hostClient().startsWith("gateway:") && !hostSocketCall()?.sessionProof
+  methods.handle("mako:saved-worktree", async (request: SavedWorktreeRequest) => {
+    const started = performance.now()
+    const result = desktopOnly() && deps.savedWorktree ? await deps.savedWorktree(request) : null
+    const stage = result?.kind === "file" && result.from === "base" ? "base" : "saved"
+    workspaceLog.note(request.file ? "file-open" : "worktree-copy", stage, result ? "ok" : "skipped", result ? undefined : "unavailable", { started })
+    return result
+  })
+  methods.handle("mako:project-hints", async (scope: ProjectSyncScope) => {
+    if (!sync || !desktopOnly()) return []
+    sync.check(scope)
+    return conversations.projectLinks.hints(scope)
+  })
+  methods.handle("mako:project-sync", async (scope: ProjectSyncScope, enabled?: boolean) => {
+    if (!sync || !desktopOnly()) throw new Error("Open the project on this desktop.")
+    return sync.setting(scope, enabled)
+  })
+  methods.handle("mako:project-link", async (request: ProjectRequest, local: string) => {
+    if (!project || !sync || !desktopOnly()) return null
+    const proof = await sync.source(request).catch(() => undefined)
+    if (!proof) return null
+    return conversations.projectLinks.resolve(project.git, local, proof,
+      () => project.destination(proof), mode => project.read(proof, mode), project.folders).catch(() => null)
+  })
+  methods.handle("mako:project-here", async (request: ProjectRequest, approved?: ProjectPreview) => {
+    if (!project || !sync || !desktopOnly()) throw new Error("Reconnect the project’s device to check its repositories.")
+    return sync.here(request, approved)
+  })
   /** A folder's Git remote, for what a new Thread's place picker says of starting it on another device. */
   methods.handle("mako:folder-remote", async (folder: string): Promise<string | null> => (await conversations.folderRemote(folder)) ?? null)
   /**
    * Before a device releases a Thread: on a cloud machine, once its folder is cloned; on another device of the account
    * (`from`), once the Thread's worktree is found or made there (`DeviceArrivals.ready`).
    */
-  methods.handle("mako:move-ready", async (input: MoveReadyInput) => {
+  methods.handle("mako:move-ready", async (input: MoveReadyWire) => {
     const parsed = MoveReadyInputSchema.parse(input)
     if (parsed.from) {
       if (!deps.deviceArrivals) throw new Error(deps.arrival ? "A cloud machine takes a Thread from its cloud Thread, not from a device." : "This Mako takes no Thread from another device.")
@@ -1524,6 +1693,10 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const departure = deps.departure
     if (!departure) throw new Error("Only a cloud machine's host takes a Thread back.")
     return stayMove(departure, MoveStayInputSchema.parse(input))
+  })
+  methods.handle("mako:move-bytes", (input: { move: string; scope: string; command: JsonValue }) => {
+    if (!deps.deviceArrivals) throw new Error("Only a device can receive these move files.")
+    return deps.deviceArrivals.bytes(input)
   })
   /** A Thread from another device of the account, handed over to carry through here (`DeviceArrivals.handOver`). */
   methods.handle("mako:move-hand-over", (input: DeviceHandOverWire) => {
@@ -1589,3 +1762,4 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     conversations.agents?.stopWaiting(conversation, wait) ?? false)
 }
 export { MachineTool, declareMachineToolMethods } from "./machine-tool.js"
+export { historyAccess } from "./history-access.js"

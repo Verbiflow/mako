@@ -38,6 +38,7 @@ const own = {
   /** The keychain from this process, a native addon: see keychain.ts. */
   keyring: lazyPackage("@napi-rs/keyring", () => import("@napi-rs/keyring")),
   yaml: lazyPackage<typeof import("yaml")>("yaml", () => import("yaml")),
+  undici: lazyPackage("undici", () => import("undici")),
   fileType: lazyPackage("file-type", () => import("file-type")),
 }
 

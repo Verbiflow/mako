@@ -2,11 +2,11 @@ import { OpenCodeShellOutput } from "./shell-output.js"
 import type { ProviderFailureEvidence } from "../../contracts/provider-failure-evidence.js"
 import { providerCall, failureEvidenceOf, providerExitEvidence } from "../../contracts/provider-failure.js"
 import { MEMORY_KILL } from "../provider-process.js"
-import { configureOpenCodeCalls, openCodePluginFiles } from "./call-plugin.js"
+import { configureOpenCodeCalls, openCodeRequestsFolder } from "./call-plugin.js"
 import { openCodePersonCodeRuns } from "./person-code.js"
 import { OpenCodeCallBounds } from "./call-bounds.js"
 import { randomBytes, randomUUID } from "node:crypto"
-import { existsSync, realpathSync } from "node:fs"
+import { realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { setTimeout as delay } from "node:timers/promises"
 import { pathToFileURL } from "node:url"
@@ -25,7 +25,6 @@ import { deliverDecoded, type Decoded, type DecodedSink } from "../../contracts/
 import { nativeStream, streamRuntime, withFrame, type NativeStream } from "../native-stream.js"
 import { errorMessage } from "../../base/error-message.js"
 import { handOff, preparePrompt, preparePromptAsync, TurnInProgressError, type PromptDispatch } from "../prompt-dispatch.js"
-import { SHOW_MEDIA_LINE } from "@mako/sessions/turn-media"
 import { SHUTDOWN_GRACE_MS, type ProviderLiveDriver, type ProviderStartOptions } from "../live-driver.js"
 import { configureOpenCodePrimer } from "./primer-file.js"
 import { instructionText } from "../../contracts/mako-layer.js"
@@ -728,6 +727,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
     },
     start: (requestedCwd, options) => cancellable(options.conversationId, async signal => {
       const { trace } = options
+      const delivery = dependencies.toolDelivery?.get(options.conversationId)
       if (sessions.get(options.conversationId)?.closed === false) throw new Error("This OpenCode binding is already connected")
       const { env } = options.accountLaunch
       delete env.CLAUDECODE
@@ -736,14 +736,19 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       configureOpenCodePermissions(env, launchAccess)
       configureOpenCodeAttachments(env, dependencies.attachments)
       const layer = layerOf(options)
-      await configureOpenCodePrimer(env, instructionText(layer) ?? SHOW_MEDIA_LINE, layer.projectFiles.paths)
+      // OpenCode needs the file before its process starts. The binding's note carries later registration failures.
+      const primer = instructionText(layer)
+      const conditional = primer && options.conversationTools?.makoUrl
+        ? "Use only tools offered on this launch. Mako's current note identifies unavailable or unconfirmed servers.\n" + primer
+        : primer
+      await configureOpenCodePrimer(env, conditional, layer.projectFiles.paths)
       const tools = options.conversationTools
       const gated = Boolean(options.nativeCalls && tools?.makoUrl)
-      const pluginFolder = await configureOpenCodeCalls(env, options.conversationId, gated && tools?.makoUrl ? { url: tools.makoUrl.replace(/\/mako$/, "/calls"), token: tools.token } : undefined)
+      const pluginFolder = await configureOpenCodeCalls(env, options.conversationId, gated && tools?.makoUrl ? { url: tools.makoUrl.replace(/\/mako$/, "/calls"), token: tools.token } : undefined, openCodeRequestsFolder())
       applyLayerEnvironment(env, options)
       const installation = await trace.step("runtime-discovery", () => resolveOpenCodeInstallation(env, versions))
       const nativePath = options.resume ? await trace.step("session-resume", () => verifyOpenCodeSession(stores, options.resume!, options.threadPath, env)) : undefined
-      const cwd = requestedCwd && existsSync(requestedCwd) ? requestedCwd : homedir()
+      const cwd = requestedCwd || homedir()
       // Mako's MCP servers are prepared while the server starts, which takes them only once its plugins are active.
       const preparing = trace.step("mcp-preparation", () => mcpServers(options))
       const rooting = dependencies.approvalRoot()
@@ -753,7 +758,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       context.runtime = reportedRuntime(api.info.version, "launched native API info.version")
       const live: Live = {
         api, cwd, env, emit: options.emit, launchAccess, nativeStream: null, bounds: new OpenCodeCallBounds(options.conversationId), catalogGeneration: 0, turn: null, queue: Promise.resolve(),
-        mcp: new OpenCodeMcpHealth(), mcpReads: Promise.resolve(),
+        mcp: new OpenCodeMcpHealth(delivery), mcpReads: Promise.resolve(),
         settling: [], childSettling: new Map(), stopped: new Set(), stopNotices: new Set(), queuedNotices: new Map(), stream: new AbortController(), closed: false,
         state: {
           executionContext: context,
@@ -797,18 +802,22 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
           })),
           trace.step("mcp-preparation", () => Promise.all(servers.map(server =>
             api.client.mcp.add({ server: server.name, location, config: server.config }).catch(error => {
-              hostWarn("opencode", "an MCP server could not be added", { conversation: live.state.id, server: server.name, error: errorText({ error }) })
-              refused.push({ name: server.name, error: errorText({ error }) })
+              const reason = delivery?.owns(server.name) ? "registration unconfirmed" : errorText({ error })
+              hostWarn("opencode", "an MCP server could not be added", { conversation: live.state.id, server: server.name, error: reason })
+              live.mcp.addFailed(server.name)
+              refused.push({ name: server.name, error: reason })
             })))),
         ]))
+        // Read the initial status before the first prompt. A missing status alone doesn't prove failure.
+        const listed = tools ? await api.watch.step("MCP status", api.client.mcp.list({ location }).catch(() => undefined)) : undefined
         // This launch's writes are held only where Mako's plugin gates them and OpenCode says, its plugins active and
         // the launch's MCP servers added, that none of the person's code runs beside it.
-        const pluginFiles = pluginFolder ? await openCodePluginFiles(pluginFolder) : undefined
-        if (dependencies.writeHolds && gated && pluginFiles) dependencies.writeHolds.attend(options.conversationId, !await trace.step("settings", () => openCodePersonCodeRuns({
+        // A refused addition could leave a different server of the same name. Wait for the checkpoint before submission.
+        if (listed && !refused.length && dependencies.writeHolds && gated && pluginFolder) dependencies.writeHolds.attend(options.conversationId, !await trace.step("settings", () => openCodePersonCodeRuns({
           plugins: () => api.client.plugin.list({ location }),
-          servers: () => api.client.mcp.list({ location }),
+          servers: async () => listed,
           config: () => api.client.config.get({ location }),
-        }, { pluginFiles, servers: servers.map((server) => ({ name: server.name, process: server.config.type === "local" })) })))
+        }, { pluginFolder, servers: servers.map((server) => ({ name: server.name, process: server.config.type === "local" })) })))
         const modes = openCodeSessionModes(catalog.agents)
         const requested = options.modeId && modes.some(mode => mode.id === options.modeId) ? options.modeId : OPENCODE_DEFAULT_MODE
         const agent = openCodeAgentForMode(requested, launchAccess)
@@ -876,8 +885,9 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
           ...reported,
         })
         api.watch.dispose()
-        for (const server of refused) mark(live, live.mcp.failed(server.name, server.error))
-        readMcp(live)
+        for (const server of refused) if (!delivery?.owns(server.name)) mark(live, live.mcp.failed(server.name, server.error))
+        if (listed) mark(live, live.mcp.observe(listed.data))
+        else readMcp(live)
         if (live.catalogGeneration !== loadedAt) refreshCatalog(live)
         hostLog("opencode", options.resume ? "resumed session" : fork ? "forked session" : "created session", {
           conversation: live.state.id, session: session.id, pid: api.info.pid, version: api.info.version,

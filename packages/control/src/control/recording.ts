@@ -6,12 +6,13 @@ export const RecordingOptionsSchema = z.lazy(() => z
   .object({
     directory: z.string().min(1).optional(),
     name: z.string().min(1).max(80).default("Recording"),
-    /** Draws the agent's pointer, gliding into each target, with a ripple on every click. */
+    /** Draws the agent's pointer and click ripples. In browser recordings, very fast transfers fade between targets. */
     cursor: z.boolean().default(true),
     /** Shows what the agent typed and the keys it pressed in a small hint at the bottom; secret fields are masked. */
     keys: z.boolean().default(true),
-    /** Eases the picture in toward each click and back out once clicks stop. Browser tabs only. */
-    zoom: z.boolean().default(false),
+    /** Browser recordings ease in and out around isolated clicks, keeping the clicked point fixed.
+     * Rapid taps keep the view still. Set to `false` to keep the whole viewport. */
+    zoom: z.boolean().default(true),
     maxDurationMs: z.number().int().min(1000).max(600_000).default(120_000),
     maxSide: z.number().int().min(320).max(2560).default(1920),
     fps: z.number().int().min(1).max(60).optional(),

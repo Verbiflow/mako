@@ -19,7 +19,8 @@ for (const kind of HOST_FAILURE_KINDS) {
   assert.equal(classifyProviderFailure(error.message, undefined, evidence).kind, kind)
   assert.equal(classifyStartFailure(error.message, true, evidence), kind)
   assert.deepEqual(ProviderFailureEvidenceSchema.parse(evidence), evidence)
-  if (kind !== "network" && kind !== "launch-stalled") assert.equal(transientCause(error.message, kind, false, evidence), undefined)
+  // A keychain that can't answer for now is waited out like a dropped network or a stalled start (`test:keychain-turns`).
+  if (kind !== "network" && kind !== "launch-stalled" && kind !== "keychain-locked") assert.equal(transientCause(error.message, kind, false, evidence), undefined)
 }
 assert.equal(ProviderFailureEvidenceSchema.safeParse({ source: "host", kind: "rate-limited" }).success, false)
 const hostFacts = [

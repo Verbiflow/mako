@@ -47,6 +47,7 @@ try {
     await put(`scripts/linux-control/${name}`, "test fixture")
   }
   await put("native/video-linux/mako-video.c", "test fixture")
+  for (const name of ["composite.c", "composite.h", "scale.c", "scale.h"]) await put(`native/video-composite/${name}`, "test fixture")
   await prepare("payload")
   const payload = JSON.parse(await readFile(join(root, "payload/payload.json"), "utf8"))
   assert.ok(payload.files.some(file => file.path === "packages/control-runtime/dist/helper.js"), "Referenced host module survives without rebundling")
@@ -54,6 +55,7 @@ try {
   assert.ok(payload.files.some(file => file.path === "packages/control/dist/program/worker.js"), "Worker loaded by URL survives packaging")
   assert.ok(payload.files.some(file => file.path === "packages/lazy/dist/index.js"), "The runtime's own lazy-loading package ships with it")
   assert.ok(payload.files.some(file => file.path === "native/video-linux/mako-video.c"), "The video helper's source goes with it, to compile in the image")
+  assert.ok(payload.files.some(file => file.path === "native/video-composite/composite.c"), "The compositor the video helper builds in goes with it")
   for (const file of payload.files) {
     const bytes = await readFile(join(root, "payload", file.path))
     assert.equal(bytes.includes(canary), false, file.path)

@@ -1,3 +1,4 @@
+import { ToolDelivery } from "@mako/host/harnesses/tool-delivery"
 // How an ACP turn its agent's store decides is carried on, through Mako's real ACP engine against a stand-in agent
 // (`fixtures/acp-recovery-agent.mjs`) that plays agy 1.5.24's part, with the store's decisions scripted:
 // - a session whose agent signs in as the launch's account (`accountSignIn`) and needs a sign-in as it opens fails the
@@ -111,6 +112,44 @@ const sent = () => {
 }
 
 try {
+  // The fixture supports load but has no HTTP MCP transport. Its system slot must never claim a missing tool.
+  for (const via of ["session", "launch"] as const) {
+    const grant = { token: "", makoUrl: "http://localhost/mako", computerUrl: "http://localhost/computer" }
+    const tools = new Map<string, ToolDelivery>()
+    const openings = join(root, "openings-" + via)
+    const connection = createAcpEngine({
+      ...source,
+      systemPrompt: antigravityAcp.systemPrompt,
+      launch: async options => ({
+        ...(await source.launch(options))!,
+        ...via === "launch" && { prepareMcp: async () => async () => {} },
+      }),
+    }, {
+      processes: host.discovery, servesMcp: () => false, appRoot: resolve("."), approvalRoot: join(root, "approvals"),
+      toolDelivery: tools, serversVia: via,
+    })
+    const id = randomUUID()
+    let resume: string | undefined
+    for (const attempt of [1, 2]) {
+      const delivery = new ToolDelivery(grant)
+      tools.set(id, delivery)
+      try {
+        const session = await connection.start(root, admitted(source.provider, {
+          conversationId: id, emit: () => {}, conversationTools: grant, resume,
+          projectInstructions: { paths: [], fallbackNames: [], block: { id: "project-files", text: attempt === 1 ? "Project A" : "Project B" } },
+        }, { env: { PATH: process.env.PATH, HOME: root, FIXTURE_OPENINGS: openings } }))
+        assert.ok(session.nativeId)
+        resume = session.nativeId
+        const seen = readFileSync(openings, "utf8").trim().split("\n")
+        assert.equal(seen.length, attempt)
+        assert.equal(seen.at(-1), [attempt === 1 ? "new" : "load", attempt === 1 ? "A" : "B", via === "launch" ? "routes" : "no-tools"].join(" "), "the receiving ACP agent sees current metadata and only granted routes")
+        assert.equal(delivery.thread, via === "launch" ? "offered" : "unavailable")
+        assert.equal(delivery.computer, delivery.thread)
+      } finally {
+        await connection.close(id)
+      }
+    }
+  }
   // ── A sign-out found as the session opens: Sign in, not the agent's own methods.
   {
     const failed = await startError({ env: { FIXTURE_SIGNED_OUT: "1" } })

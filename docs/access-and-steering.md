@@ -104,6 +104,8 @@ The process reads its preset at launch; selecting that preset after Plan must sw
 native agent back to Build before reporting success. Native saved grants, session rules and
 plugins remain OpenCode's responsibility. Mako forwards every native approval to the user. Follow the migration and retained-history
 retirement gate in `docs/meta-harness/delivery-plan.md` (OpenCode v2-only migration).
+Antigravity asks before every MCP tool, one its server lists as read-only too, so Mako answers for its own `mako` tools
+it lists so (`asksReadOnlyTools`, `docs/automations.md`); it classifies no other tool.
 Claude maps its own modes, with `bypassPermissions`
 allowed at launch so a later switch is accepted. Codex sends approval policy,
 sandbox, and reviewer with every `turn/start`; a change applies to the next
@@ -148,20 +150,74 @@ clock and just after the edit in effect (`PreferenceStore.change`, the web's
 `set`), so an edit made after seeing a value always wins over it, whatever
 that device's clock says. A window reaches them
 through its host (`PreferenceStore`, `mako:preferences`, `mako:preference-set`,
-`<user root>/preferences.json` with what it couldn't send yet laid over it);
-the web app and the phone read and write the account directly
+with local edits laid over the last full answer).
+The web app and the phone read and write the account directly
 (`src/web-client/account-preferences.ts`), so they show with every Mac asleep.
-What a device kept before is offered once (`offer`), at 0: no file says when a
-choice in it was made (`fin-defaults.json` is written at nearly every session
-start), so a first sync only fills what the account holds nothing for and
-never replaces a choice made since on another device. The account is the
+
+Desktop profiles share a user root but sign in separately. The saved sign-in
+selects `<user root>/preferences/<hash>/preferences.json` by cloud origin and
+account ID before a window can read it. That account keeps its revision, pending
+edits and record of past offers even while another account uses the desk.
+Edits made while signed out stay local. An older `<user root>/preferences.json`
+with an account and revision (including zero) is read only for that account on
+the cloud packaged with the app. The original stays in place. A file with no
+owner, revision or account values remains local. Signed-out
+settings go in `preferences/local/preferences.json` under the user root.
+
+Desktop editors take their owner from the host’s preference snapshot. When the
+owner changes, the window drops unfinished drafts and retires retry actions,
+even if the same person signs back in. A refresh for the same owner keeps
+those edits. The host checks the captured owner before applying a save,
+including both halves of a model reorder and the Fin settings that follow
+the account. The device’s own Fin limit stays local.
+
+Each device enrollment owns its requests, token retries and stream. A sign-out
+retires that queue immediately. A new enrollment of the same account resumes
+its pending edits from disk. A failed sync retries when the link opens, and a
+healthy link adds no read. Preferences need a device sign-in alone. A cloud
+machine uses its own link and may write only the appearance keys.
+
+When a host misses a revision, it reads the full preferences again. Changes
+replayed while a request is in flight share one queued refresh. That refresh
+includes any local edits still waiting to go out. A settings change waits for
+the write it queued because the answer already includes the full preferences.
+Moving a Thread still requires a fresh answer before the destination starts.
+
+A fresh page waits for the browser sign-in before it reads or displays an
+account's list, settings, palette or recent projects. While connecting it
+uses the system theme. If offline, the page offers another try. An already
+connected page can keep editing offline. Older browser-wide theme and
+identity hints have no verified owner, so the page ignores them.
+
+A browser keeps unsent edits under the account ID. It ignores snapshots older
+than the last event it applied. When a stream skips a revision, events arriving
+during the refresh share one follow-up read. A new sign-in or enrollment ends
+the old page's requests before a retry can use the new identity.
+
+On the web and phone, New uses the same model and option resolution for the
+chip and for the request sent to the device or machine. An explicit draft
+choice wins over the account's saved default. A choice the destination no
+longer offers needs another pick. Without a saved model, the browser can use a
+recent model still offered there. Recent projects and models stay local to
+that account and place. Clearing the last saved model sends an empty map so a
+desk can clear its own copy too.
+
+A window shows edits to model order, prices and spending limits immediately.
+Every host snapshot supersedes outstanding saves, even when it matches the
+value on screen. A refusal can only undo a pending edit in that snapshot,
+and a later edit stays visible when an earlier save fails.
+
+An unmarked Fin settings or harness order file predates account sync. It is
+offered once at time zero. The modification time tells little about the age
+of a choice because Mako writes `fin-defaults.json` at nearly every session
+start. This lets a first sync fill gaps while keeping newer choices. The account is the
 source of truth and those two files only mirror it, for an older Mako sharing
 `~/.mako` (`FinDefaultsStore.mirror`, `mirrorHarnessOrder`); each mirror write
 marks what it wrote (`preferencesMirror`, `orderMirror`), so every host of the
-user (the app and its profiles) reads a file that still matches its mark as a
-mirror. A synced field that no longer matches it was changed by another
-program (an older Mako keeps the mark as it found it): that's its edit, made
-when the file changed, and it's sent. What's each device's own stays in
+user (the app and its profiles) recognizes a mirror. The mark also names the
+owner by the same hash. Only that owner accepts an older program's edit to a
+mirrored value. A missing key takes its default even when the mirror holds a
+value from another profile. What's each device's own stays in
 its file: its number of Fins at once and the model it last used on each
 harness. `scripts/test-account-preferences.ts` covers the store, the merge and
 the mirror.
@@ -186,9 +242,11 @@ Another palette is one stylesheet (`themeCss`, `#mako-theme`) setting a dozen
 tokens on the root, written in one go (`paintAppearance`), with every control's
 colour transition held for that frame (`withoutTransitions`): one restyle, no
 layout and no React render (`npm run audit:desk -- --phases appearance`). The
-mode and the stylesheet are also kept in `mako.theme-early`, which `index.html`
-puts on the root before the first paint. Whatever draws colours of its own (the
-terminals) hears `mako:theme-painted` and recolours in place.
+desk starts in Mako's default look until the host sends the current settings.
+The previous window store (`mako.prefs.v1`) has no account identity. Desktop
+reads only local settings from it and saves those in `mako.prefs.v2`. The
+previous look, model choices and permissions cannot appear on first paint.
+Whatever draws colours of its own (the terminals) hears `mako:theme-painted` and recolours in place.
 
 Settings › Appearance has one model. **Theme** is a row of cards (`LOOKS`,
 `theme-picker.tsx`), each a palette with the background that suits it and glass
@@ -200,25 +258,22 @@ and **Reset to <theme>'s own** puts the card back. **Mode** is dark, light or
 auto. There are no sliders and no tokens for the person; an agent's own palette
 shows as a card.
 
-Glass is how the person sees the background through the chrome. Mako's window is
-opaque, as Capy's is (no vibrancy, which would show the desktop, not the
-background): behind the whole window lies a still, frosted copy of the background
-(`WindowBackdrop`, `.window-backdrop`), and the title bar, the rail and the right
-sidebar are clear over it (`[data-chrome]`, one rule in `themeCss`). The workbench
-and panes stay opaque, so the transcript is never read over it, and an empty
-Thread keeps its own moving scene. The frost is drawn in, never computed: the
-engraving is a 192-pixel density map of itself (`mako-ocean-haze.webp`) stretched
-over the window, and the other backgrounds are gradients, so there's no
-`backdrop-filter`, nothing in it moves, and it's painted once per change of look.
-How strongly each part shows is held under what the chrome's text can bear
-(`GLASS`, `glassHolds`): dark glass lifts the shell at most as far as 20% of the
-text's colour, or 40% of a deep, saturated accent, and light glass tints with a
-pale, clear accent instead of darkening, since colour costs no contrast and
-lightness does. Every built-in holds; an agent's palette that doesn't is worn
-solid. macOS's Reduce transparency sets only the default (solid where no theme was
-chosen): this glass isn't see-through, and a Mac with it on otherwise never showed
-glass at all. The retired `tinted` chrome, which read as transparency and wasn't,
-reads as glass. The phone has no sidebars: its Customize is the background alone.
+Glass lays one still picture under the title bar, the two rails and the conversation.
+The reading pane adds 66% of its surface colour over the picture. Files, code blocks,
+the composer and other raised surfaces keep their own backgrounds. An empty Thread
+keeps its separate scene and motion settings. Solid leaves the rails and conversation
+opaque. Reduce transparency starts the desk on Solid unless the person has chosen
+a look explicitly. A palette that fails the contrast check always uses Solid.
+The retired `tinted` setting reads as Glass. On a phone Customize changes only the
+background.
+
+`WindowBackdrop` reuses the empty Thread’s engraving as a luminance mask. The sky
+and the other backgrounds combine static gradients with the current lines in
+`ocean-current.svg`. There is no live blur or background animation behind messages.
+`glassHolds` checks the shell, each ink, the reading tint over each, and the selected
+row in both modes. It requires 4.5 to 1 for text and muted text and 3 to 1 for hints.
+The left rail adds more shell colour where the waves cross the list. Dates in the list
+and bylines in the conversation use the palette’s muted text colour on Glass.
 
 An agent reads and changes it with the in-Thread `mako` server's
 `appearance_get` and `appearance_set` (`AppearanceTool`), offered to Threads and
@@ -253,6 +308,110 @@ work, queued or waiting on the person, it fires as met and passes quietly (`Agen
 the transcript then rather than at its hour. Each Fin's result woke its Apex already. A host's start ends one whose
 Shiver finished while no host ran. On 2026-12-10 "Waiting for the Shiver · until 7:28 PM" stood under a Shiver whose
 one Fin was done. `test-shiver-wait.ts` (in `test:turn-waits`) holds it.
+
+### Notes and answers to a Fin
+
+A Fin can ask several questions in one turn. The Inbox on the desk and phone and the Shiver show each question
+the person can answer, even after the Fin resumes work or its newest question is answered. The roster carries
+the other open questions alongside each Fin's current activity. A Fin still counts once in the activity totals.
+The Overview lists that Fin once under Needs you until its last question for the person is answered, even if
+its latest turn has finished. Each question keeps its own answer field as the roster changes. Once those questions
+are settled, a recent result can appear under New. A placed Fin's questions stay on the device that can answer them.
+
+Answer on the question itself. The answer goes to that Fin under the exact question ID. The Fin's report receipt
+and the answer share an opaque reference so identical questions can be told apart. When a report identifies one
+commit by its full hash or one pull request by number, the card and answer include that reference too.
+
+**Discuss & review** opens the Shiver on desktop and phone. Conversation collects reports and direct
+notes already in the starting Thread's loaded history. Fins don't gain access to each other's transcripts.
+Choose the recipients for a new note, then preview the words and names. Each selected local Fin receives
+a separate note. The sender sees one entry for matching copies. Replying quotes at most 400 characters
+from the selected entry and goes only to the named participant. The link back to the original and the
+group identifier stay in the sender's history. Only the quoted text and the reply go to the Fin.
+
+Decisions lets you stage ordinary report answers for local Fins. Permissions, limits and other special
+requests keep their individual controls. Drafts stay on this device under the Thread and conversation.
+Review shows the question, recipient, action if supplied, and answer before you send. It stays open
+with the same selection when the window narrows to a phone sheet or widens again. Changes to a
+question or its choices invalidate the draft. The host also checks that the exact question still awaits
+the person. Each receipt clears only its own answer. A refusal or an interrupted send leaves a draft
+for inspection. Check the Fin before discarding an unconfirmed draft. Nothing resends automatically.
+Staged answers use a distinct question key on the wire. An older host that ignores the staged flag
+cannot select the ordinary report by that key. The current host unwraps it and checks ownership and
+eligibility before accepting an answer.
+At most four Fins receive deliveries at once, one at a time per Fin. Cancel stops the remaining work
+and lets calls already in flight finish. Closing the panel keeps an unsent note in this window.
+After a partial send it keeps only the remaining recipients. Check any unconfirmed delivery in its
+Fin before writing again. Discarding the note or closing the window removes this temporary copy.
+
+Before sending, Mako saves the reviewed answers as unconfirmed and reads them back. If that fails,
+no send starts. Each remaining answer checks the saved group again before dispatch. An edit from
+another window stops further sends from the outdated review. A storage failure during delivery
+leaves the saved markers in place unless the result has already been saved.
+**Check storage** compares the current saved drafts with the last known copy
+and retries saving local edits when safe. It never sends. If another view changed the saved version,
+copy any edits you want to keep before discarding the local copy. While storage is unavailable, keep
+this window open to retain edits.
+
+If a queued Fin needs a specific choice, select that option in Decisions. A custom answer with
+the same words or a direct note cannot satisfy the requirement. The host records delivery for
+that exact question. A waiting Fin can start even if the window loses the receipt. Conversely,
+if the host cannot save its delivery record, the start waits until recovery confirms delivery
+under the original request. Reopening Review never sends an answer. After a disconnect, the client
+doesn't automatically repeat a person's answer or direct note, including individual sends from the Inbox.
+A host that drops the review metadata sees an unrecognized question or recipient and refuses the send.
+
+A routed reply or a Fin chosen with `@` puts **Note to** and the recipient above the composer. A note sent this
+way answers no question. A report in the turn started by a note or an exact answer does not retire the other
+questions. A Fin can still withdraw specific questions with `supersedes`. Ordinary messages inside the Fin's
+own Thread and messages from the Thread that started it keep the rules below.
+
+A Fin can acknowledge a note or answer while a timer or another blocking question still holds up the work.
+That acknowledgement leaves dependent Fins queued. Once the last blocking question is answered and no timer
+remains, the turn can finish normally. An explicit result still counts.
+
+### Recovering a start or a decision
+
+If a start's reply is lost, call `agents_read` with `child: "start:<clientKey>"` from the Session
+that asked. This checks the queue and the recorded start without launching work. A missing receipt
+leaves the outcome unknown. A receipt names the Fin to read for the result. A second start under
+the same key shares the first launch, even if the Fin already reported before the reply came back.
+
+For local follow-ups, `agents_send` returns the request ID and, when known, how the conversation
+continued. `reuse` uses the running session, `reopen` resumes it and `fresh` starts a session with
+the Thread's transcript. A queued or uncertain delivery can still be pending. Check the Fin's report
+before sending more work. If the session cannot open, the refusal explains why. Stop on a Fin row
+applies only to the attempt shown when the press began. If its device is unreachable,
+Mako keeps one pending stop across restarts. Further attempts leave that record
+unchanged until the device answers.
+
+When a local supervisor finishes, the nearest surviving Thread sees its helpers' unanswered
+decisions at the next prompt. Use the helper's exact Thread ID as `to` and the report ID as
+`ask` with `agents_answer`. The same question appears under the original Fin in the Inbox.
+Reading it, changing the supervisor’s harness or moving that supervisor to another Apex preserves the question.
+Only one answer wins. Person-only questions and tool approvals stay with their original recipients.
+A separate action stays with its source and keeps its target and version until explicitly settled.
+
+### What a prompt repeats about Fin reports
+
+A wake carries the first paragraph of an explicit finished result in its structured report card.
+The heading keeps the Fin and outcome. If any card fails validation or the block exceeds its limit,
+the prose still describes every result. Waited results, decisions and host explanations keep their words.
+
+Each prompt checks the current open questions and actions. It shows up to eight recent questions with
+who decides, shortening unchanged ones to a preview. Of the eight most recently updated pending actions,
+it gives exact details for those new to this prompt or changed since the previous one. Counts include the
+whole backlog, including deferred work. Custody reminders keep the owner and request state. Only the
+running process remembers which rows it showed. A restart, failed send, compaction, rewind or switch to
+another harness restores detail from the store. Reading a reminder never answers or settles anything.
+
+For the oldest pending action, call `agents_status` and pass `actions.oldest.agents_read` to `agents_read`.
+This works even when the latest changes push that action out of the reminder. For an overview by Fin,
+`agents_list` gives pending counts. For each Fin, `agents_read` returns questions and actions.
+Page with `pending.next` as `afterAsk` or `actions.next` as `afterAction`. Use the exact question ID as
+`ask` with `agents_answer`. A custodian reads its assignments with its own Thread ID as `child` and
+`view: actions`. Only the source can settle the exact report, version and target with `agents_settle`.
+Dispatch, handoff, deferral and a custodian's result all leave the action pending.
 
 ### When a question stops waiting
 
@@ -667,8 +826,19 @@ between two sweeps is named in the log as a bug. A host whose heap crosses
 `HEAP_PRESSURE` says so once with that readout and writes it whole to
 `logs/memory-pressure.json` (`base/heap-watch.ts`), because an out-of-memory
 report has no JavaScript stack. `scripts/test-live-conversations.ts`
-(`bulkLoadsAreNamed`) holds the report and the lifecycle to loading nothing;
+(`bulkLoadsAreNamed` and `coldAccountReport`) checks the lifecycle and the
+desktop publisher with a cold roster larger than the link carries.
 `scripts/test-event-loop.ts` holds a run's name to the run.
+
+The Session report and the background work that builds the same rows read
+an agent's saved ask from the listing (`askedListing`). Answering it opens
+the conversation. Checking an idle Fin for a permission or question leaves
+its last use time alone, so a busy parent cannot keep every child resident.
+A report about an interrupted turn stands only while the exact request is
+still stranded. The host keeps that request ID when it releases a conversation.
+For a previous host's cut or unfinished queue, the first such check reads
+the ordered requests and control without the transcript and applies the same
+restart rules as opening the conversation. A change in memory is read directly.
 
 The report reads the Thread store once for all its rows: who executes each
 Session (`ThreadStore.executionsOf`) and each Thread's name (`titlesOf`), one
@@ -709,6 +879,23 @@ updates go out through `gatewayEventLine`, as a cloud Thread's events do: a
 batch over `MAX_EVENT_BYTES` goes as the notice that its history changed
 (`historyChangedNotice`, the same one a window's event stream sends for a
 batch over its limit), which the watcher answers by reading it again.
+
+For a local conversation the seven-day list and project history use the time
+of recorded work (`LiveConversations.lastMoved`). The journal commits one
+`activity` row with requests, answers and other work, including output
+written by the streaming worker. Restoring a Session, updating a binding's
+coverage, changing a suggestion and checkpointing SQLite leave that time
+alone. Creation and the person's last prompt are lower bounds. A busy
+Session stays eligible even if its last activity is older.
+
+The existing startup listing reads the row and the last log header by
+sequence. If an older build wrote beyond the row or the row is missing,
+a host event supplies its recorded time. Importing old facts supplies no
+new time. Reports use the listing or the resident journal's in-memory
+value. The old `last-moved.json` file could preserve the time of a
+checkpoint, so the host ignores it even at the same revision. Project
+history also keeps local activity when an account row echoes an older
+host's estimate.
 
 A dropped or stalled link costs a watcher nothing it can see
 (`@mako/protocol/live-tail`, link version 9). The gateway numbers each
@@ -875,17 +1062,65 @@ reports wherever its Apex's Session runs, since the account delivers its
 notices to that Session's owner, a cloud machine included
 (`TreePlace.reports`), so it doesn't keep the Apex here. The move's carry
 takes their records (`Agents.carriedTree`, `tree.json`, `MoveTreeSchema`), and
-the machine it arrives at keeps them once the Apex's Thread is in its store
-(`Agents.adoptTree`), at the latest as one of their notices arrives. Such a Fin
+the receiving host keeps them when it claims the Thread (`Agents.adoptTree`).
+A retry after checkout reads the tree again from the verified bundle. Such a Fin
 at work holds no release either (`Agents.carried`, read by `LiveMoves.busy`). An
 Apex that arrives on the device its Fin runs on makes that Fin the device's own
 (`ThreadStore.keepReunited` drops its edge's `remote`), so its reports wake the
 Apex there, and one the account delivers that it posted on the way is taken as
-its own. A Fin on
-this device still keeps its Apex here, and the refusal says how many would go
-(`TreeCut.elsewhere`); so a Mac that sleeps no longer pins an Apex whose Fins
-all work elsewhere. `test:apex-tree-move` and `test-cloud-moves` hold it. A Fin
-placed on another device is on record only once the account answered, a round
+its own.
+
+A cloud Fin also needs the record of **who started it**. Its machine saves that
+record and any API run limits with the Thread identity, even without a Git
+checkpoint. If the brief would overflow the save, the record keeps its opening
+and the conversation keeps the brief. A later machine generation checks the
+child and the start against the saved Thread and its journals. It keeps the
+parent in the same transaction that claims the Sessions, before opening them.
+This neither repeats the start nor grants a new caller access.
+
+Only machine recovery reads this optional part of the save's existing JSON
+handoff. Older hosts ignore it, and an older save without it still opens the
+conversation. The replacement cannot infer a missing parent from a name or a
+call. A journal for the original start prevents another placement even if
+the parent record is missing. The parent keeps its reports and open questions.
+See the replacement cases in `scripts/test-fins-notices.ts`.
+
+An explicit move from a worktree can leave a Thread’s local Fins running on
+their device, whether or not the parent is an Apex. Keep that device online.
+By default only the parent’s Sessions and checkout move. In the device picker,
+select individual local Fins to move their worktrees and native Sessions too.
+Leave the boxes clear to keep them running where they are. The cloud takes
+the parent alone. To run a new Fin in the cloud, choose its place at start.
+The offer reads eligibility without registering local Fins. Before pausing, the
+host checks the device switch, the account link (37 for return calls), and the
+destination’s `tree` answer to `mako:move-ready`. The answer is optional so an
+older receiver stays compatible and a missing answer keeps these Fins here.
+`Agents.prepareTree` asks the account to record each started Fin on its actual
+device, under its original parent Session. Unconfirmed routes, pending actions,
+queued starts or changes during preparation hold the move. A shutdown or sleep
+never sets up new routes.
+
+The parent Session must still run here when a direct note is submitted and
+when it enters the Fin’s queue. A change of owner during preparation leaves
+the note unsent. Only the release transaction switches delivery. Questions already heard travel
+as history. Reports during transit wait at the source until a confirmed claim
+or refusal. A changed account or disabled device holds delivery there too.
+Existing device grants and access ceilings still govern calls back to the Fin.
+The host checks the account, the device ceiling and every parent Session’s
+access again after registration and inside release. A change cancels the move.
+The source keeps its waits and answer receipts. A refusal or a claim back on
+that device rejoins the local edges. Closed Fins stay in history.
+
+A selected Fin must be a direct child with its own worktree and no open Fins
+of its own. Finish pending actions, questions, approvals, replies, queued
+messages, background work and armed waits before moving that work. If any
+selected Fin needs to stay, the initial checks keep every turn running.
+A later refusal keeps the real report route to the Fin where it runs.
+See [moving selected Fins](device-network.md#moving-selected-fins).
+`test-fins-device-notices.ts local-departure`, `test:apex-tree-move` and
+`test-cloud-moves` cover these cases.
+
+A Fin placed on another device is on record only once the account answered, a round
 trip after its start did, so a move first waits for the account's word on its
 Thread's open Fins that aren't on record yet, asking again at once for one whose
 ask failed (`Agents.treeSettled`, at most `RECORD_SETTLE_MS`): an Apex moved
@@ -1183,12 +1418,30 @@ failed or couldn't say, ends the checking until the next message reads for
 itself. An admission still takes only a read that stood inside the 3 s hold,
 nothing is checked two minutes after the last ask, and with no provider warm
 the job holds no timer.
-Running or queued work, permissions, child delivery, transfers, checkpoints,
-rewinds and automatic continuation prevent hibernation. A retired driver's late
-events are fenced by the resident generation and cannot close its replacement.
-Running or queued work, permissions, child delivery, transfers, checkpoints,
-rewinds and automatic continuation prevent hibernation. A retired driver's late
-events are fenced by the resident generation and cannot close its replacement.
+
+Only idle providers count against the warm limit. A window's existing
+`thread-watched` lease, a gateway subscription on the served link or a direct
+reader protects the provider. A saved page and the replay tail left when the
+last reader disconnected do not. A viewer never starts a provider. A typing
+signal protects the current draft through the idle window, including under
+memory pressure.
+
+The host checks the live Fin roster, including unanswered questions, and the
+queue, including messages still being admitted. A pending approval, uncertain
+delivery, provider task, checkout refresh, active machine shell, recent
+remote shell input or output, ownership check or move also holds idle
+cleanup. A host that cannot reclaim the native session on its ledger keeps
+the provider connected. The last reader leaving, a Fin
+settling or other work ending lets the host reconsider the existing idle
+deadline. A coordinated move pauses its providers through its own checks.
+
+An idle checkpoint is valid only for the same resident, provider connections,
+native record and owner generation. The host checks them and the outstanding
+work again after the read and after publishing the checkpoint. It starts
+closing in that same turn of the event loop. Later input shares a single
+wake. The resident generation fences late events from the retired process.
+`test:warm-wakes` covers these races with a fixture driver.
+
 Writing in the composer wakes a session whose process has gone (`noteComposing`
 in `src/state/prewarm.ts`, `mako:live-prewarm`), so the start overlaps the
 typing: once a half minute for one that's awake, and again at the next key for
@@ -1917,6 +2170,28 @@ The queue row says when it goes and why (`retryWords`). This holds for the
 person's messages, an Apex's wakes and a Fin's messages alike, on every
 harness (`test:delivery-retry`).
 
+A sign-in this Mac's keychain can't read for now is one more such cause
+(`keychain`). A harness whose login lives in the keychain (Claude Code's, and
+Codex's when it keeps one there) is read before every launch and prompt
+(`credentialRevision`), and on 2026-12-11 a "Chromium Safe Storage" dialog
+stood unanswered on the login keychain from 08:06:28 to 08:27:06 UTC: every
+`security` read of Claude Code's sign-in in that time ran out its two minutes,
+and a Fin's queued wake failed for good with "Could not read macOS Keychain"
+until its lead sent it again by hand. A read that runs out of time, or a
+locked keychain no dialog may unlock (`errSecInteractionNotAllowed`, exit
+36), now throws `keychain-locked` (`keychainReadError`), which is waited out
+like a stalled start: the queue row reads "Sends again by itself at …: this
+Mac's keychain is locked or showing a dialog", the session stays asleep, and
+the message goes once the keychain reads. The keychain is polled, at most a
+minute apart (`KEYCHAIN_STEPS_MS`), and never given up on, so a Mac locked
+overnight carries on in the morning: macOS posts no unlock a host process can
+hear without native code, and a dialog left open has no unlock to post. A read
+the keychain refused (the person chose Deny, exit 51, or cancelled its unlock,
+exit 128) fails as `keychain-denied`, with Send again and the words for the
+next ask: unlock the keychain or choose Always Allow. Older builds read both
+kinds as `unknown` and the cause as `launch-stalled`, with the exact one
+beside it (`retry-cause.ts`, `test:keychain-turns`).
+
 Drivers owe the receipt early, the death in one update, and the native
 path a new session resumes from. Each declares that in `turnRecovery`
 (`ProviderLiveDriver`), with the tests that kill its process mid-turn;
@@ -2061,6 +2336,13 @@ expiration cannot strand staged blobs. Legacy repository-backed checkpoints rema
 readable; their refs are removed only after ownership checks and a Git compare-and-swap.
 Never run Git GC against a user's repository to enforce Mako's storage policy.
 
+On OpenCode, a message can go while its checkpoint reads the workspace. Mako's
+plugin holds tools that may write until that read finishes. At launch Mako checks
+for its active plugin by ID and exact path. OpenCode 2.5.1 reports the plugin
+folder, and earlier builds can report its `server.js`. If the plugin is missing,
+the checks fail or the person's own code could run beside it, the message waits
+for the checkpoint (`openCodePersonCodeRuns`, `test-gate-write-hold.ts`).
+
 A turn's capture reserves the checkout's real index (`index.lock`) only while it
 copies the index file (`WorkspaceSnapshots.take`); every Git command of the capture
 reads that copy, so the agent's own `git add` or `git commit` never meets Mako's
@@ -2110,6 +2392,12 @@ writes two sentinels into a scratch folder the same child watches and waits
 to hear each, so it holds everything before it. `test-live-file-history.ts`
 covers it, through inotify on Linux CI.
 
+Incremental capture checks changed files and distinct parent folders in batches
+of 64. A directory event can stand for a whole subtree, so it calls for a full
+Git walk. Paths from the watcher use the local system's separator and become
+Git paths only inside the workspace. If one repository fails, the workspace
+stays held until its other captures finish.
+
 Retained checkpoint payloads are limited to 1 GiB per profile/workspace, with a
 512 MiB per-capture limit, a 30-day/1,000-record retention target, and at most 64
 removals per pass. This payload budget excludes the SQLite catalog, provider-native
@@ -2125,6 +2413,11 @@ Completed restore receipts remain valid after their checkpoint expires.
 `npm run benchmark:snapshots` records capture/preview/restore timings and retained
 bytes for 100-, 5,000-, 20,000- and 50,000-file fixtures.
 
+Once a turn's checkpoint has read its files, the agent can work while Git
+packs them. Stop and the next send can proceed too. A move or rewind waits
+until both checkpoint results are recorded on the original request, including
+a failure if either pack failed. A quick answer can finish packing first.
+
 A checkpoint takes what Git can read cheaply, not only plain repositories. The
 working index is a copy of the person's, so Git rereads only files whose stat
 changed; a sparse checkout's skipped entries stay off disk (`add --sparse`), and
@@ -2132,7 +2425,7 @@ a file flagged skip-worktree or assume-unchanged that is on disk is unflagged in
 that copy alone, so its edits are captured and the person's flags survive a
 rewind. A restore starts from the current state's own working index, so Git
 rewrites only the files that differ. A project folder of several repositories,
-and a repository's checked-out submodules, are captured one repository at a time
+and a repository's checked-out submodules, are captured in parallel
 under one group checkpoint; their rewind restores each repository as its own
 durable operation naming the whole, puts back those already restored when one
 fails, and forks once at the end. An untracked repository inside a checkout is
@@ -2310,7 +2603,7 @@ compatible. Cloud images install exactly `tested` with the vendors'
 auto-updaters off; a person's own machine keeps its own. The daily job
 (`scripts/bump-harness-versions.ts`, `.github/workflows/harness-versions.yml`)
 proposes the next `tested`, and a green proposal lands by itself
-(`harness-bump-land.yml`; `docs/pinned-harness-builds.md`, "The daily bump").
+(`harness-bump-land.yml`; `docs/pinned-harness-builds.md`, "The bump").
 
 A missing CLI installs from its Settings row. `install` is required on every
 `ProviderUpdateSource`, most preferred first: the vendor's documented
@@ -2484,27 +2777,13 @@ room for regressions to add up unnoticed on a quiet machine until a slower
 one goes over and compares the row with that old commit. Devin's saved open
 crossed at a person's update that way, +69% over its baseline's commit, from
 two changes neither over budget: a subagent analysis on every read, and the
-media `_meta` parses below. `npm run update:local` runs no performance check;
-Settings › Maintenance runs `test:update-performance` (`test-update-performance.ts`),
-unless CI passed the commit (below):
-only `perf:decoders` and the budgets, never the harness's unit tests or the
-rest of `test:performance`, alone after `test:application` and
-`test:renderer-assets` so it doesn't time them, at a gross 1.5× line
-(`MAKO_PERFORMANCE_ALLOWED`, `allowedRegression`) rather than CI's 25%, and
-skipping a comparison none of whose inputs (its imports followed into the
-packages' sources, its fixtures and baselines, the lockfile) changed since the
-installed build (`MAKO_UPDATE_CHANGED`). It names its source in
-`MAKO_BUILD_SOURCE` for the export, and a file in
-`MAKO_PERFORMANCE_VERDICT` (`contracts/performance-verdict.ts`) that each
-comparing script appends its rows to: a slower row fails the update by name,
-and unsure rows leave it built, verified and `ready` with `performance` set,
-saying "Your Mac was too busy to measure performance" with what was measured,
-Retry (`mako:measure-update-again`, the check alone again) and Install anyway.
-Mako measures again by itself after three quiet one-minute readings in a row,
-not while an install or restart is pending. An installed app from before that variable doesn't pass it, so a copy
-with neither reads the checkout `source.json` names beside it, which every
-updater writes (`buildRepository`, `test-perf-reference.ts`); without it the
-first update after the A/B landed failed on rows it couldn't measure. On a per-message path, a `WeakMap` entry per message cost the
+media `_meta` parses below. Local builds from the command line and Settings
+skip benchmarks. The standalone `scripts/ci-update-checks.ts` suite runs
+`test:update-performance` after the application and renderer tests. It uses
+`MAKO_UPDATE_CHANGED` to skip comparisons whose inputs did not change and
+`MAKO_PERFORMANCE_VERDICT` to collect the timing results.
+
+On a per-message path, a `WeakMap` entry per message cost the
 recorder a tenth of its time in collection and an `AsyncLocalStorage.run`
 per message a fifth of the host rows': carry a value on the object a caller
 already passes (`RecordedLine`), and scope one for a synchronous call with

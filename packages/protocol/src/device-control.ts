@@ -19,7 +19,7 @@ import { PROTOCOL_VERSION } from "./version.js"
  *   rest: whether it takes calls from the cloud at all (its own switch, in Settings › Devices), and that only a Thread
  *   at full access acts. Its answer is the account's answer.
  *
- * Nothing is kept on the way: a call whose answer was lost is said as `lost`, and the caller looks before repeating it.
+ * A machine opting into receipts can recover the disposition of a call. No command or answer is kept on the way.
  */
 
 /** Where a cloud machine's host reads the account's devices that run Threads, on the machine's credential. */
@@ -47,6 +47,11 @@ export const MachineDeviceSchema = z.lazy(() => z.object({
   link: z.object({ up: z.boolean(), at: z.string().max(40), quiet: z.boolean() }).strict().optional(),
   /** Whether its link agreed `DEVICE_CONTROL_LINK_VERSION`: a device whose Mako is older can't be used from the cloud. */
   takes: z.boolean().optional(),
+  /** Only for a reader asking for receipts. A peer is named only when it can try waking this device. */
+  operations: z.boolean().optional(),
+  /** Set only for a run whose binding and the device’s API consent both allow this device. */
+  apiRuns: z.literal(true).optional(),
+  wakePeer: z.uuid().optional(),
 }).strict())
 export type MachineDevice = z.infer<typeof MachineDeviceSchema>
 
@@ -80,6 +85,54 @@ export const DeviceCallerSchema = z.lazy(() => z.object({
   hybrid: DeviceCallAuthSchema.optional(),
 }).strict())
 export type DeviceCaller = z.infer<typeof DeviceCallerSchema>
+
+/** Older machines read strict answers. A new one asks for the extra fields on device lists and saved turns. */
+export const DEVICE_OPERATIONS_HEADER = "x-mako-device-operations"
+/** Older readers reject unfamiliar effects. Opt into generation-bound certificates and MCP receipts separately. */
+export const DEVICE_MCP_HEADER = "x-mako-device-mcp"
+export const DEVICE_MCP_BYTES = 64 * 1024
+export const DEVICE_MCP_CHECK_PATH = "/v1/devices/trust/mcp"
+export const DEVICE_OPERATION_MS = 24 * 60 * 60_000
+
+/** Only the irreversible step of a transfer gets a receipt. Its plan is disposable. */
+export const DeviceEffectSchema = z.enum(["exec", "files", "net-open", "xfer-commit", "dispatch", "page", "native", "computer", "mcp-call"])
+export const DeviceOperationIdSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
+/** A desktop checks the admitted attempt on its own connection. No arguments or login cross this path. */
+export const DeviceMcpCheckSchema = z.lazy(() => z.object({
+  thread: z.string().min(1).max(200),
+  apex: z.string().min(1).max(200).optional(),
+  runtime: z.string().regex(/^m-[a-f0-9]{16}\.g[1-9][0-9]{0,15}$/),
+  id: DeviceOperationIdSchema,
+  key: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
+}).strict())
+export type DeviceMcpCheck = z.infer<typeof DeviceMcpCheckSchema>
+
+export const DeviceTicketSchema = z.lazy(() => z.object({
+  id: DeviceOperationIdSchema,
+  device: z.string().min(1).max(200),
+  expires: z.number().int().positive(),
+  /** A digest of the caller’s key, separate from the random receipt ID. */
+  key: DeviceOperationIdSchema.optional(),
+  turn: z.object({ conversation: z.uuid(), request: z.string().min(1).max(200) }).strict().optional(),
+}).strict())
+export type DeviceTicket = z.infer<typeof DeviceTicketSchema>
+
+/** A distinct outer action means a device predating receipts cannot execute the enclosed command by mistake. */
+export const TicketedCommandSchema = z.lazy(() => z.object({
+  action: z.literal("device-call"),
+  ticket: DeviceTicketSchema,
+  command: z.record(z.string(), z.json()),
+}).strict())
+
+/** No arguments, key, grant, path, label or output go into a save. Answered only means the host returned success. */
+export const DeviceReceiptSchema = z.lazy(() => z.object({
+  device: z.uuid(),
+  id: DeviceOperationIdSchema,
+  action: DeviceEffectSchema,
+  state: z.enum(["unknown", "answered", "unsent"]),
+}).strict())
+export type DeviceReceipt = z.infer<typeof DeviceReceiptSchema>
+export const DEVICE_RECEIPTS_PER_TURN = 32
 
 /** One control operation of a cloud Thread on one of the account's devices. */
 export const DeviceControlCallSchema = z.lazy(() => z.object({

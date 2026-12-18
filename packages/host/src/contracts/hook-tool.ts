@@ -40,4 +40,4 @@ export type HookActResult =
   | { outcome: "listed"; harness: string; hooks: HookListed[]; events: string[] }
   | { outcome: "done"; action: "add" | "edit" | "remove"; path: string; next: string }
   | { outcome: "proposed"; proposal: string; status: "pending"; expiresAt: string; next: string }
-  | { refused: "unavailable" | "no-thread" | "invalid" | "missing" | "secret"; why: string }
+  | { refused: "unavailable" | "no-thread" | "invalid" | "missing" | "secret" | "needs-person"; why: string }

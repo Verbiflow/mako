@@ -1,14 +1,13 @@
 import { useMemo, useState } from "react"
 import { CheckIcon, XIcon } from "lucide-react"
-import { FIN_WORD } from "@mako/host/contracts/agents"
-import { approvalWords, childGroup, childStateOf, childWord, DONE_NEEDS_YOU, REVIEW_THE_CHANGE } from "@mako/host/contracts/children"
+import { approvalWords, finGroup, childStateOf, childWord, DONE_NEEDS_YOU, questionWords, REVIEW_THE_CHANGE } from "@mako/host/contracts/children"
 import { isLimitAsk } from "@mako/host/contracts/fin-fallback"
 import { FinMark } from "@/components/stage/child-tabs"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { LiveMark } from "@/components/ui/live-mark"
 import { cn } from "@/lib/utils"
-import { activeAcp, useAcp } from "@/state/acp"
-import { apexConversation, useApexView, useThreadAsks, useThreadChildren } from "@/state/apex-fins"
+import { activeAcp, finActionOwner, useAcp, useRailAcp } from "@/state/acp-state"
+import { useApexView, useThreadAsks, useThreadChildren } from "@/state/apex-fins"
 import { useOnScreen } from "@/state/thread-sessions"
 import {
   scrollShiverNeedsIntoView,
@@ -37,7 +36,7 @@ export function FinsNeedYou({
   const children = useThreadChildren(thread)
   const needs = useMemo(
     () =>
-      children.filter((agent) => childGroup(childStateOf(agent)) === "needs"),
+      children.filter((agent) => finGroup(agent) === "needs"),
     [children]
   )
   const notice = useThreadAsks(thread).some((ask) => isLimitAsk(ask.ask.id))
@@ -83,8 +82,8 @@ export function FinsNeedYou({
  * hears the answer.
  */
 export function FinAsks() {
-  const key = useAcp((state) => activeAcp(state)?.key)
   const thread = useAcp((state) => activeAcp(state)?.threadId)
+  const key = useRailAcp(state => finActionOwner(state, thread))
   const card = useShiverCardVisible(thread)
   // A limit's notice asks nothing: its card says the reset and offers the next place (`LimitNoticeRow`).
   const asks = useThreadAsks(thread).filter((ask) => !ask.limit)
@@ -110,17 +109,18 @@ export function FinAsks() {
  * Shiver card and the Inbox.
  */
 function FinAskSteps({ apex, asks, own = false }: { apex: string; asks: readonly PersonAsk[]; own?: boolean }) {
-  const [at, setAt] = useState(0)
-  const index = Math.min(at, asks.length - 1)
+  const [selected, select] = useState(asks[0]!)
+  const at = asks.findIndex((each) => each.fin === selected.fin && each.ask.id === selected.ask.id)
+  const index = Math.max(0, at)
   const ask = asks[index]!
   const approval = ask.ask.kind === "approval"
-  const summary = asks.length === 1 ? `${ask.title} needs you` : `${asks.length} ${FIN_WORD}s need you`
+  const summary = asks.length === 1 ? `${ask.title} needs you` : `${asks.length} questions for you`
   return (
     <AskCard
       askKey={`fin-asks:${apex}:${asks.map((each) => `${each.fin}:${each.ask.id}`).join(",")}`}
       at={index}
       steps={asks.length}
-      onStep={setAt}
+      onStep={(step) => select(asks[step]!)}
       summary={summary}
       data-fin-asks={asks.length}
       data-own-asks={own || undefined}
@@ -137,7 +137,7 @@ function FinAskSteps({ apex, asks, own = false }: { apex: string; asks: readonly
         </>
       }
     >
-      <FinAskRow key={`${ask.fin}:${ask.ask.id}`} apex={apex} ask={ask} />
+      <FinAskRow key={JSON.stringify([apex, ask.fin, ask.ask.id])} apex={apex} ask={ask} />
     </AskCard>
   )
 }
@@ -149,7 +149,7 @@ function FinAskSteps({ apex, asks, own = false }: { apex: string; asks: readonly
 function useShownFinAsks(): { apex: string | undefined; asks: readonly PersonAsk[]; waits?: string } {
   const here = useOnScreen().thread
   const open = useApexView((state) => (state.open && state.open.child === here ? state.open : null))
-  const apex = useAcp((state) => (open ? apexConversation(state, open.apex)?.key : undefined))
+  const apex = useRailAcp(state => finActionOwner(state, open?.apex))
   const asks = useThreadAsks(open?.apex)
   const children = useThreadChildren(open?.apex)
   // An approval its own conversation holds is drawn there already, by its own card above this composer.
@@ -177,7 +177,7 @@ export function FinAskRow({ apex, ask }: { apex: string; ask: PersonAsk }) {
       aria-busy={sending || undefined}
       className="flex flex-col gap-1.5"
     >
-      <p className="max-w-prose text-ui text-foreground/90">{ask.question}</p>
+      <p className="max-w-prose text-ui break-words text-foreground/90">{questionWords(ask)}</p>
       {ask.ask.action ? (
         <p className="max-w-prose text-label text-muted-foreground">
           {ask.ask.action}

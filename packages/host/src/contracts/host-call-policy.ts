@@ -79,6 +79,11 @@ const reads = [
   "mako:pull-branches",
   /** Lists of projects' pull requests or issues, conditional GETs kept a minute; changes nothing on GitHub. */
   "mako:project-board",
+  "mako:saved-worktree",
+  "mako:project-hints",
+  "mako:project-link",
+  "mako:project-source",
+  "mako:peer-workspace",
   /** One pull request a board listed, read when opened; changes nothing on GitHub. */
   "mako:board-pull",
   /** One issue a board listed, read when opened; changes nothing on GitHub. */
@@ -153,6 +158,8 @@ const reads = [
   "mako:routing-cluster-draft",
   "mako:rule-layers",
   "mako:remembered",
+  /** `Apexes.recall`: the lessons a Thread reads, found by its query; changes nothing. */
+  "mako:memory-recall",
   /** A GitHub owner's avatar, kept on disk once fetched: asking again reaches the same picture. */
   "mako:repo-avatar",
   /** A logo or icon file in a project's folder; reads a few directories, writes nothing. */
@@ -201,6 +208,7 @@ const reads = [
   "mako:read-file",
   "mako:capabilities",
   "mako:live-snapshot",
+  "mako:remote-fin",
   /** A Thread's children, a child's report or transcript, and a wait for the next report (`contracts/agent-tools.ts`). */
   "mako:agents-list",
   "mako:agents-read",
@@ -220,10 +228,13 @@ const reads = [
   /** A viewer's next packets of a simulator's screen: a repeat answered with the first answer loses nothing it can't redraw from the next key frame. */
   "mako:simulators-watch",
   "mako:live-context-breakdown",
+  /** What the model saw in a turn, read from the harness's record; changes nothing. */
+  "mako:model-trace",
   "mako:live-read",
   "mako:live-attach",
   "mako:live-locate",
   "mako:live-state",
+  "mako:live-fin",
   "mako:harness-availability",
   /** Answers from the host's readings; a re-read it starts behind the answer is idempotent. */
   "mako:harness-updates",
@@ -235,6 +246,8 @@ const reads = [
   /** Answers from memory: where this device listens directly, and what it carries there. */
   "mako:direct-routes",
   "mako:direct-routes-reading",
+  /** Reads this Mac's idle time and banner settings; tells the account nothing. */
+  "mako:notice-route",
   /** Reads every place's usage from the account; asked twice, read twice. */
   "mako:account-usage-places",
   /** Reads the account's machine time; asked twice, read twice. */
@@ -245,6 +258,7 @@ const reads = [
   "mako:checkout-refresh",
   "mako:checkout-refresh-log",
   /** How this device's Sessions stand in the account, as last read. */
+  "mako:review-sessions",
   "mako:sync-status",
   /** How this device's sync goes, from memory. */
   "mako:sync-readings",
@@ -270,6 +284,7 @@ const reads = [
   "mako:cloud-turn-on-check",
   /** May refresh the connection token, which another caller would have refreshed the same way. */
   "mako:cloud-devices",
+  "mako:cloud-history",
   "mako:cloud-browser-sessions",
   /** The account's shared Threads as it lists them. */
   "mako:shares",
@@ -370,9 +385,10 @@ const reads = [
   /** Reads a shell's output after a sequence; a repeat reads the same or more. */
   "mako:terminal-read",
   "mako:browser-control-status",
-  /** Lists tabs; changes nothing. */
   "mako:element-pick-targets",
-  /** Reads a pick's state; it is kept a minute after it ends, so a repeat reads the same outcome. */
+  "mako:element-pick-source",
+  "mako:element-pick-check",
+  /** A finished pick stays readable for a minute. */
   "mako:element-pick-wait",
   "mako:computer-permissions",
   "mako:computer-driver",
@@ -419,6 +435,10 @@ const replays = [
   "mako:storage-free",
   /** Sets the same low-disk switch. */
   "mako:storage-budget-set",
+  /** Only the outbox can start another preparation after a disconnect. A cancelled row must stay removed. */
+  "mako:cancel-prompt-files",
+  /** A verified range is written once and a completed upload never admits a prompt. */
+  "mako:prompt-upload",
   /** `LiveConversations.submit`: the request id; content is fingerprinted. */
   "mako:live-prompt",
   "mako:live-continue",
@@ -448,6 +468,7 @@ const replays = [
   "mako:automations-save",
   "mako:automations-delete",
   "mako:automations-enabled",
+  "mako:automations-elsewhere",
   /** Run now is settled by the caller's key: a repeat is the same occurrence, so the same run and Thread. */
   "mako:automations-run-now",
   /** A waiting occurrence is claimed once: a repeat finds it running, and answers with its run. */
@@ -485,12 +506,9 @@ const replays = [
   "mako:agents-cancel",
   /** The moved message's id names the one it becomes; a message already moved is withdrawn once. */
   "mako:agents-redirect",
-  /** The person's message to a Fin is settled by its request id: a repeat answers the first delivery. */
-  "mako:agents-direct",
+  // A Fin's owner may have changed since a lost reply. Never replay agents-direct or agents-respond.
   /** A task sent back goes under a key made from the handoff it answers: a repeat answers the first send. */
   "mako:apex-send-back",
-  /** The person's answer to a Fin's ask is settled by its request id: a repeat answers once. */
-  "mako:agents-respond",
   /** A move is settled by its id: a repeat is the same move. */
   "mako:agents-continue-next",
   /** A move is settled by its id: a repeat is the same move. */
@@ -501,12 +519,8 @@ const replays = [
   "mako:agents-switch-account",
   /** The way back is one move named by its reset: once back, a repeat finds nothing to do. */
   "mako:agents-go-back",
-  /** Cancelling a turn that has already stopped stops nothing. */
-  "mako:live-cancel",
   /** Stop waiting names the wait: one that already ended, or a newer one, is left as it is. */
   "mako:live-wait-stop",
-  /** Stopping a background task that has already ended stops nothing. */
-  "mako:live-stop-agent",
   /** Closing a closed conversation is a no-op. */
   "mako:live-close",
   /** Waking a conversation that is awake or already waking does nothing more. */
@@ -596,11 +610,6 @@ const replays = [
   "mako:cloud-carried-files-keep",
   /** The same word on the person's instruction files twice is one. */
   "mako:cloud-global-instructions-decide",
-  /** A variable written again with the same value, deleted again, or a project turned on again: the same end state. */
-  "mako:project-variables-write",
-  "mako:variables-put",
-  "mako:project-variables-remove",
-  "mako:project-variables-here",
   /** Asking for the snapshot to be made again while one is made is the same build. */
   "mako:environment-setup-rebuild",
   /** Connecting GitHub again with the same sign-in links the same GitHub user; a flow cancelled twice is gone. */
@@ -697,20 +706,8 @@ const replays = [
   "mako:thread-titles-import",
   /** Choosing a task's model a second time is the same choice. */
   "mako:utility-choice",
-  /** Saving the same harness order again leaves the same order. */
-  "mako:harness-order",
-  /** `FinDefaultsStore.choose`: the same choice for a harness saved twice is one choice. */
-  "mako:fin-default-choose",
-  /** `FinDefaultsStore.savePolicy`: the whole policy replaces the last, so saving it twice is saving it once. */
-  "mako:fin-policy-save",
-  /** `FinDefaultsStore.saveRoleRules`: the same words for a role saved twice are saved once. */
-  "mako:fin-role-rules-save",
-  /** `FinDefaultsStore.setLimit`: the same number saved twice is one choice. */
+  /** This device limit can repeat. Replaying account preferences, including other Fin settings, could reach a new sign-in. */
   "mako:fin-limit-set",
-  /** `FinDefaultsStore.setCeiling`: the same number saved twice is one choice. */
-  "mako:fin-ceiling-set",
-  /** `FinDefaultsStore.chooseRunOut`: the same choice made twice is made once. */
-  "mako:fin-on-run-out",
   /** `Telemetry.choose`: the same choice saved twice is one choice. */
   "mako:telemetry-choose",
   /** `ThreadWorktreeService.want`: stamps the project wanted and tops its spares up to a fixed count. */
@@ -737,10 +734,6 @@ const replays = [
   "mako:access-choose",
   /** `AccessChoiceStore.adopt`: takes only where no choice is made, so a repeat takes nothing. */
   "mako:access-adopt",
-  /** `PreferenceStore.set`: the same value again is the same preference in effect. */
-  "mako:preference-set",
-  /** `PreferenceStore.offer`: each preference is offered once, so a repeat offers nothing. */
-  "mako:preference-offer",
   /** `RecipeApprovals.approve`: approving the same text again leaves it approved. */
   "mako:recipe-approve",
   /** `PlanBuilds.record`: keyed by plan id, and a build no newer than the recorded one changes nothing. */
@@ -749,9 +742,9 @@ const replays = [
   "mako:plan-build-claim",
   /** `PlanBuilds.release`: the claim id; a released claim releases nothing. */
   "mako:plan-build-release",
-  /** `ElementPicks.start`: the pick id; a repeat answers with that pick's state. */
+  /** Starting again with the same id returns the original pick. */
   "mako:element-pick-start",
-  /** Cancelling a pick that has ended cancels nothing. */
+  /** Ended picks ignore cancellation. */
   "mako:element-pick-cancel",
   /** `Simulators.open`: the Thread that holds it opens it again; a booted simulator boots as it is. */
   "mako:simulators-open",
@@ -763,6 +756,10 @@ const replays = [
 
 export const readOnlyHostCalls: ReadonlySet<string> = new Set<string>(reads)
 export const replayableHostCalls: ReadonlySet<string> = new Set<string>(replays)
+
+/** The outbox follows these writes by receipt. Even a repeat under the original ID may reach a restored
+ * owner that no longer has the first receipt. Only a known refusal permits a second dispatch. */
+export const receiptOnlyOnLoss = new Set(["mako:move-hand-over", "mako:live-prompt", "mako:live-continue-turn", "mako:live-continue", "mako:live-action", "mako:live-start", "mako:live-transfer", "mako:live-edit-queued"])
 
 export function hostCallReplay(channel: string): HostCallReplay {
   if (readOnlyHostCalls.has(channel)) return "read"

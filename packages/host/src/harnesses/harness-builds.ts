@@ -6,94 +6,94 @@ export const HARNESS_BUILDS: HarnessBuilds = {
   "format": 1,
   "builds": {
     "claude": {
-      "version": "2.1.337",
+      "version": "2.1.351",
       "targets": {
         "darwin-arm64": {
-          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.337.tgz",
-          "sha256": "d85cd6c114191a9655018e6a8bbfd5a0e086a7b86029a676e73622c30dcfe8d8",
-          "size": 186567869,
+          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.351.tgz",
+          "sha256": "82a3c63d78dc4f7d01674f16efa130660efe1ebb8cb2f80571b886bf95710e03",
+          "size": 155572181,
           "archive": "tar.gz",
           "executable": "package/claude"
         },
         "darwin-x64": {
-          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.337.tgz",
-          "sha256": "085fee686d62645065ddac13370844de15408b8bf4acb1ecb0d0017feb549cec",
-          "size": 192480470,
+          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.351.tgz",
+          "sha256": "51a8dcd38f08354a82bf94da604b4fa03840d52f8e5da135d876d82d85e8fc5e",
+          "size": 154803233,
           "archive": "tar.gz",
           "executable": "package/claude"
         },
         "linux-x64": {
-          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.337.tgz",
-          "sha256": "c84566f0c5b307dea0c7acb44f1a6a2d0fd6850599e723dbebb100e99754f2fb",
-          "size": 196161342,
+          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.351.tgz",
+          "sha256": "7d72df0d196dffe6c0e42ef7f6f0398a8cecfb9b6f8b9d7947c72f26539c3ff8",
+          "size": 160965675,
           "archive": "tar.gz",
           "executable": "package/claude"
         },
         "linux-arm64": {
-          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/-/claude-agent-sdk-linux-arm64-0.3.337.tgz",
-          "sha256": "601a0656cc6454410606a93fc905d4f9d913e487c53bdf4c3a040b1857e94850",
-          "size": 194088945,
+          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/-/claude-agent-sdk-linux-arm64-0.3.351.tgz",
+          "sha256": "6f39c1c19ecf3f1b0af9cb0f9bda5a33d8ac162294b5e54499e48a2653fc7515",
+          "size": 165249664,
           "archive": "tar.gz",
           "executable": "package/claude"
         },
         "win32-x64": {
-          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.337.tgz",
-          "sha256": "57b2fc01f35e39a74301d9723290712cc28c6277937f58afc08b615747361689",
-          "size": 172577163,
+          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.351.tgz",
+          "sha256": "f54fb1c7d6353a3a24ad02fcf598c22798769b2724d15cb08497f038456892a7",
+          "size": 163785735,
           "archive": "tar.gz",
           "executable": "package/claude.exe"
         },
         "win32-arm64": {
-          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-arm64/-/claude-agent-sdk-win32-arm64-0.3.337.tgz",
-          "sha256": "936eeafde0e1b51b810039d4c752428baac8337134d4a266a77dae68f6302b34",
-          "size": 195224696,
+          "url": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-arm64/-/claude-agent-sdk-win32-arm64-0.3.351.tgz",
+          "sha256": "329cf35e954510d9205398c4bc53eb8652b0d73069e7b71deddead5bcd40385f",
+          "size": 164623380,
           "archive": "tar.gz",
           "executable": "package/claude.exe"
         }
       }
     },
     "codex": {
-      "version": "0.176.0",
+      "version": "0.178.0",
       "targets": {
         "darwin-arm64": {
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0-darwin-arm64.tgz",
-          "sha256": "c9bb2f2eb8be9413151785a33ad59665fb895cbcaff402d2f5c28fe72e07c2b8",
-          "size": 140782514,
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.178.0-darwin-arm64.tgz",
+          "sha256": "e373d2a57b44c972dc8083d9d722e53a0276528c7e0291f3b44de6ca019dbcf9",
+          "size": 144187423,
           "archive": "tar.gz",
           "executable": "package/vendor/aarch64-apple-darwin/bin/codex"
         },
         "darwin-x64": {
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0-darwin-x64.tgz",
-          "sha256": "44af779a44fe4287616d774b198e52574aeb35fb117968e1ebb479e3134d0565",
-          "size": 151646650,
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.178.0-darwin-x64.tgz",
+          "sha256": "ca38a599cc6c7b6543ad9c606ec01e4e10318279e84499e842ec1e1bdc7ff45c",
+          "size": 155586237,
           "archive": "tar.gz",
           "executable": "package/vendor/x86_64-apple-darwin/bin/codex"
         },
         "linux-x64": {
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0-linux-x64.tgz",
-          "sha256": "7ba73f8027b7e4b0b42b56dc9a9c5cad38aa74e5df1755903724e67dab34886f",
-          "size": 156147054,
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.178.0-linux-x64.tgz",
+          "sha256": "8e5bdc15a331b143e1c35863af855f29c1d420d97d5548906aa412a0ba3058ef",
+          "size": 159961158,
           "archive": "tar.gz",
           "executable": "package/vendor/x86_64-unknown-linux-musl/bin/codex"
         },
         "linux-arm64": {
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0-linux-arm64.tgz",
-          "sha256": "1db0092760a79dd444d0e11d412ed4a62d86130a5ba71018c97197896701a06b",
-          "size": 158270045,
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.178.0-linux-arm64.tgz",
+          "sha256": "634b235ced4f217344ba3a3a3d6ed21decdf41c87e9a0f59477ae87c9335950d",
+          "size": 162098182,
           "archive": "tar.gz",
           "executable": "package/vendor/aarch64-unknown-linux-musl/bin/codex"
         },
         "win32-x64": {
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0-win32-x64.tgz",
-          "sha256": "3f9b85f3370dee941099b05b14ce6b0c526c99ddd386ec5faee80273f6bef5b6",
-          "size": 165518071,
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.178.0-win32-x64.tgz",
+          "sha256": "f46df8a75169eb560dc97aad9d1d70dd25a485a92327d876e22920607ea4f440",
+          "size": 169649929,
           "archive": "tar.gz",
           "executable": "package/vendor/x86_64-pc-windows-msvc/bin/codex.exe"
         },
         "win32-arm64": {
-          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.176.0-win32-arm64.tgz",
-          "sha256": "9ceae9885d86947a5198ef5fa7970548216c3224c868a5341e3ca43acd07998c",
-          "size": 153898270,
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.178.0-win32-arm64.tgz",
+          "sha256": "52b47110f968fd667b787bea59e4fce7e119a3dca441d22f5c24851d5f2bf261",
+          "size": 157676187,
           "archive": "tar.gz",
           "executable": "package/vendor/aarch64-pc-windows-msvc/bin/codex.exe"
         }
@@ -147,52 +147,52 @@ export const HARNESS_BUILDS: HarnessBuilds = {
       }
     },
     "grok": {
-      "version": "1.0.106",
+      "version": "1.0.112",
       "targets": {
         "darwin-arm64": {
-          "url": "https://registry.npmjs.org/@xai-official/grok-darwin-arm64/-/grok-darwin-arm64-1.0.106.tgz",
-          "sha256": "34fc9831d6de468b35936462d5fa9629134e66b2c0254ccbbad54d76ae2a9f9e",
-          "size": 54131794,
+          "url": "https://registry.npmjs.org/@xai-official/grok-darwin-arm64/-/grok-darwin-arm64-1.0.112.tgz",
+          "sha256": "1a9a37e42cb1bdddf5f1bea94986976c1f258f4b6527c6c9f311997129b9a6fd",
+          "size": 53181094,
           "archive": "tar.gz",
           "executable": "package/bin/grok",
           "brotli": "package/bin/grok.br"
         },
         "darwin-x64": {
-          "url": "https://registry.npmjs.org/@xai-official/grok-darwin-x64/-/grok-darwin-x64-1.0.106.tgz",
-          "sha256": "a13d727c8bb79649c32e2582b19d7b6622b9460d39da3e5dbda2ff767b87c694",
-          "size": 60906101,
+          "url": "https://registry.npmjs.org/@xai-official/grok-darwin-x64/-/grok-darwin-x64-1.0.112.tgz",
+          "sha256": "2d3b03650acd8a685e0aa22a744d052d5a45c6c1359aec1f9b8ec479c80e9333",
+          "size": 59699269,
           "archive": "tar.gz",
           "executable": "package/bin/grok",
           "brotli": "package/bin/grok.br"
         },
         "linux-x64": {
-          "url": "https://registry.npmjs.org/@xai-official/grok-linux-x64/-/grok-linux-x64-1.0.106.tgz",
-          "sha256": "4b9fdbc926fcba0112d0f6c56ac793ee4b0949fcb7888a106134d6cd4d43d5e9",
-          "size": 58373639,
+          "url": "https://registry.npmjs.org/@xai-official/grok-linux-x64/-/grok-linux-x64-1.0.112.tgz",
+          "sha256": "1634ee6725e5e85458c53f0c1a54692c16f7a2f60920edd5b373d0c1c52c7881",
+          "size": 59980991,
           "archive": "tar.gz",
           "executable": "package/bin/grok",
           "brotli": "package/bin/grok.br"
         },
         "linux-arm64": {
-          "url": "https://registry.npmjs.org/@xai-official/grok-linux-arm64/-/grok-linux-arm64-1.0.106.tgz",
-          "sha256": "339584076595d9beb55929d751d5388216c3f32156d0e37c27230f9a301ef32b",
-          "size": 53327761,
+          "url": "https://registry.npmjs.org/@xai-official/grok-linux-arm64/-/grok-linux-arm64-1.0.112.tgz",
+          "sha256": "6024a474884e9bd193c8439c36c4ba03e207c0fc08df705e2649a51b746c5cdb",
+          "size": 54662802,
           "archive": "tar.gz",
           "executable": "package/bin/grok",
           "brotli": "package/bin/grok.br"
         },
         "win32-x64": {
-          "url": "https://registry.npmjs.org/@xai-official/grok-win32-x64/-/grok-win32-x64-1.0.106.tgz",
-          "sha256": "d4b9997403f71fdf4f59dc24096ba938a8758f38606e221d51efb90e7f665d83",
-          "size": 53813648,
+          "url": "https://registry.npmjs.org/@xai-official/grok-win32-x64/-/grok-win32-x64-1.0.112.tgz",
+          "sha256": "60786b39257e70ae2259282d17334eebb36f2d42a298d214aa5640b12fbbdb29",
+          "size": 55214339,
           "archive": "tar.gz",
           "executable": "package/bin/grok.exe",
           "brotli": "package/bin/grok.exe.br"
         },
         "win32-arm64": {
-          "url": "https://registry.npmjs.org/@xai-official/grok-win32-arm64/-/grok-win32-arm64-1.0.106.tgz",
-          "sha256": "18d55677ead29e4eb72569362a9300d01a142367e80765b30137697492b350db",
-          "size": 49698197,
+          "url": "https://registry.npmjs.org/@xai-official/grok-win32-arm64/-/grok-win32-arm64-1.0.112.tgz",
+          "sha256": "55aede9c71cb2a679c0b6f182b535cc732e24503cdcb3bdbae2584db07c3d952",
+          "size": 50871172,
           "archive": "tar.gz",
           "executable": "package/bin/grok.exe",
           "brotli": "package/bin/grok.exe.br"
@@ -200,98 +200,98 @@ export const HARNESS_BUILDS: HarnessBuilds = {
       }
     },
     "devin": {
-      "version": "3000.17.16",
+      "version": "3000.17.20",
       "targets": {
         "darwin-arm64": {
-          "url": "https://static.devin.ai/cli/3000.17.16/devin-3000.17.16-aarch64-apple-darwin.tar.gz",
-          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.17.16/devin-3000.17.16-aarch64-apple-darwin.tar.gz",
-          "sha256": "0aba8924136a5c7ed5eb88b7ea8961e10433061a4e8b4aa6bf8cf9dba2caa54f",
-          "size": 87624551,
+          "url": "https://static.devin.ai/cli/3000.17.20/devin-3000.17.20-aarch64-apple-darwin.tar.gz",
+          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.17.20/devin-3000.17.20-aarch64-apple-darwin.tar.gz",
+          "sha256": "3d3d5e31f123eaa31f856cd4eeefa4ebf924642ccc58ad199ba2dc39d8337bce",
+          "size": 87739842,
           "archive": "tar.gz",
           "executable": "bin/devin"
         },
         "darwin-x64": {
-          "url": "https://static.devin.ai/cli/3000.17.16/devin-3000.17.16-x86_64-apple-darwin.tar.gz",
-          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.17.16/devin-3000.17.16-x86_64-apple-darwin.tar.gz",
-          "sha256": "dd48025245de332a6b41798ce92229fa1ac19c788286f10ab77f6d1c48b24c35",
-          "size": 95817829,
+          "url": "https://static.devin.ai/cli/3000.17.20/devin-3000.17.20-x86_64-apple-darwin.tar.gz",
+          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.17.20/devin-3000.17.20-x86_64-apple-darwin.tar.gz",
+          "sha256": "763534d55761bf8b6587f38acb21fca0dcbd4029c950d2af428d7229b05fb811",
+          "size": 95746194,
           "archive": "tar.gz",
           "executable": "bin/devin"
         },
         "linux-x64": {
-          "url": "https://static.devin.ai/cli/3000.17.16/devin-3000.17.16-x86_64-unknown-linux.tar.gz",
-          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.17.16/devin-3000.17.16-x86_64-unknown-linux.tar.gz",
-          "sha256": "5cba0c2d804949ef864fc6933efd61fddfd0b413fbc4d66e8c9a966895f6b9f1",
-          "size": 96386905,
+          "url": "https://static.devin.ai/cli/3000.17.20/devin-3000.17.20-x86_64-unknown-linux.tar.gz",
+          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.17.20/devin-3000.17.20-x86_64-unknown-linux.tar.gz",
+          "sha256": "a78743a1469192f4d747a6bda4b20781b86d1c7820a4f85012eccb0e11edec18",
+          "size": 96408876,
           "archive": "tar.gz",
           "executable": "bin/devin"
         },
         "linux-arm64": {
-          "url": "https://static.devin.ai/cli/3000.17.16/devin-3000.17.16-aarch64-unknown-linux.tar.gz",
-          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.17.16/devin-3000.17.16-aarch64-unknown-linux.tar.gz",
-          "sha256": "1e79ca5f3ecb7d122c701d26d5dfd61fa43d1d5e831e83c6726c5e2a0f997cde",
-          "size": 89861699,
+          "url": "https://static.devin.ai/cli/3000.17.20/devin-3000.17.20-aarch64-unknown-linux.tar.gz",
+          "mirror": "https://github.com/Verbiflow/mako/releases/download/harness-builds-devin-3000.17.20/devin-3000.17.20-aarch64-unknown-linux.tar.gz",
+          "sha256": "5d029c66ba12c87b300fb3b5b1635959a1afde421f2e7925d2857cf770a63125",
+          "size": 89875022,
           "archive": "tar.gz",
           "executable": "bin/devin"
         },
         "win32-x64": {
-          "url": "https://static.devin.ai/cli/3000.17.16/devin-3000.17.16-x86_64-pc-windows.zip",
-          "sha256": "4916696dc8989435c90a2d2693647ec6ab5aad34830756d796414d60ad5ed74a",
-          "size": 95857503,
+          "url": "https://static.devin.ai/cli/3000.17.20/devin-3000.17.20-x86_64-pc-windows.zip",
+          "sha256": "391af17a0170fa762a4fce52164c5c468ed417543787d83e0c21a09a2e8903b7",
+          "size": 95843670,
           "archive": "zip",
           "executable": "bin/devin.exe"
         },
         "win32-arm64": {
-          "url": "https://static.devin.ai/cli/3000.17.16/devin-3000.17.16-aarch64-pc-windows.zip",
-          "sha256": "7e673fb6f7024b6adaa0f7d7d0c5b4e59e9859cd3470a543f1414fd95963a71f",
-          "size": 85921826,
+          "url": "https://static.devin.ai/cli/3000.17.20/devin-3000.17.20-aarch64-pc-windows.zip",
+          "sha256": "36330230966fd1eee74691f506da16080544a77bce8af206e621cc99e13fbd8e",
+          "size": 85794770,
           "archive": "zip",
           "executable": "bin/devin.exe"
         }
       }
     },
     "antigravity": {
-      "version": "1.5.28",
+      "version": "1.5.32",
       "targets": {
         "darwin-arm64": {
-          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-arm/cli_mac_arm64.tar.gz",
-          "sha256": "ea9343acb68580aa320251fc4d9573fcea11d88871b7f0fb55e42037650941ca",
-          "size": 93174706,
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-6473668667244544/darwin-arm/cli_mac_arm64.tar.gz",
+          "sha256": "635d63a0ef40890a9f5ed2079278925e3de568ae543e777309ead23b33699c82",
+          "size": 102872311,
           "archive": "tar.gz",
           "executable": "antigravity"
         },
         "darwin-x64": {
-          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/darwin-x64/cli_mac_x64.tar.gz",
-          "sha256": "ef2d68f91b503eef46546019098a23e657caf8156b714ae30d49d30b055a9271",
-          "size": 99916397,
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-6473668667244544/darwin-x64/cli_mac_x64.tar.gz",
+          "sha256": "788ffe1d0044d2b927a3764d51abbc60d2a03cb45882489d4f149dfd473db992",
+          "size": 110043302,
           "archive": "tar.gz",
           "executable": "antigravity"
         },
         "linux-x64": {
-          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-x64/cli_linux_x64.tar.gz",
-          "sha256": "b648a39bbab6d15c9b8516395cc59a14e39ae6c3ead23dc7f9d98cfe37371613",
-          "size": 112123323,
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-6473668667244544/linux-x64/cli_linux_x64.tar.gz",
+          "sha256": "e27ebe5049e0dd31d5d7340ac02375e15cacc892e879050343ad2446ffb35a5b",
+          "size": 126349382,
           "archive": "tar.gz",
           "executable": "antigravity"
         },
         "linux-arm64": {
-          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/linux-arm/cli_linux_arm64.tar.gz",
-          "sha256": "5080e164544c0fd2f94bb2734e8a510d93793f0d7f0a58e62e5b9542540d7479",
-          "size": 102150569,
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-6473668667244544/linux-arm/cli_linux_arm64.tar.gz",
+          "sha256": "81645d3773b58e47a172b714110cc86ac98ff3533d60bd6169b736234817fa32",
+          "size": 115834273,
           "archive": "tar.gz",
           "executable": "antigravity"
         },
         "win32-x64": {
-          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/windows-x64/cli_windows_x64.exe",
-          "sha256": "6d37dca0411c925695687eadc38aa414693fa4ac6f8d91db82b768c2dd600b02",
-          "size": 291474168,
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-6473668667244544/windows-x64/cli_windows_x64.exe",
+          "sha256": "bf14c83056131bbb96e0c33ce2596483664cfe94cd3702744f1644f41280902a",
+          "size": 310732544,
           "archive": "file",
           "executable": "agy.exe"
         },
         "win32-arm64": {
-          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-5974023193100288/windows-arm/cli_windows_arm64.exe",
-          "sha256": "34c601ae6ee7e6eca0d6ae94090b77b2f12db75e3c6ae5868fda128e5335c774",
-          "size": 273697136,
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-6473668667244544/windows-arm/cli_windows_arm64.exe",
+          "sha256": "04dcd41f2356e2ce9f63b1735ea1f2c325dace717b5c1bbaa5666030db88baa0",
+          "size": 291925352,
           "archive": "file",
           "executable": "agy.exe"
         }

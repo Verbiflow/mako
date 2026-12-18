@@ -69,28 +69,6 @@ export function withPin(list: readonly ModelEntry[], entry: Required<ModelEntry>
   return [...list, { harness: entry.harness, model: entry.model }]
 }
 
-/**
- * `list` with `pins` (a window's loadout from before this list) merged in, in their own order, each after its
- * harness's first row and after the pin before it, so the harness order the person chose stays as it was. A pin that's
- * the harness's default already (`isDefault`), or in the list, isn't added again.
- */
-export function withPins(list: readonly ModelEntry[], pins: readonly Required<ModelEntry>[], isDefault: (pin: Required<ModelEntry>) => boolean): ModelEntry[] {
-  const next = [...list]
-  let after = -1
-  for (const pin of pins) {
-    const first = next.findIndex((entry) => entry.harness === pin.harness)
-    if (first < 0 || isDefault(pin) || next.length >= MODEL_ORDER_MAX) continue
-    const held = next.findIndex((entry) => sameEntry(entry, pin))
-    if (held >= 0) {
-      after = Math.max(after, held)
-      continue
-    }
-    after = Math.max(after, first) + 1
-    next.splice(after, 0, { harness: pin.harness, model: pin.model })
-  }
-  return next
-}
-
 /** `list` with the row at `from` moved to `to`. */
 export function movedEntry(list: readonly ModelEntry[], from: number, to: number): ModelEntry[] {
   const next = [...list]

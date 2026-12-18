@@ -1,3 +1,4 @@
+import type { DispatchHost } from "./dispatch-origin.js"
 import type { Git } from "@mako/git"
 import type { HeldRedaction } from "@mako/sessions/held-redaction"
 import type { Admission } from "../base/admission.js"
@@ -37,7 +38,7 @@ import type {
   ConversationTools,
   WriteHolds,
 } from "../harnesses/index.js"
-import type { ControlInstructions, ControlSaid } from "./control-cadence.js"
+import type { ControlInstructions, ControlSaid, ReminderCadence } from "./control-cadence.js"
 import type { RoleRuleLines } from "../contracts/fin-tuning.js"
 import type { LiveJournal } from "./live-journal.js"
 import type { JournalReclaims } from "./journal-reclaim.js"
@@ -91,7 +92,7 @@ export interface Resident {
   folderRemake?: { path: string; why: string; project?: string }
   closing?: boolean
   closeOperation?: Promise<void>
-  checkpointing?: boolean
+  checkpointing?: Set<Promise<void>>
   /**
    * A checkpoint is reading the workspace's live files, before its read is fixed (`LiveCheckpoints.reading`): the part of
    * `checkpointing` that what the person sends into a running turn waits for.
@@ -153,6 +154,8 @@ export interface Resident {
   /** When this ready provider became eligible to leave the bounded warm pool. */
   idleSince?: number
   idleTimer?: ReturnType<typeof setTimeout>
+  /** The person started writing. Pressure gives them the same idle window as the timer. */
+  composing?: boolean
   /** Intentional transport teardown; prompts accepted during it wake afterwards. */
   hibernating?: Promise<void>
   /**
@@ -172,6 +175,10 @@ export interface Resident {
    * wider one the session is leaving.
    */
   modeChanging?: number
+  /** Drivers may await a session lease before they can interrupt it. No successor may start in that interval. */
+  cancelling?: number
+  /** Changes even when the next dispatch ends before an earlier Stop gets its answer. */
+  lastDispatch?: string
   /** One coalesced resume for every prompt that arrives while hibernated. */
   waking?: Promise<void>
   /** At most one automatic account reopen for an input proven unsent. */
@@ -221,6 +228,8 @@ export interface Resident {
    * or rewinds its history and when a send fails, so the next prompt carries them all again.
    */
   controlSaid?: ControlSaid
+  /** Only the answer to this dispatch may advance the receipt. */
+  pendingNote?: { attemptId: string; generation: number; said: ControlSaid }
 }
 
 
@@ -241,7 +250,7 @@ export function noteStartedWith(resident: Resident, bindingId: string, cwd: stri
 /** A launch's native routing (`ProviderStartOptions.nativeRouting`): only a Thread given Mako's tools has `agents_start` to route to. */
 export function launchRouting(dependencies: Pick<Dependencies, "agents">, session: string, tools: ConversationTools | undefined): (() => RoutedThread) | undefined {
   const agents = dependencies.agents
-  if (!tools || !agents) return undefined
+  if (!tools?.makoUrl || !agents) return undefined
   return () => ({ role: agents()?.leadsFins(session) ? "lead" : "thread" })
 }
 
@@ -308,6 +317,8 @@ export interface ConversationChildren {
   startRetries?(conversation: string): readonly string[]
   /** Whether a move of its Apex takes this Fin's record with it (`Agents.carried`): then it holds no release. */
   carried?(child: string): boolean
+  /** When the last window's current look lapses. */
+  watchedUntil?(conversation: string): number | undefined
   /** The conversation's Fins as roster entries, the same array until one of them changes. */
   roster(conversation: string): readonly import("../contracts/native-agents.js").NativeAgent[]
   /** The conversation's armed wait as its waiting line reads (`turnWaitLine`), the same object until it changes. */
@@ -315,21 +326,23 @@ export interface ConversationChildren {
   /** Whether the conversation hears its Thread's Fins move: its Thread's newest Session's. Its Fins hold no other. */
   showsFins?(conversation: string): boolean
   /** Stops one of them, by its Thread: false when it isn't the conversation's or has nothing running. */
-  stopChild(conversation: string, child: string): Promise<boolean>
+  stopChild(conversation: string, child: string, stopId: string): Promise<boolean>
   /** One of the conversation's requests settled. */
   settled(conversation: string, request: string): void
   /** The live engine stamped activity in the conversation (`Resident.activityAt`): output, a step. Called for every stamp, so it must cost next to nothing. */
   active?(conversation: string): void
   /** Its harness took input: a message as its turn, or a steer into the turn it runs. */
-  inputDelivered?(conversation: string, input: Pick<LiveRequest, "id" | "text" | "actor"> & Partial<Pick<LiveRequest, "digest" | "continues" | "goal">>, delivery: "turn" | "steer"): void
+  inputDelivered?(conversation: string, input: Pick<LiveRequest, "id" | "text" | "actor"> & Partial<Pick<LiveRequest, "digest" | "continues" | "goal" | "preserveQuestions">>, delivery: "turn" | "steer"): void
   /** Whether the conversation's Thread leads Fins (`Agents.leadsFins`). */
   leadsFins(conversation: string): boolean
   /** The person's front door, or the precedence of newer instructions that overtook an agent's queued message. */
-  frontDoor(conversation: string, request: Pick<LiveRequest, "actor"> & Partial<Pick<LiveRequest, "id">>, includeGuidance?: boolean, whole?: boolean, forgot?: boolean): string[]
+  frontDoor(conversation: string, request: Pick<LiveRequest, "actor"> & Partial<Pick<LiveRequest, "id">>, includeGuidance?: boolean, whole?: boolean, forgot?: boolean, reminders?: ReminderCadence): string[]
   /** The person's standing rules the conversation reads, as standing lines of Mako's note by name (`roleRuleLines`). */
   ruleLines(conversation: string): RoleRuleLines & import("../contracts/apexes.js").ApexStandingLines
   /** Whether a turn of the conversation a usage limit cut may go on now: a Fin's takes a place as anything else does. */
   mayWake?(conversation: string): boolean
+  /** Hold a local Fin's automatic restart until it has a place. */
+  deferRestart?(conversation: string, resume: () => void): boolean
   /**
    * At a request's handoff: whether a message Mako sent a Fin by itself (a pull request's outcome) still holds. False
    * refuses it with nothing sent; any other request is always admitted.
@@ -352,6 +365,11 @@ export function launchAccount(resident: Resident, harness: string): () => string
   }
 }
 export interface Dependencies {
+  /** A live stream on another device. Reading the saved history alone never holds a process. */
+  watchedElsewhere?(id: string): boolean
+  terminalActiveUntil?(id: string): number | undefined
+  /** Other work sharing this provider's checkout or machine. */
+  workspaceBusy?(id: string, cwd: string): boolean
   /** The person's variables' values this host holds: hidden in every update a conversation takes (`LiveEvents.take`). */
   heldRedaction?(): HeldRedaction | null
   /** The models a harness offers as its catalog last read them; undefined while it hasn't been read. */
@@ -523,6 +541,10 @@ export interface Dependencies {
    * run as before and carry no Thread identity.
    */
   threads?: ThreadStore
+  dispatchHost?(): DispatchHost
+  /** Only a fresh launch can establish the account that may publish a local journal. */
+  publicationOwner?: () => string | undefined
+  checkWebStart?(source: NonNullable<LiveStartOptions["webSource"]>, cwd: string, beside: boolean): Promise<void>
   /**
    * Whether the account this binding's process runs on is being removed: the
    * session then lets go of it as soon as it is idle. Called on every idle
@@ -559,7 +581,7 @@ export interface Dependencies {
    * conversation was let go: whatever outside the host's records holds its
    * entries (the history reader's views) holds the paged ones, or lets them go.
    */
-  historyPaged?(id: string): void
+  historyPaged?(id: string, unchanged?: LiveSnapshot): void
   historyReleased?(id: string): void
   /** Conversation `id` was read into memory: a view read where its journal lies (`ColdJournal`) is let go. */
   historyLoaded?(id: string): void
@@ -605,8 +627,11 @@ export interface LiveAccess {
   request(id: string, requestId: string): LiveRequest | undefined
   /** Keeps a new conversation, its journal already written. */
   add(resident: Resident): void
+  /** Fill a missing page solely from the whole record the journal already names. */
+  restoreBase(resident: Resident, base: ThreadPage): void
   control(resident: Resident): ConversationControl
-  flush(resident: Resident): void
+  /** A checkpoint can release its move hold after the journal commits and before readers see the batch. */
+  flush(resident: Resident, committed?: () => void): void
   /**
    * Its work may have moved without a write (a checkpoint released, a start or a close settled, a driver let go): the
    * account's row of it hears so (`Dependencies.workMoved`) when its work's status did move.
@@ -625,11 +650,10 @@ export interface LiveAccess {
   snapshot(id: string): LiveSnapshot | null
   summaries(): LiveSummary[]
   actor(explicit?: Actor): Actor | undefined
-  register(snapshot: LiveSnapshot, actor: Actor | undefined): void
+  register(snapshot: LiveSnapshot, actor: Actor | undefined, creator?: string, registeredThread?: string): void
   markPurpose(conversationId: string, purpose: StartPurpose, options: LiveStartOptions): void
   /** The name a new Thread was started under, kept as its own (`LiveThreads.markTitle`). */
   markTitle(conversationId: string, title: string): void
-  markParent(conversationId: string, parent: import("../contracts/agents.js").ChildStart): void
   markApex(conversationId: string, apex: import("../contracts/apexes.js").ApexStart): void
   markApiRun(conversationId: string, bound: import("@mako/protocol/device-runs").ApiRunBound): void
   startingSession(session: string): string
@@ -649,6 +673,7 @@ export interface LiveAccess {
     bindingId: string,
     start: () => Promise<LiveSessionState>
   ): Promise<LiveSessionState>
+  driverAttachments(attachments: PromptAttachment[]): Promise<PromptAttachment[]>
   /** `key`: the request the attachments were held for ahead of this (`LiveAssets.hold`), whose kept files are taken. */
   retainAttachments(attachments: PromptAttachment[], key?: string): PromptAttachment[]
   /** Keep a request's attachments off this turn, for `retainAttachments` under the same key. */

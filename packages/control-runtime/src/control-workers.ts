@@ -93,15 +93,17 @@ export class ControlWorker {
         "Local Control is off for this task: this Mako host is older than the Local Control code on disk. Restart Mako to load it; no action was dispatched.",
         "not-dispatched"
       )
+    if (this.stopping || this.gone || !this.child.connected)
+      throw new ControlFault("session-closed", "Local Control ended during startup.", "not-dispatched")
     const ready = this.until("ready", (reply) => reply.kind === "ready" || undefined)
     if (wantNative) this.child.on("message", (raw: Serializable) => {
       const asked = DesktopWorkerReplySchema.safeParse(raw)
-      if (!asked.success || asked.data.kind !== "native-wanted") return
+      if (this.stopping || !asked.success || asked.data.kind !== "native-wanted") return
       const { id } = asked.data
       void wantNative()
         .catch((error: Error): NativeAnswer => ({ refused: `The desktop for computer use couldn't be started: ${error.message.slice(0, 400)}` }))
         .then((answer) => {
-          if (!this.gone && this.child.connected) this.child.send({ kind: "native-answer", id, answer }, () => {})
+          if (!this.stopping && !this.gone && this.child.connected) this.child.send({ kind: "native-answer", id, answer }, () => {})
         })
     })
     if (onWindows()) {
@@ -171,15 +173,18 @@ export class ControlWorker {
 }
 
 /**
- * Where tasks get their workers. The first task that uses the computer waits
- * for one to load; from then on one loaded spare waits for the next, refilled
- * after each is taken and stopped after `quietMs` without one being taken.
+ * Only a session still waiting for its first call can take a spare. Warm one
+ * while another session is serving calls. A worker belongs to its session
+ * from the moment it is taken, even while it loads.
  */
 export class ControlWorkers {
   /** The pool owns cleanup policy, including sessions that borrow its workers. */
   readonly cleanup: ControlCleanupPolicy
   /** The engine this process loaded, hashed as the pool is made; a worker that loaded other code is newer. */
   readonly build: Promise<string>
+  private readonly waiting = new Set<string>()
+  private readonly serving = new Set<string>()
+  private readonly retiring = new Set<Promise<void>>()
   private spare: ControlWorker | undefined
   private launchesSwept: Promise<void> | undefined
   private quiet: NodeJS.Timeout | undefined
@@ -218,38 +223,63 @@ export class ControlWorkers {
     return this.spare ? this.spare.loaded.then(() => {}, () => {}) : Promise.resolve()
   }
 
-  take(): ControlWorker {
-    if (this.closed) throw new Error("Local Control supervisor is closing")
-    const worker = this.spare ?? this.spawn()
-    this.spare = undefined
-    if (this.options.spare) {
-      void worker.loaded.then(() => this.refill(), () => {})
-      clearTimeout(this.quiet)
-      this.quiet = setTimeout(() => {
-        const idle = this.spare
-        this.spare = undefined
-        this.quiet = undefined
-        void idle?.stop()
-      }, this.options.quietMs)
-      this.quiet.unref()
-    }
-    return worker
+  /** The launch can now receive its first connection. */
+  listening(session: string): void {
+    if (!this.options.spare || this.closed) return
+    this.waiting.add(session)
+    this.refill()
   }
 
-  close(): Promise<void> {
+  take(session: string): ControlWorker {
+    if (this.closed) throw new Error("Local Control supervisor is closing")
+    this.waiting.delete(session)
+    return this.detachSpare() ?? this.spawn()
+  }
+
+  /** A successful bind is evidence of use. Loading or failing to bind isn't. */
+  bound(session: string): void {
+    if (!this.options.spare || this.closed) return
+    this.serving.add(session)
+    this.refill()
+  }
+
+  ended(session: string): void {
+    this.waiting.delete(session)
+    this.serving.delete(session)
+    if (!this.waiting.size || !this.serving.size) this.retireSpare()
+  }
+
+  async close(): Promise<void> {
     this.closed = true
+    this.retireSpare()
+    await Promise.all(this.retiring)
+  }
+
+  private detachSpare(): ControlWorker | undefined {
     clearTimeout(this.quiet)
+    this.quiet = undefined
     const spare = this.spare
     this.spare = undefined
-    return spare ? spare.stop() : Promise.resolve()
+    return spare
+  }
+
+  private retireSpare(): void {
+    const spare = this.detachSpare()
+    if (!spare) return
+    // A new session can arrive before this child exits. Never lend it a stopping worker.
+    const stopped = spare.stop()
+    this.retiring.add(stopped)
+    void stopped.then(() => this.retiring.delete(stopped))
   }
 
   private refill(): void {
-    if (this.closed || this.outdated || this.spare || !this.quiet) return
+    if (this.closed || this.outdated || this.spare || !this.waiting.size || !this.serving.size) return
     const spare = this.spawn()
     this.spare = spare
+    this.quiet = setTimeout(() => this.retireSpare(), this.options.quietMs)
+    this.quiet.unref()
     void spare.exited.then(() => {
-      if (this.spare === spare) this.spare = undefined
+      if (this.spare === spare) this.detachSpare()
     })
   }
 
@@ -258,10 +288,7 @@ export class ControlWorkers {
     void Promise.all([worker.loaded, this.build]).then(([loaded, own]) => {
       if (loaded === own) return
       this.outdated = true
-      if (this.spare === worker) {
-        this.spare = undefined
-        void worker.stop()
-      }
+      this.retireSpare()
     }, () => {})
     return worker
   }

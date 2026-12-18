@@ -2,6 +2,37 @@
 
 This page holds @mako/git, worktrees, attribution, Changes and pull requests. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
 
+## The checkout on screen
+
+Run, Changes and the composer read the repository selected in the open Session’s Git status.
+Each member of a project worktree starts with the same branch name, but Git can switch or
+rename one independently. The worktree record identifies the checkout for actions. Only the
+selected repository’s status names its current branch or detached commit. The merge command
+uses the recorded branch, so the window only offers that merge while the names agree.
+
+A paired Session needs the owner’s status for this opening, even when another computer has
+the same folder path. A saved conversation or a failed read cannot supply a current branch.
+The checkout menu on a paired desk can copy the owner’s path and branch name. The composer
+for a new Thread still describes where it will start.
+
+After a checkout is removed, Mako looks up its remembered root from the session folder
+upwards. This keeps a nested repository under its own project. Windows drive paths match
+with either separator and regardless of case. Only whole folder names match.
+The host and window share `checkoutKey` and `nearestCheckout` in `contracts/worktree-paths.ts`.
+Lookup visits the path's ancestors regardless of how many checkouts are recorded.
+The extended drive spelling used to group project headings stays separate from checkout
+identity. Cleanup uses native containment in `base/real-folders.ts` and checks physical
+folders before removal. Another drive is always outside.
+
+Windows can report a watch error alone when Git removes a worktree. Mako reads
+HEAD once more and reports any change to every folder using that checkout.
+The next request establishes a new watch without background retries.
+
+The working tree counts uncommitted files. The up arrow counts commits ahead of the branch’s
+upstream and requires an upstream. Branch review counts commits and files from the comparison
+base through the working tree. A clean working tree can have a large branch review, even when
+a squash has put the same content on the target branch.
+
 ## Git
 
 Every Git process Mako starts goes through `@mako/git` (`packages/git`, no Electron imports). Its `Git` class is the one spawner, and the package holds no state outside it: each host makes one in `createHost` (`hostGit`) and hands it to everything that runs Git, and a test makes its own. `run` strips repository variables (`REPOSITORY_VARIABLES`) and sets `GIT_TERMINAL_PROMPT=0` and `LC_MESSAGES=C`, and it applies timeouts, byte caps and allowed exit codes. A read (`read: true`) adds `--no-optional-locks` and takes one of the instance's six read slots; an idle one (`idle: true`) leaves two of them to reads someone waits on, and after `IDLE_READ_WAIT_MS` may take one of those two, one at a time and never ahead of a waiting read, so it can't starve. A `status` is always a read. `git diff` of the working tree rewrites the index whatever `--no-optional-locks` says, so one that only counts lines takes `NO_INDEX_REFRESH`. What sits in Git's own files (HEAD, a ref, the repository's `config`) is read from them (`files.ts`: `storedRef`, `parseGitConfig`), not asked of a process, and a folder Git said is in no repository isn't asked about again until a `.git` is above it (`Repositories`). `background: true` runs below agents through the `background` hook `hostGit` gives the instance. Stopping the host closes it (`git.close()`), which closes every repository it opened. A failure is a `GitError` whose `kind` (`not_repository`, `local_changes`, `conflicts`, `rejected`, `auth`, `moved`, …) is what callers branch on, never stderr text. Don't spawn `git` anywhere else; add the operation to the package. Worktree orchestration (`thread-worktrees.ts`, spares, `worktree-carry.ts` with APFS clonefile) is Mako's product logic in `packages/host/src/workspaces/`, on the package's runner. A Thread's checkout is of its project: started in a folder that holds several repositories without being one, it's a folder mirroring that project with a worktree of each repository inside, on one branch (`createProject`). Every new checkout also gets the project's instruction files Git doesn't check out, recipe or not, under the carry's grants (`INSTRUCTION_CARRY`): ignored ones at any depth (`CLAUDE.local.md`, `AGENTS.local.md`, an ignored `.cursor/rules`) and a project folder's own beside its repositories (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.claude/rules`). A Fin started in a worktree is told in its brief which instruction files the checkout it's made from changed and didn't commit (`instructionEdits`, `instructionEditsLine`), to read there; they're never copied in, where it would commit them. The store keeps one `thread_worktrees` row per Thread and the repositories in `thread_worktree_repositories`; review, update, merge and the Git panels stay per repository, while removal and moving changes take the checkout whole. Which repositories a project folder holds is `projectRepositories` (folders with a `.git`, never one inside another repository, a second checkout of one already listed left out, at most 12); a Thread's start, its spares and the Changes panel all use that walk, so don't find repositories another way. A project's spare is one folder mirroring it with a locked worktree of each repository, claimed only when it holds exactly the repositories the folder has now, and placed by renaming the folder and `git worktree repair` in each repository. Settings › Worktrees lists checkouts (`worktreeCheckouts`), not repositories' worktrees.
@@ -10,9 +41,19 @@ A move into a Thread's worktree takes only the Thread's own uncommitted changes 
 
 What a turn changed has one source: the attribution journal, keyed by the request the turn answers (`LiveRequest.id` is the `turn` on every activity mark and entry; the harness's own run id rides along as `run`, metadata only). When a request's turn ends, `LiveTurnChanges` marks it `pending`, counts it from the journal once every change heard is in (`settling`), and again once the journal settles them (`settled`), into `LiveRequest.changes` (`contracts/turn-changes.ts`, `queries.ts` `turnChanges`: per file, first entry's before to last entry's after, each line counted for its last writer, the Thread's own apart from what only might be its). A count reads the journal a step at a time (`countingTurn`, run in slices, one count at a time), through the newest entry when it began: read at once it held the host's loop over a second (`test:attribution-holds`). Which roots are idle is read from what the journal keeps as it writes, a row a root and a row a folder by triggers (`JournalStore.recency`); a journal from before those is read once, in slices, and the same test holds that reading. The journal keeps 14 days, the window stored content already had: the hourly collection also drops, a short transaction at a time, the entries, calls, turn counts, footprints, commits' line writers and gaps past it (`LaptopTracker.prune`), keeping every entry an uncommitted line or file needs and everything of a Thread worked in since, and notes a Thread whose records went (`pruned_threads`), so a window reads "no longer kept" rather than "changed nothing" (`test-attribution-retention.ts`). The same record is kept beside the entries (`turn_changes`). The line under an answer, its file links' "Changed in this answer" and "Changes made by the thread" (the sum of those records) all read it, so they agree, and a reopened conversation reads the stored record instead of counting again. A turn from before the record falls back to its checkpoints. The work summary counts steps ("made 2 edits"), never files. What Git put back (a checkout, pull, rebase, reset or stash no call named the file for) is journaled with `git` set, or not at all when a file holds exactly the new commit's content; no turn, "changes made", others' count, rewind writer, move or `worktree_status` share counts it, and a version Git puts back keeps the writers it had (a whole file's, too: `lastEntry`). A change a rescan finds after lost events is placed by its file's modification time: content older than the gap names nobody, and a file the journal holds as created though HEAD has it as it is (a commit took it before the journal read it) is settled as clean on the next start or rescan (`settleCommitted`). A Fin's roster entry on its Apex is no background work of the Apex's: the Fin is a Thread of its own, and its Sessions mark their own work. A call's exact bounds from a harness's hooks (`harnesses/call-bounds.ts`) go through `LiveActivity.bounds`, under the same request-keyed turn as the call's marks, so the journal has one record of each call.
 
-Changes › Turn reviews any turn of the open conversation, live or reopened (`conversations/live-turn-review.ts`). Its files are the request's record; each diff is the turn's checkpoints when both were saved, else the journal's versions either side of the turn's entries, so Review on the turn line works without checkpoints, and a conversation nobody has open is read from its journal without loading it (`storedRequest`). Who wrote each changed line comes from the same walk the record counts with (`attribution/line-walk.ts`, `turn-lines.ts`), as runs per side (`mako:live-turn-writers`), drawn in the diff's annotation slot only where another writer shares a change block; "Only this thread's lines" redraws each diff with every other writer's change on both sides. "Undo this turn" (and "undo this thread") takes the scope's own lines back out of the files as they are now and puts back the lines it removed, keeping everyone else's; a stretch someone edited on top of since, or where a writer put back a line the scope removed, is left whole and named; what Git or Mako wrote is nobody's and stays. It's refused while a turn or background work runs in the checkout (the journal's open activity, on any host, and this host's own runs), and when the files changed after the preview (`token`). It writes with the move's writer (`rewriteInPlace` in `worktree-move.ts`): every version stored, the checkout kept under `refs/mako/moves/<id>` for 14 days, the plan saved in `<conversations>/undos`, each file checked and renamed into place, then read back; a failure puts every file back, and a host that dies mid-write finishes or undoes it on the next start (`resumeMove`). The index is left as it is. Rewind stays the whole-workspace restore. `scripts/test-turn-review.ts` covers it, and `scripts/turn-review-screenshots.mjs` draws it.
+Changes in Review reads up to four files at once, as their headers come into view. A new status retires the previous reads even when the paths and line counts match. A file still on screen waits behind its old read just once, then reads the latest contents. Viewed follows those contents. A turn’s diff is selectable as soon as the text is ready. Its writers can arrive later without moving the lines or changing what is selected. Press the writers button on a shared file to show or hide the names under their lines.
 
-Line comments on a diff go both ways and are the host's (`git/diff-comments.ts`, `contracts/diff-comments.ts`): one file per owner under `<data root>/diff-comments`, a conversation's (`c-<id>.json`) on the host running it, so a cloud Thread's are on its machine and reached through the conversation's routing (`diffCommentConversation`), and a folder's (`f-<hash>.json`), the person's notes on a diff with no conversation on screen, which stay on that device and are refused to a gateway caller. Each keeps the line's anchor as the Changes pane always did (the repository root, the path in it, the line and side, its code and base) with who wrote it (`by`: the person, or an agent by its harness), `resolved` and replies. They're read when a window or an agent asks, never on a turn's way; a window's change (`mako:diff-comment-write`) is settled by the ids it names, and one that changed something is written whole through a temporary file and said as `diff-comments-changed`. A window reads the comments of the Session a review names, else the conversation on screen when it works in that checkout, beside the folder's, and again as that conversation's turn settles or the host says they changed (`useCommentOwner`, `loadComments`, which follows `diff-comments-changed` from its first read, so nothing of it loads before the first paint); the notes earlier builds kept in the window's storage are adopted into their folder's list once, under their ids (`adoptKept`). An agent reads and answers them with `diff_comments` on the `mako` server: `list` (open first), `add {path, line, side, body}` on a line of a file this checkout changed, its code read from the checkout or HEAD, and `resolve {id, reply?}`. The Changes and Review panes draw an agent's comment with its harness's mark, a resolved one quieter with its replies; Add to message and the review bar still take only the person's open notes, as before. `scripts/test-diff-comments.ts` (in `test:thread-worktrees`) holds the store, the routing, the adoption and the tool, and `test-review-notes.ts` that the review bar takes only the person's open notes (`noteToSend`).
+In the desk’s Review, **matching lines** in a file header jumps between an exact removal and addition in different files. If several blocks match, choose one by its range and destination. Back or Alt+Left returns to the previous position, including after Jump to file. A text field keeps its own shortcuts. Jumping leaves Viewed alone. A different comparison or status starts a new history.
+
+A match says the lines are identical. It does not tell who moved them or why. Review compares changed runs in previews it has already loaded, in idle slices, without reading ahead. It needs at least four lines, 80 non-space characters and three distinctive lines unique on each side. A later duplicate can retire a match. It skips generated and limited previews, shows up to 64 pairs and drops the index past 512 previews, 20,000 changed lines or 1.5 million UTF-16 units.
+
+Changes › Turn reviews any turn of the open conversation, live or reopened (`conversations/live-turn-review.ts`). Its files are the request's record; each diff is the turn's checkpoints when both were saved, else the journal's versions either side of the turn's entries, so Review on the turn line works without checkpoints, and a conversation nobody has open is read from its journal without loading it (`storedRequest`). Who wrote each changed line comes from the same walk the record counts with (`attribution/line-walk.ts`, `turn-lines.ts`), as runs per side (`mako:live-turn-writers`), available through “Show who changed these lines” in the file header where another writer shares a change block; "Only this thread's lines" redraws each diff with every other writer's change on both sides. "Undo this turn" (and "undo this thread") takes the scope's own lines back out of the files as they are now and puts back the lines it removed, keeping everyone else's; a stretch someone edited on top of since, or where a writer put back a line the scope removed, is left whole and named; what Git or Mako wrote is nobody's and stays. It's refused while a turn or background work runs in the checkout (the journal's open activity, on any host, and this host's own runs), and when the files changed after the preview (`token`). It writes with the move's writer (`rewriteInPlace` in `worktree-move.ts`): every version stored, the checkout kept under `refs/mako/moves/<id>` for 14 days, the plan saved in `<conversations>/undos`, each file checked and renamed into place, then read back; a failure puts every file back, and a host that dies mid-write finishes or undoes it on the next start (`resumeMove`). The index is left as it is. Rewind stays the whole-workspace restore. `scripts/test-turn-review.ts` covers it, and `scripts/turn-review-screenshots.mjs` draws it.
+
+A note in Changes belongs to its review even when its row scrolls out of the rendered window. Unsaved notes and the active picked range keep their text and caret in window memory. Returning to the same Thread or folder, checkout, comparison, file and contents restores the field. It takes focus back only if the person hasn't moved on to another control. Save and Cancel retire that note. Adding a range to the message or letting it go retires its input. While a newer status is being read, the last diff stays visible and its draft is hidden until the new contents match. Late writer information does not change the draft or its selection. Closing the window clears unsent text. The host sees only saved comments. If a save loses its reply, the next successful read restores an absent note as a draft without repeating the write.
+
+Line comments on a diff go both ways and are the host's (`git/diff-comments.ts`, `contracts/diff-comments.ts`): one file per owner under `<data root>/diff-comments`, a conversation's (`c-<id>.json`) on the host running it, so a cloud Thread's are on its machine and reached through the conversation's routing (`diffCommentConversation`), and a folder's (`f-<hash>.json`), the person's notes on a diff with no conversation on screen, which stay on that device and are refused to a gateway caller. Each keeps the line's anchor as the Changes pane always did (the repository root, the path in it, the line and side, its code and base) with who wrote it (`by`: the person, or an agent by its harness), `resolved` and replies. They're read when a window or an agent asks, never on a turn's way; a window's change (`mako:diff-comment-write`) is settled by the ids it names, and one that changed something is written whole through a temporary file and said as `diff-comments-changed`. A window reads the comments of the Session a review names, else the conversation on screen when it works in that checkout, beside the folder's, and again as that conversation's turn settles or the host says they changed (`useReviewComments`, `loadComments`, which follows `diff-comments-changed` from its first read, so nothing of it loads before the first paint); the notes earlier builds kept in the window's storage are adopted into their folder's list once, under their ids (`adoptKept`). An agent reads and answers them with `diff_comments` on the `mako` server: `list` (open first), `add {path, line, side, body}` on a line of a file this checkout changed, its code read from the checkout or HEAD, and `resolve {id, reply?}`. The Changes and Review panes draw an agent's comment with its harness's mark, a resolved one quieter with its replies; Add to message and the review bar still take only the person's open notes, as before. `scripts/test-diff-comments.ts` (in `test:thread-worktrees`) holds the store, the routing, the adoption and the tool, and `test-review-notes.ts` that the review bar takes only the person's open notes (`noteToSend`).
+
+Adding a saved note to a message keeps it editable on the diff. Add it again to update its chip in place. The draft and the recovery copy keep the owner, note ID and edit ID locally. Copying a chip copies its contents without the right to retire the original note. A receipt for the message lets the host retire only the matching open notes, checked against their owner, ID, edit ID and text in the same write. A newer edit, a reply or a resolution survives. A host that cannot check the revision leaves the note in place. If a reply goes missing the desk checks the original request ID, including after reopening the window. On a phone, comments on an offline or unconfirmed message stay with its outbox entry until the conversation can confirm it or return them to the draft.
 
 Changes steps through a conversation turn by turn. The turns are those that changed files in the open repository, numbered oldest first among themselves, so the scope menu, the turn's bar ("Turn 3 of 7" between Earlier and Later) and the phone's review (`web-client/review.tsx`) number a turn alike. `[` and `]` in the Review stream step, and the stream keeps the keys across the step; ⌥[ and ⌥] (`changes.earlier-turn`, `changes.later-turn`, Settings › Shortcuts) step from anywhere in the window but a field, where Option-[ types a quotation mark. From another scope, Earlier opens the last turn. The stream offers its steps through `offerTurnSteps` in `src/state/review-scope.ts` while it shows; the commands do nothing without one. The view menu's Test files folds test files (`src/lib/test-files.ts`, `isTestFile`: a test's name in its language's convention, or a folder kept for tests) out of the Files list and the Review stream alike, remembered as the `foldTestFiles` preference; one quiet line where they were counts them ("2 test files folded") with Show, and the headers still count every file. `scripts/test-test-files.ts` holds the rule; `scripts/test-review-turns.ts` holds the numbering, the steps stopping at either end and the folding over a seven-turn conversation (`src/state/review-turns.ts`, which the stream numbers and steps with).
 
@@ -20,17 +61,37 @@ In a laptop's browser the web app is the desktop app, drawn by the desktop's own
 
 The web app reviews turns too (`src/web-client/review*.tsx`): Review on a turn's line, and Changes in a Thread's menu, open Changes over the Thread on a phone, over its pane on a tablet, and beside the transcript on a laptop's desk. Its files and every count are the request's record, read from the conversation the page already holds, so they are the line's own. Each file's diff comes from its owner through the gateway as stretches (`mako:live-turn-hunks`, `conversations/turn-hunks.ts`): the changed lines with three around each, from the journal's own line diff, bounded by `TURN_HUNK_LIMITS` (4,000 rows, 256 KB), its writers with it only where someone besides the turn wrote a line, never both versions whole; a host from before it is read with `live-turn-diff` and `live-turn-writers` and drawn the same. It reads the files nearest the screen first, four at once, keeps what it read by the record in memory and in IndexedDB (24 MB), and a file past 400 changed lines or 24,000 characters waits behind "Load diff". A comment on a line or range is the desk's own comment chip (`CommentDetail`): on the desk it goes into the composer, on a phone it waits over the Session's composer (`review-notes.ts`) and goes with the next message in Mako's context format, or with "Finish review", never by itself. Undo there is the desk's: the preview, then the undo with its token, refused by the Session's computer while a turn runs. `scripts/test-web-review.ts` covers it, and the phone's behaviour cases `open-review`, `comment-to-draft` and `finish-review` drive it on a real gateway and Mac.
 
-The agent's Git tools work in a project folder of several repositories, whose Thread checkout holds one worktree per repository, all on one branch. The `worktree_*` tools (`workspaces/tools.ts`) act on every repository at once. `worktree_update` updates each one on its own: the reply names each repository with what happened (merged, already current, refused and why, or stopped on conflicts with the files and how to finish), and a repository that's refused or stops doesn't keep the others from updating. `worktree_merge` checks every repository with commits before merging any; if Git still stops one, the reply says which ones merged and which didn't. A pull request belongs to one repository. `repositoryPlace` lists the repositories the calling Session can reach: this Thread's worktrees, each with its own start branch; the repository its folder is in; or each repository of a main checkout's project folder. Each is named by its folder in the project, which is how `worktree_status` lists it. Every `pull_request_*` tool takes that name as `repository`. Without it, a tool acts on the repository the Session's folder is inside, or on the only one. From the project folder itself, `pull_request_status` reports every repository. `pull_request_open` and `pull_request_merge` act only when exactly one repository fits (has work to push or open, or has an open pull request); otherwise they list where each one stands, before pushing or merging anything. The window adds the repository its Git panel shows to every staged Git action (`gitRepositoryName` in `contracts/git-actions.ts`, applied in `src/state/git-actions.ts`), so a person's button and the agent's call act on the same repository. `npm run test:thread-worktrees` covers both families: `test-git-actions.ts` against two real repositories, and `test-workspace-moves.ts`.
+The agent's Git tools work in a project folder of several repositories, whose Thread checkout holds one worktree per repository, initially on branches of the same name. The `worktree_*` tools (`workspaces/tools.ts`) act on every repository at once. `worktree_update` updates each one on its own: the reply names each repository with what happened (merged, already current, refused and why, or stopped on conflicts with the files and how to finish), and a repository that's refused or stops doesn't keep the others from updating. `worktree_merge` checks every repository with commits before merging any; if Git still stops one, the reply says which ones merged and which didn't. A pull request belongs to one repository. `repositoryPlace` lists the repositories the calling Session can reach: this Thread's worktrees, each with its own start branch; the repository its folder is in; or each repository of a main checkout's project folder. Each is named by its folder in the project, which is how `worktree_status` lists it. Every `pull_request_*` tool takes that name as `repository`. Without it, a tool acts on the repository the Session's folder is inside, or on the only one. From the project folder itself, `pull_request_status` reports every repository. `pull_request_open` and `pull_request_merge` act only when exactly one repository fits (has work to push or open, or has an open pull request); otherwise they list where each one stands, before pushing or merging anything. The window adds the repository its Git panel shows to every staged Git action (`gitRepositoryName` in `contracts/git-actions.ts`, applied in `src/state/git-actions.ts`), so a person's button and the agent's call act on the same repository. `npm run test:thread-worktrees` covers both families: `test-git-actions.ts` against two real repositories, and `test-workspace-moves.ts`.
 
 A Thread whose work goes into another branch than the one new Threads start from (a release branch, a branch it's stacked on) names it once: `worktree_update {base}` keeps it as each worktree's target (`WorktreeTargets`, `<worktrees root>/targets.json`, read once and written whole), then updates from it. The target is origin's copy, fetched, else the local branch of that name, said so since GitHub may not have it (`WorktreeStarts.targetPoint`); a branch neither here nor on origin is refused, and the start point's own branch clears it. From then Update merges from it, never rebasing (`ThreadWorktreeService.behind`), the review's diff and its behind count are read from where the branch meets it (`WorktreeReview.target`, which the Changes pane's worktree review names), `worktree_status` says it, and `repositoryPlace` hands it to the pull request tools as the default base by the shared rule (`pullBaseFor`). `test-worktree-target.ts` (in `test:thread-worktrees`) holds it on real Git with a bare origin, and `scripts/prove-worktree-target-live.ts` runs it on Mako's pinned builds against the scripted model, a script standing in for `gh`.
 
 `git.openRepository(cwd)` returns one `Repository` per working tree (an LRU of 64 that never evicts a watched one). It keeps status in memory. `packages/host/src/git/workspace-git.ts` calls `watch()` when the repository is at or under the watched workspace and passes changed paths to `changed()`. The next `status()` then reads only those paths (`status -- :(literal)<path>`) and merges them in. Git's object store, locks, `FETCH_HEAD` and the package's own index copies are noise. Any other `.git` path, `.gitignore`, `.gitattributes`, `.gitmodules` or more than 500 paths means a full read, and so does a failed partial read. An unwatched repository (a linked worktree, or one above the workspace) is read in full every time. Entries come in Git's order: changes, then untracked files, each in byte order. Status runs with `--no-renames`: a rename reads as a deletion and an addition. Writes run one at a time per repository; `settled()` waits for them. Each repository keeps one `cat-file --batch-command` reader, closed after 30 idle seconds. Previews are cached per repository within one 64 MB budget per `Git`, least recently used first; worktree previews are cached only while watched. Commit drafting reuses piece summaries only from the `DraftSummaries` a caller passes; the host keeps one in `GitDrafting`.
 
+A Thread can recover a missing or retired worktree from its root or any folder inside it. Windows paths match across case and separator differences. When the project moves, choosing its new repository keeps the same subfolder. A sibling with a similar name stays separate.
+
 A worktree made from a worktree is filed under the project, not under the worktree it was made from. A Fin's is made from its Apex's: its rows and its receipt name the Apex's checkout as where it came from (`repoRoot`, `project`, `source`), which is what its branch starts at and what it merges into, and a checkout of several repositories names the project itself in `.mako-project.json` (`homeOf`), so it reads the project's recipe as a worktree of one repository does through Git. Whatever asks which project a folder is in follows those records to where they end (`projectEnd` in `contracts/worktree-paths.ts`: `projectFolder`, the window's `folderMap`, `WorktreeOrigins.of`, the Session report's `project`), eight back at most and never round a loop, and reads `worktree-origins.json` for a checkout between them that is gone; `test-rail-grouping.ts`, `test-worktree-origins.ts` and `test-account-threads.ts` hold it.
+
+A checkout stays while another active or retired worktree needs it as a source. A nested worktree can still read its commit after its parent disappears. Its shared Git directory cannot tell Mako which ignored files the parent held. Before retirement Mako checks the actual source, shared Git directory and registration. If the parent is retired, restore that parent first. A moved project must hold the saved commit. A branch name alone cannot identify it.
+
+For cold retirement Mako records the checkpoints before moving any repository. Git moves each registered worktree into a private sibling folder named `.mako-retiring-…`. Mako verifies the moved files and staging area against the capture, checks that the original path is still absent and removes only the verified copies. A change before removal cancels retirement. Mako moves the originals back only when their paths are free. A lost Git reply, a partial removal or an interruption can leave the private folder in place. Its presence blocks automatic retries. Inspect both locations and save any newer files before recovering the checkout. The folder is outside automatic trash cleanup.
+
+A cold checkpoint keeps a local Git reference to its original commit until restore. A changed branch tip, including one changed while the checkpoint downloads, stops the restore and leaves the record for recovery.
+
+A Fin can override that default. When `agents_start` gives a Fin both `workspace.branch` and `workspace.base`, each repository that needs the new branch resolves the base locally to a commit. For example, `origin/main` can name a different commit in each repository. A repository that already has the branch keeps its tip and doesn't need the base. Without a base, each new branch uses that repository's usual start point. Mako checks the requested commits and the shared branch name before it creates branches or takes a spare. A missing base names the repository to fix. A remote branch that would shorten to an unrelated local branch in another repository needs a different name.
+
+For a project with several repositories, a Fin can't name a base alone. `worktree_move` still requires a new branch and leaves the base out so it can carry changes from each checkout's own commit.
+
+Ordinary removal moves the checkout aside and lets Git delete it in the background. Callers that need to move the project itself can await `ThreadWorktreeService.settled()`. This joins background Git removals because Windows keeps the project directory open while Git runs there.
 
 A spare belongs to a project, whatever a start comes from: a Fin started from its Apex's worktree takes one of the real project's (`homeOf`), at the commit it asked for, and its start asks for more there. Keyed by the folder asked from, 27 of 30 starts with no spare on 2026-11-06 were these, looking for spares of a worktree, which has none. One taken is made again at once, behind the rest of that start (`fromSpare`), and a spare whose cloned install outputs were made for a lockfile the main checkout has since changed is made again when its project is next filled (`outdated`: a start there, a composer set to Worktree, or the hourly `tidy`), where it used to be handed over and its packages thrown away on the send. A start with a spare ready runs six Git processes and one without, five once its repository's start point is known (`test-worktree-start-cost.ts`): the main checkout's ignored files are listed once a start rather than once a carried entry, the hook's path is asked once per repository, and a name is reserved by making its branch, with no listing first.
 
 A spare's tracked files are cloned from the main checkout wherever it holds the same file (`cloneTracked`), so a worktree shares their blocks rather than writing them: 59 MB of its own for `mako-backend` where a checkout wrote 694 MB, with a stale main checkout too, since only what differs is written. It's a hint for Git: the index is refreshed, which hashes every clone, and `reset --hard` writes what's missing or came out different. That costs time, 7.3 s against 3.3 s for `mako-backend` on a busy Mac, so only a spare's fill does it, in the background: a start with no spare ready writes its checkout as Git does. Node's `COPYFILE_FICLONE` copies on macOS, reporting success, and `FICLONE_FORCE` is `ENOSYS` there, so this calls `clonefile` itself.
+
+If a restore fails, Mako keeps the retirement record and rolls back only the worktrees Git confirmed it added. It moves each one to a private sibling folder before checking the folder identity, branch, commit, index and every file against the original commit or the checkpoint it successfully applied. That includes ignored files and the checkpoint's own staged and untracked work. It removes only a verified copy, so a new file at the original path stays there. A changed checkout goes back if its path is still free. If Git's result is uncertain or another writer took that path, the failure names where to check for the files. Empty parent folders are pruned. A readable partial checkout alone never completes the retirement record.
+
+Carry lists nested repositories with Git’s slash-separated paths on every platform. A parent folder containing a repository stays separate from ignored files, and carry refuses a destination through a directory link outside the checkout.
+
+Install outputs use a separate copy-on-write check. On Linux a linked checkout can supply its Git file for the probe, and a project with several repositories can use its checkout marker on the same volume. If cloning fails, the install runs in full. When npm lockfiles differ, Mako removes stale packages only from the unpublished clone. It leaves an existing install alone and never prunes through a workspace link. Package links into the project stay relative so a moved spare and a checkout taking ownership both use their own workspace code.
 
 Every spawn holds the host's thread for a moment, so a worktree's summary is asked of Git only where what it was read at moved. A window asking (`mako:worktree-summaries`) is answered at once with what's held (`heldNow`), marked with what is still being read, and never waits for a pass; each summary follows as it's read, in an event that carries only those that changed (`worktree-summary-changes`), and the whole list (`worktree-summaries`) is said only while a window that knows no other form may listen. One pass runs at a time (`readListed`): the main checkout's branch and each branch's commit are read from Git's files (`storedFacts`), the start point once per change of what it depends on (`WorktreeStarts.pointKey`: HEAD, the branch's and upstream's commits, the configuration files), and a summary stands while those commits and its index's time are as they were. A worktree's `status` is read on what says its files may have changed: its index or HEAD moving, a turn in it ending, a tool call reporting a write there (`mako:tool-effects`, `wrote`), and a file changing in it while a window shows its row or has it open (`filesHeard`). File events come from the tree watches the host already keeps, through the one backend they all use (`WatchedTrees`): the folder a tab has open, each checkout attribution follows while a Thread works in it, a conversation's files, an automation's folder. The summaries start no watch of their own and walk no tree. Writes are waited out (`FILES_SETTLE_MS`, 3 s after the last, the wait between reads doubling to 30 s while they keep coming), so a turn editing two hundred files is a handful of reads; a file event in a worktree nobody shows only marks it (`unseen`), read once a window shows it. A window coming to focus says so, and the worktrees it shows that no tree watch covers are read then, each at most once a minute. A worktree a delivering tree watch covers, with nothing heard, is never read on a timer; one nothing covers is read again past an hour (`STATUS_BACKSTOP_MS`), since nothing would say an editor changed a file there. A shared ref moving reads no status. `ahead` and `behind` for every worktree of a repository are one `for-each-ref` (`ahead-behind`, `countBranches`), and a landing only a merge in memory can tell is an idle read, made first for the worktrees a window shows or a conversation works in and one at a time for the rest (`laterLandings`), whose `behind` and `ahead` are current meanwhile and whose landing follows. Landings, counts, each worktree's summary with its index time, each repository's pull requests and start point are kept in `<worktrees>/summaries.json` (`WorktreeSummaryCache`, the store-format rule), so the first pass after a start with nothing moved starts no Git process; cold, 107 worktrees were about 700 processes four at a time, and one ask stayed open 12 to 31 minutes. A caller says how it wants a checkout's `status` (`checkoutStatuses`, `StatusAsk`): one that decides on it (a review, a merge, what a removal would meet, an agent's `worktree_status`, opening a pull request) asks for `fresh` and gets a read made after it asked, shared with others asking the same then; one that only shows it takes the status held since the checkout's last signal, and where a tab has the checkout open, the one its watcher keeps (`Repository.status`) when that lists the same files. A removal reads its own. Settings › Worktrees is drawn from what's held and asks Git nothing: a worktree with no count that still stands is listed with its last one and `refreshing`, read behind the answer as sizes are measured behind it (kept until the checkout's HEAD or index moves), and `worktree-sizes` says when either is in. What the list shows never decides a removal. `test-worktree-summary-passes.ts` counts the processes of each of these.
 
@@ -92,9 +153,9 @@ says Couldn't load · Retry rather than Set up: setting it up again wouldn't
 help, and once said OpenCode on Windows wasn't set up while its sign-in worked. It's kept as `harnessOrder`, which every
 build reads, and `models.order`, the whole list, only while a row is pinned;
 every writer writes both (`savedModelOrder`), and where an older build changed
-the harness order alone, the list is read regrouped by it (`modelOrder`). A
-window's loadout from before (`Prefs.modelLoadout`) is merged in once, each
-pin after its harness's first row, so the harness order stays. Agents read and
+the harness order alone, the list is read regrouped by it (`modelOrder`).
+A window’s old loadout has no recorded account, so it stays in the old window
+storage and is never added to the signed-in person’s list. Agents read and
 change it, and when a model runs out, with the `settings` tool (`models`,
 `run-out`). The web's and phone's Settings › Models show the same list.
 
@@ -293,7 +354,7 @@ A worktree's row says its pull request and one word for its checks. While a
 window watches, the summaries' pass asks once a minute a repository
 (`pullsIn`), through the one reader every `gh` read of the host shares
 (`GitHubReads`: one at a time, one answer for every checkout of a repository,
-a rate limit stopping all of them). What can't have changed at rest isn't asked
+a rate limit stopping every call of the pool it spent; see below). What can't have changed at rest isn't asked
 again: who a checkout's repository is on GitHub stands half an hour
 (`REPOSITORY_FRESH_MS`), the recent list five minutes, a pull request's checks
 a minute while one runs and a quarter of an hour once every one ended
@@ -305,3 +366,144 @@ deleted) starts no `gh` at all (`GitHubFolderGone`). The host's log says
 said 14 a minute, of which about 8 were checkouts that were gone, failing in
 a millisecond, and under one a minute at rest reached GitHub.
 `test-github-idle.ts` holds a minute at rest over such a world.
+
+For a numbered pull request, job or run, `pull_request_status` needs one
+repository. If the project folder leaves that choice open, it lists the folder
+names before contacting GitHub. A log that GitHub says is still in progress
+returns `state: running`. With a pull request number, its running checks name
+the `wait` to use until checks settle. A running check linked to the requested
+job or run already answers the question, so Mako skips that log request.
+Read the log with the same repository and ID once the job or run finishes.
+
+When a base uses GitHub's merge queue, the full pull request query reads the
+node ID and head commit alongside the checks. The Git sidebar and
+`pull_request_merge` send that same pair to `enqueuePullRequest` even if a
+push invalidates the cached answer while they wait. GitHub checks
+`expectedHeadOid` against the current head. If either field is missing, Mako
+stops before sending the mutation. A queue entry in the reply confirms the
+submission. Otherwise a read can confirm it only for the same head. Issue
+events lack that head, so only merge waits use them as a fallback. After a
+confirmed refusal Mako names the blockers it can read. Check
+`pull_request_status` for a change in eligibility or use `wait` for running
+checks. A lost reply leaves the outcome uncertain. An open pull request
+alone cannot resolve it, and Mako never repeats the write.
+
+### Rate limits
+
+GitHub keeps a login's budget in separate pools, named in each answer's
+`x-ratelimit-resource`: REST spends `core` (searches `search` and
+`code_search`), and every `gh pr`, `gh issue` and `gh repo` command spends
+`graphql`. `GitHubReads` holds a block per login and pool (`githubResource`
+says which pool a call spends), so a spent GraphQL budget stops GraphQL calls
+and nothing else. The deadline is the one GitHub gave: `Retry-After` when it
+sends one, otherwise the spent pool's `x-ratelimit-reset`, and only when it
+says neither a minute, doubling (to sixteen) while a secondary limit keeps
+refusing, as GitHub's documentation asks. Nothing extends it.
+
+While a primary limit holds, a call of its pool checks `GET /rate_limit`,
+which costs nothing, at most once a minute (`LIMIT_CHECK_EVERY_MS`): when the
+pool has budget again the block lifts and the call goes out, and when it's
+still spent the block follows GitHub's reset, never later than it was. A
+secondary limit, and any answer with `Retry-After`, isn't checked:
+`/rate_limit` can't see one. Nobody asking means nothing is checked. Pull
+request waits ask again each minute rather than sleeping to the deadline, and
+the desk asks the host's status each minute; both are answered from the block
+without reaching GitHub between checks. The Git panel doesn't ask for its pull
+request while the status says limited: a refusal it hadn't heard of yet reads
+the status again (`githubStatus` says a block on `core` or `graphql` even
+when its readings are kept), and ref events wait.
+
+A request that reached GitHub with no token isn't this login's limit. `gh`
+sends one when it can't read its token (its token is in the login Keychain,
+and a locked Keychain gives it none); GitHub answers GraphQL with 403,
+`x-ratelimit-limit: 0` and a reset an hour out, and REST with the address's
+limit ("API rate limit exceeded for 192.0.2.7 … Authenticated requests get a
+higher rate limit"). `githubAnonymous` reads both as the failure they are, and
+the log says `github anonymous`.
+
+Ordinary local GitHub operations go through `gh` and its one sign-in:
+the desk, the pull request tools, pull waits, the board and landing. Mako
+keeps no GitHub token of its own there (a cloud machine uses Mako's GitHub
+App or the person's token for cloud pull requests instead). So a locked
+Keychain also reaches the sign-in check: `gh api user` comes back 401
+"Requires authentication", where a token GitHub refused says "Bad
+credentials". `githubStatus` reads the first as `locked`
+(`GitHubSignInLocked`, `GITHUB_SIGN_IN_LOCKED`). The words say to unlock the
+Mac. The Changes card, the identity badge and the Accounts tile offer no
+sign-in, and the desk asks again each minute. Only a refused token, or `gh`
+with no sign-in at all (exit 4), asks for `gh auth login`. On 2026-12-11 at 08:05:57 one such answer,
+read as the login's limit, held every pull request until 09:05:57 while
+GitHub said the login had 4,998 of 5,000 REST and 4,935 of 5,000 GraphQL
+left, and the desk asked for the refused pull request about 100 times a
+minute. `github limited` and `github lifted` carry the pool, why, and how
+long, never a request's arguments. `test-github-reads.ts` replays that
+answer, a per-pool limit, a secondary limit with and without `Retry-After`,
+and an early lift; `test-identity-ui.tsx` and `test-pull-wait-delays.ts` hold
+the desk and the waits to them.
+
+## One GitHub read for a desktop checkout
+
+Signing in to Mako identifies the account. GitHub sign-in can supply a verified
+GitHub identity directly. A linked GitHub identity also works. Neither an email
+address nor a remote URL authorizes a clone.
+
+For a verified project sync, explicit start or move, the destination can use
+`CloudAccount.desktopGitRead` after its own Git cannot clone a selected repository.
+The desktop signs a single request for that repository. This works on Free.
+Listing and opening Threads and placing agents grant no such permission.
+
+A listed signing key uses `/github-access/desktop-read`. A fresh synced project on a
+computer without a listed key can use `/github-access/project-read` when the account
+confirms GitHub approval on this exact desktop enrollment. Each request includes a
+single signed grant and the public key that proves possession. The service must
+independently check the enrollment, current numeric GitHub identity and read access
+to that repository. The key never joins the trusted list. Moves, control and
+permission management keep their existing trust requirements.
+
+The desktop chooses one route before dispatch. An older service that omits
+`projectRead` cannot enable the new route. A denial, malformed reply or lost
+response ends the attempt. No other route gets the request.
+
+For recent paired projects, `prepareSyncedProject` uses the same source preview and destination
+checks as **Open here**. An existing exact project can be reused as it stands. A background clone
+requires a current owner reply for the published Session, its exact project and all repository
+slots, with project sync enabled on both desktops. The scheduled first checkout needs no previous
+manual opening. It tries public GitHub reads without desktop credentials. For private repositories
+the linked account must already have access and each read still needs a fresh repository grant.
+The host checks the selection again between repositories and before publishing. The automatic
+mapping cannot stand in for a manual approval. A changed repository list or identity cannot
+reuse an earlier approval. A preview alone never authorizes a first clone.
+
+Background lookup checks up to 1,024 candidates in order. It defers a longer search to the person.
+Only a matching main checkout can supply a slot. A linked source project uses its verified common
+repository. A new multi-repository folder can use Git objects from matching slots of one incomplete
+project. It never fills a gap inside an existing folder. Local edits stay in their original checkout.
+
+Clones run serially in a private folder without inherited Git settings or interactive credentials.
+The remote cannot quote its pack size. The host checks for 1 GiB of headroom before cloning, then
+weighs the files in HEAD before writing them. It discards its staging directory on failure or
+cancellation. Reopening a complete project checks local origins and commits without fetching.
+Work in progress and branch changes travel separately through Move.
+
+The host runs the clone in a new private folder through a dedicated `@mako/git`
+runner so neither the Git helper nor its trace receives the temporary read
+credential. It asks GitHub to revoke it when Git exits. Losing the connection
+can leave that credential valid until expiry. The clone keeps an ordinary HTTPS
+origin. Git identity, credential helpers and `gh` sign-in stay as they were.
+Publishing and choosing who authors a commit are separate decisions.
+
+On a paired desktop without a cloud plan, open **Settings → Projects & Git →
+GitHub for project sync** to connect GitHub. Enter the code on GitHub’s own
+approval page. Mako keeps the verified identity on your account for your
+trusted desktops. Connecting leaves the GitHub CLI, commit author and push
+permissions alone. A GitHub sign-in already identifying you needs no second
+connection. Cancel stops the pending link. An older service or a desktop
+without a live pairing cannot start this flow.
+
+To switch a linked GitHub identity, choose **Disconnect** and confirm
+**Disconnect everywhere**. This removes the link for all devices on the
+Mako account. It leaves local copies, the GitHub CLI and Mako sign-in alone.
+Choose **Connect GitHub** again and approve the intended account on GitHub.
+A GitHub identity used to sign in to Mako has no disconnect action here.
+The service checks the link again at removal. Older services cannot remove
+it this way, so the desktop never sends an unconditional deletion.

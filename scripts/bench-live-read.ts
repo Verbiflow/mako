@@ -209,14 +209,20 @@ try {
   const before = live.snapshot(id)!
   const covered: LiveSnapshot = before
   journal.commit(covered)
-  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(journal.writtenAhead(), undefined, "a read alone needs no copy")
+  const request = { id: randomUUID(), text: "the next ask", attachments: [], status: "queued" as const }
+  const queued: LiveSnapshot = { ...covered, revision: covered.revision + 1, requests: [request] }
   const staged = await watch(async () => {
-    // Rows written ahead of the turn, a slice at a time.
-    await new Promise((resolve) => setTimeout(resolve, 3_000))
+    journal.commit(queued, covered)
+    const ready = journal.writtenAhead()
+    assert.ok(ready, "dispatch waits for the rows the queued turn needs")
+    await ready
   })
-  const running: LiveSnapshot = { ...covered, revision: covered.revision + 1, blocks: [{ type: "user", text: "the next ask" }] }
+  results.set("writeAheadMs", Math.round(staged.ms))
+  const running: LiveSnapshot = { ...queued, revision: queued.revision + 1, requests: [{ ...request, status: "dispatching" }],
+    blocks: [{ type: "user", text: request.text, requestId: request.id }] }
   const flip = performance.now()
-  journal.commit(running, covered)
+  journal.commit(running, queued)
   const turnStartMs = performance.now() - flip
   results.set("turnStartCommitMs", Math.round(turnStartMs))
   results.set("writeAheadMaxHoldMs", Math.round(staged.maxHoldMs))

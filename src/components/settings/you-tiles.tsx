@@ -8,6 +8,7 @@ import { openSettings } from "@/lib/open-settings"
 import { localWords } from "@mako/protocol/computer-words"
 import { githubConnect } from "@/state/github-connect"
 import { useGitHubSignIn } from "./use-github-sign-in"
+import { GITHUB_SIGN_IN_LOCKED } from "@mako/host/contracts/git-actions"
 
 /**
  * The top of Settings › Accounts: the two sign-ins that are the person's own rather than an agent's, side by side. The
@@ -97,6 +98,10 @@ function GitHubTile() {
         </Action>
       </Tile>
     )
+  // Signed in, but gh can't read its token while the Keychain is locked: signing in again isn't the fix, unlocking is,
+  // and Mako asks again by itself.
+  if (status?.locked)
+    return <Tile name="github" mark="gh" title={localWords("Signed in, locked in the Keychain")} line={<span title={GITHUB_SIGN_IN_LOCKED}>{localWords("Unlock this Mac and Mako will try again")}</span>} />
   if (status?.installed === false)
     return (
       <Tile name="github" mark="gh" title={step.kind === "installing" ? "Installing the GitHub CLI" : "Not connected"} line={step.kind === "failed" ? step.reason : where}>

@@ -1,6 +1,6 @@
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { ChildStartSchema, listedUnderApex, type ChildStart } from "../contracts/agents.js"
+import { listedUnderApex } from "../contracts/agents.js"
 import type { LiveSnapshot, LiveStartOptions, LiveSummary } from "../contracts/live-conversations.js"
 import type { ApexStart } from "../contracts/apexes.js"
 import type { ApiRunBound } from "@mako/protocol/device-runs"
@@ -54,17 +54,17 @@ export class LiveThreads {
   }
 
   /** Register a journal when it is created or its bindings name something new. */
-  register(snapshot: LiveSnapshot, actor: Actor | undefined): void {
+  register(snapshot: LiveSnapshot, actor: Actor | undefined, creator?: string, registeredThread?: string): void {
     const threads = this.dependencies.threads
     if (!threads?.writable) return
     const facts = snapshotFacts(snapshot)
     const key = registrationKey(facts)
     if (this.registered.get(facts.conversationId) === key) return
     try {
-      const placed = threads.registerJournal(facts, actor ?? { kind: "service", name: "catalog" })
+      const thread = registeredThread ?? threads.registerJournal(facts, actor ?? { kind: "service", name: "catalog" }, creator).thread
       const first = !this.registered.has(facts.conversationId)
       this.registered.set(facts.conversationId, key)
-      if (first && facts.session) this.announceGroup(placed.thread)
+      if (first && facts.session) this.announceGroup(thread)
     } catch (error) {
       hostWarn("threads", "journal registration failed", { conversation: facts.conversationId, error: errorMessage({ error }) })
     }
@@ -105,23 +105,6 @@ export class LiveThreads {
     } catch (error) {
       hostWarn("threads", "a Thread's name could not be recorded", { conversation: conversationId, error: errorMessage({ error }) })
     }
-  }
-
-  /**
-   * A child's edge, under the Thread its start just made. A start that can't
-   * write it fails: a child with no edge would be a Thread of its own.
-   */
-  markParent(conversationId: string, parent: ChildStart): void {
-    const threads = this.dependencies.threads
-    if (!threads?.writable) throw new Error("A child Thread needs the Thread store, which can't be written.")
-    const placed = threads.journalPlacement(conversationId)
-    if (!placed) throw new Error("The child's conversation has no Thread yet.")
-    const asked = ChildStartSchema.parse(parent)
-    const edge = threads.keepEdge({ ...asked, child: placed.thread, createdAt: Date.now() })
-    if (edge.op !== asked.op) throw new Error("That Thread already has a parent.")
-    hostLog("agents", "edge written", { op: asked.op, child: placed.thread, parent: asked.parent, name: edge.name })
-    // The Fin is its edge from now: what shows it waiting changes this moment, not when its start answers.
-    this.dependencies.agents?.()?.edgeWritten?.(asked.op)
   }
 
   /**

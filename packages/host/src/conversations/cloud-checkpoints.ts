@@ -1,5 +1,7 @@
+import { isDeepStrictEqual } from "node:util"
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
+import { mapLimit } from "@mako/protocol/map-limit"
 import { mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { z } from "zod"
@@ -25,7 +27,9 @@ import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { NetworkCost } from "../base/network-cost.js"
 import type { PowerReading } from "../base/power.js"
-import { captureMoveCheckpoint, captureThreadCheckpoint, readBlobs, type CapturedBefore, type ScreenedBlob, type ThreadCheckpointInput } from "../workspaces/index.js"
+import { checkProjectLinks, checkProjectSource } from "./device-project.js"
+import { discoverRepositories } from "../git/index.js"
+import { verifyReturningWorktree, captureMoveCheckpoint, captureThreadCheckpoint, readBlobs, type CapturedBefore, type CaptureScreen, type ScreenedBlob, type ThreadCheckpointInput } from "../workspaces/index.js"
 import { looksSecret } from "../contracts/cloud-global-instructions.js"
 import type { ReadinessLedger, ReadyPlan } from "./cloud-readiness.js"
 
@@ -125,19 +129,24 @@ export class SecretScan {
   /** How many blobs were read and checked, for tests. */
   read = 0
 
-  /** The blobs of `blobs` that look like secrets, reading only those never checked, under `maxBytes` each. */
-  async secrets(blobs: readonly string[], read: (blobs: readonly string[], maxBytes: number) => Promise<Map<string, Buffer>>, maxBytes = DEVICE_CHECKPOINT_FILE_MAX_BYTES): Promise<Set<string>> {
-    const unknown = [...new Set(blobs.filter((blob) => !this.#seen.has(blob)))]
-    if (unknown.length) {
-      const contents = await read(unknown, maxBytes)
-      for (const blob of unknown) {
-        const bytes = contents.get(blob)
-        // Past the cap, a file stays here as too large; unread, it's no secret of the checkpoint's.
-        this.#remember(blob, bytes ? looksSecret(bytes.toString("utf8")) : false)
-        if (bytes) this.read++
-      }
+  /** The blobs of `blobs` that look like secrets, reading only those never checked. */
+  async secrets(blobs: readonly string[], read: (blobs: readonly string[], maxBytes: number) => AsyncIterable<[string, Buffer]>): Promise<Set<string>> {
+    // A large scan can evict even its own first answer. Keep this capture's decisions independently.
+    const secrets = new Set<string>(), unknown = new Set<string>()
+    for (const blob of blobs) {
+      const known = this.#seen.get(blob)
+      if (known === undefined) unknown.add(blob)
+      else if (known) secrets.add(blob)
     }
-    return new Set(blobs.filter((blob) => this.#seen.get(blob)))
+    if (unknown.size) {
+      for await (const [blob, bytes] of read([...unknown], DEVICE_CHECKPOINT_FILE_MAX_BYTES)) {
+        if (this.#remember(blob, looksSecret(bytes.toString("utf8")))) secrets.add(blob)
+        unknown.delete(blob)
+        this.read++
+      }
+      if (unknown.size) throw new Error("Git did not return all checkpoint files for screening")
+    }
+    return secrets
   }
 
   /** The same, for bytes already in hand: keyed by their blob ID as Git would name them. */
@@ -189,6 +198,8 @@ export type CloudCheckpointsOptions = {
   now?(): number
   /** `CHECKPOINT_AFTER_WRITE_MS`, shorter in a test. */
   afterWriteMs?: number
+  /** A lower background upload allowance, in bytes per hour. */
+  hourlyBytes?: number
 }
 
 const KeptSchema = z.lazy(() => z.object({
@@ -198,6 +209,8 @@ const KeptSchema = z.lazy(() => z.object({
   /** When its checkout was read, and when its bundle last went up. */
   at: z.number(),
   sentAt: z.number(),
+  /** Opt-outs to recheck before repeating a multi-repository record at turn start. */
+  projects: z.array(z.string()).optional(),
   /** The last record as sent, but its time: a record with nothing new isn't sent again. */
   record: z.string(),
 }))
@@ -208,7 +221,7 @@ export class CloudCheckpoints {
   readonly #options: CloudCheckpointsOptions
   #kept: Record<string, Kept> | undefined
   #saving: Promise<void> = Promise.resolve()
-  /** Threads waiting their turn, by Thread: the strongest cause asked, and when it was asked (the newest go first). */
+  /** Threads waiting their turn, by Thread: the strongest cause and the time of the activity that prompted it. */
   readonly #queue = new Map<string, { cause: CheckpointCause; at: number; urgent: boolean }>()
   readonly #due = new Map<string, ReturnType<typeof setTimeout>>()
   #running: Promise<void> | undefined
@@ -216,8 +229,8 @@ export class CloudCheckpoints {
   readonly #sent: Array<{ at: number; bytes: number }> = []
   /** By Thread (or conversation, or `*` for this Mac): why it keeps none, said once until it changes. */
   readonly #said = new Map<string, string>()
-  /** By Thread: its worktree's last capture, which an unchanged checkout reuses without a bundle (`CapturedBefore`). */
-  readonly #captured = new Map<string, CapturedBefore>()
+  /** Only acknowledged trees, bounded to one sweep of Threads. A miss costs a fresh capture. */
+  readonly #captured = new Map<string, CaptureGroup & { keep: CheckpointAccount["keepCloudCheckpoint"] }>()
   /** Threads an unpushed commit's secret keeps out, by Thread (`CheckpointHeld`). */
   readonly #held = new Map<string, CheckpointHeld>()
   readonly scan = new SecretScan()
@@ -265,9 +278,11 @@ export class CloudCheckpoints {
   /** Threads worked in this week, looked at for changes made outside a turn. */
   async sweep(): Promise<void> {
     if (await this.#isOff("*")) return
-    const since = this.#now() - SWEEP_DAYS_MS
-    const recent = this.#options.threads().filter((each) => each.activityAt >= since).sort((left, right) => right.activityAt - left.activityAt).slice(0, SWEEP_THREADS)
-    for (const each of recent) this.#ask(each.thread, "sweep")
+    const now = this.#now()
+    const since = now - SWEEP_DAYS_MS
+    const recent = this.#options.threads().filter(each => each.activityAt >= since)
+      .sort((left, right) => right.activityAt - left.activityAt).slice(0, SWEEP_THREADS)
+    for (const each of recent) this.#ask(each.thread, "sweep", Math.min(now, each.activityAt))
     await this.#drained()
   }
 
@@ -338,10 +353,10 @@ export class CloudCheckpoints {
     return off !== undefined
   }
 
-  #ask(thread: string, cause: CheckpointCause): void {
+  #ask(thread: string, cause: CheckpointCause, at = this.#now()): void {
     const held = this.#queue.get(thread)
     // A start, an end and the flush go whatever the spacing, and a capture asked beside one goes with it.
-    this.#queue.set(thread, { cause: stronger(held?.cause, cause), at: this.#now(), urgent: Boolean(held?.urgent) || URGENT.has(cause) })
+    this.#queue.set(thread, { cause: stronger(held?.cause, cause), at: Math.max(at, held?.at ?? at), urgent: Boolean(held?.urgent) || URGENT.has(cause) })
     this.#running ??= this.#drain().finally(() => {
       this.#running = undefined
     })
@@ -351,10 +366,14 @@ export class CloudCheckpoints {
     while (this.#running) await this.#running
   }
 
-  /** One at a time, the newest asked first, until none waits. */
+  /** Service urgent requests first. Equal activity times retain insertion order. */
   async #drain(): Promise<void> {
     while (this.#queue.size) {
-      const [thread, asked] = [...this.#queue.entries()].reduce((newest, each) => (each[1].at > newest[1].at ? each : newest))
+      const [thread, asked] = [...this.#queue.entries()].reduce((next, each) => {
+        const candidate = each[1], current = next[1]
+        if (candidate.urgent !== current.urgent) return candidate.urgent ? each : next
+        return candidate.at > current.at ? each : next
+      })
       this.#queue.delete(thread)
       try {
         await this.#take(thread, asked.cause, asked.urgent)
@@ -376,6 +395,15 @@ export class CloudCheckpoints {
     const kept = await this.#load()
     const last = kept[thread]
     const now = this.#now()
+    const optedOut = async (projects: Iterable<string>) => {
+      for (const path of projects) if (await this.#options.optedOut?.(path)) return true
+      return false
+    }
+    if (await optedOut([found.project, ...last?.projects ?? []])) {
+      this.#hold(thread, undefined)
+      if (last) await this.forget(thread)
+      return this.#skip(thread, "the person keeps its project out of cloud checkpoints")
+    }
     if (cause === "start" && last) return this.#turnRuns(account, thread, found, last)
     if (!urgent && last && now < last.sentAt + spacing(last.bytes)) {
       // Too soon after its last: asked again once its spacing has passed.
@@ -387,7 +415,8 @@ export class CloudCheckpoints {
       if (power?.lowPower) return this.#skip(thread, "Low Power Mode is on")
       if (power?.onBattery && (power.percent ?? 100) < LOW_BATTERY_PERCENT) return this.#skip(thread, `on battery under ${LOW_BATTERY_PERCENT}%`)
     }
-    if (!urgent && this.#hourly(now) >= HOURLY_BYTES) return this.#skip(thread, "the hour's budget of checkpoints is spent")
+    const limit = Math.min(this.#options.hourlyBytes ?? HOURLY_BYTES, HOURLY_BYTES)
+    if (!urgent && this.#hourly(now) >= limit) return this.#skip(thread, "the hour's budget of checkpoints is spent")
     // A phone's hotspot or Low Data Mode: no bundle goes, the flush's neither. A turn's start still says it runs: it's a
     // record, no bigger than a message.
     const network = await this.#options.network?.()
@@ -402,15 +431,31 @@ export class CloudCheckpoints {
       this.#sayOnce(thread, `it couldn't move: ${errorMessage({ error })}`)
       return
     }
-    if (await this.#options.optedOut?.(found.project)) {
-      this.#hold(thread, undefined)
+    if (plan.thread !== thread) return
+    const projects = new Set([found.project])
+    if (plan.worktrees) {
+      projects.add(plan.project ?? plan.folder)
+      for (const group of [plan.worktrees, ...plan.worktrees.parents ?? []]) {
+        projects.add(group.root)
+        for (const member of group.members) {
+          projects.add(member.repoRoot)
+          projects.add(member.path)
+        }
+      }
+    } else if (plan.planned && plan.project) {
+      if (plan.projectFrom) projects.add(plan.projectFrom)
+      for (const member of plan.repositories ?? []) projects.add(member.root)
+    }
+    if (projects.size > 1 && await optedOut(projects)) {
       if (last) await this.forget(thread)
-      return this.#skip(thread, "the person keeps its project out of cloud checkpoints")
+      return
     }
     await mkdir(this.#options.scratch, { recursive: true })
     const scratch = await mkdtemp(join(this.#options.scratch, "checkpoint-"))
     try {
-      const taken = plan.planned ? await this.#projectFolder(plan, thread, scratch) : await this.#worktree(plan, thread, scratch)
+      const previous = last && this.#captured.get(thread)
+      const taken = plan.planned ? await this.#projectFolder(plan, thread, scratch)
+        : await this.#worktree(plan, scratch, previous?.keep === account.keepCloudCheckpoint ? previous : undefined, Boolean(last))
       // A secret in an unpushed commit keeps the whole Thread here: the commit goes whole, or nothing does.
       this.#hold(thread, taken && "held" in taken ? { thread, project: found.project, path: taken.held } : undefined)
       if (taken && "held" in taken) {
@@ -435,29 +480,58 @@ export class CloudCheckpoints {
         unpushed: taken.unpushed,
       }
       if (taken.others.length) record.others = taken.others
-      if (plan.planned) {
+      if (plan.planned || plan.worktrees) {
         record.project = plan.project ?? plan.folder
         record.projectFrom = plan.projectFrom ?? plan.repositories?.[0]?.root ?? plan.folder
       }
       if (found.running.length) record.running = found.running
       if (taken.left.length) record.left = taken.left.slice(0, DEVICE_CHECKPOINT_LEFT_MAX)
+      // Validate the complete manifest before sending even the first bundle.
+      DeviceCheckpointSchema.parse(record)
       const same = JSON.stringify({ ...record, at: undefined })
-      if (last?.record === same) return this.#skip(thread, "nothing changed since its last")
+      const scopes = projects.size > 1 ? [...projects] : undefined
+      // The project can be opted out or checkpoints switched off while Git packs the checkout.
+      const allowed = async () => {
+        if (await this.#isOff(thread) || await optedOut(projects)) return false
+        plan.checkPlace?.()
+        if (kept[thread] !== last) return false
+        if (taken.others.length) {
+          const latest = this.#options.threads().find(row => row.thread === thread)
+          if (!latest || latest.project !== found.project || !sameSessions(found.sessions, latest.sessions)) return false
+        }
+        const current = this.#options.account()
+        return current?.sendCloudCheckpointBundle === account.sendCloudCheckpointBundle &&
+          current.keepCloudCheckpoint === account.keepCloudCheckpoint
+      }
+      if (last?.record === same && last.sha256.length && isDeepStrictEqual(scopes, last.projects)) {
+        // The first sweep after a restart can recover tree IDs from a byte-identical capture.
+        if (!previous && taken.captured && await allowed()) this.#remember(thread, taken.captured, account)
+        return this.#skip(thread, "nothing changed since its last")
+      }
+      const pending = new Map<string, Taken["bundles"][number]>()
+      for (const bundle of taken.bundles) {
+        const hash = bundle.checkpoint.sha256
+        if (!last?.sha256.includes(hash)) pending.set(hash, bundle)
+      }
+      const needed = [...pending.values()].reduce((sum, bundle) => sum + bundle.checkpoint.bytes, 0)
+      if (!urgent && needed + this.#hourly(this.#now()) > limit) return this.#skip(thread, "the group exceeds the remaining hourly budget")
+      await taken.confirm?.()
       const hashes = [taken.checkpoint.sha256, ...taken.others.map((each) => each.checkpoint.sha256)]
       let bytes = 0
-      for (const bundle of taken.bundles) {
+      for (const bundle of pending.values()) {
+        if (!await allowed()) return
         const { sent } = await account.sendCloudCheckpointBundle(bundle.checkpoint, bundle.file)
-        if (sent) bytes += bundle.checkpoint.bytes
+        if (sent) {
+          bytes += bundle.checkpoint.bytes
+          // An opt-out or a failed later upload cannot give back bytes already sent.
+          this.#sent.push({ at: this.#now(), bytes: bundle.checkpoint.bytes })
+        }
       }
+      if (!await allowed()) return
       const answer = await account.keepCloudCheckpoint(record)
-      if (!answer.kept) {
-        // The account let a bundle go that this Mac took as kept: captured whole again next time.
-        this.#captured.delete(thread)
-        delete kept[thread]
-        throw new Error(`the account lacks ${answer.missing.length} of its bundles`)
-      }
-      kept[thread] = { sha256: hashes, bytes: Math.max(bytes, last?.bytes ?? 0, taken.checkpoint.bytes), at: now, sentAt: this.#now(), record: same }
-      if (bytes) this.#sent.push({ at: this.#now(), bytes })
+      if (!answer.kept) return this.#missing(thread, last, answer.missing.length)
+      this.#remember(thread, taken.captured, account)
+      kept[thread] = { sha256: hashes, projects: scopes, bytes: Math.max(bytes, last?.bytes ?? 0, taken.checkpoint.bytes), at: now, sentAt: this.#now(), record: same }
       const first = Object.keys(kept).length === 1 && !last
       await this.#save()
       if (first) this.#options.changed?.()
@@ -468,19 +542,34 @@ export class CloudCheckpoints {
     }
   }
 
+  #remember(thread: string, captured: CaptureGroup | undefined, account: CheckpointAccount): void {
+    this.#captured.delete(thread)
+    if (!captured) return
+    if (this.#captured.size >= SWEEP_THREADS) this.#captured.delete(this.#captured.keys().next().value!)
+    this.#captured.set(thread, { ...captured, keep: account.keepCloudCheckpoint })
+  }
+
+  /** Preserve the prior record and its Session holds, but require a fresh upload on the next capture. */
+  async #missing(thread: string, last: Kept | undefined, count: number): Promise<never> {
+    this.#captured.delete(thread)
+    if (last) {
+      last.sha256 = []
+      await this.#save()
+    }
+    throw new Error(`the account lacks ${count} of its bundles`)
+  }
+
   /** The Thread's last record sent again with its Sessions and the turns running now: no capture, no bundle. */
   async #turnRuns(account: CheckpointAccount, thread: string, found: CheckpointThread, last: Kept): Promise<void> {
-    const record: DeviceCheckpoint = { ...DeviceCheckpointSchema.parse({ ...JSON.parse(last.record), at: 0 }), at: this.#now(), sessions: found.sessions }
+    const previous = DeviceCheckpointSchema.parse({ ...JSON.parse(last.record), at: 0 })
+    if (!last.sha256.length || (previous.others?.length && !sameSessions(previous.sessions, found.sessions))) return
+    const record: DeviceCheckpoint = { ...previous, at: this.#now(), sessions: found.sessions }
     if (found.running.length) record.running = found.running
     else delete record.running
     const same = JSON.stringify({ ...record, at: undefined })
     if (same === last.record) return this.#skip(thread, "nothing changed since its last")
     const answer = await account.keepCloudCheckpoint(record)
-    if (!answer.kept) {
-      // The account let its bundle go: the next write or the turn's end captures it whole again.
-      this.#captured.delete(thread)
-      throw new Error(`the account lacks ${answer.missing.length} of its bundles`)
-    }
+    if (!answer.kept) return this.#missing(thread, last, answer.missing.length)
     const kept = await this.#load()
     kept[thread] = { ...last, record: same, sentAt: this.#now() }
     await this.#save()
@@ -492,21 +581,92 @@ export class CloudCheckpoints {
    * A worktree's checkout whole, what never leaves left here; none when the remote has it all, and `held` when an
    * unpushed commit holds a secret.
    */
-  async #worktree(plan: ReadyPlan, thread: string, scratch: string): Promise<Taken | { held: string } | undefined> {
+  async #worktree(plan: ReadyPlan, scratch: string, previous: CaptureGroup | undefined, kept: boolean): Promise<Taken | { held: string } | undefined> {
     const git = this.#options.git
-    const work = await checkoutWork(git, plan.folder)
-    if (!work.changed && !work.unpushed) {
-      this.#captured.delete(thread)
+    const members = plan.worktrees?.members ?? [{ path: plan.folder, ...plan.repository }]
+    const verify = async () => {
+      if (!plan.project && !plan.worktrees) return
+      if (!plan.project || !plan.worktrees || members.length < 2 || members[0]?.path !== plan.folder ||
+          members[0].url !== plan.repository.url) throw new Error("The project needs every checkout.")
+      plan.checkPlace?.()
+      const groups = [plan.worktrees, ...plan.worktrees.parents ?? []]
+      const source = groups.at(-1)!
+      await checkProjectSource(source, groups.at(-2)?.root ?? plan.project)
+      let here = plan.project
+      for (const group of groups) {
+        // ThreadWorktreeService.homeOf follows a project through its direct children. With all
+        // slots deeper, the marker names the registered immediate parent instead of the original.
+        const root = group.members.some(row => dirname(row.path) === here) ? source.root : group.root
+        await checkProjectLinks({ root, members: group.members }, here, groups.length > 1 ? "required" : "optional")
+        const found = await discoverRepositories(here)
+        if (found.limited || found.roots.length !== members.length ||
+            group.members.some(member => !found.roots.includes(member.path))) throw new Error("The project worktrees changed during capture.")
+        for (const member of group.members) await verifyReturningWorktree(git, member.path, member.repoRoot, member.url)
+        here = group.root
+      }
+    }
+    await verify()
+    const checked: Array<{
+      member: typeof members[number]
+      work: Awaited<ReturnType<typeof checkoutWork>>
+      refs?: Awaited<ReturnType<typeof projectRefs>>
+    }> = []
+    for (const member of members) {
+      const refs = plan.worktrees && await projectRefs(git, member.path)
+      const work = await checkoutWork(git, member.path)
+      const held = work.unpushed ? await unpushedSecret(git, member.path, this.scan) : undefined
+      if (held) return { held }
+      checked.push({ member, work, refs })
+    }
+    // The second pass starts after the last member was packed. A status count alone misses a
+    // same-size rewrite or an index edit. Compare the screened trees without making new bundles.
+    const captured = new Map<string, CapturedBefore>()
+    const confirm = async () => {
+      if (!plan.worktrees) return
+      await verify()
+      for (const { member, work, refs } of checked) {
+        const current = await checkoutWork(git, member.path)
+        if (!isDeepStrictEqual(current, work) || !isDeepStrictEqual(await projectRefs(git, member.path), refs))
+          throw new Error("The project changed during capture.")
+        if (!work.changed) continue
+        const before = captured.get(member.path)
+        if (!before) throw new Error("The project capture is incomplete.")
+        await captureLeaving(git, member.path, scratch, current, this.scan, DEVICE_CHECKPOINT_MAX_BYTES, { ...before, verifyOnly: true })
+      }
+    }
+    if (!checked.some(({ work }) => work.changed || work.unpushed)) {
+      if (kept) await confirm()
       return undefined
     }
-    const held = work.unpushed ? await unpushedSecret(git, plan.folder, this.scan) : undefined
-    if (held) return { held }
-    const previous = this.#captured.get(thread)
-    const captured = await captureLeaving(git, plan.folder, scratch, work, this.scan, DEVICE_CHECKPOINT_MAX_BYTES, previous)
-    this.#captured.set(thread, { checkpoint: captured.checkpoint, trees: captured.trees })
-    // Unchanged since its last capture: the account holds that bundle already, and nothing is made again.
-    const bundles = captured.reused ? [] : [{ checkpoint: captured.checkpoint, file: captured.file }]
-    return { checkpoint: captured.checkpoint, bundles, others: [], changed: work.changed - captured.screened.length, unpushed: work.unpushed, left: captured.left }
+    // Only an acknowledged capture from this Thread, account and exact set of slots can supply a bundle.
+    const scope = createHash("sha256").update(JSON.stringify([plan.folder, plan.repository, plan.worktrees, checked.map(row => row.refs)])).digest("hex")
+    const known = previous?.scope === scope ? previous.members : undefined
+    const bundles: Taken["bundles"] = []
+    const others: QuietRepository[] = []
+    const left: MoveLeft[] = []
+    let first: MoveCheckpoint | undefined
+    let changed = 0
+    let unpushed = 0
+    for (const { member, work, refs } of checked) {
+      const prior = known?.get(member.path)
+      const clean = prior && refs && !work.changed && prior.trees.index === refs.tree && prior.trees.work === refs.tree
+      const result = clean
+        ? { ...prior, reused: true, file: "", left: work.left.map(({ path, why }) => ({ path, why })) }
+        : await captureLeaving(git, member.path, plan.worktrees ? await mkdtemp(join(scratch, "member-")) : scratch, work, this.scan, DEVICE_CHECKPOINT_MAX_BYTES, prior)
+      const { checkpoint, file, trees } = result
+      if (refs && (checkpoint.head !== refs.head || checkpoint.branch !== refs.branch ||
+          (!work.changed && (trees.index !== refs.tree || trees.work !== refs.tree))))
+        throw new Error("A repository changed while checking its history.")
+      captured.set(member.path, { checkpoint, trees })
+      if (!result.reused) bundles.push({ checkpoint, file })
+      if (!first) first = checkpoint
+      else others.push({ path: member.path, url: member.url, branch: member.branch, checkpoint })
+      changed += Math.max(0, work.changed - result.left.filter(each => each.why !== "folder").length)
+      unpushed += work.unpushed
+      left.push(...result.left)
+    }
+    if (!first) throw new Error("The project has no checkout.")
+    return { checkpoint: first, captured: { scope, members: captured }, bundles, others, changed, unpushed, left, confirm }
   }
 
   /**
@@ -515,25 +675,40 @@ export class CloudCheckpoints {
    */
   async #projectFolder(plan: ReadyPlan, thread: string, scratch: string): Promise<Taken | { held: string } | undefined> {
     const ledger = this.#options.ledger?.()
-    if (!ledger || !plan.repositories?.length) return undefined
+    const repositories = plan.repositories
+    if (!ledger || !repositories?.length) throw new Error("The project checkpoint needs its change journal and repositories.")
+    const roots = repositories.map(row => row.root)
+    const versions = async () => {
+      if (await ledger.heard(roots) === false) throw new Error("The project journal is still catching up.")
+      return mapLimit(roots, 2, async root => ({
+        ...await projectRefs(this.#options.git, root), fingerprint: await ledger.fingerprint(root, thread),
+      }))
+    }
+    if (roots.length > 1) for (const root of roots) await ledger.track(root)
+    const before = roots.length > 1 ? await versions() : undefined
     const taken: Array<Awaited<ReturnType<typeof captureThreadCheckpoint>> & { folder: string | undefined; url: string | undefined }> = []
-    for (const { root, branch, folder, url } of plan.repositories) {
+    for (const { root, branch, folder, url } of repositories) {
       const held = await unpushedSecret(this.#options.git, root, this.scan)
       if (held) return { held }
-      const input: ThreadCheckpointInput = { git: this.#options.git, ledger, thread, repoRoot: root, branch, folder: scratch, maxFileBytes: DEVICE_CHECKPOINT_FILE_MAX_BYTES, maxBytes: DEVICE_CHECKPOINT_MAX_BYTES, stays: (path, bytes) => (heavyFolderOf(path) ? "folder" : namedLikeSecret(path) || this.scan.holds(bytes) ? "secret" : undefined) }
+      const input: ThreadCheckpointInput = { git: this.#options.git, ledger, thread, repoRoot: root, branch, folder: await mkdtemp(join(scratch, "member-")), maxFileBytes: DEVICE_CHECKPOINT_FILE_MAX_BYTES, maxBytes: DEVICE_CHECKPOINT_MAX_BYTES, stays: (path, bytes) => (heavyFolderOf(path) ? "folder" : namedLikeSecret(path) || this.scan.holds(bytes) ? "secret" : undefined) }
       taken.push({ ...(await captureThreadCheckpoint(input)), folder, url })
     }
+    if (before && (taken.some((member, i) => member.checkpoint.head !== before[i]?.head) || !isDeepStrictEqual(await versions(), before)))
+      throw new Error("The Thread’s project changed during capture.")
     const [first, ...rest] = taken
     if (!first || taken.every((each) => !each.took.length && !each.unpushed)) return undefined
     // Each other repository as the machine lays it out: where it sits in the Thread's folder, and its GitHub repository.
-    const others: QuietRepository[] = rest.flatMap((each) => (each.folder && each.url && /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(each.url) ? [{ path: each.folder, url: each.url, checkpoint: each.checkpoint }] : []))
+    const others = rest.map(each => {
+      if (!each.folder || !each.url) throw new Error("The checkpoint needs every repository’s location and origin.")
+      return { path: each.folder, url: each.url, checkpoint: each.checkpoint }
+    })
     const left = taken.flatMap((each) => each.left.flatMap(({ path, why }): MoveLeft[] => {
       const absolute = join(each.folder ?? plan.folder, path)
       return absolute.startsWith("/") && why !== "ignored" ? [{ path: absolute, why: why === "too-large" || why === "over-total" ? "too-large" : why === "secret" || why === "folder" ? why : "unreadable" }] : []
     }))
     return {
       checkpoint: first.checkpoint,
-      bundles: [first, ...rest.filter((each) => others.some((other) => other.checkpoint.sha256 === each.checkpoint.sha256))],
+      bundles: taken,
       others,
       changed: taken.reduce((total, each) => total + each.took.length, 0),
       unpushed: taken.reduce((total, each) => total + each.unpushed, 0),
@@ -596,7 +771,25 @@ export class CloudCheckpoints {
   }
 }
 
+function sameSessions(before: CheckpointThread["sessions"], after: CheckpointThread["sessions"]): boolean {
+  return before.length === after.length && before.every(old => after.some(row => row.session === old.session && row.generation === old.generation))
+}
+
+/** Remote tips determine which history is screened and which objects a bundle excludes. */
+async function projectRefs(git: Git, path: string) {
+  const raw = await git.idleOutput(path, ["rev-parse", "HEAD", "HEAD^{tree}", "--remotes", "--abbrev-ref", "HEAD"])
+  const lines = raw.split("\n")
+  const branch = lines.pop()
+  const [head, tree] = lines
+  if (!head || !tree || !branch) throw new Error("Git could not identify the project checkout.")
+  return { head, tree, branch: branch === "HEAD" ? undefined : branch, history: createHash("sha256").update(raw).digest("hex") }
+}
+
+type CaptureGroup = { scope: string; members: Map<string, CapturedBefore> }
+
 type Taken = {
+  captured?: CaptureGroup
+  confirm?(): Promise<void>
   checkpoint: MoveCheckpoint
   bundles: Array<{ checkpoint: MoveCheckpoint; file: string }>
   others: QuietRepository[]
@@ -651,32 +844,38 @@ export function crowdedFolders(untracked: readonly string[]): string[] {
  * untracked files (both skipped whole, `skip`), and each path named like a secret or untracked past
  * `DEVICE_CHECKPOINT_FILE_MAX_BYTES`, by absolute and relative path.
  */
-export async function checkoutWork(git: Git, checkout: string): Promise<{ changed: number; unpushed: number; left: Array<MoveLeft & { relative: string }>; skip: string[] }> {
+export async function checkoutWork(git: Git, checkout: string, required = false): Promise<{ changed: number; unpushed: number; left: Array<MoveLeft & { relative: string }>; skip: string[] }> {
   const read = { cwd: checkout, timeoutMs: 60_000, read: true, idle: true, background: true } as const
   const [status, ahead, heavy] = await Promise.all([
     git.run({ ...read, args: ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--", ".", ...HEAVY_SKIP], maxBytes: 32 * 1024 * 1024 }),
     git.run({ ...read, args: ["rev-list", "--count", "HEAD", "--not", "--remotes"], codes: [0, 128] }),
     git.run({ ...read, args: ["ls-files", "-z", "--others", "--exclude-standard", "--directory", "--", ...[...CHECKPOINT_HEAVY_FOLDERS].map((name) => `:(glob)**/${name}/`)] }),
   ])
+  if (status.truncated || heavy.truncated) throw new Error("Git truncated the checkout file list")
   const entries = status.stdout.toString("utf8").split("\0").filter(Boolean)
   const left: Array<MoveLeft & { relative: string }> = []
   const folder = (relative: string): MoveLeft & { relative: string } => ({ path: join(checkout, relative), relative, why: "folder" })
   const heavyFolders = heavy.stdout.toString("utf8").split("\0").filter(Boolean).map((each) => each.replace(/\/$/, ""))
   left.push(...heavyFolders.map(folder))
-  const crowded = crowdedFolders(entries.filter((entry) => entry.startsWith("??")).map((entry) => entry.slice(3)))
+  // A move cannot omit source files because a folder holds many of them.
+  const crowded = required ? [] : crowdedFolders(entries.filter((entry) => entry.startsWith("??")).map((entry) => entry.slice(3)))
   left.push(...crowded.map(folder))
   const inCrowded = (relative: string) => crowded.some((each) => relative.startsWith(`${each}/`))
   let changed = 0
+  const untracked: string[] = []
   for (const entry of entries) {
     const relative = entry.slice(3)
     if (inCrowded(relative)) continue
     changed++
     const path = join(checkout, relative)
     if (namedLikeSecret(relative)) left.push({ path, relative, why: "secret" })
-    else if (entry.startsWith("??")) {
-      const size = await stat(path).then((each) => each.size, () => 0)
-      if (size > DEVICE_CHECKPOINT_FILE_MAX_BYTES) left.push({ path, relative, why: "too-large" })
-    }
+    else if (entry.startsWith("??")) untracked.push(relative)
+  }
+  const sizes = await mapLimit(untracked, 32, (relative) => stat(join(checkout, relative)).then((each) => each.size, () => 0))
+  for (const [i, relative] of untracked.entries()) {
+    if (sizes[i]! <= DEVICE_CHECKPOINT_FILE_MAX_BYTES) continue
+    if (required) throw new Error(`${relative} exceeds the ${DEVICE_CHECKPOINT_FILE_MAX_BYTES / 1024 ** 2} MiB file limit. Move it separately or ignore it if the Thread can run without it.`)
+    left.push({ path: join(checkout, relative), relative, why: "too-large" })
   }
   return {
     changed,
@@ -692,12 +891,12 @@ export async function checkoutWork(git: Git, checkout: string): Promise<{ change
  * file whose text looks like a secret (`scan`), all named in `left`. A cloud checkpoint and a cloud start that brings a
  * folder's changes both take a checkout this way.
  */
-export async function captureLeaving(git: Git, checkout: string, scratch: string, work: Awaited<ReturnType<typeof checkoutWork>>, scan: SecretScan, maxBytes: number, previous?: CapturedBefore): Promise<Awaited<ReturnType<typeof captureMoveCheckpoint>> & { left: MoveLeft[] }> {
-  const screen = async (blobs: readonly ScreenedBlob[], read: (blobs: readonly string[], maxBytes: number) => Promise<Map<string, Buffer>>) => {
+export async function captureLeaving(git: Git, checkout: string, scratch: string, work: Awaited<ReturnType<typeof checkoutWork>>, scan: SecretScan, maxBytes: number, previous?: CapturedBefore, base?: string | null): Promise<Awaited<ReturnType<typeof captureMoveCheckpoint>> & { left: MoveLeft[] }> {
+  const screen: NonNullable<CaptureScreen["screen"]> = async (blobs, read) => {
     const secrets = await scan.secrets(blobs.map((each) => each.blob), read)
-    return blobs.filter((each) => secrets.has(each.blob)).map((each) => each.path)
+    return blobs.filter((each) => namedLikeSecret(each.path) || secrets.has(each.blob)).map((each) => each.path)
   }
-  const captured = await captureMoveCheckpoint(git, checkout, scratch, maxBytes, undefined, previous, [], work.left.map((each) => each.relative), { skip: work.skip, screen })
+  const captured = await captureMoveCheckpoint(git, checkout, scratch, maxBytes, undefined, previous, [], work.left.map((each) => each.relative), { skip: work.skip, screen, base })
   const left: MoveLeft[] = [...work.left.map(({ path, why }) => ({ path, why })), ...captured.screened.map((path) => ({ path: join(checkout, path), why: "secret" as const }))]
   return { ...captured, left }
 }
@@ -707,9 +906,11 @@ export async function captureLeaving(git: Git, checkout: string, scratch: string
  * one (`scan`, once per blob), relative to the checkout; undefined when none does. One Git call lists them, a second reads
  * the blobs never checked.
  */
-export async function unpushedSecret(git: Git, checkout: string, scan: SecretScan): Promise<string | undefined> {
-  const listed = await git.run({ cwd: checkout, args: ["log", "-z", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=AMT", "--format=", "HEAD", "--not", "--remotes"], timeoutMs: 60_000, maxBytes: 32 * 1024 * 1024, codes: [0, 128], read: true, idle: true, background: true })
-  if (listed.code !== 0) return undefined
+export async function unpushedSecret(git: Git, checkout: string, scan: SecretScan, peer?: { head: string; base: string | null }): Promise<string | undefined> {
+  if (peer && peer.head === peer.base) return
+  const range = peer ? ["-m", peer.head, ...peer.base ? ["^" + peer.base] : []] : ["HEAD", "--not", "--remotes"]
+  const listed = await git.run({ cwd: checkout, args: ["log", "-z", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=AMT", "--format=", ...range], timeoutMs: 60_000, maxBytes: 32 * 1024 * 1024, codes: [0, 128], read: true, idle: true, background: true })
+  if (listed.truncated || listed.code !== 0) throw new Error("Git could not check the unpushed commits")
   const fields = listed.stdout.toString("utf8").split("\0").filter(Boolean)
   const added: ScreenedBlob[] = []
   for (let i = 0; i + 1 < fields.length; i += 2) {

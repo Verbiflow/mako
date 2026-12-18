@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { mock } from "node:test"
 import { renderToStaticMarkup } from "react-dom/server"
+import { GitSection } from "../src/components/settings/git-section"
+import { desktopGitHubDevices, desktopGitHubCloud } from "../src/state/github-cloud"
 import { IdentityRow } from "../src/components/identity/identity-row"
 import { IdentityMenu } from "../src/components/identity/identity-menu"
 import { cloudAccountStore } from "../src/state/cloud-account"
@@ -37,6 +39,17 @@ const githubPicture = "data:image/png;base64,github"
 const makoPicture = "https://example.com/ada.png"
 const footer = () => renderToStaticMarkup(<IdentityRow />)
 const menu = () => renderToStaticMarkup(<IdentityMenu />)
+
+// A desktop can connect a GitHub identity for project sync without importing a local CLI sign-in.
+const settings = () => renderToStaticMarkup(<GitSection />)
+assert.doesNotMatch(settings(), /GitHub for project sync/)
+cloudAccountStore.set({ account: signedIn("connected", null, { signedInWith: "google", githubId: null }) })
+assert.match(settings(), /GitHub for project sync/)
+assert.doesNotMatch(settings(), /GitHub for cloud Threads/)
+assert.equal(desktopGitHubDevices.connectHere, undefined)
+cloudAccountStore.set({ account: signedIn("connected", null, { entitlements: ["cloud"] }) })
+assert.match(settings(), /GitHub for cloud Threads/)
+assert.ok(desktopGitHubCloud.connectHere)
 
 // Signed in to Mako: the account is the face, with GitHub's picture when the account has none.
 githubStore.set({ status: gh, userAvatar: githubPicture })
@@ -157,11 +170,13 @@ const flush = () => new Promise<void>(resolve => setImmediate(resolve))
 const card = () => renderToStaticMarkup(<PullRequestCard />)
 mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 })
 try {
-  for (const failure of ["limited", "repoLookup"] as const) {
+  for (const failure of ["limited", "locked", "repoLookup"] as const) {
     const root = `/fixture/${failure}`
     const until = Date.now() + 1_000
     let statusReads = 0, avatarReads = 0, pullReads = 0
-    const failed: GitHubStatus = { installed: true, authenticated: true, login: "ada-gh", ...(failure === "limited" ? { limited: { until } } : { repoLookup: { state: "failed", until } }) }
+    const failed: GitHubStatus = failure === "locked"
+      ? { installed: true, authenticated: false, locked: { until } }
+      : { installed: true, authenticated: true, login: "ada-gh", ...(failure === "limited" ? { limited: { until } } : { repoLookup: { state: "failed", until } }) }
     Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: {
       githubStatus: async () => { statusReads++; return statusReads === 1 ? failed : gh },
       userAvatar: async () => { avatarReads++; return undefined },
@@ -172,8 +187,8 @@ try {
     await github.refresh(root, "fix")
     assert.equal(statusReads, 1)
     assert.equal(pullReads, 0, "a refused lookup does not read a PR")
-    if (failure === "limited") assert.equal(avatarReads, 0)
-    assert.match(card(), failure === "limited" ? /rate limiting this login/ : /could not read this repository/)
+    if (failure !== "repoLookup") assert.equal(avatarReads, 0)
+    assert.match(card(), failure === "limited" ? /rate limiting this login/ : failure === "locked" ? /Keychain is locked/ : /could not read this repository/)
     assert.doesNotMatch(card(), /refresh the Changes panel|gh auth login/)
     assert.match(card(), /Mako will retry automatically/)
     await Promise.all([github.refresh(root, "fix"), github.ensureStatus(root)])
@@ -227,6 +242,42 @@ try {
   mock.timers.tick(1_000)
   await flush()
   assert.equal(statusReads, 5, "the replaced deadline cannot invalidate a healthy status")
+
+  // A pull request refused for a limit the status didn't know yet: the status is read again, says the limit, and ref
+  // events while it holds ask for nothing (the desk sent 100 refused calls a minute, 2026-12-11). The host lifting the
+  // limit early is heard within a minute, long before GitHub's reset.
+  {
+    const root = "/fixture/storm"
+    let statusReads = 0, pullReads = 0
+    let reply: GitHubStatus = gh
+    Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: {
+      githubStatus: async () => { statusReads++; return reply },
+      userAvatar: async () => undefined,
+      pullRequest: async () => {
+        pullReads++
+        if (reply === gh && pullReads === 1) {
+          reply = { ...gh, limited: { until: Date.now() + 60 * 60_000 } }
+          throw new Error("GitHub is rate limiting this login until 09:05:57.000 UTC on 2026-12-11.")
+        }
+        return null
+      },
+    } } })
+    showRepository(root)
+    githubStore.set({ status: undefined, statusRoot: undefined, root: undefined })
+    await github.refresh(root, "fix")
+    assert.equal(pullReads, 1)
+    assert.equal(statusReads, 2, "the refusal reads the status again, once")
+    assert.ok(githubStore.get().status?.limited)
+    for (let event = 0; event < 100; event++) await github.refresh(root, "fix")
+    assert.equal(pullReads, 1, "a hundred ref events while the limit holds ask for no pull request")
+    assert.equal(statusReads, 2, "nor for the status")
+    reply = gh
+    mock.timers.tick(60_000)
+    await flush()
+    await flush()
+    assert.equal(statusReads, 3, "a minute on, the host is asked whether the limit still holds")
+    assert.equal(pullReads, 2, "and the pull request is read as soon as it doesn't")
+  }
 } finally {
   mock.timers.reset()
   sessionStore.set({ git: originalGit })

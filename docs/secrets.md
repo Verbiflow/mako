@@ -8,15 +8,22 @@ Every secret the host keeps (harness sign-ins, saved API keys, Mako's own sign-i
 `<userRoot>/secrets` (`base/secrets.ts`), sealed with AES-256-GCM under one 256-bit data key. The data key's file
 (`base/data-key.ts`, format 2) wraps it with AES-256-GCM once for each binary that opens the store, under that
 binary's own 256-bit wrapping key, 32 random bytes in a keychain item it made itself (`<app> Wrapping Key`, account a
-hash of its path: `base/wrapping-keys.ts`). macOS reads an item without asking only for the binary that made it, so
-Mako, Mako Helper, and Electron and Node in development each read their own and never prompt for another's, unless
-they have never held the key any other way; the first time one does, it wraps the key for itself. The desktop opens
-the key and hands it to its host (`/secret-key`), and the host, handed it, wraps it for itself behind the answer, so
-on its own later it reads its own item. Each item is read once per process; a refusal holds for the process. Making a
+hash of its path, see `base/wrapping-keys.ts`). A macOS local rebuild can change the desktop's code hash and
+prompt for Keychain access again even when its path and signing certificate are unchanged. Mako Helper often
+keeps its code hash. When a desktop attaches, the host first tries its own existing wrap of a fully migrated store.
+It checks the current key generation before waking readers. If that succeeds, the desktop skips both its Keychain
+item and legacy Safe Storage. First use, migration and recovery still use the desktop handover (`/secret-key`).
+The host then saves its own wrap for future launches. A locked Keychain or changed Helper can still require
+macOS approval. Each item is read once per process. A refusal holds for the process. Making a
 binary's key takes a lock in the home (`~/.mako/locks`), since the keychain can't add an item only if it is absent and
 a second writer would replace the first's key; every change to the data key's file is made under its own lock from
 what it holds then, so racing hosts keep each other's wraps. A file holds 16 wraps at most; removing a wrap at the cap
 leaves its keychain item orphaned (cleanup is a follow-up).
+
+An asynchronous operation that can outlive a sign-in passes the version it read
+as `ifVersion` to write or delete. The store compares it under the mutation lock.
+A mismatch raises `SecretChanged` and leaves the replacement alone. Passing null
+to write creates a record only if the name is still free.
 
 Format 1, and each domain's older files, are LEGACY: Electron's `safeStorage` (`v10`, AES-128-CBC under a
 PBKDF2-SHA1 key from a keychain password, fixed IV, no MAC), read only to move them (`chromiumSafeStorage`,
@@ -59,3 +66,90 @@ webhook secret cross IPC once, in the answer to `mako:api-key-make`, as a device
 in memory until the person presses Done (`src/state/api-keys.ts`, `madeKey`), and nothing can show them again. Make is
 never replayed (`host-call-policy.ts`), so a retry can't make a second key the person never saw. MCP clients sign in
 with OAuth and need no key.
+
+## Environment values at process launch
+
+A signed-in computer can manage project variables without access to hosted machines.
+To receive values it needs explicit permission under Settings › Projects & Git › Environment. Answering a variable
+request saves the value at its chosen scope. It leaves device permissions alone, including when a phone
+answers a request from another computer.
+
+The card keeps a draft only for its request and the sign-in that opened it. Switching accounts,
+devices or browser sessions clears the fields. Each write checks the original sign-in, including
+after token renewal. A change while saving stops subsequent fields and withholds approval. A write
+already sent may have landed. Check Environment before entering it again.
+
+The host binds listing, reading, writing, deleting and device access changes to the device
+enrollment that started them. An explicit 401 permits one retry under that same enrollment.
+A replacement device on the same account cannot inherit the request or its reply. In a browser,
+a renewal that discovers a different account or device ends the old session, even if another
+request triggered the renewal while the card was saving.
+
+Launches for the same account, device, repository and Thread can share a read only if they started
+before the account answered. A later launch asks for fresh authorization for the whole set, even while
+the first launch is saving redaction prints. An earlier success saves the preliminary listing only.
+Concurrent launches on the same account and device share a checkout lookup and a
+listing for the same repository while each is in progress. Each Thread takes its own
+values and rechecks its checkout. A failed lookup leaves the next launch free to retry.
+The host checks the account before and after Git resolves the project and checks the repository again
+before using the answer. If access changes or the account cannot answer, a new process starts without
+the old values. Existing processes keep their starting environment.
+Devices and hosted machines use the same scoped variable grants. A device takes values only
+for a project enabled on that computer. If the gateway has no variable endpoint, later
+launches on that device and account skip the lookup. Opening Environment checks again.
+A network failure leaves the next launch free to retry. A hosted machine receives its authorized variables at
+placement. Syncing the project grants neither permission and puts no values in the Git checkpoint.
+
+Environment discards open forms and pending replies when the account or device changes.
+The host checks each edit against the account, device and repository that supplied the form.
+If the host disconnects before confirming a write, removal or device switch, Mako leaves the
+outcome unconfirmed. Reopen Environment to check the current state before making another edit.
+A folder without a GitHub origin receives no account variables, including personal ones.
+Open its repository to manage them.
+
+A local app can be shared by several Threads, even in a worktree. Whether the person starts it from the
+desk or an agent starts it, each approved process takes the device's personal and project values without
+naming a Thread. Only an agent's own launch asks for that Thread's values. Recipe and process settings
+win on a shared name. The process must run in the approved checkout itself or a folder of that same Git
+checkout. A parent project cannot borrow grants from its children, or a child from its sibling.
+
+Changing a project variable or withdrawing access cancels pending app grants for that repository,
+even when another checkout spells its GitHub owner or name with different capitalization.
+Viewing another project with access turned off leaves those launches alone. A personal variable
+change cancels pending grants across projects. Turning access back on requires a fresh grant.
+
+The host checks the actual working directory, origin, recipe approval and account again before launch.
+Status, setup, refresh, readiness probes, checks, verification and cleanup get no app grant. The host keeps
+redaction prints before spawning. For an app with granted values the detached runner masks them on
+stdout and stderr before writing the log, including across writes. The app itself still has access to its
+environment. Keep values out of command arguments and any files the app writes.
+
+Settings matches a Thread to the local checkout or its mapped worktree. A matching
+folder name on another server is insufficient. Changing access supersedes earlier
+listings still on the way. If a later read fails, Settings clears the previous listing.
+
+## Files copied to Mako Cloud
+
+Settings → Projects & Git → In Mako Cloud controls whether a recipe’s copied files leave this computer.
+The choice belongs to the signed-in account, repository and physical main checkout. Worktrees and aliases
+of that checkout share it. A separate clone or an older choice with no checkout identity needs approval.
+Declining the initial offer leaves other devices’ copies alone. Remove all on an approved checkout
+removes the project’s cloud copies. A device-to-device move never invokes this transfer.
+
+The host checks the approved recipe, Git’s ignored paths and the files before sending anything. Missing
+optional files, linked recipe entries and files over the limits stay here. Files must be regular files
+inside the main checkout. Links in copied paths, an incomplete walk, an unreadable recipe or a pending
+recipe approval stop the transfer. A cloud move checks before pausing, including before putting a running
+Thread on its own branch. If a Fin starts during that check, the parent keeps running in its original checkout.
+A new cloud conversation checks again on send. It can use the machine prepared
+while the person wrote only if the account, project and file versions still match.
+
+The host records paths, local digests, cloud versions and pending operations in
+`cloud/carried-files.json`. Removing a file waits for uploads already sent. An unanswered write stays
+uncertain across restarts. Mako checks the listing for a completed removal and never repeats an uncertain
+write automatically. A listing alone cannot prove which upload produced a new version. Review the files
+in Settings before moving. A confirmed removal of an uncertain upload lets the person copy it again.
+
+When the recipe drops a file, the host only requests deletion if the listed version matches the receipt
+from this checkout. The store deletes by path, so it cannot exclude a simultaneous update from a different
+device between the listing and deletion.

@@ -1,0 +1,367 @@
+/*
+ * The permission card (`page.ts`): a small panel the desktop stands beside System Settings while the person grants
+ * Mako Accessibility and Screen Recording. It is its own page in its own window, so it carries the design system's
+ * tokens it uses rather than the desk's whole stylesheet: the same values as `src/index.css`, dark and light.
+ */
+@font-face {
+  font-family: "Geist Variable";
+  font-style: normal;
+  font-display: block;
+  font-weight: 100 900;
+  src: url("@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2-variations");
+}
+
+:root {
+  color-scheme: dark;
+  --popover: oklch(0.238 0.007 50);
+  --raised: oklch(0.268 0.008 50);
+  --foreground: oklch(0.93 0.01 60);
+  --muted-foreground: oklch(0.722 0.008 58);
+  --faint: oklch(0.61 0.007 55);
+  --sea: oklch(0.74 0.08 245);
+  --shell: oklch(0.175 0.009 50);
+  --fill-hover: color-mix(in oklab, var(--foreground) 7%, transparent);
+  --shadow-ink: color-mix(in oklab, var(--shell) 30%, black);
+  --elevation-edge-floating: color-mix(in oklab, var(--foreground) 16%, transparent);
+  --rim-light: oklch(0.93 0.004 50 / 6%);
+  --elevation-floating:
+    0 16px 32px color-mix(in oklab, var(--shadow-ink) 30%, transparent),
+    0 8px 16px color-mix(in oklab, var(--shadow-ink) 30%, transparent),
+    0 0 0 0.5px var(--elevation-edge-floating), 0 -0.5px 0 0 var(--rim-light);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-swift: cubic-bezier(0.2, 0, 0, 1);
+  --duration-menu: 160ms;
+  --duration-menu-out: 120ms;
+  --duration-panel: 240ms;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --shell: oklch(0.938 0.001 45);
+    --raised: oklch(0.955 0.001 50);
+    --popover: oklch(0.996 0.001 60);
+    --foreground: oklch(0.205 0.002 40);
+    --muted-foreground: oklch(0.44 0.002 45);
+    --faint: oklch(0.59 0.002 45);
+    --sea: oklch(0.5 0.09 248);
+    --shadow-ink: color-mix(in oklab, var(--foreground) 85%, black);
+    --rim-light: transparent;
+  }
+}
+
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+  font-family: "Geist Variable", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-feature-settings: "ss01", "ss03";
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The window is larger than the card by the room its shadow needs. */
+.card {
+  position: absolute;
+  inset: 20px;
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  grid-template-rows: auto 1fr;
+  column-gap: 14px;
+  padding: 14px 14px 12px;
+  background: var(--popover);
+  box-shadow: var(--elevation-floating);
+  color: var(--foreground);
+  opacity: 0;
+  transform: translateY(6px) scale(0.98);
+  transition:
+    opacity var(--duration-panel) var(--ease-out),
+    transform var(--duration-panel) var(--ease-out);
+}
+
+.card[data-shown] {
+  opacity: 1;
+  transform: none;
+}
+
+.card[data-leaving] {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.98);
+  transition:
+    opacity var(--duration-menu-out) var(--ease-swift),
+    transform var(--duration-menu-out) var(--ease-swift);
+}
+
+/* The app's icon, in a well of its own: the thing to pick up. */
+.well {
+  grid-row: 1 / span 2;
+  position: relative;
+  width: 72px;
+  height: 72px;
+  display: grid;
+  place-items: center;
+  background: var(--raised);
+  cursor: grab;
+  transition: background var(--duration-menu) var(--ease-out);
+}
+
+.well:hover {
+  background: color-mix(in oklab, var(--raised), var(--foreground) 6%);
+}
+
+.well:active {
+  cursor: grabbing;
+}
+
+.well img {
+  width: 56px;
+  height: 56px;
+  -webkit-user-drag: element;
+  transition:
+    transform var(--duration-menu) var(--ease-out),
+    opacity var(--duration-menu) var(--ease-out);
+}
+
+.well:hover img {
+  transform: translateY(-1px) scale(1.03);
+}
+
+.card[data-dragging] .well img {
+  opacity: 0.35;
+  transform: scale(0.96);
+}
+
+/* Toward the list: a small chevron that nudges twice when the card arrives, then rests. */
+.toward {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  color: var(--faint);
+  opacity: 0;
+  transition: opacity var(--duration-menu) var(--ease-out);
+}
+
+.card[data-phase="drag"] .toward {
+  opacity: 1;
+}
+
+.card[data-side="left"] .toward {
+  left: -18px;
+  animation: nudge-left 900ms var(--ease-out) 300ms 2;
+}
+
+.card[data-side="right"] .toward {
+  right: -18px;
+  transform: scaleX(-1);
+  animation: nudge-right 900ms var(--ease-out) 300ms 2;
+}
+
+.card[data-side="up"] .toward {
+  display: none;
+}
+
+@keyframes nudge-left {
+  0%, 100% { translate: 0 0; }
+  40% { translate: -4px 0; }
+}
+
+@keyframes nudge-right {
+  0%, 100% { translate: 0 0; }
+  40% { translate: 4px 0; }
+}
+
+/* Granted: the icon gives way to a check in the brand's sea, the one accent the card carries. */
+.check {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--sea);
+  opacity: 0;
+  transform: scale(0.9);
+  transition:
+    opacity var(--duration-menu) var(--ease-out),
+    transform var(--duration-panel) var(--ease-out);
+  pointer-events: none;
+}
+
+.check svg {
+  width: 30px;
+  height: 30px;
+}
+
+.card:is([data-phase="granted"], [data-phase="done"]) .check {
+  opacity: 1;
+  transform: none;
+}
+
+.card:is([data-phase="granted"], [data-phase="done"]) .well img {
+  opacity: 0;
+  transform: scale(0.9);
+}
+
+.card:is([data-phase="granted"], [data-phase="done"]) .well {
+  cursor: default;
+}
+
+.words {
+  min-width: 0;
+  padding-right: 22px;
+}
+
+.title {
+  margin: 1px 0 0;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 640;
+  letter-spacing: -0.005em;
+}
+
+.line {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 17px;
+  font-weight: 440;
+  color: var(--muted-foreground);
+}
+
+.title,
+.line {
+  transition: opacity var(--duration-menu) var(--ease-out);
+}
+
+.words[data-swapping] .title,
+.words[data-swapping] .line {
+  opacity: 0;
+  transition-duration: var(--duration-menu-out);
+  transition-timing-function: var(--ease-swift);
+}
+
+.steps {
+  align-self: end;
+  display: flex;
+  gap: 14px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 530;
+  color: var(--faint);
+}
+
+.steps li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: color var(--duration-menu) var(--ease-out);
+}
+
+.steps li[data-current] {
+  color: var(--foreground);
+}
+
+.steps li[data-granted] {
+  color: var(--muted-foreground);
+}
+
+/* A dot means a step: hollow ahead, filled for the current one, a check once on. */
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.25px currentColor;
+}
+
+.steps li[data-current] .dot {
+  background: currentColor;
+}
+
+.steps li[data-granted] .dot {
+  display: none;
+}
+
+.steps li svg {
+  display: none;
+  width: 11px;
+  height: 11px;
+}
+
+.steps li[data-granted] svg {
+  display: block;
+}
+
+.close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  cursor: default;
+  transition:
+    background var(--duration-menu) var(--ease-out),
+    color var(--duration-menu) var(--ease-out);
+}
+
+.close:hover {
+  background: var(--fill-hover);
+  color: var(--foreground);
+}
+
+.close svg {
+  width: 12px;
+  height: 12px;
+}
+
+.reopen {
+  display: none;
+  margin-top: 8px;
+  padding: 3px 9px;
+  border: 0;
+  background: var(--fill-hover);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 530;
+  cursor: default;
+  transition: background var(--duration-menu) var(--ease-out);
+}
+
+.reopen:hover {
+  background: color-mix(in oklab, var(--foreground) 12%, transparent);
+}
+
+.card[data-phase="reopen"] .reopen {
+  display: inline-block;
+}
+
+.card[data-phase="reopen"] .steps {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .card[data-leaving],
+  .well img,
+  .check {
+    transition-duration: 1ms;
+  }
+
+  .toward {
+    animation: none !important;
+  }
+}

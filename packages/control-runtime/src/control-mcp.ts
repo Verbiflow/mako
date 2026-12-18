@@ -19,8 +19,7 @@ const resultSchema = z.lazy(() => z.object({
   _meta: z.record(z.string(), z.json()).optional(),
 }))
 import {
-  JS_REPORT_META,
-  failedJsReport,
+  failedJsAnswer,
   type ControlAgentRequest,
   type ControlAgentOperation,
 } from "./control-agent.js"
@@ -45,17 +44,8 @@ export function createControlMcpServer(
     try {
       return resultSchema.parse(await request(operation, signal))
     } catch (error) {
-      return {
-        isError: true,
-        content: [{ type: "text" as const, text: programErrorText(error) }],
-        ...(operation.method === "js" && {
-          _meta: {
-            [JS_REPORT_META]: failedJsReport(
-              error instanceof Error ? error : new Error(String(error))
-            ),
-          },
-        }),
-      }
+      if (operation.method === "js") return failedJsAnswer(error)
+      return { isError: true, content: [{ type: "text" as const, text: programErrorText(error) }] }
     }
   }
   server.registerTool(
@@ -76,7 +66,7 @@ export function createControlMcpServer(
     "js_reset",
     {
       description:
-        "Clear persistent JavaScript bindings and shared CLI program state. Does not close apps, browser tabs, leases or recordings. Wait for any running call to finish first. The next js call returns documentation again. Use control.rewriteDocumentation() when only documentation was lost.",
+        "Clear idle JS bindings and shared CLI state. Apps, tabs, leases and recordings survive. The next js call includes the guide. For lost docs alone use await control.rewriteDocumentation().",
       inputSchema: z.object({}).strict(),
       annotations: {
         readOnlyHint: false,

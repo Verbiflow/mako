@@ -22,6 +22,42 @@ SIGTERM if it stays (`retireForeignDaemon`); `scripts/test-daemon-vintage.ts`
 starts a daemon of another protocol, one that leaves and one that doesn't, and
 shows this build's daemon then takes the links the other refused.
 
+The desktop host schedules cleanup because it knows which Threads have active
+work or open Fins. The sync reader does the record checks, account transfers and
+cleanup. A login reader alone cannot authorize a new retirement while the host
+is closed. Two reader builds can have separate sockets for the same record
+store. A nonblocking kernel lock in that store lets only one cleanup run at a
+time. Foreground reads can continue. No database transaction spans a network
+request. Automatic verification yields between requests for restores, recent
+uploads, decoding, high machine load and memory pressure. A provider that has
+already begun the local change finishes its recovery bookkeeping.
+
+The host starts its session reader while it loads the saved account and opens
+conversation journals. When it starts a shared on-demand reader, the rail can
+show recent native rows from that reader’s existing cache while it connects.
+The cache belongs to the same reader build, runtime and store roots. The preview
+does not place new Sessions or supply rows for execution or sync. The reader’s
+saved list replaces it, and only discovery marks the catalog ready.
+The shared reader's 500 ms probe covers connecting and the first ping.
+After that, link updates and sync status use the same three-second deadline
+as the login reader. A delayed answer never triggers a replay by the client.
+
+A detached sync reader can answer before discovery finishes. If discovery
+fails, the reader retires every connection, including clients that never
+requested a list. Closing just the listener let the failed reader keep
+answering pings and block its replacement. A login reader still exits
+cleanly so launchd won't keep starting it. An on-demand reader reports
+failure so its launcher can stop waiting. Neither reader starts its own
+replacement.
+
+On macOS and Linux, Node removes the Unix socket when the listener closes.
+The next claim holder clears a stale socket left by a crash before binding.
+On Windows, a private pipe that finishes proving itself after the client's
+deadline is closed immediately, so it cannot keep an idle reader alive.
+After a socket or worker port closes, new requests fail immediately just
+like pending ones. The client never resends them. These are local lifecycle
+changes and the daemon's request and response frames are unchanged.
+
 The terminal daemon frames a shell's output (`frameOutput`): output after a quiet
 spell goes at once, so a keystroke's echo waits for nothing, and what follows
 within `TERMINAL_OUTPUT_WINDOW_MS` (2 ms) waits for that deadline or a full
@@ -56,12 +92,20 @@ turn by the work it costs (`MS_PER_MIB`, 100 ms a MiB: 15 s for 146 MB), and a
 Session changed before its turn goes when the turn comes, not at the next look.
 Captures of Sessions outside the scope (the backfill's) look at nothing, and
 captures during a look are looked at together after it, one look at a time.
+
+A reading copy keeps its SQLite snapshot open between slices. The cache can
+evict the view immediately and closes its reader when the copy releases it.
+If a Session becomes active during a history read, both paths share one draw
+for the same stamp. The window checks the account, path and power state before
+drawing. A revoked claim stops the draw and releases the snapshot.
 The daemon logs each hold of its thread of a second or more (`loop held
 ms=… during=…`, `loop-watch.ts`) with the work under way by name (`copy`,
 `push`, `capture`, `request <op>`). `test/daemon.mjs`,
 `test/reading-copies.mjs` and `test/loop-watch.mjs` cover these, and `npm run
 bench:sync-pipeline` measures write-to-account latency on the real daemon
 (`--daemon <daemon-main.js>` for another build's).
+
+Sync protocol 36 binds the upload scope to both records destinations and names the native Sessions the account can receive. The daemon checks that selection again for background history, reconciliation and cold records. A replacement link cannot reuse another destination’s scope. A host sends no unrestricted history switch alongside this selection, so an older reader cannot mistake it for a request to upload everything.
 
 The hold is the loop's, not only the work the log names: a log names what is
 under way, and a page or a push waiting its turn is named beside what held

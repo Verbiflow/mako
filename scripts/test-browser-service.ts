@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { z } from "zod"
+import sharp from "sharp"
 import { PageObservationNodeSchema, pageOutlineLines } from "@mako/control/browser"
 import { BrowserService } from "@mako/control-runtime/browser"
 import {
@@ -67,7 +68,8 @@ assert.deepEqual(
 
 const fixture = await browserFixture()
 const attachedFixture = await browserFixture()
-const service = new BrowserService([fixture.definition])
+// Each action restores its tab here, so the checks below see focus emulation end with the action that took it.
+const service = new BrowserService([fixture.definition], { focusLingerMs: 0 })
 let authorized = true
 const control = await startControlService(service, () => {
   if (!authorized) throw new Error("Binding is no longer active")
@@ -281,7 +283,6 @@ try {
       nodes: z.array(z.object({ ref: z.string() })),
     })
     .parse(await run("task-a", { action: "observe", target: a }))
-  fixture.axNodes[0] = { ...fixture.axNodes[0], backendDOMNodeId: 2 }
   const unchanged = await run("task-a", {
     action: "observe",
     target: a,
@@ -293,18 +294,18 @@ try {
     lineage: firstObservation.lineage,
     unchanged: true,
   })
+  fixture.axNodes[0] = { ...fixture.axNodes[0], backendDOMNodeId: 2 }
+  const replacement = z.object({ nodes: z.array(z.object({ ref: z.string() })) }).parse(
+    await run("task-a", { action: "observe", target: a, since: firstObservation.observation })
+  )
+  assert.notEqual(replacement.nodes[0]!.ref, firstObservation.nodes[0]!.ref, "an identical replacement never inherits a ref")
   await run("task-a", {
     action: "type",
     target: a,
-    ref: firstObservation.nodes[0]!.ref,
-    text: "unchanged ref remains usable",
+    ref: replacement.nodes[0]!.ref,
+    text: "new ref",
   })
-  assert.equal(
-    fixture.calls.filter((call) => call.method === "DOM.resolveNode").at(-1)
-      ?.params.backendNodeId,
-    2,
-    "an unchanged semantic observation refreshes the old ref's live backend node"
-  )
+  assert.equal(fixture.calls.filter((call) => call.method === "DOM.resolveNode").at(-1)?.params.backendNodeId, 2)
   await run("task-a", { action: "type", target: a, text: "after-observation" })
   const doomed = BrowserTargetSchema.parse(
     await run("task-doomed", { action: "open", browser: "fixture" })
@@ -411,6 +412,71 @@ try {
     }),
     /outside the current viewport/
   )
+  // What an agent's screenshot is, whichever way it was made: the format asked for, one image pixel per CSS pixel
+  // at most, the device pixel ratio reported as it is, and a clip in CSS pixels. Chromium encodes the final JPEG
+  // itself only when nothing would crop or resize it; every other shot goes through a lossless capture.
+  const ShotSchema = z.object({
+    mimeType: z.string(),
+    data: z.string(),
+    clip: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number(), scale: z.number() }),
+    coordinates: z.object({ imageWidth: z.number(), imageHeight: z.number(), imageScaleX: z.number(), imageScaleY: z.number(), devicePixelRatio: z.number() }),
+  })
+  const shoot = async (input: Record<string, JsonValue>) => {
+    const start = fixture.calls.length
+    const shot = ShotSchema.parse(await run("task-a", { action: "screenshot", target: a, ...input }))
+    const pixels = Buffer.from(shot.data, "base64")
+    const meta = await sharp(pixels).metadata()
+    const captures = fixture.calls.slice(start).filter((call) => call.method === "Page.captureScreenshot").map((call) => call.params)
+    return {
+      mimeType: shot.mimeType,
+      encoded: meta.format,
+      size: [meta.width, meta.height],
+      reported: [shot.coordinates.imageWidth, shot.coordinates.imageHeight, shot.coordinates.imageScaleX, shot.coordinates.imageScaleY],
+      devicePixelRatio: shot.coordinates.devicePixelRatio,
+      clip: shot.clip,
+      captures: captures.map((params) => [params.format, params.quality ?? null, Boolean(params.clip)]),
+    }
+  }
+  const wholeView = { x: 0, y: 0, width: 800, height: 600, scale: 1 }
+  assert.deepEqual(await shoot({}), {
+    mimeType: "image/jpeg", encoded: "jpeg", size: [800, 600], reported: [800, 600, 1, 1], devicePixelRatio: 2,
+    clip: { ...wholeView, scale: 0.5 }, captures: [["png", null, false]],
+  }, "at a device pixel ratio of 2 the default JPEG is the view resized to CSS pixels")
+  fixture.page.density = 1
+  try {
+    assert.deepEqual(await shoot({}), {
+      mimeType: "image/jpeg", encoded: "jpeg", size: [800, 600], reported: [800, 600, 1, 1], devicePixelRatio: 1,
+      clip: wholeView, captures: [["jpeg", 80, false]],
+    }, "at a ratio of 1 the default JPEG comes from Chromium as it is, unclipped")
+    assert.deepEqual((await shoot({ quality: 55 })).captures, [["jpeg", 55, false]], "the quality asked for reaches Chromium")
+    assert.deepEqual(await shoot({ format: "png" }), {
+      mimeType: "image/png", encoded: "png", size: [800, 600], reported: [800, 600, 1, 1], devicePixelRatio: 1,
+      clip: wholeView, captures: [["png", null, false]],
+    }, "a PNG stays lossless")
+    assert.deepEqual(await shoot({ maxSide: 400 }), {
+      mimeType: "image/jpeg", encoded: "jpeg", size: [400, 300], reported: [400, 300, 0.5, 0.5], devicePixelRatio: 1,
+      clip: { ...wholeView, scale: 0.5 }, captures: [["png", null, false]],
+    }, "maxSide resizes from a lossless capture")
+    assert.deepEqual(await shoot({ region: { x: 10, y: 20, width: 100, height: 50 } }), {
+      mimeType: "image/jpeg", encoded: "jpeg", size: [100, 50], reported: [100, 50, 1, 1], devicePixelRatio: 1,
+      clip: { x: 10, y: 20, width: 100, height: 50, scale: 1 }, captures: [["png", null, false]],
+    }, "a region is cropped from a lossless capture, never clipped in the view")
+    fixture.page.scrollbar = 15
+    assert.deepEqual(await shoot({}), {
+      mimeType: "image/jpeg", encoded: "jpeg", size: [800, 600], reported: [800, 600, 1, 1], devicePixelRatio: 1,
+      clip: wholeView, captures: [["png", null, false]],
+    }, "a classic scrollbar is cropped away, as before")
+    fixture.page.scrollbar = 0
+    fixture.page.captureDensity = 2
+    assert.deepEqual(await shoot({}), {
+      mimeType: "image/jpeg", encoded: "jpeg", size: [800, 600], reported: [800, 600, 1, 1], devicePixelRatio: 1,
+      clip: wholeView, captures: [["jpeg", 80, false], ["png", null, false]],
+    }, "a JPEG that would need resizing is taken again losslessly, so the result is the same")
+  } finally {
+    fixture.page.density = 2
+    fixture.page.scrollbar = 0
+    fixture.page.captureDensity = undefined
+  }
   const originalNodes = fixture.axNodes.splice(0)
   fixture.axNodes.push(
     ...Array.from({ length: 100 }, (_, index) => ({
@@ -591,12 +657,12 @@ try {
   // A ref names one DOM node of this document, so a later read shows the same
   // node under the same ref and the earlier ref still works. Expiring refs
   // after an action is the session's rule (test-control-repl).
-  assert.equal(reread.nodes[0]!.ref, observation.nodes[0].ref)
+  assert.equal(reread.nodes[0]!.ref, replacement.nodes[0]!.ref)
   assert.match(observation.nodes[0].ref, /^e\d+$/)
   await run("task-a", {
     action: "type",
     target: a,
-    ref: observation.nodes[0].ref,
+    ref: replacement.nodes[0]!.ref,
     text: "earlier read",
   })
   assert.equal(
@@ -1520,20 +1586,89 @@ try {
   )
   assert.equal(inFrame.result.value, "frame-context-77")
 
-  // wait: selector polling, network idle, and a false result at timeout.
+  // wait: a selector alone is watched on the page and answers on the mutation that meets it; the session ends an arm
+  // the page never answers (a tab whose timers don't run) at the deadline; with url, title or network it polls.
+  const waitResult = z.object({ satisfied: z.boolean(), elapsedMs: z.number() })
+  const arms = () => fixture.calls.filter((call) =>
+    call.method === "Runtime.evaluate" && String(call.params.expression).includes("MutationObserver")).length
   fixture.page.selectorPresent = false
-  const missed = z
-    .object({ satisfied: z.boolean(), elapsedMs: z.number() })
-    .parse(
-      await run("task-c", {
-        action: "wait",
-        target: c,
-        for: { selector: "#late" },
-        timeoutMs: 300,
-      })
-    )
+  const armsBeforeMiss = arms()
+  const missStarted = performance.now()
+  const missed = waitResult.parse(
+    await run("task-c", { action: "wait", target: c, for: { selector: "#late" }, timeoutMs: 300 })
+  )
   assert.equal(missed.satisfied, false)
-  fixture.page.selectorPresent = true
+  assert.ok(performance.now() - missStarted < 1000, "the session ends a held arm at the wait's deadline")
+  assert.equal(arms() - armsBeforeMiss, 1, "a wait shorter than the re-arm interval arms the page once")
+  // On a busy loop Node's timers can fire a few milliseconds early by `Date.now()`, its cached clock being stale (a
+  // CI gate counted 2 arms here). Here `Date.now()` runs 3% slow through the wait, so the deadline's timer fires with
+  // about 9 ms still on that clock. The arm that reached the deadline is still the last one.
+  const realNow = Date.now
+  const slowFrom = realNow()
+  const armsBeforeEarly = arms()
+  Date.now = () => slowFrom + (realNow() - slowFrom) * 0.97
+  try {
+    const missedEarly = waitResult.parse(
+      await run("task-c", { action: "wait", target: c, for: { selector: "#late" }, timeoutMs: 300 })
+    )
+    assert.equal(missedEarly.satisfied, false)
+  } finally {
+    Date.now = realNow
+  }
+  assert.equal(arms() - armsBeforeEarly, 1, "a timer that fires early still leaves the deadline's arm the last")
+  // A wait whose page answered no arm has checked nothing, so it looks once more before answering. On a CI Mac the page
+  // didn't answer a 500 ms wait's only arm in time, and a selector that isn't CSS came back as not met. The look needs
+  // no page timer: a held arm (a tab whose timers don't run) still ends as not met, as above, a selector that isn't CSS
+  // is refused, and a page that answers the look no more than the arm is said not to have answered.
+  fixture.page.selectorError = "'[[bad' is not a valid selector."
+  await assert.rejects(
+    run("task-c", { action: "wait", target: c, for: { selector: "[[bad" }, timeoutMs: 300 }),
+    /is not valid CSS: '\[\[bad' is not a valid selector/,
+    "a selector that isn't CSS is refused though the page held its arm past the deadline"
+  )
+  fixture.page.selectorError = undefined
+  fixture.holdNextLook()
+  await assert.rejects(
+    run("task-c", { action: "wait", target: c, for: { selector: "#late" }, timeoutMs: 300 }),
+    /didn't answer by the wait's deadline/,
+    "a page that answered nothing doesn't have its condition called unmet"
+  )
+  // The page answers its arm at once, but the session's loop is then held past the arm's end before it reads the
+  // answer, as a busy runner holds it: the answer that came is read, not dropped for the end that fell due meanwhile.
+  fixture.whenWaitArrives((answer) => {
+    answer({ met: true, ms: 0 })
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1300)
+  })
+  const heldLoop = waitResult.parse(
+    await run("task-c", { action: "wait", target: c, for: { selector: "#late" }, timeoutMs: 1000 })
+  )
+  assert.equal(heldLoop.satisfied, true, "an answer that came while the loop was held still counts")
+  const armsBeforeReveal = arms()
+  const revealed = run("task-c", { action: "wait", target: c, for: { selector: "#late" }, timeoutMs: 5000 })
+  for (const deadline = performance.now() + 2000; arms() === armsBeforeReveal;) {
+    assert.ok(performance.now() < deadline, "the wait armed the page")
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  await new Promise((resolve) => setTimeout(resolve, 120))
+  fixture.revealSelector()
+  const seen = waitResult.parse(await revealed)
+  assert.equal(seen.satisfied, true)
+  assert.ok(seen.elapsedMs < 1000, `the wait answered on the mutation, after ${seen.elapsedMs} ms`)
+  assert.equal(arms() - armsBeforeReveal, 1, "the page answered the one arm; nothing polled")
+  // A navigation destroys the arm's document; the wait arms again in the new one.
+  fixture.failNextWait("Execution context was destroyed.")
+  const armsBeforeNavigation = arms()
+  const navigated = waitResult.parse(
+    await run("task-c", { action: "wait", target: c, for: { selector: "#late" }, timeoutMs: 2000 })
+  )
+  assert.equal(navigated.satisfied, true)
+  assert.equal(arms() - armsBeforeNavigation, 2)
+  fixture.failNextWait("Uncaught SyntaxError")
+  await assert.rejects(
+    run("task-c", { action: "wait", target: c, for: { selector: "#late" }, timeoutMs: 2000 }),
+    /SyntaxError/,
+    "a page error other than a lost document is the wait's failure"
+  )
   const found = z.object({ satisfied: z.boolean() }).parse(
     await run("task-c", {
       action: "wait",
@@ -1611,7 +1746,7 @@ try {
       ref: selectRef,
       value: "missing",
     }),
-    /options are: Red=r, Blue=b/
+    (error) => error instanceof BrowserFault && error.detail.outcome === "not-dispatched" && /No option matches/.test(error.message)
   )
   await assert.rejects(
     run("task-c", { action: "selectOption", target: c, ref: selectRef }),
@@ -1741,6 +1876,11 @@ try {
   )
   const reattached = BrowserTargetSchema.parse(await run("task-forgotten", { action: "select", browser: "fixture", tab: forgotten.tab }))
   assert.notEqual(reattached.lease, forgotten.lease, "a claim after a lost session attaches afresh instead of returning the dead binding")
+  await assert.rejects(
+    run("task-forgotten", { action: "press", target: reattached, key: "Enter" }),
+    (error) => error instanceof BrowserFault && error.detail.outcome === "not-dispatched",
+    "reconnecting to the same tab does not restore evidence"
+  )
   await run("task-forgotten", { action: "observe", target: reattached })
   fixture.forgetSession(reattached.tab, "The exact tab session is no longer owned by this client")
   const recovered = BrowserTargetSchema.parse(await run("task-forgotten", { action: "select", browser: "fixture", tab: reattached.tab }))
@@ -1823,6 +1963,41 @@ try {
   await profileFixture.close()
 }
 
+// An agent's actions keep its background tab visible between them, so the page runs its timers and draws frames
+// while the agent works, then let it go once the agent pauses. A failed action lets it go at once.
+const lingerFixture = await browserFixture()
+const lingerService = new BrowserService([lingerFixture.definition], { focusLingerMs: 200 })
+try {
+  const signal = () => new AbortController().signal
+  await lingerService.execute("a", BrowserCommandSchema.parse({ action: "connect", browser: "fixture" }), signal())
+  const tab = BrowserTargetSchema.parse(
+    await lingerService.execute("a", BrowserCommandSchema.parse({ action: "open", browser: "fixture" }), signal())
+  )
+  const session = lingerFixture.sessionFor(tab.tab)
+  const toggles = () =>
+    lingerFixture.calls
+      .filter((call) => call.sessionId === session && call.method === "Emulation.setFocusEmulationEnabled")
+      .map((call) => call.params.enabled)
+  await lingerService.execute("a", BrowserCommandSchema.parse({ action: "type", target: tab, text: "a" }), signal())
+  await lingerService.execute("a", BrowserCommandSchema.parse({ action: "press", target: tab, key: "Enter" }), signal())
+  await lingerService.execute("a", BrowserCommandSchema.parse({ action: "wait", target: tab, for: { title: "" }, timeoutMs: 100 }), signal())
+  assert.deepEqual(toggles(), [true], "actions close together share one hold; the page stays visible between them")
+  await new Promise((resolve) => setTimeout(resolve, 400))
+  assert.deepEqual(toggles(), [true, false], "the page is restored once the agent pauses")
+  await assert.rejects(
+    lingerService.execute("a", BrowserCommandSchema.parse({ action: "click", target: tab, at: { ref: "e999999" } }), signal())
+  )
+  assert.equal(toggles().at(-1), false, "a failed action restores the page at once")
+  await lingerService.execute("a", BrowserCommandSchema.parse({ action: "type", target: tab, text: "b" }), signal())
+  assert.equal(toggles().at(-1), true)
+  await lingerService.releaseOwner("a")
+  assert.equal(toggles().at(-1), false, "releasing the tab restores it without waiting out the linger")
+  console.log("Focus linger: actions share one hold, the page is restored after a pause, at once after a failure or release passed")
+} finally {
+  lingerService.close()
+  await lingerFixture.close()
+}
+
 // A browser drawn on the agents' own display (the machine's, headed on a cloud desktop): its tabs open in front even
 // when the opener asked for the background, so an agent's page is the picture its preview shows.
 const frontFixture = await browserFixture()
@@ -1838,6 +2013,29 @@ try {
   await frontService.releaseOwner("a")
   frontService.close()
   await frontFixture.close()
+}
+
+// A headless browser's windows show nowhere, so each agent's tab opens in a window of its own, in front, where its
+// page is visible and draws; a headed one keeps the opener's background tab.
+const headlessFixture = await browserFixture()
+headlessFixture.page.userAgent = "Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/156.0.0.0 Safari/537.36"
+const headlessService = new BrowserService([headlessFixture.definition])
+try {
+  await headlessService.execute("a", BrowserCommandSchema.parse({ action: "connect", browser: "fixture" }), new AbortController().signal)
+  await headlessService.execute("a", BrowserCommandSchema.parse({ action: "open", browser: "fixture" }), new AbortController().signal)
+  await headlessService.execute("a", BrowserCommandSchema.parse({ action: "open", browser: "fixture" }), new AbortController().signal)
+  const created = headlessFixture.calls.filter((call) => call.method === "Target.createTarget")
+  assert.equal(created.length, 2)
+  for (const call of created) {
+    assert.equal(call.params.newWindow, true, "a headless browser's tab opens in a window of its own")
+    assert.equal(call.params.background, false, "and in front of it")
+  }
+  assert.equal(headlessFixture.calls.filter((call) => call.method === "Browser.getVersion").length, 1, "the browser is asked once per connection")
+  console.log("Headless browser: each tab opens in front, in a window of its own, after one version read passed")
+} finally {
+  await headlessService.releaseOwner("a")
+  headlessService.close()
+  await headlessFixture.close()
 }
 
 // A process's first call may be any verb: the host lists its browsers when asked (a catalog read by a function, as

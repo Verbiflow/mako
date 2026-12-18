@@ -1,3 +1,4 @@
+import { windowsPath } from "@mako/protocol/attribution"
 export { formatTokens, formatUsd } from "@mako/sessions/amounts"
 
 const time = new Intl.DateTimeFormat(undefined, {
@@ -122,7 +123,8 @@ export function formatRate(perMillion: number) {
 
 export function workspaceName(cwd?: string) {
   if (!cwd) return "Workspace"
-  return cwd.split("/").filter(Boolean).at(-1) ?? cwd
+  const path = windowsPath(cwd) ? cwd.replaceAll("\\", "/") : cwd
+  return path.split("/").filter(Boolean).at(-1) ?? cwd
 }
 
 export function fileName(path: string) {
@@ -136,7 +138,8 @@ export function fileDir(path: string) {
 }
 
 export function textOf(
-  blocks: Array<{ type: string; text?: string; thinking?: string }>
+  blocks: Array<{ type: string; text?: string; thinking?: string }>,
+  trim = true
 ) {
   let out = ""
   for (const block of blocks) {
@@ -144,7 +147,7 @@ export function textOf(
       out += block.text
     else if (block.type === "thinking" && block.thinking) out += block.thinking
   }
-  return out.trim()
+  return trim ? out.trim() : out
 }
 
 export function firstLine(value: string, limit = 120) {

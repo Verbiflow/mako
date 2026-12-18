@@ -1,3 +1,7 @@
+import { PROMPT_FILE_BYTES, type PromptUpload } from "../contracts/prompt-attachments.js"
+import { bindAttachments } from "./prompt-chips.js"
+import type { WaitingMessage } from "@mako/protocol/waiting"
+import type { DeviceReceipt } from "@mako/protocol/device-control"
 import { compactionRecovering, CONTINUED_RETIRED_MOVE, retiredMove } from "../contracts/conversation-control.js"
 import { withinFolder } from "../base/real-folders.js"
 import { answersAnotherThread } from "./thread-replies.js"
@@ -5,13 +9,13 @@ import { z } from "zod"
 import type { FolderRecovery, PromptVersions, PromptVersionsByRequest } from "../contracts/live-conversations.js"
 import { randomBytes, randomUUID } from "node:crypto"
 import type { UnopenedConversation } from "../contracts/unopened-conversations.js"
-import { existsSync, statSync } from "node:fs"
+import type { FileHandle } from "node:fs/promises"
+import { existsSync } from "node:fs"
 import { join } from "node:path"
-import { LastMovedStamps } from "./last-moved.js"
 import { Admission } from "../base/admission.js"
 import { NativeVerificationPendingError } from "../contracts/native-verification.js"
 import { goesOnWithHistory } from "../contracts/provider-failure.js"
-import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
+import { AdmissionRefusedError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { errorMessage, type FailureBoundary } from "../base/error-message.js"
 import { disconnectedContext } from "../base/execution-context.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -48,9 +52,9 @@ import {
 } from "../contracts/live-conversations.js"
 import { QueuedPromptEditSchema, type QueuedPromptEdit } from "../contracts/live-queue.js"
 import { digestAsks, edgeStopped } from "../contracts/agents.js"
-import { childGroup, childStateOf, DIGEST_WAITS, rollup, WAKE_COALESCE_MS, WAKES_PER_MINUTE } from "../contracts/children.js"
+import { childStateOf, finGroup, openAsk, DIGEST_WAITS, rollup, WAKE_COALESCE_MS, WAKES_PER_MINUTE } from "../contracts/children.js"
 import { latestPendingQuestion, retireQuestionsForInput, type PendingAsk } from "../contracts/live-questions.js"
-import { isActiveNativeAgent, isBusyProviderWork, withChildren } from "../contracts/native-agents.js"
+import { isActiveNativeAgent, isBusyProviderWork, sameProviderWork, withChildren } from "../contracts/native-agents.js"
 import type { ProviderResidencySnapshot } from "../contracts/provider-residency.js"
 import type { ContextBreakdown, LivePermissionResponse, LiveSessionState, PromptAttachment } from "../contracts/providers-acp.js"
 import { signInPause } from "../contracts/sign-in-hold.js"
@@ -65,12 +69,13 @@ import { bareCommand } from "@mako/sessions/tool-identity"
 import { questionWaiting, requestWaiting, type Waiting } from "@mako/protocol/attention"
 import { askedWaiting } from "../contracts/agent-asks.js"
 import type { SessionSettings } from "@mako/sessions/settings"
-import { steerHeard, sameNativeSource, type VerifiedSignIn } from "../harnesses/index.js"
+import { steerHeard, sameNativeSource, type ModelTraceCapability, type VerifiedSignIn } from "../harnesses/index.js"
 import { LiveAccounts } from "./live-accounts.js"
 import { LiveCompactions } from "./live-compactions.js"
 import { LiveActions, type SteerInput, type SteerSender } from "./live-actions.js"
 import { LiveApprovals } from "./live-approvals.js"
 import { LiveAsks } from "./live-asks.js"
+import { toolImageMime } from "./tool-images.js"
 import { LiveAssets, promptFingerprint } from "./live-assets.js"
 import { namedUuid } from "./cloud-moves.js"
 import { LiveAutoContinue } from "./live-auto-continue.js"
@@ -84,19 +89,22 @@ import { LiveDispatch, nextQueued } from "./live-dispatch.js"
 import { latchedByStop, RESET_MARGIN_MS, retimed } from "../contracts/delivery-retry.js"
 import { waitedWords } from "../contracts/fin-fallback.js"
 import { scopeCovers } from "../contracts/limit-cooldown.js"
+import type { WaitingPrompt } from "./move-messages.js"
 import { arriving, goesNext, goingFirst, holdDue, holdOf, keepsLine, released, sooner, transferDue } from "../contracts/request-hold.js"
 import { driverEvents, LiveEvents } from "./live-events.js"
 import { LiveForks } from "./live-forks.js"
 import { LiveGoals, turnReply, type TurnReply } from "./live-goals.js"
 import { LiveSideQuestions } from "./live-side-questions.js"
 import { LiveHibernation } from "./live-hibernation.js"
-import { JournalWriteError, LiveRequestSchema, type ColdJournal } from "./live-journal.js"
+import { JournalWriteError, LiveRequestSchema, promptFile, storedRequest, type ColdJournal } from "./live-journal.js"
 import { JournalReclaims } from "./journal-reclaim.js"
 import { LiveLaunches, nativeStart } from "./live-launches.js"
 import { syncMemory } from "./live-ledger.js"
 import { LiveMoves } from "./live-moves.js"
 import { LiveQuestions } from "./live-questions.js"
-import { LiveRecords, wakeAt, type ColdRefusal } from "./live-records.js"
+import type { ColdView } from "./live-history-reader.js"
+import { advancePrefix } from "./peer-history-prefix.js"
+import { LiveRecords, wakeAt, type ColdOptions, type ColdRefusal } from "./live-records.js"
 import { LiveFolderHolds } from "./live-folder-holds.js"
 import { isPaged } from "./paged-entries.js"
 import { LiveRelocations } from "./live-relocations.js"
@@ -182,12 +190,17 @@ function limitReset(request: LiveRequest, requests: readonly LiveRequest[]): { u
 /** A conversation read cold for a search, or why it isn't (`LiveConversations.coldSearch`). */
 export type ColdSearch = { journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | { refused: ColdRefusal }
 
+interface PendingStop {
+  request: string | null
+  attempt?: string
+  result?: Promise<boolean>
+}
+
 export class LiveConversations {
+  private readonly cancelling = new WeakMap<Resident, PendingStop>()
   private readonly stops = new Map<string, { requestId: string; result: Promise<boolean> }>()
   /** The steers whose words `steerByRestart` is sending as a message of their own, under their receipt's ID. */
   private readonly restarting = new Set<string>()
-  /** Each conversation's last write as `lastMoved` read it, at the revision it read it, kept across restarts. */
-  private moved?: LastMovedStamps
   /** By conversation: when the last message that arrived for it is admitted or refused (`admitInOrder`). */
   private readonly arrivals = new Map<string, Promise<void>>()
   private settleTimer?: ReturnType<typeof setTimeout>
@@ -196,6 +209,9 @@ export class LiveConversations {
   private readonly assets: LiveAssets
   private readonly threads: LiveThreads
   private readonly records: LiveRecords
+  // Only a known display change can carry the last reviewed revision.
+  // A new snapshot for any other reason starts a new chain.
+  private readonly reviewRevisions = new WeakMap<LiveSnapshot, number>()
   private readonly checkpoints: LiveCheckpoints
   private readonly counts: LiveTurnChanges
   private readonly turnReview: LiveTurnReview
@@ -270,7 +286,9 @@ export class LiveConversations {
       },
       flush: (resident) => this.flush(resident),
       storageFailed: (resident, boundary) => this.storageFailed(resident, boundary),
-      loaded: (resident) => {
+      reviewed: snapshot => this.reviewRevisions.get(snapshot),
+      loaded: (resident, reviewed) => {
+        if (reviewed !== undefined) this.reviewRevisions.set(resident.snapshot, reviewed)
         // Read once nothing the person waits on reads a history: what reads it in for its own work rarely shows it.
         this.sources.readBaseLater(resident)
         this.counts.loaded(resident)
@@ -285,7 +303,7 @@ export class LiveConversations {
         if (resident.snapshot.control?.compactionRecovery) queueMicrotask(() => { this.compactions.resume(resident); this.dispatch.drain(resident) })
       },
       compact: (path) => this.reclaims.reclaim(path),
-      paged: (id) => this.dependencies.historyPaged?.(id),
+      paged: (id, unchanged) => this.dependencies.historyPaged?.(id, unchanged),
       released: (id) => {
         // Let go of: its work is read again, from memory, when it's next loaded.
         this.workSaid.delete(id)
@@ -304,7 +322,10 @@ export class LiveConversations {
         if (!resident.driver && resident.snapshot.session.connection === "hibernated" &&
             resident.snapshot.requests.some((request) => request.status === "queued"))
           void this.hibernation.wake(resident)
-        else this.dispatch.drain(resident)
+        else {
+          this.dispatch.drain(resident)
+          this.idleChanged(resident.snapshot.session.id)
+        }
       },
     })
     this.bundles = new ContextBundles(dependencies.children, dependencies.harnessLabel)
@@ -328,8 +349,9 @@ export class LiveConversations {
       loadSliced: (id) => this.records.loadSliced(id),
       request: (id, requestId) => this.records.request(id, requestId),
       add: (resident) => this.records.add(resident),
+      restoreBase: (resident, base) => this.displayChange(resident, { base }),
       control: conversationControl,
-      flush: (resident) => this.flush(resident),
+      flush: (resident, committed) => this.flush(resident, committed),
       noteWork: (resident) => this.noteWork(resident),
       keep: (resident) => this.keep(resident),
       schedule: (resident) => this.schedule(resident),
@@ -338,10 +360,9 @@ export class LiveConversations {
       snapshot: (id) => this.snapshot(id),
       summaries: () => this.summaries(),
       actor: (explicit) => this.threads.actor(explicit),
-      register: (snapshot, actor) => this.threads.register(snapshot, actor),
+      register: (snapshot, actor, creator, registeredThread) => this.threads.register(snapshot, actor, creator, registeredThread),
       markPurpose: (conversationId, purpose, options) => this.threads.markPurpose(conversationId, purpose, options),
       markTitle: (conversationId, title) => this.threads.markTitle(conversationId, title),
-      markParent: (conversationId, parent) => this.threads.markParent(conversationId, parent),
       markApex: (conversationId, apex) => this.threads.markApex(conversationId, apex),
       markApiRun: (conversationId, bound) => this.threads.markApiRun(conversationId, bound),
       startingSession: (session) => this.threads.startingSession(session),
@@ -354,6 +375,7 @@ export class LiveConversations {
       takeUpdates: (resident, updates) => this.events.take(resident, updates),
       driverEvents: (resident, bindingId) => driverEvents(resident, bindingId, observe),
       nativeStart,
+      driverAttachments: attachments => this.assets.forDriver(attachments),
       retainAttachments: (attachments, key) => this.assets.retainPrompt(attachments, key),
       holdAttachments: (key, attachments) => this.assets.hold(key, attachments),
       reconcileQuestions: (resident) => this.questions.reconcile(resident),
@@ -451,7 +473,7 @@ export class LiveConversations {
     })
     this.sources = new LiveSources(access)
     this.launches = new LiveLaunches(access)
-    this.hibernation = new LiveHibernation(access)
+    this.hibernation = new LiveHibernation(access, (resident) => this.idleHeld(resident))
     this.accounts = new LiveAccounts(access)
     this.relocations = new LiveRelocations(access)
     this.folderHolds = new LiveFolderHolds(access, { release: (resident) => this.release(resident), relocate: (id, cwd) => this.relocations.relocate(id, cwd) })
@@ -459,7 +481,7 @@ export class LiveConversations {
     this.autoContinue = new LiveAutoContinue(access)
     this.goals = new LiveGoals(access, {
       submit: (id, message) => this.submit(id, randomUUID(), message.text, [], message.tuning, undefined, message.displayText, message.actor, { goal: message.goal, verbatim: message.verbatim, ...(message.grants && { grants: message.grants }) }),
-      stop: (id) => this.cancelTurn(id, "goal-budget"),
+      stop: (id) => this.cancel(id, "goal-budget"),
     })
     this.sideQuestions = new LiveSideQuestions(access)
     const { actions, approvals, questions, checkpoints, assets, transfers, records } = this
@@ -586,6 +608,11 @@ export class LiveConversations {
     return null
   }
 
+  /** What a harness lets Mako read of what its model saw (`ModelTraceCapability`); undefined for one not installed here. */
+  modelTrace(harness: string): ModelTraceCapability | undefined {
+    return this.dependencies.driver(harness)?.modelTrace
+  }
+
   /** The connected session's context by category; `null` when its harness does not itemize it or nothing is connected. */
   async contextBreakdown(id: string): Promise<ContextBreakdown | null> {
     const resident = this.records.load(id)
@@ -620,6 +647,40 @@ export class LiveConversations {
   /** The first message the conversation sent that wasn't taken back, never reading the conversation in. */
   firstRequest(id: string): LiveRequest | undefined {
     return this.records.firstRequest(id)
+  }
+
+  /** A recovered claim is evidence of a possible delivery, never permission to start work. */
+  waitingReceipt(message: WaitingMessage, recovering: boolean): "missing" | "recorded" | "conflict" {
+    const { conversation, id, text } = message
+    const actor = this.threads.actor()
+    const read = () => storedRequest(this.dependencies.root, conversation, id)
+    const matches = (request: LiveRequest) => request.id === id && request.text === text && !request.attachments.length &&
+      request.displayText === message.displayText && !request.targetBindingId && request.actor?.kind === "person" &&
+      actor?.kind === "person" && request.actor.principal === actor.principal
+    const saved = read()
+    if (saved) return matches(saved) ? "recorded" : "conflict"
+    const resident = this.records.require(conversation)
+    const before = resident.snapshot
+    if (before.requests.some(request => request.id === id) ||
+        before.control?.transfers.some(transfer => transfer.input.id === id) ||
+        before.control?.actions?.some(action => action.input.id === id)) return "conflict"
+    if (!recovering) return "missing"
+    this.admission.assert()
+    this.moves.assertAdmits(resident)
+    // Use the same non-executable result and recovery controls as an interrupted admission. No dispatch or restart.
+    const request: LiveRequest = {
+      id, text, displayText: message.displayText, attachments: [], actor, createdAt: Date.parse(message.at), status: "uncertain",
+      error: "Delivery was interrupted. Check this conversation before sending another message.",
+    }
+    resident.snapshot = { ...before, requests: [...before.requests, request] }
+    try {
+      this.flush(resident)
+    } catch (error) {
+      resident.snapshot = before
+      throw error
+    }
+    const receipt = read()
+    return receipt && matches(receipt) ? "recorded" : "conflict"
   }
 
   /** What memory holds of the conversation now; `undefined` for one only on disk, which this never reads in. */
@@ -697,7 +758,9 @@ export class LiveConversations {
     if (session.status === "running" || session.status === "starting" || requests.some((request) => request.status === "dispatching") || resident.autoContinue) return true
     // A message waiting to go again goes by itself: work, as a continuation Mako scheduled is. A turn a usage limit cut is
     // the exception: it can wait days, so the Fin reads as its failure says, and holds no place meanwhile.
-    if (requests.some((request) => holdOf(request)?.kind === "retry" && !limitCut(request)) || this.transfers.pending(resident)?.retry) return true
+    // A queued automatic transfer already owns the place its continuation took, even before the provider starts.
+    const transfer = this.transfers.pending(resident)
+    if (transfer?.continues?.auto || transfer?.retry || requests.some((request) => holdOf(request)?.kind === "retry" && !limitCut(request))) return true
     const next = session.status === "failed" ? undefined : nextQueued(resident.snapshot)
     if (!next || next.ownerCheck) return false
     return Boolean(resident.driver || resident.starting || resident.opening || resident.waking || resident.hibernating || resident.transferring)
@@ -866,7 +929,7 @@ export class LiveConversations {
    * waits, so one only on disk waits on nothing, and isn't read back in to find out.
    */
   waitingOn(id: string): Waiting | undefined {
-    const resident = this.records.has(id) ? this.records.load(id) : undefined
+    const resident = this.records.get(id)
     // An open approval, question or agent's ask keeps a conversation in memory (`LiveRecords.pinned`).
     if (!resident) return undefined
     const permission = resident.snapshot.permissions[0]
@@ -874,17 +937,18 @@ export class LiveConversations {
     if (permission) return requestWaiting(permission, bareCommand)
     const question = latestPendingQuestion(conversationControl(resident), resident.snapshot.requests)
     const asked = question?.native.questions.find((item) => !question.answered?.includes(item.id))
-    return asked ? questionWaiting(asked.question) : this.askWaiting(id)
+    return asked ? questionWaiting(asked.question) : askedWaiting(resident.snapshot.control?.asks)
   }
 
-  /** What its agent asked the person through Mako's tools, as its row says it. */
+  /** The listing keeps a saved ask across a restart. Only answering it needs the journal. */
   askWaiting(id: string): Waiting | undefined {
-    return askedWaiting(this.asks.open(id))
+    const summary = this.records.summary(id)
+    return summary?.waitingFor && summary.waitingOn !== undefined ? { for: summary.waitingFor, line: summary.waitingOn } : undefined
   }
 
   /** What `waitingOn` names, whole, so an answer can reach it through `permission`. */
   pendingAsk(id: string): PendingAsk | undefined {
-    const resident = this.records.has(id) ? this.records.load(id) : undefined
+    const resident = this.records.get(id)
     if (!resident) return undefined
     const permission = resident.snapshot.permissions[0]
     if (permission)
@@ -898,30 +962,13 @@ export class LiveConversations {
       }
     const question = latestPendingQuestion(conversationControl(resident), resident.snapshot.requests)
     const open = question?.native.questions.filter((item) => !question.answered?.includes(item.id)) ?? []
-    return question && open.length ? { request: question.id, kind: "question", options: [], questions: open } : this.asks.pending(id)
+    if (question && open.length) return { request: question.id, kind: "question", options: [], questions: open }
+    return resident.snapshot.control?.asks?.length ? this.asks.pending(id) : undefined
   }
 
-  /**
-   * When a conversation last moved: the last write to its journal, read from the disk's times without opening it, and
-   * read again only once its revision moved (and for a moment after, `LastMovedStamps`), so a list of hundreds costs a
-   * stat for each that changed. An empty write-ahead log holds no write: a reader makes one as it opens the journal (a
-   * read-only open of a WAL journal creates it, as `journalStamp` says), and stamped by its time, every journal a
-   * starting host read moved then, and Threads quiet for weeks came back into every device's list as worked in that
-   * minute.
-   */
-  lastMoved(id: string, revision: number): number | undefined {
-    this.moved ??= new LastMovedStamps(this.dependencies.root)
-    return this.moved.at(id, revision, () => {
-      const times = [`${id}.sqlite`, `${id}.sqlite-wal`].flatMap((name) => {
-        try {
-          const info = statSync(join(this.dependencies.root, name))
-          return info.size ? [info.mtimeMs] : []
-        } catch {
-          return []
-        }
-      })
-      return times.length ? Math.max(...times) : undefined
-    })
+  /** Only recorded work moves a conversation. A revision can change for a suggestion or a restored roster. */
+  lastMoved(id: string): number | undefined {
+    return this.records.lastMoved(id)
   }
 
   snapshot(id: string): LiveSnapshot | null {
@@ -929,6 +976,23 @@ export class LiveConversations {
     if (!resident) return null
     this.flush(resident)
     return this.stamp(resident.snapshot)
+  }
+
+  toolImage(id: string, path: string, index?: number) {
+    if (!this.records.session(id)) return
+    return toolImageMime(this.dependencies.root, id, path, index, this.held(id)?.blocks)
+  }
+
+  /** The sender may preview a file this conversation actually received, never another conversation's assets. */
+  keptPrompt(id: string, real: string) {
+    if (!this.assets.owns(real)) return undefined
+    if (!this.records.session(id)) return false
+    const file = promptFile(this.dependencies.root, id, real, this.records.get(id)?.snapshot)
+    if (!file) return false
+    return async (held: FileHandle) => {
+      const bytes = await this.assets.readRetained(file, PROMPT_FILE_BYTES, held)
+      return Buffer.isBuffer(bytes) ? bytes : undefined
+    }
   }
 
   refreshedSnapshot(id: string): Promise<LiveSnapshot | null> {
@@ -953,23 +1017,35 @@ export class LiveConversations {
    * Conversation `id` read where its journal lies, for a window or a search, when nothing holds it in memory
    * (`LiveRecords.cold`); `releasing` reads one still being let go of, as a search does.
    */
-  async coldView(id: string, releasing = false, refused?: (why: ColdRefusal) => void): Promise<{ journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | undefined> {
-    const cold = await this.records.cold(id, releasing, refused)
+  async coldView(id: string, options: ColdOptions = {}): Promise<ColdView | undefined> {
+    const cold = await this.records.cold(id, options)
     if (!cold) return undefined
-    // Its history is its session's record: the newest page of it, the rest read as a window pages back.
-    const source = cold.snapshot.baseSource
-    const base = source ? await this.sources.newestBase(source) : null
-    if (source && (!base || !cold.still())) {
-      cold.journal.close()
-      refused?.(!cold.still() ? { kind: "busy" } : { kind: "structural", why: "its session's record couldn't be read" })
+    const { journal, snapshot } = cold
+    const source = snapshot.baseSource
+    const base = !source ? null : options.passive ? await this.sources.passiveBase(snapshot, journal) : await this.sources.newestBase(source)
+    const still = () => cold.still() && (!options.passive || journal.current())
+    if ((source && !base) || !still()) {
+      journal.close()
+      options.refused?.(!cold.still() ? { kind: "busy" } : { kind: "structural", why: "its session's record couldn't be read" })
       return undefined
     }
     // Its Fins, as reading it in adds them (`takeChildren`): the engine's, never the journal's.
-    const agents = this.dependencies.agents?.()?.roster(id)
-    const nativeAgents = agents ? withChildren(cold.snapshot.nativeAgents, agents) : cold.snapshot.nativeAgents
-    const read = base ? { ...cold.snapshot, base } : cold.snapshot
-    const snapshot = nativeAgents === read.nativeAgents ? read : { ...read, nativeAgents }
-    return { journal: cold.journal, still: cold.still, snapshot: this.stamp(snapshot) }
+    const read = base ? { ...snapshot, base } : snapshot
+    const current = () => {
+      const agents = this.dependencies.agents?.()?.roster(id)
+      const nativeAgents = agents ? withChildren(snapshot.nativeAgents, agents) : snapshot.nativeAgents
+      return this.stamp(nativeAgents === read.nativeAgents ? read : { ...read, nativeAgents })
+    }
+    let checking: Promise<boolean> | undefined
+    const recheck = async () => {
+      if (!still()) return undefined
+      if (base) {
+        checking ??= this.sources.passiveBase(snapshot, journal, base).then(Boolean).finally(() => { checking = undefined })
+        if (!await checking) return undefined
+      }
+      return still() ? current() : undefined
+    }
+    return { journal, still, snapshot: current(), ...options.passive && { recheck } }
   }
 
   /**
@@ -978,7 +1054,7 @@ export class LiveConversations {
    */
   async coldSearch(id: string): Promise<ColdSearch> {
     let refusal: ColdRefusal | undefined
-    const view = await this.coldView(id, true, (why) => { refusal = why })
+    const view = await this.coldView(id, { releasing: true, refused: (why) => { refusal = why } })
     return view ?? { refused: refusal ?? { kind: "busy" } }
   }
 
@@ -1005,6 +1081,36 @@ export class LiveConversations {
   refreshEnvironment(id: string): "next-message" | "next-start" {
     const resident = this.records.get(id)
     return resident ? this.dispatch.refreshEnvironment(resident) : "next-message"
+  }
+
+  /** A move, checkout refresh or shell finished. Revisit only providers whose deadline waited for it. */
+  workspaceSettled(): void {
+    for (const resident of this.records.values()) {
+      if (resident.idleSince !== undefined && !resident.idleTimer) this.idleChanged(resident.snapshot.session.id)
+    }
+  }
+
+  /** A viewer or Fin changed. Never load a journal or wake a process to reconsider an idle deadline. */
+  idleChanged(id: string): void {
+    const resident = this.records.get(id)
+    if (!resident?.driver || resident.hibernating || resident.snapshot.session.status !== "ready") return
+    this.hibernation.scheduleHibernation(resident)
+  }
+
+  /** Work that an automatic release must leave alone. A coordinated move or account change has its own admission. */
+  private idleHeld(resident: Resident): boolean {
+    const { snapshot } = resident
+    const { id } = snapshot.session
+    return Boolean(
+      this.records.stopping() || this.dependencies.memory?.resumeRefusal() || resident.storageFault ||
+      resident.starting || resident.cancelling || resident.modeChanging ||
+      resident.accountSwitching || resident.signInResume || this.arrivals.has(id) || this.transfers.pending(resident) ||
+      snapshot.control?.approvalResponses?.some(answer => !answer.nativeDecision && answer.origin.bindingId === snapshot.control?.activeBindingId &&
+        (answer.state.kind === "dispatching" || answer.state.kind === "uncertain")) ||
+      this.actions.blocks(resident) || latestPendingQuestion(conversationControl(resident), snapshot.requests) ||
+      snapshot.requests.some(request => request.status === "queued" || request.status === "uncertain" || holdOf(request)?.kind === "edit") ||
+      this.finsAtWork(id) || this.dependencies.watchedElsewhere?.(id)
+    )
   }
 
   hibernateIfIdle(id: string, reason?: string): boolean {
@@ -1152,7 +1258,7 @@ export class LiveConversations {
   }
 
   /** Where a start in `cwd` runs (`LiveLaunches.folder`). */
-  startFolder(provider: string, cwd: string, options: Pick<LiveStartOptions, "conversationId" | "resume" | "session">): string {
+  startFolder(provider: string, cwd: string, options: Pick<LiveStartOptions, "conversationId" | "resume" | "session" | "webSource">): string {
     return this.launches.folder(provider, cwd, options)
   }
 
@@ -1197,6 +1303,15 @@ export class LiveConversations {
     return attachments?.length ? this.assets.hold(requestId, attachments) : Promise.resolve()
   }
 
+  uploadPrompt(input: PromptUpload) {
+    return this.assets.upload(input)
+  }
+
+  holdEditAttachments(id: string, requestId: string, key: string, files: PromptAttachment[]) {
+    const previous = this.records.require(id).snapshot.requests.find(request => request.id === requestId)
+    return this.assets.hold(key, files, previous?.attachments)
+  }
+
   /** Lets go of what `holdAttachments` kept for a message that was admitted or refused. */
   releaseAttachments(requestId: string): void {
     this.assets.release(requestId)
@@ -1210,7 +1325,9 @@ export class LiveConversations {
     const settled = admitted.then(() => undefined, () => undefined)
     this.arrivals.set(id, settled)
     void settled.then(() => {
-      if (this.arrivals.get(id) === settled) this.arrivals.delete(id)
+      if (this.arrivals.get(id) !== settled) return
+      this.arrivals.delete(id)
+      this.idleChanged(id)
     })
     return admitted
   }
@@ -1220,7 +1337,7 @@ export class LiveConversations {
     const resident = this.records.require(id)
     const control = conversationControl(resident)
     const binding = control.bindings.find((item) => item.id === bindingId)
-    if (!binding) throw new Error("The selected native session is no longer part of this conversation")
+    if (!binding) throw new AdmissionRefusedError("The selected native session is no longer part of this conversation")
     const existing = resident.snapshot.requests.find((item) => item.id === requestId)
     const transfer = control.transfers.find((item) => item.input.id === requestId)
     if (transfer || (!existing && (control.activeBindingId !== bindingId || (!resident.driver && !resident.hibernating && resident.snapshot.session.connection !== "hibernated"))))
@@ -1238,7 +1355,7 @@ export class LiveConversations {
     targetBindingId?: string,
     displayText?: string,
     actor?: Actor,
-    marks: Pick<LiveRequest, "goal" | "review" | "verbatim" | "wake" | "digest" | "pause" | "grants" | "notification" | "expects"> = {}
+    marks: Pick<LiveRequest, "goal" | "review" | "verbatim" | "wake" | "digest" | "pause" | "grants" | "notification" | "expects" | "preserveQuestions"> = {}
   ): LiveRequest {
     // Settings may finish resolving after stop cleared the residents. A replay's earlier admission may be durable;
     // callers must read its receipt from the next host under the same ID, not treat this as a definitive refusal.
@@ -1247,7 +1364,7 @@ export class LiveConversations {
     this.admission.assert()
     const resident = this.records.require(id)
     if (resident.rewinding)
-      throw new Error("Wait for the workspace rewind to finish before sending")
+      throw new AdmissionRefusedError("Wait for the workspace rewind to finish before sending")
     // A request whose process has gone can't be answered; a new message is what the person did instead.
     if (resident.snapshot.permissions.some((permission) => permission.gone))
       resident.snapshot = { ...resident.snapshot, permissions: resident.snapshot.permissions.filter((permission) => !permission.gone) }
@@ -1267,6 +1384,7 @@ export class LiveConversations {
       displayText,
       status: "queued",
       ...marks,
+      nativeDelivery: undefined,
     })
     const inputDigest = promptFingerprint(
       request.text,
@@ -1278,7 +1396,7 @@ export class LiveConversations {
     )
     if (existing) {
       if (existing.targetBindingId !== targetBindingId)
-        throw new Error("This request ID was already accepted for a different native session")
+        throw new AdmissionRefusedError("This request ID was already accepted for a different native session")
       if (
         existing.inputDigest
           ? existing.inputDigest !== inputDigest
@@ -1287,7 +1405,7 @@ export class LiveConversations {
               JSON.stringify(attachments) ||
             JSON.stringify(existing.tuning) !== JSON.stringify(tuning)
       )
-        throw new Error(
+        throw new AdmissionRefusedError(
           "This request ID was already accepted with different content"
         )
       if (existing.status === "queued") this.release(resident)
@@ -1295,14 +1413,14 @@ export class LiveConversations {
     }
     // A message is taken once under its ID, as a steer into a turn or as a message of its own (`steerTo` in the window).
     if (!this.restarting.has(requestId) && conversationControl(resident).actions?.some((action) => action.input.id === requestId && action.state.kind !== "not-accepted"))
-      throw new Error("This message already went into the running turn.")
+      throw new AdmissionRefusedError("This message already went into the running turn.")
     this.moves.assertAdmits(resident)
     if (this.transfers.pending(resident))
-      throw new Error("A provider switch is pending. Wait for it to settle before sending another message.")
+      throw new AdmissionRefusedError("A provider switch is pending. Wait for it to settle before sending another message.")
     if (targetBindingId && conversationControl(resident).activeBindingId !== targetBindingId)
-      throw new Error("The selected native session changed before this message was accepted")
+      throw new AdmissionRefusedError("The selected native session changed before this message was accepted")
     if (!text.trim() && !attachments.length)
-      throw new Error("A prompt cannot be empty")
+      throw new AdmissionRefusedError("A prompt cannot be empty")
     if (retuned && resident.retuned === retuned) resident.retuned = undefined
     if (resident.snapshot.session.status === "closed") this.reopenClosed(resident)
     const rested = (request.createdAt ?? Date.now()) - (resident.snapshot.requests.at(-1)?.createdAt ?? Number.POSITIVE_INFINITY)
@@ -1313,6 +1431,7 @@ export class LiveConversations {
     if (resident.snapshot.requests.some((request) => goesNext(request, true)))
       resident.snapshot = { ...resident.snapshot, requests: resident.snapshot.requests.map((request) => (goesNext(request, true) ? released(request) : request)) }
     if (marks.goal?.step !== "continue") this.goals.decline(resident)
+    resident.composing = false
     this.hibernation.clearHibernationTimer(resident)
     const pause = signInPause(resident.snapshot.requests)
     if (pause) {
@@ -1344,7 +1463,7 @@ export class LiveConversations {
       return accepted
     }
     if (!resident.driver) {
-      this.transfer(id, {
+      const snapshot = this.transfer(id, {
         id: requestId,
         provider: resident.snapshot.session.harness,
         bindingId: targetBindingId,
@@ -1354,8 +1473,10 @@ export class LiveConversations {
         displayText,
         ...marks.grants && { grants: marks.grants },
         ...marks.notification && { notification: marks.notification },
-      }, actor)
-      return request
+      }, actor, undefined, marks.preserveQuestions)
+      const transfer = snapshot.control?.transfers.find(item => item.input.id === requestId)
+      if (!transfer) throw new RuntimeDisconnectedError(true, id)
+      return { ...request, text: transfer.input.text, displayText: transfer.input.displayText, attachments: transfer.input.attachments, inputDigest }
     }
     request.inputDigest = inputDigest
     return this.admit(resident, request)
@@ -1613,9 +1734,11 @@ export class LiveConversations {
 
   /** Record a new request in the journal and start it when the session is free. */
   private admit(resident: Resident, request: LiveRequest): LiveRequest {
-    request.attachments = this.assets.retainPrompt(request.attachments, request.id)
+    const sources = request.attachments
+    request.attachments = this.assets.retainPrompt(sources, request.id)
+    bindAttachments(request, sources)
     const previousSnapshot = resident.snapshot
-    const control = request.continues?.auto ? conversationControl(resident) : retireQuestionsForInput(conversationControl(resident), request.id)
+    const control = request.continues?.auto || request.preserveQuestions ? conversationControl(resident) : retireQuestionsForInput(conversationControl(resident), request.id)
     // A fork's first request is the version of the prompt it was made before: kept with its ancestry, and indexed.
     const ancestry = control.ancestry
     const first = ancestry && ancestry.firstRequest === undefined && !request.continues?.auto && !resident.snapshot.requests.length ? { ...ancestry, firstRequest: request.id } : undefined
@@ -1752,47 +1875,60 @@ export class LiveConversations {
    * version whose conversation isn't loaded still counts.
    */
   promptVersions(id: string): PromptVersionsByRequest {
+    const requests = this.records.get(id)?.snapshot.requests
     const forks = this.records.forks
+    if (!requests?.length || !forks.size) return {}
     const beforeRun = (point: string) => {
       const parsed = BeforeRunSchema.safeParse((() => { try { return JSON.parse(point) } catch { return undefined } })())
       return parsed.success ? parsed.data.requestId : undefined
     }
     // A fork made before this build kept no first request: the one on screen still says its own.
     const firstOf = (conversation: string) => forks.get(conversation)?.firstRequest ?? this.records.get(conversation)?.snapshot.requests[0]?.id
+    // Decode each fork point once for both directions, however many later prompts its Thread holds.
+    const parentOf = new Map<string, { conversation: string; requestId: string }>()
     const childrenOf = new Map<string, string[]>()
+    const edited = new Set<string>()
     for (const [child, fork] of forks) {
       const at = beforeRun(fork.point)
       if (!at) continue
       const key = `${fork.parentId}\0${at}`
-      childrenOf.set(key, [...childrenOf.get(key) ?? [], child])
+      parentOf.set(child, { conversation: fork.parentId, requestId: at })
+      if (fork.parentId === id) edited.add(at)
+      const children = childrenOf.get(key)
+      if (children) children.push(child)
+      else childrenOf.set(key, [child])
     }
+    // Only an edited prompt or this fork's first request can have another version.
+    const first = parentOf.has(id) && firstOf(id)
+    if (first) edited.add(first)
+    if (!edited.size) return {}
     const versionsOf = (conversation: string, requestId: string): PromptVersions | undefined => {
       // Up to where the chain starts: while this is a before-run fork's first request, its parent's prompt came first.
       let root = { conversation, requestId }
       for (let hops = 0; hops < 64; hops++) {
-        const fork = forks.get(root.conversation)
-        const at = fork && beforeRun(fork.point)
-        if (!fork || !at || firstOf(root.conversation) !== root.requestId) break
-        root = { conversation: fork.parentId, requestId: at }
+        const parent = parentOf.get(root.conversation)
+        if (!parent || firstOf(root.conversation) !== root.requestId) break
+        root = parent
       }
       // Down the tree: each version's forks from just before its prompt, each holding the next.
-      const found: string[] = []
+      const found = new Set<string>()
       const walk = (node: { conversation: string; requestId: string }) => {
         for (const child of childrenOf.get(`${node.conversation}\0${node.requestId}`) ?? []) {
-          if (found.includes(child)) continue
-          found.push(child)
+          if (found.has(child)) continue
+          found.add(child)
           const next = firstOf(child)
           if (next) walk({ conversation: child, requestId: next })
         }
       }
       walk(root)
-      if (!found.length) return undefined
-      found.sort((left, right) => (forks.get(left)?.createdAt ?? 0) - (forks.get(right)?.createdAt ?? 0))
-      const conversations = [root.conversation, ...found]
+      if (!found.size) return undefined
+      const edits = [...found].sort((left, right) => (forks.get(left)?.createdAt ?? 0) - (forks.get(right)?.createdAt ?? 0))
+      const conversations = [root.conversation, ...edits]
       return { conversations, at: Math.max(0, conversations.indexOf(conversation)) }
     }
     const answers: PromptVersionsByRequest = {}
-    for (const request of this.records.get(id)?.snapshot.requests ?? []) {
+    for (const request of requests) {
+      if (!edited.has(request.id)) continue
       const versions = versionsOf(id, request.id)
       if (versions) answers[request.id] = versions
     }
@@ -1808,7 +1944,7 @@ export class LiveConversations {
     return this.checkpoints.recover()
   }
 
-  transfer(id: string, input: TransferInput, actor?: Actor, continues?: TurnContinuation): LiveSnapshot {
+  transfer(id: string, input: TransferInput, actor?: Actor, continues?: TurnContinuation, preserveQuestions?: true): LiveSnapshot {
     this.admission.assert()
     const resident = this.records.require(id)
     if (resident.rewinding)
@@ -1816,7 +1952,7 @@ export class LiveConversations {
         "Wait for the workspace rewind to finish before switching providers"
       )
     this.moves.assertStarts(resident)
-    return this.transfers.accept(id, input, this.threads.actor(actor), continues)
+    return this.transfers.accept(id, input, this.threads.actor(actor), continues, undefined, preserveQuestions)
   }
 
   /**
@@ -1878,6 +2014,7 @@ export class LiveConversations {
       attachments: failed.attachments,
       tuning: failed.tuning,
       notification: failed.notification,
+      preserveQuestions: failed.preserveQuestions,
       status: "queued",
       continues: { requestId, reason: failed.interruption?.reason ?? "connection-lost", auto: false },
     })
@@ -1973,13 +2110,14 @@ export class LiveConversations {
   }
 
   /** The account `id` is pinned to on `harness`, whatever is selected: a move's, on its binding, for a Fin and an Apex alike. */
-  pinnedAccount(id: string, harness: string): string | undefined {
-    const resident = this.records.get(id)
-    const binding = resident && activeBinding(resident)
-    return binding?.provider === harness ? binding.account : undefined
+  pinnedAccount(id: string, harness: string, purpose?: "move"): string | undefined {
+    const pin = this.records.pinnedAccount(id, harness)
+    if (pin === null && purpose === "move")
+      throw new Error("Mako can’t verify this tab’s account. Reconnect the tab and check its account before moving.")
+    return pin ?? undefined
   }
 
-  /** The conversation's whole transcript as a file, the bundle a switch hands over (`prepareLiveContext`). */
+  /** An explicit export keeps the full bundle, including child transcripts. */
   async transcriptBundle(id: string): Promise<{ file: string } | null> {
     const snapshot = await this.historySnapshot(id)
     if (!snapshot) return null
@@ -1996,7 +2134,7 @@ export class LiveConversations {
     this.sources.discoverNativePaths(only)
   }
 
-  editQueued(id: string, input: QueuedPromptEdit): LiveSnapshot {
+  editQueued(id: string, input: QueuedPromptEdit, attachmentKey?: string): LiveSnapshot {
     const command = QueuedPromptEditSchema.parse(input)
     const resident = this.records.require(id)
     const request = resident.snapshot.requests.find(
@@ -2059,11 +2197,12 @@ export class LiveConversations {
           editing: undefined,
           text: command.change.text,
           // The files the composer it was edited in carries now, kept here as a new message's are (`admit`).
-          attachments: command.change.attachments ? this.assets.retainPrompt(command.change.attachments) : request.attachments,
+          attachments: command.change.attachments ? this.assets.retainPrompt(command.change.attachments, attachmentKey) : request.attachments,
           displayText: undefined,
           nativeDelivery: undefined,
           nativePrompt: undefined,
         }
+        bindAttachments(next, command.change.attachments)
         break
     }
     const previous = resident.snapshot
@@ -2215,9 +2354,11 @@ export class LiveConversations {
    * is scheduled as a dropped connection's is (`LiveAutoContinue.schedule`),
    * reopening its session, so its footer says Mako is continuing it.
    */
-  continueRestarted(): void {
-    for (const id of this.ordinaryCrashIds()) this.records.load(id)
+  continueRestarted(only?: string): void {
+    if (!only) for (const id of this.ordinaryCrashIds()) this.records.load(id)
     for (const { conversationId, requestId } of this.restarts.left()) {
+      if (only && only !== conversationId) continue
+      if (!only && this.dependencies.agents?.()?.deferRestart?.(conversationId, () => this.continueRestarted(conversationId))) continue
       try {
         const resident = this.records.load(conversationId)
         if (!resident) continue
@@ -2297,23 +2438,34 @@ export class LiveConversations {
     return this.records.turnCut(id)
   }
 
+  /** The turn a Fin still needs help continuing, without opening its transcript. */
+  strandedRequest(id: string): string | undefined {
+    return this.records.strandedRequest(id)
+  }
+
   /** Whether the host before this one left a message of `id` waiting, paused or running: an exit pauses them, a crash cuts the turn. */
   leftUnsettled(id: string): boolean {
     return this.records.leftUnsettled(id)
   }
 
   /** Continues a turn cut short, as Mako, now; see `LiveAutoContinue.continueNow`. `brief`: the Fin's brief it carries again. */
-  continueTurn(id: string, input: { requestId: string; reason: InterruptionReason; continues: string; stopped?: readonly string[]; stayed?: boolean; actor: Actor; brief?: string; since?: number }): LiveSnapshot {
+  continueTurn(id: string, input: { requestId: string; reason: InterruptionReason; continues: string; operations?: DeviceReceipt[]; stopped?: readonly string[]; stayed?: boolean; actor: Actor; brief?: string; since?: number }): LiveSnapshot {
     this.autoContinue.continueNow(id, input)
     return this.records.require(id).snapshot
   }
 
   /** The messages waiting here, queued or held, in order: what goes with a Thread that moves. */
-  waitingPrompts(id: string): Array<Pick<LiveRequest, "id" | "text" | "attachments" | "tuning" | "displayText">> {
+  waitingPrompts(id: string): WaitingPrompt[] {
     const resident = this.records.load(id)
     return (resident?.snapshot.requests ?? [])
       .filter((request) => (request.status === "queued" || request.status === "held") && !request.continues)
-      .map(({ id: requestId, text, attachments, tuning, displayText }) => ({ id: requestId, text, attachments, ...tuning && { tuning }, ...displayText !== undefined && { displayText } }))
+      .map((request) => {
+        const { id, text, attachments, tuning, displayText } = request
+        const hold = holdOf(request)
+        // Only a timer travels as a timer. A hold tied to this device needs an explicit Resume there.
+        return { id, text, attachments, tuning, displayText, ...attachments.length && { assets: this.assets },
+          ...hold && { hold: hold.kind === "until" ? hold.wake : hold.kind === "paused" && hold.by === "mako" ? "mako" as const : "stop" as const } }
+      })
   }
 
   /**
@@ -2421,10 +2573,13 @@ export class LiveConversations {
     if (this.activeRequest(id) !== requestId) return Promise.resolve(false)
     const resident = this.records.require(id)
     const snapshot = resident.snapshot
-    // The person's Stop pauses what waited, and what they send next goes ahead of it; any other stop keeps its order.
-    const pause = why === "person" ? { pause: "stop" as const } : {}
-    resident.snapshot = { ...snapshot, requests: snapshot.requests.map((request) => request.status === "queued" && request.id !== requestId ? { ...request, status: "held", ...pause } : request) }
-    try { this.flush(resident) } catch (error) { resident.snapshot = snapshot; return Promise.reject(error) }
+    // stopHolds has already paused the queue for a person's Stop. Anything queued during the goal pause
+    // came later and must go through. A direct stopRequest still pauses the queue itself.
+    if (why !== "person" || !snapshot.requests.some(request => request.id === requestId && request.pause === "stop")) {
+      const pause = why === "person" ? { pause: "stop" as const } : {}
+      resident.snapshot = { ...snapshot, requests: snapshot.requests.map((request) => request.status === "queued" && request.id !== requestId ? { ...request, status: "held", ...pause } : request) }
+      try { this.flush(resident) } catch (error) { resident.snapshot = snapshot; return Promise.reject(error) }
+    }
     const opening = resident.opening
     // A turn Mako already stopped because it couldn't save it stays Mako's, whoever presses Stop after.
     if (resident.stopping !== requestId || resident.stoppingFor !== "not-saved") {
@@ -2454,18 +2609,21 @@ export class LiveConversations {
    * what was queued, and the stop reads as `steered`, so that message tells the agent what the stopped turn left
    * (`pendingInterruption`). A queued message steered goes as itself, from wherever the steer's receipt had put it.
    */
-  private steerByRestart(id: string, running: string, input: SteerInput): void {
+  private steerByRestart(id: string, running: string, input: SteerInput): SteerInput {
+    let retained = input
     const own = input.kind === "steer-queued" ? input.queuedRequestId : input.id
     if (input.kind === "steer") {
       // Its receipt may already be the steer's, as one unconfirmed in time is: these words are that steer's own.
       this.restarting.add(input.id)
       try {
-        this.submit(id, input.id, input.text, input.attachments, undefined, undefined, input.displayText)
+        const request = this.submit(id, input.id, input.text, input.attachments, undefined, undefined, input.displayText)
+        retained = { ...input, text: request.text, displayText: request.displayText, attachments: request.attachments }
       } finally {
         this.restarting.delete(input.id)
       }
     }
     this.stopFor(id, running, own, "steer")
+    return retained
   }
 
   /**
@@ -2569,7 +2727,18 @@ export class LiveConversations {
     const running = new Set((resident.snapshot.nativeAgents?.agents ?? [])
       .filter((agent) => agent.bindingId === binding && agent.background && isActiveNativeAgent(agent))
       .map((agent) => agent.nativeId))
-    await this.stopProvider(resident, why)
+    // A driver's Stop can address its entire session, even after awaiting a lease or lazy engine.
+    // Keep new input queued until that call returns. A new message is never part of the earlier Stop.
+    resident.cancelling = (resident.cancelling ?? 0) + 1
+    try {
+      await this.stopProvider(resident, why)
+    } finally {
+      resident.cancelling -= 1
+      if (!resident.cancelling && !this.records.isReleased(resident)) {
+        this.dispatch.drain(resident)
+        this.idleChanged(resident.snapshot.session.id)
+      }
+    }
     if (driver.backgroundStop.kind !== "ends-on-stop" || !running.size || this.records.isReleased(resident)) return
     const roster = resident.snapshot.nativeAgents
     if (!roster) return
@@ -2593,11 +2762,11 @@ export class LiveConversations {
    */
   async stopNativeAgent(id: string, nativeId: string): Promise<boolean> {
     const resident = this.records.require(id)
-    const child = resident.snapshot.nativeAgents?.agents.find((candidate) => candidate.nativeId === nativeId && candidate.child)?.child
-    if (child) return (await this.dependencies.agents?.()?.stopChild(id, child.thread)) ?? false
+    const child = resident.snapshot.nativeAgents?.agents.find((candidate) => candidate.child?.stopId === nativeId && candidate.stoppable)?.child
+    if (child) return (await this.dependencies.agents?.()?.stopChild(id, child.thread, nativeId)) ?? false
     const binding = conversationControl(resident).activeBindingId
     const agent = resident.snapshot.nativeAgents?.agents.find((candidate) =>
-      candidate.nativeId === nativeId && candidate.bindingId === binding && candidate.stoppable && isActiveNativeAgent(candidate))
+      !candidate.child && candidate.nativeId === nativeId && candidate.bindingId === binding && candidate.stoppable && isActiveNativeAgent(candidate))
     const stop = resident.driver?.stopNativeAgent
     if (!agent || !stop) return false
     hostLog("live", "stop one task", { conversation: id, provider: agent.provider, work: agent.work ?? "agent" })
@@ -2618,7 +2787,10 @@ export class LiveConversations {
     if (!resident) return this.readForChildren(id)
     if (this.records.isReleased(resident) || !this.takeChildren(resident)) return
     if (progressOnly) this.schedule(resident)
-    else this.keep(resident)
+    else {
+      this.keep(resident)
+      this.idleChanged(id)
+    }
   }
 
   private readForChildren(id: string): void {
@@ -2635,8 +2807,8 @@ export class LiveConversations {
     const agents = this.dependencies.agents?.()
     if (agents?.showsFins && !agents.showsFins(id)) return false
     return (agents?.roster(id) ?? []).some((agent) => {
-      const group = childGroup(childStateOf(agent))
-      return group === "working" || group === "queued" || group === "needs"
+      const group = finGroup(agent)
+      return group === "working" || group === "queued" || group === "needs" || Boolean(openAsk(childStateOf(agent)))
     })
   }
 
@@ -2718,7 +2890,7 @@ export class LiveConversations {
     const resident = this.records.get(id)
     if (!resident || this.records.isReleased(resident) || suggestionTurn(resident.snapshot) !== suggestion.after) return false
     if (resident.snapshot.suggestion?.text === suggestion.text && resident.snapshot.suggestion.after === suggestion.after) return true
-    resident.snapshot = { ...resident.snapshot, suggestion }
+    this.displayChange(resident, { suggestion })
     this.keep(resident)
     return true
   }
@@ -2728,8 +2900,36 @@ export class LiveConversations {
     const turnWait = this.dependencies.agents?.()?.turnWaitLine?.(resident.snapshot.session.id)
     if (turnWait === resident.snapshot.turnWait) return false
     if (turnWait && resident.snapshot.turnWait && JSON.stringify(turnWait) === JSON.stringify(resident.snapshot.turnWait)) return false
-    resident.snapshot = { ...resident.snapshot, turnWait }
+    this.displayChange(resident, { turnWait })
     return true
+  }
+
+  /** Only extend an unbroken chain from a saved snapshot for a change the journal omits. */
+  private displayChange(resident: Resident, change:
+    Pick<LiveSnapshot, "turnWait" | "suggestion" | "nativeAgents"> | { base: NonNullable<LiveSnapshot["base"]> }): void {
+    const previous = resident.snapshot
+    const next = { ...previous, ...change }
+    const revision = this.reviewRevisions.get(previous) ?? (previous === resident.journalSnapshot ? previous.revision : undefined)
+    if (revision !== undefined) this.reviewRevisions.set(next, revision)
+    resident.snapshot = next
+  }
+
+  /** Only resident conversations can have pending writes. Never load one for review. */
+  waitForReview(id: string): Promise<void> | undefined {
+    return this.records.get(id)?.journal.waitForWrites()
+  }
+
+  /** The revision a local review can bind to. A pending edit might not yet have
+   * changed the listing or the journal. Refuse it even if both still agree. */
+  reviewRevision(summary: LiveSummary): number | undefined {
+    if (summary.epoch !== this.epoch) return
+    const resident = this.records.get(summary.session.id)
+    if (!resident) return this.records.unloadedReview(summary.session.id, summary.revision) ?? summary.revision
+    const { snapshot, journalSnapshot, storageFault, updates } = resident
+    if (storageFault || updates.length || !journalSnapshot || journalSnapshot.revision !== summary.revision ||
+      snapshot.revision !== summary.revision || this.records.isReleased(resident)) return
+    const revision = this.reviewRevisions.get(snapshot)
+    return snapshot === journalSnapshot ? revision ?? summary.revision : revision
   }
 
   /** Whether the roster took a change of its children. */
@@ -2738,18 +2938,71 @@ export class LiveConversations {
     if (!agents) return false
     const nativeAgents = withChildren(resident.snapshot.nativeAgents, agents)
     if (nativeAgents === resident.snapshot.nativeAgents) return false
-    resident.snapshot = { ...resident.snapshot, nativeAgents }
+    // A full roster can displace provider work. That changes the saved parent.
+    if (sameProviderWork(resident.snapshot.nativeAgents, nativeAgents)) this.displayChange(resident, { nativeAgents })
+    else resident.snapshot = { ...resident.snapshot, nativeAgents }
     return true
   }
 
   /** Stop: the person's (`mako:live-cancel`) unless `why` names Mako's own reason. */
-  async cancel(id: string, why: ProviderStop = "person"): Promise<void> {
-    // The person's Stop: nothing of this conversation goes by itself after it (`stopHolds`).
-    if (why === "person") this.stopHolds(id)
-    const loaded = this.records.get(id)
-    const pauseGoal = loaded ? await stagedWait(id, "goal pause", () => this.goals.stopping(loaded)) : undefined
-    await this.cancelTurn(id, why)
-    await pauseGoal?.()
+  async cancel(id: string, why: ProviderStop = "person", accepted?: (id: string) => void): Promise<void> {
+    await this.cancelAt(id, why, undefined, accepted)
+  }
+
+  /** A separate method keeps an older host from dropping the guard. Null explicitly targets work between turns. */
+  cancelCurrent(id: string, requestId: string | null, accepted?: (id: string) => void): Promise<boolean> {
+    if (requestId !== null && !requestId?.trim()) return Promise.resolve(false)
+    return this.cancelAt(id, "person", requestId, accepted)
+  }
+
+  private async cancelAt(id: string, why: ProviderStop, expected: string | null | undefined, accepted?: (id: string) => void): Promise<boolean> {
+    // A running request always has a resident. A late Stop must not read in a journal and trigger recovery.
+    const resident = expected === undefined ? this.records.require(id)
+      : expected === null ? this.records.load(id) : this.records.get(id)
+    if (!resident) return false
+    const running = resident.snapshot.requests.filter(request => request.status === "dispatching")
+    const request = running[0]?.id ?? null
+    if (expected !== undefined) {
+      if (running.length > 1 || request !== expected) return false
+      if (request === null && (resident.snapshot.session.status === "running" || resident.opening)) return false
+      if (request !== null && !resident.driver) return false
+    }
+
+    const attempt = resident.lastDispatch
+    const previous = this.cancelling.get(resident)
+    if (previous?.request === request && previous.attempt === attempt) return previous.result ?? false
+    const sent = this.stops.get(id)
+    if (sent?.requestId === request && running[0]?.pause === "stop") return sent.result
+
+    // Own the target before a flush can notify a listener or the goal can yield. A duplicate joins this Stop.
+    const held: PendingStop = { request, attempt }
+    this.cancelling.set(resident, held)
+    const binding = conversationControl(resident).activeBindingId
+    const generation = resident.generation
+    const driver = resident.driver
+    const current = () => this.records.get(id) === resident && resident.generation === generation && resident.driver === driver &&
+      resident.lastDispatch === attempt && conversationControl(resident).activeBindingId === binding
+    const stop = async () => {
+      if (why === "person") this.stopHolds(id)
+      accepted?.(id)
+      const pause = resident.snapshot.goal?.status === "active"
+        ? await stagedWait(id, "goal pause", () => this.goals.stopping(resident))
+        : undefined
+      // The target can finish while a native goal pauses. Never look up a replacement to cancel.
+      if (!current() || this.activeRequest(id) !== request) return false
+      if (expected !== undefined && resident.snapshot.requests.some(row => row.status === "dispatching" && row.id !== request)) return false
+      if (request !== null) {
+        if (!await this.stopRequest(id, request, why)) return false
+      } else await this.cancelBetweenTurns(resident, why)
+      if (current()) await pause?.()
+      return true
+    }
+    try {
+      held.result = stop()
+      return await held.result
+    } finally {
+      if (this.cancelling.get(resident) === held) this.cancelling.delete(resident)
+    }
   }
 
   /** Goal commands: Mako's loop on a harness without a goal of its own, the harness's own otherwise. */
@@ -2782,10 +3035,7 @@ export class LiveConversations {
     return this.sideQuestions.command(id, command)
   }
 
-  private async cancelTurn(id: string, why: ProviderStop): Promise<void> {
-    const requestId = this.activeRequest(id)
-    if (requestId) { await this.stopRequest(id, requestId, why); return }
-    const resident = this.records.require(id)
+  private async cancelBetweenTurns(resident: Resident, why: ProviderStop): Promise<void> {
     // Stop on a request whose process has gone puts it away: there is no turn left to stop.
     if (resident.snapshot.permissions.some((permission) => permission.gone)) {
       resident.snapshot = { ...resident.snapshot, permissions: resident.snapshot.permissions.filter((permission) => !permission.gone) }
@@ -2836,7 +3086,10 @@ export class LiveConversations {
       await stagedCall(id, "driver.setMode", () => driver.setMode(conversationControl(resident).activeBindingId, modeId))
     } finally {
       resident.modeChanging -= 1
-      if (!resident.modeChanging) this.dispatch.drain(resident)
+      if (!resident.modeChanging) {
+        this.dispatch.drain(resident)
+        this.idleChanged(id)
+      }
     }
   }
 
@@ -2871,9 +3124,6 @@ export class LiveConversations {
     this.wakesStopped = true
     clearTimeout(this.wakeTimer?.timer)
     this.wakeTimer = undefined
-    // The stamps kept since the last write of them go now: lost, the next start reads those journals, which its own jobs
-    // open, as worked in then.
-    this.moved?.save()
     return this.closing.stop()
   }
 
@@ -2962,16 +3212,16 @@ export class LiveConversations {
     this.dependencies.workMoved?.(id)
   }
 
-  private flush(resident: Resident): void {
+  private flush(resident: Resident, committed?: () => void): void {
     try {
-      this.write(resident)
+      this.write(resident, committed)
       this.restarts.handed(resident.snapshot)
     } finally {
       this.noteWork(resident)
     }
   }
 
-  private write(resident: Resident): void {
+  private write(resident: Resident, committed?: () => void): void {
     const recoveringStorage = resident.storageFault
     this.compactions.settled(resident)
     resident.snapshot = withdrawGone(resident.snapshot)
@@ -3011,6 +3261,12 @@ export class LiveConversations {
       activityAt: resident.activityAt,
     }
     resident.journal.commit(snapshot, previous, previous.blocks === resident.snapshot.blocks ? delivery.grown : undefined)
+    // Streaming updates are applied outside the snapshot. Never carry review
+    // evidence across a coalesced delta, a missed revision or a failed write.
+    const reviewed = this.reviewRevisions.get(resident.snapshot)
+    if (reviewed !== undefined && !recoveringStorage && !resident.updates.length && snapshot.blocks === previous.blocks &&
+      snapshot.activityAt === previous.activityAt && snapshot.revision === previous.revision + 1)
+      this.reviewRevisions.set(snapshot, reviewed)
     if (snapshot.requests !== previous.requests || snapshot.control !== previous.control) this.armWakes(sooner(wakeAt(snapshot.requests), transferDue(snapshot.control)))
     if (snapshot.requests !== previous.requests) this.folderHolds.sync(resident)
     resident.flushedAt = performance.now()
@@ -3026,6 +3282,7 @@ export class LiveConversations {
     resident.pendingCharacters = 0
     resident.snapshot = snapshot
     resident.journalSnapshot = snapshot
+    committed?.()
     resident.usedAt = this.dependencies.now?.() ?? Date.now()
     this.records.scheduleSweep()
     this.records.pageAllNow(resident)
@@ -3072,6 +3329,7 @@ export class LiveConversations {
             ? (snapshot.nativeActivity ?? null)
             : undefined,
     }
+    advancePrefix(previous, snapshot, batch.changedFrom)
     // A sampled batch says when it left and carries a trace every hop logs (`traceOf`).
     const trace = traceOf(batch, () => randomUUID().slice(0, 13))
     if (trace) {
@@ -3084,6 +3342,9 @@ export class LiveConversations {
     emittedBatches.publish(batch)
     this.dependencies.emit({ type: "live-batch", batch, compact, ...(rostered && { rostered }) })
     this.relocations.changed(resident)
+    // A permission, question or edit can end between turns. Restore the idle deadline on that change alone.
+    if (session.status === "ready" && !resident.idleTimer && (recoveringStorage || previous.permissions !== snapshot.permissions ||
+      previous.control !== snapshot.control || previous.requests !== snapshot.requests)) this.idleChanged(session.id)
     if (previous.session.status !== "running" && snapshot.session.status === "running") this.dependencies.turnStarted?.(snapshot.session.id)
     // A turn that ended, as it ended, failed included: what its record holds is all it will.
     if (previous.session.status === "running" && settled(snapshot.session.status)) {

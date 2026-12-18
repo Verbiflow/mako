@@ -17,6 +17,9 @@ import { pinnedInstall, RuntimeUpdates } from "@mako/host/harnesses/runtime-upda
 import { antigravityInstall } from "@mako/host/harnesses/antigravity/install"
 import type { ProviderUpdateSource, RuntimeUpdateSource } from "@mako/host/harnesses/update-source"
 
+/** The vendor's feed, never asked in a test: it names nothing newer than any build here. */
+const noNewerRelease = async () => "0.0.0"
+
 /**
  * An update Mako runs lands on the binary Mako runs, and says so when it doesn't; what a reading offers is what an
  * update runs, for every harness on every kind of install; and a reading asked for is taken after the ask.
@@ -101,7 +104,7 @@ try {
         versions: { tested: "0.164.0", checked: { on: "2026-10-27", how: "fixture" }, feed: { npm: "@openai/codex" } },
         install: [],
       }
-      const updates = new RuntimeUpdates({ processes, sources: () => [codex], path: join(scratch, "readings.json"), env: () => env, emit: () => {}, latest: async () => "0.164.0" })
+      const updates = new RuntimeUpdates({ served: noNewerRelease, processes, sources: () => [codex], path: join(scratch, "readings.json"), env: () => env, emit: () => {}, latest: async () => "0.164.0" })
       const offered = (await updates.refresh()).codex
       assert.equal(offered.binary, join(nvm, "bin", "codex"))
       assert.equal(offered.installed, "0.159.3")
@@ -178,7 +181,7 @@ try {
           binary: () => (each === source && installation === source ? placement.binary : null),
           installations: (each.installations ?? []).map((other) => ({ ...other, binary: () => (each === source && other === installation ? placement.binary : null) })),
         }))
-        const updates = new RuntimeUpdates({
+        const updates = new RuntimeUpdates({ served: noNewerRelease,
           processes,
           sources: () => only,
           path: join(scratch, `${key.replace(":", "-")}-${placement.kind}.json`),
@@ -259,7 +262,7 @@ try {
     for (const tool of ["npm", "brew"]) await writeFile(join(bin, tool), "#!/bin/sh\nexit 0\n", { mode: 0o755 })
     const env: NodeJS.ProcessEnv = { PATH: [bin, "/usr/bin", "/bin"].join(delimiter), HOME: join(scratch, "home") }
     const missing = sources.map((source) => ({ ...source, binary: () => null, installations: (source.installations ?? []).map((other) => ({ ...other, binary: () => null })) }))
-    const updates = new RuntimeUpdates({ processes, sources: () => missing, path: join(scratch, "readings.json"), env: () => env, emit: () => {} })
+    const updates = new RuntimeUpdates({ served: noNewerRelease, processes, sources: () => missing, path: join(scratch, "readings.json"), env: () => env, emit: () => {} })
     const read = await updates.refresh()
     let pinned = 0
     for (const source of sources) {
@@ -285,7 +288,7 @@ try {
     const scratch = join(root, "fresh")
     let installed = "0.159.3"
     let size = 1
-    const updates = new RuntimeUpdates({
+    const updates = new RuntimeUpdates({ served: noNewerRelease,
       processes,
       sources: () => [{ provider: "codex", binary: () => "/u/bin/codex", npmPackage: "@openai/codex", install: [] }],
       path: join(scratch, "readings.json"),

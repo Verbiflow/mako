@@ -1,7 +1,9 @@
 import { createContext, useContext, useEffect, useMemo } from "react"
 import type { DiffCommentOwner } from "@mako/host/contracts/diff-comments"
 import { activeLiveAcp, useAcp } from "@/state/acp-state"
-import { loadComments } from "@/state/review"
+import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
+import { draftView } from "@/state/review-drafts"
+import { loadComments, useReview } from "@/state/review"
 import { store, useSession } from "@/state/session"
 
 /**
@@ -36,7 +38,7 @@ export function useCommentTarget(): CommentRoute {
  * Session a review names; else the conversation on screen, when it works in that checkout; else the folder's own,
  * which stays on this device. The folder's notes show beside a conversation's on its own checkout.
  */
-export function useCommentOwner(workspace: string): DiffCommentOwner {
+export function useReviewComments(workspace: string) {
   const target = useContext(CommentTargetContext)
   const live = useAcp((state) => {
     const session = activeLiveAcp(state)?.session
@@ -52,11 +54,22 @@ export function useCommentOwner(workspace: string): DiffCommentOwner {
   useEffect(() => {
     if (folder) void loadComments({ folder })
   }, [folder])
-  return useMemo(() => (conversation ? { conversation } : { folder: folder ?? workspace }), [conversation, folder, workspace])
+  const owner = useMemo<DiffCommentOwner>(() => conversation ? { conversation } : { folder: folder ?? workspace }, [conversation, folder, workspace])
+  const held = useReview(state => state.comments)
+  const comments = useMemo(() => held.filter(note => note.workspace === workspace &&
+    ("folder" in note.owner ? note.owner.folder === folder : note.owner.conversation === conversation)),
+    [held, workspace, folder, conversation])
+  return { owner, comments }
 }
 
 /** One folder inside the other: a Session in a project folder of several repositories edits each of them. */
 function related(cwd: string, workspace: string): boolean {
   const inside = (outer: string, inner: string) => inner === outer || inner.startsWith(outer.endsWith("/") ? outer : `${outer}/`)
   return Boolean(workspace) && (inside(workspace, cwd) || inside(cwd, workspace))
+}
+
+/** Two Threads viewing the same folder can share saved folder notes, but never an unfinished edit. */
+export function useDraftView(owner: DiffCommentOwner, workspace: string, head: string | null | undefined, scope = "uncommitted", only = false): string {
+  const focus = useWorkspaceFocus()
+  return draftView(owner, workspace, head, scope, only, focus.identity)
 }

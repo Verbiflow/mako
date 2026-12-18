@@ -1,6 +1,12 @@
+import { createHash } from "node:crypto"
 import { delimiter } from "node:path"
 import type { ControlLaunch } from "@mako/control-runtime/session"
 import { onWindows } from "./platform.js"
+
+/** A standing line's fingerprint: what the journal keeps of a line a transcript holds, never the line itself. */
+export function noteLineMark(line: string): string {
+  return createHash("sha256").update(line).digest("base64url").slice(0, 16)
+}
 
 /** Provider shell configuration only. Contains no browser/driver credentials. */
 export function applyControlEnvironment(

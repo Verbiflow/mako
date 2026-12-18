@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises"
+import { sep } from "node:path"
+import { onDemandCatalogPaths } from "./catalog-identity.js"
 import type { ThreadRef } from "./format.js"
 import { ThreadRefSchema } from "./thread-schema.js"
 
@@ -13,11 +16,28 @@ export interface CacheEntry {
 /** Bump when a peek rule change would leave stale rows in a warm cache. */
 export const CATALOG_CACHE_VERSION = 14
 
+/** Older Windows walks appended slash-separated names to native roots. A saved
+ * reference may still use that spelling after discovery switches to native paths. */
+export function nativeTranscriptPath(path: string): string {
+  return sep === "\\" && path.includes("/") && /\.jsonl(?:\.zst)?$/.test(path)
+    ? path.replaceAll("/", sep) : path
+}
+
 type JsonScalar = boolean | number | string | null
 type JsonValue = JsonScalar | JsonRecord | JsonValue[]
 
 interface JsonRecord {
   [key: string]: JsonValue | undefined
+}
+
+/** The on-demand reader's last native rows, for display while it starts. Only the reader can add kept history. */
+export async function savedNativeRows(identity: string): Promise<ThreadRef[]> {
+  const raw = await readFile(onDemandCatalogPaths(identity).cache, "utf8").catch(() => undefined)
+  const entries = raw && parseCache(raw)
+  if (!entries) return []
+  const rows: ThreadRef[] = []
+  for (const [path, entry] of entries) if (entry.ref?.path === path) rows.push(entry.ref)
+  return rows
 }
 
 export function parseCache(raw: string): Map<string, CacheEntry> | null {
@@ -32,6 +52,8 @@ export function parseCache(raw: string): Map<string, CacheEntry> | null {
     if (!isJsonRecord(stored)) return null
     const entries = new Map<string, CacheEntry>()
     for (const [path, candidate] of Object.entries(stored)) {
+      // Re-peek only these files. Keeping the old key would list the same file twice.
+      if (nativeTranscriptPath(path) !== path) continue
       const entry = parseCacheEntry(candidate)
       if (!entry) return null
       entries.set(path, entry)

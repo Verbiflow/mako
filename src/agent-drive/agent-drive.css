@@ -1,0 +1,190 @@
+/*
+ * The drive overlay's look (`page.ts`): the glow around a window an agent drives, and the bar under it. The tokens are
+ * the desk's own, copied in from `src/index.css` as the page is built (`scripts/build-preload.mjs`).
+ */
+@font-face {
+  font-family: "Geist Variable";
+  src: url("agent-drive-geist.woff2") format("woff2");
+  font-weight: 100 900;
+}
+
+html,
+body {
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+
+/* The glow: Mako's sea breathing out from the window's edge, never over what the window shows. */
+html:has(.glow),
+html:has(.glow) body {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.glow {
+  position: fixed;
+  inset: var(--reach);
+  opacity: 0;
+  transition: opacity var(--duration-panel) var(--ease-out);
+}
+
+.glow[data-shown] {
+  opacity: 1;
+}
+
+.glow[data-leaving] {
+  opacity: 0;
+  transition: opacity var(--duration-menu-out) var(--ease-swift);
+}
+
+.rim,
+.lift {
+  position: absolute;
+  inset: 0;
+}
+
+.rim {
+  box-shadow:
+    0 0 2px 1px color-mix(in oklab, var(--sea) 70%, transparent),
+    0 0 10px 2px color-mix(in oklab, var(--sea) 45%, transparent),
+    0 0 24px 6px color-mix(in oklab, var(--sea) 22%, transparent);
+  transition: box-shadow var(--duration-panel) var(--ease-out);
+}
+
+/* Paused, the glow goes quiet: the window is the person's now. */
+.glow[data-state="paused"] .rim {
+  box-shadow:
+    0 0 2px 1px color-mix(in oklab, var(--muted-foreground) 45%, transparent),
+    0 0 12px 2px color-mix(in oklab, var(--muted-foreground) 18%, transparent);
+}
+
+/* An input landing lifts the glow once: 600 ms in 18 steps, 30 a second, and still between. */
+.lift {
+  opacity: 0;
+  box-shadow:
+    0 0 4px 1px color-mix(in oklab, var(--sea) 80%, transparent),
+    0 0 18px 4px color-mix(in oklab, var(--sea) 40%, transparent);
+}
+
+.lift[data-lift] {
+  animation: drive-lift 600ms steps(18, end);
+}
+
+@keyframes drive-lift {
+  0% {
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* The bar: what's happening and the one control that ends it, under the window. */
+body:has(.bar) {
+  display: inline-block;
+  padding: 10px 16px 18px;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 4px 0 12px;
+  white-space: nowrap;
+  background: var(--popover);
+  color: var(--foreground);
+  box-shadow: var(--elevation-raised);
+  font-family: var(--font-sans);
+  font-size: var(--text-label);
+  line-height: var(--text-label--line-height);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--text-label--letter-spacing);
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity var(--duration-menu) var(--ease-out),
+    transform var(--duration-menu) var(--ease-out);
+}
+
+.bar[data-shown] {
+  opacity: 1;
+  transform: none;
+}
+
+.bar[data-leaving] {
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity var(--duration-menu-out) var(--ease-swift),
+    transform var(--duration-menu-out) var(--ease-swift);
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--sea);
+  transition: background var(--duration-switch) var(--ease-out);
+}
+
+.bar[data-state="paused"] .dot {
+  background: var(--muted-foreground);
+}
+
+.words {
+  padding-right: 4px;
+}
+
+.bar:not([data-state="paused"]) .words-paused,
+.bar[data-state="paused"] .words-active,
+.bar:not([data-state="paused"]) .resume {
+  display: none;
+}
+
+.bar button {
+  all: unset;
+  height: 24px;
+  padding: 0 10px;
+  background: var(--fill-hover);
+  color: var(--foreground);
+  font: inherit;
+  transition:
+    background var(--duration-press) var(--ease-out),
+    transform var(--duration-press) var(--ease-out);
+}
+
+.bar button:hover {
+  background: var(--fill-selected);
+}
+
+.bar button:active {
+  transform: scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glow,
+  .rim,
+  .bar,
+  .dot,
+  .bar button {
+    transition: none;
+  }
+
+  .bar,
+  .bar[data-leaving] {
+    transform: none;
+  }
+
+  .lift[data-lift] {
+    animation: none;
+  }
+}

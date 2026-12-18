@@ -1,3 +1,4 @@
+import { cloudHold } from "@/state/cloud-recovery"
 import { useEffect, useState } from "react"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { PlaceHarnessesSchema } from "@mako/host/contracts/place-harnesses"
@@ -84,5 +85,6 @@ function withOwn(found: readonly PlaceHarness[], harness: string): PlaceHarness[
  */
 export async function continueOnHarness(target: SendTarget, harness: string, text: string, attachments: PromptAttachment[]): Promise<boolean> {
   if (target.cloudThread) await wakeThread(target.cloudThread, target.conversation)
+  if (cloudHold(target.conversation)) return false
   return acp.handoff(harness, text, attachments)
 }

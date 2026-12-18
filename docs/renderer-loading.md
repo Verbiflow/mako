@@ -4,17 +4,66 @@ This page holds the desk scheme, code cache and first paint. It was a section of
 
 ## How a renderer loads
 
-The packaged desk is `mako-app://desk/index.html`, never a `file:` URL
-(`desk-scheme.ts`, `desk-protocol.ts`). Chromium keeps no V8 code cache for
-`file:` scripts, so every window compiled the whole bundle on every launch;
-the scheme is registered `standard` with `codeCache`, and one launch fills
-`Code Cache/js`. The handler serves only files under `dist/` through
+The packaged desk loads `mako-app://desk/index.html`
+(`desk-scheme.ts`, `desk-protocol.ts`). Electron registers the scheme as
+`standard` with `codeCache`. The previous `file:` loader lacked that
+registration. Electron 43 can cache `file:` scripts with those privileges too.
+The handler serves only files under `dist/` through
 Electron's file loader, and the desk-browser policy admits only the exact
 document path. The scheme is also the storage origin: `renderer-storage.ts`
 moves the `file://` origin's localStorage (drafts, preferences, review notes)
 across once per profile through the blank `storage-bridge.html`, records a
 marker only on success, and deletes nothing. In development the desk stays on
 Vite's origin.
+
+### When compiled code is reused
+
+Bundled desk windows set `v8CacheOptions: "bypassHeatCheck"`. This lets
+Chromium write bytecode for eligible scripts under `Code Cache/js` on first
+use after an update. With the default heat check most scripts get a marker
+first and bytecode on the second load. The benefit comes on the next visit.
+A chunk opened only once costs extra writes. Vite keeps the default.
+
+On macOS with Electron 43.8.12, we built the production mock desk
+(`scripts/desk-performance.html`) and served it at the desk document URL in
+a hidden sandboxed window. Each trial seeded a fresh profile, removed just
+`Code Cache/js` to model changed scripts, then started Electron three times.
+The OS file cache stayed warm. These are medians of nine untraced trials per
+setting, alternating which setting went first. Paint starts at navigation.
+CPU and resident memory are for the renderer process around 1.25 seconds
+after navigation. Each pair shows default → bypass.
+
+| Launch | First contentful paint (ms) | CPU (ms) | Resident memory (MiB) | JS cache entries on disk (bytes) |
+| --- | ---: | ---: | ---: | ---: |
+| Cold code cache | 368 → 372 | 798 → 809 | 267 → 270 | 19,634 → 3,465,818 |
+| First return | 408 → 372 | 838 → 727 | 271 → 266 | 4,254,258 → 4,254,258 |
+| Second return | 364 → 376 | 729 → 735 | 263 → 263 | 4,254,258 → 4,254,258 |
+
+A separate trace counted desk modules with `producedCacheSize` in
+`v8.produceModuleCache` and accepted `consumedCacheSize` in `v8.compileModule`.
+The default wrote 0, 79 and 0 modules and reused 0, 0 and 79. Bypass wrote
+77, 2 and 0 and reused 0, 77 and 79. Neither rejected any. Timings vary
+with machine load. Both settings used the same cache by the third launch.
+
+### When a desk stops responding
+
+Only the bundled desk document opts into JavaScript stack collection via
+`Document-Policy`. Electron 43 needs no process switch. On `unresponsive`
+the desktop logs the warning immediately, then asks the main frame for
+its current stack. The stack reader and repeat-crash dialog load on demand
+from `renderer-diagnostics.ts` so neither adds to the first window's startup.
+An idle frame can leave that request unanswered.
+Main stops waiting after 500 ms and keeps at most one outstanding request
+per frame. Recovery or a lost frame discards the sample.
+
+A local `desktop.log` line marked `hang stack` holds up to eight generated
+locations. Match the first 12 hex digits of the SHA-256 of a JavaScript
+file's basename in that build's `dist/assets` to the chunk ID, then use
+the one-based line and column. Main examines only the first 8,192 characters
+and keeps no function names, exception text, URLs or paths from the stack.
+The watcher leaves the renderer running and writes no crash report for a hang.
+
+### Renderer isolation and startup
 
 Every renderer runs with `sandbox: true`. A sandboxed preload is loaded by
 Chromium, not Node, so it cannot `import`: `scripts/build-preload.mjs` bundles

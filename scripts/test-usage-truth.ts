@@ -56,6 +56,8 @@ async function source(home: string, label: string, at: string, ledger?: UsageLed
 }
 
 function tokens(row: UsageWindow["sources"][number], expected: { calls: number; input: number; output: number; cacheRead: number; cacheWrite: number }, label: string) {
+  assert.ok(row.cacheCoverage && row.cacheCoverage.reads > 0 && row.cacheCoverage.reads <= row.messages, label)
+  assert.ok(row.cacheCoverage.input >= row.cacheRead && row.cacheCoverage.input <= row.input + row.cacheRead + row.cacheWrite, label)
   assert.deepEqual(
     { calls: row.messages, input: row.input, output: row.output, cacheRead: row.cacheRead, cacheWrite: row.cacheWrite },
     expected,
@@ -64,7 +66,53 @@ function tokens(row: UsageWindow["sources"][number], expected: { calls: number; 
 }
 
 try {
-  // ── Pricing, against the providers' pages read 2026-11-04 ──────────────────
+  // A split can arrive after a total. A fork or an old revision must not add its original total back.
+  {
+    const home = join(root, "corrections")
+    await mkdir(home)
+    const path = join(home, "usage.sqlite")
+    const timestamp = new Date().toISOString()
+    const first = { input: 1_000, output: 50, cacheRead: 0, cacheWrite: 0, session: "example", key: "event", timestamp, source: "Fixture", model: "example", cwd: home }
+    const split = { ...first, input: 300, cacheRead: 600, cacheWrite: 100 }
+    const ledger = new UsageLedger(path)
+    ledger.advanceStore("Fixture", "store", 1, [first, split, first])
+    assert.deepEqual([...ledger.events(0)].map(e => [e.input, e.cacheRead, e.cacheWrite]), [[300, 600, 100]])
+    const newer = { ...split, revision: 3, input: 400, cacheWrite: 0, writeKnown: true, output: 22, reportedCost: 0.5 }
+    ledger.advanceStore("Fixture", "store", 2, [
+      { ...split, revision: 2, reportedCost: 2 }, newer, { ...split, revision: 2, reportedCost: 2 }, first,
+      { ...first, key: "explicit", readKnown: true, writeKnown: true }, { ...first, key: "absent" },
+    ])
+    ledger.close()
+    const again = new UsageLedger(path)
+    try {
+      const row = await source(home, "Fixture", timestamp, again)
+      tokens(row, { calls: 3, input: 2_400, output: 122, cacheRead: 600, cacheWrite: 0 }, "corrected records")
+      assert.equal(row.reportedCost, 0.5)
+      assert.deepEqual(row.cacheCoverage, { reads: 2, input: 2_000, writes: 2 })
+      again.forgetBefore(Date.parse(timestamp) + 1)
+      again.advanceStore("Fixture", "store", 3, [first])
+      assert.equal([...again.events(0)][0]?.writeKnown, undefined, "an expired key has no cache facts")
+    } finally {
+      again.close()
+    }
+  }
+
+  // A cumulative cache counter contributes a delta only when both ends supplied it.
+  {
+    const home = join(root, "coverage")
+    const timestamp = "2026-11-03T16:38:30.000Z"
+    const rows = [0, undefined, 240, 300].map((cached, i) => JSON.stringify({
+      timestamp, type: "event_msg", payload: { type: "token_count", info: {
+        total_token_usage: { input_tokens: (i + 1) * 100, output_tokens: i + 1, cached_input_tokens: cached },
+      } },
+    }))
+    await put(join(home, ".codex", "sessions", "2026", "11", "03", "rollout.jsonl"), rows)
+    const row = await source(home, "Codex", timestamp)
+    tokens(row, { calls: 4, input: 340, output: 4, cacheRead: 60, cacheWrite: 0 }, "gapped counters")
+    assert.deepEqual(row.cacheCoverage, { reads: 2, input: 200, writes: 0 })
+  }
+
+  // Pricing checked against the providers’ pages on 2026-11-04.
   const m = (counts: Partial<{ input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h: number; fast: boolean }>) =>
     ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, ...counts })
   near(estimateUsageCost("claude-sonnet-5-5", m({ cacheRead: 1e6 })), 0.1, "Sonnet 5.5 reads its cache at 0.05x input, not Sonnet 5's 0.1x")

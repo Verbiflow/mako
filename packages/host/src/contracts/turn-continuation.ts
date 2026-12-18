@@ -1,3 +1,4 @@
+import type { DeviceReceipt } from "@mako/protocol/device-control"
 import { INTERRUPTION_REASONS, type InterruptionReason, type LiveRequest } from "./live-conversations.js"
 import { RESUMED_OPENS } from "./resume-account.js"
 import { holdOf } from "./request-hold.js"
@@ -64,7 +65,7 @@ const SITUATIONS = {
   "goal-budget":
     "Continue where you left off. Mako stopped your previous turn when the goal reached its token budget; the work you did so far is in place. Check the result of any command or edit you were in the middle of before repeating it.",
   "machine-lost":
-    "Continue where you left off. Your previous turn was interrupted before it finished, and Mako brought this conversation and its files back as they were after your last finished step: a command or edit that was still running didn't finish, and anything you left running in the background stopped. Check the state of what you were in the middle of before repeating it.",
+    "Continue where you left off. Your previous turn was interrupted before it finished. Mako restored this conversation and its files from the last save. Work on another device may still be running or may already have finished. Check its state and never repeat an operation with an unknown outcome.",
   steered:
     "Continue where you left off. Mako stopped your previous turn to hand you the user's message at once; the work you did so far is in place. Check the result of any command or edit you were in the middle of before repeating it.",
 } as const satisfies Record<InterruptionReason, string>
@@ -84,6 +85,7 @@ function situation(reason: InterruptionReason, stayed: boolean): string {
 
 /** Words a reason's continuation opened with in earlier builds, which saved conversations still hold and read back. */
 const FORMER_SITUATIONS = {
+  "machine-lost": ["Continue where you left off. Your previous turn was interrupted before it finished, and Mako brought this conversation and its files back as they were after your last finished step: a command or edit that was still running didn't finish, and anything you left running in the background stopped. Check the state of what you were in the middle of before repeating it."],
   "connection-lost": [
     "Continue where you left off. Your connection dropped before you finished the previous turn, and its last steps may not have been saved. Check the result of any command or edit you were in the middle of before repeating it.",
   ],
@@ -133,8 +135,12 @@ function stoppedSentence(reason: InterruptionReason, stopped: readonly string[])
  * agent had left running in the background, which Mako's exit or a handoff stopped (`Interruption.stopped`), named so
  * the agent can start again what it needs.
  */
-export function continueTurnPrompt(reason: InterruptionReason, sender: ContinuationSender, stopped: readonly string[] = [], how: { stayed?: boolean } = {}): string {
+export function continueTurnPrompt(reason: InterruptionReason, sender: ContinuationSender, stopped: readonly string[] = [], how: { stayed?: boolean; operations?: DeviceReceipt[] } = {}): string {
   const opens = situation(reason, how.stayed === true)
+  if (reason === "machine-lost" && how.operations?.length) {
+    const calls = how.operations.map((call) => `${call.action} ${call.id} on device ${call.device} (${call.state})`).join(", ")
+    return `${opens} Device calls from this turn included ${calls}. An answer confirms dispatch only. Do not reissue answered or uncertain calls. ${SENDERS[sender]}`
+  }
   return stopped.length ? `${opens} ${stoppedSentence(reason, stopped)} ${SENDERS[sender]}` : `${opens} ${SENDERS[sender]}`
 }
 
@@ -166,6 +172,7 @@ export function savedContinuation(text: string): SavedContinuation | undefined {
           if (words === `${opens} ${SENDERS[sender]}`) return { ...read, sender }
           // With the background work a cut stopped named between the two: Mako's words around commands of the agent's.
           const middle = words.startsWith(`${opens} `) && words.endsWith(` ${SENDERS[sender]}`) ? words.slice(opens.length + 1, -SENDERS[sender].length - 1) : undefined
+          if (reason === "machine-lost" && middle?.startsWith("Device calls from this turn included ") && middle.endsWith("Do not reissue answered or uncertain calls.")) return { ...read, sender }
           if (middle?.endsWith(STOPPED_CLOSES) && STOPPERS.some((by) => middle.startsWith(stoppedOpens(by)))) return { ...read, sender }
         }
       }

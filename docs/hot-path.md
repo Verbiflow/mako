@@ -94,8 +94,11 @@ Four rules hold this together, and each has a specific failure it prevents:
   same state, said only when a fact a row shows moved. What's derived from
   every conversation (`selectAcpPresence`, the Fin indexes) is kept across the
   batches that move none (`railDerived`, `sayings`), and a list of
-  conversations goes in as one change (`admitAcpConversations`). A
-  transcript's rows read their own conversation through `useAcpConversation`
+  conversations goes in as one change (`admitAcpConversations`). The rows
+  of a Fin roster share one lookup of the first conversation key per Thread
+  (`childConversation`). The active Session still wins and each row reads
+  its conversation from the current list. A transcript's rows read their
+  own conversation through `useAcpConversation`
   (`keyedSubscriptions` in `store.ts`), which another conversation's batch
   doesn't wake, and find a turn's request with `requestOf`, a map made once
   for the requests as they stand; what delivery and recovery read of the requests is kept per list too
@@ -117,6 +120,13 @@ Four rules hold this together, and each has a specific failure it prevents:
   its own (`acp.openThread`), never its owner's as well; one it holds nothing
   of is read at its newest page, and a place a pane was reading further back
   is read after that page is drawn, in one read (`loadEarlierLive`).
+  A long Fin can have more receipts than fit beside its newest page.
+  `readHistoryParts` accepts snapshot frames of up to 524,288 UTF-16
+  code units. It uses the first frame’s actual length to ask for the
+  following parts. Older owners ignore the offer and older readers still
+  receive up to 262,144 code units per frame. When the host can see
+  that the next part is short, it reports the total length so the reader
+  can stop asking for parts beyond the end.
 - **Long lists are virtualized, long content uses `content-visibility`.** The
   rail isn't windowed: it draws only the rows of open folders, a few per
   folder behind "More" (`FolderSection`), and a closed folder's rows aren't
@@ -161,18 +171,24 @@ Four rules hold this together, and each has a specific failure it prevents:
   at work stays, and the rest come back as the reader nears them. Preserve
   prompt identity, prepend anchors and complete answer-copy data. Only actual
   user scrolling may release follow mode; virtualizer size adjustments must not.
-  Follow changes only as the reader moves: up leaves the end, down into it
-  follows again, and a scroll's end decides nothing. A move counts from 24 px
-  (`LEFT_END`), a wheel's as its travel within 500 ms since it last turned, so
-  a trackpad's rest jitter never lets go while a flick up does at once, and a
-  wheel up then as far back down follows the end again (its net was nothing,
-  which read as rest, and the end went unfollowed). A wheel taken by a
-  scroller inside the transcript (the Shiver card's list, a code block) stays
-  with it until it settles, as the browser's own gesture does. Input ends when
-  it settles (`INPUT_SETTLE_MS`), for input that moved nothing and a browser
-  with no `scrollend`: left standing, the next layout shift would read as the
-  reader's. Focus resting in a turn keeps that turn, and only a selection or
-  moving input postpones what's released; `test-follow-ui.mjs` holds all of it
+  The transcript reads input on its own scroller. A window-wide gesture
+  cannot tell it whether the reader moved the transcript, a code block or
+  the Shiver card's list. A wheel stays with the inner list until it settles
+  or the transcript itself starts moving. A deliberate upward move of 24 px
+  (`LEFT_END`) lets go. One running total counts consecutive wheel travel
+  even if a stream catches up between steps. Reversing direction starts over,
+  so fingers at rest can jitter without letting go.
+  Downward movement follows again at the actual end, within a pixel for
+  rounding. The 96 px margin only controls when Jump to latest appears.
+  Its transition reverses from its current position and only fades under
+  reduced motion. A key can come up before the first scroll. A touch can
+  keep moving after the finger lifts, even when the row the finger first
+  touched has left the window. Listen for that lift on the original target.
+  Movement stays the reader's through momentum until `scrollend`, with
+  `INPUT_SETTLE_MS` of inactivity covering input that moved nothing and
+  browsers without `scrollend`. Otherwise the next layout shift would read
+  as the reader's. Focus resting in a turn keeps that turn, and only a selection
+  or moving input postpones what's released. `test-follow-ui.mjs` holds all of it
   through bursts of reports on every form. So a UI check that brings something
   in the transcript into view to hover, press, read as drawn or picture it does
   so with the wheel (`wheelIntoView`, `wheelUntil` in

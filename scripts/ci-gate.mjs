@@ -179,6 +179,8 @@ export const STEPS = [
   [8, "npx tsx scripts/test-lead-fleet-orchestration.ts"],
   // Every harness's definitions, decoders, recorded pairs and spend readers, and the native-store layer's own suite.
   [2, "npx tsx --tsconfig tsconfig.app.json scripts/test-harness-definitions.ts"],
+  // What the model saw in a turn: Claude's and Codex's readers, held values hidden, the size cap and the desk-only door.
+  [2, "npm run test:model-trace"],
   [4, "npx tsx scripts/test-harness-concepts.ts"],
   [17, "npm run test:provider-startup"],
   [4, "npx tsx scripts/test-opencode-resume.ts"],
@@ -271,6 +273,8 @@ export const STEPS = [
   [37, "npm run -s test:acp-background-work"],
   [1, "npm run -s test:action-recovery"],
   [2, "npm run -s test:appshot-shortcut"],
+  // The permission card's order of grants, its place beside System Settings, its words, and the window it finds.
+  [2, "npm run -s test:permission-card"],
   [6, "npm run -s test:attachment-sweep"],
   [1, "npm run -s test:automations"],
   [4, "npm run -s test:background-work"],
@@ -298,6 +302,8 @@ export const STEPS = [
   [8, "npm run -s test:git-remote"],
   // What the harness bump's lander lands, labels red and leaves waiting (`harness-bump-land.yml`).
   [1, "npm run -s test:harness-bump-land"],
+  // When the release watch starts the bump (`harness-release-watch.yml`).
+  [1, "npm run -s test:harness-release-watch"],
   [1, "npm run -s test:host-load-memory"],
   [7, "npm run -s test:host-shutdown"],
   [28, "npm run -s test:host-signals"],
@@ -308,6 +314,7 @@ export const STEPS = [
   [26, "npm run -s test:live-approvals"],
   [1, "npm run -s test:live-context-children"],
   [1, "npm run -s test:local-signing"],
+  [1, "node scripts/test-release-signing.mjs"],
   [16, "npm run -s test:message-queue"],
   [1, "npm run -s test:mobile-behavior"],
   [178, "npm run -s test:moves"],
@@ -351,7 +358,7 @@ export const STEPS = [
   // test:native-agents, test:shared-continuation, test:live and others no workflow runs) or nothing did: each passed
   // on main on a Mac before it came in, as its npm script runs it. Not yet here: test-thread-processes.ts (160 s, past
   // a shard's floor, to be split), the manual proofs (live harnesses, packaged builds, arguments), the *-ui suites of
-  // those npm scripts, and the ones red on main (test-control-recording-failures.ts, test-update-performance.ts,
+  // those npm scripts, and the ones red on main (test-update-performance.ts,
   // test-local-update-startup.ts). test-repository-discovery.ts passes again and is below.
   [2, "tsx scripts/test-acp-background.ts"],
   [2, "tsx scripts/test-acp-notifications.ts"],
@@ -394,6 +401,7 @@ export const STEPS = [
   [3, "tsx scripts/test-continuation-plan.ts"],
   [2, "tsx scripts/test-control-optional.ts"],
   [10, "tsx scripts/test-control-recording-stream.ts"],
+  [30, "tsx scripts/test-control-recording-failures.ts"],
   [3, "tsx scripts/test-control-recording.ts"],
   [4, "tsx scripts/test-conversation-transfers.ts"],
   [2, "node scripts/test-cursor-sdk-lifecycle.mjs"],
@@ -465,6 +473,8 @@ export const STEPS = [
   [1, "tsx scripts/test-prompt-clipboard.ts"],
   [1, "tsx scripts/test-provider-access.ts"],
   [2, "tsx scripts/test-provider-failure.ts"],
+  // A sign-in the keychain can't read for now (locked, or a dialog left open) holds the message until it reads; a refusal fails it with Send again.
+  [2, "npm run -s test:keychain-turns"],
   // On Linux every child the host starts asks the kernel to end it before the host, and a provider process the kernel
   // ends for memory fails its turn in those words, for the person to continue (`test:memory-kills-linux` boots systemd).
   [2, "npm run -s test:memory-kills"],
@@ -512,6 +522,8 @@ export const STEPS = [
   [87, "tsx scripts/test-recipe-proof.ts"],
   [30, "tsx scripts/test-record-reads.ts"],
   [2, "tsx scripts/test-recording-render.ts"],
+  // A recording's pictures composed by the video helper, its fallback to the host's drawing, and their pixels compared.
+  [6, "tsx scripts/test-recording-composite.ts"],
   [3, "tsx scripts/test-refreshed-fork.ts"],
   [2, "tsx scripts/test-release-timelines.ts"],
   [3, "node scripts/test-remove-fixture-desk.mjs"],
@@ -574,6 +586,8 @@ export const STEPS = [
   [3, "tsx scripts/test-released-live-turn.ts"],
   [1, "tsx scripts/test-transport-agreement.ts"],
   [1, "node scripts/test-ui-feedback.mjs"],
+  // The helpers' C port of sharp's resize, compared byte for byte with sharp (it compiles with the runner's cc).
+  [4, "tsx scripts/test-video-composite-scale.mjs"],
   [2, "tsx --tsconfig tsconfig.app.json scripts/test-warm-open.ts"],
   [2, "node scripts/test-web-proxy.mjs"],
   [2, "tsx scripts/test-window-shutdown.ts"],
@@ -769,7 +783,7 @@ const NEEDS = {
  */
 const NEEDS_NOTHING = [/scripts\/test-mcp\.ts\b/, /scripts\/test-computer-tools\.ts\b/]
 /** What a part run outside an npm script needs, by its file: recording and live video encode with the video helper, which also takes a video's poster. */
-const NEEDS_BY_FILE = [[/scripts\/test-(native-recording|control-recording|control-recording-idle|control-recording-stream|browser-recording|browser-video|media-serving)\.ts\b/, "video"]]
+const NEEDS_BY_FILE = [[/scripts\/test-(native-recording|control-recording|control-recording-idle|control-recording-stream|control-recording-failures|recording-composite|browser-recording|browser-video|media-serving)\.ts\b/, "video"]]
 /**
  * Each prints `install-via: <path>`: image (already there), cache, apt or archive (`install-apt-cached.sh`), brew.
  * On Linux, the helper's libraries and FFmpeg come from the .debs `MAKO_APT_DEBS` holds, which the gate job keeps between runs, so a shard that
@@ -801,6 +815,8 @@ const ALONE = [
   /scripts\/test-terminal-backpressure\.mjs\b/,
   // It times idle cuts in a recording against the wall clock to within 120 ms; beside another part it missed by 230.
   /scripts\/test-control-recording-idle\.ts\b/,
+  // It stops the video helper for set times and checks how far encoding fell behind; another lane's work moves that.
+  /scripts\/test-control-recording-failures\.ts\b/,
   // Beside another lane's Electron, the host took 73 s to start the agent views app, and createTarget passed 90 s.
   /scripts\/test-fixture-desk\.mjs\b/,
   /scripts\/test-comms-storm\.ts\b/,
@@ -809,9 +825,6 @@ const ALONE = [
   /scripts\/test-machine-load\.ts\b/,
   // It times the host's start against a budget, which another lane's work beside it would spend.
   /scripts\/check-host-headless\.mjs\b/,
-  // It holds a keystroke's search over 5,000 Threads inside a 16 ms frame: beside test-device-moves its p95 read 17 to
-  // 21 ms, twice in a row (#2184), where it reads 7 ms at the median.
-  /scripts\/test-palette-rank\.ts\b/,
 ]
 
 /** Evidence a failed step leaves, by its npm script, run after it: its own exit stays the result. */

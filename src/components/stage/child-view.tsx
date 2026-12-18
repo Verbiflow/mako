@@ -9,9 +9,10 @@ import { PlaceMark } from "@/components/ui/place-mark"
 import { runPlace } from "@mako/host/contracts/account-devices"
 import { CLOUD_WHERE } from "@/state/cloud-moves"
 import { acp, acpStore, activeAcp, useAcp } from "@/state/acp"
+import { actionableFins, finActionOwner, useRailAcp } from "@/state/acp-state"
 import { followCheckouts, useCheckoutHead } from "@/state/checkout-heads"
 import { FIN_WORD, STARTED_IT } from "@mako/host/contracts/agents"
-import { backToApex, childConversation, apexConversation, threadChildren, unaddress, useAddressee, useApexView, useThreadChildren, type FinInApex } from "@/state/apex-fins"
+import { backToApex, childConversation, threadChildren, unaddress, useAddressee, useApexView, useThreadChildren, type FinInApex } from "@/state/apex-fins"
 import { useOnScreen } from "@/state/thread-sessions"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -30,7 +31,11 @@ function useFinInApex(): { open: FinInApex; agent: NativeAgent | undefined } | n
 export function ChildBreadcrumb() {
   const shown = useFinInApex()
   const child = shown?.open.child
-  const cwd = useAcp((state) => (child ? childConversation(state, child)?.cwd : undefined))
+  const owner = useRailAcp(state => finActionOwner(state, shown?.open.apex))
+  const cwd = useAcp(state => {
+    const live = child ? childConversation(state, child) : undefined
+    return live?.elsewhere === undefined ? live?.cwd : undefined
+  })
   const elsewhere = useAcp((state) => (child ? childConversation(state, child)?.elsewhere : undefined))
   const elsewhereKind = useAcp((state) => (child ? childConversation(state, child)?.elsewhereKind : undefined))
   useEffect(() => {
@@ -40,10 +45,9 @@ export function ChildBreadcrumb() {
   if (!shown) return null
   const { open, agent } = shown
   const branch = head && head.kind !== "detached" ? head.name : undefined
-  const working = agent?.stoppable === true
+  const working = owner && agent?.stoppable === true
   const stop = () => {
-    const apex = apexConversation(acpStore.get(), open.apex)
-    if (apex && agent) void acp.stopAgent(apex.key, agent.nativeId)
+    if (owner && agent && actionableFins(acpStore.get(), owner)?.includes(agent)) void acp.stopAgent(owner, agent)
   }
   return (
     <nav aria-label="Thread" data-child-breadcrumb className="flex h-9 shrink-0 items-center gap-2 px-3 text-label whitespace-nowrap text-faint">
@@ -65,7 +69,7 @@ export function ChildBreadcrumb() {
         {branch ? <span className="truncate font-mono text-label">· {branch}</span> : null}
       </span>
       {working ? (
-        <Action size="xs" className="ml-auto shrink-0" onClick={stop}>
+        <Action key={agent?.child?.stopId} size="xs" className="ml-auto shrink-0" onClick={stop}>
           <CircleStopIcon />
           Stop
         </Action>
@@ -98,7 +102,7 @@ export function ChildComposerNote() {
       <div data-child-note="direct" data-addressee={addressee.name} className="flex min-w-0 items-center gap-1.5 px-4 pt-2.5 text-label text-faint">
         <span title={`Straight to ${addressee.title}, with no turn of ${apexTitle ?? STARTED_IT}; it sees what you said`} className="flex h-6 min-w-0 shrink items-center gap-1.5 bg-fill-hover pr-0.5 pl-2 text-ui text-foreground">
           <StillMark harness={addressee.provider} size={16} cut="var(--fill-hover)" />
-          <span className="min-w-0 truncate">To {addressee.title}</span>
+          <span className="min-w-0 truncate">Note to {addressee.title}</span>
           <button
             type="button"
             aria-label={`Write to ${apexTitle ?? STARTED_IT} instead`}

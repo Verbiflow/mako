@@ -1,8 +1,9 @@
+import { composerMention, referenceName, useReferenceLabelKey } from "@/state/reference-names"
 import { GIT_CONFLICT_CONTEXT } from "@/lib/git-conflict-context"
 import { enterWaitsQuietly, openingHeldNotice, sendWaitingWords, sendWaitsForFreshRead } from "@/lib/opening-send"
 import { addressApex, apexAddresseeStore, apexesStore, pickedApex, unaddressApex, useApexAddressee, useApexes } from "@/state/apexes"
 import { ApexAddresseeNote, ApexRouteNote } from "@/components/apexes/apex-addressee"
-import { sendTo, type QueueTarget } from "@/state/acp-queue"
+import { remoteDestination, sendTo, type QueueTarget } from "@/state/acp-queue"
 import { keepRoutedSend } from "@/state/routing"
 import { ChildComposerNote } from "@/components/stage/child-view"
 import { useApexStop } from "@/components/composer/stop-apex"
@@ -15,6 +16,7 @@ import { PULL_REQUEST_CONTEXT } from "@/lib/pull-request-context"
 import { pullRequestAttachment } from "@/state/github"
 import { APP_SETUP_CONTEXT } from "@/lib/app-setup-context"
 import { appSetupAttachment } from "@/state/project-setup"
+import { PinNotes } from "./pin-notes"
 import { AttachmentStrip } from "./attachments"
 import { useComposerClipboard } from "./composer-clipboard"
 import {
@@ -22,10 +24,12 @@ import {
   settleSendingDraft,
   interruptSendingDraft,
 } from "@/state/send-recovery"
+import { identifyMessage } from "@/state/message-outbox"
+import { feedbackInFlight, finishFeedback, followFeedbackReceipts, recoverFeedback, revisePin, sameFeedbackDraft } from "@/state/feedback-delivery"
 import { PromptQueue } from "./prompt-queue"
 import { QueuedEditBar } from "./queued-edit-bar"
 import { beginQueuedEdit, cancelQueuedEdit, editStanding, endQueuedEdit, heldMessage, markQueuedEditLoaded, queuedEditKey, queuedEditOf, saveQueuedEdit, useEditStanding, useQueuedEdit, type QueuedEdit } from "@/state/queued-edit"
-import { useReadingCopy, WAITING_PLACEHOLDER } from "./copy-notice"
+import { draftOnlyCopy, useReadingCopy, WAITING_PLACEHOLDER } from "./copy-notice"
 import { promptDelivery } from "@/state/prompt-delivery"
 import { savedMessageDraft, type RestoreSavedMessageEvent, type RestoreUnsentEvent } from "@/lib/saved-message-draft"
 import type { ProposedPlan } from "@mako/sessions/content"
@@ -53,6 +57,7 @@ import {
   restoreAttachmentReferences,
 } from "@/lib/attachment-references"
 import { recordLabel, writeDraft } from "@/lib/context/draft"
+import { bindPickComposer, type PickGuard } from "@/state/element-picks"
 import { ComposerActionButton } from "@/components/composer/composer-action-button"
 import { useComposerResume } from "@/components/composer/use-composer-resume"
 import { ComposerPlace, ComposerRouting } from "@/components/composer/composer-routing"
@@ -85,11 +90,10 @@ import {
   savedSessionPlaceholder,
 } from "@/lib/composer-action"
 import { textOf } from "@/lib/format"
-import { mentionAt, replaceMention, type ActiveMention } from "@/lib/mentions"
+import { replaceMention, type ActiveMention } from "@/lib/mentions"
 import {
   prefetchThreadReferences,
   prepareThreadReferences,
-  threadLabelKey,
   threadLabelMap,
 } from "@/lib/thread-references"
 import {
@@ -105,6 +109,8 @@ import { draftHistory, draftStepKind, historyKey, type DraftSelection, type Draf
 import type { PromptAttachment } from "@/lib/types"
 import { promptAttachment } from "@/lib/attachment-staging"
 import { cn } from "@/lib/utils"
+import { refreshingCopy, stopLabel } from "@/state/acp-state"
+import { cloudHold, useCloudHold } from "@/state/cloud-recovery"
 import { acp, acpStore, activeAcp, activeLiveAcp, useAcp } from "@/state/acp"
 import { RecipeApprovalCard } from "@/components/composer/recipe-approval-slot"
 import { dismissSuggestion, usePromptSuggestion } from "@/state/prompt-suggestion"
@@ -113,6 +119,7 @@ import { noteComposing } from "@/state/prewarm"
 import { openSessionDraft, sessionDraftKey, threadGroupsStore, useThreadGroups } from "@/state/thread-groups"
 import { asksBeforeSend, forgetAsking, receiveCarried, switchToNewest } from "@/state/stale-send"
 import { currentOnScreen, startInThread, useThreadIsApex } from "@/state/thread-sessions"
+import { composerDraftKey, projectDestination, runPlaceStore, useProjectVisible, useRunPlace } from "@/state/run-place"
 import { startNewThread } from "@/state/new-thread-start"
 import { useTabDrag } from "@/state/tab-drag"
 import { readGoalLine } from "@/state/goals"
@@ -125,7 +132,8 @@ import { readSideLine, sendSideLine } from "@/state/side-questions"
 import { isReviewLine, openReviewPicker, REVIEW_COMMAND } from "@/state/reviews"
 import {
   draftText,
-  projectDraftKey,
+  draftsStore,
+  markProjectFiles,
   rememberDraft,
   clearCapturedDraft,
   restoreEmptyDraft,
@@ -213,7 +221,7 @@ function focusComposerSoon(
 /** The menu for the reference being typed, never for a conversation the caret sits beside. */
 function mentionIn(draft: string, view: DraftView, caret: number): ActiveMention | null {
   if (view.spans.some((span) => span.viewStart < caret && caret <= span.viewEnd)) return null
-  return mentionAt(draft, toDraftOffset(view, caret))
+  return composerMention(draft, toDraftOffset(view, caret))
 }
 
 /** One notice for a send that can't go yet, so pressing again replaces it instead of stacking another. */
@@ -275,6 +283,14 @@ const StillComposerRouting = memo(ComposerRouting)
 const StillComposerPlace = memo(ComposerPlace)
 
 export function Composer() {
+  const visible = useProjectVisible()
+  const here = useOnScreen()
+  if (!visible && !here.thread && !here.cwd && !here.draft)
+    return <p className="p-4 text-ui">Sign back in to the original account to continue this draft, or open another project.</p>
+  return <ComposerEditor here={here} />
+}
+
+function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
   const hostConnected = useHostConnection((state) => state.kind === "connected")
   const workspaceCwd = useSession((state) => state.meta?.cwd ?? "")
   const viewingPath = useThreads(
@@ -289,7 +305,8 @@ export function Composer() {
   const draftOnApex = useThreadIsApex(useThreadGroups((state) => openSessionDraft(state)?.thread))
   // The composer's own draft. A queued message being edited here has a draft of its own (`queued-edit.ts`), which the
   // field works on instead while this one waits, exactly as it was.
-  const ownDraftKey = liveDraftKey ?? viewingPath ?? newSessionKey ?? projectDraftKey(workspaceCwd)
+  const blankKey = useRunPlace(place => composerDraftKey(workspaceCwd, place))
+  const ownDraftKey = liveDraftKey ?? viewingPath ?? newSessionKey ?? blankKey
   const queuedEdit = useQueuedEdit(ownDraftKey)
   const editStand = useEditStanding(queuedEdit)
   const draftKey = queuedEdit ? queuedEditKey(queuedEdit) : ownDraftKey
@@ -314,6 +331,9 @@ export function Composer() {
     state.drafts.find((entry) => entry.key === draftKey)
   )
   const attachments = useAttachments(draftKey)
+  useEffect(followFeedbackReceipts, [])
+  const files = attachments.items.length > 0
+  useEffect(() => markProjectFiles(draftKey, files), [draftKey, files])
   const restoredMessages = useRef(new Set<string>())
   const { reattach, paste: pasteAttachments } = attachments
   const storedDraft = savedDraft?.text ?? ""
@@ -321,7 +341,7 @@ export function Composer() {
   // What the textarea holds: the draft with each conversation token shown as
   // its label (`draftView`). Everything else here works on the draft; offsets
   // cross between the two only at the textarea.
-  const labelKey = useThreads((state) => threadLabelKey(draft, state.threads, state.loaded))
+  const labelKey = useReferenceLabelKey(draft)
   const labels = useMemo(() => {
     const all = new Map(threadLabelMap(labelKey))
     for (const record of attachments.items) all.set(attachmentReference(record), chipLabel(recordLabel(record)))
@@ -347,6 +367,15 @@ export function Composer() {
   const lastCaret = useRef<number | null>(null)
   const draftPlans = savedDraft?.plans
   const [mention, setMention] = useState<ActiveMention | null>(null)
+  // Escape and a completed pick finish this trigger. A later space or caret
+  // move inside the same phrase must not open it again.
+  const dismissed = useRef<ActiveMention | null>(null)
+  const offerMention = useCallback((next: ActiveMention | null) => {
+    const closed = dismissed.current
+    if (next && next.start === closed?.start && next.sigil === closed.sigil) return
+    dismissed.current = null
+    setMention(next)
+  }, [])
   // The menu can be open with nothing to show (`$5`); then the textarea keeps
   // its keys, so Enter still sends.
   const [menuVisible, setMenuVisible] = useState(false)
@@ -362,6 +391,7 @@ export function Composer() {
   const activeAttachmentDraft = useRef(draftKey)
   const preparingSends = useRef(new Set<string>())
   useLayoutEffect(() => {
+    dismissed.current = null
     activeAttachmentDraft.current = draftKey
   }, [draftKey])
 
@@ -557,8 +587,10 @@ export function Composer() {
   const syncMention = useCallback(() => {
     const node = textarea.current
     if (!node) return
-    setMention(mentionIn(draftRef.current, viewRef.current, node.selectionStart ?? 0))
-  }, [])
+    offerMention(node.selectionStart === node.selectionEnd
+      ? mentionIn(draftRef.current, viewRef.current, node.selectionStart)
+      : null)
+  }, [offerMention])
 
   useLayoutEffect(() => {
     const before = viewRef.current
@@ -628,7 +660,7 @@ export function Composer() {
       // set from outside never passes through the textarea's own key and
       // click handlers, so a menu opened for the old text stayed open over
       // the new one until the next keystroke.
-      setMention(mentionAt(body, body.length))
+      setMention(composerMention(body, body.length))
       focusComposerSoon(textarea, body.length, viewRef, activeAttachmentDraft)
       // Taken: whoever wrote it learns a composer has the words.
       event.preventDefault()
@@ -641,7 +673,7 @@ export function Composer() {
       const caret = at + detail.length
       const next = `${current.slice(0, at)}${detail}${current.slice(at)}`
       updateRef.current(next)
-      setMention(mentionAt(next, caret))
+      setMention(composerMention(next, caret))
       focusComposerSoon(textarea, caret, viewRef, activeAttachmentDraft)
     }
     const restoreSaved = (event: RestoreSavedMessageEvent) => {
@@ -669,8 +701,11 @@ export function Composer() {
     }
     // A kept copy of a send goes after whatever is being typed, never over it.
     const restoreUnsent = (event: RestoreUnsentEvent) => {
-      appendRecoveredDraft(activeAttachmentDraft.current, event.detail)
-      reattach(event.detail.attachments)
+      const feedback = event.detail.attachments.some(item => item.feedback)
+      if (feedback && event.detail.key !== activeAttachmentDraft.current) return
+      const recovered = feedback ? recoverFeedback(event.detail, attachments.items) : event.detail
+      appendRecoveredDraft(activeAttachmentDraft.current, recovered)
+      reattach(recovered.attachments)
       setMention(null)
       textarea.current?.focus()
     }
@@ -686,16 +721,17 @@ export function Composer() {
       window.removeEventListener("mako:restore-saved-message", restoreSaved)
       window.removeEventListener("mako:restore-unsent", restoreUnsent)
     }
-  }, [reattach, pasteAttachments])
+  }, [reattach, pasteAttachments, attachments.items])
 
   // Something on screen asked for a chip (`addContext`): a comment on lines,
   // a picked element, a quote, a pull request. It goes where the person
   // was typing, or at the end, with a space either side.
   const addRecord = attachments.addRecord
-  useEffect(() => {
+  useLayoutEffect(() => {
     const add = (event: WindowEventMap["mako:add-context"]) => {
       // A chip about one conversation is that conversation's composer's alone.
       if (event.conversation !== undefined && event.conversation !== activeAcp(acpStore.get())?.key) return
+      if (event.defaultPrevented || (event.detail.feedback && feedbackInFlight(event.detail.feedback))) return
       const anchor = addRecord(event.detail)
       if (!anchor) return
       event.preventDefault()
@@ -714,10 +750,6 @@ export function Composer() {
       keptSelection.current = { draft: next, start: at + inserted.length, end: at + inserted.length }
       setMention(null)
       focusComposerSoon(textarea, at + inserted.length, viewRef, activeAttachmentDraft)
-      // Sent once the draft holding the chip has rendered; staging is waited
-      // out by the send itself.
-      if (event.detail.send)
-        requestAnimationFrame(() => requestAnimationFrame(() => window.dispatchEvent(new Event("mako:composer-send"))))
     }
     window.addEventListener("mako:add-context", add)
     return () => window.removeEventListener("mako:add-context", add)
@@ -776,14 +808,22 @@ export function Composer() {
      * `deliver` takes the message instead of the routing below; false keeps the draft. `addressee`
      * sends it from the Apex's conversation straight to that Fin, which was handed nothing yet.
      */
-    async (mode?: "steer" | "followUp", deliver?: (message: string, files: PromptAttachment[]) => Promise<boolean>, addressee?: { conversation: string; to: Addressee }) => {
+    async (mode?: "steer" | "followUp", deliver?: (message: string, files: PromptAttachment[]) => Promise<boolean>, addressee?: { conversation: string; to: Addressee }, pick?: PickGuard) => {
       if (addressee) {
         const request = crypto.randomUUID()
         deliver = async (message, files) => Boolean(await sendDirect(addressee.conversation, addressee.to, request, message, files))
       }
       // A message to a live conversation waits in this device's outbox while the host is away (`sendTo`); a start needs the host.
       const awayLive = activeLiveAcp(acpStore.get())
+      const destination = awayLive && remoteDestination(awayLive.key)
+      const feedback = attachments.items.some(item => item.feedback)
+      const approval = awayLive?.permission?.id
+      const route = feedback ? currentOnScreen() : undefined
+      const selectedHarness = threadsStore.get().composerHarness
+      const addressed = apexAddresseeStore.get().to[draftKey]
       const awayViewed = threadsStore.get().viewing?.ref
+      if (awayLive && (!awayViewed || awayViewed.path === awayLive.threadPath) && cloudHold(awayLive.key)) return
+      if (!deliver && awayLive && draftOnlyCopy(awayLive) && (!awayViewed || awayViewed.path === awayLive.threadPath)) return
       const waitsInOutbox = !deliver && !addressee && awayLive?.harness === threadsStore.get().composerHarness &&
         (!awayViewed || awayViewed.path === awayLive.threadPath)
       if (hostConnectionStore.get().kind === "disconnected" && !waitsInOutbox) {
@@ -794,6 +834,8 @@ export function Composer() {
         return
       }
       const submittedDraftKey = draftKey
+      const place = runPlaceStore.get()
+      const projectStart = place.project?.key === submittedDraftKey
       const text = draft.trim()
       if (!text && attachments.items.length === 0) return
       const opening = openingHoldsSend(threadsStore.get())
@@ -801,10 +843,14 @@ export function Composer() {
         sayOpeningHolds(opening)
         return
       }
-      if (!(await settleViewedRoute(setConfirmingRoute))) return
+      if (!(await settleViewedRoute(setConfirmingRoute)) || (pick && !pick.current())) return
       if (!deliver && asksBeforeSend()) return
 
       const goalLine = deliver ? null : readGoalLine(text)
+      if (projectStart && (place.device || !place.project?.local) && (goalLine || isReviewLine(text))) {
+        toast.error("Start this Thread with a message before setting a goal or requesting a review on its device.")
+        return
+      }
       if (goalLine) {
         if (attachments.items.length > 0) {
           toast.error("A goal is words only. Remove the attachments to set it, or send them as a message.")
@@ -866,6 +912,7 @@ export function Composer() {
       const settledItems = attachments.items.some((item) => item.pending)
         ? await attachments.settled()
         : attachments.items
+      if (pick && !pick.current()) return
       // A file needs its staged copy; a comment, quote or pull request is its detail.
       if (
         settledItems.some(
@@ -878,6 +925,10 @@ export function Composer() {
         return
       }
       const staged = settledItems
+      if (staged.some(item => item.feedback?.kind === "pin" && (item.detail?.kind !== "element" || !item.detail.comment?.trim()))) {
+        toast("Add a note to each pin or remove the empty pins.")
+        return
+      }
       // Skills: the provider that answers decides what each `/skill` needs,
       // and a body already carried into this conversation is pointed at, not
       // repeated. "This conversation" follows the routing below exactly: a
@@ -901,9 +952,14 @@ export function Composer() {
         liveSession?.commands?.map((command) => command.name)
       )
       const [conversations, resolvedSkills] = await Promise.all([
-        prepareThreadReferences(text, threadsStore.get().threads),
+        prepareThreadReferences(text, threadsStore.get().threads, referenceName),
         skills.resolve(text, harness, skillKey, liveCommands),
       ])
+      if (pick && (!pick.current() || !(await pick.verify()) || !pick.current())) return
+      if ([...conversations.values()].some(item => item.unavailable)) {
+        toast.error("Couldn’t verify a referenced conversation. Reconnect or replace the mention and send again. Your draft is saved.")
+        return
+      }
       if (resolvedSkills.failed !== undefined) {
         toast.error(
           `The skills in this message could not be resolved: ${resolvedSkills.failed.replace(/\.?$/, ".")} Your draft is saved.`
@@ -922,13 +978,44 @@ export function Composer() {
       const full = written.text
       if (!full.trim()) return
       const acpAttachments = written.files.map(promptAttachment)
+      // Preparing references can outlive the selection. Keep the original draft if the destination changed.
+      if (projectStart && place !== runPlaceStore.get()) return
+      if (!deliver && awayLive?.elsewhere) {
+        const selected = activeLiveAcp(acpStore.get())
+        if (selected?.key !== awayLive.key || destination !== remoteDestination(selected.key) ||
+            selected.replyBindingId !== awayLive.replyBindingId || (awayLive.copy && !selected.copy) || draftOnlyCopy(selected)) return
+      }
+      if (feedback || staged.some(item => item.feedback) || attachments.current().some(item => item.feedback)) {
+        const here = currentOnScreen()
+        const selected = activeLiveAcp(acpStore.get())
+        const saved = draftsStore.get().drafts.find(entry => entry.key === submittedDraftKey)
+        if (addressee || addressed || apexAddresseeStore.get().to[submittedDraftKey] ||
+            (awayLive && addresseeStore.get().to[awayLive.key])) {
+          toast("Remove the recipient to send feedback in this Thread.")
+          return
+        }
+        if (!route || activeAttachmentDraft.current !== submittedDraftKey ||
+            here.thread !== route.thread || here.session !== route.session || here.cwd !== route.cwd ||
+            here.elsewhere !== route.elsewhere || (selected && destination !== remoteDestination(selected.key)) ||
+            selected?.key !== awayLive?.key || selected?.permission?.id !== approval ||
+            selected?.replyBindingId !== awayLive?.replyBindingId || selectedHarness !== threadsStore.get().composerHarness ||
+            (saved?.text ?? "") !== storedDraft || saved?.plans !== draftPlans ||
+            !sameFeedbackDraft(attachments.items, staged) || !sameFeedbackDraft(staged, attachments.current()) ||
+            staged.some(item => item.feedback && feedbackInFlight(item.feedback))) {
+          toast("Review the feedback in the original draft before sending.")
+          return
+        }
+      }
       const recoveryId = preserveSendingDraft({
+        conversation: feedback && waitsInOutbox ? awayLive?.key : undefined,
         key: submittedDraftKey,
+        project: projectStart ? projectDestination(place) : undefined,
         text: draft,
         plans: draftPlans,
         attachments: staged,
       })
       if (!recoveryId) return
+      if (feedback || projectStart) identifyMessage(acpAttachments, recoveryId)
       const restorableDraft: RestorableDraft = {
         text: draft,
         plans: draftPlans,
@@ -1004,7 +1091,7 @@ export function Composer() {
           threadsStore.get().opening?.ref.path ??
           threadsStore.get().viewing?.ref.path ??
           sessionDraftKey(openSessionDraft(threadGroupsStore.get())) ??
-          projectDraftKey(sessionStore.get().meta?.cwd ?? "")
+          composerDraftKey(sessionStore.get().meta?.cwd ?? "")
         // A queued message being edited there has the field: a save it refused comes back into the edit's own draft.
         const editing = queuedEditOf(currentOwnKey)
         const currentDraftKey = editing ? queuedEditKey(editing) : currentOwnKey
@@ -1012,7 +1099,9 @@ export function Composer() {
         const restored = restoreEmptyDraft(
           submittedDraftKey,
           restorableDraft.text,
-          restorableDraft.plans
+          restorableDraft.plans,
+          projectStart ? projectDestination(place) : undefined,
+          restorableDraft.attachments.length > 0
         )
         if (restored) {
           attachments.reattach(restorableDraft.attachments)
@@ -1021,7 +1110,8 @@ export function Composer() {
             submittedDraftKey,
             restorableDraft.text,
             restorableDraft.attachments,
-            restorableDraft.plans
+            restorableDraft.plans,
+            projectStart ? projectDestination(place) : undefined
           )
         }
         if (currentDraftKey === submittedDraftKey && restored) {
@@ -1032,7 +1122,8 @@ export function Composer() {
           )
         }
       }
-      settleSendingDraft(recoveryId)
+      if (feedback && ok) await finishFeedback(recoveryId)
+      else settleSendingDraft(recoveryId)
       return
     },
     [attachments, draft, storedDraft, draftKey, draftPlans, cwd]
@@ -1067,6 +1158,7 @@ export function Composer() {
     const edit = queuedEditOf(ownDraftKey)
     if (!edit) return
     const standing = editStanding(edit)
+    if (standing.kind === "missing") return
     let done = false
     if (standing.kind === "sent" || standing.kind === "removed") {
       await submitDraft(mode, async (message, files) => {
@@ -1093,10 +1185,14 @@ export function Composer() {
   }, [ownDraftKey, submitDraft])
 
   const planDecision = usePlanDecision()
-  const submit = useCallback(async (mode?: "steer" | "followUp") => {
+  const submit = useCallback(async (mode?: "steer" | "followUp", pick?: PickGuard) => {
     if (preparingSends.current.has(draftKey)) return
     preparingSends.current.add(draftKey)
     try {
+      if (pick) {
+        if (pick.current()) await submitDraft(mode, undefined, undefined, pick)
+        return
+      }
       if (queuedEditOf(ownDraftKey)) {
         await saveEdit(mode)
         return
@@ -1139,7 +1235,7 @@ export function Composer() {
       preparingSends.current.delete(draftKey)
     }
   }, [draftKey, ownDraftKey, saveEdit, submitDraft, planDecision, draft, attachments.items.length, cwd])
-  // A chip that asked to be sent (`ContextInput.send`) sends the draft it joined.
+  // An explicit confirmation to send here uses the current draft.
   useEffect(() => {
     const send = () => void submit()
     window.addEventListener("mako:composer-send", send)
@@ -1220,7 +1316,9 @@ export function Composer() {
         if (!file) { toast.info("The app is being set up already."); return }
         replacement = attachments.add([file])
         if (!replacement) return
-      }      const next = replaceMention(draft, mention, replacement)
+      }
+      dismissed.current = mention
+      const next = replaceMention(draft, mention, replacement)
       update(next.text)
       if (value.startsWith("@thread:")) {
         prefetchThreadReferences(value, threadsStore.get().threads)
@@ -1367,6 +1465,13 @@ export function Composer() {
   const apexStop = useApexStop({ conversationKey: liveKey, onStopApex: () => void stopCurrentTurn() })
   // Another device's conversation read from its copy while that device is off: a message waits for it, words alone.
   const copyOn = useReadingCopy()
+  const draftPlaceholder = useAcp(state => {
+    const live = activeLiveAcp(state)
+    if (!live || !draftOnlyCopy(live)) return null
+    if (live.readRefusal) return "Draft a message until access returns"
+    if (!live.copy) return "Draft a message while this Thread loads"
+    return refreshingCopy(live) ? "Draft a message while this Thread refreshes" : `Draft a message until ${live.elsewhere ?? "its computer"} reconnects`
+  })
   const steeringKind = useThreads((state) => {
     const steering = descriptorFor(state, liveHarness)?.capabilities.steering
     return steering?.state === "implemented" ? steering.lands : null
@@ -1407,7 +1512,7 @@ export function Composer() {
     (state) => activeLiveAcp(state)?.session.status === "running"
   )
   const canSteer = supportsSteering && liveWorking
-  const stopping = useAcp((state) => activeLiveAcp(state)?.canceling ?? false)
+  const stopping = useAcp((state) => stopLabel(activeLiveAcp(state)))
   const liveThreadPath = useAcp((state) => activeAcp(state)?.threadPath)
   const routedHarness = useThreads(
     (state) => state.opening?.ref.harness ?? state.viewing?.ref.harness ?? null
@@ -1417,6 +1522,7 @@ export function Composer() {
     liveHarness && (!routedPath || routedPath === liveThreadPath)
   )
   // What waits for an off device is its words alone: nothing to attach, no harness, model, effort or access to choose.
+  const recovery = useCloudHold(liveOwnsComposer ? liveKey : undefined)
   const wordsOnly = liveOwnsComposer && copyOn !== null
   const viewingRunning = useThreads((state) => state.run?.status === "running")
   const turnRunning = composerTurnRunning({
@@ -1432,7 +1538,7 @@ export function Composer() {
     canSteer: liveOwnsComposer && canSteer,
     steerOnEnter,
   })
-  const resume = useComposerResume(liveOwnsComposer && !turnRunning && hostConnected && !held)
+  const resume = useComposerResume(liveOwnsComposer && !turnRunning && hostConnected && !held && !recovery)
   const addressee = useAddressee((state) => (liveKey ? state.to[liveKey] : undefined))
   const primaryAction = queuedEdit
     ? editStand?.kind === "sent" || editStand?.kind === "removed" ? "send" : "save"
@@ -1452,8 +1558,59 @@ export function Composer() {
   // A session whose records a newer version of its harness wrote goes on from its transcript until the harness is updated (`RestorePlan`).
   const viewingOutdated = useRestorePlans((state) => viewingPath !== undefined && state.plans[viewingPath]?.kind === "update")
   const newHarness = useThreads((state) => state.composerHarness)
-  const finsHere = addressableFins(useThreadChildren(useOnScreen().thread)).length > 0
+  const { thread, session: shownSession } = here
+  const finsHere = addressableFins(useThreadChildren(thread)).length > 0
   const apexAddressee = useApexAddressee((state) => state.to[draftKey])
+  // An element pick can outlive a render, a draft or a Thread. Bind to this mount and
+  // recheck the stores as well, since navigation can precede the next layout effect.
+  const draftOnly = useRef(false)
+  const deciding = useRef(false)
+  useLayoutEffect(() => {
+    deciding.current = Boolean(planDecision)
+    draftOnly.current = Boolean(hasContent || draftPlans?.length || queuedEdit || apexAddressee || addressee || planDecision)
+  }, [hasContent, draftPlans, queuedEdit, apexAddressee, addressee, planDecision])
+  const pendingPick = useRef<PickGuard | null>(null)
+  const [pickNumber, setPickNumber] = useState(0)
+  useLayoutEffect(() => {
+    if (!draftReady || held) return
+    return bindPickComposer({
+      conversation: liveKey,
+      text: () => draftText(draftKey),
+      draftOnly: () => draftOnly.current,
+      approval: () => activeLiveAcp(acpStore.get())?.permission?.id,
+      current() {
+        const here = currentOnScreen()
+        const live = activeAcp(acpStore.get())
+        const view = threadsStore.get()
+        const edit = queuedEditOf(ownDraftKey)
+        return !composing.current && !openingHoldsSend(view) &&
+          here.thread === thread && here.session === shownSession && live?.key === liveKey &&
+          (live?.draftKey ?? view.opening?.ref.path ?? view.viewing?.ref.path ??
+            sessionDraftKey(openSessionDraft(threadGroupsStore.get())) ?? composerDraftKey(sessionStore.get().meta?.cwd ?? "")) === ownDraftKey &&
+          (edit ? queuedEditKey(edit) : ownDraftKey) === draftKey && view.composerHarness === newHarness &&
+          apexAddresseeStore.get().to[draftKey] === apexAddressee &&
+          (liveKey ? addresseeStore.get().to[liveKey] : undefined) === addressee
+      },
+      send(guard) {
+        pendingPick.current = { ...guard, current: () => !deciding.current && guard.current() }
+        setPickNumber((number) => number + 1)
+      },
+    })
+  }, [draftReady, held, draftKey, ownDraftKey, liveKey, thread, shownSession, newHarness, apexAddressee, addressee])
+
+  // Wait for the render containing every chip. A routed message, queue edit or
+  // plan decision needs its own confirmation in the composer.
+  useEffect(() => {
+    const pickSend = pendingPick.current
+    if (!pickSend) return
+    pendingPick.current = null
+    if (queuedEdit || apexAddressee || addressee || planDecision || !pickSend.current() || draft !== draftText(draftKey)) {
+      pickSend.finish?.()
+      return
+    }
+    void submit(undefined, pickSend).finally(pickSend.finish)
+  }, [pickNumber, queuedEdit, apexAddressee, addressee, planDecision, draft, draftKey, submit])
+
   // A deliberate Apex that hasn't heard from the person yet: its first message is what it's for.
   const liveThread = useAcp((state) => (activeLiveAcp(state)?.requests?.length ? undefined : activeLiveAcp(state)?.threadId))
   const unbriefed = useApexes((state) => (liveThread ? state.byThread[liveThread]?.name : undefined))
@@ -1474,7 +1631,7 @@ export function Composer() {
     : unbriefed && liveOwnsComposer && !held
     ? `What is ${unbriefed} for, and what should it start on?`
     : addressee && liveOwnsComposer && !held
-    ? `Message ${addressee.title}`
+    ? `Send a note to ${addressee.title}`
     : planDecision && !held
     ? `Tell ${harnessTitle(planDecision.harness ?? newHarness)} what to change in the plan`
     : planning && !held && !turnRunning
@@ -1487,7 +1644,7 @@ export function Composer() {
         : `Draft a reply — moves this conversation to ${harnessTitle(newHarness)} once it loads`
     : liveOwnsComposer && liveHarness
       ? copyOn
-        ? WAITING_PLACEHOLDER
+        ? draftPlaceholder ?? WAITING_PLACEHOLDER
         : liveStarting
         ? `Queue for ${harnessTitle(liveHarness)}`
         : liveRunning
@@ -1542,7 +1699,8 @@ export function Composer() {
         node.setSelectionRange(caret, caret)
       } else pendingCaret.current = caret
     }
-    setMention(mentionIn(typed.draft, next, caret))
+    if (dismissed.current && replaced && toDraftOffset(view, replaced.start, true) <= dismissed.current.start) dismissed.current = null
+    offerMention(mentionIn(typed.draft, next, caret))
   }
   useEffect(() => {
     editFromFieldRef.current = editFromField
@@ -1628,12 +1786,14 @@ export function Composer() {
           ) : null}
           {mention ? (
             <MentionMenuSlot
+              key={mention.start + mention.sigil}
               kind={mention.sigil}
               leading={!draft.slice(0, mention.start).trim()}
               query={mention.query}
               onPick={pick}
               onVisibility={setMenuVisible}
               onDismiss={() => {
+                dismissed.current = mention
                 setMention(null)
                 textarea.current?.focus()
               }}
@@ -1660,6 +1820,16 @@ export function Composer() {
             plans={draftPlans ?? []}
             onRemove={(plan) => removeDraftPlan(draftKey, plan)}
           />
+          <PinNotes key={draftKey} draftKey={draftKey} items={attachments.items} edit={(item, text) => {
+            if (activeAttachmentDraft.current !== draftKey) return
+            const inDraft = attachments.items.includes(item)
+            const revised = revisePin(item, text, inDraft)
+            if (inDraft) attachments.replaceRecord(revised)
+            else {
+              reattach([revised])
+              update([draft, attachmentReference(revised)].filter(Boolean).join(" "))
+            }
+          }} />
           <AttachmentStrip
             items={stripItems}
             onRemove={removeAttachmentTile}
@@ -1801,9 +1971,9 @@ export function Composer() {
                 action={primaryAction}
                 resumeLabel={resume?.resume.label}
                 onResume={() => void resume?.run()}
-                ready={hasContent && !held && hostConnected}
+                ready={hasContent && !held && hostConnected && !recovery && !(liveOwnsComposer && draftPlaceholder) && editStand?.kind !== "missing"}
                 waiting={sendWaitingWords(held, confirmingRoute)}
-                stopping={liveOwnsComposer && stopping}
+                stopping={recovery ? "This Thread needs recovery" : liveOwnsComposer ? stopping : undefined}
                 steerTitle={steerTitle}
                 onSend={() => void submit(primaryAction === "steer" ? "steer" : undefined)}
                 onStop={apexStop.press}

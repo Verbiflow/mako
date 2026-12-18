@@ -1,13 +1,13 @@
 {
   "harness": "grok",
   "native": {
-    "version": "1.0.106"
+    "version": "1.0.112"
   },
   "about": "Start one subagent to run `echo marker-9` in the shell and report what it printed. Don't run it yourself; answer with what it reports. A subagent that runs a command and reports back: a harness that asks the person for its subagents' calls forwards them on the parent's session.",
   "stores": [
     {
       "reader": "grok",
-      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a2597b-183c-7b93-85fd-8cc8c962e0c7/updates.jsonl",
+      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a26c50-a54a-70a3-a5b8-1a8fefc91b98/updates.jsonl",
       "known": []
     }
   ]

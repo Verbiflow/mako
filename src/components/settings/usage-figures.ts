@@ -1,4 +1,4 @@
-import type { UsageAmount, UsageWindow } from "@mako/host/contracts/automations-usage-updates"
+import type { UsageAmount, UsageTotals, UsageWindow } from "@mako/host/contracts/automations-usage-updates"
 import { formatTokens, formatUsd } from "@/lib/format"
 import { formatShare } from "@mako/sessions/amount-shares"
 
@@ -82,4 +82,12 @@ export function share(count: number, total: number): string {
 
 export function shortPath(path: string): string {
   return path.replace(/^\/(?:Users|home)\/[^/]+/, "~").replace(/^[A-Za-z]:\\Users\\[^\\]+/i, "~")
+}
+
+/** A missing counter says nothing about cache performance. Only measured records supply the denominator. */
+export function cacheShare(totals: UsageTotals): string | undefined {
+  const coverage = totals.cacheCoverage
+  if (!coverage?.reads || !coverage.input) return undefined
+  const label = coverage.reads < totals.messages ? "of measured input" : "of input"
+  return `${formatShare(totals.cacheRead, coverage.input)} ${label} read from the cache`
 }

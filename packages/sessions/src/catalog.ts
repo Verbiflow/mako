@@ -17,6 +17,8 @@
  *     costs one positional read of only the appended bytes per flush.
  */
 
+import { createHash } from "node:crypto"
+import { checkReading, recoverCold, verifyCold } from "./cold-recovery.js"
 import type { ForeignWrites, InstalledReading } from "./record-writers.js"
 import { UNREAD_INDEX_FILE, UnreadIndex } from "./unread-index.js"
 import { observedInstall } from "./record-observed.js"
@@ -27,6 +29,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path"
 import {
   parseCache,
   CATALOG_CACHE_VERSION,
+  nativeTranscriptPath,
   type CacheEntry,
 } from "./catalog-cache.js"
 import { translatorBuilds } from "./translator.js"
@@ -49,7 +52,7 @@ import {
 } from "./providers/types.js"
 import { SessionArchive } from "./archive.js"
 import { ThreadRefSchema } from "./thread-schema.js"
-import { SLICE_MS } from "./slices.js"
+import { inSlices, SLICE_MS } from "./slices.js"
 import type { KeptRestore } from "./kept-restore.js"
 import { ArchiveMigration, type ArchiveMigrationPassOptions, type ArchiveMigrationReport, type ArchiveMigrationSource } from "./archive-migration.js"
 import { AttachmentSweep, type AttachmentReaders } from "./attachment-sweep.js"
@@ -65,15 +68,16 @@ import { EVIDENCE_RULES, type WriterEvidence } from "./record-writers.js"
 import { RecordCapture } from "./record-capture.js"
 import { RecordReads, RESTORED, type ReadBack, type RestoredSession } from "./record-reads.js"
 import type { ReaderPlace } from "./readers.js"
-import { RecordStore, type ColdMark, type RestoreInput } from "./record-store.js"
+import { RecordStore, type ColdMark, type RetiredSession, type RestoreInput } from "./record-store.js"
 import type { RecordRoot } from "./harness-records.js"
 import { ReadingCopies, ReceivedCopies, type CopyPage } from "./reading-copies.js"
-import { FAILURES_SAID, HISTORY_PACE, LASTING_MS, ScopedUploads, countTiers, longestFailing, type CatalogSyncStatus, type ColdOutcome, type HeldQuery, type HeldVerdict, type SyncFailure, type SyncScope } from "./scoped-uploads.js"
+import { FAILURES_SAID, HISTORY_PACE, HistoryLane, LASTING_MS, ScopedUploads, uploadRemote, countTiers, longestFailing, type CatalogSyncStatus, type ColdOutcome, type HeldQuery, type HeldVerdict, type SyncFailure, type SyncScope } from "./scoped-uploads.js"
 import { otherWorkBusy } from "./machine-busy.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
 import { onLinux } from "./platform.js"
-import { underRoots } from "./linked-paths.js"
+import { sessionPathBelow, underRoots } from "./linked-paths.js"
 import { UploadBudget } from "./upload-budget.js"
+import { moveRecords, MOVE_RECORD_BASE } from "./move-records.js"
 import { RecordPushes, RecordSync, RecordsLinkRefusedError, type LinkForm, type PushStatus, type ReceivedRecords, type ReceivingSession, type RecordsLink, type SentRecords, type StagedRecords, type SyncReport } from "./record-sync.js"
 import { LinkCredential } from "./link-credential.js"
 import { mapLimit } from "@mako/protocol/map-limit"
@@ -81,6 +85,7 @@ import { recordsOverHttp } from "@mako/protocol/records-http"
 import { GatewayHttpError } from "@mako/protocol/gateway-http"
 import type { RecordRemote } from "@mako/protocol/records"
 import { readOriginal, type EntryOriginal } from "./record-original.js"
+import { carriedFolders, carriedRoot, isCarriedRoot } from "./record-carried.js"
 import { STREAMS_ROOT, streamOwner, streamsOf, streamsRoot } from "./record-streams.js"
 import { FolderWatches, type RootWatch } from "./root-watch.js"
 
@@ -278,16 +283,25 @@ function withLeadingModel(entries: Entry[], model: string | undefined): Entry[] 
  * there, it's where the reader lists it, whatever the source's home or its roots' places in it were. A root the reader
  * keeps under another name of the same kind (another account's, `claude@…`) goes to its own (`claude`).
  */
-function ownRoots(provider: SessionProvider, names: readonly string[], streams: string | null): Pick<RestoreInput, "roots"> {
-  const own = provider.recordRoots?.()
-  if (!own) return {}
+async function ownRoots(provider: SessionProvider, store: RecordStore, session: { harness: string; nativeId: string }, home: string, streams: string | null, destination?: readonly RecordRoot[]): Promise<Pick<RestoreInput, "roots" | "recordsPath">> {
+  const names = store.rootNames(session.harness, session.nativeId)
+  const own = [...(destination ?? []), ...(provider.recordRoots?.() ?? [])]
+  // A note can outlive the folder or arrive from another home. Only
+  // trust a matching context folder under this home's control.
+  if (streams && names.some(isCarriedRoot)) {
+    for (const folder of await carriedFolders(dirname(streams), session.harness, session.nativeId)) {
+      const path = dirname(folder)
+      if (isAbsolute(path) && underHome(home, path) && basename(path) === "context" && basename(dirname(path)) === "conversations")
+        own.push({ name: carriedRoot(path), path })
+    }
+  }
   const roots = names.flatMap((name): RecordRoot[] => {
     // Mako's own streams of the session's launches go where this host keeps them.
     if (name === STREAMS_ROOT) return streams ? [{ name, path: streams }] : []
-    const path = (own.find((root) => root.name === name) ?? own.find((root) => root.name === baseRoot(name)))?.path
+    const path = (own.find((root) => root.name === name) ?? (isCarriedRoot(name) ? undefined : own.find((root) => root.name === baseRoot(name))))?.path
     return path ? [{ name, path }] : []
   })
-  return { roots }
+  return { roots, ...streams && { recordsPath: dirname(streams) } }
 }
 
 /** Whether `path` is under `home`: a path another host named, under its own home, isn't. */
@@ -346,7 +360,7 @@ const RowPathSchema = ThreadRefSchema.pick({ path: true })
 
 /** A session's row as the record store keeps it: what its harness says, without what Mako adds while serving it. */
 function railRow(ref: ThreadRef): ThreadRef {
-  const { active: _active, locked: _locked, archived: _archived, copyOnly: _copyOnly, ...row } = ref
+  const { active: _active, locked: _locked, archived: _archived, cold: _cold, copyOnly: _copyOnly, ...row } = ref
   return row
 }
 
@@ -450,10 +464,13 @@ export class SessionCatalog {
   /** This device's records of the Sessions in its scope, kept in step at its originals in the account (`syncOriginals`). */
   private originals: { uploads: ScopedUploads; link: LinkCredential; timer: ReturnType<typeof setInterval>; cold: ReturnType<typeof setInterval> } | null = null
   /** Cold sessions' pulls back from the account under way, by `<harness>\n<native id>` (`pullCold`). */
+  private retired = new Set<string>()
   private readonly coldPulls = new Map<string, Promise<boolean>>()
   /** The device's sync scope, most wanted first: what both its copies and its originals go up in (`scopeSync`). */
   private syncScope: SyncScope | null = null
+  private inventoryKeys?: Set<string>
   /** The scope's Sessions by `<harness>\n<native id>`, which a capture names. */
+  private busyKeys: ReadonlySet<string> = new Set()
   private syncKeys: ReadonlySet<string> = new Set()
   /** Sessions whose last capture failed every retry, by `<harness>\n<native id>`, until one is taken. */
   private readonly captureFailures = new Map<string, { at: number; since: number; message: string }>()
@@ -476,6 +493,15 @@ export class SessionCatalog {
    * up in parallel from this process, and what its memory guard sheds (`UploadBudget`).
    */
   readonly uploadBudget = new UploadBudget()
+  private historyLane?: HistoryLane
+
+  private historyUploads(): HistoryLane {
+    if (!this.historyLane) {
+      const busy = otherWorkBusy()
+      this.historyLane = new HistoryLane({ ...HISTORY_PACE, busy: () => this.decoding.size > 0 || busy() })
+    }
+    return this.historyLane
+  }
   /** Restores running, by path: a second ask shares the first. */
   private readonly restoring = new Map<string, Promise<KeptRestore>>()
 
@@ -607,6 +633,7 @@ export class SessionCatalog {
         // originals and its copy. The backfill's captures of older Sessions, thousands of them, look at nothing.
         onCaptured: (ref) => {
           this.captureFailures.delete(`${ref.harness}\n${ref.nativeId}`)
+          if (this.retired.has(`${ref.harness}\n${ref.nativeId}`)) this.applyScope()
           this.recordPushes?.captured(ref.harness, ref.nativeId)
           if (!this.syncKeys.has(`${ref.harness}\n${ref.nativeId}`)) return
           this.originals?.uploads.look()
@@ -742,7 +769,7 @@ export class SessionCatalog {
       if (control.stopped()) break
       await control.yieldToPerson()
       if (control.stopped()) break
-      if (!listed.has(path)) {
+      if (!listed.has(path) || this.recordWriter?.retiredAt(path)) {
         await Promise.all([this.views?.remove(path), this.memoryViews.remove(path)])
         report.gone += 1
         continue
@@ -922,7 +949,9 @@ export class SessionCatalog {
       if (filter.cwd && ref.cwd !== filter.cwd) return
       refs.push(this.workspaces.ref(ref) ?? ref)
     }
-    for (const entry of this.byPath.values()) admit(entry.ref)
+    const interrupted = this.recordWriter?.interruptedPaths()
+    for (const { ref } of this.byPath.values())
+      admit(ref && interrupted?.has(ref.path) ? { ...ref, archived: true, cold: true } : ref)
     // Sessions whose harness deleted them: what the record store keeps of
     // them, and what only the archive's copy keeps.
     for (const [path, ref] of this.keptRecordRows()) if (!this.byPath.has(path)) admit(ref)
@@ -1001,19 +1030,20 @@ export class SessionCatalog {
    */
   private async restored(path: string, asOf?: number, background = false): Promise<{ view: SessionView; ref: ThreadRef; decoded?: Thread } | null> {
     const reads = this.recordReads
+    if (!reads || !(await this.ensureLocal(path, background))) return null
     const own = this.recordStore?.sessionAt(path) ?? null
     const session = own ?? this.recordStore?.parentAt(path) ?? null
-    if (!reads || !session) return null
+    if (!session) return null
     const restored = await this.readKept(session, path, asOf, own !== null)
-    if (!restored) return null
+    if (!restored || !this.canRead(path)) return null
     const stamp = await nativeFileOf(restored.provider, restored.path)
     const found = stamp ? await this.viewOf(restored.provider, restored.path, stamp, background) : await this.unstamped(restored.provider, restored.path)
-    if (!found) return null
+    if (!found || !this.canRead(path)) return null
     // A reading as of a time is that span alone; what follows `path` is the session as it is.
     if (asOf === undefined) this.restoredFrom.set(path, restored.path)
     const read = found.view.ref
     const childOf = read.childOf?.path ? { childOf: { ...read.childOf, path: reads.original(read.childOf.path, restored.home) } } : {}
-    const ref = this.workspaces.ref({ ...read, ...childOf, path, archived: true }) ?? read
+    const ref = this.workspaces.ref({ ...read, ...childOf, path, archived: true, ...this.recordWriter?.retiredAt(path) && { cold: true } }) ?? read
     return { ...found, ref }
   }
 
@@ -1051,6 +1081,7 @@ export class SessionCatalog {
   async hold(asked: string): Promise<boolean> {
     if (!this.records) return false
     const path = this.listedPath(asked)
+    if (this.recordWriter?.retiredAt(path) && !this.byPath.has(path)) return false
     const ref = this.byPath.get(path)?.ref ?? (await this.open(path, false))?.ref
     if (!ref || ref.archived) return false
     return this.records.hold(ref)
@@ -1109,18 +1140,44 @@ export class SessionCatalog {
     const store = this.recordStore
     const provider = this.ownerOf(path)
     if (this.readOnly || !store || !provider || !this.harnessStores) return refused("Mako keeps no records here it could restore this session from.")
-    if (this.byPath.get(path)?.ref && (await nativeFileOf(provider, path))) return { kind: "present", path }
-    // A cold session's records are in the account: they come back first.
-    const cold = store.sessionAt(path) ? undefined : store.coldMarks().find((mark) => mark.paths.includes(path) || mark.children.includes(path))
-    if (cold && !(await this.pullCold(cold))) return refused("This session's records are in your account: Mako brings them back once it can reach it.")
+    const retired = this.recordWriter?.retiredAt(path)
+    const interrupted = retired?.stub.native && (store.pendingCold(retired.harness, retired.nativeId) || store.restoringCold(retired.harness, retired.nativeId))
+    if (!interrupted && this.byPath.get(path)?.ref && (await nativeFileOf(provider, path))) return { kind: "present", path }
+    if (!(await this.ensureLocal(path, false))) return refused("This session's records are in your account: Mako brings them back once it can reach it.")
     const session = store.sessionAt(path)
     // A session pulled from another host's store (a move's arrival) is a finished copy too: what it kept of one the
     // build here may not read is weighed by the restore below, which says what wrote it.
     if (!session || !(store.captured(session.harness, session.nativeId) || store.pulled(session.harness, session.nativeId))) return refused("Mako holds no finished copy of this session's records.")
     const started = performance.now()
+    const mark = this.recordWriter?.retiredAt(path)
+    if (mark && store.restoringCold(session.harness, session.nativeId)) return refused("The previous cleanup or restore could not be confirmed.")
+    if (mark?.stub.native) {
+      if (!provider.warmCold) return refused("This harness cannot safely restore its retired records.")
+      const pending = store.pendingCold(session.harness, session.nativeId)
+      if (await inSlices(store.coldDigest(session.harness, session.nativeId)) !== mark.stub.digest)
+        return refused("The local records changed during recovery.")
+      const link = this.originals?.link
+      const current = () => !this.stopped && this.originals?.link === link && this.coldOwner(mark) === mark.stub.owner &&
+        this.recordWriter?.retiredAt(path)?.stub.digest === mark.stub.digest && !this.records?.busy(path)
+      if (!current() || !await store.warming(mark, true, pending)) return refused("The previous restore could not be confirmed.")
+      const restored = await provider.warmCold({ ...session, path, installed, store, current })
+      if (!restored) {
+        await store.warming(mark, false, pending)
+        return refused("Its harness could not safely restore the session.")
+      }
+      provider.storeWritten?.()
+      await store.warming(mark, false, false)
+      await this.refresh(provider, path)
+      if (!this.byPath.get(path)?.ref) return refused("Its harness has not listed the recovered session.")
+      return { kind: "restored", path, files: 0, rows: 0, ms: Math.round(performance.now() - started) }
+    }
     const destination = await provider.records(path).catch(() => null)
+    if (!this.canRead(path)) return refused("Reconnect the account that holds this session.")
     const report = await store.restore({
       harness: session.harness, nativeId: session.nativeId, home: this.recordsHome, stores: this.harnessStores,
+      ...mark && { held: () => this.stopped || this.coldOwner(mark) !== mark.stub.owner ||
+        store.retiredAt(path)?.stub.digest !== mark.stub.digest },
+      ...await ownRoots(provider, store, session, this.recordsHome, this.streams, destination?.roots),
       ...destination && { destination }, ...provider.fork && { fork: provider.fork },
       ...installed !== undefined && { installed },
     })
@@ -1206,7 +1263,7 @@ export class SessionCatalog {
         if (!listed.success || this.byPath.has(listed.data.path)) continue
         const path = listed.data.path
         const ref = ThreadRefSchema.safeParse(value)
-        if (ref.success) rows.set(path, { ...ref.data, locked: false, archived: true })
+        if (ref.success) rows.set(path, { ...ref.data, locked: false, archived: true, ...this.recordWriter?.retiredAt(path) && { cold: true } })
       }
     } catch (error) {
       console.warn("The record store's rows could not be read", error instanceof Error ? error.message : error)
@@ -1867,13 +1924,18 @@ export class SessionCatalog {
     } catch (error) {
       console.error("Session records could not be forgotten", ref.path, error instanceof Error ? error.message : error)
     }
+    await this.dropViews(ref, paths)
+    this.recordRows = null
+    this.orderedRefs = null
+  }
+
+  private async dropViews(ref: HeldQuery, paths: Iterable<string>): Promise<void> {
     for (const path of paths) {
+      this.opened.delete(path)
       const read = [path, this.restoredFrom.get(path), this.recordReads?.restoredPath(ref.harness, ref.nativeId, path)]
       this.restoredFrom.delete(path)
       for (const at of new Set(read)) if (at) await Promise.all([this.memoryViews.remove(at), this.views?.remove(at)])
     }
-    this.recordRows = null
-    this.orderedRefs = null
   }
 
   /**
@@ -1932,10 +1994,10 @@ export class SessionCatalog {
     if (!link || !store || this.stopped) return
     const log = (level: "info" | "warn", message: string, fields: Record<string, string | number>) => (level === "warn" ? console.warn : console.info)(`Session originals: ${message}`, JSON.stringify(fields))
     const current = new LinkCredential(link, () => this.emit({ type: "link-due", form: "originals" }))
-    const uploads = new ScopedUploads(store, recordsOverHttp({ id: link.id, base: link.base, authorization: () => current.authorization(), renew: () => current.renew() }), log, {
+    const uploads = new ScopedUploads(store, uploadRemote(current), log, {
       bytesPerSecond: ORIGINALS_BYTES_PER_SECOND,
       budget: this.uploadBudget,
-      history: { ...HISTORY_PACE, busy: otherWorkBusy() },
+      history: this.historyUploads(),
       ...this.work && { work: this.work },
     })
     const timer = setInterval(() => uploads.look(), ORIGINALS_LOOK_MS)
@@ -1944,30 +2006,36 @@ export class SessionCatalog {
     const cold = setInterval(() => this.sweepCold(), COLD_SWEEP_MS)
     cold.unref?.()
     this.originals = { uploads, link: current, timer, cold }
-    if (this.syncScope) uploads.scope(this.syncScope)
+    this.applyScope()
     uploads.look()
     this.sweepCold()
   }
 
-  /**
-   * Cold records (docs/storage.md): each session whose records may go from this Mac, the account holding them whole,
-   * and with `evict`, each that goes. A session goes only while its harness's own files are here, read by the catalog
-   * as ever, the store holding them at their current stamp, and its newest capture pushed whole; then, asked again,
-   * the account verifies it holds it by hash (`ScopedUploads.verify`), and the store keeps a cold mark as it forgets it
-   * (`RecordStore.evictCold`), its reading copy and any home it was read back into going too. A session kept only by
-   * its records (its harness pruned it) never goes. `ready` says one would go; `cold`, it went before.
-   */
+  /** A preview uses local hints only. Actual retirement reads the account again, one session at a time. */
   async evictCold(sessions: readonly HeldQuery[], evict: boolean): Promise<ColdOutcome[]> {
     const store = this.recordWriter
-    const uploads = this.originals?.uploads
-    const pushed = store && uploads ? store.pushed(uploads.remote) : new Map<string, { capture: number }>()
+    if (!evict || !store || !sessions.length || this.readOnly || this.stopped) return this.checkCold(sessions, evict)
+    // Distinct catalog daemons can share the same records. Never hold a database transaction over the network.
+    const lock = await takeLock(join(store.folder, "cleanup.lock")).catch(() => null)
+    if (!lock) return sessions.map(({ harness, nativeId }) => ({
+      harness, nativeId, state: "kept", bytes: 0, why: "The cleanup lock is unavailable.",
+    }))
+    try {
+      return await this.checkCold(sessions, true)
+    } finally {
+      await lock.release()
+    }
+  }
+
+  private async checkCold(sessions: readonly HeldQuery[], evict: boolean): Promise<ColdOutcome[]> {
+    const requested = new Set(sessions.map(session => `${session.harness}\n${session.nativeId}`))
     // Each session's listed paths, found once: looked for in the whole catalog for each session asked, a pass of 1,000
     // went through its 5,500 entries 1,000 times.
     const listed = new Map<string, ThreadRef[]>()
     for (const entry of this.byPath.values()) {
       if (!entry.ref) continue
       const key = `${entry.ref.harness}\n${entry.ref.nativeId}`
-      listed.set(key, [...listed.get(key) ?? [], entry.ref])
+      if (requested.has(key)) listed.set(key, [...listed.get(key) ?? [], entry.ref])
     }
     const outcomes: ColdOutcome[] = []
     // A session whose answer needs nothing read from disk resolves within the turn it began in: the loop turns between
@@ -1980,59 +2048,157 @@ export class SessionCatalog {
         sliceAt = performance.now()
       }
       const refs = listed.get(`${session.harness}\n${session.nativeId}`) ?? []
-      outcomes.push(await this.coldOne(session, evict, pushed, refs).catch((error: Error): ColdOutcome => ({ ...session, state: "kept", bytes: 0, why: `Its records couldn't be looked at: ${error.message}` })))
+      outcomes.push(await this.coldOne(session, evict, refs).catch((): ColdOutcome => ({
+        harness: session.harness, nativeId: session.nativeId, state: "kept", bytes: 0,
+        why: "The account backup or the cleanup could not be confirmed.",
+      })))
     }
     return outcomes
   }
 
-  private async coldOne({ harness, nativeId }: HeldQuery, evict: boolean, pushed: ReadonlyMap<string, { capture: number }>, refs: readonly ThreadRef[]): Promise<ColdOutcome> {
+  /** The enrollment includes the account, device, and creation time. Only its digest is kept. */
+  private coldOwner({ harness, nativeId }: HeldQuery): string | null {
+    const inventory = this.syncScope?.inventory
+    const link = this.originals?.link.current
+    if (!inventory?.enrollment || !inventory.copies || !link || link.base !== inventory.originals ||
+        link.id !== inventory.originals || !this.inventoryKeys?.has(`${harness}\n${nativeId}`)) return null
+    return createHash("sha256").update(JSON.stringify([inventory.enrollment, inventory.originals, inventory.copies, harness, nativeId])).digest("hex")
+  }
+
+  private async coldOne(session: HeldQuery, evict: boolean, refs: readonly ThreadRef[]): Promise<ColdOutcome> {
+    const { harness, nativeId, beforeMs } = session
     const kept = (why: string, bytes = 0): ColdOutcome => ({ harness, nativeId, state: "kept", bytes, why })
     const store = this.recordWriter
     const capture = this.records
-    const uploads = this.originals?.uploads
-    if (!store || !capture || this.readOnly || this.stopped) return kept("Mako keeps no records here.")
-    // Without their index (`RecordStore.indexCaptures`, a backfill pass's), finding a session's captures reads every
-    // capture of every session: 1.4 million on one Mac, 40 ms or more a session asked. The next pass asks again.
+    const originals = this.originals
+    if (!store || !capture || !this.recordReads || this.readOnly || this.stopped) return kept("Mako keeps no records here.")
     if (!store.capturesFound()) return kept("Mako is still indexing its records here.")
+    const owner = this.coldOwner(session)
+    if (!owner || !originals) return kept("This Session has no confirmed backup owner here.")
     const mark = store.coldMark(harness, nativeId)
+    if (mark?.stub && mark.stub.owner !== owner) return kept("The recovery owner changed.")
     if (mark) return { harness, nativeId, state: "cold", bytes: mark.bytes }
-    if (!uploads) return kept("This device keeps no records in the account.")
-    if (!refs.length) return kept("Its harness no longer lists it: only its records hold it here.")
-    for (const ref of refs) {
-      const provider = this.ownerOf(ref.path)
-      if (!provider || !(await nativeFileOf(provider, ref.path))) return kept("Its harness's own files are gone: only its records hold it here.")
-      if (capture.busy(ref.path)) return kept("It's being written now.")
-    }
-    const [first, ...twins] = refs
+    if (store.pendingCold(harness, nativeId) || store.restoringCold(harness, nativeId)) return kept("A previous cleanup could not be confirmed.")
+    const key = `${harness}\n${nativeId}`
+    const pushedHead = store.pushedCapture(originals.uploads.remote, harness, nativeId)
+    if (!pushedHead && !this.retired.has(key)) return kept("Waiting for the account to hold its history.")
     const head = store.captureHead(harness, nativeId)
-    const stamp = first ? await capture.stamp(first, twins) : null
-    if (stamp === null || stamp !== store.heldStamp(harness, nativeId)) return kept("Its records here are behind its harness's files.", head.bytes)
-    const mark0 = pushed.get(`${harness}\n${nativeId}`)
-    if (!head.capture || !mark0 || mark0.capture < head.capture) return kept("Waiting for the account to hold its history.", head.bytes)
+    const fingerprint = store.heldStamp(harness, nativeId)
+    const listing = store.listing(harness, nativeId)
+    const listed = listing ? ThreadRefSchema.parse(JSON.parse(listing)) : null
+    const ownerProvider = listed && this.ownerOf(listed.path)
+    if (!fingerprint || !listing || !listed || listed.harness !== harness || listed.nativeId !== nativeId ||
+        ownerProvider?.harness !== harness || !underHome(this.recordsHome, listed.path) || listed.copyOnly || !store.pathsOf(harness, nativeId).includes(listed.path))
+      return kept("Its records lack a recoverable listing.")
+    const read = store.retiredAt(listed.path)
+    if (!head.capture || (read ? read.stub.owner !== owner : pushedHead !== head.capture))
+      return kept("Waiting for the account to hold its history.", head.bytes)
+    const [first, ...twins] = refs
+    const provider = first && this.ownerOf(first.path)
+    const quiet = (ref: ThreadRef) => !!beforeMs && !ref.active && !ref.locked && Date.parse(ref.updatedAt ?? "") < beforeMs
+    if (!beforeMs || beforeMs > Date.now() || !quiet(listed) || !refs.every(quiet) || this.undiscovered.has(harness))
+      return kept("The session is active or its last activity is unknown.")
+    // Opening a retired Session pulled a fresh local capture. Let it stay warm for the same retention window.
+    if (read && (!head.at || head.at >= beforeMs)) return kept("This session was recently restored.", head.bytes)
+    if (first && (!provider || !provider.warmCold && provider.retireCold || !refs.every(ref => this.ownerOf(ref.path) === provider) || !refs.some(ref => ref.path === listed.path)))
+      return kept("The session has moved or is held by several stores.")
+    const copies = this.readingCopies?.verification(harness, nativeId)
+    if (!copies || copies.base !== this.syncScope?.inventory?.copies || copies.remote.id !== copies.base)
+      return kept("The reading copy has no confirmed destination.")
+    const writers = store.writers(harness, nativeId)
+    const changes = store.pushState(originals.uploads.remote, harness, nativeId)?.changes
+    const current = () => !this.stopped && this.originals === originals && this.coldOwner(session) === owner && copies.current() &&
+      !originals.uploads.pushing(harness, nativeId) && !this.busyKeys.has(key) &&
+      !this.undiscovered.has(harness) && !this.follows.has(listed.path) && !this.restoring.size &&
+      refs.every(ref => !capture.busy(ref.path) && !this.follows.has(ref.path) && quiet(ref)) &&
+      !capture.busy(listed.path) && store.heldStamp(harness, nativeId) === fingerprint && store.pushState(originals.uploads.remote, harness, nativeId)?.changes === changes &&
+      JSON.stringify(store.writers(harness, nativeId)) === JSON.stringify(writers) && store.captureHead(harness, nativeId).capture === head.capture
+    const unchanged = async () => {
+      if (!first) return !await nativeFileOf(ownerProvider, listed.path) && !this.byPath.has(listed.path)
+      if (await capture.stamp(first, twins) !== fingerprint) return false
+      for (const ref of refs) {
+        const file = provider && await nativeFileOf(provider, ref.path)
+        if (!file || file.locked || this.stampOf(ref.path) !== `n:${file.bytes}:${file.mtimeMs}:${file.revision ?? ""}` ||
+            this.byPath.get(ref.path)?.ref !== ref || capture.busy(ref.path) || this.follows.has(ref.path)) return false
+      }
+      return true
+    }
+    if (changes === undefined || !current() || !(await unchanged())) return kept("The session changed.", head.bytes)
     if (!evict) return { harness, nativeId, state: "ready", bytes: head.bytes }
-    // The account's own word, asked now, by hash: what was pushed may have gone since.
-    const [verdict] = await uploads.verify([{ harness, nativeId }])
-    if (verdict?.state !== "held") return kept(`The account doesn't hold it whole${verdict?.why ? ` (${verdict.why})` : ""}.`, head.bytes)
-    if (refs.some((ref) => capture.busy(ref.path)) || (first ? await capture.stamp(first, twins) : null) !== stamp) return kept("It changed while the account was asked.", head.bytes)
-    if (!(await store.evictCold({ harness, nativeId, capture: head.capture, fingerprint: stamp, at: Date.now() }))) return kept("It changed while the account was asked.", head.bytes)
-    // What was drawn or read back from its records goes too: both come again, from the account or from its records.
-    await this.readingCopies?.drop(harness, nativeId).catch((error: Error) => console.warn("Session records: a cold session's reading copy couldn't go", harness, nativeId, error.message))
-    await this.recordReads?.drop(harness, nativeId).catch((error: Error) => console.warn("Session records: a cold session's restored home couldn't go", harness, nativeId, error.message))
-    console.info("Session records: a cold session's records went to the account", JSON.stringify({ harness, nativeId, bytes: head.bytes }))
+
+    // Yield between requests, until the irreversible part begins. After that, finish the durable handoff.
+    const available = () => !session.background || !(this.syncScope?.paused || this.syncScope?.inventory?.history !== "on" || this.uploadBudget.shedding ||
+      this.coldPulls.size || this.historyUploads().busy)
+    if (!available()) return kept("Other work takes priority.", head.bytes)
+    const checking = () => available() && current()
+    const digest = await verifyCold(store, uploadRemote(originals.link), session, checking)
+    if (read && read.stub.digest !== digest) return kept("The recovered history changed.")
+    await checkReading(copies.remote, session, fingerprint, checking)
+    if (!(await unchanged()) || !current()) return kept("The session changed.", head.bytes)
+    const stub: RetiredSession = {
+      harness, nativeId, capture: head.capture, fingerprint, paths: store.pathsOf(harness, nativeId),
+      children: store.childPaths(harness, nativeId), bytes: head.bytes, at: Date.now(),
+      stub: { listing, owner, digest, writers, native: !!provider?.retireCold || !!read?.stub.native },
+    }
+    if (!stub.paths.includes(listed.path) || !await store.prepareCold(stub, checking)) return kept("The session changed.", head.bytes)
+    const proven = () => current() && store.preparedCold(stub)
+    if (!(await unchanged()) || !proven()) {
+      await store.cancelCold(stub, read)
+      return kept("The session changed.", head.bytes)
+    }
+    if (provider?.retireCold) {
+      this.orderedRefs = null
+      if (!await provider.retireCold({ harness, nativeId, refs, store, capture: head.capture, fingerprint, beforeMs, installed: session.installed, current: proven })) {
+        await store.cancelCold(stub, read)
+        this.orderedRefs = null
+        return kept("Its harness still needs the local records.", head.bytes)
+      }
+      provider.storeWritten?.()
+    }
+    if (!await store.evictCold(stub, current)) return kept("The session changed.", head.bytes)
+    this.applyScope()
+    this.recordRows = null
+    this.orderedRefs = null
+    if (!first) this.emit({ type: "updated", ref: { ...listed, locked: false, archived: true, cold: true } })
+    if (provider?.retireCold) {
+      for (const ref of refs) {
+        const entry = this.byPath.get(ref.path)
+        if (entry?.ref === ref && !await nativeFileOf(provider, ref.path)) await this.unlist(ref.path, entry)
+      }
+      this.scheduleSave()
+    }
+    const paths = [...stub.paths, ...stub.children]
+    await this.dropViews(session, paths)
+    await this.readingCopies?.drop(harness, nativeId)
+    await this.recordReads?.drop(harness, nativeId)
     return { harness, nativeId, state: "evicted", bytes: head.bytes }
   }
 
+  private canRead(path: string): boolean {
+    const mark = this.recordWriter?.retiredAt(path)
+    return !mark || this.coldOwner(mark) === mark.stub.owner
+  }
+
+  private async ensureLocal(path: string, background: boolean): Promise<boolean> {
+    const store = this.recordWriter
+    if (!store) return true
+    if (!this.canRead(path)) return false
+    if (store.sessionAt(path) || store.parentAt(path)) return true
+    if (background) return false
+    const mark = store.retiredAt(path) ?? store.legacyCold().find(each => each.paths.includes(path) || each.children.includes(path))
+    return !mark || (await this.pullCold(mark) && this.canRead(path))
+  }
+
   /**
-   * Each cold session the catalog no longer lists from its harness's files, pulled back from the account: its harness
-   * pruned it, so its records are what's left of it. Only once discovery has read every harness (`watching`), and only
-   * with the account's link: without the cloud it stays cold, its mark kept, until the link comes.
+   * Only older marks need automatic recovery to become discoverable when native files go.
+   * Try one per sweep. Indexed retirements wait for a foreground open or launch.
    */
   private sweepCold(): void {
     const store = this.recordWriter
     if (!store || !this.originals || !this.watching || this.stopped || this.readOnly) return
     let marks: ColdMark[]
     try {
-      marks = store.coldMarks()
+      marks = store.legacyCold()
     } catch (error) {
       console.warn("Session records: cold sessions couldn't be read", error instanceof Error ? error.message : error)
       return
@@ -2042,6 +2208,7 @@ export class SessionCatalog {
     for (const mark of marks) {
       if (this.undiscovered.has(mark.harness) || listed.has(`${mark.harness}\n${mark.nativeId}`)) continue
       void this.pullCold(mark)
+      break
     }
   }
 
@@ -2049,7 +2216,7 @@ export class SessionCatalog {
    * A cold session's records back from this device's originals in the account (`RecordSync.pull`), made a finished
    * capture again (`RecordStore.restoredCold`): listed from its records as any session its harness deleted, and
    * restored into its harness's store by `restoreKept` as before. Its mark goes only with that, in one transaction; a
-   * pull that fails takes what it brought in out again, the mark kept, and changes nothing. Whether it came back.
+   * partial pull keeps its mark and cursor, so the next open can finish it.
    */
   private pullCold(mark: ColdMark): Promise<boolean> {
     const key = `${mark.harness}\n${mark.nativeId}`
@@ -2065,12 +2232,14 @@ export class SessionCatalog {
     const link = this.originals?.link
     if (!store || !link || this.stopped || this.readOnly) return false
     const { harness, nativeId } = mark
-    const started = performance.now()
+    const owner = this.coldOwner(mark)
+    if (!owner) return false
+    const current = () => !this.stopped && this.originals?.link === link &&
+      this.coldOwner(mark) === owner && (!mark.stub || owner === mark.stub.owner)
+    if (!current()) return false
     try {
-      const sync = new RecordSync(store, recordsOverHttp({ id: link.current.id, base: link.current.base, authorization: () => link.authorization(), renew: () => link.renew() }), { describesStore: (each, key) => this.describesStore(each, key) })
-      const pulled = await sync.pull(harness, nativeId)
-      if (!Object.keys(store.holdings(harness, nativeId)).length) throw new Error("the account holds none of it")
-      if (!(await store.restoredCold(harness, nativeId, Date.now()))) throw new Error("its records weren't in the store after the pull")
+      await recoverCold(store, uploadRemote(link), mark, current)
+      if (!await store.restoredCold(mark, current)) return false
       this.recordRows = null
       this.orderedRefs = null
       const rows = this.keptRecordRows()
@@ -2078,12 +2247,9 @@ export class SessionCatalog {
         const row = rows.get(path)
         if (row) this.emit({ type: "added", ref: row })
       }
-      console.info("Session records: a cold session came back from the account", JSON.stringify({ harness, nativeId, versions: pulled.versions, bytes: pulled.bytes, ms: Math.round(performance.now() - started) }))
-      return true
-    } catch (error) {
-      console.warn("Session records: a cold session couldn't come back from the account; it stays cold", harness, nativeId, error instanceof Error ? error.message : error)
-      // What the pull brought in, but not finished, goes again: the store holds nothing of it but its mark, as before.
-      if (!store.captured(harness, nativeId)) await store.forget(harness, nativeId).catch(() => undefined)
+      return current()
+    } catch {
+      console.warn("Session records: recovery did not finish. The recovery mark stays.", harness, nativeId)
       return false
     }
   }
@@ -2101,9 +2267,26 @@ export class SessionCatalog {
   /** Which Sessions this device keeps in the account, the most wanted first: its copies and its originals alike. */
   scopeSync(scope: SyncScope): void {
     this.syncScope = scope
+    this.inventoryKeys = scope.inventory && new Set(scope.inventory.keys)
+    this.busyKeys = new Set(scope.sessions.filter(session => session.busy).map(session => `${session.harness}\n${session.nativeId}`))
     this.syncKeys = new Set(scope.sessions.map((session) => `${session.harness}\n${session.nativeId}`))
-    this.copies()?.scope(scope)
-    this.originals?.uploads.scope(scope)
+    this.applyScope()
+  }
+
+  /** A retired session still belongs to its inventory. Neither upload queue should regenerate it. */
+  private applyScope(): void {
+    const scope = this.syncScope
+    if (!scope) return
+    this.retired = this.recordWriter?.retiredKeys() ?? new Set()
+    const active = (key: string) => !this.retired.has(key)
+    const filtered = this.retired.size ? {
+      ...scope,
+      sessions: scope.sessions.filter(each => active(`${each.harness}\n${each.nativeId}`)),
+      ...scope.inventory && { inventory: { ...scope.inventory, keys: scope.inventory.keys.filter(active),
+        readings: scope.inventory.readings?.filter(each => active(each.key)) } },
+    } : scope
+    this.copies()?.scope(filtered)
+    this.originals?.uploads.scope(filtered)
   }
 
   /**
@@ -2167,17 +2350,43 @@ export class SessionCatalog {
       // What a copy holds goes to the account: the values held here are hidden in it, as in what the host reads.
       view: async (path) => {
         const served = await this.served(path, true)
-        return served && { ...served, view: hiddenView(served.view, (await this.held?.current()) ?? null) }
+        if (!served) return null
+        const release = served.view.retain?.()
+        try {
+          return { ref: served.ref, view: hiddenView(served.view, (await this.held?.current()) ?? null), release }
+        } catch (error) {
+          release?.()
+          throw error
+        }
       },
       stamp: (path) => this.stampOf(path),
       translator: (harness) => this.translators(harness),
-    }, log, { budget: this.uploadBudget, ...this.work && { work: this.work }, linkDue: () => this.emit({ type: "link-due", form: "copies" }) })
+    }, log, { budget: this.uploadBudget, history: this.historyUploads(), ...this.work && { work: this.work }, linkDue: () => this.emit({ type: "link-due", form: "copies" }) })
     return this.readingCopies
   }
 
   /** How keeping the remote in step has gone; null without a link. */
   recordsStatus(): PushStatus | null {
     return this.recordPushes?.status() ?? null
+  }
+
+  private checkHoldings(store: RecordStore, { harness, nativeId, holdings: sent }: ReceivingSession) {
+    const held = store.holdings(harness, nativeId)
+    if (!Object.keys(held).length) throw new Error(`The cloud holds none of ${harness}'s session ${nativeId}.`)
+    // A unit that describes the store (a schema, a migration list) is this store's own where the sender's differed: numbered apart.
+    const short = Object.entries(sent ?? {}).filter(([key, head]) => (held[key] ?? -1) < head && !this.describesStore(harness, key))
+    if (short.length) {
+      const [key, head] = short[0]!
+      throw new Error(`The cloud holds ${harness}'s session ${nativeId} only in part: ${key} at version ${held[key] ?? "none"} of ${head}${short.length > 1 ? `, and ${short.length - 1} more` : ""}.`)
+    }
+  }
+
+  private moveSync(store: RecordStore, link: RecordsLink) {
+    const local = link.base === MOVE_RECORD_BASE
+    if (local && !this.recordsFolder) throw new Error("No local record store for this move.")
+    const remote = local ? moveRecords(this.recordsFolder!, link)
+      : refusingLink(recordsOverHttp({ id: link.id, base: link.base, authorization: () => link.authorization }))
+    return new RecordSync(store, remote, { describesStore: (harness, key) => this.describesStore(harness, key), ...local && { uploads: 1, stream: true } })
   }
 
   /**
@@ -2188,16 +2397,16 @@ export class SessionCatalog {
   async sendRecords(link: RecordsLink, paths: readonly string[]): Promise<SentRecords[]> {
     const store = this.recordWriter
     if (!store || this.readOnly) throw new Error("Mako keeps no records here to send.")
-    const sync = new RecordSync(store, refusingLink(recordsOverHttp({ id: link.id, base: link.base, authorization: () => link.authorization })), { describesStore: (harness, key) => this.describesStore(harness, key) })
+    const sync = this.moveSync(store, link)
     // Side by side: captures take the store's turn one at a time, and the pushes overlap on the network.
-    return settledAll(paths.map(async (asked): Promise<SentRecords> => {
+    return mapLimit(paths, link.base === MOVE_RECORD_BASE ? 1 : paths.length, async (asked): Promise<SentRecords> => {
       const path = this.listedPath(asked)
       const ref = this.byPath.get(path)?.ref ?? (await this.open(path, false))?.ref
       if (!ref) throw new Error(`No session is listed at ${asked}.`)
       if (!(await this.hold(path))) throw new Error(`Mako couldn't take ${ref.harness}'s session ${ref.nativeId} into its records whole, so it can't be sent.`)
       const report = await sync.push(ref.harness, ref.nativeId)
       return { harness: ref.harness, nativeId: ref.nativeId, ...report, holdings: store.holdings(ref.harness, ref.nativeId) }
-    }))
+    })
   }
 
   /**
@@ -2209,9 +2418,14 @@ export class SessionCatalog {
   async stageRecords(link: RecordsLink, sessions: readonly ReceivingSession[]): Promise<StagedRecords[]> {
     const store = this.recordWriter
     if (!store || this.readOnly) throw new Error("Mako keeps no records here to stage into.")
-    const sync = new RecordSync(store, refusingLink(recordsOverHttp({ id: link.id, base: link.base, authorization: () => link.authorization })), { describesStore: (harness, key) => this.describesStore(harness, key) })
+    const sync = this.moveSync(store, link)
     // Side by side: each reads its chunks before it takes the store's turn (`RecordSync.pull`).
-    return settledAll(sessions.map(async ({ harness, nativeId }): Promise<StagedRecords> => ({ harness, nativeId, ...await sync.pull(harness, nativeId, { remoteOwns: true }) })))
+    return mapLimit(sessions, link.base === MOVE_RECORD_BASE ? 1 : sessions.length, async session => {
+      const { harness, nativeId } = session
+      const report = await sync.pull(harness, nativeId, { remoteOwns: true })
+      if (link.base === MOVE_RECORD_BASE) this.checkHoldings(store, session)
+      return { harness, nativeId, ...report }
+    })
   }
 
   /**
@@ -2238,37 +2452,30 @@ export class SessionCatalog {
   } = {}): Promise<ReceivedRecords[]> {
     const store = this.recordWriter
     if (!store || this.readOnly || !this.harnessStores) throw new Error("Mako keeps no records here to receive into.")
-    const sync = new RecordSync(store, refusingLink(recordsOverHttp({ id: link.id, base: link.base, authorization: () => link.authorization })), { describesStore: (harness, key) => this.describesStore(harness, key) })
+    const sync = this.moveSync(store, link)
     const received: ReceivedRecords[] = []
     // Sessions this store held nothing of: what a receive that writes nothing pulled of them goes again, so no row of
     // a session that runs elsewhere stays listed here.
     const fresh = sessions.filter(({ harness, nativeId }) => !Object.keys(store.holdings(harness, nativeId)).length)
-    const pulls: Array<{ provider: SessionProvider; harness: string; nativeId: string; pulled: SyncReport }> = []
+    const pulls: Array<{ provider: SessionProvider; harness: string; nativeId: string; pulled: SyncReport; placement: Pick<RestoreInput, "roots" | "recordsPath"> }> = []
     const unread = new Map<(typeof pulls)[number], KeptRestore>()
     try {
       for (const { harness } of sessions) if (!this.providers.some((each) => each.harness === harness)) throw new Error(`No harness here reads ${harness}'s sessions.`)
       // Pulled side by side (each reads its chunks before it takes the store's turn), then checked in order.
-      const pulledAll = await settledAll(sessions.map(({ harness, nativeId }) => sync.pull(harness, nativeId, { remoteOwns: true })))
+      const pulledAll = await mapLimit(sessions, link.base === MOVE_RECORD_BASE ? 1 : sessions.length, ({ harness, nativeId }) => sync.pull(harness, nativeId, { remoteOwns: true }))
       for (const [at, { harness, nativeId, holdings: sent }] of sessions.entries()) {
         const pulled = pulledAll[at]!
         const provider = this.readerOf(store, harness, nativeId)
         if (!provider) throw new Error(`No harness here reads ${harness}'s sessions.`)
-        const held = store.holdings(harness, nativeId)
-        if (!Object.keys(held).length) throw new Error(`The cloud holds none of ${harness}'s session ${nativeId}.`)
-        // A unit that describes the store (a schema, a migration list) is this store's own where the sender's differed: numbered apart.
-        const short = Object.entries(sent ?? {}).filter(([key, head]) => (held[key] ?? -1) < head && !this.describesStore(harness, key))
-        if (short.length) {
-          const [key, head] = short[0]!
-          throw new Error(`The cloud holds ${harness}'s session ${nativeId} only in part: ${key} at version ${held[key] ?? "none"} of ${head}${short.length > 1 ? `, and ${short.length - 1} more` : ""}.`)
-        }
-        pulls.push({ provider, harness, nativeId, pulled })
+        this.checkHoldings(store, { harness, nativeId, holdings: sent })
+        pulls.push({ provider, harness, nativeId, pulled, placement: await ownRoots(provider, store, { harness, nativeId }, this.recordsHome, this.streams) })
       }
       // All or nothing: every restore is asked first, writing nothing, so a refusal never leaves another of these sessions
       // in its harness's store here, where it could run while its Thread runs elsewhere. Where the caller keeps them
       // (`keepOutdated`), a session the build here may not read refuses nothing: its records stay in this store, kept,
       // and it goes on from Mako's transcript (`restoringResume`); the others are written.
       for (const each of pulls) {
-        const dry = await store.restore({ harness: each.harness, nativeId: each.nativeId, home: this.recordsHome, ...ownRoots(each.provider, store.rootNames(each.harness, each.nativeId), this.streams), stores: this.harnessStores, dryRun: true, ...each.provider.fork && { fork: each.provider.fork }, ...installed[each.harness] !== undefined && { installed: installed[each.harness] } })
+        const dry = await store.restore({ harness: each.harness, nativeId: each.nativeId, home: this.recordsHome, ...each.placement, stores: this.harnessStores, dryRun: true, ...each.provider.fork && { fork: each.provider.fork }, ...installed[each.harness] !== undefined && { installed: installed[each.harness] } })
         const refusal: KeptRestore | undefined = dry.outdated
           ? { kind: "outdated", ...dry.outdated }
           : dry.fork
@@ -2300,7 +2507,7 @@ export class SessionCatalog {
         continue
       }
       const started = performance.now()
-      const report = await store.restore({ harness, nativeId, home: this.recordsHome, ...ownRoots(provider, store.rootNames(harness, nativeId), this.streams), stores: this.harnessStores, ...provider.fork && { fork: provider.fork }, ...installed[harness] !== undefined && { installed: installed[harness] } })
+      const report = await store.restore({ harness, nativeId, home: this.recordsHome, ...each.placement, stores: this.harnessStores, ...provider.fork && { fork: provider.fork }, ...installed[harness] !== undefined && { installed: installed[harness] } })
         .catch(async (error: Error) => {
           // Every refusal the dry run could foresee was said before this: what's left is the store failing as it was
           // written, said in words of what failed, the store's own beneath (`cause`). What this store never held of the
@@ -2443,7 +2650,8 @@ export class SessionCatalog {
    * here, so the session is the one listed, held, sent and restored under the root's name. A path already under a root,
    * or one under none read through its links, stays as it is.
    */
-  private listedPath(path: string): string {
+  private listedPath(asked: string): string {
+    const path = nativeTranscriptPath(asked)
     if (this.ownerOf(path)) return path
     return underRoots(path, this.providers.flatMap((provider) => provider.roots())) ?? path
   }
@@ -2453,7 +2661,7 @@ export class SessionCatalog {
       if (
         provider
           .roots()
-          .some((root) => path.startsWith(`${root}/`) || path === root)
+          .some((root) => sessionPathBelow(root, path) !== undefined || path === root)
       ) {
         return provider
       }
@@ -2986,10 +3194,10 @@ export class SessionCatalog {
     if (entry?.ref) await this.keepLastRow(entry.ref)
     if (!entry || this.byPath.get(path) !== entry) return false
     this.forget(path)
-    if (emitChanges) this.emit({ type: "removed", path })
-    // A cold session's files went: its records come back from the account, and it's listed from them as before.
     const ref = entry.ref
     const mark = ref && this.recordWriter && !this.readOnly ? this.recordWriter.coldMark(ref.harness, ref.nativeId) : null
+    if (emitChanges) this.emit({ type: "removed", path })
+    if (mark?.stub) return true
     if (mark && ref && !this.listsIdentity(threadIdentity(ref), path)) void this.pullCold(mark)
     return true
   }
@@ -3106,17 +3314,4 @@ function refusingLink(remote: RecordRemote): RecordRemote {
     pull: (harness, nativeId, after) => said(remote.pull(harness, nativeId, after)),
     sessions: () => said(remote.sessions()),
   }
-}
-
-/**
- * Every promise's value, in order, once all have settled: the first failure is thrown only then, so nothing that
- * cleans up after a failure runs while another of them still writes.
- */
-async function settledAll<Value>(work: ReadonlyArray<Promise<Value>>): Promise<Value[]> {
-  const values: Value[] = []
-  for (const each of await Promise.allSettled(work)) {
-    if (each.status === "rejected") throw each.reason
-    values.push(each.value)
-  }
-  return values
 }

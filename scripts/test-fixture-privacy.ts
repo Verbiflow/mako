@@ -3,7 +3,18 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { describeLeaks, FIXTURE_FOLDERS, identifyingUser, leaksIn, machineIdentity, rewriteBlob, scrubIdentity, scrubJsonLines, scrubTree, STAND_INS, treeLeaks, type Identity } from "./fixture-privacy.ts"
+import { describeLeaks, FIXTURE_FOLDERS, identifyingUser, leaksIn, machineIdentity, pathReplacements, rewriteBlob, scrubIdentity, scrubJsonLines, scrubTree, STAND_INS, treeLeaks, type Identity } from "./fixture-privacy.ts"
+
+const identity = machineIdentity()
+assert.equal(scrubIdentity("file:///Users/ana...", identity), "file:///tmp/mako-pair...")
+assert.equal(scrubIdentity("/Users/someone/.mako/thread-data/example-id/scratch/build/share/docs", identity), "/tmp/mako-pair/build/share/docs")
+
+const rootPath = "/Users/someone/.mako/thread-data/test_id/scratch/a.b"
+const replacements = pathReplacements(rootPath, "/tmp/mako-pair")
+for (const folder of ["-Users-someone--mako-thread-data-test-id-scratch-a-b", rootPath.replaceAll("/", "-")]) {
+  const path = `.claude/projects/${folder}-project/session.jsonl`
+  assert.equal(replacements.reduce((text, [from, to]) => text.replaceAll(from, to), path), ".claude/projects/-tmp-mako-pair-project/session.jsonl")
+}
 
 const ana: Identity[] = [
   { kind: "home", pattern: /\/Users\/ana/g, standIn: STAND_INS.home },
@@ -122,14 +133,15 @@ try {
   assert.deepEqual(await treeLeaks(pathRoot, ana), [], "a sandbox's home/Library is the fixture's own folders")
   await mkdir(join(pathRoot, encodeURIComponent("/Users/bob/project")))
   await writeFile(join(pathRoot, encodeURIComponent("/Users/bob/project"), "updates.jsonl"), "")
-  assert.deepEqual((await treeLeaks(pathRoot, ana)).map(({ kinds }) => kinds), [["home path"]], "a folder named for an absolute path still leaks it")
+  const found = await treeLeaks(pathRoot, ana)
+  assert.deepEqual(found.map(({ kinds }) => kinds), [["home path"]], "a folder named for an absolute path still leaks it")
+  assert.equal(describeLeaks(found, pathRoot), "  [private path]: home path", "a failed scrub must not print the path it rejected")
 } finally {
   await rm(pathRoot, { recursive: true, force: true })
 }
 assert.equal(scrubJsonLines("not json\n/Users/ana", ana), "not json\n/Users/ana", "a text that isn't JSON Lines is left to the plain scrub")
 
-const identity = machineIdentity()
 const leaks = (await Promise.all(FIXTURE_FOLDERS.map((folder) => treeLeaks(folder, identity)))).flat()
 assert.equal(leaks.length, 0, `fixtures identify someone; run \`npx tsx scripts/fixture-privacy.ts --scrub\` and check what's left (values not printed):\n${describeLeaks(leaks)}`)
 
-console.log(`PASS: no published fixture names the recording machine (${identity.map(({ kind }) => kind).join(", ")}), an address, a home folder or a token`)
+console.log(`PASS: no published fixture names the recording machine (${[...new Set(identity.map(({ kind }) => kind))].join(", ")}), an address, a home folder or a token`)

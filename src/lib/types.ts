@@ -4,7 +4,7 @@ export type { NativeAgent, NativeAgentRoster } from "@mako/host/contracts/native
 export type { NativeActivity } from "@mako/host/contracts/native-activity"
 export type { LiveAction, LiveActionInput } from "@mako/host/contracts/live-actions"
 export type { RewindPreview, RewindInput } from "@mako/host/contracts/workspace-snapshots"
-export type { AccountHarness, AccountKindField, AccountKindInfo, AccountLogin, AccountLoginKind, AccountLoginResult, AccountProvider, AccountRemoval, AccountRemovalEvent, AccountRemovalPlan, AccountRemovalSession, AccountUsage, AccountProviderInfo, HarnessAccount, UsageBalance, UsageResetCredits, ResetCreditOutcome, UsageWindow } from "@mako/host/contracts/accounts"
+export type { AccountHarness, AccountKindField, AccountKindInfo, AccountLogin, AccountLoginKind, AccountLoginResult, AccountProvider, AccountRemoval, AccountRemovalEvent, AccountRemovalPlan, AccountRemovalSession, AccountUsage, AccountProviderInfo, HarnessAccount, UsageBalance, UsageResetCredits, ResetCreditOption, ResetCreditOutcome, UsageWindow } from "@mako/host/contracts/accounts"
 export type { TransferInput } from "@mako/host/contracts/conversation-control"
 export type { HarnessDescriptor, LivePermissionRequest, PromptAttachment, LiveSessionCommand, LiveSessionMode, LiveSessionState, LiveSessionUsage, ContextBreakdown, ContextCategory, TokenCounts, LiveSteering, HarnessModel, HarnessModelOption, HarnessModelVariant, HarnessProfile, HarnessSelectValue } from "@mako/host/contracts/providers-acp"
 export type { LiveUpdate } from "@mako/sessions/live-content"
@@ -14,7 +14,7 @@ export type { AutomationProjectReading, AutomationRun, AutomationTrigger, Automa
 export type { BootPayload, ExternalThreadActivity, HostEvent, TabSnapshot } from "@mako/host/contracts/host-events-boot"
 export type { Capabilities, CommandSummary, IntegrationCatalogSnapshot, IntegrationCategory, IntegrationConnection, IntegrationRecord, MakoComputerPermissions, CuaDriverStatus, McpListChange, McpListServer, McpProvider, McpRegistryProviderStatus, McpRegistrySnapshot, McpScope, McpServerDefinition, McpServerOrigin, McpServerRecord, McpSyncPreview, McpSyncTarget, McpTransport, SkillDelivery, SkillOrigin, SkillProvider, SkillProviderStatus, SkillRecord, SkillReference, SkillRegistrySnapshot, SkillScope, SkillSyncPreview, SkillSyncTarget, SkillSummary, ToolSummary } from "@mako/host/contracts/mcp-skills-integrations"
 export type { ExternalEditor, FileContents, GitBinarySide, GitCommitEntry, GitCommitFile, GitDiff, GitDiffPreview, GitFile, GitFileStatus, GitStatus, GitPushInput, GitRemoteAction, GitRemoteInput, GitRemoteResult, GitHubStatus, CheckSummary, PullRequest, ReviewSummary, FileMatches, SearchOptions, SearchResults, ThreadMatches, StagedFile, WorkspaceFile } from "@mako/host/contracts/git-workspace-search"
-export type { BrowserControlStatus, ControlActivity, ControlPreview, AppshotTarget, AppshotWindow, Appshot } from "@mako/control-runtime/contracts"
+export type { BrowserControlStatus, ControlActivity, ControlPointer, ControlPreview, AppshotTarget, AppshotWindow, Appshot } from "@mako/control-runtime/contracts"
 export type { DesktopNotification, NotificationDelivery, NotificationPermission } from "@mako/host/contracts/notifications"
 export type { TerminalCreateOptions, TerminalEvent, TerminalSession, TerminalSessionStatus, TerminalSnapshot } from "@mako/host/contracts/terminal"
 

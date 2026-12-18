@@ -1,11 +1,11 @@
 import { join, resolve } from "node:path"
 import { handedKey, wrappedKey } from "./data-key.js"
 import { heavy } from "./heavy-packages.js"
-import type { HostEnvironment } from "./host-environment.js"
+import { dataKeyPath, type HostEnvironment } from "./host-environment.js"
 import { hostWarn } from "./host-log.js"
 import { processKeychain } from "./keychain.js"
 import { nodePlatform, onMac } from "./platform.js"
-import { adoptingLegacy, aesSealer, fileKey, fileSecrets, legacyFiles, memorySecrets, type LegacyFiles, type SecretKey, type SecretKind, type Secrets, SecretLocked } from "./secrets.js"
+import { adoptingLegacy, aesSealer, fileKey, fileSecrets, legacyFiles, memorySecrets, type LegacyFiles, type SecretSealer, type SecretKey, type SecretKind, type Secrets, SecretLocked } from "./secrets.js"
 import { chromiumSafeStorage, keychainReachable, type LegacySafeStorage } from "./secure-storage.js"
 import { keychainWrappingKeys, type WrappingKeys } from "./wrapping-keys.js"
 import { GrantedSecrets } from "./secret-grants.js"
@@ -58,13 +58,12 @@ export interface SecretKeyHandover {
 }
 
 export interface HostSecrets {
+  deviceAnswers: SecretSealer
   secrets: Secrets
   handover: SecretKeyHandover
 }
 
-export function dataKeyPath(userRoot: string): string {
-  return join(userRoot, "secrets", "data-key")
-}
+export { dataKeyPath }
 
 /**
  * Where a host keeps its data key when no keychain and no desktop can give it one (`fileKey`): `MAKO_SECRET_KEY_FILE`,
@@ -82,13 +81,9 @@ export function secretKeyFile(userRoot: string, { env, cloudMachine }: { env: No
  * keeps its own. The data key is wrapped with AES-256-GCM under a 256-bit
  * key of each binary's own in the keychain (`data-key.ts`).
  *
- * The desktop hands the key over, since it reads its own item without asking
- * the person, and moves a store older builds wrapped with `safeStorage` as it
- * does. The host reads the keychain itself only without a handover, as Mako
- * Helper, after giving a desktop that started it a moment to hand the key
- * over. Handed the key, the host wraps it for itself too, so on its own
- * later it opens the store from an item it made, which asks nothing. Either
- * way each older file is taken over the first time its record is read.
+ * The Helper often keeps its code identity through a local rebuild even
+ * when the desktop changes. On attach it can use its own existing item.
+ * First use, migration and recovery still go through the desktop.
  */
 export function openHostSecrets({ userRoot, wrapping, safeStorage, legacy, handoverUntil = 0, keyFile }: HostSecretsInput): HostSecrets {
   const path = dataKeyPath(userRoot)
@@ -96,6 +91,19 @@ export function openHostSecrets({ userRoot, wrapping, safeStorage, legacy, hando
   const handed = handedKey(path)
   const own = keyFile === undefined ? undefined : fileKey(keyFile)
   let received = false
+  let startup: Promise<void> | undefined
+  const openExisting = async () => {
+    const key = await wrapped.openOwn()
+    if (!key) return
+    try {
+      // The store may have rotated while the Keychain was answering. Validate
+      // the current generation and wake waiting reads exactly as a handover does.
+      await handed.offer(key)
+      received = true
+    } finally {
+      key.fill(0)
+    }
+  }
   const resolve = async (create: boolean, id?: string): Promise<Buffer | null> => {
     const held = await handed.current({ id })
     if (held) return held
@@ -137,12 +145,20 @@ export function openHostSecrets({ userRoot, wrapping, safeStorage, legacy, hando
     }
   }
   return {
+    deviceAnswers: aesSealer(key, { identify: true }),
     secrets: new GrantedSecrets(adoptingLegacy(fileSecrets(join(userRoot, "secrets"), aesSealer(key)), {
       encryption: safeStorage,
       ...legacyFiles(legacy),
     }), join(userRoot, "borrowing")),
     handover: {
-      wanted: async () => !(await handed.held()),
+      async wanted() {
+        if (!own && !received) {
+          // Share one attempt across windows. A locked or changed store still needs the desktop.
+          startup ??= openExisting().catch(() => undefined)
+          await startup
+        }
+        return !(await handed.held())
+      },
       async offer(value) {
         await handed.offer(value)
         received = true
@@ -164,6 +180,7 @@ export interface DomainSecrets {
 
 /** A host's secrets: every domain's, and the desktop's handover of the key that opens them. */
 export interface HostSecretStore extends DomainSecrets {
+  deviceAnswers?(): SecretSealer
   /** After host calls drain, release an opened broker without opening a secret store just to stop it. */
   close?(): Promise<void>
   readonly handover: SecretKeyHandover
@@ -182,7 +199,7 @@ export function openedSecrets(open: () => Secrets): Secrets {
     durable: () => open().durable(),
     read: (kind, name) => open().read(kind, name),
     write: (kind, name, value, options) => open().write(kind, name, value, options),
-    delete: (kind, name) => open().delete(kind, name),
+    delete: (kind, name, condition) => open().delete(kind, name, condition),
     list: (kind) => open().list(kind),
     lend: (kind, name, borrower, why, correlationId) => {
       const secrets = open()
@@ -207,6 +224,7 @@ export function hostSecretStore({ userRoot, appName }: Pick<HostEnvironment, "us
     ...(keyFile !== undefined && { keyFile }),
   }))
   return {
+    deviceAnswers: () => host().deviceAnswers,
     secrets: openedSecrets(() => host().secrets),
     handover: {
       wanted: () => host().handover.wanted(),

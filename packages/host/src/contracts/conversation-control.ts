@@ -7,6 +7,7 @@ import { ExecutionContextSchema } from "./execution-context.js"
 import { LiveActionSchema } from "./live-actions.js"
 import { PromptAttachmentSchema } from "./prompt-attachments.js"
 import { StoredFailureFields, readStoredFailure } from "./provider-failure-evidence.js"
+import { RETRY_CAUSES, readRetry } from "./retry-cause.js"
 import { MessageAnchorSchema } from "./message-anchor.js"
 import { ActorSchema } from "./thread-identity.js"
 import { INTERRUPTION_REASONS, readReason, type InterruptionReason } from "./live-conversations.js"
@@ -194,7 +195,9 @@ export const RequestRetrySchema = z.lazy(() => z.object({
   at: z.number(),
   attempt: z.number().int().positive(),
   since: z.number(),
-  cause: z.enum(["rate-limited", "provider-unavailable", "network", "launch-stalled", "busy"]),
+  cause: z.enum(RETRY_CAUSES),
+  /** A cause older builds don't know, beside the one they read (`savedRetry`); read back as `cause`. */
+  exactCause: z.string().optional(),
   reason: z.string(),
   until: z.number().optional(),
   /** A plan's limit or a throttle (`RequestRetry.limit`); an older build's row has none, and drops it. */
@@ -203,7 +206,7 @@ export const RequestRetrySchema = z.lazy(() => z.object({
   /** The person's own time from the limit card's Wait menu (`RequestRetry.chosen`); older builds drop it. */
   chosen: z.number().optional(),
   planned: z.number().optional(),
-}))
+}).overwrite(readRetry))
 
 /** One host-owned compaction incident. Original action receipts stay truthful and immutable. */
 const CompactionRecoveryBaseSchema = z.object({
@@ -235,10 +238,14 @@ export const CompactionRecoverySchema = z.lazy(() => z.union([ActionCompactionRe
 export type CompactionRecovery = z.infer<typeof CompactionRecoverySchema>
 
 export const ContextTransferSchema = z.lazy(() => z.object({
+  /** The original prompt's identity survives its conversion to a queued request on reconnect. */
+  requestDigest: z.string().optional(),
   inputDigest: z.string().optional(),
   /** Internal same-harness transcript replacement; never a caller-supplied resume/fork verdict. */
   compaction: z.object({ recoveryId: z.string().uuid(), bindingId: z.string().uuid() }).optional(),
   input: TransferInputSchema,
+  /** Whether the host marked this delivery to leave other questions open. */
+  preserveQuestions: z.literal(true).optional(),
   /** Who asked for the handoff; kept beside the caller's input, never read from it. */
   actor: ActorSchema.optional(),
   /** The cut-short turn a reconnect carries on, set by the host and never by the caller. */
@@ -286,6 +293,8 @@ export const NoteHeardSchema = z.lazy(() => z.object({
   bindingId: z.string(),
   nativeId: z.string(),
   cwd: z.string(),
+  /** Versioned fingerprint of the execution owner, account and context. Older receipts are a cache miss. */
+  scope: z.string().optional(),
   lines: z.record(z.string(), z.string()),
 }))
 export type NoteHeard = z.infer<typeof NoteHeardSchema>

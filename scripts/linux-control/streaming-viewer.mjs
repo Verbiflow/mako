@@ -6,13 +6,14 @@ import { readFile, writeFile } from "node:fs/promises"
 import { setTimeout as delay } from "node:timers/promises"
 import { createControlRuntime } from "@mako/control-runtime"
 import { controlClient } from "@mako/control/control"
+import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 
 const mode = process.argv[2]
 const seconds = Number(process.env.MAKO_STREAMING_SECONDS ?? 60)
 assert.ok(Number.isInteger(seconds) && seconds > 0 && seconds <= 60)
 assert.ok(["websockets", "webrtc"].includes(mode))
 const chrome = spawn("/usr/bin/chromium", ["--headless=new", "--no-sandbox",
-  "--user-data-dir=/tmp/viewer-profile", "--remote-debugging-port=0", "--window-size=1920,1080",
+  "--user-data-dir=/tmp/viewer-profile", ...ownProfileChromiumFlags(), "--remote-debugging-port=0", "--window-size=1920,1080",
   "--autoplay-policy=no-user-gesture-required", "--disable-dev-shm-usage", "about:blank"],
 { stdio: ["ignore", "ignore", "pipe"] })
 let tail = ""

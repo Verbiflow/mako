@@ -1,3 +1,4 @@
+import { sessionPathBelow } from "../linked-paths.js"
 import { basename } from "node:path"
 import { z } from "zod"
 import { readLines, walkFiles, walkRecordFiles, type RecordSpan } from "../jsonl.js"
@@ -101,7 +102,7 @@ export class CodexRollouts {
 
   /** Whether `path` is a rollout under these roots, in any encoding. */
   holds(path: string): boolean {
-    return this.roots.some((root) => path.startsWith(`${root}/`)) && isRollout(plainRecordPath(path))
+    return this.roots.some((root) => sessionPathBelow(root, path)) && isRollout(plainRecordPath(path))
   }
 
   /** Lists again on the next ask: Mako wrote rollouts (`SessionProvider.storeWritten`). */
@@ -135,7 +136,7 @@ export class CodexRollouts {
     const wanted = rollout.toLowerCase()
     const files = await this.list()
     for (const root of this.roots) {
-      const found = files.find((file) => file.startsWith(`${root}/`) && rolloutName(file)?.rollout === wanted)
+      const found = files.find((file) => rolloutName(file)?.rollout === wanted && sessionPathBelow(root, file))
       if (found) return found
     }
     return undefined

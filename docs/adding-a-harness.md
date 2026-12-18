@@ -51,13 +51,13 @@ Where each installed harness stands on the steps a check can read (a dash: only 
 | Opening saved history | yes | yes | yes | yes | yes | yes | yes |
 
 - OpenCode, models: no default model: OpenCode's models are the person's own providers, so it starts on the model they configured.
-- Claude Code, versions: tested 2.1.337, no oldest proven, bundled @anthropic-ai/claude-agent-sdk
-- Codex, versions: tested 0.176.0, oldest 0.142.0
-- Cursor, versions: tested 1.5.7, no oldest proven, bundled @cursor/sdk
+- Claude Code, versions: tested 2.1.351, no oldest proven, bundled @anthropic-ai/claude-agent-sdk
+- Codex, versions: tested 0.178.0, oldest 0.142.0
+- Cursor, versions: tested 1.6.0, no oldest proven, bundled @cursor/sdk
 - OpenCode, versions: tested 2.5.1, oldest 2.0.0
-- Grok, versions: tested 1.0.106, oldest 0.2.97
-- Devin, versions: tested 3000.17.16, no oldest proven
-- Antigravity, versions: tested 1.5.28, oldest 1.5.15
+- Grok, versions: tested 1.0.112, oldest 0.2.97
+- Devin, versions: tested 3000.17.20, no oldest proven
+- Antigravity, versions: tested 1.5.32, oldest 1.5.15
 - Cursor, pinned build: none: it runs on the bundled @cursor/sdk
 - Cursor, runs in the cloud: gap to close: Mako hasn't proven it on a cloud machine: its model runs on Cursor's own service, so no test can stand in for it, and a machine would need a Cursor sign-in.
 
@@ -124,6 +124,7 @@ Each entry: what it asks, the field that declares it, and what proves it on the 
 | Tokens spent | The tokens a session spent. | `usage.tokens` | `test-usage-declarations.ts`; `test-session-usage.ts` | proven | proven | proven | proven | proven | proven | proven |
 | Cost | What a session cost. | `usage.cost` | `test-usage-declarations.ts` | proven | none | none | proven | proven | proven | none |
 | Limits | Each account's limits, and another account offered as one nears its limit. | `usage.limitSwitch`, `accounts.accountUsage` | `scripts/test-limit-or-cut.ts`; the harness's usage tests | proven | proven | proven | none | proven | proven | proven |
+| What the model saw | Each turn's context as its model received it, under the turn's debug view: the instruction layers with Mako's named, the words delivered, compactions with the verbatim tail kept, what was cut, and each response's metadata; and what it can't show, said rather than guessed. | `live.modelTrace` | `scripts/test-model-trace.ts` | proven | proven | none | proven | none | proven | none |
 | Context breakdown | What fills the context window, itemized. | `live.contextBreakdown` | the harness's live context test | proven | none | proven | none | none | none | none |
 | Limits kept current | Its accounts' limits read again by themselves: each minute while a usage surface is shown, as often as its read's cost allows, and every few minutes while a window is open where its plan is spent outside Mako too (its web app, its own CLI). | `accounts.usedElsewhere`, `accounts.shownReads` | `scripts/test-account-usage.ts` | proven | proven | default | default | default | default | default |
 | Spend outside Mako | Spend its own store records, sessions outside Mako included. | `usageHistory` | `test:usage` | proven | proven | proven | proven | proven | declared | proven |
@@ -225,7 +226,7 @@ Every field of the definition's `usage`: `implemented(where)`, `harnessLacks(rea
 | Missed calls | none | none | none | none | yes | none | none |
 | Spend by tool | none | none | none | none | none | none | none |
 | Spend outside Mako | yes | yes | yes | yes | yes | yes | yes |
-| Reset credits | none | yes | none | none | none | none | **gap** |
+| Reset credits | yes | yes | none | none | none | none | **gap** |
 | Balance | yes | yes | yes | none | **gap** | yes | **gap** |
 | Switching at a limit | yes | yes | yes | none | yes | yes | yes |
 

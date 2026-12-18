@@ -133,6 +133,17 @@ export function runtimeRowView(
       tone: "faint",
       note,
     }
+  // The vendor shipped a build newer than the one this Mako runs and tests: never "Current". It goes once a Mako build
+  // that moved to it is installed, which the harness bump brings by itself once the release passes.
+  const released = releasedWords(info)
+  if (released)
+    return {
+      version,
+      detail: recent ?? released,
+      busy: false,
+      tone: "faint",
+      note,
+    }
   if (behind === false)
     return {
       version,
@@ -170,6 +181,12 @@ export function runtimeRowView(
     tone: "faint",
     note,
   }
+}
+
+/** A vendor release newer than the build this Mako runs, in the row's words. */
+export function releasedWords(info: HarnessUpdateInfo): string | undefined {
+  if (!info.newerRelease) return undefined
+  return `${info.releaseOf ? `${info.releaseOf} ` : ""}${info.newerRelease} is out · Mako is checking it`
 }
 
 function ownerText(info: HarnessUpdateInfo): string | undefined {
@@ -219,9 +236,10 @@ export function runtimesBehind(updates: HarnessUpdates | null): string[] {
 
 /**
  * Whether an installation says anything under its harness's header: a check or update working, a version it can't run
- * or read, a failed update.
+ * or read, a failed update, or a vendor release newer than the build Mako runs.
  */
 export function runtimeSpeaks(info: HarnessUpdateInfo): boolean {
   const view = runtimeRowView(info)
-  return view.busy || view.tone === "caution" || view.tone === "negative" || view.note !== undefined
+  // A vendor release this Mako doesn't run yet is said too, quietly, so the version above it never reads as the newest.
+  return view.busy || view.tone === "caution" || view.tone === "negative" || view.note !== undefined || view.detail === releasedWords(info)
 }

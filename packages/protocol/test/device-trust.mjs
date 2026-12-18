@@ -228,3 +228,37 @@ describe("pairing a device with six digits", () => {
     assert.equal(AccountEventSchema.safeParse({ type: "device-trust-changed", revision: 3 }).success, true)
   })
 })
+
+test("an explicit Git read is bound to this desktop, account, GitHub identity and repository", async () => {
+  const { signDesktopGit, desktopGitSigned, DesktopGitGrantSchema } = await import("../dist/desktop-git.js")
+  const { mac, live, linux } = await world()
+  const scope = { account, device: "mac", githubId: "1001", repository: "acme/shop" }
+  const grant = await signDesktopGit(scope, env, mac, Date.now())
+  const key = live.get(mac.id)
+  assert.ok(await desktopGitSigned(grant, key))
+  assert.ok(!(await desktopGitSigned(grant, live.get(linux.id))))
+  for (const change of [{ device: "linux" }, { account: "other" }, { githubId: "1002" }, { repository: "acme/other" }, { nonce: newNonce() }]) {
+    assert.ok(!(await desktopGitSigned({ ...grant, ...change }, key)))
+  }
+  for (const change of [{ v: 2 }, { write: true }, { repository: "acme/*" }, { repository: "acme/.." }]) {
+    assert.ok(!DesktopGitGrantSchema.safeParse({ ...grant, ...change }).success)
+  }
+})
+
+test("a project checkout can prove possession without adding its key to the trusted list", async () => {
+  const { DESKTOP_PROJECT_READ, DESKTOP_GIT_READ, DesktopProjectRequestSchema, DesktopGitGrantSchema, signDesktopGit, desktopGitSigned } = await import("../dist/desktop-git.js")
+  assert.equal(DESKTOP_PROJECT_READ, "/github-access/project-read")
+  assert.equal(DESKTOP_GIT_READ, "/github-access/desktop-read")
+  const { live, linux } = await world()
+  const desktop = await signer()
+  const key = record(desktop, "desktop")
+  const grant = await signDesktopGit({ account, device: key.device, githubId: "1001", repository: "acme/shop" }, env, desktop, Date.now())
+  const request = DesktopProjectRequestSchema.parse({ grant, key })
+  assert.ok(!live.has(key.id))
+  assert.ok(await desktopGitSigned(request.grant, request.key))
+  assert.ok(!await desktopGitSigned(request.grant, live.get(linux.id)))
+  assert.ok(!DesktopGitGrantSchema.safeParse(request).success)
+  for (const invalid of [grant, { grant }, { key }, { ...request, trusted: true }, { key, grant: { ...grant, operation: "fetch" } }]) {
+    assert.ok(!DesktopProjectRequestSchema.safeParse(invalid).success)
+  }
+})

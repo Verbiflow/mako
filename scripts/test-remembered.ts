@@ -131,7 +131,8 @@ try {
   const extra = service.saveMemory({ scope: "folder", folder, topic: "lint", lesson: "Lint first." })
   assert.ok(!("refused" in extra))
   service.putMemory({ ...tests, topic: "Lint" })
-  assert.deepEqual(service.remembered().memories.filter((memory) => memory.folder === folder).map((memory) => memory.topic), ["Lint"], "one lesson per topic in a scope")
+  assert.deepEqual(service.remembered().memories.filter((memory) => memory.folder === folder && !memory.supersededBy).map((memory) => memory.topic), ["Lint"], "one live lesson per topic in a scope")
+  assert.equal(service.remembered().memories.find((memory) => memory.id === extra.id)?.supersededBy, tests.id, "renaming keeps the displaced lesson recoverable")
   const folderless: Memory = { id: tests.id, scope: "folder", topic: tests.topic, lesson: tests.lesson, savedAt: tests.savedAt, confirmedAt: tests.confirmedAt }
   assert.equal(service.putMemory(folderless), false, "a folder's lesson names its folder")
   assert.equal(service.putMemory({ ...tests, topic: "x".repeat(81) }), false, "within a lesson's limits")
@@ -197,7 +198,7 @@ try {
   assert.equal(after.folders[folder]!.shared, "Old shared.")
 
   // ── The account's own two: when each was written, and Forget goes to the account like any edit ──
-  const preferences = new PreferenceStore({ file: join(root, "preferences.json"), account: async () => undefined, announce: () => {}, now })
+  const preferences = new PreferenceStore({ file: join(root, "preferences.json"), announce: () => {}, now })
   const fins = new FinDefaultsStore(join(root, "fin-defaults.json"), preferences)
   assert.equal(fins.reading().roleRulesAt, undefined, "none written, no time")
   const written = fins.saveRoleRules("forFins", "Open pull requests as drafts.")
@@ -207,7 +208,7 @@ try {
   const forgotten = fins.saveRoleRules("forFins", "")
   assert.equal(forgotten.policy.forFins, undefined)
   assert.equal(forgotten.roleRulesAt, undefined)
-  const unsent = PreferencesFile.parse(JSON.parse(readFileSync(join(root, "preferences.json"), "utf8"))).unsent
+  const unsent = PreferencesFile.parse(JSON.parse(readFileSync(preferences.file(), "utf8"))).unsent
   assert.equal(unsent["fins.forFins"]?.value, null, "the clearing is an edit the account takes, so every device forgets it")
 
   // ── A cloud machine: the person's rules and lessons for the project, read from their account ──

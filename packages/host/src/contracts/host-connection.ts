@@ -1,3 +1,5 @@
+import type { FailureBoundary } from "./error-message.js"
+
 /**
  * One wording for "the shared host went away mid-call".
  *
@@ -27,7 +29,12 @@ export const CLOUD_CALL_UNCONFIRMED_MESSAGE = `${CLOUD_RECONNECTING_MESSAGE} Che
 export const HOST_OUTAGE_MESSAGE =
   "Reconnecting to the shared Mako host. Messages and agent commands sent meanwhile are delivered once it is back; commits, pushes and shell input are not repeated."
 
+/** The parent can supply the missing Session identity once its device is back. */
+export const FIN_SESSION_UNAVAILABLE = "This device has no verified copy of this Fin yet."
+
 export function isHostReconnectingError(error: Error): boolean {
+  const issue = hostInterruption(error)
+  if (issue) return issue.interruption !== "timeout"
   return error.message.includes(HOST_RECONNECTING_MESSAGE) || error.message.includes(CLOUD_RECONNECTING_MESSAGE) ||
     // An older owning host or Electron IPC may still supply the old wording.
     error.message.includes("Mako's shared host is restarting. This window reconnects on its own.")
@@ -76,4 +83,85 @@ export class OwnerUnavailableError extends RuntimeDisconnectedError {
     super(unconfirmed, conversationId, message)
     this.name = "OwnerUnavailableError"
   }
+}
+
+/** A business rule rejected this particular input before admission. An unexpected handler error cannot say that. */
+export class AdmissionRefusedError extends Error {}
+
+export const PEER_WORKSPACE_CHANGED = "The remote workspace changed. Reopen the Thread from the sidebar."
+export const PEER_FILES_DENIED = "Check file access in Settings → Devices on the computer running this Thread."
+
+/** Older owners and Electron return just the refusal sentence. Never infer a loss of sharing from a timeout. */
+export const PEER_REFUSALS = {
+  sharing: "This conversation is no longer shared by this device.",
+  placement: "The devices disagree about where this conversation runs.",
+}
+
+export type PeerRefusal = keyof typeof PEER_REFUSALS
+
+export function peerReadRefusal(message: string): PeerRefusal | undefined {
+  if (message.endsWith(PEER_REFUSALS.sharing)) return "sharing"
+  if (message.endsWith(PEER_REFUSALS.placement) ||
+      message.endsWith("This conversation moved. Open it again from its Thread.")) return "placement"
+}
+
+/** A cloud Thread needs explicit recovery. This is neither a sleeping device nor a transient disconnect. */
+export class CloudRecoveryError extends Error {
+  readonly interruption = "held"
+  readonly unconfirmed: boolean
+  readonly conversationId?: string
+  constructor(unconfirmed: boolean, conversationId?: string) {
+    super(unconfirmed ? "This cloud Thread needs recovery. The last action wasn’t confirmed." : "This cloud Thread needs recovery.")
+    this.unconfirmed = unconfirmed
+    this.conversationId = conversationId
+  }
+}
+
+export type RecoveryHold = Pick<CloudRecoveryError, "interruption" | "unconfirmed" | "message">
+
+/** Context isolation strips custom properties from Error. The preload rejects with the same fields as data. */
+export function recoveryHold({ error }: FailureBoundary): CloudRecoveryError | undefined {
+  if (error instanceof CloudRecoveryError) return error
+  if (error instanceof Object && "interruption" in error && error.interruption === "held" &&
+      "unconfirmed" in error && (error.unconfirmed === true || error.unconfirmed === false))
+    return new CloudRecoveryError(error.unconfirmed)
+  return undefined
+}
+
+/** The desktop passes a failed call as data. Throwing it across IPC would lose delivery state and print the
+ * class name. The isolated page receives only Error.message, so each pair has a distinct, complete sentence. */
+export type HostInterruption = { interruption: "timeout" | "host" | "device" | "cloud"; unconfirmed: boolean }
+
+const words = {
+  timeout: [HOST_CALL_SLOW_MESSAGE, HOST_CALL_SLOW_UNCONFIRMED_MESSAGE],
+  host: [HOST_RECONNECTING_MESSAGE, HOST_CALL_UNCONFIRMED_MESSAGE],
+  device: ["The device running this Thread is offline.", "The device running this Thread didn't confirm the last action. Check its result before repeating it."],
+  cloud: [CLOUD_RECONNECTING_MESSAGE, CLOUD_CALL_UNCONFIRMED_MESSAGE],
+} as const
+
+export function interruptionWords({ interruption, unconfirmed }: HostInterruption): string {
+  return words[interruption][unconfirmed ? 1 : 0]
+}
+
+export function hostInterruption(error: Error): HostInterruption | undefined {
+  if (error instanceof HostCallTimeoutError) return { interruption: "timeout", unconfirmed: error.unconfirmed }
+  if (error instanceof OwnerUnavailableError) return { interruption: "device", unconfirmed: error.unconfirmed }
+  if (error instanceof RuntimeDisconnectedError)
+    return { interruption: error.message.startsWith(CLOUD_RECONNECTING_MESSAGE) ? "cloud" : "host", unconfirmed: error.unconfirmed }
+  if (!(error instanceof Error)) return undefined
+  const message = error.message.replace(/^(?:HostCallTimeoutError|OwnerUnavailableError|RuntimeDisconnectedError): /, "")
+  for (const interruption of ["host", "cloud", "device", "timeout"] as const) {
+    const index = words[interruption].findIndex(word => word === message)
+    if (index !== -1) return { interruption, unconfirmed: index === 1 }
+  }
+  return undefined
+}
+
+/** Only known connection failures of encoded calls take this route. Handler refusals keep their own errors. */
+export function interruptedAnswer(error: Error): HostInterruption | RecoveryHold {
+  if (error instanceof CloudRecoveryError)
+    return { interruption: "held", unconfirmed: error.unconfirmed, message: error.message }
+  const issue = hostInterruption(error)
+  if (issue) return issue
+  throw error
 }

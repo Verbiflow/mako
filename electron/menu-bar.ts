@@ -2,7 +2,7 @@ import { BrowserWindow, Menu, nativeImage, screen, Tray, type MenuItemConstructo
 import { readFile, unwatchFile, watchFile } from "node:fs"
 import { readFile as read, writeFile } from "node:fs/promises"
 import { z } from "zod"
-import type { LifecycleAction, LifecycleCommand, LifecycleState } from "@mako/host/contracts/app-lifecycle"
+import type { LifecycleCommand, LifecycleState } from "@mako/host/contracts/app-lifecycle"
 import { MENU_BAR_ICONS } from "./menu-bar-icons.js"
 import { lifecycleCommandFor, menuBarEntries, menuBarLook, type AgentState, type MenuBarAction, type MenuBarEntry } from "./menu-bar-menu.js"
 
@@ -23,13 +23,10 @@ export interface MenuBarDependencies {
   /** Opens a window, or brings back the one there is. */
   open(): void
   openConversation(id: string): void
-  /** Mako's own quit: once the host has gone, the desktop follows (`client-main.ts`). */
-  leaving(action: "quit" | "restart"): void
-  /**
-   * The host stopped answering. `seen` is the last operation it was carrying out (a restart, an install, a quit), or
-   * null when it was idle: it crashed, or went between two readings.
-   */
-  hostGone(seen: LifecycleAction | null): void
+  /** With no host left, quit the desktop locally. */
+  quitOffline(): boolean
+  /** A missed reading alone does not establish that the host has gone. */
+  missed(operation: LifecycleState["operation"] | undefined): void
   log(message: string, fields?: Record<string, string | number | boolean | undefined>): void
 }
 
@@ -63,7 +60,7 @@ export class MenuBar {
   private readonly icons = { idle: icon("idle"), working: icon("working") }
   private lifecycle: LifecycleState | null = null
   private reachable = true
-  private seen: LifecycleAction | null = null
+  private revision = 0
   private look = ""
   private timer: ReturnType<typeof setInterval> | undefined
   private note: BrowserWindow | null = null
@@ -91,16 +88,19 @@ export class MenuBar {
   }
 
   async refresh(): Promise<void> {
+    const revision = ++this.revision
     const lifecycle = await this.read()
-    const was = this.reachable
+    if (revision !== this.revision || !this.tray) return
     this.reachable = lifecycle !== null
-    if (lifecycle) {
-      this.lifecycle = lifecycle
-      this.seen = lifecycle.operation.kind === "idle" || lifecycle.operation.kind === "error" ? null : lifecycle.operation.action
-    } else if (was) this.dependencies.hostGone(this.seen)
+    if (lifecycle) this.lifecycle = lifecycle
+    else {
+      // A missed lifecycle read can quit a menu-only desk and dispose its tray synchronously.
+      this.dependencies.missed(this.lifecycle?.operation)
+      if (!this.tray) return
+    }
     const look = menuBarLook(this.lifecycle, this.reachable)
     const key = `${look.working}|${look.tooltip}`
-    if (key === this.look || !this.tray) return
+    if (key === this.look) return
     this.look = key
     this.tray.setImage(look.working ? this.icons.working : this.icons.idle)
     this.tray.setToolTip(look.tooltip)
@@ -171,20 +171,12 @@ export class MenuBar {
       this.dependencies.open()
       return
     }
-    if (action === "quit" && !this.reachable) {
-      this.dependencies.leaving("quit")
-      return
-    }
+    if (action === "quit" && !this.reachable && this.dependencies.quitOffline()) return
     try {
-      if (action === "cancel") {
-        await this.dependencies.lifecycle({ kind: "cancel" })
-      } else {
-        const lifecycle = await this.read()
-        const state = await this.dependencies.lifecycle(lifecycleCommandFor(action, lifecycle))
-        this.lifecycle = state
-        // The host goes once the agents it waits for have stopped; the desktop follows it then (`leaving`).
-        if (state.operation.kind !== "error") this.dependencies.leaving(action === "quit" ? "quit" : "restart")
-      }
+      const command: LifecycleCommand = action === "cancel" ? { kind: "cancel" } : lifecycleCommandFor(action, await this.read())
+      // The reply includes the new operation, including a cancelled restart. Discard reads begun before it.
+      this.lifecycle = await this.dependencies.lifecycle(command)
+      this.revision++
     } catch (error) {
       this.dependencies.log("a menu bar action failed", { action, reason: error instanceof Error ? error.message : String(error) })
     }

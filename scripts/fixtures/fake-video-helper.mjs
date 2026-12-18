@@ -1,11 +1,20 @@
 #!/usr/bin/env node
 // Speaks mako-video's protocol for scripts/test-video-helper-protocol.ts: logs each command it reads to
 // $FAKE_VIDEO_LOG, answers a 'K' or an 'F' with a key unit, and for window 0 ends at once the way the real helper
-// does when it can't capture. A portal source says when its portal answered, as the real helper does.
+// does when it can't capture. A portal source says when its portal answered, as the real helper does. `features`
+// prints $FAKE_VIDEO_FEATURES, or fails as a helper too old to know the word does.
 import { appendFileSync } from "node:fs"
 import { encodeControlVideo } from "../../packages/control-runtime/dist/contracts/control-video.js"
 
 const [source, ...rest] = process.argv.slice(2)
+if (source === "features") {
+  if (process.env.FAKE_VIDEO_FEATURES === undefined) {
+    process.stderr.write("usage: mako-video display|window <id>|frames\n")
+    process.exit(64)
+  }
+  process.stdout.write(`${process.env.FAKE_VIDEO_FEATURES}\n`)
+  process.exit(0)
+}
 appendFileSync(process.env.FAKE_VIDEO_LOG, `${JSON.stringify({ args: [source, ...rest] })}\n`)
 if (source === "window" && rest[0] === "0") {
   process.stderr.write("ended: That window is gone\n{\"frames\":0}\n")
@@ -37,6 +46,20 @@ process.stdin.on("data", (chunk) => {
     if (type === "B") Object.assign(entry, { width: body.readUInt16BE(0), height: body.readUInt16BE(2) })
     if (type === "R") entry.bitrate = body.readUInt32BE(0)
     if (type === "F") Object.assign(entry, { format: body[0], sequence: body.readUInt32BE(1), capturedAt: body.readDoubleBE(5) })
+    if (type === "F" && body[0] === 3) {
+      // A composed picture: its size, ground, canvas and window, its sprites in order, and its JPEG's length.
+      const count = body.readUInt16BE(28)
+      Object.assign(entry, {
+        width: body.readUInt16BE(13),
+        height: body.readUInt16BE(15),
+        ground: [...body.subarray(17, 20)],
+        canvas: [body.readUInt16BE(20), body.readUInt16BE(22), body.readUInt16BE(24), body.readUInt16BE(26)],
+        sprites: Array.from({ length: count }, (_, index) => [body.readUInt32BE(30 + index * 12), body.readInt32BE(34 + index * 12), body.readInt32BE(38 + index * 12)]),
+        jpeg: body.readUInt32BE(30 + count * 12),
+      })
+    }
+    if (type === "S") Object.assign(entry, { id: body.readUInt32BE(0), width: body.readUInt16BE(4), height: body.readUInt16BE(6) })
+    if (type === "X") entry.id = body.readUInt32BE(0)
     appendFileSync(process.env.FAKE_VIDEO_LOG, `${JSON.stringify(entry)}\n`)
     if (type === "K") unit(true)
     if (type === "F") unit(true, 64, 32, entry.sequence, entry.capturedAt)

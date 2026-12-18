@@ -9,6 +9,7 @@ import { z } from "zod"
 import { Git } from "@mako/git"
 import { decodeOperation } from "@mako/protocol"
 import { FakeClock, FakeEventSource } from "@mako/protocol/attribution-conformance"
+import { localWords } from "@mako/protocol/computer-words"
 import type { MoveAnswer, MoveCheckpoint, MoveHandOverRequest } from "@mako/protocol/moves"
 import { gitRepository, nodeFileSystem } from "@mako/host/attribution/ports"
 import { partition, shares, type JournalView } from "@mako/host/attribution/queries"
@@ -483,7 +484,8 @@ async function wentAway(h: Host, way: string, work: Awaited<ReturnType<typeof at
     // Where its Sessions open on the machine: a project folder's project worktree; a repository's own needs none.
     assert.equal(named.project, id === work.inProject ? project : undefined, `${way}: ${id === work.inProject && project ? "names the project worktree it was kept ready at" : "names no project"}`)
     // Its parked turn, under the very request this Mac's join would send it on under.
-    const parkedOnDisk = z.object({ turns: z.array(z.object({ move: z.string(), conversationId: z.string(), requestId: z.string() }).loose()) }).loose().parse(JSON.parse(readFileSync(join(h.base, "cloud", "moves", "parked-turns"), "utf8"))).turns.filter((turn) => turn.conversationId === id)
+    const parkedOnDisk = z.object({ turns: z.array(z.object({ move: z.string(), conversationId: z.string(), requestId: z.string(), entrusted: z.string() }).loose()) }).loose().parse(JSON.parse(readFileSync(join(h.base, "cloud", "moves", "parked-turns"), "utf8"))).turns.filter((turn) => turn.conversationId === id)
+    assert.equal(parkedOnDisk[0]?.entrusted, await autoContinueOp(placed.thread, named.sessions, note.note))
     assert.equal(parkedOnDisk.length, 1, `${way}: its turn parked here`)
     assert.deepEqual(named.parked?.map((turn) => ({ conversation: turn.conversation, request: turn.request, continuation: turn.continuation })), parkedOnDisk.map((turn) => ({ conversation: turn.conversationId, request: turn.requestId, continuation: parkedContinuation(turn.move, turn.requestId) })), `${way}: the note names it with the join's own continuation`)
   }
@@ -586,7 +588,7 @@ try {
     const send = () => h.world.live.continueTurn(id, { requestId: turn.continuation, reason: "handed-off", continues: turn.request, actor: { kind: "service", name: "handoff" } })
     const before = h.world.prompts.length
     send() // the account's continue, from the note
-    send() // this Mac's join, `#sendParked`, under `parkedContinuation` of the same parked record
+    send() // An older joining device could also ask under the same ID.
     await until("the turn to go on", () => h.world.prompts.slice(before).some((prompt) => prompt.conversation === id))
     await pause(300)
     assert.equal(h.world.prompts.slice(before).filter((prompt) => prompt.conversation === id).length, 1, "it ran once")
@@ -764,8 +766,8 @@ try {
     const atWorkNow = () => workingThreads({ live: h.world.live, threads: h.world.store, cloud: () => false }).map((each) => each.thread)
     assert.ok(h.world.live.snapshot(idle.apex)?.nativeAgents?.agents.some((agent) => agent.child && agent.state.kind === "waiting"), "the idle Fin sits open in its Apex's roster")
     assert.deepEqual(atWorkNow(), [], "an Apex whose only Fin sits idle isn't at work, and nor is the Fin: nothing to hand off")
-    assert.match(h.cloudMoves.treeKeeps(idle.apex) ?? "", /^This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac\. It can move once that Fin finishes or is stopped\.$/)
-    assert.equal(h.cloudMoves.treeKeeps(idle.fin), 'This Thread is one of "Idle lead"\'s Fins. It reports to the Thread that started it on this Mac, so it stays where that Thread is.')
+    assert.equal(h.cloudMoves.treeKeeps(idle.apex), localWords("This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac. It can move once that Fin finishes or is stopped."))
+    assert.equal(h.cloudMoves.treeKeeps(idle.fin), localWords('This Thread is one of "Idle lead"\'s Fins. It reports to the Thread that started it on this Mac, so it stays where that Thread is.'))
     assert.equal(h.cloudMoves.treeKeeps(plain), undefined)
     await h.working(plain)
     await h.working(busy.apex)

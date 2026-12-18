@@ -2,19 +2,23 @@ import { constants } from "node:fs"
 import { open, realpath, stat, type FileHandle } from "node:fs/promises"
 import { homedir } from "node:os"
 import { resolve, sep } from "node:path"
+import { folderOf, partsOf, windowsStyle, within } from "../base/path-style.js"
 
 /**
  * Folders whose files are a person's keys wherever a root would let them be read: never opened for another device,
  * whichever Thread's folder holds them.
  */
 const SECRET_FOLDERS = [".ssh", ".aws", ".gnupg"]
-const KEYCHAINS = `${sep}Library${sep}Keychains${sep}`
 
 /** A file opened for another device: its descriptor, and the path it was verified at. */
 export interface ConfinedFile {
   handle: FileHandle
   real: string
+  bytes?: Buffer
 }
+
+/** An asset can require its hash to match before the verified bytes are used for the preview. */
+export type KeptFile = (real: string) => Promise<boolean | ((handle: FileHandle) => Promise<Buffer | undefined>)>
 
 /**
  * The roots another device may read under, each resolved: those at or above the home folder are dropped (a Thread
@@ -26,7 +30,7 @@ export async function confinedRoots(roots: readonly (string | null | undefined)[
   for (const root of roots) {
     if (!root) continue
     const folder = await realpath(resolve(root)).catch(() => undefined)
-    if (!folder || folder === realHome || realHome.startsWith(folder + sep) || folder === sep) continue
+    if (!folder || folderOf(folder) === folder || within(folder, realHome)) continue
     kept.push(folder)
   }
   return kept
@@ -34,8 +38,9 @@ export async function confinedRoots(roots: readonly (string | null | undefined)[
 
 /** Whether a resolved path is in a folder of keys (`.ssh`, `.aws`, `.gnupg`, a keychain). */
 export function secretPath(real: string): boolean {
-  const parts = real.split(sep)
-  return parts.some((part) => SECRET_FOLDERS.includes(part)) || real.includes(KEYCHAINS)
+  const parts = partsOf(windowsStyle(real) ? real.toLowerCase() : real)
+  return parts.some((part, i) => SECRET_FOLDERS.includes(part) ||
+    (part.toLowerCase() === "keychains" && parts[i - 1]?.toLowerCase() === "library"))
 }
 
 /**
@@ -44,12 +49,13 @@ export function secretPath(real: string): boolean {
  * descriptor is then held to the path re-resolved (the same device and inode), so a link swapped in between reads
  * nothing: Node has no `F_GETPATH`, and this is what it gives in its place. Every read goes through the descriptor.
  */
-export async function openConfined(path: string, roots: readonly string[], kept?: (real: string) => Promise<boolean>): Promise<ConfinedFile | undefined> {
+export async function openConfined(path: string, roots: readonly string[], kept?: KeptFile): Promise<ConfinedFile | undefined> {
   const real = await realpath(path).catch(() => undefined)
   if (!real || secretPath(real)) return undefined
   // Outside the roots, only a copy Mako kept of a file the conversation's own records name (`ConversationMedia.kept`).
-  if (!roots.some((root) => real === root || real.startsWith(root + sep)) && !(await kept?.(real))) return undefined
-  const handle = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => undefined)
+  const allowed = roots.some((root) => real === root || real.startsWith(root + sep)) || await kept?.(real)
+  if (!allowed) return undefined
+  const handle = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => undefined)
   if (!handle) return undefined
   try {
     const opened = await handle.stat()
@@ -59,7 +65,11 @@ export async function openConfined(path: string, roots: readonly string[], kept?
       await handle.close()
       return undefined
     }
-    return { handle, real }
+    if (allowed === true) return { handle, real }
+    const bytes = await allowed(handle)
+    if (bytes) return { handle, real, bytes }
+    await handle.close()
+    return undefined
   } catch {
     await handle.close()
     return undefined

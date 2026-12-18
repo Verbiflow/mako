@@ -1,3 +1,4 @@
+import { useCloudHold } from "@/state/cloud-recovery"
 import { useExit } from "@/components/ui/exit-motion"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { useIsMadeApex } from "@/state/apexes"
@@ -6,7 +7,7 @@ import { agentsChipReading } from "@/state/agents-offered"
 import { memo, useCallback, useMemo, useRef, useState } from "react"
 import { ChevronDownIcon, GitBranchIcon, HourglassIcon, SquareIcon } from "lucide-react"
 import { acp, useAcp } from "@/state/acp"
-import { useAcpConversation, useRailAcp, type AcpState, type LiveAcpConversation } from "@/state/acp-state"
+import { agentAccess, stopLabel, useAcpConversation, useRailAcp, type AcpState, type LiveAcpConversation } from "@/state/acp-state"
 import { toggleAgentsPanel } from "@/state/window-routes"
 import { shallowEqual } from "@/state/store"
 import { useThreads } from "@/state/threads"
@@ -104,11 +105,12 @@ function ordered(agents: readonly NativeAgent[]): NativeAgent[] {
 export function AgentsPanel() {
   const focus = useWorkspaceFocus()
   // The rail's store throughout: who's on screen, a roster, a status and a title are facts it says, and a token moves none.
-  const key = useRailAcp((state) => (focus.identity === `live:${state.activeKey}` ? state.activeKey : undefined))
+  // A listed conversation may have no folder, in which case the workspace has no live identity.
+  const key = useRailAcp((state) => (focus.identity.startsWith("thread:") ? undefined : state.activeKey))
   // A Fin open in its Apex's Thread keeps the Apex's panel, the Fin's row lit.
   const open = useApexView((state) => state.open)
   const apex = useRailAcp((state) => (open && key && state.conversations[key]?.threadId === open.child ? apexConversation(state, open.apex)?.key : undefined))
-  return <ConversationAgents key={apex ?? focus.identity} conversation={apex ?? key ?? undefined} litChild={apex ? open?.child : undefined} />
+  return <ConversationAgents key={apex ?? key ?? focus.identity} conversation={apex ?? key ?? undefined} litChild={apex ? open?.child : undefined} />
 }
 
 function liveConversation(state: AcpState, conversation: string | undefined): LiveAcpConversation | undefined {
@@ -134,6 +136,7 @@ export function ConversationAgents({
   /** Where a Fin's row opens it: in place in its Apex's Thread on the desk (`openFinInApex`). */
   onOpenChild?: (agent: NativeAgent, apex: { thread: string; title: string }) => void
 }) {
+  const access = useRailAcp((state) => agentAccess(liveConversation(state, conversation)))
   const roster = useRailAcp((state) => liveConversation(state, conversation)?.nativeAgents)
   const provider = useRailAcp((state) => liveConversation(state, conversation)?.harness)
   const thread = useRailAcp((state) => liveConversation(state, conversation)?.threadId)
@@ -160,7 +163,8 @@ export function ConversationAgents({
     return { waiting: rest ? backgroundWorkText(rest) : undefined, unnamed: work?.unnamed ?? 0 }
   }, shallowEqual)
   // A stop under way is said with the batches, which the rail's store doesn't repeat: read from the conversation's own entry.
-  const stopping = useAcpConversation(conversation, (live) => (live?.kind === "live" ? live.canceling : false))
+  const held = useCloudHold(conversation)
+  const stopping = useAcpConversation(conversation, (live) => (live?.kind === "live" ? stopLabel(live) : undefined))
   return (
     <AgentRoster
       conversation={conversation}
@@ -168,11 +172,12 @@ export function ConversationAgents({
       apex={apex}
       thread={thread}
       provider={provider}
-      transcripts={transcripts}
+      transcripts={transcripts && access === "local"}
+      readOnly={access === "read-only"}
       apexTitle={apexTitle}
       litChild={litChild}
       onOpenChild={thread ? openChild : undefined}
-      stopping={stopping}
+      stopping={held ? "Needs recovery" : stopping}
       {...background}
     />
   )
@@ -192,6 +197,7 @@ function AgentRoster({
   thread,
   provider,
   transcripts,
+  readOnly,
   waiting,
   unnamed,
   stopping,
@@ -210,11 +216,12 @@ function AgentRoster({
   provider?: string
   /** Whether a child's row opens its transcript, which only the desk can show. */
   transcripts: boolean
+  readOnly: boolean
   /** What the session waits on between turns, in words; absent while a turn runs or nothing does. */
   waiting?: string
   /** Work the provider counts without naming it. */
   unnamed: number
-  stopping: boolean
+  stopping?: string
 }) {
   useHarnessIdentity()
   const capability = useThreads((state) => descriptorFor(state, provider)?.capabilities.nativeAgents)
@@ -251,14 +258,14 @@ function AgentRoster({
         <span className="tabular text-muted-foreground">{running} running</span>
       ) : null}
       {finished > 0 ? <span className="tabular">{finished} finished</span> : null}
-      {waiting && conversation ? (
+      {waiting && conversation && !readOnly ? (
         <button
           type="button"
-          disabled={stopping}
+          disabled={!!stopping}
           onClick={() => void acp.stopBackground(conversation)}
           className="pressable ml-auto shrink-0 px-1.5 py-0.5 text-label text-faint hover:bg-fill-hover hover:text-foreground disabled:opacity-40"
         >
-          {stopping ? "Stopping" : "Stop all"}
+          {stopping ?? "Stop all"}
         </button>
       ) : null}
     </div>
@@ -273,7 +280,7 @@ function AgentRoster({
         </p>
       ) : null}
       {shown.map((agent) => (
-        <AgentRow key={`${agent.bindingId}:${agent.nativeId}`} agent={agent} conversation={conversation} transcript={transcripts} />
+        <AgentRow key={`${agent.bindingId}:${agent.nativeId}`} agent={agent} conversation={readOnly ? undefined : conversation} transcript={transcripts} />
       ))}
       {apex && agents.length > OVERVIEW_SHOWN ? <OverviewMore rest={agents.length - OVERVIEW_SHOWN} opened={opened} onToggle={() => toggleOverviewOpened(foldedKey)} /> : null}
       {roster?.limited ? (
@@ -284,7 +291,7 @@ function AgentRoster({
   return (
     <div className="flex h-full min-h-0 flex-col">
       {apex ? null : summary}
-      <div ref={scroller} data-sheet-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
+      <div ref={scroller} data-sheet-scroll className="rail-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-2">
         {apex ? <ApexOverview thread={thread} conversation={conversation} apexTitle={apexTitle} scroller={scroller} open={litChild} onOpen={onOpenChild} /> : null}
         {apex && (agents.length || unnamed) ? (
           <div data-overview-section="background">
@@ -315,6 +322,7 @@ const marks = {
 export const AgentRow = memo(function AgentRow({ agent, conversation, transcript = true }: { agent: NativeAgent; conversation?: string; transcript?: boolean }) {
   useHarnessIdentity()
   const [expanded, setExpanded] = useState(false)
+  const held = useCloudHold(conversation)
   const [stopping, setStopping] = useState(false)
   const active = isActiveNativeAgent(agent)
   const work = agent.work ?? "agent"
@@ -399,12 +407,13 @@ export const AgentRow = memo(function AgentRow({ agent, conversation, transcript
         <RowActions className="items-start pt-2 pr-1.5">
         <button
           type="button"
+          key={agent.child?.stopId}
           aria-label={`Stop ${agent.title || kind}`}
           title="Stop this one; the rest keeps running"
-          disabled={stopping}
+          disabled={!!held || stopping}
           onClick={() => {
             setStopping(true)
-            void acp.stopAgent(conversation, agent.nativeId).finally(() => setStopping(false))
+            void acp.stopAgent(conversation, agent).finally(() => setStopping(false))
           }}
           className="pressable flex size-6 items-center justify-center text-faint hover:bg-fill-hover hover:text-foreground disabled:opacity-40"
         >

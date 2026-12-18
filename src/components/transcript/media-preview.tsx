@@ -28,7 +28,7 @@ export function MediaPreview({
 }: {
   attachment: AttachmentContent
 }) {
-  const { threadPath, liveId } = useTranscriptSource()
+  const { threadPath, liveId, owner } = useTranscriptSource()
   const container = useRef<HTMLSpanElement>(null)
   const source = attachment.source
   const path = source.kind === "file" ? source.path : undefined
@@ -39,14 +39,14 @@ export function MediaPreview({
         ? source.url
         : undefined
   const [attempt, setAttempt] = useState(0)
-  const key = JSON.stringify([path, threadPath, liveId, attempt])
+  const key = JSON.stringify([path, threadPath, liveId, owner, attempt])
   const [resolved, setResolved] = useState<{ key: string; preview: Preview }>()
   const [failedUrl, setFailedUrl] = useState<string>()
   // An attachment's file is Mako's own copy, so a read this window holds is drawn at once: a row scrolled back, a
   // Thread opened again. A retry asks the host again.
   const held = useMemo(
-    () => (path && attempt === 0 ? heldTranscriptMedia({ path, threadPath, liveId, settled: true }) : undefined),
-    [path, threadPath, liveId, attempt]
+    () => (path && !owner?.unavailable && attempt === 0 ? heldTranscriptMedia({ path, threadPath, liveId, settled: true }) : undefined),
+    [path, threadPath, liveId, owner, attempt]
   )
   useEffect(() => {
     const element = container.current

@@ -1,4 +1,4 @@
-import { controlFaultData, type ControlFaultData } from "@mako/control/control"
+import { controlFaultData, controlRecovery, type ControlFaultData, type ControlRecovery } from "@mako/control/control"
 import {
   ControlProgramError,
   PROGRAM_TIME_LIMIT_MS,
@@ -48,22 +48,12 @@ export type JsReport =
         message: string
         code?: string
         outcome?: ControlFaultData["outcome"]
+        recovery?: ControlRecovery
       }
       effects: ControlEffect[]
     }
 
-export function failedJsReport(error: Error): JsReport {
-  const cause = error instanceof ControlProgramError ? error.cause : error
-  const fault = controlFaultData(cause)
-  return {
-    status: "failed",
-    error: {
-      message: cause.message,
-      ...(fault && { code: fault.code, outcome: fault.outcome }),
-    },
-    effects: error instanceof ControlProgramError ? [...error.effects] : [],
-  }
-}
+type FailedReport = Extract<JsReport, { status: "failed" }>
 
 function reportMeta(report: JsReport): JsonObject {
   const files = report.status === "completed" ? report.files : undefined
@@ -71,6 +61,68 @@ function reportMeta(report: JsReport): JsonObject {
     [JS_REPORT_META]: report,
     ...files?.length && { [MEDIA_META]: { via: "produced", files: files.map((path) => ({ path })) } },
   }
+}
+
+const nextAction = {
+  observe: "Check the exact target before acting again.",
+  screenshot: "Take a fresh screenshot.",
+  "correct-request": "Correct the request.",
+  "ask-user": "Ask the person before proceeding.",
+  "use-different-tool": "Use a different tool.",
+} satisfies Record<Exclude<ControlRecovery["next"], "stop">, string>
+
+/** Keep this ahead of user output and arbitrary error text on both transports. */
+export function effectCounts(effects: readonly ControlEffect[]): string {
+  const unknown = effects.reduce((count, effect) => count + Number(effect.outcome === "unknown"), 0)
+  return `${effects.length - unknown} completed, ${unknown} unknown`
+}
+
+/** Only typed facts and counts belong here. Messages, call arguments and even fault codes can be arbitrary text. */
+function failureNotice({ error, effects }: FailedReport): string {
+  const { outcome, recovery } = error
+  const lines = ["Cell failed."]
+  if (recovery) {
+    if (outcome === "rejected") lines.push("The call was rejected.")
+    if (outcome === "unknown") lines.push("Call outcome unknown.")
+    lines.push({
+      "not-sent": "The failing step was not sent.",
+      sent: "The failing step was sent.",
+      unknown: "Dispatch unknown.",
+    }[recovery.dispatch])
+  }
+  if (effects.length) lines.push(`Cell effects: ${effectCounts(effects)}.`)
+  if (recovery?.next === "stop") return lines.join(" ") + " Stop here. Do not rerun the cell."
+  // Dispatch describes the failing step alone. Earlier steps can have run even without an effect recorder.
+  lines.push("Do not rerun the cell.")
+  if (effects.some(effect => effect.outcome === "unknown") || outcome === "unknown" || recovery?.dispatch === "unknown")
+    lines.push("Do not repeat uncertain actions.")
+  const next = recovery?.next ?? "observe"
+  if (effects.length && next !== "observe" && next !== "screenshot") lines.push("Check the exact target.")
+  lines.push(nextAction[next])
+  return lines.join(" ")
+}
+
+/** The session and the MCP transport can both throw. Decode the cause before formatting either reply. */
+export function failedJsAnswer(cause: unknown) {
+  const cell = cause instanceof ControlProgramError ? cause : undefined
+  const error = cell?.cause ?? cause
+  const fault = controlFaultData(error)
+  const report: FailedReport = {
+    status: "failed",
+    error: {
+      message: error instanceof Error ? error.message : String(error),
+      ...(fault && { ...fault, recovery: controlRecovery(fault) }),
+    },
+    effects: cell ? [...cell.effects] : [],
+  }
+  const output = cell?.output ?? []
+  const detail = programErrorText(cause)
+  const content = joinText([...output, { type: "text", text: detail }])
+  // Retention cuts each text independently. Keep the original blocks and their file digests intact.
+  // A short standalone error already fits in the preview. Clients may concatenate blocks without a separator.
+  if (output.length || detail.length > 512)
+    content.unshift({ type: "text", text: failureNotice(report) + "\n" })
+  return { isError: true, content, _meta: reportMeta(report) }
 }
 
 /** The same typed bridge serves embedded MCP and worker/socket hosts. */
@@ -111,18 +163,7 @@ export function controlAgent(
         _meta: reportMeta({ status: "completed", ...report }),
       }
     } catch (error) {
-      return {
-        isError: true,
-        content: joinText([
-          ...(error instanceof ControlProgramError ? error.output : []),
-          { type: "text", text: programErrorText(error) },
-        ]),
-        _meta: reportMeta(
-          failedJsReport(
-            error instanceof Error ? error : new Error(String(error))
-          )
-        ),
-      }
+      return failedJsAnswer(error)
     }
   }
 }

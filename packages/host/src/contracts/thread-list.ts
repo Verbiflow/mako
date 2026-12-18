@@ -1,4 +1,10 @@
+import { keptByRecords } from "./thread-continuation.js"
 import type { ThreadRef } from "@mako/sessions"
+
+/** A verified retired record is different from a deletion or a provider archive. */
+export function coldHistoryRow(ref: Pick<ThreadRef, "archived" | "copyOnly" | "nativeArchived"> & { cold?: true }) {
+  return ref.cold === true && keptByRecords(ref) && !ref.nativeArchived
+}
 
 /** Rows the window's rail holds. Nobody scrolls ten years of history. */
 export const THREAD_LIST_CAP = 600

@@ -92,6 +92,7 @@ export class Updates {
   private lifecycle: AutoUpdateLifecycle | null = null
   /** A locally signed install building and installing the upstream by itself, once `start` has made it. */
   private auto: LocalAutoUpdates | null = null
+  private stopped = false
 
   constructor({ environment, git, emit, desktop, writers, prefetch, linux, idleSeconds }: UpdatesOptions) {
     this.linux = linux
@@ -210,6 +211,7 @@ export class Updates {
     const local = new LocalUpdates(this.git, join(this.environment.dataRoot, "updates"), identity, () => this.installationChanged(), this.environment.build.makoBuild ?? null, this.writers ? { writers: this.writers } : {})
     this.local = local
     void local.load().then(() => {
+      if (this.stopped) return
       this.startAutomatic(local)
       this.installationChanged()
       // Where the checkout stands, from what it last fetched; Settings › Maintenance fetches when it opens.
@@ -221,8 +223,16 @@ export class Updates {
   }
 
   installation(): UpdateInstallation {
-    const distribution = this.environment.packaged ? packagedDistribution(this.environment.appRoot) : "development"
-    return { distribution, build: this.environment.build.makoBuild ?? null, ...this.local?.snapshot() ?? { source: null, local: { kind: "idle" }, checkout: null, reading: false, installed: null }, auto: this.auto?.state() ?? null }
+    const { packaged, appRoot, build, development, profile, dataRoot, defaultDataRoot } = this.environment
+    const distribution = packaged ? packagedDistribution(appRoot) : "development"
+    // Serving compiled assets from a checkout doesn't make it a release. Keep the launcher for custom profiles.
+    const source = !packaged && !this.linux ? appRoot : null
+    return {
+      distribution, build: build.makoBuild ?? null,
+      ...this.local?.snapshot() ?? { source, local: { kind: "idle" }, checkout: null, reading: false, installed: null },
+      ...(source && !development && !profile && dataRoot === defaultDataRoot && { defaultCheckout: true }),
+      auto: this.auto?.state() ?? null,
+    }
   }
 
   /** Read the source checkout against its upstream, fetching unless a fetch answered within the last minute; `force` fetches regardless. */
@@ -243,20 +253,9 @@ export class Updates {
     this.local.start(from)
   }
 
-  /** Measure a built update's performance again, after a Mac too busy to measure it. */
-  measureAgain(): void {
-    if (!this.local) throw new Error(UNAVAILABLE)
-    this.local.measureAgain()
-  }
-
   /** The private build copies no build used for `idleMs` (`LocalUpdates.pruneIdleCopies`); none without local updates. */
   pruneIdleCopies(idleMs: number): Promise<{ removed: string[]; freedBytes: number; kept: number }> {
     return this.local ? this.local.pruneIdleCopies(idleMs) : Promise.resolve({ removed: [], freedBytes: 0, kept: 0 })
-  }
-
-  /** While an install or restart is pending, a quiet Mac doesn't take the update back to measure it. */
-  holdMeasuring(held: boolean): void {
-    this.local?.hold(held)
   }
 
   state(): UpdateState {
@@ -307,7 +306,14 @@ export class Updates {
     return Promise.race([linux.check(), new Promise<UpdateState>((resolve) => setTimeout(() => resolve(linux.state()), LINUX_ANSWER_MS).unref())])
   }
 
+  /** Quitting closes the work store the installer reads to decide whether the Mac is quiet. */
+  async stop(): Promise<void> {
+    this.stopped = true
+    await this.auto?.stop()
+  }
+
   private installationChanged(): void {
+    if (this.stopped) return
     this.fetchNextBuilds()
     this.auto?.builderChanged()
     this.emit({ type: "installation", installation: this.installation() })

@@ -1,0 +1,66 @@
+import { isUtf8 } from "node:buffer"
+import { createHash } from "node:crypto"
+import type { DatabaseSync } from "node:sqlite"
+import { EntrySchema } from "@mako/sessions/entries"
+import { ThreadRefSchema } from "@mako/sessions/thread-schema"
+import { z } from "zod"
+import { RANGE_LAYOUT } from "./journal-append-ranges.js"
+
+/** These rows stay in place. A restore must leave even their order and unknown fields intact. */
+const RETAINED = [
+  "metadata", "options", "progress", "base", "requests", "request_order", "prompted",
+  "harness_turns", "block_appends", "turn_index", "log", "activity",
+] as const
+
+const Header = z.lazy(() => z.object({
+  ref: ThreadRefSchema, start: z.int().nonnegative(), total: z.int().nonnegative(), hasEarlier: z.boolean(),
+  entryRows: z.int().nonnegative(), entries: z.never().optional(),
+}).nullable())
+
+/**
+ * Hash the stored UTF-8, including fields a decoder would drop. Each row is framed by its
+ * index and byte length. Read one at a time, including when a journal spans many turns.
+ */
+function entries(db: DatabaseSync, table: "blocks" | "base_entries") {
+  const columns = db.prepare(`PRAGMA table_xinfo(${table})`).all()
+  if (columns.length !== 2 || columns[0].name !== "id" || columns[1].name !== "value")
+    throw new Error("Unknown journal entry columns")
+  const hash = createHash("sha256").update(table)
+  let rows = 0
+  let bytes = 0
+  for (const row of db.prepare(`SELECT id, typeof(value) AS type, CAST(value AS BLOB) AS data FROM ${table} ORDER BY id`).iterate()) {
+    const data = row.data
+    if (row.id !== rows || row.type !== "text" || !(data instanceof Uint8Array) || !isUtf8(data))
+      throw new Error("Incomplete journal entries")
+    EntrySchema.parse(JSON.parse(Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString()))
+    hash.update(`:${rows}:${data.byteLength}:`).update(data)
+    rows++
+    bytes += data.byteLength
+  }
+  return { rows, bytes, sha256: hash.digest("hex") }
+}
+
+/** A local comparison only. The binding and retained row digests must stay on the owner. */
+export function coldJournalManifest(db: DatabaseSync, binding: string, revision: number) {
+  const schema = db.prepare("SELECT type, name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY name").all()
+  const tables = new Set<string>([...RETAINED, "blocks", "base_entries"])
+  // The optional range table is empty after settlement. Permit only its
+  // exact layout and cleanup triggers and include them in the schema digest.
+  const ordinary = schema.filter(row => !RANGE_LAYOUT.some(sql => row.sql === sql))
+  if (ordinary.length !== tables.size || ordinary.some(row => row.type !== "table" || !tables.has(String(row.name))) ||
+    (ordinary.length !== schema.length && (schema.length !== tables.size + RANGE_LAYOUT.length ||
+      db.prepare("SELECT 1 FROM block_append_ranges LIMIT 1").get())))
+    throw new Error("Unknown journal layout")
+  const header = Header.parse(JSON.parse(String(db.prepare("SELECT value FROM base WHERE id=1").get()?.value)))
+  const retained = createHash("sha256").update(JSON.stringify(schema))
+  for (const table of RETAINED) {
+    retained.update(table)
+    for (const row of db.prepare(`SELECT rowid AS position, * FROM ${table} ORDER BY rowid`).iterate())
+      retained.update(JSON.stringify(row))
+  }
+  const base = entries(db, "base_entries")
+  if (base.rows !== (header?.entryRows ?? 0)) throw new Error("Incomplete or staged journal base")
+  return { version: 1 as const, binding, revision, retained: retained.digest("hex"), base, blocks: entries(db, "blocks") }
+}
+
+export type ColdJournalManifest = ReturnType<typeof coldJournalManifest>

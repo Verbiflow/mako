@@ -257,6 +257,19 @@ The unit expects `mako-host` on its `PATH`: `install.sh` puts it in
 `ln -s "$PWD/packages/host/dist/mako-host.js" ~/.local/bin/mako-host` runs
 that checkout's build, which nothing updates.
 
+Enabling the unit starts it with the user's systemd manager. With lingering
+enabled that happens at boot, even before login. On a crash systemd waits
+five seconds before restarting it. On stop it signals the launcher, which
+passes the signal to the host once so the host can finish cleanup.
+
+Without user systemd, SSH setup starts a background process and uses
+`@reboot` where cron is available. This launcher (`launch --recover`) retries
+a crash after 1, 2, 4, 8 and 16 seconds, then stops. A run lasting 30 seconds
+resets the retry count. A clean quit stays stopped. During a delay,
+`mako-host stop` cancels the pending retry. The first requested
+restart and an update start immediately. Repeated rapid restart requests
+use the same delays, even under a supervisor.
+
 ## How it stays current
 
 Mako's host and the harness builds it pins move forward on every Linux machine
@@ -307,6 +320,10 @@ older image.
 
 `MAKO_HOST_RELEASE_URL` names another manifest (a test's). `mako-host update`
 asks the running host for its update now and says how it stands.
+Only an absent host lets setup switch builds immediately. If the check
+fails, setup leaves the new build staged. For an older host without an
+updater, SSH setup waits for its own stop command to succeed before
+switching builds.
 
 A host from a checkout run by hand has no launcher, so it doesn't update itself
 and says so.
@@ -314,8 +331,8 @@ and says so.
 ## When memory runs out
 
 When agents fill a Linux machine's memory, its kernel ends a process to free
-some. Mako sees to it that it ends an agent's, never the host's, so the
-machine's other Threads go on:
+some. Mako asks the kernel to end an agent's process first so the host can
+keep the machine's other Threads running.
 
 - Every process the host starts asks to be ended first (`oom_score_adj` 800):
   each harness, the tools and builds it runs, a Thread's apps and checks, and
@@ -330,6 +347,15 @@ machine's other Threads go on:
   and Linux stopped Claude Code". What the agent did so far stands, and
   Continue turn picks it up. Mako doesn't continue it by itself, since the
   same work would likely fill the memory again.
+
+A service manager can also give builds and harnesses a separate memory budget.
+Set `MAKO_CHILD_CGROUP` to the absolute path of a cgroup v2 directory under
+`/sys/fs/cgroup/` with its own `memory.max`. The host needs write access to
+`cgroup.procs` there and at the common ancestor of that group and the host's
+group. The host moves each child just after spawn and checks the child group's
+kill counter. Later descendants inherit that group. A child that forks before
+the move can leave that early descendant in the host's group. Without a
+delegated group the host still sets kill scores as above.
 
 The machine's administrator can protect the host further, once, for the user
 it runs as: its user's systemd may then give the host -900, and memory the

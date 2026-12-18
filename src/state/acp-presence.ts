@@ -24,7 +24,7 @@ export interface AcpPresence {
   /** What Mako is starting this Thread for, before the host has recorded it. */
   purpose?: ThreadPurposeKind
   /** `background`: the turn ended and the provider still runs work it will wake on. */
-  status: "starting" | "ready" | "running" | "background" | "needs-permission" | "failed"
+  status: "starting" | "ready" | "running" | "background" | "needs-permission" | "failed" | "closed"
   /** What the session waits on while `background`. */
   background?: number
   /** Where it runs when not on this Mac, in words ("Studio", "a cloud machine"). */
@@ -59,7 +59,7 @@ export interface AcpPresence {
   forkOf?: string
 }
 
-/** One conversation as the rail lists it, or null for a closed one: read from it and its Thread's Fins as they stand (`threadChildren`). */
+/** Read a rail row from the conversation and its Thread's Fins as they stand (`threadChildren`). */
 function presenceOf(state: AcpState, conversation: AcpConversation): AcpPresence | null {
   if (conversation.kind === "starting") {
     const presence: AcpPresence = {
@@ -77,7 +77,10 @@ function presenceOf(state: AcpState, conversation: AcpConversation): AcpPresence
     if (conversation.purpose) presence.purpose = conversation.purpose
     return presence
   }
-  if (conversation.session.status === "closed") return null
+  // A local closed Session has a catalog row. For a remote Session the account listing
+  // is that row. Reading its ended journal does not withdraw it or reopen the harness.
+  const closed = conversation.session.status === "closed"
+  if (closed && !(conversation.accountListed && conversation.elsewhere && conversation.threadId && conversation.sessionId)) return null
   // Listed from another device and not opened here: the account's list says what its ended turn waits on.
   const listedBackground = conversation.session.connection === "hibernated" ? conversation.rail?.background : undefined
   const work = conversationWork(state, conversation) ?? (listedBackground ? { count: listedBackground } : null)
@@ -98,6 +101,7 @@ function presenceOf(state: AcpState, conversation: AcpConversation): AcpPresence
     // row, not a failed one: the send is seconds away. Work paused on a
     // sign-out waits on the person, as a question does.
     status:
+      closed ? "closed" :
       (conversation.permission && conversation.session.status !== "failed") ||
       // Waiting on a person on the device it runs on: they're needed here too.
       Boolean(conversation.waitingOn) ||
@@ -122,7 +126,7 @@ function presenceOf(state: AcpState, conversation: AcpConversation): AcpPresence
   if (conversation.elsewhereKind) presence.elsewhereKind = conversation.elsewhereKind
   if (conversation.placedOn) presence.placedOn = conversation.placedOn
   if (conversation.via) presence.via = conversation.via
-  if (conversation.waitingOn) presence.waitingOn = conversation.waitingOn
+  if (!closed && conversation.waitingOn) presence.waitingOn = conversation.waitingOn
   if (conversation.threadTitle) presence.threadTitle = conversation.threadTitle
   if (conversation.quietSince !== undefined) presence.quietSince = conversation.quietSince
   if (conversation.quietWhy !== undefined) presence.quietWhy = conversation.quietWhy
@@ -141,7 +145,7 @@ function presenceOf(state: AcpState, conversation: AcpConversation): AcpPresence
 const read = new WeakMap<AcpConversation, { children: readonly NativeAgent[]; presence: AcpPresence | null }>()
 
 /**
- * Every open conversation as the rail lists it, newest first. Kept while no conversation's rail facts move
+ * Every conversation with a rail row, newest first. Kept while no conversation's rail facts move
  * (`railDerived`), and built again one conversation at a time: each presence is the object it was while its fields
  * stand, and the list the same array while every one of them does, so a row whose conversation didn't change isn't
  * drawn again.
@@ -220,7 +224,7 @@ export function sameAcpPresence(
 export type SessionOwner = SessionPaths & { worked: number }
 
 /** The native sessions a conversation stands for, by harness, native ID and path. */
-export type SessionPaths = Pick<AcpPresence, "harness" | "nativeId" | "title" | "threadPath" | "nativePaths">
+export type SessionPaths = Pick<AcpPresence, "harness" | "nativeId" | "title" | "threadId" | "sessionId" | "threadPath" | "nativePaths">
 
 /**
  * Every conversation's native sessions, closed ones included: a conversation
@@ -228,9 +232,12 @@ export type SessionPaths = Pick<AcpPresence, "harness" | "nativeId" | "title" | 
  * across harnesses stays one row after the app restarts.
  */
 export const selectSessionOwners = railDerived((state: AcpState): SessionOwner[] =>
-  Object.values(state.conversations).map((conversation) => ({
+  // A followed Session can add a native path after opening. That path only identifies a file on its owner.
+  Object.values(state.conversations).filter((conversation) => !conversation.elsewhere).map((conversation) => ({
     harness: conversation.harness,
     nativeId: conversation.kind === "live" ? conversation.session.nativeId : undefined,
+    threadId: conversation.threadId,
+    sessionId: conversation.sessionId,
     title: conversation.title,
     threadPath: conversation.threadPath,
     nativePaths: conversation.nativePaths,
@@ -247,6 +254,8 @@ export function sameSessionOwners(left: SessionOwner[], right: SessionOwner[]): 
       return (
         candidate?.harness === owner.harness &&
         candidate.nativeId === owner.nativeId &&
+        candidate.threadId === owner.threadId &&
+        candidate.sessionId === owner.sessionId &&
         candidate.title === owner.title &&
         candidate.threadPath === owner.threadPath &&
         candidate.worked === owner.worked &&
@@ -262,17 +271,19 @@ export function sameSessionOwners(left: SessionOwner[], right: SessionOwner[]): 
  */
 export function readsThreadRefs(
   refs: readonly { path: string; harness?: string; nativeId?: string; identity?: string }[]
-): (conversation: Pick<AcpPresence, "harness" | "threadPath" | "nativePaths" | "nativeId">) => boolean {
+): (conversation: Pick<AcpPresence, "harness" | "threadPath" | "nativePaths" | "nativeId" | "elsewhere">) => boolean {
   const paths = new Set(refs.map((ref) => ref.path))
   const identities = new Set(refs.map((ref) => `${ref.harness}:${ref.identity ?? ref.nativeId}`))
-  return (conversation) =>
+  // Sessions shared across devices fold by Session ID. A matching filename or harness ID alone cannot bind one.
+  return (conversation) => !conversation.elsewhere && (
     (conversation.threadPath !== undefined && paths.has(conversation.threadPath)) ||
     (conversation.nativePaths?.some((path) => paths.has(path)) ?? false) ||
     (conversation.nativeId !== undefined && identities.has(`${conversation.harness}:${conversation.nativeId}`))
+  )
 }
 
 /** Preserve native references while choosing one row for an app-owned conversation. */
-export function canonicalThreadRefs<T extends { path: string; harness?: string; nativeId?: string; identity?: string; title?: string }>(
+export function canonicalThreadRefs<T extends { path: string; harness?: string; nativeId?: string; identity?: string; title?: string; threadId?: string; sessionId?: string }>(
   refs: T[],
   conversations: SessionPaths[],
   pinned: string[]
@@ -289,7 +300,8 @@ export function canonicalThreadRefs<T extends { path: string; harness?: string; 
     identityOf.set(ref.path, key)
   }
   const hidden = new Set<string>()
-  const titles = new Map<string, string>()
+  const placed = new Map<string, SessionPaths>()
+  const moved = new Map<string, string>()
   for (const conversation of conversations) {
     // Rows are aliases of a conversation when they share the catalog identity
     // of a row it recorded. Two stores can share a native ID (a Cursor agent
@@ -312,14 +324,17 @@ export function canonicalThreadRefs<T extends { path: string; harness?: string; 
         ? conversation.threadPath
         : aliases[0])
     for (const path of aliases) if (path !== representative) hidden.add(path)
-    // A conversation that moved between sessions keeps its own name: the
-    // store each move wrote titles its file from the replayed first prompt.
-    if (conversation.title && representative && new Set(own).size > 1)
-      titles.set(representative, conversation.title)
+    // The owner publishes the journal's title even after closing. A single visible
+    // file can still have a longer prompt preview or the name from before a move.
+    if (conversation.title && conversation.threadId && conversation.sessionId)
+      placed.set(conversation.sessionId, conversation)
+    else if (conversation.title && representative && new Set(own).size > 1)
+      moved.set(representative, conversation.title)
   }
   return refs.flatMap((ref) => {
     if (hidden.has(ref.path)) return []
-    const title = titles.get(ref.path)
-    return [title ? { ...ref, title } : ref]
+    const owner = ref.sessionId && placed.get(ref.sessionId)
+    const title = owner && owner.threadId === ref.threadId ? owner.title : moved.get(ref.path)
+    return [title && title !== ref.title ? { ...ref, title } : ref]
   })
 }

@@ -166,6 +166,22 @@ async function checkMoveState() {
     assert.equal(w.state().moving.c.move, C)
     assert.equal(w.calls.length, 3)
   })
+  await check("an interrupted check preserves a held move until the owner answers", async (make) => {
+    const held = { kind: "unsettled", reason: "Contact Mako support to recover this move." }
+    const check = deferred()
+    const w = make(() => w.calls.length === 1 ? held : w.calls.length === 2 ? check.promise : { kind: "moved", cloudThread: "fixture-cloud" })
+    await w.api.moveToCloud("c")
+    const first = w.api.checkMoveAgain("c")
+    await w.api.checkMoveAgain("c")
+    assert.equal(w.calls.length, 2)
+    check.reject(new Error("status unavailable"))
+    await first
+    assert.equal(w.state().moving.c.step.reason, held.reason)
+    assert.equal(w.state().moving.c.checking, false)
+    await w.api.checkMoveAgain("c")
+    assert.equal(w.state().moving.c, undefined)
+    assert.equal(new Set(w.calls.map((call) => call[1])).size, 1)
+  })
   await check("known-started status reply settles once without another event", async (make) => {
     let count = 0
     const w = make(() => ++count === 1 ? Promise.reject(new Error("lost reply")) : { kind: "moved", cloudThread: "fixture-cloud" })
@@ -368,7 +384,9 @@ async function checkMoveState() {
       ? "This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac. It can move once that Fin finishes or is stopped."
       : `This Thread leads ${count} Fins that haven't ended, and their reports reach it only on this Mac. It can move once they finish or are stopped.`
     const led = 'This Thread is one of "Ship the importer"\'s Fins. It reports to the Thread that started it on this Mac, so it stays where that Thread is.'
-    // An Apex: the roster alone decides, as it stands, whatever an earlier check said.
+    // A host can verify that every open Fin can report through the account. A new start invalidates the count.
+    assert.equal(treeKept({ fins: fins("idle", "working", "ended") }, { kind: "moves", fins: 2 }), undefined)
+    assert.equal(treeKept({ fins: fins("idle", "working", "ended") }, { kind: "moves", fins: 1 }), leads(2))
     assert.equal(treeKept({ fins: fins("idle", "working", "ended") }, undefined), leads(2))
     assert.equal(treeKept({ fins: fins("idle", "ended") }, known), leads(1))
     assert.equal(treeKept({ fins: fins("ended", "ended") }, undefined), undefined, "its last Fin ended: the offer is back with nothing asked")
@@ -943,6 +961,9 @@ async function checkWindow() {
       window.moveCalls.push({ conversationId, move, options, to })
       if (window.moveCalls.length === 1 && ${JSON.stringify(first)} === 'refusal')
         return { kind: 'kept-here', reason: "The cloud couldn't clone example/private-service: GitHub access is missing for this repository." }
+      if (${JSON.stringify(first)} === 'held') return window.moveCalls.length === 1
+        ? { kind: 'unsettled', reason: 'Contact Mako support to recover this move.' }
+        : { kind: 'moved', cloudThread: 'fixture-cloud' }
       if (window.moveCalls.length === 1 && ${JSON.stringify(first)} === 'lost')
         throw new Error('Fixture connection lost before the move reply arrived.')
       return original(conversationId, move, options, to)
@@ -1096,6 +1117,18 @@ async function checkWindow() {
   await phases("run")
   await until(`document.querySelector('[data-run-place="cloud"]') !== null && !document.querySelector('[data-thread-move]')`, "owner confirms the move after lost reply")
 
+  // A held move gives its recovery instruction in the Thread and checks only the original move.
+  await startThread("")
+  await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")
+  await recordMoves("held")
+  await pressMove()
+  await until(`document.querySelector('[data-thread-move="unsettled"]')?.innerText.includes('Contact Mako support')`, "held move offers recovery")
+  await both("move-recovery", ['[data-thread-move]', '[data-composer]'])
+  assert.equal(await evaluate("window.moveCalls.length"), 1)
+  await clickText('[data-thread-move="unsettled"]', "Check status")
+  await until(`document.querySelector('[data-run-place="cloud"]') !== null && !document.querySelector('[data-thread-move]')`, "the same move was confirmed")
+  assert.equal(await evaluate("window.moveCalls.length === 2 && window.moveCalls[0].move === window.moveCalls[1].move"), true)
+
   // 4d. A private repository Mako's GitHub App can't read is said before anything boots, with the App's page as the one
   // action; once the cloud can clone it, the move goes on by itself, with no Retry pressed.
   await startThread("&move=access")
@@ -1141,6 +1174,8 @@ async function checkWindow() {
   await phases("next")
   await until(`document.querySelector('[data-thread-move="pausing"][data-thread-handoff]') !== null`, "pausing its turn")
   assert.match(await evaluate(`document.querySelector('[data-thread-move]').innerText`), /Handing off to the cloud/)
+  assert.match(await evaluate(`document.querySelector('[data-thread-move]').innerText`), /Saving changes · Resumes automatically/)
+  assert.equal(await evaluate(`document.body.innerText.includes("Continue turn")`), false)
   await both("handoff-pausing", ['[data-thread-move]', '[data-run-place]'])
   await phases("next")
   await until(`document.querySelector('[data-thread-move="handing-over"]') !== null`, "handing its turn over")
@@ -1206,11 +1241,46 @@ async function checkWindow() {
   assert.equal(await evaluate(`document.querySelector('[data-thread-move-offer]').disabled`), true, "an Apex with an open Fin isn't offered a move to press")
   assert.match(await text('[data-thread-move-offer]'), /Move to the cloud[\s\S]*This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac\. It can move once that Fin finishes or is stopped\./)
   await both("tree-keeps-apex", [popover])
+  await escape()
+  await evaluate(`window.mako.threadHarnessCheck = async () => ({kind: "moves", fins: 1, local: [{child: "0a0a0a0a-0000-4000-8000-00000000f1f1", name: "checker"}]}), true`)
+  await click('[data-run-place="local"]')
+  await until(`document.querySelector('[data-fin-move]') !== null`, "a portable Fin")
+  assert.equal(await evaluate(`document.querySelector('[data-thread-move-offer]').disabled`), false)
+  assert.match(await text('[data-fin-move]'), /Fin keeps running where it is/)
+  await both("tree-portable", [popover])
+  assert.equal(await evaluate(`document.querySelector('[data-move-fin]').checked`), false)
+  await click('[data-move-fin]')
+  assert.equal(await evaluate(`document.querySelector('[data-thread-move-offer]').disabled`), true)
+  await both("tree-selected", [popover])
+  await escape()
+  await click('[data-run-place="local"]')
+  await until(`document.querySelector('[data-move-fin]')?.checked === false`, "a fresh selection every time")
   await leads({ kind: "completed" }, { kind: "ended", outcome: "done" })
   await until(`document.querySelector('[data-thread-move-offer]') !== null && !document.querySelector('[data-thread-move-kept]') && document.querySelector('[data-thread-move-offer]').disabled === false`, "the offer back as its last Fin ended")
   assert.equal(await evaluate(`window.moveCalls.length`), 0, "nothing was asked of the host meanwhile")
   assert.equal(await evaluate(`document.querySelector('[data-thread-move-failed]')`), null, "and no notice was raised")
   await escape()
+
+  await leads({ kind: "working" }, { kind: "working" })
+  await click('[data-run-place="local"]')
+  await until(`document.querySelector('[data-move-fin]') && !document.querySelector('[data-places-settling]')`, "a device and a Fin")
+  await click('[data-move-fin]')
+  await click('[data-thread-move-places] [data-place-option="b0a1d2c3-4e5f-4a6b-8c7d-0e1f2a3b4c5d"]')
+  await until(`window.moveCalls.length === 1`, "the explicit selection reached the host")
+  assert.deepEqual(await evaluate("window.moveCalls[0].to.withFins"), ["0a0a0a0a-0000-4000-8000-00000000f1f1"])
+
+  await startThread("")
+  await until(`document.body.innerText.includes('Finished:')`, "the first turn ended")
+  await leads({ kind: "working" }, { kind: "working" })
+  await recordMoves()
+  await evaluate(`window.mako.threadHarnessCheck = async () => ({kind: "moves", fins: 1, local: [{child: "0a0a0a0a-0000-4000-8000-00000000f1f1", name: "checker"}], cloudFins: { centsPerHour: 4, available: 2 }}), true`)
+  await click('[data-run-place="local"]')
+  await until(`document.querySelector('[data-move-fin]') !== null`, "the cloud selection")
+  await click('[data-move-fin]')
+  assert.match(await text('[data-thread-move-offer]'), /2 cloud machines.*0\.08 per hour/)
+  await click('[data-thread-move-offer]')
+  await until(`window.moveCalls.length === 1`, "the selected Fin goes with its parent")
+  assert.deepEqual(await evaluate("window.moveCalls[0].to"), { cloud: true, withFins: ["0a0a0a0a-0000-4000-8000-00000000f1f1"], centsPerHour: 4 })
 
   // 13. The project the Thread's worktree was made from isn't on this Mac: the way back is refused before the cloud is
   // asked, the strip says so and offers the folder it moved to; chosen, the Thread comes back.
@@ -1323,6 +1393,7 @@ async function checkWindow() {
   await weighed(box, "build-box weighed")
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(placeRow(box))}).getAttribute('aria-disabled')`), null, "build-box can take it")
   assert.match(await text(placeRow(box)), /build-box[\s\S]*every session go to build-box/)
+  assert.match(await text(placeRow(box)), /Variable access unverified/, "the destination and its variable access are both named")
   const listed = await evaluate(`[...document.querySelectorAll('[data-thread-move-places] [data-place-option]')].map((node) => [node.innerText.split('\\n')[0], node.getAttribute('aria-disabled') === 'true'])`)
   assert.deepEqual(listed.find(([name]) => name === "nas"), ["nas", true], "a device behind on Mako is listed and can't be chosen")
   assert.deepEqual(listed.find(([name]) => name === "gpu-rig"), ["gpu-rig", true], "nor can a quiet one")
@@ -1357,10 +1428,25 @@ async function checkWindow() {
   await recordMoves("refusal")
   await click('[data-run-place="local"]')
   await weighed(box, "build-box weighed again")
+  await evaluate(`(() => {
+    const move = window.mako.threadMove
+    window.mako.threadMove = (...args) => {
+      const reply = move(...args)
+      return new Promise(resolve => { window.finishDeviceMove = () => resolve(reply) })
+    }
+    return true
+  })()`)
   await click(placeRow(box))
   await until(`window.moveCalls.length === 1`, "the move asked")
   assert.deepEqual(await evaluate("window.moveCalls[0].to"), { device: box, name: "build-box" }, "to build-box, by its device and its name")
   assert.equal(await evaluate("window.moveCalls[0].options ?? null"), null, "a quiet Thread isn't handed off")
+
+  await until(`document.querySelector('[data-run-place="local"]')?.disabled === true`, "the move in progress")
+  assert.deepEqual(await evaluate(`(() => {
+    const button = document.querySelector('[data-run-place="local"]')
+    return [button.title, button.getAttribute('aria-label')]
+  })()`), ["Moving to build-box", "Moving to build-box"], "the chip and its accessible name agree with the destination")
+  await evaluate("window.finishDeviceMove(), true")
 
   // 16b. Nothing in the popover moves once it's drawn. It opens with the account's devices listed, and each device's
   // words, "Checking…" and then its answer however long, sit in a slot of their own: the cloud's row stays where it was
@@ -1430,6 +1516,22 @@ async function checkWindow() {
   await click(placeRow("here"))
   await until(`window.moveCalls.length === 1`, "the move asked")
   assert.deepEqual(await evaluate("window.moveCalls[0].to"), { device: "d1", name: "Ada's MacBook Pro" }, "asked of build-box, to this Mac")
+  assert.equal(await evaluate("window.moveCalls[0].options"), undefined, "a move between turns asks for no pause")
+
+  // The device weighs the move as a handoff. While a turn is running it needs that same request to carry it out.
+  await evaluate(`import('/src/state/acp-state.ts').then(({ acpStore, updateAcpConversation }) => {
+    updateAcpConversation(acpStore.get().activeKey, (conversation) => ({ ...conversation, session: { ...conversation.session, status: "running", connection: "connected" } }))
+    return true
+  })`)
+  await recordMoves("refusal")
+  await click('button[data-run-place="device"]')
+  await weighed("here", "this Mac weighed during a turn")
+  assert.match(await text("[data-place-picker]"), /pauses this turn and resumes it there/)
+  await both("device-thread-handoff", ['[data-place-picker]', '[data-run-place]'])
+  await click(placeRow("here"))
+  await until(`window.moveCalls.length === 1`, "the handoff asked")
+  assert.deepEqual(await evaluate("window.moveCalls[0].options"), { why: "asked" })
+  assert.deepEqual(await evaluate("window.moveCalls[0].to"), { device: "d1", name: "Ada's MacBook Pro" })
 
   // 7. Settings: handing off as this Mac sleeps, and what quitting does while agents work.
   await evaluate(`window.dispatchEvent(new CustomEvent("mako:settings", { detail: "account" })), true`)

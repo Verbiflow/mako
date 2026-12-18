@@ -5,12 +5,13 @@ import { MultiFileDiff, Virtualizer } from "@pierre/diffs/react"
 import type { SelectedLineRange } from "@pierre/diffs"
 import { Action, Blank, IconAction, MendLine } from "@/components/ui/kit"
 import { causeText, mend, type Mend } from "@/lib/mend"
-import { useWorkspaceTransition } from "@/state/workspace-transition"
+import { selectedCheckout, useWorkspaceGit } from "@/components/stage/workspace-git"
 import { CommitBox } from "@/components/inspector/commit-box"
 import { Annotation, GutterAdd, ReviewBar } from "@/components/inspector/review"
 import { PickedDiffLines } from "@/components/inspector/diff-line-pick"
-import { fileDiffOf } from "@/lib/git-file-diff"
+import { draftRevision, fileDiffOf } from "@/lib/git-file-diff"
 import { isPickEnd, pickEnd, workspacePath } from "@/lib/line-comments"
+import { matchingDrafts } from "@/state/review-drafts"
 import { review, useReview } from "@/state/review"
 import { PullRequestCard } from "@/components/inspector/pull-request"
 import { WorktreeReview } from "@/components/inspector/worktree-review"
@@ -26,7 +27,7 @@ import { ChangeList } from "@/components/inspector/change-list"
 import { FoldedTests } from "@/components/inspector/folded-tests"
 import { ReviewStream } from "@/components/inspector/review-stream"
 import { requestedTurn, useReviewScope } from "@/state/review-scope"
-import { useCommentOwner } from "@/components/inspector/comment-target"
+import { useReviewComments, useDraftView } from "@/components/inspector/comment-target"
 import { DIFF_THEME } from "@/lib/diff-theme"
 import { HighlightPool } from "@/lib/highlight-pool"
 import { buildFileTree, type TreeRow } from "@/lib/file-tree"
@@ -78,18 +79,22 @@ const TREE_INDENT = 10
 const FLAT_LIMIT = 12
 
 export function ChangesPanel() {
-  const focus = useWorkspaceFocus()
-  const transition = useWorkspaceTransition((state) => state)
-  const snapshot = useSession((state) => state.git)
-  if (transition.kind === "failed") return <div role="alert" className="p-4 text-ui"><p>{transition.message}</p><Action onClick={() => void actions.openWorkspace(transition.cwd)}>Retry project</Action></div>
-  if (transition.kind === "loading" || !focus.ready || !snapshot || (focus.cwd && snapshot.cwd !== focus.cwd)) {
+  const { focus, transition, snapshot, failure, held } = useWorkspaceGit()
+  if (held || focus.off) return <Blank title="Changes unavailable" body="Check the connection notice in this Thread before refreshing Changes." />
+  if (!focus.cwd && focus.elsewhere) return <Blank title="Folder unavailable" body="Reopen this Thread once its computer shares the project." />
+  if (transition.kind === "failed") return <div role="alert" className="p-4 text-ui"><p>{transition.message}</p><Action onClick={() => void actions.openWorkspace(transition.cwd, focus.elsewhere)}>Retry project</Action></div>
+  if (transition.kind === "ready" && focus.ready && failure) return <MendLine mend={failure} className="p-3" />
+  if (!snapshot) {
     const cwd = transition.kind === "loading" ? transition.cwd : focus.cwd
     return <GitLoading label={`Reading changes${cwd ? ` in ${cwd.split(/[\\/]/).filter(Boolean).at(-1)}` : ""}`} />
   }
+  if (!snapshot.repositories?.length && (snapshot.root ? !selectedCheckout(snapshot) : focus.elsewhere || snapshot.discoveryLimited))
+    return <Blank title="No repository available" body="Refresh to check this folder for a Git repository." action={<Action onClick={() => void actions.refreshGit()}>Refresh changes</Action>} />
   return <RepositoryChanges key={`${focus.identity}:${snapshot.cwd}`} snapshot={snapshot} />
 }
 
 function RepositoryChanges({ snapshot }: { snapshot: GitStatus }) {
+  const { peer } = useWorkspaceFocus()
   // The Review stream fills the open repository; the Files tree fits its rows.
   const grow = usePrefs((prefs) => prefs.changesView) === "review" ? "flex-1" : "shrink"
   const [collapsed, setCollapsed] = useState(false)
@@ -112,16 +117,20 @@ function RepositoryChanges({ snapshot }: { snapshot: GitStatus }) {
       <div className="min-h-0 flex-1"><WorkspaceChanges key={snapshot.root ?? snapshot.cwd} /></div>
     </div>
   )
-  const activeRoot = pending ?? snapshot.root
+  const selected = selectedCheckout(snapshot)
+  const activeRoot = snapshot.root
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex min-h-0 flex-1 flex-col">
         {snapshot.repositories.map((repository) => {
-          const expanded = activeRoot === repository.root && !collapsed
+          const current = activeRoot === repository.root
+          const expanded = current && !collapsed
+          const label = current ? selected?.label : repository.unavailable ? undefined : repository.branch ?? "Detached HEAD"
+          const description = `${repository.label} · ${label ?? "Unavailable"} · ${repository.root}`
           return (
             <section key={repository.root} className={cn("flex min-h-0 flex-col", expanded ? grow : "shrink-0")}>
-              <button type="button" aria-label={repository.label} aria-expanded={expanded}
-                disabled={Boolean(pending)} title={repository.root}
+              <button type="button" aria-label={repository.label} aria-description={description} aria-current={current || undefined} aria-expanded={expanded}
+                disabled={Boolean(pending)} title={description}
                 className="pressable group flex h-8 w-full shrink-0 items-center gap-2 px-2.5 text-left transition-colors duration-100 hover:bg-fill-hover disabled:cursor-wait"
                 onClick={() => {
                   if (repository.root === snapshot.root) setCollapsed((value) => !value)
@@ -132,16 +141,16 @@ function RepositoryChanges({ snapshot }: { snapshot: GitStatus }) {
                 {/* Expanded, the Files header below counts them. */}
                 {!expanded && repository.changes ? <span className="tabular shrink-0 rounded-full bg-foreground/[0.07] px-1.5 text-label leading-4 text-muted-foreground">{repository.changes}</span> : null}
                 <span className="flex-1" />
-                {repository.unavailable ? <span className="truncate text-label text-faint">Unavailable</span> : (
+                {!label ? <span className="truncate text-label text-faint">Unavailable</span> : (
                   <span className="flex min-w-0 items-center gap-1 text-label text-faint">
                     <GitBranchIcon className="size-3 shrink-0" />
-                    <span className="truncate">{repository.branch ?? "Detached HEAD"}</span>
+                    <span className="truncate">{label}</span>
                   </span>
                 )}
               </button>
               {expanded ? (
                 <div role="region" aria-label={`Changes in ${repository.label}`} className={cn("flex min-h-0 flex-col", grow)}>
-                  {pending ? <GitLoading label={`Reading changes in ${repository.label}`} /> : <WorkspaceChanges key={snapshot.root} inline />}
+                  {pending ? <GitLoading label="Switching repositories" /> : selected ? <WorkspaceChanges key={snapshot.root} inline /> : null}
                 </div>
               ) : null}
             </section>
@@ -150,10 +159,10 @@ function RepositoryChanges({ snapshot }: { snapshot: GitStatus }) {
         {snapshot.discoveryLimited ? <p className="px-2.5 py-2 text-label text-faint">Some folders could not be scanned. Open a more specific folder to find additional repositories.</p> : null}
         {failure ? <MendLine mend={failure} className="px-2.5 py-2" /> : null}
       </div>
-      <fieldset disabled={Boolean(pending)} className="min-w-0 shrink-0 border-0 p-0">
+      {peer || !selected ? null : <fieldset disabled={Boolean(pending)} className="min-w-0 shrink-0 border-0 p-0">
         <CommitBox key={snapshot.root} staged={snapshot.files.filter((file) => file.staged).length} total={snapshot.files.length} />
         <PullRequestCard />
-      </fieldset>
+      </fieldset>}
     </div>
   )
 }
@@ -165,6 +174,7 @@ function RepositoryChanges({ snapshot }: { snapshot: GitStatus }) {
  */
 function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
   const git = useSession((state) => state.git)
+  const { peer } = useWorkspaceFocus()
   const workspace = git?.root ?? git?.cwd ?? ""
   const collapsed = usePrefs((prefs) => prefs.collapsedDirs)
   const selectedDiffs = usePrefs((prefs) => prefs.selectedDiffs)
@@ -187,7 +197,8 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
   const diffStyle = usePrefs((prefs) => prefs.diffStyle)
   const wrapDiff = usePrefs((prefs) => prefs.wrapDiff)
   const selected = git?.root ? selectedDiffs[git.root] : undefined
-  const [diff, setDiff] = useState<GitDiff>()
+  const [read, setRead] = useState<{ status: typeof git; diff: GitDiff }>()
+  const diff = read?.status === git ? read?.diff : undefined
 
   const filesView = usePrefs((prefs) => prefs.filesView)
   // Test files folded out of the list when the person keeps them so: the header still counts and stages every file.
@@ -212,15 +223,15 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
     void gitActions
       .diff(path)
       .then((next) => {
-        if (!cancelled) setDiff(next)
+        if (!cancelled) setRead({ status: git, diff: next })
       })
       .catch(() => {
-        if (!cancelled) setDiff({ path, binary: false, oldFile: null, newFile: null })
+        if (!cancelled) setRead({ status: git, diff: { path, binary: false, oldFile: null, newFile: null } })
       })
     return () => {
       cancelled = true
     }
-  }, [path])
+  }, [git, path])
 
   // Commits open on the center stage, over the chat — the inspector's pane
   // is a few hundred pixels wide, fine for glancing at the working tree and
@@ -282,28 +293,30 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
     [git?.root]
   )
 
-  const allComments = useReview((state) => state.comments)
-  const draft = useReview((state) => state.draft)
-  const owner = useCommentOwner(workspace)
-  // Lines picked in the open diff, until they are added or let go.
-  const [picked, setPicked] = useState<{ path: string; range: SelectedLineRange } | null>(null)
-  const pickedRange = picked && picked.path === path ? picked.range : null
-  const pathRef = useRef(path)
-  useEffect(() => {
-    pathRef.current = path
-  }, [path])
+  const drafts = useReview((state) => state.drafts)
+  const { owner, comments: allComments } = useReviewComments(workspace)
+  const view = useDraftView(owner, workspace, git?.head)
+  const pick = useReview((state) => state.picks.get(view))
+  const commentsHere = allComments.some((comment) => comment.path === path)
+  const needsDiff = pick?.id === path || commentsHere || drafts.some((draft) => draft.view === view && draft.anchor.path === path)
+  const pickedDiff = useMemo(() => needsDiff && ready ? fileDiffOf(diff) : null, [needsDiff, ready, diff])
+  const revision = pickedDiff && draftRevision(pickedDiff)
+  const pickedRange = pick && pick.id === path && pick.revision === revision ? pick.range : null
+  const editing = useMemo(() => path && revision ? { view, revision, drafts: matchingDrafts(drafts, view, path, revision) } : undefined, [drafts, view, path, revision])
   const onLineSelectionEnd = useCallback((range: SelectedLineRange | null) => {
-    const current = pathRef.current
-    setPicked(range && current ? { path: current, range } : null)
-  }, [])
-  const pickedDiff = useMemo(() => (pickedRange && diff && diff.path === path ? fileDiffOf(diff) : null), [diff, path, pickedRange])
+    if (!range) review.pick(view, null)
+    else if (ready && path) {
+      const parsed = fileDiffOf(diff)
+      if (parsed) review.pick(view, { id: path, range, revision: draftRevision(parsed) })
+    }
+  }, [diff, path, ready, view])
   const comments = useMemo(
     () =>
       allComments.filter(
         (comment) =>
-          comment.workspace === workspace && comment.path === path
+          comment.path === path
       ),
-    [allComments, path, workspace]
+    [allComments, path]
   )
 
   /**
@@ -323,18 +336,13 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
       list.push({ lineNumber: line, side })
     }
     for (const comment of comments) add(comment.line, comment.side)
-    if (
-      draft &&
-      draft.workspace === workspace &&
-      draft.path === path
-    )
-      add(draft.line, draft.side)
+    for (const { anchor } of editing?.drafts ?? []) add(anchor.line, anchor.side)
     if (pickedRange) {
       const end = pickEnd(pickedRange)
       add(end.lineNumber, end.side)
     }
     return list
-  }, [comments, draft, path, pickedRange, workspace])
+  }, [comments, editing, pickedRange])
 
   const toggleDir = useCallback((key: string) => {
     // Read through the store rather than the hook value so the callback stays
@@ -402,7 +410,7 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
   if (files.length === 0 && !reviewingTurn) {
     return (
       <div className={cn("flex min-h-0 flex-col", inline ? "shrink" : "h-full")}>
-        <WorktreeReview />
+        {peer ? null : <WorktreeReview />}
         {/* A clean tree is exactly when history is the interesting part: the branch opens it. */}
         {git?.root ? <ChangesHeader files={files} staged={0} staging={false} onPickFile={pickCommitFile} onPickCommit={pickCommit} /> : null}
         <div className="min-h-0 flex-1">
@@ -410,7 +418,7 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
             <Blank
               icon={<CheckCircle2Icon />}
               title="Working tree is clean"
-              body={`Nothing has changed on ${git.branch ?? "this branch"}. Edits appear here as the agent makes them.`}
+              body="No uncommitted changes."
             />
           ) : (
             <StartRepository />
@@ -418,8 +426,8 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
         </div>
         {/* Still here on a clean tree — a branch you have finished committing
             is exactly when you want to open the pull request. */}
-        {!inline && git?.root ? <CommitBox staged={0} total={0} /> : null}
-        {!inline ? <PullRequestCard /> : null}
+        {!inline && !peer && git?.root ? <CommitBox staged={0} total={0} /> : null}
+        {!inline && !peer ? <PullRequestCard /> : null}
       </div>
     )
   }
@@ -427,20 +435,20 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
   if (layout === "review" || reviewingTurn) {
     return (
       <div className={cn("flex min-h-0 flex-col", inline ? "flex-1" : "h-full")}>
-        <WorktreeReview />
+        {peer ? null : <WorktreeReview />}
         {/* The stream counts its own files; the line above it is only the branch, its history and push. */}
         <ChangesHeader files={files} staged={staged} staging={staging} counts={false} onPickFile={pickCommitFile} onPickCommit={pickCommit} />
-        <ReviewStream files={files} workspace={workspace} staged={staged} onReviewInCenter={openWorkingTree} />
-        <ReviewBar workspace={workspace} />
-        {!inline ? <CommitBox staged={staged} total={files.length} /> : null}
-        {!inline ? <PullRequestCard /> : null}
+        <ReviewStream away={peer} files={files} workspace={workspace} staged={staged} onReviewInCenter={openWorkingTree} />
+        {peer ? null : <ReviewBar workspace={workspace} />}
+        {!inline && !peer ? <CommitBox staged={staged} total={files.length} /> : null}
+        {!inline && !peer ? <PullRequestCard /> : null}
       </div>
     )
   }
 
   return (
     <div className={cn("flex min-h-0 flex-col", inline ? "shrink" : "h-full")}>
-      <WorktreeReview />
+      {peer ? null : <WorktreeReview />}
       <ChangesHeader files={files} staged={staged} staging={staging} onStageAll={() => void stagePaths(files.map((file) => file.path), staged !== files.length)} onExpand={openWorkingTree} onPickFile={pickCommitFile} onPickCommit={pickCommit} />
 
       <ChangeList rows={flat ? flatRows(listed.shown) : rows} compact={showDiff} fitContent={inline && !showDiff} renderRow={(row) => row.kind === "dir" ? (
@@ -521,18 +529,18 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
                 lineAnnotations={annotations}
                 renderAnnotation={(annotation) => (
                   <Annotation
-                    workspace={workspace}
-                    path={path ?? ""}
+                    editing={editing}
                     line={annotation.lineNumber}
                     side={annotation.side}
                     comments={comments}
                     selection={pickedRange && path && isPickEnd(pickedRange, annotation) ? (
                       <PickedDiffLines
+                        draft={pick?.field}
                         path={workspacePath(`${workspace}/${path}`, store.get().meta?.cwd)}
                         base="HEAD"
                         diff={pickedDiff}
                         range={pickedRange}
-                        onDone={() => setPicked(null)}
+                        onDone={() => review.pick(view, null)}
                       />
                     ) : undefined}
                   />
@@ -542,7 +550,9 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
                     onClick={() => {
                       const hovered = getHoveredLine()
                       if (!hovered || !path) return
-                      setPicked(null)
+                      review.pick(view, null)
+                      const parsed = fileDiffOf(diff)
+                      if (!parsed) return
                       review.start({
                         owner,
                         workspace,
@@ -551,7 +561,7 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
                         side: hovered.side,
                         code: lineAt(diff, hovered.lineNumber, hovered.side),
                         base: "HEAD",
-                      })
+                      }, view, draftRevision(parsed))
                     }}
                   />
                 )}
@@ -563,9 +573,9 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
         </div>
       ) : null}
 
-      <ReviewBar workspace={workspace} />
-      {!inline ? <CommitBox staged={staged} total={files.length} /> : null}
-      {!inline ? <PullRequestCard /> : null}
+      {peer ? null : <ReviewBar workspace={workspace} />}
+      {!inline && !peer ? <CommitBox staged={staged} total={files.length} /> : null}
+      {!inline && !peer ? <PullRequestCard /> : null}
     </div>
   )
 }
@@ -588,6 +598,7 @@ function StageCell({
   busy: boolean
   onToggle: () => void
 }) {
+  if (useWorkspaceFocus().peer) return mark ? <span className={mark.tone} title={mark.title}>{mark.glyph}</span> : null
   const shown = state !== "off" || busy
   return (
     <span className="relative flex size-6 shrink-0 items-center justify-center">
@@ -700,6 +711,7 @@ function DirRow({
 
 /** Shown on the row's hover or focus, as VS Code's is; the dialog it opens says what goes. */
 function DiscardAction({ label, onDiscard }: { label: string; onDiscard: () => void }) {
+  if (useWorkspaceFocus().peer) return null
   return (
     <IconAction label={label} size="xs" onClick={onDiscard} className="hidden text-faint group-hover:flex group-focus-within:flex focus-visible:flex">
       <Undo2Icon />
@@ -803,6 +815,7 @@ function ChangesHeader({ files, staged, staging, counts = true, onStageAll, onEx
     }
   }, [files])
   const sentence = `${files.length} ${files.length === 1 ? "change" : "changes"}${staged > 0 ? ` · ${staged} staged` : ""}`
+  const { peer } = useWorkspaceFocus()
   const actions = counts && files.length > 0 && onStageAll && onExpand
   return (
     <div data-changes-header className="group/head flex h-9 shrink-0 items-center gap-1 pr-2 pl-2 text-label">
@@ -810,9 +823,9 @@ function ChangesHeader({ files, staged, staging, counts = true, onStageAll, onEx
       <span className="flex-1" />
       {actions ? (
         <span className="hidden items-center text-faint group-hover/head:flex group-focus-within/head:flex">
-          <IconAction label={staged === files.length ? "Unstage everything" : "Stage everything"} size="xs" onClick={onStageAll}>
+          {peer ? null : <IconAction label={staged === files.length ? "Unstage everything" : "Stage everything"} size="xs" onClick={onStageAll}>
             {staged === files.length ? <MinusIcon /> : <PlusIcon />}
-          </IconAction>
+          </IconAction>}
           <IconAction label="Review every change" size="xs" onClick={onExpand}>
             <Maximize2Icon />
           </IconAction>
@@ -877,13 +890,8 @@ function BranchChip({ onPickFile, onPickCommit }: {
   onPickFile: (hash: string, path: string) => void
   onPickCommit: (hash: string, subject: string) => void
 }) {
-  const branch = useSession((state) => state.git?.branch)
-  const ahead = useSession((state) => state.git?.ahead ?? 0)
-  const behind = useSession((state) => state.git?.behind ?? 0)
-  const head = useSession((state) => Boolean(state.git?.head))
-  const root = useSession((state) => state.git?.root)
-  // Several repositories share the panel, so the chip names the one it is about.
-  const named = useSession((state) => Boolean(state.git?.repositories?.length))
+  const git = useSession(state => state.git)
+  const { peer, device } = useWorkspaceFocus()
   const [open, setOpen] = useState(false)
   const pickFile = useCallback((hash: string, path: string) => {
     setOpen(false)
@@ -893,10 +901,13 @@ function BranchChip({ onPickFile, onPickCommit }: {
     setOpen(false)
     onPickCommit(hash, subject)
   }, [onPickCommit])
-  if (!root) return null
-  const name = branch ?? "Detached HEAD"
-  const repository = root.split("/").filter(Boolean).at(-1)
-  const spoken = [`Branch ${name}`, ahead ? `${ahead} not pushed` : "", behind ? `${behind} incoming` : ""].filter(Boolean).join(", ")
+  const selected = git && selectedCheckout(git)
+  if (!selected || !git) return null
+  const { root, branch, label, repository, ahead, behind } = selected
+  const tracking = !git.upstream ? "No upstream" : ahead || behind
+    ? [ahead ? `${ahead} to push` : "", behind ? `${behind} incoming` : ""].filter(Boolean).join(" · ")
+    : "Up to date"
+  const spoken = [device, repository, label, branch && tracking, peer || !branch ? "History" : "History and Git actions"].filter(Boolean).join(" · ")
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -905,11 +916,11 @@ function BranchChip({ onPickFile, onPickCommit }: {
           data-branch-chip
           data-repository={root}
           aria-label={spoken}
-          title={`${named ? `${repository} · ` : ""}${name} — history and push`}
+          title={spoken}
           className="pressable flex h-7 min-w-0 items-center gap-1.5 px-1.5 text-label text-muted-foreground transition-colors duration-100 hover:bg-fill-hover hover:text-foreground aria-expanded:bg-raised aria-expanded:text-foreground"
         >
           <GitBranchIcon className="size-3.5 shrink-0 text-faint" />
-          <span className="min-w-0 truncate">{name}</span>
+          <span className="min-w-0 truncate">{label}</span>
           {ahead > 0 ? <span className="tabular flex shrink-0 items-center text-faint"><ArrowUpIcon className="size-3" />{ahead}</span> : null}
           {behind > 0 ? <span className="tabular flex shrink-0 items-center text-faint"><ArrowDownIcon className="size-3" />{behind}</span> : null}
         </button>
@@ -918,9 +929,9 @@ function BranchChip({ onPickFile, onPickCommit }: {
         {branch ? (
           <div data-git-actions data-repository={root} className="flex h-10 items-center gap-2 pr-1.5 pl-3">
             <span className="tabular min-w-0 flex-1 truncate text-label text-faint">
-              {ahead > 0 ? `${ahead} not pushed` : behind > 0 ? `${behind} incoming` : "Up to date"}
+              {tracking}
             </span>
-            {head ? <GitActionControl cwd={root} branch={branch} /> : null}
+            {git.head && !peer ? <GitActionControl cwd={root} branch={branch} /> : null}
           </div>
         ) : null}
         <div className="max-h-80 overflow-y-auto overscroll-contain">

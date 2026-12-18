@@ -909,7 +909,8 @@ and at most 1280×800 device pixels (an enlarged preview, a panel) and the
 machine's one-minute load is under half its cores, kept until it passes three
 quarters; 30 for a card, above 1280×800, or on a busy machine. A change
 restarts the capture at its rate, at most once every five seconds, since each
-costs the viewers a key frame. No client changes: the box they already send
+costs the viewers a key frame. A change those five seconds hold back is made
+the moment they end. No client changes: the box they already send
 says how closely they look.
 
 Measured on a staging cloud machine (2 vCPU Xeon at 2.6 GHz, no GPU) with
@@ -988,8 +989,9 @@ pace the other's. So the host keeps its own screencast while the frame server
 runs one: it still feeds recordings and remote video, it holds the tab's
 focus emulation, it gives a new window its first picture and a boxless read
 its full-size frame, and its per-frame authorisation ends the preview at the
-first frame after the turn pauses. Its frames are viewer-sized and cost the
-host little; none of them waits for a window any more.
+first frame after the turn pauses. None of its frames waits for a window any
+more, and since December 11 the preview's share of it is a thumbnail while the
+cast runs (below).
 
 `audit-control-preview.mjs --shared-host --direct=<port>` against a scratch
 Chrome for Testing started with `--remote-debugging-port` (1080p animating
@@ -1080,3 +1082,274 @@ host's own full frame again, read after the fixture stopped: 47.1 dB, mean
 difference 0.76, in each of three runs, where the frame kept from before scored
 22.5 dB. The rate is unchanged: 59.2 and 59.1 fps idle (gaps p95 21 and 20 ms),
 59.1 fps with the host's thread held 80% of the time (gaps p95 23 ms).
+
+## Which picture survives a pause
+
+The host keeps a last view only for the same source. A browser preview follows
+the binding, browser, tab, connection generation and lease. A native preview
+follows the process and window IDs. When the source changes, even under the
+same label, the host clears the frame, drops unfinished thumbnails and wakes
+held readers. If the new stream has no frame after the 500 ms wait, the read
+returns an empty frame. An observation can carry the new source's first image,
+so the host checks the source before it starts making that thumbnail.
+
+A status update without a bound tab or window leaves the current picture and
+its label together. The host cannot distinguish two native windows if both
+their IDs and their label are reused without an intervening change.
+
+## December 10: the Mac helper's memory, its pipeline and its first frame
+
+The control media baseline (`docs/public-audits/2026-12-10/control-perf/media-baseline.md`) found three things wrong
+with the Mac helper's `frames` mode. Its resident memory grew with every picture it was sent: 2.3–3.4 GB in a 25 s
+recording, 4.5 GB in 10 s of raw 1080p frames, where the Linux helper stays under 61 MB. VideoToolbox took 12.8 ms
+a 1080p recording frame. And live video's first frame took 0.6–1.06 s, against 58–81 ms on Linux.
+
+**Memory.** The helper read its input on a thread of its own with `FileHandle.availableData`, which returns an
+autoreleased buffer, and that thread had no autorelease pool to drain. Every byte ever read stayed alive until the
+helper exited. Ten seconds of raw 1920×1080 at 60 fps is 600 pictures of 6.2 MB, 3.7 GB, which is what the helper
+held. The input is now read with `read(2)` into one buffer per command, freed once its picture is encoded, inside an
+autorelease pool. Every queue drains its pool after each item, and pictures go into pooled IOSurface pixel buffers
+instead of a new one each. A 60 s 1920×1080 60 fps recording now peaks at 62 MB, and raw 1080p60 input stays at
+63 MB from its first second to its last.
+
+**Pipeline.** A picture used to be read, drawn and handed to VideoToolbox on the input's thread, so the next one
+waited in the pipe until all of that was done. Now each stage runs on its own queue: the input, `decode` (a JPEG
+drawn, or raw RGB rearranged into BGRA by vImage, which gives the same bytes as the CoreGraphics draw at a tenth of
+the cost) and `work` (the encoder, which submits and returns while the media engine encodes). Commands pass through
+the same two queues, so they stay in order behind the pictures before them. At most three pictures are read and not
+yet handed to VideoToolbox. Past that the input isn't read, and the writer skips its slot as it does with a busy
+Linux helper. The count ends at the hand-over, not at the encoded unit: a real-time session may hold a frame until
+more arrive, and counting held frames stopped the input that would bring them (a recording then ended with "Video
+encoder stopped consuming frames" in 5 of 20 runs).
+
+Sessions stay real time, recordings' too. Without real time the media engine encoded a 1920×1080 recording frame in
+6.3 ms against 11.8, and a 1280×800 one in 3.7 against 7.1, which looked like a free halving. On the desk, under
+load averages of 9 to 33 with its preview and a recording running (`audit-control-preview.mjs --recording`), it
+wasn't. One run's encode p95 reached 46 ms, against at most 27 ms in real time. In three rounds alternating the two
+with main's helper, recordings kept 37–51 encoded frames a second without real time, 46–57 with it, and 46–57 with
+main's helper. With pictures pipelined, the encoder's time per frame isn't what limits a recording: the host's drawing
+and its worker are.
+
+**First frame.** VideoToolbox takes 0.3–1 s to make a process's first low-latency session and about 90 ms for its
+first ordinary hardware session. Every later session, at any size, takes about a millisecond. Live video starts a
+helper on the screencast's first frame, so the whole cost came before its first unit. The helper now starts both
+sessions as soon as it knows the size (the viewers' box for `frames`, the capture's size for a window or display),
+off the work queue. The ordinary hardware session encodes the pictures that come before the low-latency one is ready,
+at the same bitrate. The first picture after that switches to the low-latency session with a key frame, whose avcC a
+viewer reconfigures to as it does at any key frame. From spawn to first unit the helper now takes 126 ms at
+1280×800 and 129 ms at 1920×1080 (p50 of 8), down from 378 and 380. What's left is the ordinary session's creation
+and its 26 ms first encode. Hardware is still required for both.
+
+The baseline's encode-only bench (`bench-video-helper-encode.mjs`) counts its own Node process in the helper's
+group, because its JSON argument contains the helper's path. Its process sampler also calls `ps -A` synchronously
+every 500 ms, which holds Node's event loop and skips slots on its own. Without the sampler, 1080p60 JPEG input
+skipped 34 of 602 slots with the old helper and none with this one, and raw 1080p60 input skipped 6 and 5.
+
+## December 11: recordings composed in the video helper
+
+A browser recording's worker decoded every screencast JPEG with sharp, resized it into the video (and again into the
+zoomed window while zoom ran), drew the pointer, ripple and key hint over it, and piped 6 MB of RGB a frame at 1080p
+to the helper. On a Mac that was 0.63–0.65 of a core on the host at 1080p60. Now the host sends the JPEG as it came
+and the helper composes the picture before it encodes.
+
+**What moved.** The host still decides everything about the look. `layoutRecordingFrame` (`recording-render.ts`)
+works out the canvas (the page fit into the video, larger while zoomed), the window kept from it, and each sprite and
+where it goes, from the same motion and the same rasterized art as before. The worker registers each sprite with the
+helper once (`'S'`: an id and premultiplied pixels; `'X'` when it's evicted from a 48 MB budget), and per picture
+sends a format 3 `'F'`: the size, the ground colour, the canvas and window, the sprite ids and places in drawing
+order, and the JPEG, or no JPEG when the page is the one it last sent. A picture that only holds the last one is a
+13-byte format 4. The helper (`native/video-composite/composite.c`, shared by the Mac and Linux helpers) decodes the
+JPEG, scales it into the canvas, fills the bars, and blends the sprites in order. It never draws, eases or moves a
+pointer. `native/video-composite/composite.h` documents the commands.
+
+**Same pixels.** Each step copies what sharp did, so that the two paths stay interchangeable:
+
+- Decode. On a Mac, VideoToolbox decodes a baseline 4:2:0 JPEG to full-range planes, and the helper upsamples and
+  converts them with libjpeg's fancy upsampling and its fixed-point colour conversion. Any other JPEG goes through
+  ImageIO. On Linux, libjpeg-turbo decodes with its accurate DCT (not the fast DCT live video uses), which is sharp's
+  decoder.
+- Scale. `native/video-composite/scale.c` ports libvips 8.18's resize as sharp 0.35 runs it, byte for byte: Lanczos3
+  reduce in libvips's row strips, bicubic enlarge, its rounding and fused multiply-adds
+  (`npm run test:video-composite-scale`, 472 cases, 0 bytes differ on a Mac, in an arm64 Linux container and on CI's
+  x86-64 runner). sharp decodes a JPEG it shrinks three times or more at a fraction of its size, which the helper
+  doesn't, so such a picture is still rendered on the host.
+  sharp's builds round two of the resize's multiply-adds differently: its arm64 libvips fuses them into one `fma`, its
+  x86-64 one (built for the baseline instruction set) rounds the product first, which moved some reduced pixels by up
+  to 5 levels. scale.c does as each build does (`FUSED`). A helper declares `"reduce":1` only where it is proven
+  exact (`MV_COMPOSITE_REDUCE`: arm64 and x86-64); for any other, the host renders the pictures it makes smaller.
+
+  | Picture | arm64 and x86-64 | Another architecture |
+  | --- | --- | --- |
+  | Kept at its size (1:1) | helper | helper |
+  | Enlarged (zoom, a small page in a larger video) | helper | helper |
+  | Reduced by less than 3 (a HiDPI page, a smaller video) | helper | host |
+  | Reduced by 3 or more (shrink-on-load) | host | host |
+  | Not a JPEG | host | host |
+- Blend. Premultiplied sprites over the picture, rounded.
+
+The zoomed window used to pass through a quality 80 JPEG between its two sharp steps, because its `toBuffer()` had
+no format. That round trip cost 36.6–39.4 dB against the same resize kept raw, up to 68 levels around text. It's an
+accident, not a look, so the host path now keeps raw pixels too (zoomed frames are a little sharper).
+
+`scripts/prove-recording-composite.ts` renders the same frames both ways. It uses real screencast JPEGs from a
+scratch Chromium at a device pixel ratio of 1 (1920×1080) and 2 (1280×800, whose JPEGs Chrome sends at 1728×1080 or
+2560×1600), and drives one timeline of glides, a click, typed keys and zoom through `pointerAt`, `captionAt` and
+`zoomAt`. On a Mac, 120 frames per scenario, every case (pointer, ripple, key hint, zoom, each at both ratios) has a
+largest channel difference of 3 to 5, a mean of 0.005–0.015 and a PSNR of 66–71 dB. The page alone, without sprites,
+differs by nearly as much, so it's the JPEG decoders' inverse DCT, which rounds a level or two apart between
+VideoToolbox and libjpeg. In a Linux container (150 frames per scenario), where libjpeg-turbo's accurate DCT is
+sharp's own decoder, the page alone is identical in all 27 cases, and a composed picture differs by at most 2 (mean
+0.001–0.005, 71–78 dB), only under a sprite: the host rounds each premultiplied sprite channel and the helper rounds
+the blend, where libvips blends the unpremultiplied sprite in floating point and rounds once.
+
+**Few pictures in flight.** A write used to count as done once the pipe took it. On Linux the helper's input is a
+socket whose kernel buffer holds some 200 KB: one rendered 640×480 picture, or dozens of small composed ones queued
+ahead of a helper that's behind, which then reach the video late and all at once (a recording whose encoder was
+throttled froze for 0.7 s). `RecordingEncoderProcess` now sends a picture only while at most four given before it
+are unanswered by a unit. Units come in order, so one skipped by the encoder is dropped from the count when a later
+one comes.
+
+**Negotiated.** The host asks `mako-video features` as a recording starts and composes only with one that answers
+`"composite":1`, and gives it reduced pictures only if it also answers `"reduce":1` (`helperDraws`). The Windows helper, an older helper and one whose answer can't be read get rendered pictures as
+before (`scripts/test-video-helper-protocol.ts`, `scripts/test-recording-composite.ts`).
+
+**Measured** on an Apple silicon Mac (other work running, load average 6–10), `bench-control-media.mjs --only=recording`,
+25 s of the moving fixture through the product's recording, two runs each:
+
+| Case | Distinct fps before | after | Host cores before | after | Helper cores before | after | Helper peak RSS MB before | after | Finalize ms before | after |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1920×1080 at 60 | 57.8, 57.8 | 57.8, 57.8 | 0.65, 0.63 | 0.17, 0.16 | 0.15, 0.16 | 0.26, 0.26 | 56, 63 | 70, 69 | 603, 627 | 648, 603 |
+| 1280×800 at 60 | 57.8, 57.9 | 57.6, 57.7 | 0.49, 0.46 | 0.16, 0.17 | 0.10, 0.10 | 0.15, 0.15 | 45, 45 | 55, 55 | 605, 403 | 404, 606 |
+| 1920×1080 at 30 | 29.5, 29.1 | 29.2, 27.4 | 0.39, 0.37 | 0.14, 0.13 | 0.08, 0.08 | 0.13, 0.12 | 62, 56 | 64, 64 | 404, 620 | 405, 607 |
+| 1280×800 at 30 | 28.5, 29.6 | 29.6, 29.6 | 0.30, 0.30 | 0.15, 0.13 | 0.05, 0.05 | 0.09, 0.08 | 47, 44 | 49, 50 | 403, 402 | 402, 402 |
+
+Every frame the page sent reached the video before and after: the scratch Chrome's screencast delivers 57.7–58.0
+frames a second at 60 here, and the recordings encoded all of them. 60 distinct frames a second is therefore out of
+this bench's reach on either path. What changed is the host's cost, the worker's drawing time (7.4–7.6 s of render
+per 25 s 1080p60 recording before, 14–16 ms of layout after) and the headroom that leaves under load. On the desk
+(`audit-control-preview.mjs --shared-host --seconds=20 --recording`, three runs each), the recording encoded
+47.3–57.3 frames a second before and 57.6–57.9 after, and the host and its encoder together took 1.59–1.69 cores
+before and 0.77 after. All six runs fail the audit's own marker check the same way (174–179 unreadable frames, the
+longest about 2.9 s), on main as on this branch: the audit's recording runs with zoom on, the default since
+#2256, and a zoomed frame moves the markers the check reads.
+
+In a 2-CPU, 4 GB arm64 Linux container (Debian, Chromium, Xvfb; not a cloud machine), one run each:
+
+| Case | Distinct fps before | after | Host cores before | after | Helper cores before | after | Helper peak RSS MB before | after | Finalize ms before | after |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1920×1080 at 60 | 57.1 | 59.9 | 0.57 | 0.18 | 0.44 | 0.58 | 61 | 65 | 812 | 803 |
+| 1280×800 at 60 | 59.7 | 59.8 | 0.43 | 0.17 | 0.32 | 0.42 | 30 | 32 | 604 | 607 |
+| 1920×1080 at 30 | 29.8 | 30.0 | 0.34 | 0.14 | 0.22 | 0.29 | 62 | 65 | 607 | 401 |
+| 1280×800 at 30 | 28.2 | 30.0 | 0.28 | 0.15 | 0.15 | 0.21 | 30 | 32 | 404 | 610 |
+
+The host and helper together went from 1.01 to 0.76 cores at 1080p60 there, and the host's peak memory fell by 50–95
+MB. `scripts/test-recording-composite.ts` passed 20 runs of 20 on the Mac and in the container.
+[The audit](public-audits/2026-12-11/recording-composite.md) keeps the tables and sample pictures.
+
+## December 11: a directly reached Chrome's preview, measured, and one screencast instead of two
+
+A tab in a Chrome reached over its debugging port is the one preview the window
+decodes on its CPU: the frame server's cast sends JPEGs, the window's painter
+decodes them with `ImageDecoder` and draws them into a canvas. A desk page plays
+as a tab capture in a `<video>`. `audit-control-preview.mjs` now measures both
+at the desk's real sizes: `--dpr=2` renders the viewer at 2×, `--viewer=WxH
+--enlarge` opens the enlarged card (1152×648 CSS, so 1920×1080 frames),
+`--viewport=WxH` sets the tab's size, `--still` keeps the page still, and
+`--trace` records five seconds of Chromium trace. It also reports each picture's
+age (the viewer's paint against the step the tab's page drew, both on the wall
+clock), missed display frames, and the scratch Chrome's own CPU with
+`--browser-pid`.
+
+On an M3 Max with other work running (load average 5 to 14), against a headed
+Chrome 158 on a scratch profile, three 20 s runs each (medians):
+
+| Viewer | Path | fps | Frame age p50 | Click→visible p50 | Viewer renderer | Host |
+| --- | --- | --- | --- | --- | --- | --- |
+| card at 2×, 1920×1080 tab | direct | 60.0 | 23 ms | 42 ms | 0.090 cores | 0.139 cores |
+| card at 2×, 1920×1080 tab | desk page | 59.6 | 25 ms | 37 ms | 0.093 cores | 0.007 cores |
+| enlarged at 2×, 1920×1080 tab | direct | 58.9 | 56 ms | 79 ms | 0.234 cores | 0.472 cores |
+| enlarged at 2×, 1920×1080 tab | desk page | 59.4 | 32 ms | 41 ms | 0.092 cores | 0.007 cores |
+
+At the card the two paths are equal: the cast sends 640×360 frames, which decode
+in 0.4 ms off the main thread. The cost shows up enlarged. A trace of an enlarged direct
+run shows where each frame goes: the screencast frame takes 16 ms from Chrome's
+capture to the frame server, 2.7 ms on to the window, and 2.3 ms to decode
+(`Decode Image` on a worker thread, 130 ms of each second). On the viewer's
+main thread each frame costs 1.3 ms: the paint callback and its upload of the
+decoded frame (`GpuImageDecodeCache::DecodeImage`, 0.44 ms), and the IPC reply
+that carries the JPEG (0.4 ms). The video path's main thread spends 0.15 ms a
+frame. Decoding and drawing are not where the age comes from, so moving them to
+a worker or to `VideoDecoder` would save under 1 ms of main thread a frame, and
+little of the 24 ms the direct path trails by.
+
+The capture side was doing twice the work. While the frame server casts a tab,
+the host kept its own screencast at the same viewer size, for the roles above,
+though no window paints those frames while it follows the cast, so Chrome
+encoded two full-size JPEG streams of the tab. Now the preview's subscription to
+the host's own screencast asks for at most 320×320 while the frame server casts
+(`ControlPreviews.ownSize`), and its viewers' box again once the cast ends. A
+boxless read still takes full size, and recordings and remote video keep their
+own subscriptions, so the screencast still takes the largest of them. An
+extension's tap forwards the host's own screencast, so it keeps the viewers'
+size there.
+
+Before and after on the same machine, interleaved run by run, four pairs, enlarged card at 2× on a
+1920×1080 tab: the scratch Chrome used 1.73 cores against 2.68 and the host 0.30
+against 0.43; Chrome's capture to the frame server took 12.3 ms against 15.8,
+frame age p50 50 ms against 57, at 59 fps either way. At the card the change is
+within noise (Chrome 0.51 against 0.54 cores at 2×). Twenty runs of the direct
+audit at its default settings then passed every check: 59.4 to 60.0 fps, no
+invalid pixel sample.
+
+What's left of the gap enlarged is Chrome's JPEG screencast itself: encoding
+and sending 1080p frames, which a tab capture never does. Closing it would take
+a video stream rather than JPEGs, not a faster viewer.
+
+The audit's own checks needed three repairs to judge these runs. A headed
+Chrome opens the audit's tab in the background, so the tab is hidden once the
+capture lets it go, whatever the first probe saw. On a still desk page the
+reference frame is a fresh full read, not one kept from before the input. A
+directly reached tab's viewer is judged on a frame published after the
+full-size read ends, and only once the canvas has drawn it.
+
+### Full reads alongside a direct tab on December 11
+
+A full-size read sent both screencasts to full resolution. This meant a 640×400 card received 1728×1080 JPEGs
+from the frame server, even though the reader took its picture from the host. Decoding at three eighths of
+1728×1080 gives 648×405. Scaling that to 640×400 blurred the text in the audit fixture (29.6 dB against a
+high-quality reduction of the retained frame).
+
+`ControlPreviews` now sizes the two streams independently. The host still sends the requested full picture.
+The frame server follows the measured windows while a full read is active, including when they resize. An
+unmeasured window waiting for the next frame keeps full resolution. If the cast ends, the host takes over
+with the combined demand as before. Recordings, screenshots and the extension's shared capture are unchanged.
+
+Run `scripts/audit-control-preview.mjs` with `--shared-host --direct=<scratch debugging port> --full-reader
+--viewport=1728x1080 --dpr=2` to keep a full reader beside the card. The audit counts the frame socket's packet
+bytes separately from the host replies. It checks the composited sequence on either side of releasing the
+reader and compares the canvas to both its own retained picture and the full capture. On an Apple silicon Mac
+the card received 640×400 pictures. The displayed pixels matched the retained JPEG exactly and measured
+39.9 dB against the full capture. A pair of loaded runs transferred 46,655,970 bytes in 279 packets before
+and 12,193,640 bytes in 289 packets after. Both missed the audit's frame-rate floor. These are transfer
+and pixel measurements only.
+
+Two later pairs ran for ten seconds apiece on the same fixture, reversing the order for the second pair.
+The card received 42.6 KB per packet instead of 227.8 KB. The viewer decoded a frame in 0.4 ms at the
+median, down from 2.3–2.4 ms. Frame age at the offscreen compositor fell from 53.6/69.6 to 36.2/58.4 ms
+at p50/p95 in the first pair and from 51.3/84.8 to 28.7/45.4 ms in the second. All four runs delivered
+56–59 distinct frames per second and showed all 36 inputs. The old card failed the retained-frame check
+twice. The new card passed both times. This measures a concurrent full reader. It says nothing about a
+single enlarged viewer or physical display latency.
+
+### Reading a browser response
+
+The browser connection validates numbers and removes prototype keys in the JSON it just parsed. This saves
+a second copy of every nested node in an accessibility tree. Observation still requests a fresh tree and
+applies the observation schema. No browser command, event order or protocol field changed.
+
+In a loopback replay of one 206 KB, 627-node Chrome response, alternating the two readers 100 times each,
+the process used 10.22/25.56 ms of CPU at p50/p95 before and 2.67/9.27 ms after. Each response matched the
+original tree. The test includes the loopback server. It excludes the time Chrome takes to build the tree.
+`scripts/bench-control-actions.ts` exercises the whole path on a scratch page. It changes a button label
+before observing, checks the counter after a click, checks mouse event order and reads an alternating color
+from the screenshot returned to the agent. A missing browser or a failed check fails the run.

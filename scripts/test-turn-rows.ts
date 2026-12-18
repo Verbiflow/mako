@@ -5,7 +5,9 @@ import type { FinReportCard } from "@mako/host/contracts/fin-reports"
 import { entriesToMessages } from "../src/lib/entry-messages"
 import { arrivedSince, endOf, responseSections, toExchanges } from "../src/lib/exchanges"
 import { turnRows, type FoldRow, type TurnEntry, type TurnRow } from "../src/lib/turn-rows"
-import { bodyIsResult, pairTools, summarizeToolWork, toolOpens } from "../src/lib/tools"
+import { bodyIsResult, pairTools, personHold, personHoldWords, summarizeToolWork, toolOpens } from "../src/lib/tools"
+import { programErrorText } from "../packages/control/src/program/runtime"
+import { driveRefusal } from "../packages/control-runtime/src/native-drive"
 import { workHeadline } from "../src/lib/work-headline"
 
 /**
@@ -157,6 +159,38 @@ function report(each: FinReportCard, open = false): TurnEntry {
   const [read, grep, bash, edit, failedRead] = callsOf([tool("r", "Read", { file_path: "/p/a.ts" }), tool("g", "Grep", { pattern: "a" }), tool("b", "Bash", { command: "ls" }), tool("e", "Edit", { file_path: "/p/a.ts", old_string: "a", new_string: "b" }), tool("r2", "Read", { file_path: "/p/gone.ts" }, "failed")])
   assert.deepEqual([read, grep, bash, edit, failedRead].map((call) => toolOpens(call!)), [false, true, true, true, true], "a read says all it has; a search opens onto what it found")
   assert.deepEqual([read, grep, bash].map((call) => bodyIsResult(call!.tool.kind)), [false, true, false], "and a search's body is its result alone")
+}
+
+// The person pausing or stopping an agent's computer use is their decision, never a failure: the headline says it
+// calmly among what the turn did, whatever harness ran it, and the answer it reads from is the control runtime's own.
+{
+  const callsOf = (updates: LiveUpdate[]) => exchangeOf([go, ...updates]).response.flatMap((message) => pairTools(message.blocks))
+  const answer = (held: Parameters<typeof driveRefusal>[0]) => programErrorText(driveRefusal(held))
+  const computer = (id: string, output: string, when: number): LiveUpdate => {
+    const call = tool(id, "mcp__mako-computer__js", { code: "await win.click({x:1,y:1,view})" }, "failed", when)
+    return call.kind === "tool" ? { ...call, output } : call
+  }
+  const paused = callsOf([tool("r", "Read", { file_path: "/p/a.ts" }), computer("c1", answer({ state: "paused", input: "scroll" }), 20)])
+  assert.match(paused.at(-1)!.result ?? "", /^Error person-paused \(nothing dispatched\)/, "the answer opens with the hold, as the transcript reads it")
+  assert.equal(personHold(paused.at(-1)!), "paused")
+  const pausedWork = summarizeToolWork(paused, "claude")
+  assert.equal(pausedWork.failed, 0, "a pause is not a failure")
+  assert.equal(pausedWork.held, "paused")
+  const pausedLine = workHeadline(pausedWork)
+  assert.equal(pausedLine.failed, undefined)
+  assert.equal(pausedLine.text, "paused by you · read a file · used another tool")
+  const stopped = callsOf([computer("c1", answer({ state: "stopped" }), 20)])
+  assert.equal(workHeadline(summarizeToolWork(stopped, "codex")).text, "stopped by you · used another tool")
+  assert.equal(personHoldWords("stopped"), "Stopped by you")
+  // Any other computer failure is still one, and so is a pause's lookalike that isn't an error.
+  const broken = callsOf([computer("c1", "Error native-driver-error (outcome unknown): the window closed", 20)])
+  assert.equal(personHold(broken[0]!), undefined)
+  assert.equal(workHeadline(summarizeToolWork(broken, "claude")).failed, "a step failed")
+  assert.equal(personHold({ isError: false, result: "Error person-paused (nothing dispatched): quoted" }), undefined)
+  // The turn's fold line reads the same, and it doesn't ask for attention.
+  const [fold] = folds(turnRows({ sections: sectionsOf([go, computer("c1", answer({ state: "stopped" }), 20), text("answer", "Stopped.")]).sections }))
+  assert.equal(fold!.did, "stopped by you · used another tool")
+  assert.equal(fold!.needs, false)
 }
 
 // A stretch of Mako's own tools alone is worded from what they did, never "used another tool".

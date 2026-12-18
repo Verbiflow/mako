@@ -33,13 +33,23 @@ export function pullMergeReason(pull: Pick<PullRequest, "state" | "mergeable" | 
   return undefined
 }
 
+const RATE_LIMIT_WORDS = "GitHub is rate limiting this login"
+
 /** The host and window say the same safe reason, without gh's output or request details. */
 export function githubRateLimitWords(retryAt: number): string {
   const deadline = new Date(retryAt)
   return Number.isNaN(deadline.getTime())
-    ? "GitHub is rate limiting this login. Mako is waiting before asking again."
-    : `GitHub is rate limiting this login until ${deadline.toISOString().slice(11, 23)} UTC on ${deadline.toISOString().slice(0, 10)}.`
+    ? `${RATE_LIMIT_WORDS}. Mako is waiting before asking again.`
+    : `${RATE_LIMIT_WORDS} until ${deadline.toISOString().slice(11, 23)} UTC on ${deadline.toISOString().slice(0, 10)}.`
 }
+
+/** Whether a call failed for a rate limit: what reaches the window is its words, not the host's error. */
+export function isGitHubRateLimitWords(message: string): boolean {
+  return message.includes(RATE_LIMIT_WORDS)
+}
+
+/** `gh`'s sign-in is there but unreadable (a locked login Keychain): the one thing that fixes it, shared by host and window. */
+export const GITHUB_SIGN_IN_LOCKED = "GitHub's sign-in on this Mac can't be read while the login Keychain is locked. Unlock the Mac and Mako will try again."
 
 /** One safe retry message for repository metadata failures, shared by host and window. */
 export const GITHUB_REPOSITORY_LOOKUP_FAILED = "GitHub could not read this repository. Check repository access or try again; this does not mean its Git remote is missing."
@@ -62,6 +72,7 @@ export function cloudGitHubWords(repo: string | undefined): CloudGitHubWords {
 /** Why a pull request can't be opened from here, or null once GitHub is set up. */
 export function pullSetupReason(status: GitHubStatus): string | null {
   if (status.limited) return githubRateLimitWords(status.limited.until)
+  if (status.locked) return GITHUB_SIGN_IN_LOCKED
   if (status.repoLookup) return GITHUB_REPOSITORY_LOOKUP_FAILED
   if (!status.installed) return "Install the GitHub CLI to open a pull request."
   if (!status.authenticated && status.cloud) {

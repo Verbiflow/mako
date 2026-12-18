@@ -12,6 +12,7 @@
     "mediabunny",
     "yaml",
     "file-type",
+    "undici",
     "@napi-rs/keyring"
   ],
   "declarations": [

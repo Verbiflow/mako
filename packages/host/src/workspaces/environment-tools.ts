@@ -7,12 +7,14 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { probeApp, probeText, type ProbeInput, type TraceRefresh } from "./app-probe.js"
 import { z } from "zod"
 import { childProcessEnv } from "../base/child-environment.js"
+import { onWindows } from "../base/platform.js"
 import { applyControlEnvironment } from "../base/control-launch.js"
 import { AppKeySchema, type AppKey, type ThreadEnvironment } from "../contracts/thread-environments.js"
 import { THREAD_PORT_COUNT, THREAD_PORT_FIRST } from "../contracts/thread-environments.js"
 import type { AppActionOutcome, AppCheckStepView, AppCheckView, AppMark, AppOutputChunk, AppOutputCursor, AppOutputKey, AppProbeView, AppProcessView, RoomApp, RoomFit, RoomView, SetupProgress, SetupStep, ThreadAppView } from "../contracts/thread-app.js"
 import type { ProjectAppSetup, ProjectRecipeState, RecipeProcessView, RecipeProofSummary, RecipeVersionView, RecipeView } from "../contracts/project-app.js"
 import { applyThreadEnvironment, type FolderApp } from "./thread-environment.js"
+import type { ProjectVariables } from "./project-variables.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { GUIDE_CHOICES, guideText, type GuideSection } from "./environment-guide.js"
 import { carryReport, holdsCredentials, isSpareCheckout, linkedCarry, linkedEntries, linkReach, ownPackages, reachRoots, throughLinks, type LinkReach } from "./worktree-carry.js"
@@ -155,6 +157,7 @@ interface Deps {
   conversation?(conversationId: string): { title: string; harness: string; working: boolean; checkWaitMs?: number } | undefined
   /** The app in a folder, for a person at the desk; `claim` gives it ports if it has none. */
   folder?(cwd: string, claim: boolean): Promise<FolderApp>
+  variables?: Pick<ProjectVariables, "prepareApp">
   processes: ThreadProcesses
   /** The host's build slots: each check run holds one while it runs, and the rest wait their turn. Without it, checks run at once. */
   buildSlots?: BuildSlots
@@ -395,8 +398,8 @@ export function commandEnvironment(environment?: ThreadEnvironment): NodeJS.Proc
   delete base.ELECTRON_RUN_AS_NODE
   delete base.MAKO_CONVERSATIONS_TOKEN
   applyControlEnvironment(base)
-  // App state must never follow an agent's retirable artifact root, even if its launch binding reaches this caller.
-  applyThreadEnvironment(base, environment && { ...environment, threadDataDir: undefined })
+  // Even an accidental agent binding gives an app neither the agent's artifact root nor its private grant.
+  applyThreadEnvironment(base, environment && { ...environment, threadDataDir: undefined, variables: undefined })
   // An app isn't the agent: it may name the Session that started it, never prove it.
   delete base.MAKO_SESSION_PROOF
   return base
@@ -532,15 +535,32 @@ export function environmentTools(deps: Deps): EnvironmentTools {
   }
   const env = (context: Context, recipe: Recipe, own: Record<string, string> = {}) =>
     ({ ...commandEnvironment({ ...context.environment, values: recipeValues(recipe, context.environment) }), ...own })
-  const processSpecs = async (context: Context, recipe: Recipe, names: string[]): Promise<RunSpec[]> =>
+  const processSpecs = async (context: Ready, names: string[]): Promise<RunSpec[]> =>
     Promise.all(names.map(async (name) => {
+      const { recipe, checkout, environment } = context
       const spec = recipe.processes[name]!
+      const cwd = await processCwd(checkout, name, spec)
+      const own = processValues(recipe, spec, environment)
       const run: RunSpec = {
         kind: "process",
         name,
         command: spec.command,
-        cwd: await processCwd(context.checkout, name, spec),
-        env: env(context, recipe, processValues(recipe, spec, context.environment)),
+        cwd,
+        env: env(context, recipe, own),
+      }
+      // Only the actual app command gets a grant. Its readiness probe and every setup or check keep the base env.
+      const { variables } = deps
+      if (variables && deps.approvals && deps.where?.place === "local") {
+        run.variables = async () => {
+          const granted = await variables.prepareApp(checkout, cwd, async () => {
+            const next = await readFor(checkout, environment)
+            return next.kind === "ready" && next.from === context.read.from && recipeFingerprint(next.recipe) === recipeFingerprint(recipe)
+              && await processCwd(checkout, name, spec) === cwd
+          })
+          const key = (name: string) => onWindows() ? name.toUpperCase() : name
+          const reserved = new Set(Object.keys(own).map(key))
+          return Object.fromEntries(Object.entries(granted).filter(([name]) => !reserved.has(key(name))))
+        }
       }
       const port = processPort(spec, context.environment)
       if (port !== undefined) run.port = port
@@ -809,7 +829,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     if (idle.length) await deps.processes.ofProject(app, await projectRoot(git, current.checkout))
     const fresh = !before.some((entry) => entry.kind === "process" && (entry.state.kind === "running" || entry.state.kind === "starting"))
     if (fresh) await markLinks(current)
-    const result = await deps.processes.start(app, await processSpecs(current, current.recipe, picked))
+    const result = await deps.processes.start(app, await processSpecs(current, picked))
     if (fresh && result.started.length && current.read.saved && current.read.version !== undefined)
       await pinRunning(current.read.saved, app, current.read.version)
     const statuses = await deps.processes.settle(app, picked.map((name) => runKey("process", name)), settleMs)
@@ -2653,7 +2673,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "app_status",
     {
       description:
-        "Call first when you need this Thread's app running or checked, when a start or check went wrong, or before changing the recipe. Returns this Thread's address, ports and data folder; the project's recipe (where it's kept, its version, its processes, the values it sets and whether your shell has them); each process's state (running, starting, stopped, or crashed with its exit code); and the last check results.",
+        "Call first to run, check or diagnose the app. Shows address, ports, data folder, recipe version, processes, values, exits and latest checks. Set recipe to true before editing.",
       inputSchema: z.object({
         versions: z.boolean().optional().describe("Also list the recipe's recent versions."),
         recipe: z.boolean().optional().describe("Also show the whole recipe, before changing it."),
@@ -2666,7 +2686,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "app_start",
     {
       description:
-        localWords("Run this Thread's own copy of the app when you need it running to try or test your change, instead of starting a dev server yourself. Starts the recipe's processes (or one target's, such as web or desktop) on this Thread's ports and waits up to about 25 seconds for each to be ready: its port answering, or its ready command passing. They keep running after your turn and after Mako restarts, and stay out of other Threads' way. A port something else holds is refused, naming who; short of memory, the start waits for room. Returns each process's state, and the end of the log of one that crashed or isn't ready."),
+        "Run this Thread's app through its recipe on its ports. Processes survive your turn and Mako restarts. Reports readiness after up to 25 seconds per process, failure logs and port conflicts. Low memory can queue startup.",
       inputSchema: aimed,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -2675,7 +2695,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
   server.registerTool(
     "app_stop",
     {
-      description: "Stop this Thread's app when you're done with it or before changing something its processes hold open. Stops only what Mako started for this Thread, each with every process it started; never another Thread's processes or anything Mako didn't start. When the app leaves a process running, such as a host that exits once idle, it waits up to 20 seconds for it to exit by itself and names only those still running.",
+      description: "Stop only this Thread's app processes. Reports any still running after 20 seconds.",
       inputSchema: names,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -2684,7 +2704,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
   server.registerTool(
     "app_restart",
     {
-      description: "Stop, then start, this Thread's app: after changing configuration, the recipe's values or dependencies that a running dev server doesn't reload, or after recipe_save changed how its processes start.",
+      description: "Stop and restart this Thread's app after startup, configuration or dependency changes.",
       inputSchema: aimed,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
@@ -2693,7 +2713,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
   server.registerTool(
     "app_logs",
     {
-      description: "Read the end of an app process's or a check's output, stdout and stderr together, when one crashed, failed or isn't answering. Name either a process or a check, and for a check of named steps, a step for that step's output alone.",
+      description: "Read stdout and stderr for one process or check. Only a check takes step. Long replies link retained logs when available.",
       inputSchema: z.object({
         process: z.string().min(1).max(32).optional(),
         check: z.enum(["quick", "full"]).optional(),
@@ -2710,7 +2730,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "app_probe",
     {
       description:
-        "Call while setting up the recipe, or when two Threads' copies of the app seem to fight, to see what this Thread's app touches outside its own checkout and ports: the ports it listens on, which local services it connects to and who runs them, outside hosts it connects to, files it holds open for writing elsewhere, processes it left behind that a stop won't end, and folders where apps keep state that changed since it came up. Call with the app running, and again after app_stop to see what it left behind.",
+        "Call while running and after app_stop to diagnose conflicts. Shows ports, services, owners, remote hosts, file writes, leftovers and app state changes.",
       inputSchema: z.object({}).strict(),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -2720,7 +2740,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "app_own_packages",
     {
       description:
-        "Call before you install, add, remove or upgrade any dependency when this checkout's install outputs, such as node_modules, link to the main checkout's (your instructions and app_status say when). An install over the links would write into the main checkout's; this gives the checkout its own copy in a few seconds, after which you install as usual. Mako does the same by itself before its own install step once the step's inputs change.",
+        "Call before changing dependencies when app_status or instructions say installs link to main. Makes a private copy so installs cannot change main.",
       inputSchema: z.object({}).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -2730,7 +2750,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "app_check",
     {
       description:
-        "Run one of the recipe's checks in this Thread's checkout, with this Thread's values, when it covers what you changed. \"quick\" needs no running app (typecheck, lint); \"full\" starts the app first, then checks it. Returns the result, its time, and for a failure the error lines, the run's last lines and the log file; each named step's own result. One still going after about 10 seconds keeps going while the call returns how it stands; the next app_check of that tier returns that run's result. Checks take turns for this machine's build slots. Long one-off runs, such as a whole test suite, belong in your own shell.",
+        "Run a recipe check. Tier quick needs no app. Tier full starts it. If still running, call wait with a description and on [{check: \"quick\"}] or [{check: \"full\"}], including the same target if set. End your turn once armed. Repeat app_check after wake for results. Run long one-off suites in your shell.",
       inputSchema: z.object({
         tier: z.enum(["quick", "full"]),
         target: z.string().min(1).max(32).optional().describe("For a recipe with targets: whose full check, and whose processes it starts; the first target's when left out."),
@@ -2744,7 +2764,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "recipe_guide",
     {
       description:
-        "Read before setting up or repairing this project's recipe: when the user asks for every Thread to run its own copy of the app, when app_status says there's no recipe or it's broken, or when you need a recipe field you don't know. Returns an index of sections (where to learn how the project runs, what two copies fight over, every recipe field, proving it with the app tools); pass section for one, or all. A small edit to a working recipe needs only app_status and recipe_save.",
+        "Read before setting up or repairing a recipe or looking up fields. Returns an index. Pass section for details. For small edits use app_status and recipe_save.",
       inputSchema: z.object({ section: z.enum(GUIDE_CHOICES).optional() }).strict(),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -2754,7 +2774,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "recipe_save",
     {
       description:
-        "Save a new version of this project's recipe, which says how every Thread installs, starts and checks the app. Call it when setting one up, repairing one, and in the same turn as any change of yours that alters how the project installs, starts or is checked (a new install step, script, port, value or service). Pass the whole recipe; app_status shows the current one. Mako refuses one that can't run here, with why. It's a draft only this Thread runs, to iterate with app_restart and app_check, until recipe_publish proves and publishes it. version: an earlier version's number (app_status versions) instead of a recipe makes it the draft. Keep starts and checks fast: every Thread waits on them many times a day.",
+        "Save a draft for this Thread in the same turn as any change of yours that alters how the project installs, starts or is checked. Pass either the whole recipe (app_status with recipe true) or a prior version number (versions true). Test with app_restart and app_check before recipe_publish.",
       inputSchema: z.object({
         recipe: z.record(z.string(), z.unknown()).optional().describe("The whole recipe: values, processes, checks, setup, and refresh, targets, verify, carry, cleanup and oneAtATime when it needs them."),
         version: z.number().int().positive().optional().describe("Instead of recipe: an earlier version's number, to save its recipe as a new draft."),
@@ -2789,7 +2809,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
     "recipe_publish",
     {
       description:
-        "Publish this Thread's draft of the recipe to every Thread of the project, once it works. Mako proves it first on this Thread's copy: stops the app, installs, starts every process until ready, and runs the recipe's verify commands; a failure leaves it a draft and returns the failing step, its errors and log file. Checks you make yourself (verify.check): this call starts the draft and says what to check; call again with checked to publish. A proof that outlasts the call keeps going, and calling again waits for it. With no draft, it proves the published version where it hasn't passed yet, and publishes nothing.",
+        "Publish a working draft project-wide. Stops this app, installs, starts and verifies it. Failures leave a draft with diagnostics. For verify.check, perform the requested checks and call again with checked. Call again to finish a running proof. Without a draft, only verifies the published recipe.",
       inputSchema: z.object({
         checked: z.array(z.object({
           target: z.string().min(1).max(32).optional().describe("The target the check is for; left out for the recipe's own verify."),
@@ -2808,7 +2828,7 @@ export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTo
   server.registerTool(
     "port_holder",
     {
-      description: localWords("Who holds a port on this Mac: one of this Thread's app processes, another Thread's (named by its title), or a process Mako didn't start. Ask before assuming a port is free, and instead of stopping whatever holds it."),
+      description: localWords("Who holds this port on this Mac? Check before assuming it's free or stopping anything. Identifies other Threads and outside processes."),
       inputSchema: z.object({ port: z.number().int().min(1).max(65_535) }).strict(),
       annotations: { readOnlyHint: true, openWorldHint: false },
     },

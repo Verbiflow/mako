@@ -5,6 +5,7 @@ import { spawn } from "node:child_process"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 
 const app = new URL(process.argv[2] ?? process.env.APP_URL)
 const port = Number(process.argv[3] ?? 20022)
@@ -15,6 +16,7 @@ const chrome = spawn(CHROME, [
   "--headless=new",
   `--remote-debugging-port=${port}`,
   `--user-data-dir=${profile}`,
+  ...ownProfileChromiumFlags(),
   "--window-size=1100,900",
   "--no-first-run",
   "--no-default-browser-check",

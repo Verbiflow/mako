@@ -18,7 +18,7 @@ if (!args.includes("stdio")) {
   process.stderr.write(`The Windows stand-in for grok answers --version and agent stdio, not: ${args.join(" ")}\n`)
   process.exit(2)
 }
-const { MAKO_PROOF_COMPUTER_PROGRAM: program, MAKO_PROOF_COMPUTER_RESULT: result, MAKO_PROOF_CONTROL_CLI: cli, MAKO_CONTROL_SESSION_FILE: session } = process.env
+const { MAKO_PROOF_COMPUTER_PROGRAM: program, MAKO_PROOF_COMPUTER_RESULT: result, MAKO_CONTROL_SESSION_FILE: session } = process.env
 // A process this harness starts and leaves running, whose pid it writes down: closing the Thread, or ending the host,
 // must take it too.
 if (process.env.MAKO_PROOF_GRANDCHILD_FILE) {
@@ -26,20 +26,18 @@ if (process.env.MAKO_PROOF_GRANDCHILD_FILE) {
   writeFileSync(process.env.MAKO_PROOF_GRANDCHILD_FILE, String(grandchild.pid))
 }
 // Once: a later conversation on this stand-in only streams its turn.
-if (program && result && cli && !existsSync(result)) {
+if (program && result && !existsSync(result)) {
   const outcome = { session: session ?? null }
   if (!session) outcome.error = "Mako gave this harness no control session (MAKO_CONTROL_SESSION_FILE is unset)"
   else {
     try {
-      // The launcher Mako wrote beside the session, as an agent's shell would run it (`mako-control.cmd`, through
-      // ComSpec as any batch file); the CLI's own script where there is none.
+      // Only a successful run through the task's own batch file proves the installed launcher works.
       const launcher = join(dirname(dirname(session)), "mako-control.cmd")
-      const options = { timeout: 90_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true }
-      outcome.launcher = existsSync(launcher) ? launcher : null
-      const { stdout, stderr } = existsSync(launcher) && process.env.ComSpec
-        ? await promisify(execFile)(process.env.ComSpec, ["/d", "/s", "/c", `""${launcher}" exec --source-file "${program}""`], { ...options, windowsVerbatimArguments: true })
-        : await promisify(execFile)(process.execPath, [cli, "exec", "--source-file", program], options)
-      Object.assign(outcome, { stdout, stderr })
+      const cmd = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe")
+      const { stdout, stderr } = await promisify(execFile)(cmd, ["/d", "/v:off", "/s", "/c", `""${launcher}" exec --source-file "${program}""`], {
+        timeout: 90_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, windowsVerbatimArguments: true,
+      })
+      Object.assign(outcome, { launcher, stdout, stderr })
     } catch (error) {
       Object.assign(outcome, { error: error.message, stdout: error.stdout ?? "", stderr: error.stderr ?? "" })
     }

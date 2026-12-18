@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron"
 // The bridge alone: the other contracts' schemas are values, and bundling
 // them would put all of zod into every renderer's preload.
+import { interruptionWords, type HostInterruption, type RecoveryHold } from "@mako/host/contracts/host-connection"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { TerminalEvent } from "@mako/host/contracts/terminal"
@@ -16,8 +17,14 @@ const api = createMakoBridge({
   nativeWindowVideo: true,
   // Main sends each answer as the host encoded it (`answerCrossesEncoded`); this decodes it, once.
   invoke: async (channel, ...args) => {
-    const answer = await ipcRenderer.invoke(channel, ...args)
-    return answerCrossesEncoded(channel) ? decodeRuntimeValue(answer) : answer
+    if (!answerCrossesEncoded(channel)) return ipcRenderer.invoke(channel, ...args)
+    const answer: string | undefined | HostInterruption | RecoveryHold = await ipcRenderer.invoke(channel, ...args)
+    if (answer instanceof Object) {
+      // A held Thread needs its typed outcome in the page. Error loses both fields across context isolation.
+      if (answer.interruption === "held") throw answer
+      throw new Error(interruptionWords(answer))
+    }
+    return decodeRuntimeValue(answer)
   },
   // Events cross as their producer's JSON text too; this decodes each once.
   onEvent: (listener) => {

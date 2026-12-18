@@ -3,12 +3,8 @@ import { resolve, sep } from "node:path"
 import { DESK_SCHEME, DESK_HOST, DESK_ORIGIN, PAGE_SCHEME } from "@mako/host/contracts/desk-url"
 
 /**
- * The packaged desk document is served from `mako-app://desk/`, not opened
- * as a `file:` URL. Chromium never keeps a V8 code cache for `file:` scripts,
- * so every window — the desk, each preview, each hidden agent view — parsed
- * and compiled the whole renderer bundle again on every launch. A privileged
- * standard scheme with `codeCache` keeps the compiled bytecode beside the
- * profile's other caches and reuses it until the bundle's bytes change.
+ * The packaged desk uses a standard scheme with a V8 code cache. The old
+ * file loader had no such registration, so every window compiled the bundle.
  *
  * The scheme is also a real origin. Under `file:` the renderer's localStorage
  * (drafts, preferences, review notes) lived in the opaque `file://` origin;
@@ -20,6 +16,11 @@ import { DESK_SCHEME, DESK_HOST, DESK_ORIGIN, PAGE_SCHEME } from "@mako/host/con
  * Electron's protocol module.
  */
 export const DESK_DOCUMENT = `${DESK_ORIGIN}/index.html`
+
+export function isDeskDocument(url: string): boolean {
+  return url.split(/[?#]/, 1)[0] === DESK_DOCUMENT
+}
+
 /** The page `renderer-storage.ts` uses to read and write an origin's storage. */
 export const STORAGE_BRIDGE_DOCUMENT = `${DESK_ORIGIN}/storage-bridge.html`
 /** `--shell` in `src/index.css`; the window paints this until the renderer does. */

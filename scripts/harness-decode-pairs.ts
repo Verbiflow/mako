@@ -7,7 +7,7 @@ import { homedir } from "node:os"
 import { basename, dirname, extname, join, relative, resolve } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { setTimeout as delay } from "node:timers/promises"
-import { promisify } from "node:util"
+import { parseArgs, promisify } from "node:util"
 import { z } from "zod"
 import type { SessionNotification } from "@agentclientprotocol/sdk"
 import { query, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
@@ -42,7 +42,7 @@ import type { SdkEvent, SdkImage } from "@mako/host/harnesses/cursor/sdk/wire"
 import { startOpenCodeApi } from "@mako/host/harnesses/opencode/native-api"
 import { awaitOpenCodePlugins } from "@mako/host/harnesses/opencode/catalog"
 import { openCodeNotice, openCodePluginsActivated } from "@mako/host/harnesses/opencode/decoder"
-import { UNNAMED_TURN, type ProviderTurnCause } from "@mako/sessions/provider-turn"
+import { UNNAMED_TURN } from "@mako/sessions/provider-turn"
 import { OpenCodeServers } from "@mako/host/harnesses/opencode/servers"
 import { configureOpenCodeAttachments, configureOpenCodePermissions } from "@mako/host/harnesses/opencode/permissions"
 import { createDevinAcpSource } from "@mako/host/harnesses/devin/acp"
@@ -51,9 +51,10 @@ import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
 import { AGY_KEY_DATA } from "@mako/sessions"
 import { acpClientCapabilities, midTurnMarker, TURN_CONTENT, type AcpAgentObserver, type AcpProviderTurnObserver, type ProviderAcpSource } from "@mako/host/harnesses/acp-source"
 import type { NativeAgentObservation } from "@mako/host/contracts/native-agents"
-import { describeLeaks, literally, machineIdentity, rewriteDatabase, scrubJsonLines, scrubTree, treeLeaks, type Substitution } from "./fixture-privacy.ts"
+import { describeLeaks, literally, machineIdentity, pathReplacements, rewriteDatabase, scrubJsonLines, scrubTree, treeLeaks, type Replacement, type Substitution } from "./fixture-privacy.ts"
 import { DEVIN_APP_USER, differences, liveDrawing, PairSchema, PAIRS_FOLDER, replayDrawings, storeDrawing, storeReader, drawing, type Difference, type Known, type Pair } from "./decode-compare.ts"
 import { RpcMessage, rpcPeer, sandboxed, stop, strayStores, type Sandbox } from "./harness-sandbox.ts"
+import { PairCoverage } from "./pair-coverage.ts"
 import { FIXTURE_ROOT, readRecording, type Frame, type Opening, type Prompt, type PromptFile, type Recording } from "./native-decoding.ts"
 import { scriptedModel, type ScriptedRequest } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
@@ -92,6 +93,8 @@ const servers = new OpenCodeServers()
  * difference the kept pair gives no reason for, so a bump's flows say what
  * changed, not what always differs. A harness whose recorder needs a program
  * this machine lacks (Devin's, Devin.app) is skipped whole, saying why.
+ * A bump supplies `--expect-version` and requires fresh recordings for all
+ * current pairs, even on a runner that only verifies them.
  */
 
 const SANDBOX = "mako-decode-pairs"
@@ -1037,6 +1040,8 @@ const devin: Recorder = {
       const { loads, ...wire } = await acpSession({
         command: launch.command, args: launch.args, env, cwd: sandbox.project,
         mode: devinAcpSource.access?.native?.edits, source: devinAcpSource, rewind: devinRewind, scriptDone: steps.done,
+        // A tool call can precede the shell process. Stop only after the command has streamed its first output.
+        stopOn: (params) => DevinTerminalPreview.safeParse(params).success,
         meta: {
           ...scenario.turns.some((turn) => turn.rewind !== undefined) && { "cognition.ai/revert": true },
           // Devin.app 3.10.23 advertises it, and sends each prompt with a `clientMessageId`; Devin 3000.10.23 still sends no prompt back.
@@ -1235,6 +1240,14 @@ async function devinAppJournal(home: string, recording: Recording, loads: readon
   return file
 }
 
+const DevinTerminalPreview = z.object({
+  update: z.object({
+    sessionUpdate: z.literal("tool_call_update"),
+    status: z.literal("in_progress"),
+    content: z.array(z.object({ content: z.object({ text: z.string().min(1) }) })).min(1),
+    _meta: z.object({ "cognition.ai/terminalPreview": z.literal(true) }),
+  }),
+})
 const DevinAppUpdate = z.object({ method: z.literal("session/update"), params: z.object({ sessionId: z.string(), update: z.record(z.string(), z.json()) }) })
 const DevinAppJournalRun = z.object({ problems: z.array(z.string()) })
 
@@ -1500,6 +1513,7 @@ interface AgentWork {
 async function acpSession(
   input: {
     command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string; mode?: string; source: ProviderAcpSource
+    stopOn?: (params: JsonObject) => boolean
     rewind?: (call: AcpCall, sessionId: string, target: number) => Promise<void>
     /** Client capabilities beyond Mako's, which a scenario needs and Mako doesn't advertise. */
     meta?: JsonObject
@@ -1523,6 +1537,7 @@ async function acpSession(
   const params = (message: RpcMessage): JsonObject => z.record(z.string(), z.json()).parse(message.params ?? {})
   const updates = await acpSessionNotificationSchema()
   let stopTurn: (() => void) | undefined
+  let stopOn: typeof input.stopOn
   let steered: Promise<void> | undefined
   let compaction: AcpCompaction | undefined
   /** The session Mako opened: another's updates, a subagent's own, Mako's client drops unrecorded (`sessionUpdate` in `acp.ts`). */
@@ -1538,7 +1553,7 @@ async function acpSession(
   let ownMoved = () => {}
   /** A resume's `session/load` replays history, whose causes and ends the client reads as no session's yet (`acp.ts` sets its id once the load returns). */
   let loading = false
-  const observeOwn = (method: string, values: JsonObject) => {
+  const observeOwn = (method: string, values: JsonObject, waitingOn: boolean) => {
     if (loading) return
     let report = method === "session/update" ? undefined : background?.extension?.(method, values)
     let cause = method === "session/update" ? undefined : agentWork.observer?.cause?.(method, values)
@@ -1565,10 +1580,6 @@ async function acpSession(
     }
     ownMoved()
   }
-  /** A prompt in flight: its turn's end is the prompt's, not the agent's own. */
-  let waitingOn = false
-  /** Output with no turn running waits for the store to name its cause (`AcpStoredTurns`). */
-  let storedPending = false
   /**
    * As Mako's client takes output while no turn runs and none was announced, from an agent whose store says which run
    * it came from (`awaitsStoredCause` in `acp.ts`): a run the agent started itself opens a turn before that output, which
@@ -1576,21 +1587,10 @@ async function acpSession(
    */
   const ownFromStore = () => {
     const stored = agentWork.observer?.stored
-    if (!stored || !opened || loading || agentWork.opening || agentWork.running || storedPending) return
-    storedPending = true
+    if (!stored || !opened || loading || agentWork.announced || agentWork.running) return
+    agentWork.announced = true
     const at = messages.length
-    // Read once the line's handling is over: a prompt answered on a line before it in the same read is over, as the
-    // client, which takes each message on a turn of its own (`inWireOrder`), has it.
-    setImmediate(() => {
-      if (waitingOn || agentWork.running) {
-        storedPending = false
-        return
-      }
-      agentWork.announced = true
-      void stored.unannounced().then((cause) => settle(cause))
-    })
-    const settle = (cause: ProviderTurnCause | undefined) => {
-      storedPending = false
+    void stored.unannounced().then((cause) => {
       if (!cause) {
         agentWork.announced = false
         ownMoved()
@@ -1605,7 +1605,7 @@ async function acpSession(
         agentWork.announced = false
         ownMoved()
       })
-    }
+    })
   }
   /** The store a source that reads its own turns from it reads, as Mako's client finds it (`locateNativePath` in `acp.ts`). */
   const storeOf = (sessionId: string) => () => input.source.resume.kind === "native" ? input.source.resume.locate({ nativeId: sessionId, cwd: input.cwd, env: input.env }) : undefined
@@ -1649,7 +1649,10 @@ async function acpSession(
       if (!message.method) return
       if (message.method === "session/update" && opened && AcpNotified.safeParse(message.params).data?.sessionId !== opened) return
       // Recorded after what the client drew for it (a turn it opens, a marker), as `acp.ts` records it.
-      if (message.id === undefined) observeOwn(message.method, params(message))
+      const payload = params(message)
+      // Check on this line. A later prompt reply in the same read must not turn earlier output into a new turn.
+      const waitingOn = peer.pending("session/prompt")
+      if (message.id === undefined) observeOwn(message.method, payload, waitingOn)
       if (message.method === "session/update" && agents && !loading) {
         const parsed = updates?.safeParse(message.params)
         if (parsed?.success) {
@@ -1659,17 +1662,20 @@ async function acpSession(
       }
       // As the client opens a turn the agent announced: at its first content while no turn runs, the cause drawn before it.
       const kind = message.method === "session/update" ? AcpUpdateKind.safeParse(message.params).data?.update.sessionUpdate : undefined
-      if (kind && TURN_CONTENT.has(kind)) ownFromStore()
-      if (kind && TURN_CONTENT.has(kind) && agentWork.opening && !waitingOn && !agentWork.running) {
-        sent.push({ at: messages.length, turn: agentWork.opening })
-        agentWork.opening = undefined
-        agentWork.running = true
+      if (!waitingOn && kind && TURN_CONTENT.has(kind)) {
+        ownFromStore()
+        if (agentWork.opening && !agentWork.running) {
+          sent.push({ at: messages.length, turn: agentWork.opening })
+          agentWork.opening = undefined
+          agentWork.running = true
+        }
       }
-      messages.push(message.id === undefined ? { method: message.method, params: params(message) } : { request: message.method, params: params(message) })
-      if (message.method === "session/update" && AcpToolStarted.safeParse(message.params).success) {
+      messages.push(message.id === undefined ? { method: message.method, params: payload } : { request: message.method, params: payload })
+      if (stopTurn && message.method === "session/update" && (stopOn ? stopOn(payload) : AcpToolStarted.safeParse(payload).success)) {
         const stopping = stopTurn
         stopTurn = undefined
-        if (stopping) setTimeout(stopping, STOP_AFTER_MS)
+        if (stopOn) stopping()
+        else setTimeout(stopping, STOP_AFTER_MS)
       }
       if (!compaction || message.id !== undefined) return
       // Settled as Mako's host settles it: by the source's own observer, or by the harness's decoded notice.
@@ -1818,6 +1824,7 @@ async function acpSession(
       const spec = input.source.compaction
       // Mako asks for a compaction only where the source can confirm one; elsewhere the person's `/compact` is a prompt like any other.
       sent.push(turn.compact && spec.kind === "supported" ? { at: messages.length } : prompted(messages.length, turn.prompt, attachments))
+      stopOn = turn.stop && input.stopOn
       if (turn.stop) stopTurn = () => peer.notify("session/cancel", { sessionId: session.sessionId })
       const text = turn.steer
       if (text) stopTurn = () => {
@@ -1842,9 +1849,8 @@ async function acpSession(
         continue
       }
       // A failed turn is the prompt's error; the next prompt goes on, as it does in Mako.
-      waitingOn = true
       await prompt(turn.prompt, attachments).catch(() => undefined)
-      waitingOn = false
+      if (turn.stop && stopTurn) throw new Error(`${input.command} never reached the point where the command could be stopped`)
       if (text && !steered) throw new Error(`${input.command} ran no tool to steer ${JSON.stringify(text)} into`)
       await steered
       steered = undefined
@@ -1863,14 +1869,6 @@ async function acpSession(
 }
 
 /* ------------------------------------------------------------------ kept */
-
-type Replacement = readonly [from: string, to: string]
-
-/** The sandbox's paths, plain, URL-encoded or dash-encoded, each with what stands for it under `PAIR_ROOT`. */
-function rootReplacements(sandbox: Sandbox): Replacement[] {
-  const roots = [sandbox.root, sandbox.root.replace(/^\/private/, "")]
-  return roots.flatMap((root): Replacement[] => [[root, PAIR_ROOT], [encodeURIComponent(root), encodeURIComponent(PAIR_ROOT)], [root.replaceAll("/", "-"), PAIR_ROOT.replaceAll("/", "-")]])
-}
 
 function rootedAt(replacements: readonly Replacement[]): (text: string) => string {
   return (text) => replacements.reduce((scrubbed, [from, to]) => scrubbed.replaceAll(from, to), text)
@@ -1930,7 +1928,7 @@ async function keep(harness: string, recorder: Recorder, scenario: Scenario, san
   const before = await keptPair(harness, scenario, build ? pair.version : undefined)
   await rm(folder, { recursive: true, force: true })
   await mkdir(join(folder, "home"), { recursive: true })
-  const replacements = [...outside, ...rootReplacements(sandbox)]
+  const replacements = [...outside, ...pathReplacements(sandbox.root, PAIR_ROOT)]
   const scrub = rootedAt(replacements)
   const header = { capture: 1, harness, session: pair.recording.session, native: pair.recording.native }
   const prompts = pair.recording.prompts ?? []
@@ -2112,20 +2110,20 @@ async function copyDatabase(from: string, target: string, replacements: readonly
  * is held to the same privacy check as a recorded one.
  */
 async function keepCapture(path: string): Promise<void> {
-  const [harness, name] = args.filter((arg) => !arg.startsWith("--") && ![path, option("--store"), option("--project"), option("--version"), option("--home")].includes(arg))
+  const [harness, name] = named
   const recorder = harness ? RECORDERS.get(harness) : undefined
   const scenario = SCENARIOS.find((candidate) => candidate.name === name)
-  const store = option("--store")
-  const project = option("--project")
+  const store = values.store
+  const project = values.project
   if (!harness || !recorder || !scenario || !store || !project) throw new Error("--capture needs a harness, a scenario, --store and --project")
   const recording = trimmed(await readRecording(path))
   // Mako's own capture names no version; the probe prints the CLI's.
-  const version = option("--version") ?? recording.native?.version
+  const version = values.version ?? recording.native?.version
   if (!version) throw new Error(`${path} names no ${harness} version; pass --version`)
   recording.native = { ...recording.native, version, origin: "captured" }
   await sandboxed(SANDBOX, harness, async (sandbox) => {
     // The session's store, staged under the sandbox's home where the home it ran in kept it.
-    const home = option("--home") ?? homedir()
+    const home = values.home ?? homedir()
     const file = store.replace(/#.*$/, "")
     const staged = join(sandbox.home, relative(home, file))
     await mkdir(dirname(staged), { recursive: true })
@@ -2186,12 +2184,6 @@ function trimmed(recording: Recording): Recording {
   }
 }
 
-/** `from`, as written plainly, under `/private`, URL-encoded and dash-encoded, each standing for `to`. */
-function pathReplacements(from: string, to: string): Replacement[] {
-  const plain = [from, from.replace(/^\/private/, ""), from.startsWith("/var/") ? `/private${from}` : from]
-  return [...new Set(plain)].flatMap((path): Replacement[] => [[path, to], [encodeURIComponent(path), encodeURIComponent(to)], [path.replaceAll("/", "-"), to.replaceAll("/", "-")]])
-}
-
 /** One session's rows of a database every session shares (Devin's `sessions.db`), copied into a new database at `to`. */
 function sessionRows(from: string, to: string, session: string): void {
   if (!session) throw new Error(`${from} holds every session; name this one as ${from}#<id>`)
@@ -2217,30 +2209,30 @@ function sessionRows(from: string, to: string, session: string): void {
 
 /* ------------------------------------------------------------------- run */
 
-const args = process.argv.slice(2)
-const write = args.includes("--write")
-// The daily bump runs these unattended: a harness whose pairs need its own model would spend usage.
-const sealed = args.includes("--sealed")
-const option = (name: string): string | undefined => {
-  const at = args.indexOf(name)
-  if (at < 0) return undefined
-  const value = args[at + 1]
-  if (!value || value.startsWith("--")) throw new Error(`${name} needs a value`)
-  return value
-}
-const captured = option("--capture")
-if (captured) {
-  await keepCapture(captured)
+const { values: { write, sealed, ...values }, positionals: named } = parseArgs({
+  allowPositionals: true,
+  options: {
+    write: { type: "boolean" }, sealed: { type: "boolean" }, native: { type: "string" }, "expect-version": { type: "string" },
+    capture: { type: "string" }, store: { type: "string" }, project: { type: "string" }, home: { type: "string" }, version: { type: "string" },
+  },
+})
+const { capture, "expect-version": expected } = values
+for (const [option, value] of Object.entries(values))
+  if (!value.trim()) throw new Error(`--${option} needs a value`)
+if (capture) {
+  if (expected) throw new Error("A saved capture cannot verify fresh session flows")
+  await keepCapture(capture)
   process.exit(process.exitCode ?? 0)
 }
-const nativeAt = args.indexOf("--native")
-const nativeArg = nativeAt >= 0 ? args[nativeAt + 1] : undefined
-if (nativeAt >= 0 && !nativeArg) throw new Error("--native needs the build to run")
+// An incomplete import must never fall through and start a fresh session.
+for (const option of ["store", "project", "home", "version"] as const)
+  if (values[option]) throw new Error(`--${option} requires --capture`)
 // Each harness runs from its sandbox's project, where a relative path names nothing.
-const native = nativeArg && resolve(nativeArg)
-const named = args.filter((arg, index) => arg !== "--write" && arg !== "--sealed" && (nativeAt < 0 || (index !== nativeAt && index !== nativeAt + 1)))
+const native = values.native && resolve(values.native)
 const harnesses = named.filter((arg) => RECORDERS.has(arg))
 const scenarios = named.filter((arg) => !RECORDERS.has(arg))
+if (expected && (!sealed || harnesses.length !== 1 || scenarios.length || native))
+  throw new Error("--expect-version needs one harness and --sealed, with no scenario or --native override")
 if (native && harnesses.length !== 1) throw new Error("--native runs one harness's build; name that harness")
 for (const name of scenarios)
   if (!SCENARIOS.some((scenario) => scenario.name === name))
@@ -2267,13 +2259,11 @@ function permissionRequests(harness: string, messages: readonly JsonValue[], sta
 let unexplained = 0
 for (const harness of harnesses.length ? harnesses : [...RECORDERS.keys()]) {
   const recorder = RECORDERS.get(harness)!
-  if (sealed && recorder.model.kind !== "scripted") {
-    console.log(`${harness}: skipped; its pairs run on its own model, which spends usage (${recorder.model.why})`)
-    continue
-  }
-  const unavailable = recorder.unavailable?.()
+  const unavailable = sealed && recorder.model.kind !== "scripted"
+    ? `its pairs run on its own model, which spends usage (${recorder.model.why})`
+    : recorder.unavailable?.()
+  const coverage = expected ? new PairCoverage(harness, expected, await readdir(join(FIXTURE_ROOT, harness, PAIRS_FOLDER)), unavailable) : undefined
   if (unavailable) {
-    // On stderr too, where the daily bump reads it for its pull request: a harness skipped whole recorded nothing.
     console.error(`${harness}: skipped; ${unavailable}`)
     continue
   }
@@ -2293,6 +2283,7 @@ for (const harness of harnesses.length ? harnesses : [...RECORDERS.keys()]) {
       for (const [file, body] of Object.entries(scenario.attached ?? {})) await writeFile(join(stagedFolder(sandbox.project), file), body)
       if (native && !recorder.takesBuild) throw new Error(`${harness} records only with its installed build`)
       const pair = await recorder.record(sandbox, scenario, native)
+      coverage?.record(scenario.name, pair.version)
       await credentialFree(pair, await recorder.secrets?.() ?? [])
       const asks = [...pair.asked ?? [], ...permissionRequests(harness, pair.recording.messages, stagedFolder(sandbox.project))]
       if (scenario.unasked && asks.length) {
@@ -2318,12 +2309,13 @@ for (const harness of harnesses.length ? harnesses : [...RECORDERS.keys()]) {
         found.replay = differences(drawing(replayed.live), drawing(replayed.replay))
         report("the replay", found.replay)
       }
-      const news = unexplainedIn(found, await keptPair(harness, scenario, native ? pair.version : undefined), rootedAt(rootReplacements(sandbox)))
+      const news = unexplainedIn(found, await keptPair(harness, scenario, native ? pair.version : undefined), rootedAt(pathReplacements(sandbox.root, PAIR_ROOT)))
       unexplained += news.length
       for (const difference of news) console.log(`  not explained by the kept pair: ${difference.side} ${difference.line}`)
       if (write) console.log(`  kept ${relative(process.cwd(), await keep(harness, recorder, scenario, sandbox, pair, found, native))}`)
     })
   }
+  coverage?.check()
 }
 const stray = await strayStores(SANDBOX)
 if (stray.length) throw new Error(`A harness wrote outside its sandbox: ${stray.join(", ")}`)

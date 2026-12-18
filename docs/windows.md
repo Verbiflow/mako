@@ -7,8 +7,32 @@ one 1024×768 display, no GPU), so "checked" means on that machine: nothing here
 has been run on a person's Windows 10 or 11 PC by these workflows.
 
 Builds are unsigned until signing is set up (the release workflow signs only a
-version tag's build, and only when the repository holds a certificate), so
-Windows shows its SmartScreen warning for an installer downloaded today.
+version tag's build), so Windows can show a SmartScreen warning. The
+[desktop signing checklist](desktop-signing.md) covers enrollment, the
+publisher name, required signing and how the installer is verified.
+
+## Reopening a Session
+
+Before sending a follow-up, the host checks whether another process owns
+the Session. Claude Code and Grok locate that registry from the saved file
+path, including when an account has its own folder. The check accepts native
+Windows separators and older paths with mixed separators. An unknown location
+or incomplete registry keeps the message waiting.
+
+Grok can also hold a Session without registering it. For a follow-up with
+no matching registry row, the host checks Windows for running Grok CLI
+processes. An unidentified owner or a failed process query keeps the
+message waiting. This check runs only when resuming a specific Session.
+
+## A checkout from Mac to Windows and back
+
+`device-roundtrip.yml` passes a synthetic Git checkpoint and Thread handoff
+between separate macOS, Windows and macOS runners. The Windows runner edits
+the checkout and sends it back. The last Mac reopens the first Mac's store
+and checks that a lost receipt cannot create a second owner. Both receivers
+reject a truncated bundle before accepting the full one. The jobs exchange
+artifacts, so they check file fidelity and ownership across operating systems.
+Live [device connections](device-network.md) and provider resume need separate checks.
 
 ## What works, and where it's checked
 
@@ -29,6 +53,85 @@ Windows shows its SmartScreen warning for an installer downloaded today.
 | Window and display video | ScreenCaptureKit | PipeWire or X11 | Windows Graphics Capture into Media Foundation H.264 (`mako-video.exe`); no FFmpeg | `windows-video.yml`, the installer smoke |
 | The desktop app | Yes | Yes | Yes: per-user installer, login item, `mako:` links, updates feed | `windows-release.yml`'s smoke, which also drives the window |
 | Arm64 | Apple silicon | x64 and arm64 hosts | Not built by CI | Nothing: GitHub's hosted Windows runners used here are x64 |
+
+## Session files
+
+Mako keeps the native Windows path when it watches, captures or opens a Session.
+The part below a known store root uses forward slashes for matching and for saved
+record keys. A restore reads paths in the source system's format and places them
+under the destination's own roots. A similarly named folder is a separate store.
+Older readers sometimes listed transcripts with both kinds of separator. The next
+scan refreshes those entries. Saved references still find the same transcript
+and its reading copy under the native name.
+
+Before sending Session originals or reading copies, Mako flushes the record store’s SQLite write-ahead log.
+Windows requires write access for that flush. Mako opens the existing log without truncating it and stops the
+push if the flush fails.
+
+A cached Session view is a completed SQLite database. On Windows each reader opens it through a private hard
+link. On volumes without hard links it makes a private copy instead, at the cost of extra disk space and I/O.
+Mako can then replace the published file while the reader finishes paging its previous version. Closing the
+reader removes its link or copy. A later sweep retries cleanup if the file is still locked or the process exits.
+The cross-platform workflow checks uploads, view replacement and cleanup with synthetic Sessions in
+`packages/sessions/test/session-files.mjs`.
+
+## Joining an account from Windows
+
+Sign in to the same Mako account on both computers. With cloud access and sign-in sharing enabled, a fresh
+Windows profile can receive [supported agent logins](device-network.md) and follow refreshes. Codex supports
+its default file store here. Mako cannot import a Windows Codex login configured for keyring or auto storage.
+An existing CLI key stays in place. MCP server definitions can follow the account, but their secret values
+and OAuth sessions stay on the computer where they were added. Browser sessions stay in that browser.
+
+For commands on Windows, Local Control uses cmd.exe with delayed expansion off. Quoted paths with spaces
+work as one argument. The home shortcut accepts either slash. A pull from Windows uses the last part of the
+Windows path as its default name even when the requesting Thread runs on a Mac. Give a drive root an explicit
+local destination.
+
+The Windows host workflow runs `scripts/windows-host/prove-device.ts`. The caller and receiver share a
+process and a temporary filesystem. On Windows the proof pulls by absolute path and again by a home
+shortcut, then pushes the file back. Elsewhere it maps Windows names to a local fixture. The command
+uses the runner’s shell, with spaces in the executable, script and working folder. The proof follows
+output through exit and checks that only the originating Thread can stop a running command. Generated
+data exercises the Codex file store. The fixture supplies a device list and bypasses the account link
+and trust exchange. It cannot establish real sign-in, cross-device consent or handoff performance.
+
+## The taskbar
+
+Only a desk created with the Windows caption overlay listens for theme changes
+to its caption buttons. Hidden agent views have no caption overlay.
+
+The Windows desktop build makes `dist-electron/Mako.ico` from the current
+`public/icons/app-icon.png`. The installed app shares `dev.mako.app` with its
+Start shortcut and uses the fin embedded in `Mako.exe`.
+
+In a checkout, Electron creates `Electron.lnk` for notifications using the
+process's app ID. Explorer can use the shortcut's icon for the whole group.
+Checkout windows therefore use a separate group ID and point at the built
+icon. The default profile running the built desk (`MAKO_PROD=1`) supplies a
+relaunch command with the checkout path and `--mako-prod` so a pin can reopen
+the same desk without a dev server. Vite and isolated profiles omit that
+command. Neither the installed app nor the checkout replays a sign-in
+switch or link when launched from a pin.
+
+On a Windows test machine with taskbar buttons combined, check a built checkout
+with the notification shortcut present. Verify the group says Mako and shows
+the fin with one and two windows and with a badge added and cleared. Reopen
+from a pin and check the default profile. Repeat the icon check with
+`npm run desktop` and the installed app. Check the installed app's existing
+pin after an upgrade and the first window brought forward after sign-in.
+
+## Starting at sign-in
+
+The installed desktop registers `Mako.exe --at-login` on an ordinary launch if the executable has no login
+entry. A disabled entry in Windows Startup apps stays disabled. A development build, isolated profile or
+`--background` proof skips registration. A registration failure goes to the log so the desktop can still start.
+
+At sign-in the first window stays hidden with a live connection to the profile host. The singleton ignores a
+duplicate sign-in launch. Opening the app yourself brings the window forward, even during startup, and an explicit
+restart drops the sign-in switch and the original link. If an unattended launch fails, the desktop records
+the failure and exits so a later launch can take the singleton lock. Closing the last window ends the desktop.
+The host can stay running, but after the desktop exits it takes another launch to restore desktop features.
 
 ## The installed app, end to end
 
@@ -142,6 +245,24 @@ of one core.
 | Host: Git helper | 61 MB | 34 MB | Runs Git reads off the host's thread |
 | Host: Local Control worker | 80 MB | 76 MB | A loaded spare, kept ten quiet minutes after a task used control |
 | `cua-driver.exe` | 33 MB | 11 MB | Started at the first use of the computer; stays while the host runs |
+
+The pool now retires its spare when the last active session or last waiting session closes. The Windows numbers above predate that change.
+
+The Windows host workflow runs `scripts/test-control-activation.mjs` against the built runtime. It calls the
+batch launcher from a shell with delayed expansion enabled, checks that the CLI and host share one worker
+and times the first status call with a cold worker and a preloaded one. The memory sample is for one
+serving worker at rest. It excludes the app and native driver. Closing during native startup refuses queued
+requests before dispatch, releases the worker and listener and skips browser setup even if native access
+arrives later. This test uses deferred grants and never drives a desktop.
+
+A grant belongs to one launch. Closing a launch cancels pending access before the host releases its grants.
+A worker that fails during startup releases its listener even if access is still loading. A provider that
+hibernates keeps a running worker and its existing tabs and program state. Pending access is cancelled.
+An unbound launch closes and the provider gets a fresh one on wake. If the previous session expired,
+the next launch waits for its browser leases to be released. Stopping the wake cancels that launch.
+Reusing the same binding name cannot
+revive old requests or let an earlier failed launch revoke the new worker’s access. The broker also
+rechecks a grant when the driver finishes opening a lease.
 
 Before any Thread has used the computer there is no worker and no driver: 9
 processes, about 860 MB (run 44915311620). Electron's five processes are

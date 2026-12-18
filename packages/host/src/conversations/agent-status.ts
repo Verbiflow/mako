@@ -2,7 +2,7 @@ import { bindingWindow, resetWords, spentUntil, windowsAt, type BillingRoute, ty
 import type { UsageWindow } from "../contracts/accounts.js"
 import { STATUS_LISTED, STATUS_SPEND_BASIS, type AgentsStatus, type SpendFigure, type StatusFin, type StatusHarness, type StatusModelSpend, type StatusRoleSpend, type StatusWait, type ThreadSpend } from "../contracts/agent-tools.js"
 import { queuedWords, reportWord, type ChildRole, type ChildState, type FinPullRequest } from "../contracts/agents.js"
-import { CHILD_GROUPS, childGroup, type ChildGroup, type Rollup } from "../contracts/children.js"
+import { CHILD_GROUPS, childGroup, type ChildGroup } from "../contracts/children.js"
 import type { LiveRequest, LiveSnapshot } from "../contracts/live-conversations.js"
 import type { LiveSessionState, TokenCounts } from "../contracts/providers-acp.js"
 import { addBilled, BILLING_UNITS, contextOf, spendBetween, type BilledUnits, type TurnSpend } from "../contracts/usage-ledger.js"
@@ -22,6 +22,7 @@ export interface StatusFinFacts {
   /** Its model, reasoning and fast lane in words, else its model's ID. */
   runsOn?: string
   where?: string
+  unconfirmed?: string
   startedAt: number
   /** Working with nothing to show since. */
   quietSince?: number
@@ -76,11 +77,11 @@ function prWords(pull: FinPullRequest, detail: boolean, oneRepository: boolean):
 }
 
 function finRow(fin: StatusFinFacts, detail: boolean, now: number, oneRepository: boolean): StatusFin {
-  const state = statusGroup(fin)
+  const state = fin.unconfirmed ? "unconfirmed" : statusGroup(fin)
   const wait = fin.limit ? "limit" : statusWait(fin.state)
   const report = fin.report && `${reportWord(fin.report)} ${age(now - fin.report.at)} ago: ${cut(oneLine(fin.report.line), detail ? 400 : 120)}`
   // A failure its report already says isn't said twice.
-  const said = whyOf(fin, now)
+  const said = fin.unconfirmed ?? whyOf(fin, now)
   const why = said && !(fin.state.kind === "ended" && report?.includes(said.replace(/…$/, ""))) ? said : undefined
   return {
     name: fin.name,
@@ -286,6 +287,7 @@ export function harnessRow(harness: string, standing: HarnessStanding, working: 
 
 export interface StatusFacts {
   fins: readonly StatusFinFacts[]
+  actions?: AgentsStatus["actions"]
   room: AgentsStatus["room"]
   spend: { models: StatusModelSpend[]; byRole?: StatusRoleSpend[]; threads: number; unread: number }
   harnesses: StatusHarness[]
@@ -313,10 +315,11 @@ export function spendByRole(entries: readonly { role: ChildRole | "apex"; bucket
 
 /** The answer: counts of every Fin, the ones worth naming, and the rest as numbers. */
 export function statusAnswer(facts: StatusFacts, detail: boolean, now: number): AgentsStatus {
-  const fins: Rollup = { total: facts.fins.length, needs: 0, working: 0, queued: 0, idle: 0, failed: 0, done: 0 }
+  const fins: AgentsStatus["fins"] = { total: facts.fins.length, needs: 0, working: 0, queued: 0, idle: 0, failed: 0, done: 0 }
   const waits: Partial<Record<StatusWait, number>> = {}
   for (const fin of facts.fins) {
-    fins[statusGroup(fin)] += 1
+    if (fin.unconfirmed) fins.unconfirmed = (fins.unconfirmed ?? 0) + 1
+    else fins[statusGroup(fin)] += 1
     const wait = fin.limit ? "limit" : statusWait(fin.state)
     if (wait) waits[wait] = (waits[wait] ?? 0) + 1
   }
@@ -330,6 +333,7 @@ export function statusAnswer(facts: StatusFacts, detail: boolean, now: number): 
   const context = usage?.used !== undefined && usage.size ? { used: usage.used, size: usage.size, left: Math.max(0, Math.round(100 - (usage.used / usage.size) * 100)) } : undefined
   return {
     fins,
+    ...(facts.actions && { actions: facts.actions }),
     ...(Object.keys(waits).length && { waits }),
     room: facts.room,
     list,

@@ -1,11 +1,84 @@
 # Local Control API
 
-Mako agents use the `mako-control` MCP `js` tool for browser and computer use.
+Mako agents use `js` on the `mako-computer` MCP server. It accepts `code` and
+an optional `title` and `timeout_ms` (default 30000, capped at 60000).
+`timeoutMs` is an alias and `timeout_ms` wins if both are supplied.
+The other tool, `js_reset`, clears program state. The CLI is named `mako-control`.
+Its `exec` command accepts an async function body through `--source-file FILE|-`.
+
+## Choosing a first call
+
+Use a direct API, CLI or file tool where the Thread runs. Use Mako's own tools for
+the project app (`app_status`, `app_logs`), worktree (`worktree_status`) and media
+already on disk (`show`). For a control task, start with one read and review the
+guide it prints before acting.
+
+| Task | First read in `js` |
+| --- | --- |
+| Check this session’s UI backends | `await control.status()` |
+| Find a device or check whether it is online | `await control.devices()` |
+| Work with a page or browser profile | `await control.browsers()` |
+| Work with a native window | `await control.apps()` or `await control.windows(pid)` for a known process |
+
+Use `const d=control.device(name)` with the exact name of another device. A row
+with `you:true` means this machine. Check the other device's UI configuration with
+`await d.status()`. Use `await d.run({cmd,reason,key})` for a command there and
+inspect `exitCode`. A missing or empty `cmd` fails before dispatch. Pull files with
+`await d.pull(path,local,{reason})` and send them with `await d.push(local,path,{reason,key})`.
+Use `timeout_ms:60000` for large transfers so the progress receipt can arrive,
+then call `await d.transfer(transfer)` for a running copy.
+
+For a passive verification on another device, use an observer from the first UI
+read. Each successful read returns after its private worker exits. Creating the
+observer makes no request.
+
+```js
+const d = control.device("Studio")
+const view = d.observer()
+const { windows } = await view.windows(pid) // pid belongs to the test app
+if (!windows.some(w => w.window_id === testWindowId)) throw new Error("Test window missing")
+const shot = await view.window({ pid, window_id: testWindowId }).screenshot()
+emitImage(shot)
+```
+
+Verify the window ID against the listing first. Await one read at a time.
+`view.status()`, `view.apps()`, `view.windows(pid)` and the window's `observe()`,
+`screenshot()` and `appshot()` are available. Pictures stay inline. Refs and
+view tokens expire with the read. Use the ordinary client for commands, files,
+input, tabs and recording. Finish any jobs or transfers separately. After
+closing the test app, a final `await view.windows(pid)` needs no extra cleanup.
+An ordinary `d.status()` would open or renew a persistent session. An observer
+cannot close one. If a read is uncertain, stop and report it. Older builds can
+refuse observer reads.
+
+Below full access, wait for the person's approval as instructed. After approval,
+submit only that call. Stop on denial. Give each distinct command or push a unique
+non-secret key. Recover a lost reply only with the identical keyed request on the
+same device. Never replay uncertain input. A failed cell reports earlier device
+actions by operation, without their arguments. A completed call can leave a job or
+transfer running. Verify its result separately.
+
+For a historical Thread, use its records to confirm the source device and scratch
+folder. Ask if either is unknown. Never infer a path or upload an entire scratch
+folder automatically. With authorization, use `d.scratchList` to select specific
+entries and pass the same revision and selection to `d.scratch` with `preview:true`
+before pulling with `preview:false`. Check the final receipt’s verified bytes,
+skipped paths and destination files. See the devices topic for full examples.
+Scratch listings, previews and `d.transfer(id)` status reads leave no effect label.
+A copy or `d.cancelTransfer(id)` does. Cancellation can leave published files in
+place. After interruption inspect progress and preview again before continuing.
+
+Read `await control.help({topic:"devices"})` for remote operations or
+`await control.help({topic:"command"})` for local command receipts. The offline
+fixture `node packages/control-runtime/test/discovery.mjs` runs after building
+the control packages. It checks discovery, examples and failure reports against
+an in-memory device and prints byte and token counts.
+
+## JavaScript cells
+
 The initialized `control` SDK supports top-level await and persistent JavaScript
-bindings. Start with `await control.browsers()` or `await control.apps()`; read the
-documentation the first call prints, once per session, before acting. `const` and
-`let` bindings can be redeclared in later cells. A cell may end with `return`; it then
-runs as a function, and its declarations stay local. The last expression prints,
+bindings. You can redeclare `const` and `let` in later cells. A cell ending with
+`return` runs as a function whose declarations stay local. The last expression prints,
 and `console.log(value)` prints more: a string as itself, an SDK result in its
 compact printed form (see [Keep context small](#keep-context-small)), and any other
 value as compact JSON exactly as the program built it. `emitImage(...)` shows images.
@@ -17,10 +90,12 @@ documentation has left context. `js_reset` clears program bindings and shared
 documentation again. Ordinary errors, and callbacks that throw after their cell
 returned, preserve bindings; a late throw is reported at the start of the next cell.
 A timeout, cancellation or worker failure resets bindings and prints a one-line
-notice instead of the documentation. A failed cell prints one line,
-`Error code (outcome): message`, then `Before failing, this cell ran: setValue e4, navigate`
-when earlier calls in it may have changed something. Those effects stand: observe
-the exact target before deciding what to do next, never replay a program.
+notice instead of the documentation. A failed cell names the failing step and
+lists earlier actions. Long errors and cells with output start with a short
+notice so a clipped preview still shows completed and uncertain action counts.
+A refused step says nothing about earlier actions. Stop on a pause or stop
+request. Otherwise observe the exact target before further input. Never replay
+the cell, even when saving an output artifact failed.
 Calling a method this SDK lacks under its Playwright name (`fill`, `goto`,
 `waitForSelector`, `textContent`, …) names the method to use instead.
 
@@ -41,6 +116,11 @@ input never reconnects automatically or switches profiles. Existing handles keep
 their exact browser. Any call may be a host's first: one naming a browser the
 host hasn't listed yet lists the browsers itself, so an ID known from before
 connects without `control.browsers()` running first.
+
+A `desk` opens only its own Mako origin. For a website, use
+`await control.browsers()` and follow the requested web profile’s `next` step.
+If no web profile can open or connect, stop and check setup guidance.
+A suggested browser never changes the selected target.
 
 For Mako development, match the `desk` browser’s `origin` and `sourceRoot` to the
 requested checkout, connect its ID, then open a task tab there. This creates a
@@ -279,6 +359,23 @@ supply their own coordinate metadata. Mutations, raw calls and known topology
 changes invalidate the target's refs and views; a new native observation or
 capture supersedes that window's earlier ones. Page reads and screenshots keep
 page refs. Obtain fresh refs after input.
+
+A native view token also holds where its window was when the picture was taken:
+its frame and the app's other windows over it (`window-place.ts`). Before a
+coordinate action with that token, Mako reads the app's windows once (one
+`list_windows`, a few milliseconds) and refuses the action, before any input, as
+`window-changed` (`not-dispatched`) when the window moved, was resized, left the
+screen or closed, or when another real window of its app opened over it: a sheet,
+a dialog, an open panel. Tooltips and toolbar strips don't count. The refusal says
+what changed and to take a new screenshot. Window moves happen outside Mako, so the
+earlier view checks, which only see Mako's own actions, can't catch them. The raw
+driver API gets the same check: `get_window_state` with a screenshot returns `view`,
+and `click`, `double_click`, `right_click`, `scroll`, `drag` and `move_cursor` take
+it as an optional `view`. Without a token, coordinates are sent as given. The
+screenshot's scale is the capture's own; a scale change without a move or resize
+(a display's resolution changed under the window) isn't seen until the next
+screenshot. `scripts/test-window-place.ts` replays a moved, a resized and a covered
+window through both APIs.
 Oversized output spills to recoverable artifacts under the existing output
 budgets. `checkpoint`/`recall` retain bounded JSON facts; use artifacts for trees
 and images. `state` is task-local memory, not durable storage.
@@ -324,14 +421,15 @@ after an uncertain dispatch until fresh evidence is obtained.
 the browser service. Event delivery itself does not verify a postcondition.
 
 `tab.navigate`, `screenshot`, `upload`, `release`, `close`, and `cdp` expose
-browser operations. `help({domain, method})` provides pinned CDP schemas.
+browser operations. `control.help({domain, method})` provides pinned CDP schemas.
 `window.raw(name,args)`, `tab.raw(name,args)`, and `control.native(name,args)`
-are explicit backend calls; `help({tool})` loads a native action's schema on
+are explicit backend calls; `control.help({tool})` loads a native action's schema on
 demand. Raw calls invalidate unified refs. Existing ownership, session,
 foreground and backend validation still apply. Native launch with
 `page_route: true` registers an Electron/Chromium page route.
 
 `control.command({language,source,cwd?})` supports shell, AppleScript and JXA.
+`control.shell({cmd,cwd?})` is shorthand for a shell command with `source:cmd`.
 Inspect its result's `exit_code`, `timed_out` and output. Dispatch does not mean
 the command succeeded. Control programs remain trusted local code, not an OS
 sandbox.
@@ -389,11 +487,32 @@ await state.tab.locator({role: 'listitem', name: 'Card'}).dragTo(state.tab.locat
 await state.tab.locator({role: 'button', name: 'Far away'}).scrollIntoView();
 ```
 
-A page wait checks the page every 50 ms from the session, never from page
-timers: Chrome runs a hidden tab's timers about once a second, which would make
-each wait in a background task tab up to a second late. It slows its pace on pages where
-reading the text takes longer, and an invalid `selector` is refused as
-`invalid-request`.
+A page wait for `text` or `selector` (alone, or with `hidden`) checks once,
+then again on each change to the page's DOM, and answers on the change that
+meets it. Mutations need no page timer, so a hidden task tab, whose timers
+Chrome runs about once a second, is not late. The page re-checks at most once
+per twice its last check's time, so reading a large page's text takes no more
+than a third of its time. Each watch lasts at most a second and is armed again
+with a fresh check, which catches text a stylesheet shows without a DOM change.
+The session holds the deadline too, 100 ms after each watch's end, since a
+hidden or paused tab may never run the page's own timer, and a navigation that
+replaces the document is watched again in the new one. The watch that reaches
+the deadline is the last: once it ends unmet the wait is over, even when a timer
+fired a few milliseconds early and the clock says a sliver is left. A page that
+answered no watch has had nothing checked, so the wait looks once more, which
+needs no page timer, before it answers; a page that doesn't answer that look
+within 100 ms either fails the wait as `timed-out` ("The page didn't answer by
+the wait's deadline") rather than calling the condition unmet. A wait that also
+names `url`, `title` or `networkIdle` checks every 50 ms from the session. An
+invalid `selector` is refused as `invalid-request`, by a watch or by that last
+look.
+
+A click sends its move, press and release at once rather than waiting for
+each reply: Chromium answers a move only at its next animation frame, which
+cost about 16 ms a click headless. Each event still leaves after the one before
+it, and a press that left is always followed by exactly one release. `scroll`
+answers when the page's scroll ends (`scrollend`), at once when nothing under
+the pointer can move that way, and after 250 ms at most.
 
 `inspect` is read-only. `hover`, `drag` and `scrollIntoView` return
 `{status:'dispatched', verification:'not-requested', result}`. `drag` handles both
@@ -451,7 +570,30 @@ Browser previews and recordings share a temporary CDP focus-emulation hold.
 The first consumer enables it so an inactive tab can paint; the last consumer
 disables it. Input actions share that hold, so finishing a click cannot freeze
 an ongoing recording. No browser tab/window activation is requested. Text reads
-remain unchanged. Embedders can choose `focusPolicy: "off"` when page focus or
+remain unchanged.
+
+Input, screenshots, waits and navigation take the same hold, and an action that
+succeeds lets it go 1.5 s after the last one ends (`focusLingerMs`), not at once.
+A background tab is hidden: Chrome runs its timers about once a second, draws no
+animation frames, holds a mouse move's reply for a frame and, in headless Linux
+Chromium, holds a screenshot for seconds. So without the hold an agent's chain of
+actions ran at background speed between them: a click then a wait for the page's
+reply 150 ms later took 975 ms, and a Linux screenshot 2.7 s at the median and
+16 s at p95 (`scripts/bench-control-actions.ts`). With it, the page runs at full
+speed while the agent works and is hidden again once the agent pauses. A failed
+action lets go at once; releasing the tab ends the hold without waiting.
+Observation and `evaluate` never take it, so a read alone doesn't change the
+page's visibility.
+
+A headless browser (its user agent says `HeadlessChrome`) opens each new tab in
+a window of its own. Nobody sees a headless window, so there is no reason to
+hide the tab behind another, and a tab alone in its window stays visible: its
+page runs at full speed between an agent's actions. A three.js scene in headless
+Chrome on a Mac's GPU draws 60 fps this way; as a background tab it drew none. A headed browser and
+the extension transport keep opening background tabs, so an agent never takes
+focus from the person's window.
+
+Embedders can choose `focusPolicy: "off"` when page focus or
 visibility events must remain untouched; hidden capture may then refuse for lack
 of frames. `"lease"` retains its explicit whole-lease behavior.
 

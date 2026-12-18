@@ -159,6 +159,7 @@ const js = async (code: string) => {
     .map((block) => block.text ?? "")
   return {
     error: result.isError === true,
+    texts,
     text: texts.join("\n"),
     value: () => JSON.parse(texts.at(-1)!),
   }
@@ -182,15 +183,11 @@ try {
     `await tab.waitFor({text:"Loaded later"},{timeoutMs:10000})`
   )
   assert.equal(waited.error, false, waited.text)
-  const missed = await js(
-    `await tab.waitFor({text:"Never shown"},{timeoutMs:300})`
-  )
-  assert.equal(missed.error, true)
-  assert.match(missed.text, /^Error assertion-failed \(nothing dispatched\): Not established within 300 ms/)
   // A hidden tab runs its timers about once a second, so a wait that polled with the page's own timers would be a
   // second late. This Chromium runs with that throttling off, so a tab whose timers never fire stands in for it: text
-  // put there mid-wait, from outside the session, is seen only by a wait that polls from the session. It judges no
-  // wall time; a 400 ms bound on a hidden tab here measured a busy runner's round trips once the throttling was off.
+  // put there mid-wait, from outside the session, is seen by a wait that answers on the page's mutations, which need
+  // no timer. It judges no wall time; a 400 ms bound on a hidden tab here measured a busy runner's round trips once
+  // the throttling was off.
   const still = await js(
     `const still = await control.openTab({browser:"live", url:"data:text/html,<title>Still</title>"}); await still.cdp("Emulation.setVirtualTimePolicy", {policy:"pause"}); await still.evaluate("setTimeout(()=>{window.timerRan=true},0)")`
   )
@@ -202,8 +199,17 @@ try {
   const stillWaited = await js(`await still.waitFor({text:"Appeared late"},{timeoutMs:20000})`)
   await appended
   assert.equal(stillWaited.error, false, `a wait sees new text on a tab whose own timers don't run: ${stillWaited.text}`)
-  const stillAfter = await js(`const ran = await still.evaluate("window.timerRan === true"); await still.close(); ran`)
+  const stillAfter = await js(`await still.evaluate("window.timerRan === true")`)
   assert.equal(stillAfter.value(), false, "the stand-in tab's timers stayed still through the wait")
+  // Let Chrome advance straight to the negative check's timer. With a wall clock the reply races the
+  // session deadline on a busy Mac, testing an unanswered page instead of an answered, unmet condition.
+  const missed = await js(
+    `await still.cdp("Emulation.setVirtualTimePolicy", {policy:"advance"}); await still.waitFor({text:"Never shown"},{timeoutMs:300})`
+  )
+  assert.equal(missed.error, true)
+  assert.match(missed.text, /^Error assertion-failed \(nothing dispatched\): Not established within 300 ms/)
+  const resumed = await js(`const ran = await still.evaluate("window.timerRan === true"); await still.close(); ran`)
+  assert.equal(resumed.value(), true, "Chrome ran the page's timers after virtual time resumed")
   const badSelector = await js(`await tab.waitFor({selector:"[[bad"},{timeoutMs:500})`)
   assert.match(badSelector.text, /^Error invalid-request \(nothing dispatched\): selector "\[\[bad" is not valid CSS: /, badSelector.text)
   const titled = await js(`await tab.expect({title:"Live"})`)
@@ -285,6 +291,19 @@ try {
   assert.equal(scrolled.error, false, scrolled.text)
   assert.ok(scrolled.value() > 1000)
 
+  // A wheel settles on the page's scrollend, or at once when nothing under the pointer can move that way. Neither
+  // needs the page's timers: on a page whose setTimeout never fires, a 16 ms poll or the 250 ms cap would never
+  // answer, so a scroll that returns there settled by the event, and its position is where the page came to rest.
+  const scroller = await js(
+    `const scroller = await control.openTab({browser:"live", url:"data:text/html,<title>Scroller</title><div style='height:5000px'>Tall</div>"}); await scroller.evaluate("window.setTimeout = () => 0"); await scroller.scroll({deltaY:600}); const moved = await scroller.evaluate("window.scrollY"); const rest = await scroller.evaluate("new Promise((done) => { let frames = 10; const next = () => --frames ? requestAnimationFrame(next) : done(window.scrollY); requestAnimationFrame(next) })"); await scroller.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)"); const bottom = await scroller.evaluate("window.scrollY"); await scroller.scroll({deltaY:600}); const edge = await scroller.evaluate("window.scrollY"); await scroller.close(); [moved, rest, edge, bottom]`
+  )
+  assert.equal(scroller.error, false, scroller.text)
+  const [movedY, restY, edgeY, bottomY] = scroller.value()
+  assert.ok(movedY > 0, `the wheel scrolled: ${scroller.text}`)
+  assert.equal(movedY, restY, "a scroll returns once the page has come to rest")
+  assert.ok(bottomY > movedY)
+  assert.equal(edgeY, bottomY, "a wheel at the page's edge answers without waiting for a move")
+
   const kept = await js(
     `const view = await tab.observe({interactive:true}); await tab.screenshot(); await tab.click(view.get({role:"button",name:"Far away"}).ref); true`
   )
@@ -321,8 +340,38 @@ const covered = await covers.locator({role:"button",name:"Covered"}).click().cat
   assert.deepEqual(clicked, [1, 1, null], "a badge over the centre and an overlay that fades away no longer stop a click; a cover does")
   assert.equal(refused[0], "target-covered")
   assert.match(refused[1], /covered at every visible point by <div\.shade\.dim>\. Nothing was clicked/, "the refusal names what covers it")
+
+  // Several inputs in one call: each is sent once and checked against the change it expects before the next.
+  const form = `<title>Form</title><label>Name <input id=name></label>
+<button onclick="document.getElementById('out').textContent='Saved '+document.getElementById('name').value">Save</button>
+<button onclick="window.nexted=(window.nexted??0)+1">Next</button><button onclick="window.after=1">After</button>
+<button onclick="window.deleted=1">Delete account</button><p id=out></p>`
+  const stepped = await js(`const form = await control.openTab({browser:"live", url:${JSON.stringify(`data:text/html,${encodeURIComponent(form)}`)}});
+await form.steps([
+  {do:"setValue", at:{role:"textbox",name:"Name"}, text:"Ada", expect:{role:"textbox",name:"Name",value:"Ada"}},
+  {do:"click", at:{role:"button",name:"Save"}, expect:{text:"Saved Ada"}},
+])`)
+  assert.equal(stepped.error, false, stepped.text)
+  assert.match(stepped.text, /^1\. setValue textbox "Name" · matched e\d+ textbox "Name"[^\n]*\n2\. click button "Save" · satisfied \{"text":"Saved Ada"\} after \d+ ms$/)
+  // As for the missed wait, the form must answer that the expected text never appeared.
+  const advance = await js(`await form.cdp("Emulation.setVirtualTimePolicy", {policy:"advance"})`)
+  assert.equal(advance.error, false, advance.text)
+  const unmet = await js(`await form.steps([
+  {do:"click", at:{role:"button",name:"Next"}, expect:{text:"Step two"}, timeoutMs:300},
+  {do:"click", at:{role:"button",name:"After"}},
+])`)
+  assert.equal(unmet.error, true)
+  // Keep the warning separate so it survives even if the page description gets clipped.
+  assert.equal(unmet.texts.length, 2)
+  const [warning, detail] = unmet.texts
+  assert.equal(warning, "Cell failed. The call was rejected. The failing step was sent. Cell effects: 1 completed, 0 unknown. Do not rerun the cell. Check the exact target before acting again.\n")
+  assert.match(detail!, /^Error step-unmet \(rejected\): Step 1 of 2 \(click button "Next"\) was sent, but the change it expected, \{"text":"Step two"\}, didn't appear within 300 ms\. The target shows instead:\npage "Form"/)
+  assert.match(detail!, /\nStep 1 was sent; step 2 wasn't\.\nBefore failing, this cell ran: click e\d+\. Observe before acting again; do not rerun the cell\.$/)
+  const destructive = await js(`await form.steps([{do:"click", at:{role:"button",name:"Delete account"}}])`)
+  assert.match(destructive.text, /^Error destructive-step \(nothing dispatched\): Step 1 \(click button "Delete account"\) can delete/)
+  assert.deepEqual((await js(`await form.evaluate("[window.nexted ?? null, window.after ?? null, window.deleted ?? null]")`)).value(), [1, null, null], "Next once, nothing after it, nothing deleted")
   console.log(
-    "Page verbs: waitFor, name patterns, evaluate, inspect, hover, HTML5 and pointer drag, scrollIntoView, click points past badges and fading overlays, refs across screenshots, view tokens, compact tabs and artifacts passed against real Chromium"
+    "Page verbs: waitFor, name patterns, evaluate, inspect, hover, HTML5 and pointer drag, scrollIntoView, click points past badges and fading overlays, refs across screenshots, view tokens, batched steps with expected changes, compact tabs and artifacts passed against real Chromium"
   )
 } finally {
   await client.close()

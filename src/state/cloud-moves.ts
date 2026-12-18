@@ -1,5 +1,5 @@
 import { toast } from "sonner"
-import type { MoveAccess, MoveCarried, MoveTarget, ReturnLanded, ReturnProjectMissing, ThreadMoveOutcome, ThreadMoveStep, ThreadReturnOptions, ThreadReturnOutcome, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
+import type { CloudGroupTarget, MoveAccess, MoveCarried, MoveTarget, ReturnLanded, ReturnProjectMissing, ThreadMoveOutcome, ThreadMoveStep, ThreadReturnOptions, ThreadReturnOutcome, ThreadReturnStep } from "@mako/host/contracts/cloud-threads"
 import type { ThreadHarnessCheck } from "@mako/host/contracts/cloud-harnesses"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { acpStore, updateAcpConversation } from "@/state/acp-state"
@@ -28,7 +28,7 @@ interface CloudMovesState {
    * `handOff`: a move that pauses the Thread's running turn and continues it in the cloud (asked so, or seen pausing).
    * `ownBranch`: a Thread in the main checkout that went onto its own branch first, so its steps begin with that one.
    */
-  moving: Record<string, { move: string; step: ThreadMoveStep; handOff?: boolean; ownBranch?: boolean; checking?: boolean; to?: MoveTo }>
+  moving: Record<string, { move: string; step: ThreadMoveStep; handOff?: boolean; ownBranch?: boolean; checking?: boolean; to?: MoveTo; group?: CloudGroupTarget }>
   /** Conversations whose Thread waits to hear from the account since this Mac went away (`away-held`): it runs nowhere here. */
   awayHeld: Record<string, true>
   /** A Thread the cloud took while this Mac was away, whose own files stayed in the project folder (`checkout-stayed`). */
@@ -39,7 +39,7 @@ interface CloudMovesState {
    * `fix`: for a move to another device that kept it here for want of its harness there, installing it there, read
    * from that device's own harnesses (`placeHarnessBlock`, as a new Thread's start there weighs them).
    */
-  failedMoves: Record<string, { move: string; reason: string; handOff: boolean; continued: boolean; access?: MoveAccess; to?: MoveTo; fix?: DeviceMoveFix }>
+  failedMoves: Record<string, { move: string; reason: string; handOff: boolean; continued: boolean; access?: MoveAccess; to?: MoveTo; group?: CloudGroupTarget; fix?: DeviceMoveFix }>
   /** A Thread coming back from the cloud, by the conversation it was asked from (`thread-return-step`). */
   returning: Record<string, { move: string; step: ThreadReturnStep }>
   /**
@@ -75,16 +75,16 @@ export const CLOUD_WHERE = "a cloud machine"
 export type MoveTo = MoveTarget & { name?: string }
 
 /** `to`: one of the person's own machines that runs cloud Threads, by its device, instead of the cloud's. */
-export async function moveToCloud(conversationId: string, handOff = false, to?: MoveTo): Promise<ThreadMoveOutcome | undefined> {
+export async function moveToCloud(conversationId: string, handOff = false, to?: MoveTo, group?: CloudGroupTarget): Promise<ThreadMoveOutcome | undefined> {
   if (!hasBridge() || moveInFlight(cloudMovesStore.get(), conversationId)) return undefined
   const move = crypto.randomUUID()
   cloudMovesStore.set((state) => ({
     ...state,
     moves: { ...state.moves, [move]: { direction: "outbound", origin: conversationId, target: conversationId } },
-    moving: { ...state.moving, [conversationId]: { move, step: { kind: "packing" }, ...handOff && { handOff: true }, ...to && { to } } },
+    moving: { ...state.moving, [conversationId]: { move, step: { kind: "packing" }, ...handOff && { handOff: true }, ...to && { to }, ...group && { group } } },
     failedMoves: without(state.failedMoves, conversationId),
   }))
-  return askMove(conversationId, move, handOff, to)
+  return askMove(conversationId, move, handOff, to, group)
 }
 
 /**
@@ -132,7 +132,7 @@ export async function fixFailedMove(conversationId: string, move: string): Promi
 export async function retryFailedMove(conversationId: string, move: string): Promise<ThreadMoveOutcome | undefined> {
   const failed = cloudMovesStore.get().failedMoves[conversationId]
   if (failed?.move !== move) return undefined
-  return moveToCloud(conversationId, failed.handOff, failed.to)
+  return moveToCloud(conversationId, failed.handOff, failed.to, failed.group)
 }
 
 /** The App's page that gives it a move's repository; the move goes on by itself once the cloud can clone it. */
@@ -150,7 +150,7 @@ export async function checkMoveAgain(conversationId: string): Promise<ThreadMove
   if (!hasBridge() || held?.step.kind !== "unsettled" || held.checking || owner?.target !== conversationId) return undefined
   cloudMovesStore.set((state) => ({ ...state, moving: { ...state.moving, [conversationId]: { ...held, checking: true } } }))
   try {
-    return await askMove(owner.origin, held.move, held.handOff === true, held.to)
+    return await askMove(owner.origin, held.move, held.handOff === true, held.to, held.group)
   } finally {
     cloudMovesStore.set((state) => {
       const target = state.moves[held.move]?.target
@@ -161,9 +161,9 @@ export async function checkMoveAgain(conversationId: string): Promise<ThreadMove
 }
 
 /** Only the owner's answer establishes a refusal. A transport error leaves the location unconfirmed. */
-async function askMove(conversationId: string, move: string, handOff: boolean, to?: MoveTo): Promise<ThreadMoveOutcome> {
+async function askMove(conversationId: string, move: string, handOff: boolean, to?: MoveTo, group?: CloudGroupTarget): Promise<ThreadMoveOutcome> {
   try {
-    const outcome = await getMako().threadMove(conversationId, move, handOff ? { why: "asked" } : undefined, to && { device: to.device, ...to.name && { name: to.name } })
+    const outcome = await getMako().threadMove(conversationId, move, handOff ? { why: "asked" } : undefined, group ?? to)
     // Early refusals need not have emitted a step. A late reply must not replace a newer attempt.
     let owner = currentMove(move)
     if (owner?.origin === conversationId) {
@@ -174,20 +174,26 @@ async function askMove(conversationId: string, move: string, handOff: boolean, t
           owner = currentMove(move)
         }
         if (owner && (!outcome.conversation || outcome.conversation === owner.target))
-          completeMove(owner.target, move, { kind: "moved", conversations: [owner.target] }, knownMoveMembers(owner.target))
+          completeMove(owner.target, move, { kind: "moved", conversations: [owner.target], ...outcome.fins && { fins: outcome.fins } }, knownMoveMembers(owner.target))
       } else if (outcome.kind === "kept-here" || outcome.kind === "unsettled") threadMoveStepped(owner.target, move, outcome)
     }
     return outcome
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error)
+  } catch {
     const owner = currentMove(move)
+    const previous = owner && cloudMovesStore.get().moving[owner.target]?.step
+    // An interrupted status check says nothing new about a move already waiting for recovery.
+    const reason = previous?.kind === "unsettled" ? previous.reason : "Check where this Thread is running."
     if (owner?.origin === conversationId) threadMoveStepped(owner.target, move, { kind: "unsettled", reason })
     return { kind: "unsettled", reason }
   }
 }
 
 /** Both addresses of an unresolved move are occupied; a fork cannot create another operation via its old tab. */
-function moveInFlight(state: CloudMovesState, conversationId: string): boolean {
+export function useMoveInFlight(id: string | undefined): boolean {
+  return useCloudMoves((state) => Boolean(id && moveInFlight(state, id)))
+}
+
+export function moveInFlight(state: CloudMovesState, conversationId: string): boolean {
   return Boolean(state.moving[conversationId] || state.returning[conversationId]) || Object.entries(state.moves).some(([move, owner]) => !owner.ignored && !owner.superseded && !owner.settled && (owner.origin === conversationId || owner.target === conversationId) && (owner.direction === "return" || (latestOperation(state, owner.origin) === move && latestOperation(state, owner.target) === move)))
 }
 
@@ -245,7 +251,10 @@ function knownMoveMembers(target: string): string[] {
  */
 export function treeKept(place: TreePlace, check: ThreadHarnessCheck | undefined): string | undefined {
   const leads = treeCut({ fins: place.fins ?? [] })
-  if (leads) return treeCutWords(leads)
+  if (leads?.kind === "open-fins") {
+    if (check?.kind === "moves" && check.fins === leads.open) return undefined
+    return check?.kind === "kept" ? check.refusal : treeCutWords(leads)
+  }
   if (check) return check.kind === "kept" && check.tree.kind === "fin" ? check.refusal : undefined
   const led = place.apex && treeCut({ apex: place.apex })
   return led ? treeCutWords(led) : undefined
@@ -299,6 +308,7 @@ export function threadMoveStepped(conversationId: string, move: string, step: Th
         continued: step.continued === true,
         ...step.access && { access: step.access },
         ...state.moving[conversationId]?.to && { to: state.moving[conversationId]?.to },
+        ...state.moving[conversationId]?.group && { group: state.moving[conversationId]?.group },
       } },
       moving: without(state.moving, conversationId),
     }))
@@ -329,7 +339,7 @@ function completeMove(conversationId: string, move: string, step: Extract<Thread
   const locations = completed.conversations.filter((id) => !owner.located?.includes(id) && latestOperation(next, id) === move)
   const refreshes = reads.filter((id) => !owner.refreshed?.includes(id) && latestOperation(next, id) === move)
   // On one of the person's own machines, it's named as that machine from the move on, as its list says it after.
-  const machine = state.moving[conversationId]?.to?.name
+  const machine = completed.deviceName ?? state.moving[conversationId]?.to?.name
   cloudMovesStore.set(retireSuperseded({
     ...next,
     moves: { ...next.moves, [move]: { ...next.moves[move], located: [...owner.located ?? [], ...locations], refreshed: [...owner.refreshed ?? [], ...refreshes] } },
@@ -337,10 +347,18 @@ function completeMove(conversationId: string, move: string, step: Extract<Thread
     moving: without(state.moving, conversationId),
   }, move))
   // Richer host metadata updates the existing toast under its same ID; identical/partial completions repeat nothing.
-  if (!previous || JSON.stringify([previous.continued, previous.carried, previous.whileAway]) !== JSON.stringify([completed.continued, completed.carried, completed.whileAway])) {
+  if (!previous || JSON.stringify([previous.continued, previous.carried, previous.whileAway, previous.fins]) !== JSON.stringify([completed.continued, completed.carried, completed.whileAway, completed.fins])) {
     const carried = carriedSentence(completed.carried)
     // With Fins left here it stays until the person acts on it: Bring it back is what joins them to it again.
-    if (completed.whileAway) toast.success("Continued in the cloud", {
+    if (completed.fins?.length) {
+      const there = machine ?? "Mako Cloud"
+      const locations = completed.fins.map((fin) => {
+        if (fin.at === "destination") return `${fin.name} moved to ${there}.`
+        if (fin.at === "unconfirmed") return `${fin.name} is unconfirmed. Keep this device online while Mako checks.`
+        return `${fin.name} stayed here. ${fin.reason ?? "Keep this device online for reports."}`
+      })
+      toast.message(`Thread moved to ${there}`, { id: `move:${move}`, duration: completed.fins.some((fin) => fin.at !== "destination") ? Infinity : undefined, description: [...locations, carried].filter(Boolean).join(" ") })
+    } else if (completed.whileAway) toast.success("Continued in the cloud", {
       id: `move:${move}`, duration: completed.whileAway.behind || completed.whileAway.finsLeft ? Infinity : undefined, description: whileAwaySentence(completed.whileAway.behind, completed.whileAway.finsLeft),
       ...completed.whileAway.finsLeft && { action: { label: "Bring it back", onClick: () => void bringBack(conversationId) } },
     })

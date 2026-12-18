@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.337"
+    "version": "2.1.351"
   },
   "about": "Open swatch.png with your file read tool and tell me its colour. Don't run commands. A file read whose result is an image, then the answer.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/c24a70f0-2946-42f8-bf5b-2a491481bb76.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/fde88f90-c009-4892-8d1a-795a51c385fc.jsonl",
       "known": []
     }
   ]

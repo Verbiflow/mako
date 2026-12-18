@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import { ControlVideoPlayer } from "@/lib/control-video-player"
 import { fitControlPreview, type Size } from "@/lib/control-preview-decoder"
 import { createControlPreviewRate, type ControlPreviewRate } from "@/lib/control-preview-painter"
@@ -14,26 +14,31 @@ export function RemoteControlPreview({
   label,
   className,
   onRate,
+  onSize,
 }: {
   id: string
   label: string
   className?: string
   onRate?: (rate: ControlPreviewRate | null) => void
+  /** The machine's picture size, from its first frame and whenever it changes: the card takes its shape from it. */
+  onSize?: (size: { width: number; height: number }) => void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [painted, setPainted] = useState(false)
   const rate = useRef(onRate)
+  const sized = useRef(onSize)
   useLayoutEffect(() => {
     rate.current = onRate
+    sized.current = onSize
   })
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = canvas.current
     const context = element?.getContext("2d")
     if (!element || !context) return
     let closed = false
     let box: Size | undefined
-    let received = 0
     let paints = 0
+    let visible = false
     const rates = createControlPreviewRate((next) => rate.current?.(next))
     const player = new ControlVideoPlayer((picture, width, height, capturedAt) => {
       if (closed) return
@@ -41,12 +46,26 @@ export function RemoteControlPreview({
       if (element.width !== size.width) element.width = size.width
       if (element.height !== size.height) element.height = size.height
       const ratio = `${width} / ${height}`
-      if (element.style.aspectRatio !== ratio) element.style.aspectRatio = ratio
+      if (element.style.aspectRatio !== ratio) {
+        element.style.aspectRatio = ratio
+        sized.current?.({ width, height })
+      }
       context.imageSmoothingQuality = size.width * 2 < width ? "high" : "low"
       context.drawImage(picture, 0, 0, size.width, size.height)
-      rates.painted({ id: String(++paints), sequence: received, capturedAt })
-      if (paints === 1) setPainted(true)
-    }, () => watch.restart())
+      if ("timestamp" in picture) rates.painted({ id: String(++paints), sequence: picture.timestamp, capturedAt })
+      if (!visible) {
+        visible = true
+        setPainted(true)
+      }
+    }, () => watch.restart(), {
+      clear() {
+        if (closed || !visible) return
+        context.clearRect(0, 0, element.width, element.height)
+        rates.reset()
+        visible = false
+        setPainted(false)
+      },
+    })
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return
       const device = entry.devicePixelContentBoxSize?.[0]
@@ -62,10 +81,8 @@ export function RemoteControlPreview({
     }
     const watch = watchControlVideo(id, {
       box: () => box,
-      packet(bytes) {
-        received++
-        player.push(bytes)
-      },
+      reset: () => player.restart(),
+      packet: (bytes) => player.push(bytes),
     })
     return () => {
       closed = true

@@ -38,6 +38,8 @@ import {
   type AccountRoot,
 } from "../accounts-common.js"
 import { unheld, type CredentialHold } from "../credential-revisions.js"
+import { onWindows } from "../../base/platform.js"
+import { removeWindowsAccount, shareWindowsStores } from "./windows-stores.js"
 import { childProcessEnv } from "../../base/child-environment.js"
 import { publishFile, publisherFile } from "../../base/published-files.js"
 import type { JsonValue } from "../../contracts/json.js"
@@ -115,6 +117,7 @@ async function shareHome(realHome: string, dir: string): Promise<void> {
       mkdir(join(realHome, name), { recursive: true })
     )
   )
+  if (onWindows()) return shareWindowsStores(realHome, dir, SHARED_DIRECTORIES, NAME_LOG, mergeNames)
   await appendFile(join(realHome, NAME_LOG), "")
   await adoptStores(realHome, dir)
   for (const store of SHARED_STORES)
@@ -175,6 +178,14 @@ async function adoptNameLog(realHome: string, dir: string): Promise<void> {
   const own = join(dir, NAME_LOG)
   if (!(await lstat(own).catch(() => null))?.isFile()) return
   const shared = join(realHome, NAME_LOG)
+  await mergeNames(own, shared)
+  const link = `${own}.link`
+  await rm(link, { force: true })
+  await symlink(shared, link)
+  await rename(link, own)
+}
+
+async function mergeNames(own: string, shared: string): Promise<void> {
   const named = (line: string) => {
     try {
       const fields = jsonFields(line)
@@ -186,20 +197,24 @@ async function adoptNameLog(realHome: string, dir: string): Promise<void> {
     }
   }
   const latest = new Map<string, number>()
-  for (const line of (await readFile(shared, "utf8")).split("\n")) {
+  const contents = await readFile(shared, "utf8")
+  for (const line of contents.split("\n")) {
     const entry = named(line)
     if (entry && entry.at > (latest.get(entry.id) ?? -Infinity))
       latest.set(entry.id, entry.at)
   }
-  const newer = (await readFile(own, "utf8")).split("\n").filter((line) => {
+  const newer = new Map<string, string>()
+  for (const line of (await readFile(own, "utf8")).split("\n")) {
     const entry = named(line)
-    return entry && entry.at > (latest.get(entry.id) ?? -Infinity)
-  })
-  if (newer.length) await appendFile(shared, `${newer.join("\n")}\n`)
-  const link = `${own}.link`
-  await rm(link, { force: true })
-  await symlink(shared, link)
-  await rename(link, own)
+    if (entry && entry.at > (latest.get(entry.id) ?? -Infinity)) {
+      latest.set(entry.id, entry.at)
+      newer.set(entry.id, line)
+    }
+  }
+  if (newer.size) {
+    const separator = contents && !contents.endsWith("\n") ? "\n" : ""
+    await appendFile(shared, separator + [...newer.values()].join("\n") + "\n")
+  }
 }
 
 interface CodexAuth {
@@ -401,7 +416,9 @@ async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLo
 async function removeAccount(root: AccountRoot, name: string): Promise<AccountRemoval> {
   if (name === "default")
     throw new Error("The default account is the CLI's own login")
-  await rm(root.dir("codex", name), { recursive: true, force: true })
+  const dir = root.dir("codex", name)
+  if (onWindows()) await removeWindowsAccount(await managedAccountHome(dir, join(homedir(), HOME), "sessions"), dir, SHARED_DIRECTORIES, NAME_LOG)
+  else await rm(dir, { recursive: true, force: true })
   await rm(loginHome(root, name), { recursive: true, force: true })
   return {}
 }
@@ -431,6 +448,9 @@ async function accountEnv(
   await managedCodexConfig(home, dir, isApiKeyAccount(selection) ? "openai-key" : Boolean(parseCodexAuth(credentials).accessToken))
   await shareHome(home, dir)
   env.CODEX_HOME = dir
+  // Codex resolves sqlite_home in its config first, then this variable, then CODEX_HOME.
+  // Give every managed Windows launch the default account's database path and sidecars.
+  if (onWindows() && !env.CODEX_SQLITE_HOME?.trim()) env.CODEX_SQLITE_HOME = home
   return env
 }
 
@@ -476,12 +496,13 @@ async function codexAppServerUsage(root: AccountRoot, processes: DiscoveryProces
 }
 
 /**
- * `account/rateLimitResetCredit/consume`'s params: the attempt, and no
- * `creditId`, so Codex spends the next credit it has. Held to the schema
- * Codex generates (`scripts/fixtures/codex-reset-credit`) without spending.
+ * `account/rateLimitResetCredit/consume`'s params: the attempt, and the
+ * credit chosen (`ResetCreditOption.id`), or none so Codex spends the next it
+ * has. Held to the schema Codex generates (`scripts/fixtures/codex-reset-credit`)
+ * without spending.
  */
-export function resetCreditRequest(attempt: string) {
-  return { idempotencyKey: attempt }
+export function resetCreditRequest(attempt: string, credit?: string) {
+  return { idempotencyKey: attempt, ...credit && { creditId: credit } }
 }
 
 /**
@@ -489,14 +510,14 @@ export function resetCreditRequest(attempt: string) {
  * keys the spend on `attempt`, so the same attempt after a lost answer
  * spends nothing more, and it spends nothing when no window needs it.
  */
-async function useResetCredit(root: AccountRoot, processes: DiscoveryProcesses, name: string, attempt: string): Promise<ResetCreditOutcome> {
+async function useResetCredit(root: AccountRoot, processes: DiscoveryProcesses, name: string, attempt: string, credit?: string): Promise<ResetCreditOutcome> {
   const env = await accountEnv(root, name === "default" ? null : name, childProcessEnv(process.env))
   const executable = await resolveCodexExecutable(env)
   if (!executable) throw new Error("Codex is not installed")
   const answer = await withDiscoveryRpc(
     processes,
     { command: executable, args: ["app-server"], env, jsonrpc: false, priority: "launch" },
-    (rpc) => rpc.request("account/rateLimitResetCredit/consume", resetCreditRequest(attempt))
+    (rpc) => rpc.request("account/rateLimitResetCredit/consume", resetCreditRequest(attempt, credit))
   )
   const outcome = parseResetOutcome(answer)
   if (!outcome)
@@ -582,6 +603,8 @@ const codexMirror: CloudSignInMirror = {
     const store = await codexCredentialStore(home)
     if (!store) throw new Error("Codex keeps no sign-in on disk in this configuration (ephemeral)")
     const raw = await readCodexCredentials(home)
+    // A CLI login made while the account answered can be an API key with no refresh token to compare.
+    if (expected === null && raw && hasCredentials(raw)) return false
     const current = raw ? (objectValue(JSON.parse(raw)) ?? {}) : {}
     const held = codexRefreshToken({ auth: current })
     if ((held ? chainFingerprint(held) : null) !== expected) return false
@@ -679,6 +702,6 @@ export function codexAccountCapability(root: AccountRoot, processes: DiscoveryPr
       if (store?.kind !== "keychain") return credentialFingerprint([home, fingerprint(await readCodexCredentials(home))])
       return credentialFingerprint([home, await keychainFingerprint(store, fingerprint, hold)])
     },
-    useResetCredit: (name, attempt) => useResetCredit(root, processes, name, attempt),
+    useResetCredit: (name, attempt, credit) => useResetCredit(root, processes, name, attempt, credit),
   }
 }

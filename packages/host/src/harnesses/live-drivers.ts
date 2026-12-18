@@ -1,3 +1,4 @@
+import type { ToolDelivery } from "./tool-delivery.js"
 import { unwatchedWork, type HostWork } from "../base/event-loop.js"
 import type { AdmittedLiveDriver, ProviderLiveDriver } from "./live-driver.js"
 import { validateLiveDriver } from "./live-driver.js"
@@ -15,6 +16,8 @@ import { InstructionFiles } from "../workspaces/index.js"
  * start carries the project's instruction files its harness doesn't load itself (`projectFiles`).
  */
 export class LiveDrivers {
+  /** What each active binding was handed, for as long as its grant lives. */
+  readonly toolDelivery = new Map<string, ToolDelivery>()
   private readonly drivers = new ProviderRegistry<AdmittedLiveDriver>()
   /** Each harness's run ahead still running, by what stops it. */
   private readonly ahead = new Map<string, AbortController>()
@@ -38,7 +41,9 @@ export class LiveDrivers {
       ...admitted,
       start: async (cwd, options) => {
         this.ahead.get(driver.provider)?.abort(new Error("A start of the harness began"))
-        return admitted.start(cwd, { ...options, projectInstructions: options.projectInstructions ?? await this.projectFiles(driver.provider, cwd) })
+        const delivery = this.toolDelivery.get(options.conversationId)
+        const launch = { ...options, projectInstructions: options.projectInstructions ?? await this.projectFiles(driver.provider, cwd) }
+        return admitted.start(cwd, delivery?.follow(launch, driver.layer) ?? launch)
       },
     })
   }

@@ -9,6 +9,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git } from "@mako/git"
+import type { DeviceReceipt } from "@mako/protocol/device-control"
 import { MachineSaveSchema, type MachineSave, type SavedConversation } from "@mako/protocol/saves"
 import type { ReceivedRecords } from "@mako/sessions/record-sync"
 import { MachineSaves, SAVE_JOB, type MachineSaveLink } from "@mako/host/conversations/machine-saves"
@@ -162,12 +163,15 @@ try {
 
   // A new machine of generation 2 restores it: the checkout onto a fresh clone, the Thread taken under its IDs, each
   // session opened, and the cut turn continued as the machine's loss.
-  fake.state.kept = { generation: 1, save: { ...first, folder: join(root, "fresh") } }
+  const operation = { id: "a".repeat(43), device: conversation, action: "exec" as const, state: "unknown" as const }
+  const recovering = structuredClone(first)
+  recovering.conversations[0]!.turn!.operations = [operation]
+  fake.state.kept = { generation: 1, save: { ...recovering, folder: join(root, "fresh") } }
   const fresh = join(root, "fresh")
   sh(root, "clone", "--quiet", remote, fresh)
   const order: string[] = []
   const opened: ArrivingSession[] = []
-  const continued: Array<{ conversationId: string; reason: string; continues: string; requestId: string }> = []
+  const continued: Array<{ conversationId: string; reason: string; continues: string; requestId: string; operations?: DeviceReceipt[] }> = []
   const taken: Handoff[] = []
   const arrival: MoveArrivalDeps = {
     git,
@@ -192,7 +196,11 @@ try {
     scratch: join(root, "moves"),
   }
   fake.state.kept.save = { ...fake.state.kept.save, handoff }
-  const deps = { arrival, continueTurn: (conversationId: string, input: { requestId: string; reason: "machine-lost"; continues: string }) => void continued.push({ conversationId, ...input }) }
+  const deps = { arrival, reconcile: async (id: string, calls: DeviceReceipt[]) => {
+    assert.equal(id, conversation)
+    assert.deepEqual(calls, [operation])
+    return [{ ...operation, state: "answered" as const }]
+  }, continueTurn: (conversationId: string, input: { requestId: string; reason: "machine-lost"; continues: string }) => void continued.push({ conversationId, ...input }) }
   const restored = await restoreSave(deps, link, "m-1", 2)
   assert.ok(restored, "restored")
   assert.equal(restored.checkout, "applied")
@@ -214,7 +222,9 @@ try {
   assert.equal(await restoreSave(deps, link, "m-1", 1), undefined)
 
   // The continuation's words: what the agent is told, read back from a saved conversation as the machine's loss.
-  const prompt = continueTurnPrompt("machine-lost", "mako")
+  assert.equal(continued[0]?.operations?.[0]?.state, "answered")
+  const prompt = continueTurnPrompt("machine-lost", "mako", [], { operations: continued[0]?.operations })
+  assert.ok(prompt.includes(operation.id) && prompt.includes("Do not reissue"))
   assert.match(prompt, /previous turn was interrupted before it finished/)
   assert.deepEqual(savedContinuation(prompt), { reason: "machine-lost", sender: "mako" })
   assert.deepEqual(savedReason("machine-lost"), { reason: "handed-off", exactReason: "machine-lost" }, "older builds read it as a handoff")

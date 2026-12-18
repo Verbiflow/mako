@@ -101,6 +101,10 @@ try {
     assert.deepEqual(order, ["receive", "open codex", "open cursor"], "each is opened, the one the build here can't read too")
     assert.deepEqual(opened.map((session) => [session.harness, session.path, session.transcript]), [["codex", "/kept/codex/n-1", true], ["cursor", "/home/node/cursor/n-2", undefined]], "over its kept records, to go on from the transcript")
     assert.deepEqual(arrival.sessions.map((session) => [session.harness, session.restored]), [["codex", "transcript"], ["cursor", "restored"]])
+    const group = randomUUID()
+    arrivedMove(group)
+    await assert.rejects(arriveMove(deps, { ...input(group), nativeGroup: true }), /cannot resume natively/)
+    assert.equal(opened.length, 2, "a selected group never silently falls back to transcript continuation")
     // Kept nowhere it can be read back from: refused while the device still has the Thread, never left to fail there.
     const unkept = arriving({}, {})
     const written = unkept.deps.receive
@@ -257,16 +261,48 @@ try {
   }
   // Before the device releases it: answered once the folder is cloned and each harness's settings read ahead (a
   // harness that can't read them is left to its open), refused with why when the folder couldn't be made.
+  // Warm hosts may have an older MCP list than the departing device. A launch cannot outrun the refresh.
+  {
+    const order: string[] = []
+    const refreshed = Promise.withResolvers<void>()
+    const ready = readyForMove({
+      workspaceSettled: async () => ({ path: folder }),
+      refreshMcp: async () => { await refreshed.promise; order.push("definitions") },
+      warm: async () => { order.push("warm") },
+    }, { folder, harnesses: ["codex"] })
+    refreshed.resolve()
+    await ready
+    assert.deepEqual(order, ["definitions", "warm"])
+    await assert.rejects(readyForMove({
+      workspaceSettled: async () => ({ path: folder }),
+      refreshMcp: async () => { throw new Error("offline") },
+      warm: async () => { order.push("unexpected") },
+    }, { folder, harnesses: ["codex"] }), /MCP/)
+    assert.deepEqual(order, ["definitions", "warm"])
+  }
+  let refreshed = false
+  await readyForMove({
+    workspaceSettled: async () => ({ path: folder }),
+    refreshMcp: async () => { refreshed = true },
+    warm: async () => {},
+  }, { folder })
+  assert.ok(refreshed, "a prewarmed destination refreshes its MCP list before the first turn")
+  const missing = await readyForMove({
+    workspaceSettled: async () => ({ path: folder }),
+    warm: async () => {},
+    signedIn: (harness) => harness === "cursor" ? false : harness === "codex" ? true : undefined,
+  }, { folder, harnesses: ["codex", "cursor", "devin", "cursor"] })
+  assert.deepEqual(missing.missingSignIns, ["cursor"], "only confirmed missing defaults are named")
   const warmed: string[] = []
-  assert.deepEqual(await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: async (harness) => void warmed.push(harness) }, { folder, harnesses: ["codex", "cursor", "codex"] }), { folder, carry: true, promptActor: true, account: true }, "ready, taking a move's carry, Mako's actor on a prompt and a session's pinned account")
+  assert.deepEqual(await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: async (harness) => void warmed.push(harness) }, { folder, harnesses: ["codex", "cursor", "codex"] }), { folder, carry: true, promptActor: true, promptHold: true, account: true }, "ready, taking a move's carry, Mako's actor on a prompt and a session's pinned account")
   // A session's own settings are what its start resolves: those are read ahead, then any harness named without them.
   const tuned: Array<[string, string | undefined]> = []
   await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: async (harness, _folder, tuning) => void tuned.push([harness, tuning?.model]) }, { folder, harnesses: ["opencode", "codex"], launches: [{ harness: "opencode", tuning: { model: "opencode/big-pickle" } }] })
   assert.deepEqual(tuned, [["opencode", "opencode/big-pickle"], ["codex", undefined]])
   assert.deepEqual(warmed, ["codex", "cursor"], "each harness once")
-  assert.deepEqual(await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: async () => { throw new Error("API key is required") } }, { folder, harnesses: ["cursor"] }), { folder, carry: true, promptActor: true, account: true }, "not judged ahead")
+  assert.deepEqual(await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: async () => { throw new Error("API key is required") } }, { folder, harnesses: ["cursor"] }), { folder, carry: true, promptActor: true, promptHold: true, account: true }, "not judged ahead")
   let reading = false
-  assert.deepEqual(await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: () => { reading = true; return new Promise(() => {}) } }, { folder, harnesses: ["opencode"] }), { folder, carry: true, promptActor: true, account: true }, "not waited for: the device sends ahead while it's read")
+  assert.deepEqual(await readyForMove({ workspaceSettled: async () => ({ path: folder }), warm: () => { reading = true; return new Promise(() => {}) } }, { folder, harnesses: ["opencode"] }), { folder, carry: true, promptActor: true, promptHold: true, account: true }, "not waited for: the device sends ahead while it's read")
   assert.ok(reading, "started, all the same")
   // The arrival writes a session's records into its harness's store only once that harness's first launch, read ahead
   // here, made the store: OpenCode's, on a Linux machine that had never run it, refused the write beside it.

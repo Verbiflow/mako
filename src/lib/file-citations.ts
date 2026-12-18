@@ -1,3 +1,4 @@
+import { misleadingPathText, windowsRemoteOrDevicePath } from "@mako/host/contracts/local-folder"
 import { z } from "zod"
 import { filePreviewFormat } from "@mako/host/contracts/file-preview"
 
@@ -98,12 +99,15 @@ export function markdownFileTarget(
   } else if (/^(?:vscode|vscode-insiders|cursor):\/\/file\//i.test(target)) {
     target = target.replace(/^(?:vscode|vscode-insiders|cursor):\/\/file/i, "")
   }
-  const local =
+  // File URLs put a slash before the drive. Markdown can encode backslashes
+  // before this pass, so recognize the drive before rejecting URL schemes.
+  if (target !== href && /^\/[a-z]:[\\/]/i.test(target)) target = target.slice(1)
+  const drive = /^[a-z]:(?:[\\/]|%5c|%2f)/i.test(target)
+  const local = drive || (
     !/^[a-z][a-z0-9+.-]*:/i.test(target) &&
     !target.startsWith("#") &&
-    (/^(?:\.{0,2}[\\/]|[A-Za-z]:[\\/])/.test(target) ||
-      /[\\/]/.test(target) ||
-      /\.[A-Za-z0-9_-]+(?::|#|$)/.test(target))
+    (/[\\/]/.test(target) || /\.[A-Za-z0-9_-]+(?::|#|$)/.test(target))
+  )
   if (local) {
     // A trailing `#fragment` that isn't the `#L<line>` form is a heading
     // anchor, not part of the filename. Peel it off so `notes.md#setup` opens
@@ -120,8 +124,11 @@ export function markdownFileTarget(
     if (query) target = target.slice(0, asked)
     const match = /^(.*?)(?:(?:#L|:)(\d+)(?:-L?(\d+)|:\d+)?)?$/.exec(target)
     if (!match?.[1]) return null
+    const path = decodePath(match[1])
+    if (windowsRemoteOrDevicePath(path)) return null
+    if (drive && (/^[a-z]:[\\/]{2}/i.test(path) || path.slice(2).includes(":") || misleadingPathText(path))) return null
     const citation: FileCitation = {
-      path: decodePath(match[1]),
+      path: drive ? path.replaceAll("/", "\\") : path,
       line: match[2] ? Number(match[2]) : undefined,
       endLine: match[3] ? Number(match[3]) : undefined,
     }
@@ -182,7 +189,7 @@ export function inlineFileTarget(text: string): FileCitation | null {
  * from home (`~/`) or from the working folder (`./`, `../`). Spaces end
  * it, and so does anything a URL would carry.
  */
-const PLAIN_PATH = /(?<![\w./~:@%+=-])(?:~|\.{1,2})?\/(?:[\w@%+=.~-]+\/)*[\w@%+=~-][\w@%+=.~-]*\.[A-Za-z0-9]+(?![\w/])/g
+const PLAIN_PATH = /(?<![\w./\\~:@%+=-])(?:(?:~|\.{1,2})?\/|[A-Za-z]:[\\/])(?:[\w@%+=.~-]+[\\/])*[\w@%+=~-][\w@%+=.~-]*\.[A-Za-z0-9]+(?![\w/\\])/g
 
 /**
  * The paths in a run of prose that name a picture, a video, audio or a
@@ -191,7 +198,7 @@ const PLAIN_PATH = /(?<![\w./~:@%+=-])(?:~|\.{1,2})?\/(?:[\w@%+=.~-]+\/)*[\w@%+=
  * plain `/etc/hosts` in a sentence is no reason to show a file.
  */
 export function plainMediaPaths(text: string): { index: number; path: string }[] {
-  if (!text.includes("/")) return []
+  if (!text.includes("/") && !text.includes("\\")) return []
   const found: { index: number; path: string }[] = []
   for (const match of text.matchAll(PLAIN_PATH)) {
     const format = filePreviewFormat(match[0])

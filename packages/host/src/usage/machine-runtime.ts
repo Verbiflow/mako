@@ -33,7 +33,9 @@ import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAc
 import type { GitHubPerson } from "../contracts/github-person.js"
 import { AgentMessageSchema, DESKTOP_AGENT_OLDER, DESKTOP_OFF, MACHINE_AGENT_PROTOCOL, type AgentMessage, type MachineDesktopAnswer, type ArtifactCapState, type CarriedFile, type HostMessage, type MachineRuntimeState, type MachineRefresh, type PreparedSetup } from "../contracts/machine-agent.js"
 import type { RuntimeEvent, RuntimeEventChannel } from "../contracts/runtime-value.js"
-import { CarriedOperations, gatewayCompactLine, gatewayEventLine, hostOperationHandler, type DirectSink, type HostInvoke, PortRelay, serveHostThroughGateway, SshRelay } from "../transport/index.js"
+import { sampledTrace } from "../contracts/correlation.js"
+import { operationFields, replyFields } from "../contracts/gateway-host-calls.js"
+import { OperationLog, CarriedOperations, gatewayCompactLine, gatewayEventLine, hostOperationHandler, type DirectSink, type HostInvoke, PortRelay, serveHostThroughGateway, SshRelay } from "../transport/index.js"
 import { appPorts } from "./app-ports.js"
 import { CloudLink, type CloudLinkEnding, type CloudLinkState } from "./cloud-link.js"
 import { ACTIVITY_HEARTBEAT_MS } from "@mako/protocol"
@@ -135,12 +137,13 @@ const MACHINE_ONLY_EVENTS: ReadonlySet<string> = new Set(["account-usage", "harn
  * - `tool-steps`, a running `mako-computer` js call's steps, up to four times a second while it runs;
  * - `view-hint`, a window's hint to look at a view again (the apps one goes to a watched conversation's watchers as
  *   passing state of its own, `conversation-app-hint`, which never comes here);
- * - `file-changed`, the file a window's viewer holds changed on disk.
+ * - `file-changed`, the file a window's viewer holds changed on disk;
+ * - `control-pointer`, where the agent's pointer goes next on a watched tab, a few times a second while it acts.
  * They reach a Thread's readers as passing state instead (`passing`). `control-activity` is passing too, but a Mac reads a machine's from its
  * Thread's stream for that Thread's control previews (`CloudConversations`), so it stays there until a Thread's
  * stream carries passing state outside its log.
  */
-export const PASSING_EVENTS: ReadonlySet<string> = new Set(["tool-steps", "view-hint", "file-changed"])
+export const PASSING_EVENTS: ReadonlySet<string> = new Set(["tool-steps", "view-hint", "file-changed", "control-pointer"])
 
 /** How long a move's arrival waits for the agent to place the store's carried files again before it goes on without. */
 const CARRIED_REFRESH_MS = 20_000
@@ -180,15 +183,17 @@ function onTimeline(line: HostLogLine): boolean {
  * Waking is fast on purpose: a connection from before a pause is dead, so a clock that jumped, or the agent saying
  * so, reconnects at once rather than at the next missed ping.
  */
-/** How long a held call waits for what the Thread borrows to be placed before it goes on all the same, said in the log. */
+/** How long a held call waits for placement. A checkout cannot safely run at the deadline. */
 export const BORROW_HOLD_MS = 90_000
 
-/**
- * A call of the gateway's that goes on while what the Thread borrows is still being placed: one that only reads, a
- * move's own steps (its machine getting ready, staging, arriving, following, departing), and a session opened to
- * resume, with no message to send. Any other may start a turn, a recipe step or an app, which read what's borrowed.
- */
+/** Both steps can clean the checkout or verify its files while a carried file is being linked and excluded from Git. */
+function appliesCheckout(channel: string): boolean {
+  return channel === "mako:move-stage" || channel === "mako:move-arrive"
+}
+
+/** Reads, move coordination and a session opened without a first message can run during placement. */
 export function goesOnWhilePlacing(channel: string, args: readonly unknown[], reads: ReadonlySet<string>): boolean {
+  if (appliesCheckout(channel)) return false
   if (reads.has(channel) || channel.startsWith("mako:move-")) return true
   if (channel !== "mako:live-start") return false
   const options = LiveStartPeekSchema.safeParse(args[2])
@@ -205,6 +210,8 @@ export class MachineRuntime {
   #link: Link | undefined
   #threads: RuntimeThreads | undefined
   /** The operations the agent carried as the machine woke, each run once whichever way it came (`#carriedOperation`). */
+  readonly #carriedLog = new OperationLog("machine")
+  readonly #handleCarried: ReturnType<typeof hostOperationHandler>
   readonly #carriedOperations = new CarriedOperations()
   #cloud: CloudLink | undefined
   #served: ServedRuntime | undefined
@@ -263,6 +270,7 @@ export class MachineRuntime {
 
   constructor(options: MachineRuntimeOptions) {
     this.#options = options
+    this.#handleCarried = hostOperationHandler({ invoke: options.invoke, route: "carried" })
     this.#now = options.now ?? Date.now
     this.#numbers = new FileNumbers(join(options.dataRoot, "cloud", "machine-numbers.json"))
     this.#state = { link: "none", since: this.#iso(), enrolls: 0, threads: [], events: { emitted: 0, invalidated: 0, dropped: 0 }, resumes: 0, signIns: [] }
@@ -288,15 +296,16 @@ export class MachineRuntime {
 
   /**
    * What a call of the gateway's waits for before it runs: undefined at once, unless the agent is still placing what
-   * the Thread borrows and the call may start a turn (`goesOnWhilePlacing`); then until it's placed, or `BORROW_HOLD_MS`.
+   * the Thread borrows and the call may apply a checkout or start a turn (`goesOnWhilePlacing`); then until it's placed, or `BORROW_HOLD_MS`.
    */
   held(channel: string, args: readonly unknown[], reads: ReadonlySet<string>): Promise<void> | undefined {
     const placing = this.#placing
     if (!placing || goesOnWhilePlacing(channel, args, reads)) return undefined
     const began = this.#now()
     let timer: NodeJS.Timeout | undefined
-    const late = new Promise<void>((resolve) => {
+    const late = new Promise<void>((resolve, reject) => {
       timer = setTimeout(() => {
+        if (appliesCheckout(channel)) return reject(new Error("The machine is still placing this Thread’s files. The checkout hasn’t started."))
         hostWarn("machine", "what the Thread borrows wasn't placed in time; the call goes on", { channel, waitedMs: BORROW_HOLD_MS })
         resolve()
       }, BORROW_HOLD_MS)
@@ -356,7 +365,8 @@ export class MachineRuntime {
     const compact = compactLine === undefined ? undefined : Payload.encoded(compactLine)
     // A sampled update's trace rides as the event's correlation ID, which the Thread logs and gives each reader.
     for (const { threadId } of claims) threads.emit(threadId, payload, event.trace, compact)
-    if (event.trace) hostLog("sync", "traced update sent", { trace: event.trace, conversation: event.conversation })
+    const trace = sampledTrace(event.trace)
+    if (trace) hostLog("sync", "traced update sent", { trace })
     this.#state.events.emitted += 1
     this.#changed()
   }
@@ -394,7 +404,7 @@ export class MachineRuntime {
         let end = () => {}
         const done = new Promise<void>((resolve) => (end = resolve))
         this.#placing = { done, end, since: this.#now() }
-        hostLog("machine", "linked while what the Thread borrows is placed; a call that may start a turn waits for it")
+        hostLog("machine", "linked while what the Thread borrows is placed; checkouts and turns wait for it")
         return
       }
       case "borrow-placed": {
@@ -450,15 +460,12 @@ export class MachineRuntime {
       const operation = decodeOperation(message.operation)
       operationId = operation.id
       const current = this.#threads?.generation(message.threadId)
-      if (operation.target.kind !== "thread" || operation.target.threadId !== message.threadId || current !== message.generation)
+      if (operation.target.kind !== "thread" || operation.target.threadId !== message.threadId || current !== message.generation) {
         reply = { v: PROTOCOL_VERSION, id: operation.id, ok: false, problem: problem("fenced", "This runtime doesn't run the Thread under that generation", operation.correlationId, "not-applied", { status: 409, generation: current ?? 0 }) }
-      else {
-        const began = this.#now()
-        reply = await this.#carriedOperations.run(operation, hostOperationHandler({ invoke: this.#options.invoke }))
-        hostLog("machine", "ran an operation carried as the machine woke", { op: operation.op, correlationId: operation.correlationId, ok: reply.ok, ms: this.#now() - began })
-      }
-    } catch (error) {
-      hostWarn("machine", "a carried operation couldn't be read", { error: errorMessage({ error }) })
+        this.#carriedLog.warn("refused operation", { ...operationFields(operation), ...replyFields(reply), stage: "receive", route: "carried" })
+      } else reply = await this.#carriedOperations.run(operation, this.#handleCarried)
+    } catch {
+      this.#carriedLog.warn("a carried operation couldn't be read", { route: "carried", stage: "receive", outcome: "refused", reason: "bad-request" })
       reply = { v: PROTOCOL_VERSION, id: operationId, ok: false, problem: problem("bad-request", "The carried operation couldn't be read", operationId, "not-applied", { status: 400 }) }
     }
     this.#send({ type: "carried-reply", id: message.id, reply: encodeReply(reply) })

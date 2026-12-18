@@ -9,6 +9,7 @@ import type { Entry } from "@mako/sessions/entries"
 import { ARTIFACT_FOLDER_MAX_FILES, ARTIFACT_PART_BYTES } from "@mako/protocol/run-artifacts"
 import { DEVICE_CHECKPOINT_FILE_MAX_BYTES } from "@mako/protocol/device-checkpoints"
 import type { Git } from "@mako/git"
+import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 import { hostCommand } from "../base/host-command.js"
 import { hostLog } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
@@ -262,7 +263,7 @@ async function chromiumPoster(path: string, folder: string, timeout: number): Pr
     const page = join(folder, "poster.html")
     await writeFile(page, POSTER_PAGE)
     // Its own profile, and no sandbox of its own: it reads only this page and the video, as the machine's user that made it.
-    const args = ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--mute-audio", "--allow-file-access-from-files", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank"]
+    const args = ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--mute-audio", "--allow-file-access-from-files", ...ownProfileChromiumFlags(), `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank"]
     let ended: string | undefined
     const ran = hostCommand("chromium", args, { timeout, maxBuffer: 1024 * 1024 }).then(() => void (ended = "it ended"), (error: Error) => void (ended = error.message.slice(0, 300)))
     // Chromium names its socket in the profile once it listens.

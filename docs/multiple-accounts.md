@@ -65,6 +65,16 @@ words: the model picker's accounts table, Settings › Accounts, the composer li
 | Signed out | The login is gone or was refused. | "Sign in again" |
 | Turned off | The person turned it off for new work. | "Turn on" |
 
+A sign-in kept in this Mac's keychain that the keychain can't answer for is not one of these states: the account is
+as it was, and only its read waits. A message held on it reads "Sends again by itself at …: this Mac's keychain is
+locked or showing a dialog" and goes once the keychain reads; one the keychain refused offers Send again, to unlock the
+keychain or choose Always Allow when macOS asks (`keychain-locked`, `keychain-denied`, `docs/access-and-steering.md`).
+What makes it unreadable, as read on 2026-12-11 on macOS 26.6: the login keychain is `no-timeout` with no lock on
+sleep (`security show-keychain-info`), so neither a locked screen, a screen saver, display sleep nor sleep locks it;
+locking it by hand or logging out does. That night the Mac never slept (`pmset -g log`): what held the keychain was
+another app's keychain dialog left open, which held every read of the login keychain until it was answered. A locked
+keychain asks to be unlocked with a dialog of its own, so to Mako both look the same: a read that runs out of time.
+
 `HarnessAccounts.standing` (`FallbackAccount`) already carries `spent`, `unread` and `unusable`. The health state is
 derived from those fields plus the cooldown record and the refresh owner's verdict. It becomes one type,
 `AccountHealth` in `contracts/accounts.ts`, that the renderer reads. No surface computes the state on its own.
@@ -270,6 +280,43 @@ the account agrees and a restart keeps it:
 - **No give-up.** A plan-limit wait doesn't fail after six hours (`GIVE_UP_MS["rate-limited"]`). It stays held, with the
   line and its actions, until it goes or the person acts. Without a reset, the back-off's last step keeps trying.
 
+## Reset credits
+
+Claude and Codex grant early resets, which empty an account's windows (`contracts/reset-credits.ts`). Each reading
+lists them by kind (`ResetCreditOption`). A 5-hour reset (`session`) refills the short window, and a weekly one the
+longer ones. A model's reset (`model`, Claude's Fable resets) refills that model's own cap and gives back what it used
+of the week. A full reset refills every window. Claude's come from its usage endpoint's `cedar_ember` block, read with
+the account's own token, the Mac Keychain included. A claim goes to `reset_rate_limits`, keyed by a request id. Codex's
+come from its app-server's `account/rateLimits/read`, and `account/rateLimitResetCredit/consume` spends one.
+
+- **Offered whenever one is held.** The account's row has "Use a reset" at any reading, with a menu when it holds
+  several kinds. Every limit card offers it too: the composer's line, the line before sending, a refusal's offer and
+  a tree's notice. It leads where no other account has room. A reset the provider takes only at a limit
+  (`use_requires_limit`) waits for one, and none goes while the provider cools resets down (`coolingUntil`).
+- **Spent at most once.** Each click is one attempt id, kept for "Try again" after a lost answer. Claude's answers
+  that can't say whether a reset went through (`unavailable`, `stamp_indeterminate`) throw, so the same id goes again.
+  Answers that spent nothing (`busy`: a cooldown or another reset going through; `changed`: a reset no longer next or
+  known) say so, and the account is read again.
+- **Room back at once.** A reset ends every cooldown of the account (`AccountCooldowns.restored`), and what waits on it
+  goes now, not at the limit's own reset.
+- **By itself, at a long limit.** When a harness refuses an account on a plan limit, Mako spends a reset by itself
+  (`followAutoResets`), but only when the work would otherwise wait at least three hours (`AUTO_RESET_MIN_AHEAD_MS`),
+  only a reset that refills every window holding it, cheapest kind first, and only while Settings › Usage's "Use
+  resets at a limit" is on (`limits.autoReset`, on by default). A limit that refills sooner keeps its reset for the
+  person's click. The attempt is named by the account, the reset and the limit's refill, so a second host or a
+  repeated refusal spends at most one. The person hears it once: "Used a weekly reset on personal". This spends the
+  account's own reset and switches nothing, so the switch rule stands.
+
+## Prepaid credits
+
+Some balances are paid for already, and the harness spends them by itself once the plan's windows run out: Codex's
+credits, and Claude's usage credits while spending them is on (`UsageBalance.prepaid`). An account with any left has
+room whatever its windows read (`prepaidRoom`, read by `spentUntil`). Its row says "On prepaid credits", and the model
+picker says "on credits". When they run out, the harness refuses. That refusal's cooldown holds the account like any
+limit, and the account has room again as soon as a reading shows new credits. Money billed afterwards (Claude's extra
+usage, Cursor's on-demand spend) is never room: Mako never starts charges for the person. Credits belong to one
+provider's account, so they never carry work across harnesses.
+
 ## Resume at the reset
 
 The held message is the durable record: it is part of the conversation's snapshot, so it survives a restart. It goes
@@ -354,6 +401,36 @@ cloud slot use `identity`.
   once into the shared one (files moved, never overwritten; a name conflict keeps both and logs it), then linked.
   `prepareAccountLogin` links before the login runs.
 
+## Managed Codex accounts on Windows
+
+Codex keeps each login in its own `CODEX_HOME`. Mako connects the sessions, archives, writer locks, MCP OAuth locks
+and skills directories to the terminal home with junctions. Ordinary Windows users can create these without Developer
+Mode. Existing rollouts join the shared tree without overwriting another file. Mako keeps collisions and displaced
+indexes in hidden `.recovered-<account>-*` folders beside the account, outside the folder removed on sign-out.
+
+[Codex 0.177.4](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/rollout/src/session_index.rs)
+appends names under a persistent lock. The index and its lock each have a hard link in the managed home, so these
+homes must share a volume. A native Windows writer can lock even the first byte of the empty lock file.
+Mako checks for contention on that byte if SQLite cannot read its header and waits before preparing the index.
+A legacy index contributes newer names once. Deleting a thread in either home can
+replace the index and break a hard link. Each managed home records the file identity, length and digest it last
+shared with the terminal. While the link holds, Codex only appends, so an unchanged length and identity let
+Mako skip reading the index on launch.
+
+On the next launch of that account, Mako reconnects identical files or replaces the unchanged original with
+a link to the changed file. It keeps the displaced original for recovery. Other accounts can still see the older
+index until they launch again. If both files changed, even an append on the original could have happened before
+or after a deletion. Mako leaves both files in place and asks for matching contents before it reconnects them.
+This also applies to different files with a shared lock but no recorded baseline.
+
+[Codex resolves its SQLite home](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/core/src/config/mod.rs#L4384-L4399)
+from its configuration, then `CODEX_SQLITE_HOME`, then `CODEX_HOME`. Mako supplies the terminal home as the Windows
+fallback and preserves configured database and log locations. All processes open each database with its own
+journal and WAL at the same path. Earlier independent account databases stay in place and are not merged.
+Removing a login keeps those databases and their sidecars together in a recovery folder beside the account,
+along with any detached index and real session directories. The login files and junctions are removed.
+`scripts/test-windows-codex-stores.ts` exercises this with synthetic homes and ordinary symlinks denied.
+
 ## Per harness
 
 The "Today" column is from the code and the audit of 2026-12-02. "Target" is what this project delivers, and "Proof" is
@@ -362,12 +439,33 @@ what proves it.
 | Harness | Several accounts, isolation | Continuation | Limits | Proof |
 | --- | --- | --- | --- | --- |
 | Claude Code | Today: a config folder per account, with `projects` and 8 other entries linked to `~/.claude`. The link is missing when the target or the account's own entry already exists. Target: login-only (fix the links, or `CLAUDE_SECURESTORAGE_CONFIG_DIR` if a scratch run proves it splits only the credentials). | `resumes`. A refused transcript (another organization's thinking signatures) hands off with history. | Refusal words with the reset; usage endpoint 5-hour, weekly and per-model windows; `rate_limit_event`; extra usage. | Scratch HOME with two account folders and the scripted model: a session started on A resumes on B, and B's request carries A's transcript. A refusal hands off. |
-| Codex | Today: `CODEX_HOME` per account, every entry of `~/.codex` linked except `auth.json`, `config.toml` and a few private ones; the login runs straight in the account folder with the file store and never writes `~/.codex/auth.json`. Target: login-only; a sign-in runs in a throwaway `CODEX_HOME` with the file store, and its `auth.json` moves into the account on success. | Decided by the stand-in run: `resumes` if B's resumed request carries A's encrypted reasoning and nothing on the client refuses it, with a refusal handing off. Otherwise `handoff` with the true reason. The old process releases the thread first. | `usageLimitExceeded` is a plan limit; a bare 429 is a throttle; `account/rateLimits/read` and its updates. | Scratch HOME, two `CODEX_HOME`s, scripted model. |
+| Codex | Today: `CODEX_HOME` per account, sessions and stores shared as described above; the login runs straight in the account folder with the file store and never writes `~/.codex/auth.json`. Target: login-only; a sign-in runs in a throwaway `CODEX_HOME` with the file store, and its `auth.json` moves into the account on success. | Decided by the stand-in run: `resumes` if B's resumed request carries A's encrypted reasoning and nothing on the client refuses it, with a refusal handing off. Otherwise `handoff` with the true reason. The old process releases the thread first. | `usageLimitExceeded` is a plan limit; a bare 429 is a throttle; `account/rateLimits/read` and its updates. | Scratch HOME, two `CODEX_HOME`s, scripted model. |
 | Cursor | One store for all accounts (`~/.mako/cursor-sdk`); an account is `CURSOR_API_KEY`. | Today's reason ("kept by Cursor's service") contradicts the driver, which resumes with `Agent.resume` over the local store. Decided from evidence: the SDK's local blobs and whether a second key reopens an agent. | Map the SDK's `RateLimitError`; dashboard usage per key. | SDK source and a stand-in where possible. Otherwise `handoff` with the reason. |
 | Grok | `GROK_AUTH_PATH` per account; sessions, config and skills shared in `~/.grok`. | `handoff` unless a stand-in shows `session/load` under another login sends the history; a refusal of encrypted reasoning hands off. | Billing reading; `rate_limited` events; refusal words. | Scratch HOME with two auth paths and the scripted model. |
 | Devin | `XDG_DATA_HOME` per account, all but `credentials.toml` linked, one `sessions.db`. | Its reason is corrected; `resumes` or `handoff` decided by the scripted Windsurf stand-in. | Plan status; `quota_exhausted`. | Scripted Windsurf stand-in. |
 | Antigravity | Today: `default` (the terminal's Google sign-in), and kept in Mako saved keys, Google sign-ins, Gemini Enterprise sign-ins and Agent Platform projects (formerly Vertex AI: a Google Cloud project and location, on a service account key or Application Default Credentials); each gets its own `--app-data-dir` (`MAKO_AGY_DATA_DIRECTORY`) holding its sign-in, whose `conversations`, `brain`, `annotations` and `implicit` link the one store in `antigravity-cli` (`ensureAgyAccountDirectory`). A launch while another agy runs in that folder runs in `mako-antigravity-runs/<folder>/<n>` beside it, all but its summaries, state and logs linked to it: agy resumes, as it starts, whatever its folder's summaries say was running, and would take the other's turn (`claimAgyRunDirectory`). Enterprise and Agent Platform sign in through ACP's `authenticate` (`oauth-business`, `agent-platform`) on the `settings.json` agy reads in that folder; an Enterprise sign-in and a Google one under one email are two accounts. A key's and an Agent Platform project's usage read `unavailable`; only keys reach cloud machines. An Agent Platform process is let go between turns from 45 minutes, since agy stops reaching its model an hour into one (`AcpLaunch.lifetime`), and a sign-out found as a session opens offers Sign in (`accountSignIn`). | `resumes` on a shared store, else `handoff`. | `agy usage --json` per model group (model-scoped); refusal quota errors. | agy against the scripted Gemini endpoint in a scratch HOME with two credentials. |
 | OpenCode | Observed: every login lists as active. | `unsupported`: Mako doesn't choose OpenCode's logins. | Limits are read for the login of the model's provider only. | `test:accounts`. |
+
+### Antigravity on Windows
+
+A Codex start prepares its MCP server list before starting the app-server. Discovery resolves the account for each
+source, including a selected Antigravity key. A failure to prepare that key's folders can therefore stop Codex
+before it starts. The account test exercises this path with both executables disabled.
+
+A standard Windows account can share the conversation store without Developer Mode. Directory junctions connect
+each account’s conversations, artifacts, annotations and implicit context to the default store. Concurrent launches
+and idle model lookups get separate summaries and logs. Their other directories point to the selected account’s
+directories. Removing the account leaves the shared store intact.
+
+Files use hard links on the same volume. When agy replaces a file by renaming a new one over it, the two names
+can refer to different files. On reuse, Mako checks the original file identity, modification time and size before
+accepting a launch’s refresh. A replacement at the account wins, and a deleted sign-in stays deleted. The record
+beside a launch folder holds only file names and metadata.
+
+Each quota read uses a temporary home on the account’s volume. Only that account’s sign-in is linked into it.
+A refresh goes back to the account if its sign-in is unchanged. The temporary home is removed even on failure.
+The Windows host workflow runs `scripts/test-antigravity-run-directories.ts` in a standard account. PowerShell
+checks that Windows identifies each shared directory as a junction, even when the runner allows ordinary symlinks.
 
 ## Also in scope
 
@@ -396,3 +494,34 @@ what proves it.
    (proof, thread release, throwaway sign-in), Antigravity, Cursor, Grok, Devin.
 6. Identity by account id; cloud: the pinned account's sign-in on the machine, refresh ownership, the cloud click.
 7. The accounts table, the meter, and the health states, proven on the mock desk.
+
+When a cloud machine receives a replacement set, it invalidates the previous installation
+before the harness stores change. A missing named account leaves its slot empty. A launch
+checks the pin again after reading credentials, so a replacement during that read cannot
+admit a launch under another account. These checks apply only to cloud machines.
+
+A desk’s sign-in report belongs to its current account and device. A switch invalidates
+the previous listing and the record of what was already sent. The next report comes
+from the new context. A cloud machine discards expired entries before installing a set
+and rechecks a named account before a running Session accepts new input.
+
+Two devices can both have a local account called `work`. A valid published
+entry stays with the device that supplied it. If the peer's label conflicts
+with the local account's email, Settings asks for a distinct account name.
+An account name and an optional display label cannot prove that two
+principals are the same. A device never changes its selected account to
+match a peer. A missing or expired entry can be supplied again while the
+Thread is pinned and the machine still asks for it.
+
+Turning sharing off saves the choice and a fingerprint of the enrollment
+that owes a withdrawal in `cloud/sign-ins.json`. The next serialized check
+reads ownership after any outstanding upload. It withdraws ordinary and
+named entries marked as this device's and leaves shared refresh chains
+through the device's own membership. Each request and reply must still
+belong to that enrollment and sharing choice. A replacement sign-in cannot
+retry the old device's request.
+
+After a lost reply, the next check reads the list again before removing
+anything. A restart or reconnect resumes unfinished work for the same
+enrollment once it has permission. Re-enabling sharing cancels the pending
+withdrawal. No timer runs while sharing is off.

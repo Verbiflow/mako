@@ -1,4 +1,15 @@
+import type { ThreadStore } from "../threads/index.js"
+import { callDigest, type CarriedAuth } from "@mako/protocol/device-trust"
+import { captureLeaving, checkoutWork, SecretScan, unpushedSecret } from "./cloud-checkpoints.js"
+import { memberPath, projectMembers } from "./placed-checkouts.js"
+import { checkProjectSlots } from "./device-project.js"
+import { MoveBases, moveHistory, moveAccount, moveProject, temporaryMove, TransferScope } from "./move-bytes.js"
+import { isDeepStrictEqual } from "node:util"
+import { cloudFinThread, CloudFinMoveSchema, CloudFinStartSchema, finMoveDigest, finMoveOp, type CloudFinStatus } from "@mako/protocol/cloud-fins"
+import { selectionOf } from "../contracts/accounts.js"
+import { ThreadParentSchema, type ThreadParent, type FinDeparture } from "../contracts/agents.js"
 import { createHash, randomUUID } from "node:crypto"
+import { windowsPath } from "@mako/protocol/attribution"
 import { sameFolder, withinFolder } from "../base/real-folders.js"
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises"
 import { basename, join } from "node:path"
@@ -6,30 +17,37 @@ import { z } from "zod"
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
 import type { Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
+import { mapLimit } from "@mako/protocol/map-limit"
 import { encodeOperation, type ThreadFileHistory } from "@mako/protocol"
+import { autoContinueOp, QUIET_OTHERS_MAX, QuietProjectSchema, type QuietNote } from "@mako/protocol/handoff"
 import type { ContinueState, ListedContinue } from "@mako/protocol/continues"
-import { DEVICE_MOVES_PROJECTS, MOVE_ANSWER_WAIT_MS, MoveAnswerSchema, MoveCarryRefSchema, MoveCarrySchema, MoveCheckpointSchema, treeCut, treeCutWords, type MoveAnswer, type MoveCarryRepository, type MoveCheckpoint, type MoveHandOverRequest, type MoveLeft, type MoveTree, type TreeCut, type TreePlace } from "@mako/protocol/moves"
-import { RecordHoldingsSchema, describeSync, withFreshLink, type RecordsLink, type SentRecords } from "@mako/sessions/record-sync"
+import { MOVE_HANDOFF_BYTES, MOVE_CHECKPOINT_MAX_BYTES, DEVICE_MOVES_TRANSFER, DEVICE_MOVES_PROJECTS, MOVE_ANSWER_WAIT_MS, MoveAnswerSchema, MoveCarryRefSchema, MoveCarrySchema, MoveCheckpointSchema, treeCut, treeCutWords, type MoveAnswer, type MoveCarryRepository, type MoveCheckpoint, type MoveHandOverRequest, type MoveLeft, type MoveTree, type TreeCut, type TreePlace } from "@mako/protocol/moves"
+import { RecordHoldingsSchema, withFreshLink, type RecordsLink, type SentRecords } from "@mako/sessions/record-sync"
 import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
 import { errorMessage } from "../base/error-message.js"
+import { hostCorrelation } from "../base/host-client.js"
+import { safeCorrelation } from "../contracts/correlation.js"
+import { OperationLog } from "../transport/index.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { CloudRepositorySchema, goesOff, type CloudRepository, type MoveCarried, type MovedDevice, type MoveSent, type MoveTarget, type MoveWhileAway, type ThreadHandOff, type ThreadMoveOutcome, type ThreadMoveStep } from "../contracts/cloud-threads.js"
+import { CloudRepositorySchema, goesOff, type CloudRepository, type MoveCarried, type MovedDevice, type MoveSent, type MoveTarget, type ThreadMoveTarget, type MoveWhileAway, type ThreadHandOff, type ThreadMoveOutcome, type ThreadMoveStep } from "../contracts/cloud-threads.js"
+import { AdmissionRefusedError, CloudRecoveryError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { hostCallInput, toHostOperation } from "../contracts/host-operations.js"
 import { cloudUnavailableLine, nearestCloudHarness, type CloudPlacement } from "../contracts/cloud-placement.js"
 import { decodeRuntimeValue, encodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
 import type { JsonValue } from "../contracts/json.js"
 import type { LiveSnapshot, LiveStartOptions } from "../contracts/live-conversations.js"
-import type { PromptAttachment } from "../contracts/providers-acp.js"
-import { executionRefusal, ExecutionOwnerSchema, HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type ExecutionOwner, type Handoff, type MoveId, type Refusal, type RuntimeId, type SessionExecution } from "../contracts/thread-execution.js"
+import { MOVE_INPUT_BYTES, MOVE_SIZE_WORDS, hasMoveReceipt, operationBytes, promptArgs, promptDetails, waitingOperations, type Waiting, type WaitingPrompt } from "./move-messages.js"
+import { executionRefusal, ExecutionOwnerSchema, HandoffSchema, MoveIdSchema, RuntimeIdSchema, sameOwner, type ClaimReceipt, type ExecutionOwner, type Handoff, type MoveId, type Refusal, type RuntimeId, type SessionExecution } from "../contracts/thread-execution.js"
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import type { CloudAccount } from "../usage/index.js"
-import { captureCarry, captureMoveCheckpoint, readOutside, readProjectFiles, type CarriedNotes, type OutsideCandidate, type PlannedCheckout } from "../workspaces/index.js"
-import type { ReadyPlan, TakenReady } from "./cloud-readiness.js"
+import { carryError, captureCarry, captureMoveCheckpoint, readOutside, readProjectFiles, type CarriedNotes, type OutsideCandidate, type PlannedCheckout } from "../workspaces/index.js"
+import { worktreeCheckout, type ThreadWorktree } from "../contracts/thread-worktrees.js"
+import type { ReadyPlan, ReadyProject, TakenReady } from "./cloud-readiness.js"
 import type { ThreadHarnessCheck } from "../contracts/cloud-harnesses.js"
 import { PlaceReachSchema, type DeviceMoveCheck } from "../contracts/device-move-check.js"
 import { placeHarnessBlock, PlaceHarnessesSchema, type PlaceHarnessBlock } from "../contracts/place-harnesses.js"
 import type { MoveHaste } from "../contracts/workspace-moves.js"
-import { MoveNotQuietError, type MoveScope } from "./live-moves.js"
+import { MoveNotQuietError, type MoveScope, type MoveWait } from "./live-moves.js"
 import { logMoveDiagnostic, moveDiagnosticReason } from "./move-diagnostics.js"
 import { checkMoveAccess, MoveAccessError, publicOnGitHub } from "./move-access.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -64,22 +82,17 @@ import type { FileHistory } from "../workspaces/index.js"
  * named, so nothing runs it here, then takes the cloud's answer as for any move it handed over.
  *
  * A Thread in a tree of agents moves only when that wouldn't cut the tree (`treeCut`, the one rule): an Apex with Fins
- * that haven't ended and a Fin both stay, refused by the plan before anything is made, whoever asked.
+ * can leave its Fins running if the account can deliver their reports. A Fin itself stays where it runs.
  *
  * To another device (`MoveTarget`) every step is the same, through `Destination`: that device's host gets ready
- * (`mako:move-ready` with `from`: it finds or clones the repository and makes the Thread's worktree), the bytes wait
- * in this device's own originals in the account, which it reads, and this Mac hands it the move to carry through
+ * (`mako:move-ready` with `from`: it finds or clones the repository and makes the Thread's worktree), the bytes go
+ * directly to that runtime (older devices read this device’s originals), and this Mac hands it the move to carry through
  * itself (`mako:move-hand-over`, the cloud's request). Its Thread store keeps the one answer (`mako:move-answer`,
  * `mako:move-refuse`), and the Thread is followed here as that device's. No account carries it meanwhile, so this Mac
  * stays needed until the answer (`settled`).
  */
 
-/** A UUID fixed by a name: version 8 (named by its maker), variant 10, from the name's SHA-256. */
-/**
- * The request a turn parked as this Mac went off goes on under in the cloud: the one id the going-away's note names
- * (`ParkedTurn.continuation`), which the account's continue sends it on under, and the one this Mac's join sends it
- * under (`#sendParked`). The host's continue takes one request id once, so the turn runs once whoever sends it first.
- */
+/** The quiet note and the joining device check the same continuation ID, whichever owner answers. */
 export function parkedContinuation(move: string, request: string): string {
   return namedUuid(`mako move\0${move}\0${request}\0continue`)
 }
@@ -97,6 +110,7 @@ export function cloudRuntimeOf(cloudThread: string): RuntimeId {
 /** Runs one step of a move, its failure saying which step, which a bare one ("file closed") doesn't. */
 function named<Value>(what: string, work: Promise<Value>): Promise<Value> {
   return work.catch((error: Error) => {
+    if (error instanceof CloudRecoveryError) throw error
     throw new Error(`${what}: ${errorMessage({ error })}`, { cause: error })
   })
 }
@@ -112,7 +126,8 @@ const MovesSpokenSchema = z.lazy(() => z.object({ moves: z.number().optional() }
 const DeviceHandOverStateSchema = z.lazy(() => z.object({ phase: z.string() }).loose())
 
 /** `owner`: a device's answer, the owner its Thread store is, which the release names as its target. */
-const ReadyAnswerSchema = z.lazy(() => z.object({ folder: z.string(), carry: z.boolean().optional(), promptActor: z.boolean().optional(), account: z.boolean().optional(), runtimes: z.record(z.string(), z.unknown()).optional(), owner: ExecutionOwnerSchema.optional() }).loose())
+const CarriedFinSchema = z.json()
+const ReadyAnswerSchema = z.lazy(() => z.object({ bases: MoveBases.optional(), folder: z.string(), carry: z.boolean().optional(), tree: z.boolean().optional(), following: z.boolean().optional(), nativeGroup: z.record(z.string(), z.string()).optional(), promptActor: z.boolean().optional(), promptHold: z.boolean().optional(), account: z.boolean().optional(), missingSignIns: z.array(z.string()).optional(), runtimes: z.record(z.string(), z.unknown()).optional(), owner: ExecutionOwnerSchema.optional() }).loose())
 
 /**
  * How long a move waits on the file system's history before Git reads the checkout instead, as a turn's checkpoint
@@ -161,25 +176,8 @@ function deferred(): Reached {
   const promise = new Promise<string>((settle) => { resolve = settle })
   return { promise, resolve }
 }
-/** How long a handoff waits for the turns it paused to settle, and how often it looks. */
+/** How long a handoff gives the provider to stop. The workspace can still be saving afterwards. */
 const PAUSE_SETTLES_MS = 15_000
-const PAUSE_LOOK_MS = 100
-/** The most a waiting message's attachment read from a file carries to the cloud. */
-const CARRIED_FILE_BYTES = 20 * 1024 * 1024
-
-/** A message's attachments as the cloud takes them: one only a path here names goes with its bytes. */
-async function inlined(attachments: readonly PromptAttachment[]): Promise<PromptAttachment[]> {
-  return Promise.all(attachments.map(async (attachment) => {
-    if (attachment.data !== undefined || !attachment.path) return attachment
-    // Sized before it's read: a recording too large to carry is never read into memory to find that out.
-    const size = await stat(attachment.path).then((info) => info.size, () => undefined)
-    if (size === undefined || size > CARRIED_FILE_BYTES) return attachment
-    const bytes = await readFile(attachment.path).catch(() => undefined)
-    if (!bytes || bytes.length > CARRIED_FILE_BYTES) return attachment
-    return { ...attachment, data: bytes.toString("base64"), size: bytes.length }
-  }))
-}
-
 /** A move's step as the Thread store takes it, once: the same UUID each time the step is asked. */
 function stepOperation(move: MoveId, step: "release" | "cancel" | "confirm" | "reclaim"): string {
   return namedUuid(`mako move\0${move}\0${step}`)
@@ -196,6 +194,8 @@ const PlanSessionSchema = z.lazy(() => z.object({
   /** The folder it works in, when it isn't the move's `folder`: a project of several repositories, or a folder inside one. */
   cwd: z.string().optional(),
   modeId: z.string().optional(),
+  /** Null means the harness reported no mode. Older plans didn't record the observation. */
+  currentMode: z.string().nullable().optional(),
   tuning: SessionSettingsSchema.optional(),
   /**
    * Its title here, which its start there names: a harness whose own session keeps none (Codex's) would otherwise go
@@ -211,6 +211,35 @@ const PlanSessionSchema = z.lazy(() => z.object({
   holdings: RecordHoldingsSchema.optional(),
 }))
 type PlanSession = z.infer<typeof PlanSessionSchema>
+type PreparedMessages = { waiting: Waiting; deviceId: string; operations: string[]; bytes: number }
+
+/** The receiver sees this same stable correlation even after a restart. A window can also
+ * find the handover from the request that initiated the move. */
+export function moveCorrelation(move: string): string {
+  return namedUuid(`mako move\0${move}\0correlation`)
+}
+
+function moveFields(plan: Plan, stage: string, outcome: string) {
+  const correlationId = moveCorrelation(plan.move)
+  const parent = safeCorrelation(hostCorrelation())
+  return { op: "host.thread-move", stage, outcome, target: plan.to ? "device" : "cloud", correlationId,
+    ...(parent && parent !== correlationId && { parentCorrelationId: parent }), elapsedMs: Date.now() - plan.began }
+}
+
+/** Timings come back from an open record on disk. Only publish known milestones. */
+function moveTimings({ timings }: Plan) {
+  return {
+    madeMs: timings.made, readyMs: timings.ready, stagedMs: timings.staged, pausedMs: timings.paused,
+    releasedMs: timings.released, sentMs: timings.sent, handedMs: timings.handed, claimedMs: timings.claimed,
+  }
+}
+
+function moveOperation(plan: Plan, deviceId: string, target: Destination["target"], channel: string, args: unknown[], key: string): string {
+  const id = namedUuid(`mako move\0${plan.move}\0${key}`)
+  const actor = { kind: "client" as const, client: "desktop" as const, deviceId }
+  const correlationId = moveCorrelation(plan.move)
+  return encodeOperation(toHostOperation(channel, hostCallInput(args, false), { id, target, actor, correlationId, attempt: 1 }))
+}
 
 /**
  * Where a move stands: `preparing` (nothing changed here), `released` (nothing runs the Thread here; this Mac sends
@@ -225,6 +254,19 @@ const QuietSchema = z.lazy(() => z.object({ mark: HistoryMarkSchema, state: z.st
 export const MovePlanSchema = z.lazy(() => z.object({
   move: MoveIdSchema,
   thread: ThreadIdSchema,
+  /** Each Fin has its own journal. An absent child plan after a restart means it was never paused. */
+  groupAccount: z.string().optional(),
+  centsPerHour: z.number().optional(),
+  groupDevice: z.uuid().optional(),
+  /** A stopped source cannot tell which of its recorded reservations or starts reached the account. */
+  admittingFins: z.literal(true).optional(),
+  binding: CloudFinMoveSchema.optional(),
+  group: z.array(z.object({
+    child: ThreadIdSchema, name: z.string(), op: z.string(), conversation: z.string(), move: MoveIdSchema,
+    reservation: CloudFinStartSchema.optional(),
+    at: z.enum(["source", "destination", "unconfirmed"]), reason: z.string().optional(),
+  })).optional(),
+  following: z.object({ parent: ThreadIdSchema, op: z.string(), groupMove: MoveIdSchema }).optional(),
   /** The conversation the move was asked from, whose window hears its steps. */
   asked: z.string(),
   /** The conversation the person asked from, when its harness forked onto its own branch and `asked` is the fork. */
@@ -241,6 +283,8 @@ export const MovePlanSchema = z.lazy(() => z.object({
   others: z.array(z.object({ path: z.string(), url: z.string(), branch: z.string().optional(), checkpoint: MoveCheckpointSchema.optional(), trees: z.object({ index: z.string(), work: z.string() }).optional() })).default([]),
   sessions: z.array(PlanSessionSchema).min(1),
   phase: PhaseSchema,
+  /** The gateway stopped this move for recovery. Only an answer to this same move can settle it. */
+  recovery: z.enum(["unknown", "not-applied"]).optional(),
   checkpoint: MoveCheckpointSchema.optional(),
   /** Per repository, where its file history and its HEAD and index stood as it went ahead (`#untouched`). */
   quiet: z.record(z.string(), QuietSchema).optional(),
@@ -261,11 +305,20 @@ export const MovePlanSchema = z.lazy(() => z.object({
    * A move to another of the account's devices (`MoveTarget`): its ID and name, and once it got ready, the owner its
    * Thread store is (the release's target, which its claim answers for) and the Thread's folder there.
    */
+  transfer: TransferScope.optional(),
+  bases: MoveBases.optional(),
+  desktopRead: z.literal(true).optional(),
   to: z.object({ device: z.uuid(), name: z.string().optional(), owner: ExecutionOwnerSchema.optional(), folder: z.string().optional() }).optional(),
   /** Whether the machine takes a carry, as its `mako:move-ready` answered: one before carries is sent the checkout alone. */
   takesCarry: z.boolean().optional(),
+  takesTree: z.boolean().optional(),
   /** Whether the machine's `mako:live-prompt` takes Mako's actor, as its `mako:move-ready` answered: Mako's own note goes only to one that does. */
   takesPromptActor: z.boolean().optional(),
+  takesPromptHold: z.boolean().optional(),
+  /** Messages queued immediately before this handoff paused them. Older pauses must survive the move. */
+  queued: z.array(z.string()).optional(),
+  /** Messages entrusted to a regular hand-over. Retire them only after the destination claims the Thread. */
+  carrying: z.array(z.object({ conversationId: z.string(), ids: z.array(z.string()) })).optional(),
   /** Whether a session's open on the machine takes the account it's pinned to, as its `mako:move-ready` answered. */
   takesAccount: z.boolean().optional(),
   handoff: HandoffSchema.optional(),
@@ -277,12 +330,20 @@ export const MovePlanSchema = z.lazy(() => z.object({
     paused: z.array(z.object({ conversationId: z.string(), requestId: z.string(), stopped: z.array(z.string()).default([]) })).default([]),
   }).optional(),
   reason: z.string().optional(),
+  /** This host kept ownership. Only the unused destination needs to be retired. */
+  cleanupPending: z.literal(true).optional(),
   /**
    * A continue this Mac joined (`joinContinue`): the device it was pressed on, whether the cloud continued from
    * before this Mac's last turns (`behind`), which stay in its records here, and how many Fins it led that hadn't
    * ended as this Mac let go of it (`finsLeft`), which stayed here.
    */
-  continued: z.object({ by: z.string(), at: z.string(), behind: z.boolean().default(false), finsLeft: z.number().int().positive().optional() }).optional(),
+  continued: z.object({
+    by: z.string(), at: z.string(), behind: z.boolean().default(false), finsLeft: z.number().int().positive().optional(),
+    /** Keep receipts across a restart even if a restored local journal predates its carried marks. */
+    waiting: z.array(z.string()).default([]),
+    sent: z.array(z.object({ conversationId: z.string(), id: z.string() })).default([]),
+    pending: z.object({ conversationId: z.string(), id: z.string(), outcome: z.enum(["unknown", "not-applied"]) }).optional(),
+  }).optional(),
   /**
    * The branch this Mac's worktree was on when it joined a continue: the machine cloned the branch pushed, by the
    * remote's name (`checkpoint`'s), which the worktree here may name otherwise (`onBranchHere`). Absent for a move this
@@ -294,8 +355,42 @@ export const MovePlanSchema = z.lazy(() => z.object({
 }))
 const PlanSchema = MovePlanSchema
 type Plan = z.infer<typeof PlanSchema>
+
+/** A failed group move can reclaim a Thread or cancel its reservation. Finish every transfer first. */
+async function finishTransfers(plan: Plan, work: (Promise<unknown> | false)[]): Promise<void> {
+  if (!plan.groupDevice) {
+    await Promise.all(work)
+    return
+  }
+  const failures = (await Promise.allSettled(work)).filter(result => result.status === "rejected")
+  // A second failure must never turn an unconfirmed operation into a refusal.
+  const failure = failures.find(result => result.reason instanceof CloudRecoveryError && result.reason.unconfirmed)
+    ?? failures.find(result => result.reason instanceof CloudRecoveryError) ?? failures[0]
+  if (failure) throw failure.reason
+}
+
+const CLOUD_FIN_CONCURRENCY = 3
+
+/** mapLimit stops at the first failure. A sibling can still lose its answer while the pool drains. */
+async function prepareCloudFins<T>(items: readonly T[], prepare: (item: T) => Promise<void>): Promise<void> {
+  let recovery: CloudRecoveryError | undefined
+  try {
+    await mapLimit(items, CLOUD_FIN_CONCURRENCY, item => prepare(item).catch(error => {
+      if (error instanceof CloudRecoveryError && !recovery?.unconfirmed) recovery = error
+      throw error
+    }))
+  } catch (error) {
+    throw recovery ?? error
+  }
+}
+
+function groupQuote(limits: CloudFinStatus | null | undefined) {
+  if (!limits?.moves || limits.unavailable || limits.sandboxCentsPerHour === undefined || limits.planSandboxes === undefined) return undefined
+  return { centsPerHour: limits.sandboxCentsPerHour, available: Math.max(0, limits.planSandboxes - limits.runningSandboxes) }
+}
+
 /** A Thread weighed for a move before its checkout is: what a Thread in the main checkout has before its own branch. */
-type Weighed = Pick<Plan, "thread" | "sessions">
+type Weighed = Pick<Plan, "thread" | "sessions" | "folder"> & { repository?: CloudRepository }
 /** A turn a handoff paused: what to continue where the Thread lands, with the background work it stopped. */
 type Paused = NonNullable<Plan["handingOff"]>["paused"][number]
 
@@ -305,7 +400,7 @@ type Paused = NonNullable<Plan["handingOff"]>["paused"][number]
  */
 const ParkedSchema = z.lazy(() => z.object({
   version: z.literal(1),
-  turns: z.array(z.object({ move: z.string(), thread: z.string(), conversationId: z.string(), requestId: z.string(), stopped: z.array(z.string()).default([]), at: z.number() })),
+  turns: z.array(z.object({ move: z.string(), entrusted: z.string().optional(), thread: z.string(), conversationId: z.string(), requestId: z.string(), stopped: z.array(z.string()).default([]), at: z.number() })),
 }))
 type Parked = z.infer<typeof ParkedSchema>["turns"][number]
 /** A parked turn nothing took up for this long is forgotten. */
@@ -332,7 +427,7 @@ export type CloudMovesOptions = {
   joinedAway?(session: string, op: string): void
   /** Since when a Session waits for the account's word after a going-away the account took (`AwayNotes.holds`): its parked turns don't go on here meanwhile. */
   awayHeld?(session: string): number | undefined
-  threads(): {
+  threads(): Pick<ThreadStore, "assertMovePlace" | "worktrees"> & {
     journalPlacement(conversationId: string): { thread: ThreadId; session: SessionId } | undefined
     threadSessions(thread: ThreadId): Array<{ session: SessionId; journals: string[]; natives: Array<{ harness: string; nativeId: string }> }>
     execution(session: SessionId): SessionExecution | undefined
@@ -341,10 +436,10 @@ export type CloudMovesOptions = {
   } | undefined
   moves: {
     /** What keeps the Thread from leaving, once a turn's own bookkeeping has passed (`LiveMoves.settledBlockers`); empty when it could go. */
-    settledBlockers(thread: ThreadId, waitMs?: number, scope?: MoveScope): Promise<string[]>
+    settledBlockers(thread: ThreadId, wait?: MoveWait, scope?: MoveScope): Promise<string[]>
     begin(input: { move: MoveId; thread: ThreadId; target: ExecutionOwner; actor: Actor }): void
     cancel(input: { operationId: string; move: MoveId; actor: Actor }): void
-    release(input: { operationId: string; move: MoveId; actor: Actor }, scope?: MoveScope): Promise<Handoff>
+    release(input: { operationId: string; move: MoveId; actor: Actor; fins?: FinDeparture }, scope?: MoveScope): Promise<Handoff>
     confirm(input: { operationId: string; receipt: ClaimReceipt; actor: Actor }): void
     reclaim(input: { operationId: string; refusal: Refusal; actor: Actor }): void
   }
@@ -352,7 +447,14 @@ export type CloudMovesOptions = {
    * Where the Thread stands in a tree of agents (`Agents.treePlace`): the Fins it leads and the Apex that leads it,
    * which the one rule for moving it reads (`treeCut`). Absent on a host with no trees.
    */
-  tree?(thread: ThreadId): TreePlace
+  tree?(thread: ThreadId, planning?: boolean): TreePlace
+  finEdge?(child: ThreadId): ThreadParent | undefined
+  nativeVersion?(harness: string): string | null
+  movableFins?(thread: ThreadId): Array<{ child: ThreadId; name: string; op: string; conversation: string }>
+  checkMovingFins?(parent: ThreadId, selected: readonly { child: ThreadId; op: string }[], device: string, following: boolean): void
+  /** Register local reporters only for a real move to a host that accepts them. */
+  prepareTree?(thread: ThreadId, destination: string): Promise<FinDeparture>
+  resumeTree?(thread: ThreadId): void
   /**
    * Resolves once the account answered for the Fins the Thread just started elsewhere (`Agents.treeSettled`), or after
    * a short wait, so a move weighs `tree` as it will stand rather than a moment after a start.
@@ -366,9 +468,9 @@ export type CloudMovesOptions = {
   /** The records of the open Fins the Thread leads that report through the account, which its move carries (`Agents.carriedTree`). */
   carriedTree?(thread: ThreadId): MoveTree | undefined
   /** Resident or listed session metadata only: planning never loads or flushes a conversation journal. */
-  session(conversationId: string): Pick<LiveSnapshot["session"], "harness" | "nativeId" | "nativePath" | "cwd" | "currentMode" | "title"> | undefined
+  session(conversationId: string): Pick<LiveSnapshot["session"], "harness" | "nativeId" | "nativePath" | "cwd" | "currentMode" | "title" | "settings"> | undefined
   /** The Thread's own checkout here, its worktree (a folder of them, one a repository, in a project of several); undefined for a Thread in the main checkout. */
-  checkout(conversationId: string): { path: string; worktrees: Array<{ path: string }>; project?: string } | undefined
+  checkout(conversationId: string): { path: string; worktrees: Array<{ path: string; repoRoot?: string }>; project?: string } | undefined
   /**
    * Moves the Thread of a conversation in the main checkout onto its own branch, as "Move to its own branch" does,
    * taking only its own changes; answers the conversation that goes on there (itself, or its fork). `asItself`: the
@@ -410,6 +512,8 @@ export type CloudMovesOptions = {
    * (`CloudConversations.adoptAway`). Absent, a move goes only to the cloud.
    */
   devices?: {
+    recordsRoot?: string
+    sign?(device: string, call: { thread: string; action: string; digest: string }): Promise<CarriedAuth | undefined>
     /** Its value decoded, as `PlaceLink.call` answers. */
     call(device: MovedDevice, channel: string, args: readonly unknown[]): Promise<JsonValue | undefined>
     adopt(conversation: { conversationId: string; device: string; harness: string }): Promise<void>
@@ -423,7 +527,7 @@ export type CloudMovesOptions = {
     handOff(conversationId: string): Promise<{ requestId: string; stopped: string[] } | undefined>
     /** `stayed`: the move didn't happen, so the turn goes on here, saying so (`continueTurnPrompt`). */
     continueTurn(conversationId: string, input: { requestId: string; reason: "handed-off"; continues: string; stopped?: readonly string[]; stayed?: true; actor: Actor }): void
-    waitingPrompts(conversationId: string): Array<{ id: string; text: string; attachments: PromptAttachment[]; tuning?: SessionSettings; displayText?: string }>
+    waitingPrompts(conversationId: string): WaitingPrompt[]
     carried(conversationId: string, requestIds: readonly string[], to: "cloud"): void
     /** Mako's own continuations of a turn in it go no further: the cloud took the Thread (`LiveConversations.leaveContinuations`). */
     leaveContinuations?(conversationId: string): number
@@ -447,7 +551,9 @@ export type CloudMovesOptions = {
    * Brings the account's copy of the project's carried files (its recipe's `carry`) up to date, if the person allowed
    * it (`CloudCarriedFiles.sync`): the machine places them as it starts and again as the move arrives.
    */
-  carried?(folder: string, why: string): Promise<void>
+  carried?(folder: string, why: string, repository: string): Promise<void>
+  /** Publish changed MCP definitions before the destination reads its account. */
+  syncMcp?(): Promise<void>
   /** A cloud Thread kept ready for this Thread (`CloudReadiness.take`), which the move takes in place of a new one. */
   ready?: { take(thread: string, folder: string, repository: CloudRepository): Promise<TakenReady | undefined> }
   /**
@@ -588,8 +694,9 @@ type Destination = {
  * can: one that says none takes no Thread from another device, and one before projects takes a Thread of one
  * repository only (`DEVICE_MOVES_PROJECTS`).
  */
-export function devicesMovesRefusal(moves: number | undefined, several: boolean, device: string): string | undefined {
+export function devicesMovesRefusal(moves: number | undefined, several: boolean, device: string, folder?: string): string | undefined {
   if (!moves) return `${device} runs a Mako that takes no Thread from another device yet. Update Mako there, then move it again.`
+  if (folder && windowsPath(folder) && moves < DEVICE_MOVES_TRANSFER) return `Update Mako on ${device} to receive Windows checkout paths.`
   if (several && moves < DEVICE_MOVES_PROJECTS) return `${device} runs a Mako that takes a Thread of one repository only. Update Mako there, then move it again.`
   return undefined
 }
@@ -618,6 +725,10 @@ export function harnessMoveWords(block: PlaceHarnessBlock, label: (harness: stri
   return `${block.line}, and no harness is ready there. Install or sign in to one on ${device} first.`
 }
 
+export function defaultSignIn(label: string, device: string): string {
+  return `Sign in to the default ${label} account on ${device}, then move the Thread again.`
+}
+
 /** Where a move goes, as its words say it: "the cloud", or the device by its name. */
 function whereTo(plan: Pick<Plan, "to">): string {
   return plan.to ? (plan.to.name ?? "your other device") : "the cloud"
@@ -629,17 +740,64 @@ function capitalized(words: string): string {
 }
 
 /** A move that went, as `mako:thread-move` answers it: the cloud Thread, or the device it runs on now. */
-function movedOutcome(plan: Pick<Plan, "cloudThread" | "to" | "from" | "asked">): ThreadMoveOutcome {
+function finLocations(plan: Plan) {
+  return plan.group ? { fins: plan.group.map(({ name, at, reason }) => ({ name, at, ...reason && { reason } })) } : {}
+}
+
+function movedOutcome(plan: Plan): ThreadMoveOutcome {
   const device = plan.to && { id: plan.to.device, ...plan.to.name && { name: plan.to.name } }
-  return { kind: "moved", cloudThread: plan.cloudThread, ...plan.from && { conversation: plan.asked }, ...device && { device } }
+  return { kind: "moved", ...finLocations(plan), cloudThread: plan.cloudThread, ...plan.from && { conversation: plan.asked }, ...device && { device } }
+}
+
+const RECOVERY_STEP = { kind: "unsettled", reason: "Contact Mako support to recover this move." } as const
+
+/** A project must fit the existing note whole, with each repository in the same slot on both sides. */
+function checkCheckpointProject(project: string, source: string, members: { path: string; repoRoot: string; url: string }[]) {
+  const slots = projectMembers(project, members).map(member => member.path)
+  checkProjectSlots(slots)
+  if (members.length < 2 || members.length > QUIET_OTHERS_MAX + 1 ||
+      members.some((member, at) => memberPath(source, member.repoRoot) !== slots[at]) ||
+      !QuietProjectSchema.safeParse(project).success || !QuietProjectSchema.safeParse(source).success)
+    throw new Error("This project layout cannot be restored from a cloud checkpoint.")
+}
+
+/** Follow only registered project checkouts. A marker alone never chooses a repository or an opt-out scope. */
+function checkpointParents(project: ReadyProject, rows: ThreadWorktree[]): ReadyProject[] {
+  const parents: ReadyProject[] = []
+  const seen = new Set<string>()
+  let current = project
+  for (;;) {
+    const here = current.root
+    const found = rows.filter(row => worktreeCheckout(row) === here)
+    const first = found[0]
+    if (!first) return parents
+    const changed = "Restore the Thread’s original parent worktrees before continuing."
+    if (seen.has(here) || parents.length >= 16 || found.length !== current.members.length ||
+        found.some(row => row.project !== first.project || row.thread !== first.thread)) throw new Error(changed)
+    seen.add(here)
+    const members = current.members.map(({ repoRoot: path, url }) => {
+      const match = found.find(row => row.path === path)
+      if (!match) throw new Error(changed)
+      return { path, url, repoRoot: match.repoRoot }
+    })
+    checkCheckpointProject(here, first.project, members)
+    const parent = { root: first.project, members, owner: first.thread }
+    parents.push(parent)
+    current = parent
+  }
 }
 
 export class CloudMoves {
+  readonly #waitingLog = new OperationLog("moves")
   readonly #options: CloudMovesOptions
   /** Moves running in this host, by id: a repeat of one joins it. */
   readonly #running = new Map<string, Promise<ThreadMoveOutcome>>()
   /** By move running in this host: the Thread it moves, which nothing keeps ready meanwhile (`leaving`). */
   readonly #leaving = new Map<string, string>()
+  readonly #scan = new SecretScan()
+  /** A held move remains in transit after the call ends. Remember only its address for windows opening later. */
+  readonly #cleaning = new Set<string>()
+  readonly #heldMoves = new Map<string, { conversationId: string; step: { kind: "unsettled"; reason: string } }>()
   /** Moves running in this host that the cloud carries through now. */
   readonly #handed = new Set<string>()
   /**
@@ -663,18 +821,18 @@ export class CloudMoves {
    * running turns are paused and go along, continuing in the cloud (`ThreadHandOff`); without it, a Thread at work
    * stays here.
    */
-  move(conversationId: string, move: string, handOff?: ThreadHandOff, options: { answer?: Milestone; to?: MoveTarget } = {}): Promise<ThreadMoveOutcome> {
+  move(conversationId: string, move: string, handOff?: ThreadHandOff, options: { answer?: Milestone; to?: ThreadMoveTarget; desktopRead?: boolean } = {}): Promise<ThreadMoveOutcome> {
     let work = this.#running.get(move)
     if (!work) {
       this.#milestones.set(move, { released: deferred(), handed: deferred() })
-      work = this.#move(conversationId, MoveIdSchema.parse(move), handOff, options.to).finally(() => this.#ended(move))
+      work = this.#move(conversationId, MoveIdSchema.parse(move), handOff, options.to, options.desktopRead).finally(() => this.#ended(move))
       this.#running.set(move, work)
     }
     // Answered short of the whole move: what's left goes on in this host, which outlives a window, and the cloud,
     // which outlives a sleep; the move's steps report it as it goes.
     const reached = options.answer ? this.#milestones.get(move)?.[options.answer].promise : undefined
-    if (!reached) return work
-    const device = options.to && { id: options.to.device, ...options.to.name && { name: options.to.name } }
+    if (!reached || options.to?.withFins) return work
+    const device = options.to && "device" in options.to && { id: options.to.device, ...options.to.name && { name: options.to.name } }
     return Promise.race([work, reached.then((cloudThread): ThreadMoveOutcome => ({ kind: "released", cloudThread, ...device && { device } }))])
   }
 
@@ -750,8 +908,8 @@ export class CloudMoves {
     return cut ? treeCutWords(cut) : undefined
   }
 
-  #cut(thread: ThreadId) {
-    return treeCut(this.#options.tree?.(thread) ?? {}, this.#options.carriesTree?.() === true)
+  #cut(thread: ThreadId, planning = false) {
+    return treeCut(this.#options.tree?.(thread, planning && !!this.#options.prepareTree) ?? {}, this.#options.carriesTree?.() === true)
   }
 
   /**
@@ -760,7 +918,7 @@ export class CloudMoves {
    */
   async #settledCut(thread: ThreadId) {
     await this.#options.treeSettled?.(thread)
-    return this.#cut(thread)
+    return this.#cut(thread, true)
   }
 
   /**
@@ -779,7 +937,12 @@ export class CloudMoves {
       if (error instanceof HarnessKeepsError) return { kind: "harness", harness: error.harness, refusal: error.message, ...(error.instead && { instead: error.instead }) }
       throw error
     }
-    return { kind: "moves" }
+    const fins = thread && this.#options.tree?.(thread)?.fins?.filter((fin) => fin.state.kind !== "ended").length
+    const local = thread && fins && this.#options.checkout(conversationId)
+      ? this.#options.movableFins?.(thread).map(({ child, name }) => ({ child, name })) : undefined
+    const limits = local?.length ? await this.#options.account()?.cloudFinLimits?.().catch(() => undefined) : undefined
+    const cloudFins = groupQuote(limits)
+    return { kind: "moves", ...(fins && { fins }), ...local?.length && { local }, ...cloudFins && { cloudFins } }
   }
 
   /**
@@ -800,14 +963,17 @@ export class CloudMoves {
     const later = !own && this.#options.ownBranch !== undefined
     let sessions: readonly PlanSession[]
     let remotes: string[]
+    let folder: string | undefined
     try {
       if (later) {
         sessions = (await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" }, "later", to)).sessions
         const planned = await this.#options.planned?.(conversationId)
+        folder = planned?.repositories[0]?.root
         remotes = planned ? await Promise.all(planned.repositories.map(async ({ root }) => (await this.#options.repositoryOf(root)).url)) : []
       } else {
         const plan = await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" }, "now", to)
         sessions = plan.sessions
+        folder = plan.folder
         remotes = [plan.repository.url, ...plan.others.map((other) => other.url)]
       }
     } catch (error) {
@@ -815,14 +981,13 @@ export class CloudMoves {
     }
     const device: MovedDevice = { id: to.device, ...to.name && { name: to.name } }
     const ask = (channel: string, args: readonly unknown[]) => devices.call(device, channel, args)
-    const [said, catalog, ...reached] = await Promise.allSettled([
+    const [said, catalog] = await Promise.allSettled([
       ask("mako:agents-capabilities", []),
       ask("mako:place-harnesses", []),
-      ...remotes.map((remote) => ask("mako:place-reach", [{ remote }])),
     ])
     if (said.status === "rejected") return { kind: "unreachable", reason: `${name} didn't answer: ${errorMessage({ error: said.reason })}` }
     const moves = MovesSpokenSchema.safeParse(said.value).data?.moves
-    const refusal = devicesMovesRefusal(moves, remotes.length > 1, name)
+    const refusal = devicesMovesRefusal(moves, remotes.length > 1, name, folder)
     if (refusal) return { kind: "update", reason: refusal }
     const there = catalog.status === "fulfilled" ? PlaceHarnessesSchema.safeParse(catalog.value).data : undefined
     if (there) {
@@ -831,8 +996,14 @@ export class CloudMoves {
       for (const harness of new Set(sessions.map((session) => session.harness))) {
         const block = placeHarnessBlock(there, harness, order, label, name) ?? elsewhereBlock(there, harness, order, label, name)
         if (block) return { kind: "harness", reason: harnessMoveWords(block, label, name), block }
+        const accounts = there.harnesses.find((each) => each.harness === harness)?.accounts
+        if (accounts?.length && !accounts.some((each) => each.name === "default" && !each.signedOut) &&
+            sessions.some((each) => each.harness === harness && each.account === "default"))
+          return { kind: "kept", reason: defaultSignIn(label(harness), name) }
       }
     }
+    if ((moves ?? 0) >= DEVICE_MOVES_TRANSFER) return { kind: "ready" }
+    const reached = await Promise.allSettled(remotes.map(remote => ask("mako:place-reach", [{ remote }])))
     for (const [at, answer] of reached.entries()) {
       const reach = answer.status === "fulfilled" ? PlaceReachSchema.safeParse(answer.value).data : undefined
       // A device that answers none (an older Mako) is weighed by its capabilities alone: its ready clones or refuses.
@@ -846,17 +1017,55 @@ export class CloudMoves {
     // A Thread in the main checkout is kept ready where its move would put it: the worktree it goes onto first, as named
     // now, which its move makes unless something takes the name meanwhile. Nothing is there yet, so no checkout goes
     // ahead; the move sends its own. That worktree's branch is new, with no upstream, so the cloud clones the default.
-    if (this.#options.ownBranch && this.#options.planned && !this.#options.checkout(conversationId)) {
+    const selected = this.#options.checkout(conversationId)
+    if (this.#options.ownBranch && this.#options.planned && !selected) {
       const weighed = await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" }, "later")
       const planned = await this.#options.planned(conversationId)
       if (!planned) throw new Error("The worktree its own branch would have can't be named now, so it isn't kept ready.")
-      const { url } = await this.#options.repositoryOf(planned.repository)
       // Each repository with where its worktree would be and its GitHub repository: a going-away names the others so.
       const repositories = await Promise.all(planned.repositories.map(async ({ root, folder }) => ({ root, folder, branch: planned.branch, url: (await this.#options.repositoryOf(root)).url })))
-      return { thread: weighed.thread, folder: planned.folder, repository: { url }, paths: weighed.sessions.map((session) => session.path), harness: weighed.sessions[0]?.harness ?? "", planned: true, repositories, ...planned.project && { project: planned.project, ...planned.projectFrom && { projectFrom: planned.projectFrom } } }
+      const first = repositories[0]
+      if (!first || first.root !== planned.repository || first.folder !== planned.folder)
+        throw new Error("The project’s first repository changed before capture.")
+      if (planned.project || repositories.length > 1) {
+        if (!planned.project || !planned.projectFrom) throw new Error("The checkpoint needs the original project folder.")
+        checkCheckpointProject(planned.project, planned.projectFrom, repositories.map(row => ({ path: row.folder, repoRoot: row.root, url: row.url })))
+      }
+      return { thread: weighed.thread, folder: planned.folder, repository: { url: first.url }, paths: weighed.sessions.map((session) => session.path), harness: weighed.sessions[0]?.harness ?? "", planned: true, repositories, ...planned.project && { project: planned.project, ...planned.projectFrom && { projectFrom: planned.projectFrom } } }
     }
     const plan = await this.#plan(conversationId, MoveIdSchema.parse(randomUUID()), { why: "asked" })
-    return { thread: plan.thread, folder: plan.folder, repository: plan.repository, paths: plan.sessions.map((session) => session.path), harness: plan.sessions[0]?.harness ?? "", ...plan.project && { project: plan.project, projectFrom: plan.project } }
+    const ready: ReadyPlan = { checkPlace: () => this.#checkPlace(plan), thread: plan.thread, folder: plan.folder, repository: plan.repository, paths: plan.sessions.map((session) => session.path), harness: plan.sessions[0]?.harness ?? "" }
+    const changed = "Restore the Thread’s original project worktrees before continuing."
+    if (!selected) throw new Error(changed)
+    if (!plan.project) {
+      if (selected.path !== plan.folder || selected.worktrees.some(row => row.path !== plan.folder)) throw new Error(changed)
+      return ready
+    }
+    const project = plan.project
+    const members = [{ path: plan.folder, ...plan.repository }, ...plan.others]
+    if (!selected.project || selected.path !== project || selected.worktrees.length !== members.length) throw new Error(changed)
+    const worktrees = members.map(({ path, url, branch }) => {
+      const repoRoot = selected.worktrees.find(row => row.path === path)?.repoRoot
+      if (!repoRoot) throw new Error(changed)
+      return { path, repoRoot, url, branch }
+    })
+    checkCheckpointProject(project, selected.project, worktrees)
+    const linked = { root: selected.project, members: worktrees }
+    const parentsOf = () => {
+      const store = this.#options.threads()
+      if (!store) throw new Error(changed)
+      return checkpointParents(linked, store.worktrees())
+    }
+    const parents = parentsOf()
+    const checkPlace = () => {
+      this.#checkPlace(plan)
+      const current = this.#options.checkout(conversationId)
+      if (current?.path !== project || current.project !== selected.project || current.worktrees.length !== worktrees.length ||
+          !isDeepStrictEqual(parentsOf(), parents) ||
+          worktrees.some(member => !current.worktrees.some(row => row.path === member.path && row.repoRoot === member.repoRoot))) throw new Error(changed)
+    }
+    checkPlace()
+    return { ...ready, checkPlace, project, projectFrom: project, worktrees: { ...linked, parents } }
   }
 
   /**
@@ -870,10 +1079,13 @@ export class CloudMoves {
     const threads = this.#options.threads()
     const thread = threads?.journalPlacement(conversationId)?.thread
     if (!threads || !thread) throw new Error(localWords("It isn't in this Mac's Threads, so nothing could continue it elsewhere."))
+    // Never park a project on a standby that can restore just its first checkout.
+    const own = this.#options.checkout(conversationId)
+    if (own?.worktrees.some(row => row.path !== own.path)) throw new Error("Move this project explicitly to take all its worktrees.")
     const move = namedUuid(`mako going away\0${goingAway}\0${thread}`)
     const conversations = this.#conversationsOf(thread, conversationId)
     const paused: Paused[] = []
-    await this.#pauseTurns(conversations, thread, handOff, paused).catch((error: Error) => hostWarn("moves", "a Thread's agents didn't all pause as this Mac went away", { thread, error: error.message }))
+    await this.#pauseTurns(conversations, thread, handOff, paused).catch(() => hostWarn("moves", "a Thread's agents didn't all pause as this Mac went away", { stage: "pause", outcome: "failed" }))
     await this.#stayed(move, thread, handOff, paused, conversations)
     const sessions = threads.threadSessions(thread).flatMap(({ session }) => {
       const execution = threads.execution(session)
@@ -884,18 +1096,56 @@ export class CloudMoves {
     return { thread, sessions, parked }
   }
 
+  /** A quiet note delegates exactly the listed turns to its automatic continue, before the account can receive it. */
+  async noteParked(note: QuietNote): Promise<void> {
+    const entrusted = new Map<string, string>()
+    for (const thread of note.threads) {
+      if (!thread.parked?.length) continue
+      const op = await autoContinueOp(thread.thread, thread.sessions, note.note)
+      for (const turn of thread.parked) entrusted.set(turn.continuation, op)
+    }
+    if (!entrusted.size) return
+    await this.#changeParked(turns => turns.map(turn => {
+      const op = entrusted.get(parkedContinuation(turn.move, turn.requestId))
+      return op ? { ...turn, entrusted: op } : turn
+    }))
+  }
+
+  /** Restore a window's notices without running the moves or reporting another change to the account. */
+  *heldMoves() {
+    for (const [move, notice] of this.#heldMoves) yield { move, ...notice }
+  }
+
   /** Settles every move a stopped host left unsettled: before the release, kept here; after, as the cloud answered. */
   async settle(): Promise<void> {
     const names = await readdir(this.#options.folder).catch(() => [])
+    const groups: Plan[] = []
     for (const name of names) {
       if (!name.endsWith(".json")) continue
       const plan = await this.#read(MoveIdSchema.parse(name.slice(0, -".json".length))).catch(() => undefined)
-      if (!plan || plan.phase === "started" || plan.phase === "kept-here" || this.#running.has(plan.move)) continue
+      if (!plan || this.#running.has(plan.move) || this.#heldMoves.has(plan.move) || (plan.following && this.#running.has(plan.following.groupMove))) continue
+      if (plan.group?.some((fin) => fin.at === "unconfirmed")) groups.push(plan)
+      if (plan.phase === "started" || plan.phase === "kept-here") {
+        await this.#cancelUnused(plan)
+        if (plan.cleanupPending) await this.#cleanupPending(plan)
+        else await this.#clearTemporary(plan)
+        continue
+      }
       this.#leaving.set(plan.move, plan.thread)
       this.#milestones.set(plan.move, { released: deferred(), handed: deferred() })
-      const work = this.#resume(plan).finally(() => this.#ended(plan.move))
+      const work = (plan.binding && plan.recovery ? this.#checkRecovery(plan) : this.#resume(plan)).finally(() => this.#ended(plan.move))
       this.#running.set(plan.move, work)
-      await work.catch((error: Error) => hostWarn("moves", "a move a stopped host left couldn't be settled yet", { move: plan.move, error: error.message }))
+      await work.catch(() => hostWarn("moves", "a move a stopped host left couldn't be settled yet", moveFields(plan, "recover", "unconfirmed")))
+    }
+    // A child's receipt may have settled after its parent. Refresh the summary without starting more moves.
+    for (const group of groups) {
+      if (group.phase !== "started") continue
+      const before = JSON.stringify(group.group)
+      await this.#locations(group)
+      await this.#cancelUnused(group)
+      if (before === JSON.stringify(group.group)) continue
+      await this.#write(group)
+      this.#options.step(group.asked, group.move, { kind: "moved", conversations: group.sessions.map((session) => session.conversationId), deviceName: group.to?.name, ...finLocations(group) })
     }
   }
 
@@ -910,7 +1160,7 @@ export class CloudMoves {
    * goes to the cloud Thread once it's claimed.
    */
   joinContinue(session: string, listed: ListedContinue): void {
-    if (listed.phase === "failed" || this.#joinedContinues.has(listed.op)) return
+    if (listed.phase === "failed" || this.#joinedContinues.has(listed.op) || this.#heldMoves.has(listed.op)) return
     this.#joining.get(listed.op)?.add(session)
     if (this.#running.has(listed.op)) return
     const move = MoveIdSchema.parse(listed.op)
@@ -921,7 +1171,7 @@ export class CloudMoves {
       if (outcome.kind === "moved") this.#options.joinedAway?.(session, listed.op)
       return outcome
     }, (error: Error): ThreadMoveOutcome => {
-      hostWarn("continues", "a continue in the cloud couldn't be joined here yet", { move, session, cloudThread: listed.cloudThread, error: errorMessage({ error }) })
+      hostWarn("continues", "a continue in the cloud couldn't be joined here yet", { correlationId: moveCorrelation(move), stage: "join", outcome: "failed" })
       return { kind: "unsettled", reason: errorMessage({ error }) }
     }).finally(() => this.#ended(move))
     this.#running.set(move, work)
@@ -942,7 +1192,7 @@ export class CloudMoves {
     const state = await this.#account().continueState?.(session, move, { carryOn: true })
     if (!state) throw new Error("The account has no record of this continue.")
     if (state.phase === "failed") {
-      hostLog("continues", "a continue in the cloud failed while this Mac was off; the Thread stays here", { move, session, reason: state.reason ?? "" })
+      hostLog("continues", "a continue in the cloud failed while this Mac was off; the Thread stays here", { correlationId: moveCorrelation(move), stage: "continue", outcome: "failed" })
       // Nothing took it elsewhere: what it paused as this Mac went off goes on here now, not at the next owner check.
       await this.#goOnHere((turn) => turn.thread === state.thread)
       return { kind: "kept-here", reason: state.reason ?? "It didn't continue in the cloud." }
@@ -962,24 +1212,26 @@ export class CloudMoves {
     // once, as a handoff pauses it; what it wrote since the checkpoint stays in the worktree, which the way back weighs
     // as it does a crashed Mac's. Its waiting messages are held, and go to the cloud with the Thread.
     let stopped = 0
+    const queued: string[] = []
     for (const each of mine)
       for (const conversation of each.journals) {
-        const paused = await this.#options.live.handOff(conversation).catch((error: Error) => {
-          hostWarn("continues", "a turn of a Thread continued in the cloud couldn't be stopped here", { move, conversation, error: error.message })
+        queued.push(...this.#queued(conversation))
+        const paused = await this.#options.live.handOff(conversation).catch(() => {
+          hostWarn("continues", "a turn of a Thread continued in the cloud couldn't be stopped here", { correlationId: moveCorrelation(move), stage: "stop", outcome: "failed" })
           return undefined
         })
         if (paused) stopped += 1
       }
-    if (stopped) hostLog("continues", "a Thread continued in the cloud while this Mac was away had a turn running here: stopped, it goes on there", { move, thread, stopped })
+    if (stopped) hostLog("continues", "a Thread continued in the cloud while this Mac was away had a turn running here: stopped, it goes on there", { correlationId: moveCorrelation(move), stage: "stop", stopped })
     // The cloud has its turns: a continuation this host scheduled of one (a crash's, held for the account's word, or the
     // turn just stopped) would run it twice, and holds the Thread here as switching providers. They go no further.
     for (const each of mine) for (const conversation of each.journals) this.#options.live.leaveContinuations?.(conversation)
     // Its own work alone holds it (`MoveScope`): the account's continue already cut its tree, so the Fins it leads stay
     // here whatever they do. A stopped turn's own bookkeeping passes in a moment and is waited for; anything else isn't:
     // one that sits idle would hold the join for ever, the Thread claimed in the cloud and never given up here.
-    const busy = await this.#options.moves.settledBlockers(thread, stopped ? undefined : 0, "provider")
+    const busy = await this.#options.moves.settledBlockers(thread, stopped ? undefined : { waitMs: 0 }, "provider")
     if (busy.length) {
-      hostWarn("continues", "a Thread continued in the cloud is at work here; it's given up once its turn ends", { move, thread, busy: busy.join("; ") })
+      hostWarn("continues", "a Thread continued in the cloud is at work here; it's given up once its turn ends", { correlationId: moveCorrelation(move), stage: "continue", outcome: "waiting", busy: busy.length })
       return { kind: "unsettled", reason: `It's at work here: ${busy.join("; ")}.` }
     }
     const left = this.#cut(thread)
@@ -993,7 +1245,8 @@ export class CloudMoves {
         const session = this.#options.session(carried.conversation)
         return { session: carried.session, conversationId: carried.conversation, harness: carried.harness, nativeId: carried.nativeId, path: session?.nativePath ?? "", ...carried.folder !== state.folder && { cwd: carried.folder }, ...carried.holdings && { holdings: carried.holdings } }
       }),
-      continued: { by: state.by, at: state.at, behind: state.sessions.some((carried) => carried.freshness?.behind === true), ...finsLeft && { finsLeft } },
+      queued,
+      continued: { waiting: state.waiting, sent: [], by: state.by, at: state.at, behind: state.sessions.some((carried) => carried.freshness?.behind === true), ...finsLeft && { finsLeft } },
       ...state.start && { checkpoint: state.start },
       ...branch && { branch },
     }
@@ -1009,7 +1262,7 @@ export class CloudMoves {
     plan.phase = "handed"
     await this.#write(plan)
     hostLog("continues", "a Thread continued in the cloud while this Mac was off was given up here", {
-      move, thread, cloudThread: plan.cloudThread, phase: state.phase, by: state.by, sessions: plan.sessions.length, behind: plan.continued?.behind ?? false,
+      ...moveFields(plan, "continue", "released"), sessions: plan.sessions.length, behind: plan.continued?.behind ?? false,
       ...finsLeft && { finsLeft },
     })
     this.#reach(plan, "released")
@@ -1026,27 +1279,51 @@ export class CloudMoves {
     this.#options.ended?.(move)
   }
 
-  async #move(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined, to?: MoveTarget): Promise<ThreadMoveOutcome> {
+  async #carried(folder: string, repository: CloudRepository) {
+    try {
+      await this.#options.carried?.(folder, "a move", repository.url)
+    } catch (error) {
+      throw carryError(error instanceof Error ? error : undefined)
+    }
+  }
+
+  async #move(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined, target?: ThreadMoveTarget, desktopRead = false): Promise<ThreadMoveOutcome> {
+    const to = target && "device" in target ? target : undefined
     const known = await this.#read(move).catch(() => undefined)
     if (known) this.#leaving.set(move, known.thread)
+    if (known?.continued?.pending) return this.#checkDelivery(known)
+    if (known?.recovery) return this.#checkRecovery(known)
+    if (known?.phase === "started" && known.group) await this.#locations(known)
     if (known) return known.phase === "started" ? movedOutcome(known) : known.phase === "kept-here" ? { kind: "kept-here", reason: known.reason ?? "It stayed here." } : this.#resume(known)
     let plan: Plan
     const from = conversationId
+    const groupAccount = target?.withFins && this.#options.account()?.accountId?.()
     let stage = "plan"
     /** Turns paused before the Thread went onto its own branch: they go along, or on here if it stays. */
     const paused: Paused[] = []
+    let queued: string[] | undefined
     try {
       // A Thread in the main checkout goes onto its own branch first, taking only its own changes: the rest of the move
       // goes from there, and the main checkout is never the cloud's. Asked by the person, once nothing else would keep
       // it here. Handed off (a sleep, a shutdown, a quit), its turns are paused first and it goes as itself, never as a
       // fork: a handoff waits for no turn to end, and a fork would leave the paused turn behind.
+      if (target?.withFins && (!this.#options.checkout(conversationId) || (handOff && handOff.why !== "asked")))
+        throw new Error("Move a Thread with its Fins explicitly from its own worktree.")
       if (this.#options.ownBranch && !this.#options.checkout(conversationId)) {
-        await this.#plan(conversationId, move, handOff, "later", to)
+        const weighed = await this.#plan(conversationId, move, handOff, "later", to)
         const thread = this.#options.threads()?.journalPlacement(conversationId)?.thread
         if (handOff && thread) {
+          // This path pauses before making the worktree. Check here too, while the turn can still run.
+          if (!to && this.#options.carried) {
+            const folder = weighed.repository ? weighed.folder : (await this.#options.planned?.(conversationId))?.repository
+            if (folder) await this.#carried(folder, weighed.repository ?? await this.#options.repositoryOf(folder))
+          }
+          if (this.#cut(thread)) throw new Error("Move this Thread onto its own branch before handing it off with running Fins.")
           stage = "pause"
           this.#options.step(conversationId, move, { kind: "pausing" })
-          await this.#pauseTurns(this.#conversationsOf(thread, conversationId), thread, handOff, paused)
+          const conversations = this.#conversationsOf(thread, conversationId)
+          queued = conversations.flatMap(id => this.#queued(id))
+          await this.#pauseTurns(conversations, thread, handOff, paused)
         }
         this.#options.step(conversationId, move, { kind: "own-branch" })
         stage = "own-branch"
@@ -1064,9 +1341,21 @@ export class CloudMoves {
       if (to) {
         // Another of the account's devices: it clones the Thread's repositories, as a placed Fin's start does, a
         // project of several into a folder of its own that holds each at its place inside.
+        if (desktopRead && !target?.withFins && (!handOff || handOff.why === "asked")) plan.desktopRead = true
         plan.to = { device: to.device, ...to.name && { name: to.name } }
         plan.cloudThread = ""
       }
+      if (target?.withFins) {
+        const ids = new Set(target.withFins)
+        const selected = (this.#options.movableFins?.(plan.thread) ?? []).filter((fin) => ids.has(fin.child))
+        if (!selected.length || ids.size !== target.withFins.length || selected.length !== ids.size || !this.#options.checkMovingFins || !this.#cut(plan.thread))
+          throw new Error("The selection of local Fins changed. Choose which Fins to move again.")
+        if (!groupAccount || groupAccount !== this.#options.account()?.accountId?.()) throw new Error("Reconnect the account that started the move.")
+        plan.groupAccount = groupAccount
+        if ("cloud" in target) plan.centsPerHour = target.centsPerHour
+        plan.group = selected.map((fin) => ({ ...fin, move: MoveIdSchema.parse(namedUuid(`mako fin move\0${move}\0${fin.child}`)), at: "source" }))
+      }
+      if (queued) plan.queued = queued
       if (conversationId !== from) plan.from = from
       if (plan.handingOff) plan.handingOff.paused.push(...paused)
       if (!to) this.#options.skew?.(plan.sessions.map((session) => session.harness))
@@ -1084,14 +1373,14 @@ export class CloudMoves {
       const reason = errorMessage({ error })
       const tree = error instanceof TreeKeepsError ? error.cut.kind : undefined
       const access = error instanceof MoveAccessError ? { repository: error.repository, ...error.install && { install: error.install } } : undefined
-      logMoveDiagnostic(() => hostWarn("moves", "a move stayed here before its plan was saved", { move, conversation: from, ...conversationId !== from && { currentConversation: conversationId }, stage, ...moveDiagnosticReason({ error }) }))
+      logMoveDiagnostic(() => hostWarn("moves", "a move stayed here before its plan was saved", { op: "host.thread-move", outcome: "kept-here", correlationId: moveCorrelation(move), forked: conversationId !== from, stage, ...moveDiagnosticReason({ error }) }))
       const placed = this.#options.threads()?.journalPlacement(conversationId)
       await this.#stayed(move, placed?.thread, handOff, paused, [conversationId])
       this.#options.step(conversationId, move, { kind: "kept-here", reason, ...paused.length && { continued: true }, ...tree && { tree }, ...access && { access } })
       return { kind: "kept-here", reason, ...tree && { tree }, ...access && { access } }
     }
     await this.#write(plan)
-    return this.#resume(plan)
+    return this.#resume(plan, undefined, plan.group ? "selected" : undefined)
   }
 
   /**
@@ -1099,9 +1388,9 @@ export class CloudMoves {
    * "later"`: weighed for a Thread in the main checkout before it goes onto its own branch: everything but its folder,
    * and nothing is planned.
    */
-  async #plan(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined, checkout?: "now", to?: MoveTarget): Promise<Plan>
+  async #plan(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined, checkout?: "now", to?: MoveTarget, following?: Plan["following"]): Promise<Plan>
   async #plan(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined, checkout: "later", to?: MoveTarget): Promise<Weighed>
-  async #plan(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined, checkout: "now" | "later" = "now", to?: MoveTarget): Promise<Plan | Weighed> {
+  async #plan(conversationId: string, move: MoveId, handOff: ThreadHandOff | undefined, checkout: "now" | "later" = "now", to?: MoveTarget, following?: Plan["following"]): Promise<Plan | Weighed> {
     const account = this.#options.account()
     if (!account || !(await account.id())) throw new Error(to ? localWords("Moving to another device needs this Mac signed in to Mako.") : localWords("Moving to the cloud needs this Mac signed in to Mako Cloud."))
     if (to && !this.#options.devices) throw new Error("This Mako moves Threads to the cloud, not to another device.")
@@ -1120,11 +1409,11 @@ export class CloudMoves {
     // would make a machine, wait out its pause and stay all the same. A Mac going away weighs it as it stands, with no
     // wait on the account.
     const cut = handOff && handOff.why !== "asked" ? this.#cut(placed.thread) : await this.#settledCut(placed.thread)
-    if (cut) throw new TreeKeepsError(cut)
+    if (cut && !(following && cut.kind === "fin")) throw new TreeKeepsError(cut)
     // Asked before anything is made: a busy Thread starts no machine. The release asks again, with no wait before it
     // commits. A handoff pauses what works instead, once everything ahead is done.
     if (!handOff) {
-      const busy = await this.#options.moves.settledBlockers(placed.thread)
+      const busy = await this.#options.moves.settledBlockers(placed.thread, undefined, this.#cut(placed.thread) ? "provider" : "thread")
       if (busy.length) throw new Error(`Moves happen between turns: ${busy.join("; ")}.`)
     }
     const own = this.#options.checkout(conversationId)
@@ -1135,6 +1424,7 @@ export class CloudMoves {
     // A project of several repositories: the cloud Thread is made at the first's worktree, which its machine clones,
     // and the machine clones the others beside it; each goes by its own checkpoint.
     const worktrees = [...own?.worktrees ?? []].sort((left, right) => left.path.localeCompare(right.path))
+    if (own) threads.assertMovePlace(placed.thread, worktrees.length ? worktrees.map(member => member.path) : [own.path])
     const project = own && worktrees.length > 1 ? own.path : undefined
     const folder = project ? worktrees[0]?.path ?? "" : own?.path ?? this.#options.session(conversationId)?.cwd ?? ""
     const sessions: PlanSession[] = []
@@ -1143,17 +1433,19 @@ export class CloudMoves {
       if (conversation !== conversationId && conversation && this.#options.archived?.(conversation)) continue
       const session = conversation ? this.#options.session(conversation) : undefined
       const { nativeId, nativePath, harness, cwd } = session ?? {}
+      const account = conversation && harness && nativeId ? this.#options.live.pinnedAccount?.(conversation, harness) : undefined
       if (!conversation || !session || !nativeId || !nativePath || !harness) throw new Error("Every tab in the Thread needs to have started before it moves: send a first message or close the empty tab.")
       const root = project ?? folder
       if (own && !withinFolder(cwd, root)) throw new Error(`A tab in this Thread works in ${cwd ?? "another folder"}, outside its worktree, so the Thread can't move.`)
-      const remembered = this.#options.remembered(harness, nativeId)
-      const planned: PlanSession = { session: moving.session, conversationId: conversation, harness, nativeId, path: nativePath }
+      const { modeId, tuning } = this.#settings(session, nativeId)
+      const planned: PlanSession = { session: moving.session, conversationId: conversation, harness, nativeId, path: nativePath, currentMode: session.currentMode }
       if (own && cwd && !sameFolder(cwd, folder)) planned.cwd = cwd
-      const modeId = remembered?.modeId ?? session.currentMode ?? undefined
       if (modeId) planned.modeId = modeId
-      if (remembered?.settings) planned.tuning = remembered.settings
+      if (tuning) planned.tuning = structuredClone(tuning)
       if (session.title) planned.title = session.title
-      const account = this.#options.live.pinnedAccount?.(conversation, harness)
+      // Account names belong to one device. Only the cloud has a provisioned sign-in for a named pin.
+      if (to && selectionOf(account) !== null)
+        throw new Error("This Thread uses a named account here. Switch it to the harness’s default account before moving it to another device.")
       if (account) planned.account = account
       sessions.push(planned)
     }
@@ -1170,6 +1462,8 @@ export class CloudMoves {
     // Weighed before a Thread in the main checkout goes onto its own branch too: its repository must be one the cloud
     // clones. A project folder of several is weighed repository by repository once its worktree is made.
     const inRepository = await this.#options.git.succeeds(folder, ["rev-parse", "--show-toplevel"])
+    if (to && !inRepository && (own || !await this.#options.planned?.(conversationId)))
+      throw new Error("This folder is not a Git checkout. Keep the Thread here or choose a Git worktree before moving.")
     const repository = own || inRepository ? await this.#options.repositoryOf(folder) : undefined
     const others = []
     for (const worktree of project ? worktrees.slice(1) : []) {
@@ -1179,9 +1473,10 @@ export class CloudMoves {
     // A private repository the cloud's machine couldn't clone is said now, with what fixes it, before anything boots. A
     // device clones on its own credentials, and says so as it gets ready.
     if (repository && !to) await checkMoveAccess({ isPublic: this.#options.repositoryIsPublic ?? ((url) => publicOnGitHub(url)), ...account.githubAccess && { access: (url) => account.githubAccess!(url) } }, [repository.url, ...others.map((other) => other.url)])
-    if (checkout === "later") return { thread: placed.thread, sessions }
+    if (checkout === "later") return { thread: placed.thread, sessions, folder, ...repository && { repository } }
     if (!repository) throw new Error(`A Thread moves to ${to ? "another device" : "the cloud"} from its own worktree. Move it into one first; the main checkout stays here.`)
     const plan: Plan = { move, thread: placed.thread, asked: conversationId, cloudThread: this.#options.newCloudThread(), folder, repository, others, sessions, phase: "preparing", began: Date.now(), timings: {} }
+    if (following) plan.following = following
     if (project) {
       plan.project = project
       plan.projectName = basename(own?.project ?? project)
@@ -1190,48 +1485,383 @@ export class CloudMoves {
     return plan
   }
 
-  /** Carries a move on from wherever its plan stands. */
-  async #resume(plan: Plan, continued?: ContinueState): Promise<ThreadMoveOutcome> {
-    const step = (next: ThreadMoveStep) => this.#options.step(plan.asked, plan.move, next)
-    if (plan.phase === "preparing") {
-      step({ kind: "packing" })
-      try {
-        await this.#inTime(plan, () => this.#ahead(plan))
-        if (plan.handingOff) {
-          step({ kind: "pausing" })
-          await this.#pause(plan)
+  /** Check every selected worktree while its turns can still run. */
+  async #stageGroup(parent: Plan): Promise<Plan[]> {
+    const to = parent.to
+    if (!parent.group || (to && (!parent.takesTree || !parent.takesAccount || !parent.takesPromptActor))) throw new Error("The device cannot take this Thread’s Fins. Update Mako there.")
+    const children = await mapLimit(parent.group, 3, async (fin) => {
+      const plan = await this.#plan(fin.conversation, fin.move, { why: "asked" }, "now", to, { parent: parent.thread, op: fin.op, groupMove: parent.move })
+      if (fin.child !== plan.thread || this.leaving(plan.thread)) throw new Error(`${fin.name} is moving already.`)
+      plan.groupAccount = parent.groupAccount
+      if (to) {
+        plan.to = { device: to.device, name: to.name }
+        plan.cloudThread = ""
+      }
+      return plan
+    })
+    const plans = [parent, ...children]
+    const folders = plans.map((plan) => plan.project ?? plan.folder)
+    if (to && new Set(folders.map((folder) => basename(folder).toLowerCase())).size !== plans.length)
+      throw new Error("Choose worktrees with distinct folder names so each arrives in its own folder.")
+    if (folders.some((folder, i) => folders.some((other, j) => i !== j && withinFolder(folder, other))))
+      throw new Error("Each selected Fin needs a separate worktree outside the others.")
+    this.#checkGroup(parent, children)
+    if (!to) {
+      await this.#stageCloud(parent, children)
+      return children
+    }
+    // Sibling worktrees share the repository's temporary checkpoint refs. Transfer in parallel,
+    // but let each fetch and clear those refs before the next application starts.
+    let staged = Promise.resolve()
+    const stage = (apply: () => Promise<void>) => {
+      staged = staged.then(apply)
+      return staged
+    }
+    await mapLimit(children, 3, (child) => this.#ahead(child, stage))
+    const owner = to.owner
+    if (owner?.kind !== "device" || children.some((child) => !child.to?.owner || !sameOwner(child.to.owner, owner)))
+      throw new Error("The destination changed while preparing the worktrees. Choose the device again.")
+    const destinations = plans.map((plan) => plan.to?.folder)
+    if (destinations.some((folder) => !folder) || new Set(destinations).size !== plans.length)
+      throw new Error("The destination needs a different worktree for each Thread.")
+    this.#checkGroup(parent, children)
+    return children
+  }
+
+  /** Each intent is durable before admission. Only reserved machines receive a checkout. */
+  async #stageCloud(parent: Plan, children: Plan[]): Promise<void> {
+    const account = this.#account()
+    const threads = this.#options.threads()
+    const group = parent.group
+    if (!threads || !group || !account.reserveCloudFin || !account.cancelCloudFin || !account.startCloudFin) throw new Error("Update Mako to move these Fins.")
+    const members = [parent, ...children]
+    const needsAccounts = members.some(member => member.sessions.some(session => selectionOf(session.account) !== null))
+    const [device, limits, accounts] = await Promise.all([
+      account.deviceId(), account.cloudFinLimits?.(), needsAccounts ? account.moveAccounts?.() : [],
+    ])
+    const quote = groupQuote(limits)
+    if (!device || !quote || quote.available < children.length + 1 || quote.centsPerHour !== parent.centsPerHour)
+      throw new Error("Cloud capacity or cost changed. Check the selection and try again.")
+    parent.groupDevice = device
+    for (const member of members) {
+      member.groupDevice = device
+      if (threads.threadSessions(member.thread).length !== member.sessions.length) throw new Error("Every Session must move with its Thread.")
+      for (const session of member.sessions) {
+        const selected = selectionOf(session.account)
+        if (selected !== null && !accounts?.some(row => row.harness === session.harness && row.account === selected && (!row.expiresAt || Date.parse(row.expiresAt) > Date.now())))
+          throw new Error(`Reconnect the selected ${session.harness} account before moving these Fins.`)
+      }
+    }
+    const generation = (id: string) => {
+      const owner = threads.execution(SessionIdSchema.parse(id))
+      if (owner?.state !== "here" || owner.owner.kind !== "device") throw new Error("The owner of a selected Session changed.")
+      return owner.generation
+    }
+    const placements = await mapLimit(children.map((child, i) => ({ child, fin: group[i]! })), CLOUD_FIN_CONCURRENCY, async ({ child, fin }) => {
+      const edge = this.#options.finEdge?.(child.thread)
+      if (!edge || edge.op !== child.following?.op || edge.parent !== parent.thread || !parent.sessions.some(session => session.session === edge.parentSession))
+        throw new Error("The Fin selection changed. Choose the Fins again.")
+      const moving = CloudFinMoveSchema.parse({
+        op: edge.op, parent: parent.thread, session: edge.parentSession, generation: generation(edge.parentSession), cloud: parent.cloudThread,
+        group: parent.move, child: child.thread, move: child.move, sessions: child.sessions.map(({ session }) => ({ id: session, generation: generation(session) })),
+      })
+      child.binding = moving
+      const where = { moving, harness: child.sessions[0]!.harness, folder: child.folder, repository: child.repository }
+      const op = finMoveOp(moving)
+      child.cloudThread = await cloudFinThread(op)
+      const start = { thread: child.cloudThread, op, inputSha256: await finMoveDigest(where) }
+      return { child, start, where, fin }
+    })
+    this.#checkGroup(parent, children)
+    const owns = (request: typeof placements[number]["start"], held: typeof placements[number]["start"] & { by: string; cancel: boolean }) =>
+      held.by === device && !held.cancel && request.op === held.op && request.thread === held.thread && request.inputSha256 === held.inputSha256
+    parent.admittingFins = true
+    for (let first = 0; first < placements.length; first += CLOUD_FIN_CONCURRENCY) {
+      const batch = placements.slice(first, first + CLOUD_FIN_CONCURRENCY)
+      for (const { start, fin } of batch) fin.reservation = start
+      await this.#write(parent)
+      await prepareCloudFins(batch, async ({ start, fin }) => {
+        this.#checkAccount(parent)
+        const answer = await account.reserveCloudFin!(start)
+        if (!answer.ok || !owns(start, answer.reservation) || answer.reservation.phase !== "reserved") {
+          delete fin.reservation
+          throw new Error("Mako Cloud couldn’t reserve the selected Fins. Check your limits or choose fewer Fins.")
         }
-        await this.#release(plan)
+        if (groupQuote(answer.limits)?.centsPerHour !== parent.centsPerHour)
+          throw new Error("The Fin price changed. Check the selection again.")
+      })
+    }
+    parent.timings.reserved = Date.now() - parent.began
+    await this.#ahead(parent, async stageParent => {
+      // The parent passed readiness and sent its files. Save the cleanup receipt before starting Fins.
+      // Its machine can apply that checkpoint while up to three Fins prepare on separate machines.
+      await this.#write(parent)
+      this.#checkGroup(parent, children)
+      let failed = false
+      const staged = stageParent().catch(error => {
+        failed = true
+        throw error
+      })
+      const prepare = async ({ child, start, where }: typeof placements[number]) => {
+        this.#checkAccount(parent)
+        const placed = await account.startCloudFin!({ ...start, ...where })
+        if (!placed.ok || !owns(start, placed.reservation) || placed.reservation.phase !== "running" || placed.thread !== child.cloudThread || placed.folder !== child.folder)
+          throw new Error("Mako Cloud couldn’t prepare a selected Fin. Check the worktrees and try again.")
+        if (!failed) await this.#ahead(child, apply => apply())
+      }
+      // Start the short batch first. Four Fins still take two rounds, but only one machine starts
+      // before the parent confirms its checkout. A slow parent can never launch a second batch.
+      const first = placements.length % CLOUD_FIN_CONCURRENCY || CLOUD_FIN_CONCURRENCY
+      await finishTransfers(parent, [staged, prepareCloudFins(placements.slice(0, first), prepare)])
+      if (placements.length > first) {
+        this.#checkGroup(parent, children)
+        await prepareCloudFins(placements.slice(first), prepare)
+      }
+    })
+    delete parent.admittingFins
+    await this.#write(parent)
+    this.#checkGroup(parent, children)
+  }
+
+  #checkAccount(plan: Plan): void {
+    if (!plan.groupAccount || plan.groupAccount !== this.#options.account()?.accountId?.()) throw new Error("The account changed while preparing the move.")
+  }
+
+  /** A child that never started or was definitely refused owes no machine. Keep unknown reservations intact. */
+  async #cancelUnused(parent: Plan): Promise<void> {
+    const unused = parent.group?.filter(fin => fin.reservation && fin.at === "source")
+    if (!unused?.length || parent.groupAccount !== this.#options.account()?.accountId?.()) return
+    const account = this.#account()
+    await mapLimit(unused, 3, async fin => {
+      const answer = await account.cancelCloudFin?.(fin.reservation!).catch(() => undefined)
+      if (answer && (answer.ok ? answer.reservation.cancel : ["conflict", "missing", "cancelled"].includes(answer.reason))) delete fin.reservation
+    })
+    await this.#write(parent)
+  }
+
+  #checkGroup(plan: Plan, children: Plan[]): void {
+    const check = this.#options.checkMovingFins
+    this.#checkAccount(plan)
+    if (!check) throw new Error("This host cannot move the selected Fins.")
+    const selected = plan.following ? [plan] : children
+    const members = selected.map(child => {
+      if (!child.following) throw new Error("A selected Fin has no parent.")
+      const binding = child.binding
+      if (binding) {
+        const threads = this.#options.threads()
+        const owner = threads?.execution(SessionIdSchema.parse(binding.session))
+        const arrived = !!plan.following
+        if (!owner || owner.generation !== binding.generation + (arrived ? 2 : 0) ||
+            (arrived && (owner.state !== "elsewhere" || owner.owner.kind !== "cloud" || owner.owner.runtime !== cloudRuntimeOf(binding.cloud))) ||
+            (!arrived && owner.state !== "here" && !(owner.state === "leaving" && owner.move === plan.move)) ||
+            binding.sessions.some(({ id, generation }) => {
+              const current = threads?.execution(SessionIdSchema.parse(id))
+              return current?.generation !== generation || (current.state !== "here" && !(current.state === "leaving" && current.move === child.move))
+            })) throw new Error("A Session changed owners during the move.")
+      }
+      return { child: child.thread, op: child.following.op }
+    })
+    check(plan.following?.parent ?? plan.thread, members, plan.to?.device ?? plan.binding?.cloud ?? plan.cloudThread, !!plan.following)
+    for (const member of [plan, ...children]) this.#checkSessions(member)
+  }
+
+  #settings(session: Pick<LiveSnapshot["session"], "harness" | "currentMode" | "settings">, nativeId: string) {
+    const remembered = this.#options.remembered(session.harness, nativeId)
+    // A failed write can leave the ledger behind. An offline edit can put it ahead. Neither grants
+    // permission to override the other. A harness reporting null has no mode to compare.
+    const modeId = session.currentMode === null ? remembered?.modeId : session.currentMode
+    if (modeId === "" || (remembered?.modeId !== undefined && modeId !== remembered.modeId))
+      throw new Error("A tab’s permissions changed. Open the tab here, choose its access level again and retry the move.")
+    const reported = session.settings
+    // A harness can report effort without repeating the model. Keep that choice over an older saved one.
+    const tuning = reported?.model ? reported : reported?.options ? { ...remembered?.settings, options: reported.options } : remembered?.settings
+    return { modeId, tuning }
+  }
+
+  #checkSessions(plan: Plan): void {
+    for (const session of plan.sessions) {
+      const live = this.#options.session(session.conversationId)
+      if (!live || live.nativeId !== session.nativeId || live.harness !== session.harness)
+        throw new Error("A tab changed during the move. Check the Thread and try again.")
+      const { modeId, tuning } = this.#settings(live, session.nativeId)
+      // Before plans kept the live mode, only agreement with the saved grant can confirm it.
+      const observed = session.currentMode === undefined ? session.modeId ?? null : session.currentMode
+      if (live.currentMode !== observed || modeId !== session.modeId ||
+          !isDeepStrictEqual(tuning, session.tuning) || this.#options.live.pinnedAccount?.(session.conversationId, session.harness) !== session.account)
+        throw new Error("A tab’s account, model, tuning or permissions changed. Check the Thread and try moving it again.")
+    }
+  }
+
+  /** Read the last durable owner for each independently released Fin. Never repeat a handoff to learn its result. */
+  async #locations(parent: Plan): Promise<void> {
+    for (const fin of parent.group ?? []) {
+      const saved = await this.#read(fin.move).catch(() => undefined)
+      if (!saved || saved.following?.groupMove !== parent.move || saved.thread !== fin.child) continue
+      fin.at = saved.phase === "started" || saved.phase === "claimed" ? "destination" : saved.phase === "kept-here" ? "source" : "unconfirmed"
+      fin.reason = saved.reason
+    }
+  }
+
+  async #follow(parent: Plan, children: Plan[]): Promise<void> {
+    const staged = new Map(children.map(child => [child.move, child]))
+    for (const fin of parent.group ?? []) {
+      const child = staged.get(fin.move)
+      if (!child) continue
+      // The parent already owns its mirrored edge there. A Fin refused here continues to use that route.
+      // Replace the cleanup obligation with a runnable plan before any pause.
+      await this.#write(child)
+      fin.at = "unconfirmed"
+      await this.#write(parent)
+      this.#leaving.set(child.move, child.thread)
+      this.#milestones.set(child.move, { released: deferred(), handed: deferred() })
+      const work = this.#resume(child, undefined, "staged").finally(() => this.#ended(child.move))
+      this.#running.set(child.move, work)
+      const result = await work.catch((error: Error) => ({ kind: "unsettled" as const, reason: error.message }))
+      fin.at = result.kind === "moved" ? "destination" : result.kind === "kept-here" ? "source" : "unconfirmed"
+      if ("reason" in result) fin.reason = result.reason
+      await this.#write(parent)
+      if (fin.at === "unconfirmed") break
+    }
+    await this.#locations(parent)
+    await this.#cancelUnused(parent)
+  }
+
+  #held(plan: Plan): ThreadMoveOutcome {
+    const pending = plan.continued?.pending
+    const step = pending ? { kind: "unsettled" as const, reason: pending.outcome === "unknown"
+      ? "The Thread moved. Check whether its waiting message arrived before sending it again."
+      : "The Thread moved, but a waiting message stayed here. Contact Mako support to recover it." } : RECOVERY_STEP
+    this.#heldMoves.set(plan.move, { conversationId: plan.asked, step })
+    this.#options.step(plan.asked, plan.move, step)
+    return step
+  }
+
+  /** Check status reads once. Neither an absent answer nor a failed read authorizes a new hand-over or refusal. */
+  async #checkRecovery(plan: Plan): Promise<ThreadMoveOutcome> {
+    let answer: MoveAnswer | undefined
+    try {
+      answer = await this.#answered(plan)
+    } catch {
+      hostWarn("moves", "a held move still needs recovery", moveFields(plan, "recovery", "unconfirmed"))
+    }
+    if (answer?.move !== plan.move) return this.#held(plan)
+    delete plan.recovery
+    return this.#advance(plan, undefined, answer)
+  }
+
+  /** A restart or a join restores a recovery notice without sending anything to the destination. */
+  async #resume(plan: Plan, continued?: ContinueState, selection?: "selected" | "staged"): Promise<ThreadMoveOutcome> {
+    if (plan.recovery || plan.continued?.pending) return this.#held(plan)
+    try {
+      return await this.#advance(plan, continued, undefined, selection)
+    } catch (error) {
+      if (!(error instanceof CloudRecoveryError) || (plan.phase !== "released" && plan.phase !== "handed")) throw error
+      plan.recovery = error.unconfirmed ? "unknown" : "not-applied"
+      await this.#write(plan)
+      return this.#held(plan)
+    } finally {
+      // Staging drains its workers before returning. Only untouched probes can still owe cleanup.
+      if (selection === "selected" && plan.group && plan.to) {
+        await mapLimit(plan.group, 3, async fin => {
+          if (fin.at !== "source") return
+          const child = await this.#read(fin.move).catch(() => undefined)
+          if (child?.transfer && child.following?.groupMove === plan.move && child.thread === fin.child &&
+              child.phase === "kept-here" && child.cleanupPending) await this.#cleanup(child)
+        })
+      }
+    }
+  }
+
+  /** Carries a move on from wherever its plan stands. */
+  async #advance(plan: Plan, continued?: ContinueState, answer?: MoveAnswer, selection?: "selected" | "staged"): Promise<ThreadMoveOutcome> {
+    let children: Plan[] = []
+    const step = (next: ThreadMoveStep) => this.#options.step(plan.asked, plan.move, next)
+    let prepared: PreparedMessages | undefined
+    const previous = plan.phase === "preparing" ? this.#options.threads()?.moveStatus(plan.move)?.phase : plan.phase
+    if (plan.phase === "preparing") {
+      let fins: FinDeparture | undefined
+      try {
+        // The store commits before the plan is renamed. A restart in between needs only the release receipt.
+        if (previous !== "released") {
+          if (plan.admittingFins) throw new CloudRecoveryError(true)
+          if (previous === "cancelled") throw new Error("The move was cancelled before release.")
+          step({ kind: "packing" })
+          if (plan.group && selection !== "selected") throw new Error("The group move was interrupted before release. Choose the Fins again.")
+          if (plan.following) {
+            if (selection !== "staged") throw new Error("The move stopped before release. The Fin stays on its original device.")
+            this.#checkGroup(plan, [])
+          } else {
+            if (plan.to || !plan.group) await this.#inTime(plan, () => this.#ahead(plan))
+            else fins = await this.#options.prepareTree?.(plan.thread, plan.cloudThread)
+            if (plan.group) children = await this.#stageGroup(plan)
+          }
+          const cut = plan.following ? undefined : this.#cut(plan.thread)
+          if (cut) {
+            if (cut.kind !== "open-fins" || this.#cut(plan.thread, true) || !this.#options.prepareTree || (plan.handingOff && plan.handingOff.why !== "asked")) throw new TreeKeepsError(cut)
+            if (!plan.takesTree) throw new Error("The destination can’t take this Thread’s Fin reports. Update Mako there or choose another device.")
+            fins ??= await this.#options.prepareTree(plan.thread, plan.to?.device ?? plan.cloudThread)
+          }
+          // Check the destination while the current turn can still run uninterrupted.
+          const waiting = this.#waiting(plan)
+          if (waiting.some(group => group.prompts.some(prompt => prompt.attachments.length))) {
+            const deviceId = await this.#account().deviceId()
+            if (!deviceId) throw new Error(localWords("This Mac isn't signed in to Mako."))
+            prepared = await this.#prepareMessages(plan, waiting, deviceId, await this.#destination(plan))
+            this.#checkPrepared(plan, prepared)
+          }
+          if (plan.group) {
+            if (!fins) throw new Error("The selected Fins no longer belong to this Thread.")
+            const checked = fins
+            fins = () => { this.#checkGroup(plan, children); return checked() }
+            fins()
+          }
+          if (plan.handingOff) {
+            if (plan.groupDevice) plan.timings.pausing = Date.now() - plan.began
+            step({ kind: "pausing" })
+            await this.#pause(plan, fins)
+          }
+        }
+        await this.#release(plan, fins, prepared)
       } catch (error) {
-        return this.#keep(plan, errorMessage({ error }), false, error instanceof TreeKeepsError ? error.cut.kind : undefined)
+        if (previous === "released" || plan.handoff || this.#options.threads()?.moveStatus(plan.move)?.phase === "released") {
+          const reason = "The Thread was released. Mako needs to confirm the handoff before it can continue."
+          hostWarn("moves", "the release receipt couldn't be saved", moveFields(plan, "release", "unconfirmed"))
+          step({ kind: "unsettled", reason })
+          return { kind: "unsettled", reason }
+        }
+        if (error instanceof CloudRecoveryError) return this.#keep(plan, RECOVERY_STEP.reason, "held")
+        return this.#keep(plan, errorMessage({ error }), "local", error instanceof TreeKeepsError ? error.cut.kind : undefined)
       }
     }
     // Let go of here: a caller that waits only for that hears it now, whether this host released it or a stopped one did.
     if (plan.phase !== "preparing") this.#reach(plan, "released")
-    let answer: MoveAnswer | undefined
-    if (plan.phase === "released") {
+    let uncertainDispatch = previous === "handed"
+    if (plan.phase === "released" && !answer) {
       step({ kind: "handing-over" })
       try {
         // A move a stopped host already handed over, or the cloud answered, goes on from there.
         answer = await this.#answered(plan)
         if (!answer) {
+          // A release recovered from disk skips the store guard. An older host could have saved a
+          // conflicting grant. Respect an existing answer, but never send an unchecked handoff.
+          if (previous === "released") this.#checkSessions(plan)
+          this.#checkPlace(plan)
           // What only this Mac has goes first, a few files and lines at most: nothing runs the Thread now, so the
           // machine arrives with that and never with what went before the release. Then the cloud carries the rest.
-          await Promise.all([
-            named("Its worktree couldn't be sent after the release", this.#sendCheckout(plan)),
-            named("Its sessions' records couldn't be sent after the release", this.#sendRecords(plan)),
-          ])
+          await this.#sendRequired(plan)
           plan.timings.sent = Date.now() - plan.began
-          await named(`${capitalized(whereTo(plan))} couldn't be handed the move`, this.#handOver(plan))
+          const phase = await named(`${capitalized(whereTo(plan))} couldn't be handed the move`, this.#handOver(plan, prepared))
+          uncertainDispatch = phase === "unknown"
           plan.phase = "handed"
           plan.timings.handed = Date.now() - plan.began
           await this.#write(plan)
         }
       } catch (error) {
-        hostWarn("moves", "a released move couldn't be handed over", { move: plan.move, to: plan.to?.device ?? "cloud", error: errorMessage({ error }), ...error instanceof Error && error.cause instanceof Error && { stack: error.cause.stack?.split("\n").slice(0, 6).join(" | ") ?? "" } })
+        if (error instanceof CloudRecoveryError) throw error
+        hostWarn("moves", "a released move couldn't be handed over", moveFields(plan, "handover", "unconfirmed"))
         answer = await this.#refuse(plan, errorMessage({ error }))
         if (!answer) {
-          const reason = localWords(`This Mac couldn't hand the Thread to ${whereTo(plan)}: ${errorMessage({ error })}. It asks again; the Thread runs nowhere until it hears.`)
+          const reason = localWords(`This Mac couldn't hand the Thread to ${whereTo(plan)}: ${errorMessage({ error })}. Keep this Mac awake while it checks again.`)
           step({ kind: "unsettled", reason })
           return { kind: "unsettled", reason }
         }
@@ -1241,15 +1871,22 @@ export class CloudMoves {
       // The cloud carries a move it was handed whatever becomes of this Mac; a device needs this Mac's answer heard.
       if (!plan.to) this.#reach(plan, "handed")
       step({ kind: "resuming", ...plan.continued && { whileAway: whileAway(plan.continued) } })
-      answer = await this.#awaitAnswer(plan)
+      // The journal precedes dispatch. Only the receiver can distinguish an interrupted send
+      // from an accepted handover. It serializes refusal with acceptance and keeps either decision.
+      if (uncertainDispatch && plan.transfer && plan.to && plan.handoff)
+        answer = await this.#refuse(plan, "The move was interrupted before this device received the Thread. Try moving it again.")
+      answer ??= await this.#awaitAnswer(plan)
       if (!answer) {
-        const reason = localWords(`${capitalized(whereTo(plan))} carries this Thread through, and this Mac hasn't heard how it went yet. It asks again; the Thread runs nowhere until it hears.`)
+        hostWarn("moves", "the move has no receipt yet", moveFields(plan, "receipt", "unconfirmed"))
+        const reason = localWords(`${capitalized(whereTo(plan))} carries this Thread through, and this Mac hasn't heard how it went yet. Keep this Mac awake while it checks again.`)
         step({ kind: "unsettled", reason })
         return { kind: "unsettled", reason }
       }
     }
     if (answer) {
-      if (answer.kind === "refused") return this.#keep(plan, answer.reason, true)
+      // A crossed reply says nothing about this release. Keep it in transit until its own answer arrives.
+      if (answer.move !== plan.move) throw new CloudRecoveryError(true)
+      if (answer.kind === "refused") return this.#keep(plan, answer.reason, "refused")
       await this.#confirm(plan, answer)
       // A continue's start, the checkout the cloud began from, is known once its machine arrived.
       if (plan.continued && !plan.checkpoint) {
@@ -1268,20 +1905,22 @@ export class CloudMoves {
         if (to && devices) await devices.adopt({ conversationId: session.conversationId, device: to.device, harness: session.harness })
         else await this.#options.cloud.adopt({ conversationId: session.conversationId, threadId: plan.cloudThread, harness: session.harness, repository: plan.repository })
       }
+      for (const { conversationId, ids } of plan.carrying ?? [])
+        this.#options.live.carried(conversationId, ids, "cloud")
+      if (plan.group) await this.#follow(plan, children)
       this.#reach(plan, "handed")
       // A continue was handed over by the account, before anything waited here: the turns this Mac paused as it went
       // off go on there, then what waits here now goes after them.
       if (plan.continued) {
-        await named(localWords("The turns paused as this Mac went off couldn't be continued in the cloud"), this.#sendParked(plan))
-        await named("The messages typed here couldn't be sent to the cloud", this.#sendWaiting(plan))
+        if (!await this.#sendJoined(plan, plan.continued)) return this.#held(plan)
       }
       plan.phase = "started"
       plan.timings.started = Date.now() - plan.began
       await this.#write(plan)
-      hostLog("moves", plan.to ? "a Thread moved to another device" : "a Thread moved to the cloud", { move: plan.move, ...plan.to ? { device: plan.to.device } : { cloudThread: plan.cloudThread }, sessions: plan.sessions.length, ...plan.timings })
+      hostLog("moves", plan.to ? "a Thread moved to another device" : "a Thread moved to the cloud", { ...moveFields(plan, "start", "confirmed"), ...moveTimings(plan), sessions: plan.sessions.length })
     }
     const carried = carriedOf(plan)
-    step({ kind: "moved", conversations: plan.sessions.map((session) => session.conversationId), ...plan.handingOff?.paused.length && { continued: true }, ...carried && { carried }, ...plan.continued && { whileAway: whileAway(plan.continued) } })
+    step({ kind: "moved", ...plan.groupAccount && plan.to?.name && { deviceName: plan.to.name }, ...finLocations(plan), conversations: plan.sessions.map((session) => session.conversationId), ...plan.handingOff?.paused.length && { continued: true }, ...carried && { carried }, ...plan.continued && { whileAway: whileAway(plan.continued) } })
     return movedOutcome(plan)
   }
 
@@ -1290,62 +1929,123 @@ export class CloudMoves {
    * and its machine up with the folder cloned (`mako:move-ready`). A machine that can't start (the cloud is full) or
    * can't clone keeps the Thread here, never released, rather than in transit until it can.
    */
-  async #ahead(plan: Plan): Promise<void> {
+  async #ahead(plan: Plan, stageFin?: (apply: () => Promise<void>) => Promise<void>): Promise<void> {
+    this.#checkPlace(plan)
     const account = this.#account()
     const destination = await this.#destination(plan)
+    let proof: CarriedAuth | undefined
     // A device says first whether it takes a Thread from another at all: one from before says nothing, and is updated;
     // one that takes a project folder of one repository only is updated for a project of several.
     if (plan.to) {
       const said = MovesSpokenSchema.safeParse(decodeRuntimeValue(await named(`It can't move to ${whereTo(plan)}`, destination.call("mako:agents-capabilities", [])))).data
-      const refusal = devicesMovesRefusal(said?.moves, plan.others.length > 0, whereTo(plan))
+      const refusal = devicesMovesRefusal(said?.moves, plan.others.length > 0, whereTo(plan), plan.folder)
       if (refusal) throw new Error(refusal)
+      if ((said?.moves ?? 0) >= DEVICE_MOVES_TRANSFER || plan.transfer) {
+        const threads = this.#options.threads()
+        const devices = this.#options.devices
+        if (!destination.from || !threads || !devices?.recordsRoot || (said?.moves ?? 0) < DEVICE_MOVES_TRANSFER)
+          throw new Error("Update both devices before moving this Thread.")
+        const generations = threads.threadSessions(plan.thread).map(({ session }) => {
+          const here = threads.execution(session)
+          if (!here || (here.state !== "here" && !(here.state === "leaving" && here.move === plan.move))) throw new Error("This device no longer owns the Thread.")
+          return { id: session, generation: here.generation, owner: here.owner }
+        })
+        const history = plan.transfer?.history ?? await mapLimit([plan.folder, ...plan.others.map(member => member.path)], 2, path => moveHistory(this.#options.git, path))
+        const transfer = TransferScope.parse({
+          history, ...plan.desktopRead && { desktopRead: true },
+          account: moveAccount(account), sender: destination.from.device, receiver: plan.to.device,
+          project: moveProject(plan.folder, plan.repository.url, plan.others.length ? plan.project : undefined, plan.others),
+          source: generations[0]?.owner, generations: generations.map(({ id, generation }) => ({ id, generation })),
+          sessions: plan.sessions.map(({ harness, nativeId, conversationId }) => ({ harness, nativeId, conversationId })),
+        })
+        if (plan.transfer && !isDeepStrictEqual(transfer, plan.transfer)) throw new Error("The move's owner or account changed.")
+        plan.transfer = transfer
+        const local = temporaryMove(devices.recordsRoot, plan.move, plan.thread, transfer)
+        proof = await devices.sign?.(plan.to.device, { thread: plan.thread, action: "mako:move-bytes", digest: await callDigest(local.link.id) })
+        plan.timings.made = Date.now() - plan.began
+        // A stopped host can discard an unstarted Fin, but must never start it on recovery.
+        await this.#write(stageFin ? { ...plan, phase: "kept-here", cleanupPending: true } : plan)
+      }
     }
+    // A prewarmed destination may have read the account before a local change reached it.
+    await Promise.all([
+      !plan.binding && this.#options.syncMcp?.().catch(() => { throw new Error("Couldn’t refresh MCP definitions. Reconnect to Mako and try again.") }),
+      !plan.to && this.#carried(plan.folder, plan.repository),
+    ])
     if (!plan.to) {
-      // Before the machine is made, so it starts with them; a failure is said, and the Thread moves without the newest.
-      await this.#options.carried?.(plan.folder, "a move").catch((error: Error) => hostWarn("moves", "the project's carried files weren't brought up to date in the cloud", { move: plan.move, error: error.message }))
       plan.timings.carried = Date.now() - plan.began
-      await account.createThread(plan.cloudThread, plan.repository, { folder: plan.folder, harness: plan.sessions[0]?.harness ?? "", ...plan.placeOn && { placeOn: plan.placeOn } })
+      if (!plan.binding) await account.createThread(plan.cloudThread, plan.repository, { folder: plan.folder, harness: plan.sessions[0]?.harness ?? "", ...plan.placeOn && { placeOn: plan.placeOn } })
       plan.timings.made = Date.now() - plan.began
     }
     // A project of several repositories: the machine clones the others beside the first as it gets ready, so one it
     // can't clone keeps the Thread here. A machine from before carries takes none of these, and says so by refusing.
     const repositories = plan.others.map(({ path, url, branch }) => ({ path, url, ...branch && { branch } }))
     const moving = [...new Set(plan.sessions.map((session) => session.harness))]
-    await Promise.all([
-      named("Its worktree couldn't be sent ahead", this.#sendCheckout(plan)),
-      named("Its sessions' records couldn't be sent ahead", this.#sendRecords(plan)),
+    await finishTransfers(plan, [
+      !plan.transfer && this.#sendRequired(plan),
       // Never queued: a cloud that can't start the machine now says so now, and the Thread stays here. A device gets
       // ready from this device's word on where it's from: the Thread, its repository to find or clone there.
-      named(plan.to ? `It can't move to ${whereTo(plan)}` : "Its cloud machine didn't get ready", destination.call("mako:move-ready", [{ folder: plan.folder, harnesses: moving, launches: plan.sessions.map(({ harness, tuning }) => ({ harness, ...tuning && { tuning } })), ...repositories.length && { repositories }, ...destination.from && { from: { ...destination.from, move: plan.move, thread: plan.thread, repository: plan.repository, ...repositories.length && plan.project && { project: { folder: plan.project, name: plan.projectName ?? basename(plan.project) } } } } }], { refuseUnstarted: true }).then((answer) => {
+      named(plan.to ? `It can't move to ${whereTo(plan)}` : "Its cloud machine didn't get ready", destination.call("mako:move-ready", [{ folder: plan.folder, harnesses: moving, launches: plan.sessions.map(({ harness, tuning }) => ({ harness, ...tuning && { tuning } })), ...repositories.length && { repositories }, ...destination.from && { from: { ...destination.from, ...plan.transfer && { transfer: plan.transfer, proof }, move: plan.move, thread: plan.thread, repository: plan.repository, ...plan.following && { following: plan.following }, ...repositories.length && plan.project && { project: { folder: plan.project, name: plan.projectName ?? basename(plan.project) } } } } }], { refuseUnstarted: true }).then((answer) => {
         const ready = ReadyAnswerSchema.safeParse(decodeRuntimeValue(answer)).data
         plan.takesCarry = ready?.carry === true
+        plan.takesTree = plan.takesCarry && ready?.tree === true
         plan.takesPromptActor = ready?.promptActor === true
+        plan.takesPromptHold = ready?.promptHold === true
         plan.takesAccount = ready?.account === true
+        if (!plan.takesAccount && plan.sessions.some((session) => session.account))
+          throw new Error(`Update Mako on ${whereTo(plan)} before moving. This version can’t keep the selected account.`)
+        const missing = plan.sessions.find((session) => (plan.to ? session.account === "default" : selectionOf(session.account) === null) && ready?.missingSignIns?.includes(session.harness))
+        if (missing) {
+          const label = this.#options.harnessCloud?.label(missing.harness) ?? missing.harness
+          if (plan.to) throw new Error(defaultSignIn(label, whereTo(plan)))
+          throw new Error(`Mako Cloud has no sign-in for ${label}. Check Devices & sync in Settings before moving.`)
+        }
+        if (!plan.to && plan.groupAccount) {
+          if (!ready?.nativeGroup || ready.folder !== plan.folder || !plan.takesTree || !plan.takesAccount || !plan.takesPromptActor || !plan.takesPromptHold)
+            throw new Error("Update Mako Cloud before moving Fins with this Thread.")
+          for (const harness of moving) {
+            const version = this.#options.nativeVersion?.(harness)
+            if (!version || ready.nativeGroup[harness] !== version) throw new Error(`Update ${harness} to match Mako Cloud before moving these Fins.`)
+          }
+        }
+        if (plan.to && plan.following && (!ready?.following || !plan.takesTree || !plan.takesAccount || !plan.takesPromptActor))
+          throw new Error("Update Mako on the selected device before moving Fin worktrees there.")
         if (plan.to) {
+          if (plan.transfer && (!plan.takesCarry || ready?.owner?.kind !== "device")) throw new Error("Update the destination to receive the complete checkout.")
           if (!ready?.owner) throw new Error(`${whereTo(plan)} runs a Mako that takes no Thread from another device yet. Update Mako there, then move it again.`)
+          if (plan.transfer) {
+            const history = plan.transfer.history
+            if (ready.bases?.length !== history.length || ready.bases.some((base, i) => base && !history[i]?.commits.includes(base)))
+              throw new Error("The device could not verify this project's history. Update Mako on both devices.")
+            plan.bases = ready.bases
+          }
           plan.to.owner = ready.owner
           plan.to.folder = ready.folder
         }
         plan.timings.ready = Date.now() - plan.began
       })),
     ])
+    if (plan.transfer) await this.#sendRequired(plan)
     // What the hand-over would do with what went ahead, done now on the machine while the Thread still runs here.
     // Only time is at stake: one that fails leaves the hand-over to do it whole.
     const checkpoint = plan.checkpoint
-    if (checkpoint) {
+    const stage = async () => {
+      if (!checkpoint) return
       try {
-        await destination.call("mako:move-stage", [{ move: plan.move, folder: plan.folder, checkpoint, sessions: plan.sessions.map(({ harness, nativeId }) => ({ harness, nativeId })) }], { refuseUnstarted: true })
+        await destination.call("mako:move-stage", [{ move: plan.move, folder: plan.folder, checkpoint, ...plan.transfer && { carry: plan.carry?.ref }, sessions: plan.sessions.map(({ harness, nativeId, holdings }) => ({ harness, nativeId, ...plan.transfer && { holdings } })) }], { refuseUnstarted: true })
         plan.timings.staged = Date.now() - plan.began
       } catch (error) {
-        hostWarn("moves", "a move couldn't be staged ahead; its hand-over does it whole", { move: plan.move, error: errorMessage({ error }) })
+        if (plan.transfer || stageFin || plan.group || error instanceof CloudRecoveryError) throw error
+        hostWarn("moves", "a move couldn't be staged ahead; its hand-over does it whole", moveFields(plan, "stage", "failed"))
       }
     }
-    // Right before the release: a checkout the history heard nothing of since it went ahead takes a fresh mark, so the
-    // check after the release reads only the release's own moment; one it heard a change in (or can't tell) goes
-    // ahead again, its change sent while the Thread still runs here.
-    await this.#refreshAhead(plan).catch((error: Error) => hostWarn("moves", "a move's checkout wasn't brought up to date before the release", { move: plan.move, error: error.message }))
+    // Staging reads the immutable checkpoint already sent. The local refresh can overlap that round trip.
+    await Promise.all([
+      stageFin ? stageFin(stage) : stage(),
+      !plan.transfer && !plan.groupDevice && this.#refreshAhead(plan).catch(() => hostWarn("moves", "a move's checkout wasn't brought up to date before the release", moveFields(plan, "checkout", "failed"))),
+    ])
     plan.timings.ahead = Date.now() - plan.began
-    await this.#write(plan)
+    if (!stageFin) await this.#write(plan)
   }
 
   /**
@@ -1353,13 +2053,14 @@ export class CloudMoves {
    * and the Thread waits to be quiet. On a sleeping Mac's deadline, nothing is paused unless the release can still
    * follow in time; one paused that can't be released continues here (`#keep`).
    */
-  async #pause(plan: Plan): Promise<void> {
+  async #pause(plan: Plan, fins?: FinDeparture): Promise<void> {
     const handingOff = plan.handingOff
     if (!handingOff) return
     const late = () => handingOff.releaseBy !== undefined && Date.now() > handingOff.releaseBy - RELEASE_TAKES_MS
     // Late, a Mac going off still pauses its turns, so nothing runs on it as it goes; the Thread stays (`#keep`).
     if (late() && !goesOff(handingOff)) throw new Error(TOO_LATE)
-    await this.#pauseTurns(plan.sessions.map((session) => session.conversationId), plan.thread, handingOff, handingOff.paused, () => this.#write(plan))
+    plan.queued ??= plan.sessions.flatMap(({ conversationId }) => this.#queued(conversationId))
+    await this.#pauseTurns(plan.sessions.map((session) => session.conversationId), plan.thread, handingOff, handingOff.paused, () => this.#write(plan), fins)
     // Released only with time left for the hand-over; otherwise it stays, as `#keep` says.
     if (late()) throw new Error(TOO_LATE)
     plan.timings.paused = Date.now() - plan.began
@@ -1367,21 +2068,19 @@ export class CloudMoves {
 
   /**
    * Each running turn of `conversations` paused, its waiting messages held, into `paused`; then the Thread waits to be
-   * quiet, `PAUSE_SETTLES_MS` and to the handoff's deadline at most.
+   * quiet. A checkpoint may take up to the normal move budget, subject to the handoff deadline.
    */
-  async #pauseTurns(conversations: readonly string[], thread: ThreadId, handOff: ThreadHandOff, paused: Paused[], saved?: () => Promise<void>): Promise<void> {
+  async #pauseTurns(conversations: readonly string[], thread: ThreadId, handOff: ThreadHandOff, paused: Paused[], saved?: () => Promise<void>, fins?: FinDeparture): Promise<void> {
     for (const conversationId of conversations) {
       const each = await this.#options.live.handOff(conversationId)
-      if (each && !paused.some((known) => known.requestId === each.requestId)) paused.push({ conversationId, ...each })
+      if (each && !paused.some((known) => known.requestId === each.requestId)) {
+        paused.push({ conversationId, ...each })
+        await saved?.()
+      }
     }
-    await saved?.()
-    const until = Math.min(Date.now() + PAUSE_SETTLES_MS, handOff.releaseBy ?? Number.POSITIVE_INFINITY)
-    for (;;) {
-      const busy = await this.#options.moves.settledBlockers(thread, 0)
-      if (!busy.length) return
-      if (Date.now() >= until) throw new Error(`Its agents didn't pause in time: ${busy.join("; ")}.`)
-      await new Promise((resolve) => setTimeout(resolve, PAUSE_LOOK_MS))
-    }
+    const by = Math.min(Date.now() + ANSWER_WAIT_MS, handOff.releaseBy ?? Number.POSITIVE_INFINITY)
+    const busy = await this.#options.moves.settledBlockers(thread, { waitMs: PAUSE_SETTLES_MS, pauseBy: by }, fins ? "provider" : "thread")
+    if (busy.length) throw new Error(`Its agents didn't pause in time: ${busy.join("; ")}.`)
   }
 
   /** The Thread's conversations a move takes: `asked` for its own Session, each other Session's newest, archived ones left. */
@@ -1413,6 +2112,30 @@ export class CloudMoves {
     throw new Error(TOO_LATE)
   }
 
+  #waiting(plan: Plan): Waiting {
+    return plan.sessions.flatMap(({ conversationId }) => {
+      const prompts = this.#options.live.waitingPrompts(conversationId).map(prompt => ({
+        ...prompt, hold: prompt.hold === "mako" && plan.queued?.includes(prompt.id) ? undefined : prompt.hold,
+      }))
+      if (!plan.takesPromptHold && prompts.some(prompt => promptDetails(prompt)))
+        throw new Error("Update Mako at the destination before moving waiting messages with a schedule, pause or display text.")
+      return prompts.length ? [{ conversationId, prompts }] : []
+    })
+  }
+
+  #checkPrepared(plan: Plan, prepared?: PreparedMessages): void {
+    const waiting = this.#waiting(plan)
+    if (waiting.some(group => group.prompts.some(prompt => prompt.attachments.length)) && !isDeepStrictEqual(prepared?.waiting, waiting))
+      throw new Error("The waiting messages changed. Check the queue and move the Thread again.")
+  }
+
+  async #prepareMessages(plan: Plan, waiting: Waiting, deviceId: string, destination: Destination): Promise<PreparedMessages> {
+    // The handoff arrives with both the claim and the arrival. It only exists after release.
+    const messages = await waitingOperations(waiting, (id, args) =>
+      moveOperation(plan, deviceId, destination.target, "mako:live-prompt", args, `prompt\0${id}`), MOVE_INPUT_BYTES - 2 * MOVE_HANDOFF_BYTES, Boolean(plan.to), destination.call)
+    return { waiting, deviceId, ...messages }
+  }
+
   /**
    * Hands the move to the cloud to carry through (`MoveHandOverRequest`): the claim, and every operation this Mac
    * would otherwise send itself, encoded as it would send them under ids of the move's, so a repeat reaches the same
@@ -1421,12 +2144,13 @@ export class CloudMoves {
    * handoff paused continued as Mako's; and every message that waited here, sent under its own id and marked here as
    * gone with the Thread.
    */
-  async #handOver(plan: Plan): Promise<void> {
+  async #handOver(plan: Plan, prepared?: PreparedMessages): Promise<string> {
     const checkpoint: MoveCheckpoint | undefined = plan.checkpoint
     if (!checkpoint) throw new Error("The move has no checkpoint to carry.")
     const account = this.#account()
     const deviceId = await account.deviceId()
     if (!deviceId) throw new Error(localWords("This Mac isn't signed in to Mako."))
+    if (plan.groupDevice && deviceId !== plan.groupDevice) throw new Error("Reconnect the device that started this move.")
     const calls: Array<{ channel: string; args: unknown[]; key: string }> = []
     // A session pinned to an account opens on it there, so its first launch asks for that account's sign-in by name.
     const sessions = plan.sessions.map(({ harness, nativeId, holdings, conversationId, cwd, modeId, tuning, account }) => ({
@@ -1437,7 +2161,14 @@ export class CloudMoves {
     // With the handoff: the machine's store files the Thread under the same IDs as this Mac's. With the carry, to a
     // machine that takes one: the Thread's other repositories, its files outside its folder and its file history.
     const carry = plan.takesCarry ? plan.carry?.ref : undefined
-    calls.push({ channel: "mako:move-arrive", args: [{ move: plan.move, folder: plan.folder, checkpoint, sessions, ...plan.handoff && { handoff: plan.handoff }, ...carry && { carry } }], key: "arrive" })
+    let fin: string | undefined
+    if (plan.binding) {
+      const edge = this.#options.finEdge?.(plan.thread)
+      if (!edge?.remote?.source || edge.remote.device !== plan.binding.cloud || edge.op !== plan.binding.op || edge.parentSession !== plan.binding.session)
+        throw new Error("The Fin’s parent changed during the move.")
+      fin = JSON.stringify(ThreadParentSchema.parse({ ...edge, remote: { ...edge.remote, source: undefined } }))
+    }
+    calls.push({ channel: "mako:move-arrive", args: [{ ...plan.groupDevice && { nativeGroup: true }, ...fin && { fin }, move: plan.move, folder: plan.folder, checkpoint, sessions, ...plan.handoff && { handoff: plan.handoff }, ...carry && { carry } }], key: "arrive" })
     for (const session of plan.sessions) {
       const options: LiveStartOptions = { conversationId: session.conversationId, resume: session.nativeId }
       if (session.modeId) options.modeId = session.modeId
@@ -1459,47 +2190,131 @@ export class CloudMoves {
     for (const [conversationId, notes] of waitNotes) {
       if (!notes.length) continue
       if (!plan.takesPromptActor) {
-        hostLog("moves", "a wait's note wasn't sent: the machine takes no actor on a prompt", { move: plan.move, conversation: conversationId, waits: notes.length })
+        hostLog("moves", "a wait's note wasn't sent: the machine takes no actor on a prompt", { ...moveFields(plan, "wait", "skipped"), waits: notes.length })
         continue
       }
       calls.push({ channel: "mako:live-prompt", args: [conversationId, namedUuid(`mako move\0${plan.move}\0${conversationId}\0turn-waits`), notes.join("\n\n"), [], undefined, { actor: { kind: "service", name: "turn-wait" } }], key: `turn-waits\0${conversationId}` })
     }
-    const carried = new Map<string, string[]>()
-    for (const { conversationId } of plan.sessions) {
-      const waiting = this.#options.live.waitingPrompts(conversationId)
-      for (const prompt of waiting)
-        calls.push({ channel: "mako:live-prompt", args: [conversationId, prompt.id, prompt.text, await inlined(prompt.attachments), prompt.tuning], key: `prompt\0${prompt.id}` })
-      if (waiting.length) carried.set(conversationId, waiting.map((prompt) => prompt.id))
-    }
-    const actor = { kind: "client" as const, client: "desktop" as const, deviceId }
     const destination = await this.#destination(plan)
-    const operations = calls.map(({ channel, args, key }) => {
-      const id = namedUuid(`mako move\0${plan.move}\0${key}`)
-      return encodeOperation(toHostOperation(channel, hostCallInput(args, false), { id, target: destination.target, actor, correlationId: namedUuid(`mako move\0${plan.move}\0correlation`), attempt: 1 }))
-    })
-    const phase = await destination.handOver({ claim: this.#claimRequest(plan), operations })
-    for (const [conversationId, ids] of carried) {
-      this.#options.live.carried(conversationId, ids, "cloud")
-      hostLog("moves", "messages waiting here went with the Thread", { move: plan.move, conversation: conversationId, messages: ids.length })
+    const waiting = this.#waiting(plan)
+    const operations = calls.map(({ channel, args, key }) => moveOperation(plan, deviceId, destination.target, channel, args, key))
+    const claim = this.#claimRequest(plan)
+    const carrying = waiting.map(({ conversationId, prompts }) => ({ conversationId, ids: prompts.map(prompt => prompt.id) }))
+    if (waiting.length) {
+      // On restart or a queued edit, build only from the journal that still owns these IDs.
+      const messages = prepared?.deviceId === deviceId && isDeepStrictEqual(prepared.waiting, waiting)
+        ? prepared : await this.#prepareMessages(plan, waiting, deviceId, destination)
+      const size = Buffer.byteLength(JSON.stringify({ claim, operations: [] })) + operations.reduce((sum, operation) => sum + operationBytes(operation), messages.bytes) - 1
+      if (size > MOVE_INPUT_BYTES) throw new Error(MOVE_SIZE_WORDS)
+      operations.push(...messages.operations)
     }
-    hostLog("moves", "a move was handed over to carry through", { move: plan.move, ...plan.to ? { device: plan.to.device } : { cloudThread: plan.cloudThread }, operations: operations.length, phase })
+    if (carrying.length) {
+      plan.carrying = carrying
+      await this.#write(plan)
+    }
+    this.#checkPlace(plan)
+    // Save the intent first. A restart must resolve this move on the receiver without sending it again.
+    if (plan.transfer) {
+      plan.phase = "handed"
+      await this.#write(plan)
+    }
+    const phase = await destination.handOver({ claim, operations }).catch((error: Error) => {
+      if (plan.transfer && error instanceof RuntimeDisconnectedError && error.unconfirmed) return "unknown"
+      throw error
+    })
+    hostLog("moves", "a move was handed over to carry through", { ...moveFields(plan, "handover", phase === "unknown" ? "unconfirmed" : "answered"), operations: operations.length })
+    return phase
   }
 
-  /**
-   * A joined continue's messages waiting here: typed as this Mac came back, before it heard the account, and held
-   * since (`joining`). Each goes to the cloud Thread under its own ID, which runs it once however often it arrives, as
-   * a message the account handed over too; then it's marked here as gone with the Thread. One that can't be sent
-   * leaves the move claimed, and the next join or settle sends it.
-   */
-  async #sendWaiting(plan: Plan): Promise<void> {
-    for (const { conversationId } of plan.sessions) {
-      const waiting = this.#options.live.waitingPrompts(conversationId)
-      if (!waiting.length) continue
-      for (const prompt of waiting)
-        await this.#options.cloud.callThread(plan.cloudThread, "mako:live-prompt", [conversationId, prompt.id, prompt.text, await inlined(prompt.attachments), prompt.tuning], conversationId)
-      this.#options.live.carried(conversationId, waiting.map((prompt) => prompt.id), "cloud")
-      hostLog("continues", "messages typed here as this Mac came back went to the cloud with the Thread", { move: plan.move, cloudThread: plan.cloudThread, conversation: conversationId, requests: waiting.map((prompt) => prompt.id).join(",") })
+  #queued(conversationId: string): string[] {
+    return this.#options.live.waitingPrompts(conversationId).filter(prompt => !prompt.hold).map(prompt => prompt.id)
+  }
+
+  /** After a claim the move answer proves ownership alone. Check the exact message on its new owner. */
+  async #checkDelivery(plan: Plan): Promise<ThreadMoveOutcome> {
+    const joined = plan.continued
+    const pending = joined?.pending
+    if (!joined || !pending) return this.#held(plan)
+    const { conversationId, id } = pending
+    if (!await this.#received(plan, conversationId, id)) return this.#held(plan)
+    joined.sent.push({ conversationId, id })
+    delete joined.pending
+    await this.#write(plan)
+    return this.#resume(plan)
+  }
+
+  async #received(plan: Plan, conversationId: string, id: string): Promise<boolean> {
+    try {
+      const value = await this.#options.cloud.callThread(plan.cloudThread, "mako:live-snapshot", [conversationId], conversationId, { refuseUnstarted: true })
+      return hasMoveReceipt(value, conversationId, id)
+    } catch {
+      return false
     }
+  }
+
+  /** Commit each receipt before retiring its source. An interrupted write leaves either the receipt or a pending ID. */
+  async #sendJoined(plan: Plan, joined: NonNullable<Plan["continued"]>): Promise<boolean> {
+    const key = (conversationId: string, id: string) => JSON.stringify([conversationId, id])
+    const sent = new Set(joined.sent.map(receipt => key(receipt.conversationId, receipt.id)))
+    const waiting = new Set(joined.waiting)
+    const deliver = async (conversationId: string, id: string, channel: "mako:live-continue-turn" | "mako:live-prompt", args: unknown[]) => {
+      joined.pending = { conversationId, id, outcome: "unknown" }
+      await this.#write(plan)
+      try {
+        await this.#options.cloud.callThread(plan.cloudThread, channel, args, conversationId)
+      } catch (error) {
+        if (error instanceof RuntimeDisconnectedError && !error.unconfirmed) {
+          // A temporary outage known to precede admission is safe for the next settle.
+          delete joined.pending
+          await this.#write(plan)
+          throw error
+        }
+        if (error instanceof AdmissionRefusedError || (error instanceof CloudRecoveryError && !error.unconfirmed)) {
+          joined.pending.outcome = "not-applied"
+          await this.#write(plan)
+        }
+        hostWarn("continues", "a joined message needs recovery", moveFields(plan, "join", joined.pending.outcome))
+        return false
+      }
+      joined.sent.push({ conversationId, id })
+      sent.add(key(conversationId, id))
+      delete joined.pending
+      await this.#write(plan)
+      return true
+    }
+    for (const turn of await this.#parkedTurns()) {
+      if (turn.thread !== plan.thread) continue
+      const { move, conversationId, requestId, stopped, at } = turn
+      const id = parkedContinuation(move, requestId)
+      const input = { reason: "handed-off", continues: requestId, ...stopped.length && { stopped } }
+      if (!sent.has(key(conversationId, id))) {
+        if (turn.entrusted === plan.move) {
+          // The account can have sent this even when the current machine has no receipt.
+          if (!await this.#received(plan, conversationId, id)) {
+            joined.pending = { conversationId, id, outcome: "unknown" }
+            await this.#write(plan)
+            return false
+          }
+        } else if (!await deliver(conversationId, id, "mako:live-continue-turn", [conversationId, id, input])) return false
+      }
+      await this.#changeParked(turns => turns.filter(other => other.thread !== plan.thread || other.move !== move ||
+        other.conversationId !== conversationId || other.requestId !== requestId || other.at !== at))
+    }
+    for (const { conversationId } of plan.sessions) {
+      for (const prompt of this.#options.live.waitingPrompts(conversationId)) {
+        if (!waiting.has(prompt.id) && !sent.has(key(conversationId, prompt.id))) {
+          const args = await promptArgs(conversationId, prompt, { pausedHere: plan.queued, upload: (channel, args) => this.#options.cloud.callThread(plan.cloudThread, channel, args) }).catch(() => undefined)
+          if (!args) {
+            joined.pending = { conversationId, id: prompt.id, outcome: "not-applied" }
+            await this.#write(plan)
+            return false
+          }
+          if (!await deliver(conversationId, prompt.id, "mako:live-prompt", args)) return false
+        }
+        this.#options.live.carried(conversationId, [prompt.id], "cloud")
+      }
+    }
+    return true
   }
 
   /**
@@ -1514,7 +2329,8 @@ export class CloudMoves {
         const answer = await (await this.#destination(plan)).answer(MOVE_ANSWER_WAIT_MS)
         if (answer) return answer
       } catch (error) {
-        hostWarn("moves", "the answer to a move handed over couldn't be read yet; asking again", { move: plan.move, attempt, error: errorMessage({ error }) })
+        if (error instanceof CloudRecoveryError) throw error
+        this.#waitingLog.info("waiting for a move receipt", { ...moveFields(plan, "receipt", "waiting"), attempt: attempt + 1 })
         await new Promise((resolve) => setTimeout(resolve, Math.min(10_000, 500 * 2 ** attempt)))
       }
     }
@@ -1527,16 +2343,31 @@ export class CloudMoves {
     this.#milestones.get(plan.move)?.[milestone].resolve(plan.cloudThread)
   }
 
-  async #release(plan: Plan): Promise<void> {
+  async #release(plan: Plan, fins?: FinDeparture, prepared?: PreparedMessages): Promise<void> {
     const threads = this.#options.threads()
     if (!threads) throw new Error("The Thread store closed.")
     const actor = threads.person()
-    const target: ExecutionOwner = (await this.#destination(plan)).owner()
-    this.#options.moves.begin({ move: plan.move, thread: plan.thread, target, actor })
+    if (threads.moveStatus(plan.move)?.phase !== "released") {
+      const target: ExecutionOwner = (await this.#destination(plan)).owner()
+      this.#checkPrepared(plan, prepared)
+      this.#options.moves.begin({ move: plan.move, thread: plan.thread, target, actor })
+    }
     try {
-      plan.handoff = await this.#options.moves.release({ operationId: stepOperation(plan.move, "release"), move: plan.move, actor })
+      // Recheck inside the store after provider shutdown. Even an unloaded parent can have a start in flight.
+      const guard = () => {
+        this.#checkPlace(plan)
+        if (plan.following) {
+          this.#checkGroup(plan, [])
+          return []
+        }
+        if (!plan.group) this.#checkSessions(plan)
+        const cut = this.#cut(plan.thread, !!fins)
+        if (cut) throw new TreeKeepsError(cut)
+        return fins?.() ?? []
+      }
+      plan.handoff = await this.#options.moves.release({ operationId: stepOperation(plan.move, "release"), move: plan.move, actor, fins: guard }, fins ? "provider" : "thread")
     } catch (error) {
-      this.#options.moves.cancel({ operationId: stepOperation(plan.move, "cancel"), move: plan.move, actor })
+      if (threads.moveStatus(plan.move)?.phase === "leaving") this.#options.moves.cancel({ operationId: stepOperation(plan.move, "cancel"), move: plan.move, actor })
       if (!(error instanceof MoveNotQuietError)) throw error
       // A Fin started since the plan asked holds the release: said as the plan would have, with what clears it.
       const cut = this.#cut(plan.thread)
@@ -1545,6 +2376,12 @@ export class CloudMoves {
     plan.phase = "released"
     plan.timings.released = Date.now() - plan.began
     await this.#write(plan)
+  }
+
+  #checkPlace(plan: Plan): void {
+    const threads = this.#options.threads()
+    if (!threads) throw new Error("The Thread store closed.")
+    threads.assertMovePlace(plan.thread, [plan.folder, ...plan.others.map(other => other.path)])
   }
 
   /**
@@ -1559,8 +2396,12 @@ export class CloudMoves {
     const progress = plan.phase === "preparing" ? new SentProgress((sent) => this.#options.step(plan.asked, plan.move, { kind: "packing", sent })) : undefined
     try {
       const destination = await this.#destination(plan)
-      const send = (checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string) => destination.sendCheckpoint(checkpoint, file, progress?.adding(checkpoint.bytes))
+      const send = (checkpoint: Pick<MoveCheckpoint, "sha256" | "bytes">, file: string) => {
+        this.#checkPlace(plan)
+        return destination.sendCheckpoint(checkpoint, file, progress?.adding(checkpoint.bytes))
+      }
       const repositories: MoveCarryRepository[] = []
+      const skipped: MoveLeft[] = []
       for (const [at, path] of [plan.folder, ...plan.others.map((other) => other.path)].entries()) {
         const other = at === 0 ? undefined : plan.others[at - 1]
         // What went ahead, if nothing changed since: the capture then only reads the index and the files' stat.
@@ -1569,13 +2410,31 @@ export class CloudMoves {
         // Ahead, where the file system's history stands first, so a change during the capture is never missed. After
         // the release, a checkout the history heard nothing of since (and whose HEAD and index are as they were) is
         // what went ahead, and Git doesn't read it again; any doubt (events lost, no history, a stopped reader) reads it.
-        const mark = ahead ? await this.#quietMark(path) : undefined
+        const mark = ahead && !plan.transfer ? await this.#quietMark(path) : undefined
         const quiet = !ahead && before ? await this.#untouched(path, plan.quiet?.[path], before.checkpoint) : false
-        const { checkpoint, file, trees, reused } = quiet && before
-          ? { ...before, file: "", reused: true as const }
-          : await captureMoveCheckpoint(this.#options.git, path, await mkdtemp(join(scratch, "checkout-")), undefined, undefined, before || undefined)
+        const capture = async () => {
+          if (quiet && before) return { ...before, file: "", reused: true as const }
+          const folder = await mkdtemp(join(scratch, "checkout-"))
+          const git = this.#options.git
+          if (!plan.transfer) return captureMoveCheckpoint(git, path, folder, undefined, undefined, before || undefined)
+          const root = await git.output(path, ["rev-parse", "--show-toplevel"])
+          const origin = await this.#options.repositoryOf(path)
+          if (!sameFolder(path, root) || origin.url !== (other?.url ?? plan.repository.url))
+            throw new Error("A project repository changed. Check the Thread's worktrees before moving again.")
+          const work = await checkoutWork(git, path, true)
+          const base = plan.bases?.[at]
+          if (base === undefined) throw new Error("The receiver did not confirm every repository.")
+          const head = await git.output(path, ["rev-parse", "--verify", "HEAD"])
+          if (await unpushedSecret(git, path, this.#scan, { head, base }))
+            throw new Error("An unpushed commit may contain a secret. Remove it from the commit before moving.")
+          const captured = await captureLeaving(git, path, folder, work, this.#scan, MOVE_CHECKPOINT_MAX_BYTES, before || undefined, base)
+          if (captured.checkpoint.head !== head) throw new Error("The branch changed while checking its history. Move the Thread again.")
+          skipped.push(...captured.left)
+          return captured
+        }
+        const { checkpoint, file, trees, reused } = await capture()
         if (mark) plan.quiet = { ...plan.quiet, [path]: mark }
-        if (!ahead) hostLog("moves", "a move's checkout after the release", { move: plan.move, path, read: quiet ? "untouched, by the file system's history" : reused ? "read, unchanged" : "read, changed" })
+        if (!ahead) hostLog("moves", "a move's checkout after the release", moveFields(plan, "checkout", quiet ? "untouched" : reused ? "unchanged" : "changed"))
         if (other) {
           if (!reused && checkpoint.sha256 !== other.checkpoint?.sha256) await send(checkpoint, file)
           other.checkpoint = checkpoint
@@ -1588,13 +2447,32 @@ export class CloudMoves {
         }
         repositories.push({ path, ...other && { url: other.url }, ...other?.branch && { branch: other.branch }, checkpoint })
       }
-      const { read, left } = await readOutside(this.#options.outside?.(plan.thread) ?? [], plan.project ?? plan.folder)
+      const { read, left } = await readOutside(this.#options.outside?.(plan.thread) ?? [], plan.project ?? plan.folder, !!plan.transfer)
+      left.push(...skipped)
       const history = this.#options.history?.(plan.thread)
-      const tree = this.#options.carriesTree?.() ? this.#options.carriedTree?.(plan.thread) : undefined
+      const tree = plan.takesTree || this.#options.carriesTree?.() ? this.#options.carriedTree?.(plan.thread) : undefined
+      if (plan.groupDevice && plan.group && plan.handoff && !tree) throw new Error("The selected Fin report routes are missing.")
+      if (tree && plan.groupDevice && plan.group && plan.handoff) {
+        const selected = new Map(plan.group.map(fin => [fin.child, fin]))
+        tree.fins = tree.fins.map(raw => {
+          const edge = ThreadParentSchema.parse(raw)
+          const fin = selected.get(edge.child)
+          if (!fin?.reservation || !edge.placed?.routed || fin.op !== edge.op) return raw
+          selected.delete(edge.child)
+          return CarriedFinSchema.parse({ ...edge, placed: { ...edge.placed, moving: { thread: fin.reservation.thread, move: fin.move } } })
+        })
+        if (selected.size) throw new Error("A selected Fin has no confirmed report route.")
+      }
       const notes = this.#options.notes?.(plan.thread)
       // A project folder of several repositories: the instruction files it keeps beside them, which no checkpoint holds.
       const project = plan.project ? await readProjectFiles(plan.project, repositories.map((each) => each.path)) : undefined
-      const home = await this.#options.globalInstructions?.()
+      if (plan.transfer && project) for (const [path, text] of Object.entries(project)) {
+        if (this.#scan.holds(Buffer.from(text))) {
+          delete project[path]
+          left.push({ path: join(plan.project!, path), why: "secret" })
+        }
+      }
+      const home = plan.transfer ? undefined : await this.#options.globalInstructions?.()
       // What the carry would hold, by hash: the same as the one that went ahead stands, with no bundle made again.
       const key = carryKey({ folder: plan.project ?? plan.folder, repositories, outside: read, left, history, tree, notes, project, home })
       if (plan.carry && plan.carryKey === key) {
@@ -1612,7 +2490,10 @@ export class CloudMoves {
   }
 
   async #refreshAhead(plan: Plan): Promise<void> {
-    if (!this.#options.fileHistory?.() || !plan.checkpoint) return
+    const history = this.#options.fileHistory?.()
+    if (!history || !plan.checkpoint) return
+    // Start the next interval before ending the old one. An edit between the two reads must reach the handoff.
+    const mark = await within(HISTORY_WAIT_MS, history.mark())
     const paths = [plan.folder, ...plan.others.map((other) => other.path)]
     const quiet = await Promise.all(paths.map(async (path, at) => {
       const checkpoint = at === 0 ? plan.checkpoint : plan.others[at - 1]?.checkpoint
@@ -1620,8 +2501,8 @@ export class CloudMoves {
     }))
     if (quiet.every(Boolean)) {
       for (const path of paths) {
-        const mark = await this.#quietMark(path)
-        if (mark) plan.quiet = { ...plan.quiet, [path]: mark }
+        const previous = plan.quiet?.[path]
+        if (mark && previous && plan.quiet) plan.quiet[path] = { ...previous, mark }
       }
       return
     }
@@ -1660,17 +2541,62 @@ export class CloudMoves {
     return Boolean(read && !read.lost.length && !read.paths.length && state === quiet.state && state.startsWith(`${checkpoint.head} `))
   }
 
+  #temporary(plan: Plan) {
+    if (!plan.transfer) return
+    const root = this.#options.devices?.recordsRoot
+    if (!root) throw new Error("The local move store is not open.")
+    return temporaryMove(root, plan.move, plan.thread, plan.transfer)
+  }
+
+  async #sendRequired(plan: Plan) {
+    const local = this.#temporary(plan)
+    const when = plan.phase === "preparing" ? "ahead" : "after the release"
+    if (!local || !plan.transfer || !plan.to) {
+      await finishTransfers(plan, [
+        named(`Its worktree couldn't be sent ${when}`, this.#sendCheckout(plan)),
+        named(`Its sessions' records couldn't be sent ${when}`, this.#sendRecords(plan)),
+      ])
+      return
+    }
+    const scope = plan.transfer
+    const check = async () => {
+      this.#checkPlace(plan)
+      const account = this.#account()
+      if (await account.deviceId() !== scope.sender || moveAccount(account) !== scope.account) throw new Error("The sending account changed.")
+      for (const { id, generation } of scope.generations) {
+        const owner = this.#options.threads()?.execution(id)
+        if (!owner || (plan.handoff
+          ? owner.state !== "in-transit" || owner.move !== plan.move || owner.generation !== generation + 1
+          : owner.state !== "here" || owner.generation !== generation || !sameOwner(owner.owner, scope.source)))
+          throw new Error("The Thread's owner changed. Check where it runs before moving again.")
+      }
+    }
+    await check()
+    await this.#sendCheckout(plan)
+    await this.#sendRecords(plan)
+    const destination = await this.#destination(plan)
+    const { sendMoveFiles } = await import("../control/index.js")
+    const send = () => sendMoveFiles(local.folder, async command => decodeRuntimeValue(await destination.call("mako:move-bytes", [{ move: plan.move, scope: local.link.id, command }])) ?? null, check)
+    const result = await send().catch((error: Error) => {
+      if (!(error instanceof RuntimeDisconnectedError)) throw error
+      // Reopen only the immutable file plan. Verification skips any chunk that landed before the disconnect.
+      return send()
+    })
+    hostLog("moves", "required files reached the device", { ...moveFields(plan, "files", "sent"), bytes: result.bytes, sent: result.sent, reused: result.reused, transferMs: result.ms })
+  }
+
   /** Each Session's records to the cloud Thread, noting what went so the machine can tell it took all of it. */
   async #sendRecords(plan: Plan): Promise<void> {
     // Under a fresh link if the last one's token lapsed on the way: what went stays gone, and the rest follows.
     const destination = await this.#destination(plan)
     const sent = await withFreshLink(() => destination.records(), (link) => this.#options.sendRecords(link, plan.sessions.map((session) => session.path)))
     hostLog("moves", "a move's records were sent", {
-      move: plan.move, phase: plan.phase,
-      sessions: sent.map((each) => `${each.harness}: ${each.chunks} chunks, ${describeSync(each)}`).join("; "),
+      ...moveFields(plan, "records", "sent"), sessions: sent.length, chunks: sent.reduce((count, each) => count + each.chunks, 0),
     })
     for (const session of plan.sessions) {
       const went = sent.find((each) => each.harness === session.harness && each.nativeId === session.nativeId)
+      if (plan.transfer && (!went || !Object.keys(went.holdings).length)) throw new Error("A required Session has no confirmed records. Keep the Thread here.")
+      if (plan.groupDevice && !went?.holdings) throw new Error("A selected Session has no confirmed records. Check it before moving again.")
       if (went) session.holdings = went.holdings
     }
   }
@@ -1691,7 +2617,8 @@ export class CloudMoves {
     try {
       return await (await this.#destination(plan)).refuse(reason)
     } catch (error) {
-      hostWarn("moves", "the destination couldn't be asked to refuse a move; asked again later", { move: plan.move, error: errorMessage({ error }) })
+      if (error instanceof CloudRecoveryError && plan.phase !== "preparing") throw error
+      hostWarn("moves", "the destination couldn't be asked to refuse a move", moveFields(plan, "refusal", "unconfirmed"))
       return undefined
     }
   }
@@ -1705,21 +2632,52 @@ export class CloudMoves {
       sessions: answer.sessions.map((session) => ({ id: SessionIdSchema.parse(session.id), generation: session.generation })),
     }
     this.#options.moves.confirm({ operationId: stepOperation(plan.move, "confirm"), receipt, actor: threads.person() })
+    this.#options.resumeTree?.(plan.thread)
+  }
+
+  #cleanupPending(plan: Plan) {
+    // A retry on this device can need the same disk space immediately. Hosted cleanup runs in the background.
+    if (plan.transfer) return this.#cleanup(plan)
+    void this.#cleanup(plan)
+    return undefined
+  }
+
+  /** A refusal by move ID is idempotent. A lost reply leaves the obligation on disk for the next host. */
+  async #cleanup(plan: Plan): Promise<void> {
+    if (this.#cleaning.has(plan.move)) return
+    this.#cleaning.add(plan.move)
+    try {
+      await this.#clearTemporary(plan)
+      try {
+        const answer = await this.#refuse(plan, plan.reason ?? "It stayed here.")
+        if (answer?.kind !== "refused" || answer.move !== plan.move) return
+      } catch (error) {
+        // A held hosted destination needs no further cleanup. A device still owes its refusal.
+        if (plan.transfer || !(error instanceof CloudRecoveryError)) throw error
+      }
+      delete plan.cleanupPending
+      await this.#write(plan)
+    } catch {
+      hostWarn("moves", "couldn't record a destination's cleanup", moveFields(plan, "cleanup", "failed"))
+    } finally {
+      this.#cleaning.delete(plan.move)
+    }
   }
 
   /** The Thread stays here: before the release, nothing changed; after a refusal, this Mac takes it back. */
-  async #keep(plan: Plan, reason: string, released: boolean, tree?: TreeCut["kind"]): Promise<ThreadMoveOutcome> {
+  async #keep(plan: Plan, reason: string, source: "local" | "held" | "refused", tree?: TreeCut["kind"]): Promise<ThreadMoveOutcome> {
+    const released = source === "refused"
     if (released) {
       const threads = this.#options.threads()
       if (threads) {
         const refusal: Refusal = { move: plan.move, by: (await this.#destination(plan)).owner(), reason }
         this.#options.moves.reclaim({ operationId: stepOperation(plan.move, "reclaim"), refusal, actor: threads.person() })
+        this.#options.resumeTree?.(plan.thread)
       }
     } else {
       const threads = this.#options.threads()
       if (threads?.moveStatus(plan.move)?.phase === "leaving") this.#options.moves.cancel({ operationId: stepOperation(plan.move, "cancel"), move: plan.move, actor: threads.person() })
-      // The cloud Thread made ahead was this move's alone: refused, the cloud ends its machine now, not at its lease's end.
-      if (plan.timings.made !== undefined) await this.#refuse(plan, reason)
+      if ((source === "local" || plan.transfer) && plan.timings.made !== undefined) plan.cleanupPending = true
     }
     const paused = plan.handingOff?.paused ?? []
     await this.#stayed(plan.move, plan.thread, plan.handingOff, paused, plan.sessions.map((session) => session.conversationId))
@@ -1728,9 +2686,12 @@ export class CloudMoves {
     // A continue the cloud refused leaves the Thread here: what it paused as this Mac went off goes on here now.
     if (plan.continued) await this.#goOnHere((turn) => turn.thread === plan.thread)
     plan.phase = "kept-here"
+    delete plan.admittingFins
     plan.reason = reason
     await this.#write(plan)
-    hostLog("moves", "a Thread stayed here", { move: plan.move, released, reason, continued: paused.length })
+    await this.#cancelUnused(plan)
+    if (plan.cleanupPending) await this.#cleanupPending(plan)
+    hostLog("moves", "a Thread stayed here", { ...moveFields(plan, "settle", "kept-here"), ...moveTimings(plan), reason: source, released, continued: paused.length })
     this.#options.step(plan.asked, plan.move, { kind: "kept-here", reason, ...paused.length && { continued: true }, ...tree && { tree } })
     return { kind: "kept-here", reason, ...tree && { tree } }
   }
@@ -1743,8 +2704,8 @@ export class CloudMoves {
   async #stayed(move: string, thread: string | undefined, handOff: ThreadHandOff | undefined, paused: Paused[], conversations: readonly string[]): Promise<void> {
     if (goesOff(handOff) && thread) {
       for (const conversationId of conversations) {
-        const each = await this.#options.live.handOff(conversationId).catch((error: Error) => {
-          hostWarn("moves", "a turn couldn't be paused as this Mac went off", { move, conversation: conversationId, error: error.message })
+        const each = await this.#options.live.handOff(conversationId).catch(() => {
+          hostWarn("moves", "a turn couldn't be paused as this Mac went off", { correlationId: moveCorrelation(move), stage: "pause", outcome: "failed" })
           return undefined
         })
         if (each && !paused.some((known) => known.requestId === each.requestId)) paused.push({ conversationId, ...each })
@@ -1752,8 +2713,8 @@ export class CloudMoves {
       if (!paused.length) return
       const at = Date.now()
       await this.#changeParked((parked) => [...parked.filter((known) => !paused.some((turn) => turn.requestId === known.requestId)), ...paused.map((turn) => ({ move, thread, ...turn, at }))])
-        .catch((error: Error) => hostWarn("moves", "the turns paused as this Mac went off couldn't be kept; they wait for Continue turn", { move, error: error.message }))
-      hostLog("moves", "turns paused as this Mac went off wait for it to be back, or for Continue in the cloud", { move, thread, turns: paused.length })
+        .catch(() => hostWarn("moves", "the turns paused as this Mac went off couldn't be kept; they wait for Continue turn", { correlationId: moveCorrelation(move), stage: "pause", outcome: "failed" }))
+      hostLog("moves", "turns paused as this Mac went off wait for it to be back, or for Continue in the cloud", { correlationId: moveCorrelation(move), stage: "pause", outcome: "waiting", turns: paused.length })
       return
     }
     for (const turn of paused) this.#continueHere(move, turn)
@@ -1763,15 +2724,15 @@ export class CloudMoves {
   #continueHere(move: string, { conversationId, requestId, stopped }: Paused): void {
     try {
       this.#options.live.continueTurn(conversationId, { requestId: namedUuid(`mako move\0${move}\0${requestId}\0continue-here`), reason: "handed-off", continues: requestId, stopped, stayed: true, actor: { kind: "service", name: "handoff" } })
-    } catch (error) {
-      hostWarn("moves", "a turn the handoff paused couldn't continue here", { move, conversation: conversationId, error: errorMessage({ error }) })
+    } catch {
+      hostWarn("moves", "a turn the handoff paused couldn't continue here", { correlationId: moveCorrelation(move), stage: "resume", outcome: "failed" })
     }
   }
 
   /**
    * This Mac heard its account again (`OwnerCheck`): each turn parked as it went off goes on here, if its Thread is
    * still here and not on its way. One the account continued in the cloud meanwhile goes there with the continue this
-   * Mac joins (`#sendParked`).
+   * Mac joins (`#sendJoined`).
    */
   async unpark(): Promise<void> {
     const threads = this.#options.threads()
@@ -1796,16 +2757,6 @@ export class CloudMoves {
     if (going.length) hostLog("moves", "turns paused as this Mac went off go on here", { turns: going.length })
   }
 
-  /** The turns this Mac parked for the Thread a joined continue took: each continued in the cloud, as a handoff's is. */
-  async #sendParked(plan: Plan): Promise<void> {
-    const mine = (await this.#parkedTurns()).filter((turn) => turn.thread === plan.thread)
-    if (!mine.length) return
-    for (const { move, conversationId, requestId, stopped } of mine)
-      await this.#options.cloud.callThread(plan.cloudThread, "mako:live-continue-turn", [conversationId, parkedContinuation(move, requestId), { reason: "handed-off", continues: requestId, ...stopped.length && { stopped } }], conversationId)
-    await this.#changeParked((parked) => parked.filter((turn) => turn.thread !== plan.thread))
-    hostLog("continues", "turns paused as this Mac went off go on in the cloud with the Thread", { move: plan.move, cloudThread: plan.cloudThread, turns: mine.length })
-  }
-
   async #parkedTurns(): Promise<Parked[]> {
     const read = ParkedSchema.safeParse(JSON.parse(await readFile(join(this.#options.folder, "parked-turns"), "utf8").catch(() => "null")))
     return read.success ? read.data.turns : []
@@ -1825,6 +2776,7 @@ export class CloudMoves {
   /** Where `plan` goes (`Destination`): its cloud Thread, or another of the account's devices through its host. */
   async #destination(plan: Plan): Promise<Destination> {
     const to = plan.to
+    if (plan.groupAccount && plan.groupAccount !== this.#account().accountId?.()) throw new Error("Reconnect the account that started the move.")
     if (!to) {
       const threadId = plan.cloudThread
       return {
@@ -1842,23 +2794,34 @@ export class CloudMoves {
     if (!devices) throw new Error("This Mako moves Threads to the cloud, not to another device.")
     const account = this.#account()
     const self = await account.deviceId()
+    if (plan.groupAccount && plan.groupAccount !== account.accountId?.()) throw new Error("Reconnect the account that started the move.")
     if (!self) throw new Error(localWords("This Mac isn't signed in to Mako."))
+    const local = this.#temporary(plan)
     const sendDeviceCheckpoint = account.sendDeviceCheckpoint?.bind(account)
     const device: MovedDevice = { id: to.device, ...to.name && { name: to.name } }
-    const ask = (channel: string, args: readonly unknown[]) => devices.call(device, channel, args)
+    const ask = async (channel: string, args: readonly unknown[]) => {
+      if (plan.transfer && (self !== plan.transfer.sender || to.device !== plan.transfer.receiver || moveAccount(this.#account()) !== plan.transfer.account))
+        throw new Error("Reconnect the account and devices that started this move.")
+      return devices.call(device, channel, args)
+    }
     return {
       owner: () => {
         if (!to.owner) throw new Error(`${capitalized(whereTo(plan))} hasn't said it's ready for this Thread.`)
         return to.owner
       },
       from: { device: self },
-      call: async (channel, args) => encodeRuntimeValue(await devices.call(device, channel, args)),
+      call: async (channel, args) => encodeRuntimeValue(await ask(channel, args)),
       sendCheckpoint: async (checkpoint, file, sent) => {
+        if (local) {
+          await local.save(checkpoint.sha256, file)
+          sent?.(checkpoint.bytes)
+          return
+        }
         if (!sendDeviceCheckpoint) throw new Error(localWords("This Mac's account keeps no checkpoints for other devices to read."))
         await sendDeviceCheckpoint(checkpoint, file, sent)
       },
       // This device's own originals, which only it writes and every device of the account reads.
-      records: () => account.deviceOriginals(self),
+      records: async () => local?.link ?? account.deviceOriginals(self),
       target: { kind: "runtime", runtimeId: `d-${to.device}` },
       handOver: async (request) => DeviceHandOverStateSchema.parse(await ask("mako:move-hand-over", [{ from: self, move: plan.move, request }])).phase,
       answer: async (waitMs) => MoveAnswerSchema.nullable().parse(await ask("mako:move-answer", [{ move: plan.move, ...waitMs !== undefined && { waitMs } }])) ?? undefined,
@@ -1880,5 +2843,14 @@ export class CloudMoves {
   async #write(plan: Plan): Promise<void> {
     await mkdir(this.#options.folder, { recursive: true })
     await writeFileAtomically(join(this.#options.folder, `${plan.move}.json`), JSON.stringify(PlanSchema.parse(plan)))
+    if (plan.phase === "claimed" || plan.phase === "kept-here") {
+      this.#heldMoves.delete(plan.move)
+      if (!plan.cleanupPending) await this.#clearTemporary(plan)
+    }
+  }
+
+  async #clearTemporary(plan: Plan) {
+    if (!plan.transfer || !this.#options.devices?.recordsRoot) return
+    await this.#temporary(plan)?.clear().catch(() => hostWarn("moves", "temporary move cleanup failed", moveFields(plan, "cleanup", "failed")))
   }
 }

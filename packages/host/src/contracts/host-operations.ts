@@ -126,15 +126,15 @@ export function hostFailure(id: string, correlationId: string, reply: RuntimeFai
   const detail = reply.error
   switch (reply.code) {
     case HOST_RESTARTING_CODE:
-      return failed(problem("restarting", "The host restarted while running the call", correlationId, "unknown", { status: 503, detail }))
+      return failed(problem("restarting", "The host restarted while running the call", correlationId, "unknown", { status: 503, detail, conversationId: reply.conversationId }))
     case HOST_CLOSED_CODE:
-      return failed(problem("unavailable", "The host was closing and didn't run the call", correlationId, "not-applied", { status: 503, detail }))
+      return failed(problem("unavailable", "The host was closing and didn't run the call", correlationId, "not-applied", { status: 503, detail, conversationId: reply.conversationId }))
     case "owner-unavailable":
-      return failed(problem("owner-unavailable", "The host running that conversation is unavailable", correlationId, reply.unconfirmed === false ? "not-applied" : "unknown", { status: 503, detail, conversationId: reply.conversationId }))
+      return failed(problem("owner-unavailable", "The host running that conversation is unavailable", correlationId, reply.unconfirmed === false ? "not-applied" : "unknown", { status: reply.status ?? 503, detail, conversationId: reply.conversationId }))
     case FIXTURE_REFUSED_CODE:
       return failed(problem("forbidden", "A fixture host refuses this call", correlationId, "not-applied", { status: 403, detail }))
     case undefined:
-      return failed(problem("failed", "The host call failed", correlationId, "unknown", { detail }))
+      return failed(problem("failed", "The host call failed", correlationId, reply.unconfirmed === false ? "not-applied" : "unknown", { detail }))
   }
 }
 
@@ -148,6 +148,11 @@ export function hostReplyValue(reply: Reply): EncodedValue {
   throw runtimeFailureError(toRuntimeFailure(reply))
 }
 
+/** Only this conflict needs explicit recovery. A temporary owner outage still permits another read. */
+export function isRecoveryProblem(reason: Problem): boolean {
+  return reason.status === 409 && problemType(reason) === "owner-unavailable"
+}
+
 /**
  * A failed reply as the host's own failure. A problem the gateway raised itself becomes the
  * matching disconnect when it's an outage, confirmed or not by its outcome, and an error naming
@@ -158,14 +163,15 @@ export function toRuntimeFailure(reply: Extract<Reply, { ok: false }>): RuntimeF
   const error = reason.detail ?? reason.title
   switch (problemType(reason)) {
     case "failed":
-      return { ok: false, error }
+      return reason.outcome === "not-applied" ? { ok: false, error, unconfirmed: false } : { ok: false, error }
     case "restarting":
     case "unavailable":
       return reason.outcome === "unknown"
-        ? { ok: false, error, code: HOST_RESTARTING_CODE, unconfirmed: true }
-        : { ok: false, error, code: HOST_CLOSED_CODE, unconfirmed: false }
+        ? { ok: false, error, code: HOST_RESTARTING_CODE, unconfirmed: true, conversationId: reason.conversationId }
+        : { ok: false, error, code: HOST_CLOSED_CODE, unconfirmed: false, conversationId: reason.conversationId }
     case "owner-unavailable": {
       const lost: RuntimeFailure = { ok: false, error, code: "owner-unavailable", unconfirmed: reason.outcome === "unknown" }
+      if (isRecoveryProblem(reason)) lost.status = 409
       if (reason.conversationId !== undefined) lost.conversationId = reason.conversationId
       return lost
     }

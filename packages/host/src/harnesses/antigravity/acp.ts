@@ -4,6 +4,7 @@ import { agyExecutable } from "./executable.js"
 import { claimAgyRunDirectory } from "./run-directory.js"
 import { agyArtifact, ANTIGRAVITY_ACP_HOOKS, ANTIGRAVITY_VOCABULARY, inclusiveTokens } from "@mako/sessions/harnesses"
 import { z } from "zod"
+import type { RequestPermissionRequest } from "@agentclientprotocol/sdk"
 import { agyDataDirectory, agyExecutorFailure } from "@mako/sessions"
 import { agyChildUpdate, AntigravityAgents } from "./agents.js"
 import { antigravityBackground } from "./background.js"
@@ -15,6 +16,7 @@ import { agyAgentGone, agySignInUnchecked, agyTurnWatch } from "./turn-watch.js"
 import { agyOnAgentPlatform } from "./account-kinds.js"
 import { agyHoldsWrites, prepareAgyHooks, routeAgyCalls } from "./hooks.js"
 import { AGY_SPAWNS } from "./routing.js"
+import { MAKO_THREAD_SERVER } from "../../contracts/mcp-reach.js"
 import { NO_NATIVE_PROMPT_IDENTITY } from "../../contracts/native-prompt-identity.js"
 import type { ProviderAcpSource } from "../acp-source.js"
 import { ACP_FILE_LINKS, acpInlineImages } from "../acp-prompt.js"
@@ -45,6 +47,20 @@ export function agyArgs(env: NodeJS.ProcessEnv = {}, directory = agyDataDirector
  */
 const AGENT_PLATFORM_LIFETIME = { renewAfterMs: 45 * 60_000, cutAfterMs: 55 * 60_000,
   reason: "Antigravity's Agent Platform sign-in stops working an hour into its process, so Mako carried the turn on in a new one" }
+const NamedTool = z.lazy(() => z.object({ name: z.string() }))
+const OWN_TOOL = `mcp_${MAKO_THREAD_SERVER}_`
+
+/**
+ * The `mako` tool a call names: agy writes a handed server's tool `mcp_<server>_<tool>`, so a server handed beside it
+ * whose name starts `mako_` could write the same name, and then it's nobody's for sure. A server in the person's own
+ * `mcp_config.json` is reached through `call_mcp_tool`, never by such a name.
+ */
+export function agyOwnTool(call: RequestPermissionRequest["toolCall"], servers: readonly string[]): string | undefined {
+  const name = NamedTool.safeParse(call).data?.name
+  if (!name?.startsWith(OWN_TOOL) || !servers.includes(MAKO_THREAD_SERVER)) return undefined
+  if (servers.some((server) => server.startsWith(`${MAKO_THREAD_SERVER}_`) && name.startsWith(`mcp_${server}_`))) return undefined
+  return name.slice(OWN_TOOL.length)
+}
 const promptReply = z.lazy(() => z.object({ usage: z.object({
   inputTokens: z.number().nonnegative(), outputTokens: z.number().nonnegative(),
   cachedReadTokens: z.number().nullish(), cachedWriteTokens: z.number().nullish(), thoughtTokens: z.number().nullish(),
@@ -87,6 +103,7 @@ export const antigravityAcp: ProviderAcpSource = {
   // Its permission grants (`read_file(<folder>)`) live only in its own settings files, which are the person's; `agy acp`
   // takes no `--settings`, and an added workspace would let it write there too.
   stagedReads: { verified: "agy 1.5.22 against the scripted model, 2026-12-02 (`attached-read`): its model's `read_file` of a staged file asked allow or deny at Ask" },
+  asksReadOnlyTools: { tool: agyOwnTool, verified: "agy 1.5.32, 2026-12-17: an automation's run in Accept edits asked allow or deny for `mcp_mako_worktree_status`, which the `mako` server lists with `readOnlyHint: true`, and waited there" },
   approvalEvidence: { kind: "submission-only", reason: "The ACP client submits the selected option." },
   plans: () => ({
     update(update, sessionId) {
@@ -113,7 +130,7 @@ export const antigravityAcp: ProviderAcpSource = {
   },
   layer: {
     instructions: { kind: "native", via: "system-append", how: "`_meta.antigravity.systemPrompt.append` on each session request, where the agent's `initialize` offers it; Mako's note otherwise", inUse: true, verified: { version: "1.5.16", how: "its `initialize` advertised `systemPrompt.append`, in a scratch home" } },
-    toolServing: { kind: "native", via: "http-mcp", how: "HTTP MCP servers on each ACP session request, the grant as a bearer header, each named in `_meta.antigravity.eagerMcpServers` so agy 1.5.26 and later offer their tools in full; agy names a server's tools `mcp_<server>_<tool>`", inUse: true, verified: { version: "1.5.28", how: "`npm run harness:layer` and `npx tsx scripts/probe-mako-tools-seen.ts antigravity`, 2026-12-10: its model was offered all 55 of Mako's tools with their descriptions and its call reached Mako's server; on 1.5.26, 2026-12-08, all 53; on 1.5.22, 2026-12-02, both servers' tools" } },
+    toolServing: { kind: "native", via: "http-mcp", how: "HTTP MCP servers on each ACP session request, the grant as a bearer header, each named in `_meta.antigravity.eagerMcpServers` so agy 1.5.26 and later offer their tools in full; agy names a server's tools `mcp_<server>_<tool>`", inUse: true, verified: { version: "1.5.30", how: "`npm run harness:layer` and `npx tsx scripts/probe-mako-tools-seen.ts antigravity`, 2026-12-12: its model was offered all 56 of Mako's tools with their descriptions and its call reached Mako's server; on 1.5.28, 2026-12-10, all 55; on 1.5.26, 2026-12-08, all 53; on 1.5.22, 2026-12-02, both servers' tools" } },
     environment: { kind: "native", via: "process-env", how: "the `agy acp` process's environment, which its per-session workers and their commands inherit", inUse: true },
     removal: { kind: "fallback", via: "words", loses: "Native tools stay available." },
     interception: { kind: "native", via: "pre-tool-hook", how: "the PreToolUse command hook of Mako's `hooks.json`, posting each shell, MCP and other writing call to Mako: a refusal is the call's error; a note goes to the model's next request through PostInvocation", inUse: true, verified: AGY_HOOKS_VERIFIED },

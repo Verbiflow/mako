@@ -1,10 +1,17 @@
 import { toast } from "sonner"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
-import { HostCallTimeoutError, RuntimeDisconnectedError, isHostReconnectingError } from "@mako/host/contracts/host-connection"
+import { hostInterruption, HostCallTimeoutError, RuntimeDisconnectedError, isHostReconnectingError } from "@mako/host/contracts/host-connection"
 import { errorMessage, type FailureBoundary } from "@mako/host/contracts/error-message"
 
 /** How long a read or a save waits before it's asked again, once. */
 export const QUIET_RETRY_MS = 1_500
+
+/** Electron keeps a timeout's words and sometimes the class name, but loses the prototype. A mutation's
+ * unconfirmed answer must never be treated as a read the window can just ask for again. */
+export function isHostReadTimeout(error: Error): boolean {
+  const issue = hostInterruption(error)
+  return issue?.interruption === "timeout" && !issue.unconfirmed
+}
 
 /** Whether a failure is the connection's (a timeout, a reconnect), not the host's answer: asked again, it may well go. */
 export function passing({ error }: FailureBoundary): boolean {

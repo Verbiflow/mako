@@ -367,6 +367,76 @@ async function stopPausesACallGoalFirst() {
   }
 }
 
+/** A native pause crosses a turn end. The next prompt uses the very same conversation and driver. */
+async function stopCannotFollowTheNextTurn(mode: "legacy" | "guarded" | "queued") {
+  const pausing = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const goal: GoalsCapability = {
+    kind: "native", via: FIXTURE, budget: "harness",
+    send: command => ({ via: "call", run: async () => {
+      if (command.kind === "pause") {
+        pausing.resolve()
+        await resume.promise
+      }
+    } }),
+  }
+  const host = goalHost(goal, () => ({ hold: true }))
+  try {
+    const { owner, id } = host
+    await host.start()
+    await owner.goal(id, { kind: "set", objective: OBJECTIVE })
+    owner.observe({ type: "live-goal", id, goal: { objective: OBJECTIVE, status: "active" } })
+    const a = randomUUID()
+    const b = randomUUID()
+    owner.submit(id, a, "First")
+    await waitFor(() => owner.activeRequest(id) === a && host.sent.length === 1, "first dispatch")
+    const stopped: string[] = []
+    const accepted = (conversation: string) => { stopped.push(conversation) }
+    const resident = owner["records"].require(id)
+    const original = resident.snapshot
+    const active = original.requests.find(row => row.id === a)!
+    const mark = owner.stopMark(id)
+    // A damaged or transitional snapshot with two dispatches is never a first-match Stop.
+    resident.snapshot = { ...original, requests: [active, { ...active, id: b }] }
+    try {
+      assert.equal(await owner.cancelCurrent(id, a, accepted), false)
+      assert.equal(await owner.cancelCurrent(id, b, accepted), false)
+      assert.equal(await owner.cancelCurrent(id, null, accepted), false)
+    } finally {
+      resident.snapshot = original
+    }
+    assert.equal(await owner.cancelCurrent(id, b, accepted), false)
+    assert.equal(owner.stopMark(id), mark)
+    assert.equal(host.goal()?.status, "active", "a stale Stop cannot pause the goal")
+    assert.deepEqual(stopped, [])
+    const stop = mode === "legacy" ? owner.cancel(id, "person", accepted) : owner.cancelCurrent(id, a, accepted)
+    await pausing.promise
+    if (mode === "queued") {
+      owner.submit(id, b, "New work")
+      resume.resolve()
+      assert.equal(await stop, true)
+      assert.notEqual(host.requests().find(row => row.id === b)?.status, "held", "Stop pauses only messages already waiting")
+      await waitFor(() => owner.activeRequest(id) === b, "work queued after Stop starts normally")
+      return
+    }
+    host.finish()
+    owner.submit(id, b, "Second")
+    await waitFor(() => owner.activeRequest(id) === b && host.sent.length === 2, "second dispatch")
+    const pending = randomUUID()
+    owner.submit(id, pending, "Third")
+    resume.resolve()
+    const result = await stop
+    if (mode === "guarded") assert.equal(result, false)
+    assert.deepEqual(stopped, [id])
+    assert.equal(owner.activeRequest(id), b, "Stop for the first request must not follow the next turn")
+    assert.equal(host.requests().find(request => request.id === pending)?.status, "queued")
+    assert.ok(!host.order.includes("cancel"))
+  } finally {
+    resume.resolve()
+    await host.cleanup()
+  }
+}
+
 async function aConversationStartsWithAGoal() {
   const host = goalHost(MAKO, () => ({ text: "Done.\nGoal: complete — the parser tests pass" }))
   try {
@@ -610,6 +680,9 @@ await aUserMessageGoesFirst()
 await aHarnessGoalByMessages()
 await stopPausesAHarnessGoalAfterTheTurn()
 await stopPausesACallGoalFirst()
+await stopCannotFollowTheNextTurn("legacy")
+await stopCannotFollowTheNextTurn("guarded")
+await stopCannotFollowTheNextTurn("queued")
 await aConversationStartsWithAGoal()
 await makosLoopStopsAtItsBudget()
 await aGoalSetMidTurnCountsFromThen()

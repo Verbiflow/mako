@@ -8,7 +8,10 @@ import { descriptorFor } from "@/state/descriptors"
 import { installHarness } from "@/state/harness-install"
 import { cloudBlockWords, cloudHarnessBlock, type CloudHarnessBlock } from "@/state/cloud-harness"
 import { currentHarnessOrder } from "@/state/harness-order"
-import { runPlaceStore } from "@/state/run-place"
+import { acpStore } from "./acp-state"
+import { cloudAccountStore } from "./cloud-account"
+import { availableProject } from "./synced-project"
+import { accountId, projectVisible, runPlaceStore } from "@/state/run-place"
 import { setComposerHarness } from "@/state/thread-tuning"
 import { cloudSwitchLabel } from "@mako/host/contracts/cloud-placement"
 import { threads, threadsStore } from "@/state/threads"
@@ -49,25 +52,29 @@ function sayNotInCloud(block: CloudHarnessBlock): void {
 /** A new Thread from the composer, routed by what the host says now. */
 export async function startNewThread(harness: string, cwd: string, prompt: string, attachments: PromptAttachment[]): Promise<boolean> {
   // On another device: by what that device has, read from it now. Its harness is never required here.
-  const device = runPlaceStore.get().device
-  if (device) {
-    const { heldForDevice } = await import("@/components/composer/start-elsewhere-code")
-    if (await heldForDevice(device, harness)) return false
-    const { acp } = await import("@/state/acp")
-    return acp.startThread(harness, cwd, prompt, attachments)
-  }
-  const descriptor = await currentDescriptor(harness)
-  // The cloud takes only a harness that runs there, by its declaration: never started there to fail on its machine.
-  const block = runPlaceStore.get().cloud ? cloudHarnessBlock(threadsStore.get().descriptors, harness, currentHarnessOrder(), harnessLabel) : undefined
-  if (block) {
-    sayNotInCloud(block)
+  const place = runPlaceStore.get()
+  const { device, cloud, project } = place
+  const choice = project?.devices.find(owner => owner.source.device === device)
+  const missing = device && !choice && !cloudAccountStore.get().devices?.list.some(item => item.id === device)
+  if (project && (missing || !projectVisible(project, accountId(cloudAccountStore.get())) || project.workspace !== cwd || (!project.local && (!choice || cloud)) ||
+      (choice && !availableProject(choice, acpStore.get(), cloudAccountStore.get().account?.state)))) {
+    toast.error("Choose a connected device or open a local folder before sending. Your draft is saved.")
     return false
   }
-  const route = newThreadRoute(descriptor, harness)
-  if (route.kind === "unavailable") {
-    sayUnavailable(route.harness)
-    return false
+  if (!device) {
+    const descriptor = await currentDescriptor(harness)
+    const block = cloud ? cloudHarnessBlock(threadsStore.get().descriptors, harness, currentHarnessOrder(), harnessLabel) : undefined
+    if (block) {
+      sayNotInCloud(block)
+      return false
+    }
+    const route = newThreadRoute(descriptor, harness)
+    if (route.kind === "unavailable") {
+      sayUnavailable(route.harness)
+      return false
+    }
   }
   const { acp } = await import("@/state/acp")
+  if (place !== runPlaceStore.get()) return false
   return acp.startThread(harness, cwd, prompt, attachments)
 }

@@ -29,11 +29,21 @@ export interface PullReading {
   required?: string[]
   reviews: { login: string; state: "approved" | "changes" | "commented"; at?: number }[]
   /**
-   * An open pull request whose base lands through GitHub's merge queue: whether it's queued now, when the queue last
-   * took it out and why (a merge group's checks failed, a conflict, a push), and, with auto-merge on and every check
-   * finished, what GitHub blocks it from joining for (`mergeBlockers`). Absent for any other base, or unread.
+   * An open pull request whose base lands through GitHub's merge queue: whether it's queued now, whether auto-merge
+   * would put it back by itself (`autoMerge`), and, when the queue's last word on it was taking it out, when and why
+   * (`reason`, GitHub's own: `failed_checks`, `merge_conflict` …), with the merge group's failed checks and their run
+   * when its checks failed; and, with auto-merge on and every check finished, what GitHub blocks it from joining for
+   * (`mergeBlockers`). Absent for any other base, or unread.
    */
-  mergeQueue?: { queued: boolean; removed?: { at: number; reason?: string }; blocked?: string[] }
+  mergeQueue?: { queued: boolean; autoMerge?: true; removed?: QueueRemoval; blocked?: string[] }
+}
+
+/** The merge queue taking a pull request out: when, GitHub's reason, and for failed checks which failed and their run. */
+export interface QueueRemoval {
+  at: number
+  reason?: string
+  failed?: string[]
+  run?: string
 }
 
 /**
@@ -66,7 +76,7 @@ export type PullOutcome =
   | { kind: "review"; by: string; state: "approved" | "changes" | "commented" }
   | { kind: "merged" }
   | { kind: "closed" }
-  | { kind: "dequeued"; at: number; reason?: string }
+  | ({ kind: "dequeued" } & QueueRemoval)
   | { kind: "blocked"; reasons: string[] }
 
 /**
@@ -81,9 +91,8 @@ export function pullOutcome(reading: PullReading, until: PullWaitUntil | undefin
   if (reading.state === "merged") return { kind: "merged" }
   if (reading.state === "closed") return { kind: "closed" }
   // A wait for the merge, or for anything, ends when the queue drops it: it won't merge until someone queues it again.
-  const removed = reading.mergeQueue && !reading.mergeQueue.queued ? reading.mergeQueue.removed : undefined
-  if (removed && until !== "checks" && until !== "review" && removed.at >= since - DEQUEUED_GRACE_MS)
-    return { kind: "dequeued", at: removed.at, ...(removed.reason && { reason: removed.reason }) }
+  const removed = droppedFromQueue(reading)
+  if (removed && until !== "checks" && until !== "review" && removed.at >= since - DEQUEUED_GRACE_MS) return { kind: "dequeued", ...removed }
   // Auto-merge on but GitHub blocking it (a code scanning alert, a review, a conflict): it will never join on its own.
   const blocked = reading.mergeQueue && !reading.mergeQueue.queued ? reading.mergeQueue.blocked : undefined
   if (blocked?.length && until !== "checks" && until !== "review") return { kind: "blocked", reasons: blocked }
@@ -127,6 +136,28 @@ export function pullOutcome(reading: PullReading, until: PullWaitUntil | undefin
   return first ? { kind: "failed", check: first.name, running, ...(still.length && { still }) } : undefined
 }
 
+/**
+ * The merge queue's removal an open pull request stands on: the queue's last word on it was taking it out and it isn't
+ * back in. A removal GitHub writes as it merges one (`merged`) is no drop: the reading's state says merged a moment
+ * later.
+ */
+function droppedFromQueue(reading: PullReading): QueueRemoval | undefined {
+  const queue = reading.state === "open" ? reading.mergeQueue : undefined
+  if (!queue?.removed || queue.queued || queue.removed.reason?.toLowerCase() === "merged") return undefined
+  return queue.removed
+}
+
+/**
+ * What a wait arming on a pull request (`until` merge, or anything) is answered with at once, instead of armed: it
+ * left the merge queue, however long ago, and nothing puts it back by itself (auto-merge is off), so a wait for its merge would never end unless someone
+ * queued it again (#2258, 2026-12-11: a wait armed on a queued PR the queue then dropped sat for an hour).
+ */
+export function pullStandingOutcome(reading: PullReading, until: PullWaitUntil | undefined): PullOutcome | undefined {
+  if (until === "checks" || until === "review" || reading.mergeQueue?.autoMerge) return undefined
+  const removed = droppedFromQueue(reading)
+  return removed ? { kind: "dequeued", ...removed } : undefined
+}
+
 const NAMED_CHECKS = 4
 
 /** At most `NAMED_CHECKS` names, and how many more. */
@@ -162,8 +193,13 @@ function outcomeWords(outcome: PullOutcome): string {
       return "closed without merging"
     case "blocked":
       return `held out of the merge queue: ${outcome.reasons.join("; ").replace(/\s+/g, " ").trim().slice(0, 400)}`
-    case "dequeued":
-      return `left the merge queue without merging${outcome.reason ? `: ${outcome.reason.replace(/\s+/g, " ").trim().slice(0, 120)}` : ""}`
+    case "dequeued": {
+      // GitHub's reason is a code (`failed_checks`): said as words, then which of the merge group's checks failed and
+      // the run to read, so the agent can go straight to its log.
+      const reason = outcome.reason ? `: ${outcome.reason.replace(/_/g, " ").replace(/\s+/g, " ").trim().slice(0, 120)}` : ""
+      const failed = outcome.failed?.length ? ` (${listed(outcome.failed)})` : ""
+      return `left the merge queue without merging${reason}${failed}${outcome.run ? `; run ${outcome.run}` : ""}`
+    }
   }
 }
 
@@ -173,7 +209,7 @@ export function pullWakeNote(pull: string, url: string | undefined, outcome: Pul
 }
 const PULL_WAKE_HEAD = "Mako: PR "
 // Saved transcripts keep every wording a build ever wrote, so a wording only gains alternatives here, never loses one.
-const OUTCOME_WORDS = String.raw`checks settled: (?:all \d+ passed|\d+ passed(?:, \d+ skipped)?|(?:all )?\d+ skipped \(none ran\)|\d+ failed \([^\n)]*\))(?:, \d+ cancelled \([^\n)]*\))?|checks: none after \d+m|required checks missing after \d+m: [^\n]+?|checks incomplete after \d+m: [^\n]+?|GitHub reads failed for \d+m; the PR's checks and state are unknown|check failed: [^\n]+?|review: \S+ (?:approved|requested changes|commented)|merged|closed without merging|left the merge queue without merging(?:: [^\n]+?)?|held out of the merge queue: [^\n]+?`
+const OUTCOME_WORDS = String.raw`checks settled: (?:all \d+ passed|\d+ passed(?:, \d+ skipped)?|(?:all )?\d+ skipped \(none ran\)|\d+ failed \([^\n)]*\))(?:, \d+ cancelled \([^\n)]*\))?|checks: none after \d+m|required checks missing after \d+m: [^\n]+?|checks incomplete after \d+m: [^\n]+?|GitHub reads failed for \d+m; the PR's checks and state are unknown|check failed: [^\n]+?|review: \S+ (?:approved|requested changes|commented)|merged|closed without merging|left the merge queue without merging(?:[:;]? [^\n]+?)?|held out of the merge queue: [^\n]+?`
 const PULL_WAKE = new RegExp(String.raw`^Mako: PR ([\w.-]+\/[\w.-]+#\d+|#\d+) (${OUTCOME_WORDS})(; observed head [a-f0-9]{40,64})?\.(?: (https?:\/\/\S+))?$`)
 
 /** A wake's note read back from its words, as a saved transcript keeps it: what its event line says, and the link. */

@@ -1,3 +1,4 @@
+import { ProjectDraftSchema } from "./project-draft"
 import { z } from "zod"
 import { ProposedPlanSchema } from "@mako/sessions/content"
 import {
@@ -10,15 +11,19 @@ import type { RejectedDraft } from "@/state/drafts"
 import { createHook, createStore } from "@/state/store"
 
 const KEY = "mako.pending-sends.v1"
-const RecoverySchema = z.object({
+export const RecoverySchema = z.object({
+  project: ProjectDraftSchema.optional(),
   id: z.string(),
   key: z.string(),
+  conversation: z.string().optional(),
   text: z.string(),
   attachments: z.array(SavedAttachmentSchema),
   plans: z.array(ProposedPlanSchema).optional(),
 })
 
-function loadPendingSends(): RejectedDraft[] {
+type Recovery = RejectedDraft & { conversation?: string }
+
+function loadPendingSends(): Recovery[] {
   const raw = readDraftStorage(KEY)
   if (!raw) return []
   try {
@@ -32,12 +37,12 @@ function loadPendingSends(): RejectedDraft[] {
 // They are recovery copies, never an outbox that silently repeats delivery.
 export const sendRecoveryStore = createStore({
   interrupted: loadPendingSends(),
-  pending: new Map<string, RejectedDraft>(),
+  pending: new Map<string, Recovery>(),
 })
 export const useSendRecovery = createHook(sendRecoveryStore)
 
 export function preserveSendingDraft(
-  draft: Omit<RejectedDraft, "id">
+  draft: Omit<Recovery, "id">
 ): string | null {
   const id = crypto.randomUUID()
   const pending = new Map(sendRecoveryStore.get().pending)
@@ -64,12 +69,14 @@ export function interruptSendingDraft(id: string): void {
   })
 }
 
-export function takeInterruptedSend(id: string): RejectedDraft | undefined {
-  const { interrupted } = sendRecoveryStore.get()
+/** Receipt cleanup retains ownership across a close until the host has checked the original notes. */
+export function takeInterruptedSend(id: string, receipt = false): RejectedDraft | undefined {
+  const { interrupted, pending } = sendRecoveryStore.get()
   const draft = interrupted.find((item) => item.id === id)
   if (draft)
     updateRecovery({
       interrupted: interrupted.filter((item) => item.id !== id),
+      ...(receipt && { pending: new Map(pending).set(id, draft) }),
     })
   return draft
 }

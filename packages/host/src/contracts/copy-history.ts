@@ -1,8 +1,8 @@
 import type { ThreadPage } from "@mako/sessions"
 import type { CopyPage } from "@mako/sessions/copy-reader"
-import type { WaitingMessage } from "@mako/protocol/waiting"
+import { WAITING_TEXT_CHARS, type WaitingMessage } from "@mako/protocol/waiting"
 import { HostCallInputs } from "./host-call-inputs.js"
-import { HistoryRecords, HistoryVersions, historyCapture, historyPage, historyRange, isPartial } from "./history-pages.js"
+import { type HistoryRequest, type HistoryValue, HistoryRecords, HistoryVersions, historyCapture, historyPage, historyRange, isPartial } from "./history-pages.js"
 import type { LiveRequest, LiveSnapshot, LiveSummary } from "./live-conversations.js"
 import { HISTORY_VIEW_EXPIRED, LiveHistoryReadSchema, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryRead } from "./live-history.js"
 
@@ -23,8 +23,14 @@ const COPY_VIEWS = 8
 const COPY_READS = new Set(["mako:live-snapshot", "mako:live-read"])
 const COPY_WAITS = new Set(["mako:live-prompt", "mako:live-edit-queued"])
 
+/** A local choice made while reading a copy. Neither call may be forwarded to a live owner. */
+export function queueOnly(channel: string, args: readonly unknown[]): boolean {
+  return (channel === "mako:live-prompt" && args[5] === "queue") || (channel === "mako:live-edit-queued" && args[2] === "queue")
+}
+
 /** What a device that's off can't do, said the same everywhere: `where` names it ("Studio"). */
 export const copyRefusals = {
+  returned: "This Thread reconnected. Review your message before sending it.",
   changes: (where: string) => `${where} is off, so this conversation can't be changed from here until it's back.`,
   files: (where: string) => `${where} is off. A message with files can't wait for it: send it once ${where} is back, or without them.`,
   none: (where: string) => `${where} is off, and the account has no copy of this conversation yet.`,
@@ -70,34 +76,42 @@ export function copyThreadPage(page: CopyPage, path: string): ThreadPage {
 }
 
 /** The conversation as its copy has it: its history, and nothing at work, since nothing runs while its device is off. */
-export function copySnapshot(conversation: CopyConversation, base: ThreadPage): LiveSnapshot {
-  const at = Date.parse(base.ref.updatedAt ?? "") || Date.now()
+export function copySnapshot(conversation: CopyConversation, base: ThreadPage | null): LiveSnapshot {
   const { listed } = conversation
+  // Without history the listing still has a timestamp and an editable queue. A later page must replace this view.
+  const at = base ? Date.parse(base.ref.updatedAt ?? "") || Date.now() : listed?.movedAt ?? conversation.createdAt
   const snapshot: LiveSnapshot = {
     session: {
-      ...(listed?.session ?? { harness: conversation.harness, cwd: base.ref.cwd ?? "", modes: [], currentMode: null, configOptions: [] }),
+      ...(listed?.session ?? { harness: conversation.harness, cwd: base?.ref.cwd ?? "", modes: [], currentMode: null, configOptions: [] }),
       id: conversation.conversationId,
       status: "ready",
       connection: "hibernated",
     },
     revision: at + conversation.waitingChanges,
-    epoch: `copy-${at}`,
+    epoch: base ? `copy-${at}` : `waiting-${listed?.sessionId ?? conversation.conversationId}`,
     createdAt: listed?.createdAt ?? conversation.createdAt,
     copy: { at },
     base,
     blocks: [],
     permissions: [],
     // What waits in the account for its device, as messages queued for it.
-    requests: conversation.waiting.map((message): LiveRequest => {
+    requests: conversation.waiting.filter(message => message.conversation === conversation.conversationId &&
+      (!listed?.sessionId || message.session === listed.sessionId)).map((message): LiveRequest => {
       const request: LiveRequest = { id: message.id, text: message.text, attachments: [], status: "queued" }
       if (message.displayText) request.displayText = message.displayText
       return request
     }),
   }
   if (listed?.elsewhere) snapshot.elsewhere = listed.elsewhere
+  if (listed?.rail) snapshot.rail = listed.rail
+  if (listed?.order !== undefined) snapshot.order = listed.order
+  if (listed?.accountListed) snapshot.accountListed = true
+  if (listed?.parent) snapshot.parent = listed.parent
+  if (listed?.fins) snapshot.fins = listed.fins
+  if (listed?.children) snapshot.children = listed.children
   if (listed?.threadId) snapshot.threadId = listed.threadId
   if (listed?.sessionId) snapshot.sessionId = listed.sessionId
-  if (base.ref.title && !snapshot.session.title) snapshot.session.title = base.ref.title
+  if (base?.ref.title && !snapshot.session.title) snapshot.session.title = base.ref.title
   return snapshot
 }
 
@@ -107,11 +121,21 @@ export interface CopyCapture {
   source: CopySource
 }
 
+// A listing may change the selected Session or the roster without changing a single transcript entry.
+function sameListing(left: LiveSnapshot, right: LiveSnapshot): boolean {
+  return left.copy?.recovering === right.copy?.recovering && left.threadId === right.threadId && left.sessionId === right.sessionId &&
+    left.parent?.thread === right.parent?.thread && left.parent?.session === right.parent?.session &&
+    left.order === right.order && left.accountListed === right.accountListed &&
+    (left.fins === right.fins || JSON.stringify(left.fins) === JSON.stringify(right.fins)) &&
+    (left.children === right.children || JSON.stringify(left.children) === JSON.stringify(right.children))
+}
+
 interface CopyView {
   id: string
   snapshot: LiveSnapshot
   source: CopySource
   used: number
+  positions?: Map<string, number>
 }
 
 /** How a call to a conversation whose device is off is answered, by whoever reads its copy. */
@@ -149,45 +173,65 @@ export class CopyHistory {
     return this.read(call.conversationId, LiveHistoryReadSchema.parse(args[1]), call)
   }
 
+  /** Local tokens stay with their source, even while other Sessions are live. */
+  holds(id: string, input: LiveHistoryRead): boolean {
+    if (input.kind === "part") return this.#records.holds(id, input.record)
+    return input.kind !== "snapshot" && this.#views.get(input.token)?.id === id
+  }
+
   /** A read of a copy's history, as `mako:live-read` answers one (`LiveHistoryReader.read`). */
   async read(id: string, input: LiveHistoryRead, call: CopyCall): Promise<LiveHistoryChunk> {
-    this.#records.prune()
-    if (input.kind === "part") return this.#records.part(id, input.record, input.offset)
-    if (this.#records.busy()) throw new Error("Other history reads are still finishing. Try this read again shortly.")
+    const { frame } = await this.#records.read(id, input, false, request => this.#value(id, request, call))
+    return frame
+  }
+
+  async #value(id: string, input: HistoryRequest, call: CopyCall): Promise<HistoryValue> {
     if (input.kind === "snapshot") {
       const captured = await call.capture()
-      if (!captured) return this.#records.open(id, null)
+      if (!captured) return null
       const held = input.ifCurrent && this.#views.get(input.ifCurrent.token)
       if (held?.id === id && input.epoch !== undefined && held.snapshot.epoch === input.epoch && captured.snapshot.epoch === input.epoch &&
-        captured.snapshot.revision === input.ifCurrent?.revision) {
+        captured.snapshot.revision === input.ifCurrent?.revision && sameListing(held.snapshot, captured.snapshot)) {
         this.#touch(input.ifCurrent!.token, held)
-        return this.#records.open(id, { kind: "unchanged", token: input.ifCurrent!.token, revision: captured.snapshot.revision, epoch: captured.snapshot.epoch })
+        return { kind: "unchanged", token: input.ifCurrent!.token, revision: captured.snapshot.revision, epoch: captured.snapshot.epoch }
       }
-      return this.#records.open(id, this.#capture(captured, input.epoch !== undefined && input.epoch === captured.snapshot.epoch ? input.from : undefined))
+      return this.#capture(captured, input.epoch !== undefined && input.epoch === captured.snapshot.epoch ? input.from : undefined)
     }
     const view = this.#views.get(input.token)
     if (!view || view.id !== id) throw new Error(HISTORY_VIEW_EXPIRED)
     this.#touch(input.token, view)
     if (input.kind === "earlier") {
+      if (view.positions) {
+        const slice = await this.#slice(view, input.token, input.before.base)
+        return historyPage(input.token, slice, input.before, this.#versions)
+      }
       await this.#reach(view, input.before.base === view.snapshot.base?.start ? input.before.base - 1 : input.before.base)
-      return this.#records.open(id, historyPage(input.token, view.snapshot, input.before, this.#versions))
+      return historyPage(input.token, view.snapshot, input.before, this.#versions)
     }
     if (input.kind === "range") {
+      if (view.positions) {
+        const slice = await this.#slice(view, input.token, input.to.base, input.from.base)
+        return historyRange(input.token, slice, input.from, input.to, this.#versions)
+      }
       await this.#reach(view, input.from.base)
-      return this.#records.open(id, historyRange(input.token, view.snapshot, input.from, input.to, this.#versions))
+      return historyRange(input.token, view.snapshot, input.from, input.to, this.#versions)
     }
     if (input.kind === "original") throw new Error(copyRefusals.original(call.where))
     if (input.at.kind === "live") throw new Error("That retained history item is unavailable.")
-    // The view holds each entry of the pages it served whole, as its copy has it: what a page cut, `detail` reads here.
     const entryId = input.at.id
-    const held = view.snapshot.base?.entries.find((entry) => entry.id === entryId)
+    const base = view.snapshot.base
+    const head = view.positions && base?.entries.findIndex(entry => entry.id === entryId)
+    const position = view.positions?.get(entryId) ?? (head !== undefined && head >= 0 ? base!.start + head : undefined)
+    const saved = position === undefined ? base : (await this.#slice(view, input.token, position + 1, position)).base
+    const held = saved?.entries.find((entry) => entry.id === entryId)
     if (!held) throw new Error("That retained history item is unavailable.")
     if (isPartial(held)) throw new Error(`The whole of this output isn't in ${call.where}'s copy: it's read there once it's back.`)
-    return this.#records.open(id, held.type === "tool" ? { ...held, historyVersion: this.#versions.of(held) } : held)
+    return held.type === "tool" ? { ...held, historyVersion: this.#versions.of(held) } : held
   }
 
   /** A conversation's views let go: its device is back, and windows read it there. */
   released(id: string): void {
+    this.#records.released(id)
     for (const [token, view] of this.#views) if (view.id === id) this.#views.delete(token)
   }
 
@@ -198,14 +242,58 @@ export class CopyHistory {
   }
 
   /** A capture held as a view, and its newest page (back to `from`, when a window held that far) as the snapshot answered. */
-  #capture(captured: CopyCapture, from?: LiveHistoryCursor): LiveSnapshot {
+  async #capture(captured: CopyCapture, from?: LiveHistoryCursor): Promise<LiveSnapshot> {
     const { snapshot, source } = captured
-    const held = [...this.#views].find(([, view]) => view.id === snapshot.session.id && view.snapshot.epoch === snapshot.epoch && view.snapshot.revision === snapshot.revision)
+    const held = [...this.#views].find(([, view]) => view.id === snapshot.session.id && view.snapshot.epoch === snapshot.epoch && view.snapshot.revision === snapshot.revision && sameListing(view.snapshot, snapshot))
     const token = held?.[0] ?? crypto.randomUUID()
-    const view = held?.[1] ?? { id: snapshot.session.id, snapshot, source, used: Date.now() }
+    const view: CopyView = held?.[1] ?? { id: snapshot.session.id, snapshot, source, used: Date.now(),
+      positions: snapshot.base?.translator === "peer" ? new Map() : undefined }
     this.#touch(token, view)
     for (const [stale] of [...this.#views].slice(0, Math.max(0, this.#views.size - COPY_VIEWS))) this.#views.delete(stale)
-    return historyCapture(token, view.snapshot, this.#versions, from)
+    const base = view.snapshot.base
+    const current = held && view.positions && from && base && from.base < base.start
+      ? await this.#slice(view, token, base.total, from.base, true) : view.snapshot
+    return historyCapture(token, current, this.#versions, from)
+  }
+
+  /** Peer pages support indexed reads. Keep the head and recent detail coordinates,
+   * never the growing array of every page a reader has scrolled past. */
+  async #slice(view: CopyView, token: string, end: number, from?: number, refresh = false): Promise<LiveSnapshot> {
+    const base = view.snapshot.base
+    if (!base || end > base.total || end <= (from ?? 0)) throw new Error("Invalid saved history range")
+    const parts: ThreadPage["entries"][] = []
+    let before = end
+    let chars = 0
+    do {
+      const limit = Math.min(COPY_PAGE, before - (from ?? 0))
+      const page = await view.source.page(before, limit)
+      if (!page || this.#views.get(token) !== view || page.header.stamp !== base.ref.revision || page.total !== base.total ||
+          !page.entries.length || page.entries.length > limit || page.start + page.entries.length !== before)
+        throw new Error(HISTORY_VIEW_EXPIRED)
+      // Keep a single range answer inside the replay budget. Ordinary earlier
+      // reads always take just one stored page, however deep the cursor.
+      if (from !== undefined) {
+        chars += JSON.stringify(page.entries).length
+        if (chars > 16 * 1024 * 1024 || end - page.start > 65_536) {
+          // A refresh may return the newest suffix with its earlier cursor.
+          // An explicit range must be exact or fail.
+          if (refresh) break
+          throw new Error("Saved history range is too large")
+        }
+      }
+      parts.push(page.entries)
+      before = page.start
+      if (parts.length % 8 === 0 && from !== undefined && before > from) await new Promise(resolve => setTimeout(resolve, 0))
+    } while (from !== undefined && before > from)
+    const entries = parts.length === 1 ? parts[0]! : parts.reverse().flat()
+    const positions = view.positions!
+    for (const [index, entry] of entries.entries()) {
+      if (!entry.id || entry.id.length > 512) continue
+      positions.delete(entry.id)
+      positions.set(entry.id, before + index)
+      if (positions.size > 2048) positions.delete(positions.keys().next().value!)
+    }
+    return { ...view.snapshot, base: { ...base, entries, start: before, hasEarlier: before > 0 } }
   }
 
   /** The view's entries read back from its copy until they start at or before `index`. */
@@ -232,9 +320,12 @@ export class CopyHistory {
    */
   async #wait(channel: string, args: readonly unknown[], call: CopyCall): Promise<LiveRequest | LiveSnapshot> {
     const { waiting, where } = call
-    if (!waiting) throw new Error(copyRefusals.changes(where))
+    if (!waiting || args[0] !== call.conversationId) throw new Error(copyRefusals.changes(where))
     if (channel === "mako:live-prompt") {
-      const [, requestId, text, attachments] = this.#inputs.of("mako:live-prompt").parse(args)
+      const [, requestId, text, attachments, , origin, carried] = this.#inputs.of("mako:live-prompt").parse(args)
+      // A service continuation or a carried request would become a new, ordinary turn if it waited as plain text.
+      if ((origin && origin !== "queue") || carried) throw new Error(copyRefusals.changes(where))
+      if (text.length > WAITING_TEXT_CHARS) throw new Error(`Shorten this message to ${WAITING_TEXT_CHARS} characters to queue it.`)
       if (attachments?.length) throw new Error(copyRefusals.files(where))
       await waiting.wait(requestId, text)
       call.retold()
@@ -243,8 +334,12 @@ export class CopyHistory {
     }
     const [, edit] = this.#inputs.of("mako:live-edit-queued").parse(args)
     if (edit.change.kind === "remove") await waiting.remove(edit.requestId)
-    else if (edit.change.kind === "edit") await waiting.edit(edit.requestId, edit.expectedText, edit.change.text)
-    // Pausing and resuming a waiting message changes nothing: it waits for its device either way.
+    else if (edit.change.kind === "edit") {
+      if (edit.change.attachments?.length) throw new Error(copyRefusals.files(where))
+      await waiting.edit(edit.requestId, edit.expectedText, edit.change.text)
+    }
+    // An offline edit has no exclusive lock. Opening or canceling it leaves the queue untouched.
+    else return (await this.#captured(call)).snapshot
     call.retold()
     return (await this.#captured(call)).snapshot
   }

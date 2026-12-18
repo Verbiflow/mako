@@ -7,6 +7,8 @@ export class BrowserFocus {
   private enabled = false
   private closed = false
   private dialogOpen = false
+  /** A release that waits before restoring the page, so the next action finds it still visible. */
+  private lingering: ReturnType<typeof setTimeout> | undefined
 
   constructor(
     private readonly connection: Pick<BrowserConnection, "send">,
@@ -57,9 +59,17 @@ export class BrowserFocus {
     })
   }
 
+  /**
+   * Hold focus emulation until the returned release. A release given `lingerMs` restores the page only once no one
+   * has held it for that long: a background tab is hidden, and Chrome then runs its timers about once a second, skips
+   * its animation frames and can hold a screenshot for seconds, so an agent's next action, wait or screenshot inside
+   * that time finds it still running at full speed.
+   */
   async acquire(
     signal = AbortSignal.timeout(5000)
-  ): Promise<() => Promise<void>> {
+  ): Promise<(lingerMs?: number) => Promise<void>> {
+    clearTimeout(this.lingering)
+    this.lingering = undefined
     await this.enqueue(async () => {
       signal.throwIfAborted()
       if (this.closed) throw new Error("The tab's focus attachment ended")
@@ -83,17 +93,33 @@ export class BrowserFocus {
       this.users++
     })
     let released = false
-    return () => {
+    return (lingerMs = 0) => {
       if (released) return Promise.resolve()
       released = true
       return this.enqueue(async () => {
         if (this.closed) return
-        if (--this.users === 0 && !this.dialogOpen) await this.disable()
+        if (--this.users > 0 || this.dialogOpen) return
+        if (lingerMs > 0) this.linger(lingerMs)
+        else await this.disable()
       })
     }
   }
 
+  private linger(ms: number) {
+    clearTimeout(this.lingering)
+    this.lingering = setTimeout(() => {
+      this.lingering = undefined
+      // A failed reset detaches the session itself (disable); nothing is left to report to.
+      void this.enqueue(async () => {
+        if (!this.closed && this.users === 0 && !this.dialogOpen) await this.disable()
+      }).catch(() => {})
+    }, ms)
+    this.lingering.unref?.()
+  }
+
   close(): Promise<void> {
+    clearTimeout(this.lingering)
+    this.lingering = undefined
     this.closed = true
     return this.enqueue(async () => {
       this.users = 0

@@ -1,7 +1,9 @@
+import { useMemo } from "react"
 import type { ThreadTitleEntry } from "@mako/host/contracts/thread-titles"
 import { toast } from "sonner"
 import { getMako, hasBridge } from "@/lib/bridge"
-import { prefsStore, setPref } from "@/state/prefs"
+import { listedThreadTitles, railAcpStore, useRailAcp } from "@/state/acp-state"
+import { prefsStore, setPref, usePrefs } from "@/state/prefs"
 import { createHook, createStore } from "@/state/store"
 import type { ThreadRef } from "@/lib/types"
 
@@ -17,20 +19,57 @@ export interface ThreadTitlesState {
 }
 
 export const threadTitlesStore = createStore<ThreadTitlesState>({ byThread: {} })
-export const useThreadTitles = createHook(threadTitlesStore)
+const useThreadTitles = createHook(threadTitlesStore)
 
-/** A Thread's own name now, if it has one. */
-export function threadTitle(thread: string | undefined): string | undefined {
-  return thread ? threadTitlesStore.get().byThread[thread]?.title : undefined
+/** Another device publishes the name it shows, including its generated name. A local path rename
+ * predates the Thread store and can replace a generated title until imported, never a subsequent rename. */
+function resolveTitle(local: ThreadTitle | undefined, listed: string | undefined, override: string | undefined): string | undefined {
+  return listed ?? (local && local.source !== "auto" ? local.title : override ?? local?.title)
+}
+
+export function threadTitle(thread: string | undefined, path?: string): string | undefined {
+  return resolveTitle(
+    thread ? threadTitlesStore.get().byThread[thread] : undefined,
+    thread ? listedThreadTitles(railAcpStore.get()).get(thread) : undefined,
+    path ? prefsStore.get().titleOverrides[path] : undefined,
+  )
+}
+
+/** A single row follows only its own name. */
+export function useThreadTitle(thread: string | undefined, path?: string): string | undefined {
+  const local = useThreadTitles((state) => thread ? state.byThread[thread] : undefined)
+  const listed = useRailAcp((state) => thread ? listedThreadTitles(state).get(thread) : undefined)
+  const override = usePrefs((prefs) => path ? prefs.titleOverrides[path] : undefined)
+  return resolveTitle(local, listed, override)
+}
+
+/** Lists that search names read the three indexes once for the whole list. */
+export function useThreadTitleLookup(enabled = true) {
+  const local = useThreadTitles((state) => enabled ? state.byThread : undefined)
+  const listed = useRailAcp((state) => enabled ? listedThreadTitles(state) : undefined)
+  const overrides = usePrefs((prefs) => enabled ? prefs.titleOverrides : undefined)
+  return useMemo(() => (thread: string | undefined, path?: string) => resolveTitle(
+    thread ? local?.[thread] : undefined,
+    thread ? listed?.get(thread) : undefined,
+    path ? overrides?.[path] : undefined,
+  ), [local, listed, overrides])
 }
 
 /** Changes told while the whole set is loading, applied over it once it arrives. */
 let told: ThreadTitleEntry[] | null = null
+// The host broadcasts each saved name before answering the writer. Keep its last confirmed
+// value separate from the pending edits so an older event cannot cover a newer local name.
+interface Renaming {
+  confirmed: ThreadTitleEntry
+  pending: ThreadTitleEntry[]
+  overrides: Map<string, string>
+}
+const renaming = new Map<string, Renaming>()
 
 function merge(byThread: Readonly<Record<string, ThreadTitle>>, entries: readonly ThreadTitleEntry[]): Readonly<Record<string, ThreadTitle>> {
   let next: Record<string, ThreadTitle> | undefined
   for (const entry of entries) {
-    const current = byThread[entry.thread]
+    const current = (next ?? byThread)[entry.thread]
     if (entry.title === null) {
       if (!current) continue
       next ??= { ...byThread }
@@ -45,51 +84,98 @@ function merge(byThread: Readonly<Record<string, ThreadTitle>>, entries: readonl
   return next ?? byThread
 }
 
+function publish(entries: readonly ThreadTitleEntry[]): void {
+  threadTitlesStore.set((state) => ({ byThread: merge(state.byThread, entries) }))
+}
+
 export function applyThreadTitles(entries: readonly ThreadTitleEntry[]): void {
   told?.push(...entries)
-  threadTitlesStore.set((state) => ({ byThread: merge(state.byThread, entries) }))
+  if (!renaming.size) return publish(entries)
+  publish(entries.map((entry) => {
+    const edits = renaming.get(entry.thread)
+    if (!edits) return entry
+    edits.confirmed = entry
+    if (entry.source !== "auto") edits.overrides.clear()
+    // An echo acknowledges that edit and everything before it. An unrelated window's
+    // update is the fallback if our outstanding writes are refused.
+    const at = edits.pending.findIndex((edit) => edit.title === entry.title && edit.source === (entry.source ?? "user"))
+    if (at >= 0) edits.pending.splice(0, at + 1)
+    if (!edits.pending.length) renaming.delete(entry.thread)
+    return edits.pending.at(-1) ?? entry
+  }))
 }
 
 export async function loadThreadTitles(): Promise<void> {
   if (!hasBridge()) return
-  told = []
+  // A reconnect can start another read before the boot read returns. Only the latest can replace the list.
+  const late: ThreadTitleEntry[] = []
+  told = late
   try {
     const all = await getMako().threadTitles()
-    const late = told
-    threadTitlesStore.set({ byThread: merge(merge({}, all), late) })
+    if (told !== late) return
+    const loaded = merge(merge({}, all), late)
+    const pending: ThreadTitleEntry[] = []
+    for (const [thread, edits] of renaming) {
+      const saved = loaded[thread]
+      edits.confirmed = saved ? { thread, ...saved } : { thread, title: null }
+      pending.push(...edits.pending)
+    }
+    threadTitlesStore.set({ byThread: merge(loaded, pending) })
   } finally {
-    told = null
+    if (told === late) told = null
   }
 }
 
 /**
  * The person's name for a row. A Thread's name lives in the Thread store
- * and names the whole Thread, so every window and host shows it and its
- * Sessions' tabs keep their own titles; an empty name drops it. A row the
+ * and names the whole Thread, including a lone tab. Multiple Sessions
+ * keep their own tab titles. An empty name drops the rename. A row the
  * store doesn't place is one conversation and keeps the window's own
  * rename, as before the store kept names.
  */
 export async function renameThreadTitle(input: { thread?: string; path: string; title: string; shown: string; native?: string }): Promise<void> {
   const next = input.title.trim()
   if (next === input.shown) return
-  const overrides = { ...prefsStore.get().titleOverrides }
   if (!input.thread || !hasBridge()) {
+    const overrides = { ...prefsStore.get().titleOverrides }
     if (next && next !== input.native) overrides[input.path] = next
     else delete overrides[input.path]
     setPref("titleOverrides", overrides)
     return
   }
   const thread = input.thread
-  const before = threadTitlesStore.get().byThread
-  const previousOverride = overrides[input.path]
-  delete overrides[input.path]
-  setPref("titleOverrides", overrides)
-  applyThreadTitles([next ? { thread, title: next, source: "user" } : { thread, title: null }])
+  const before = threadTitlesStore.get().byThread[thread]
+  const previousOverride = prefsStore.get().titleOverrides[input.path]
+  if (previousOverride) {
+    const overrides = { ...prefsStore.get().titleOverrides }
+    delete overrides[input.path]
+    setPref("titleOverrides", overrides)
+  }
+  const edits: Renaming = renaming.get(thread) ?? {
+    confirmed: before ? { thread, ...before } : { thread, title: null },
+    pending: [],
+    overrides: new Map(),
+  }
+  if (previousOverride) edits.overrides.set(input.path, previousOverride)
+  const edit: ThreadTitleEntry = { thread, title: next || null, source: "user" }
+  edits.pending.push(edit)
+  renaming.set(thread, edits)
+  publish([edit])
   try {
-    applyThreadTitles([await getMako().renameThread(crypto.randomUUID(), thread, next || null, input.native)])
+    const saved = await getMako().renameThread(crypto.randomUUID(), thread, edit.title, input.native)
+    if (edits.pending.includes(edit)) applyThreadTitles([saved])
   } catch (error) {
-    threadTitlesStore.set({ byThread: before })
-    if (previousOverride) setPref("titleOverrides", { ...prefsStore.get().titleOverrides, [input.path]: previousOverride })
+    const at = edits.pending.indexOf(edit)
+    if (at < 0) return
+    edits.pending.splice(at, 1)
+    publish([edits.pending.at(-1) ?? edits.confirmed])
+    if (edits.pending.length) return
+    renaming.delete(thread)
+    if (edits.overrides.size) {
+      // A later edit may have come from a different Session. Never move an
+      // override to its path or overwrite a newer preference there.
+      setPref("titleOverrides", { ...Object.fromEntries(edits.overrides), ...prefsStore.get().titleOverrides })
+    }
     toast.error("The thread kept its name", { description: error instanceof Error ? error.message : String(error) })
   }
 }
@@ -100,7 +186,7 @@ const offered = new Set<string>()
 /**
  * A window's renames from before the Thread store kept names are the
  * person's: the store learns them, so every window and host shows them.
- * The window keeps drawing its own until it is renamed again.
+ * An explicit name already in the store wins over the older window name.
  */
 export function offerWindowRenames(refs: readonly ThreadRef[]): void {
   if (!hasBridge()) return

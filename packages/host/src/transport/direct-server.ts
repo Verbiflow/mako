@@ -29,9 +29,10 @@ import {
   type Reply,
 } from "@mako/protocol"
 import { ConnectionTokenError, type ConnectionPrincipal } from "@mako/protocol/connection-token"
-import { DIRECT_SEQ_BASE } from "@mako/protocol/direct-routes"
+import { DIRECT_FRAME_BYTES, DIRECT_SEQ_BASE } from "@mako/protocol/direct-routes"
 import { LINGER_MS } from "@mako/protocol/live-tail"
-import { hostLog, hostWarn } from "../base/host-log.js"
+import { operationFields, replyFields } from "../contracts/gateway-host-calls.js"
+import { OperationLog } from "./operation-log.js"
 
 /**
  * A device's direct listener's protocol (`direct-routes.ts`): a client on the same network connects to the device's
@@ -47,8 +48,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 
 /** At most this many direct connections at once: a person's own devices, a few windows each. */
 export const DIRECT_CONNECTIONS_MOST = 64
-/** The most one client frame carries: an operation's input, a message with its words. */
-export const DIRECT_FRAME_BYTES = 4 * 1024 * 1024
+export { DIRECT_FRAME_BYTES }
 /** A socket whose buffered sends pass this is a client too slow to follow; it's closed, and follows again. */
 const BUFFERED_MOST = 8 * 1024 * 1024
 
@@ -81,6 +81,7 @@ type Connection = {
 export type DirectReadings = { connections: number; accepted: number; refused: number; calls: number; watched: number; updates: number }
 
 export class DirectServer {
+  readonly #log = new OperationLog("direct")
   readonly #options: DirectServerOptions
   readonly #wss: WebSocketServer
   readonly #connections = new Set<Connection>()
@@ -106,21 +107,21 @@ export class DirectServer {
   upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
     const refuse = (status: 401 | 403 | 404 | 503, why: string) => {
       this.#readings.refused += 1
-      hostLog("direct", "turned a connection away", { status, why, from: request.socket.remoteAddress ?? "unknown" })
+      this.#log.info("turned a connection away", { stage: "connect", route: "direct", status, outcome: "refused", reason: why })
       socket.end(`HTTP/1.1 ${status} ${STATUS_WORDS[status]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
     }
     if (this.#closed) return refuse(503, "closing")
     const url = new URL(request.url ?? "/", "https://direct")
-    if (url.pathname !== `/v1/runtimes/${encodeURIComponent(this.#options.runtimeId)}/clients`) return refuse(404, "not this runtime's route")
+    if (url.pathname !== `/v1/runtimes/${encodeURIComponent(this.#options.runtimeId)}/clients`) return refuse(404, "wrong-route")
     const token = offeredCredential(request.headers["sec-websocket-protocol"])
-    if (!token) return refuse(401, "no token")
-    if (this.#connections.size >= DIRECT_CONNECTIONS_MOST) return refuse(503, "too many connections")
+    if (!token) return refuse(401, "missing-credential")
+    if (this.#connections.size >= DIRECT_CONNECTIONS_MOST) return refuse(503, "capacity")
     void this.#options.verify(token).then((principal) => {
-      if (principal.userId !== this.#options.account()) return refuse(403, "another account's token")
-      if (this.#options.removed(principal.deviceId)) return refuse(403, "a removed device's token")
+      if (principal.userId !== this.#options.account()) return refuse(403, "account-mismatch")
+      if (this.#options.removed(principal.deviceId)) return refuse(403, "removed")
       this.#readings.accepted += 1
       this.#wss.handleUpgrade(request, socket, head, (ws) => this.#serve(ws, principal, declaredEphemeral(url), declaredLiveForm(url)))
-    }, (error) => refuse(401, error instanceof ConnectionTokenError ? error.reason : "token not checked"))
+    }, (error) => refuse(401, error instanceof ConnectionTokenError ? error.reason : "unverified"))
   }
 
   /**
@@ -149,7 +150,7 @@ export class DirectServer {
     const connection: Connection = { socket, principal, ephemeral, form, expiry: undefined, conversations: new Set() }
     this.#connections.add(connection)
     this.#expireAt(connection)
-    hostLog("direct", "a device connected directly", { device: principal.deviceId, kind: principal.deviceKind, connections: this.#connections.size })
+    this.#log.info("a device connected directly", { stage: "connect", route: "direct", outcome: "ok", connections: this.#connections.size })
     socket.on("message", (data, binary) => {
       if (binary) return this.#end(connection, 1003, "frames are text")
       const text = String(data)
@@ -200,7 +201,11 @@ export class DirectServer {
   }
 
   async #call(connection: Connection, operation: Operation): Promise<void> {
-    const refuse = (made: ReturnType<typeof problem>) => this.#send(connection, { type: "reply", reply: { v: PROTOCOL_VERSION, id: operation.id, ok: false, problem: made } })
+    const refuse = (made: ReturnType<typeof problem>) => {
+      const reply: Reply = { v: PROTOCOL_VERSION, id: operation.id, ok: false, problem: made }
+      this.#log.warn("refused operation", { ...operationFields(operation), route: "direct", stage: "receive", ...replyFields(reply) })
+      this.#send(connection, { type: "reply", reply })
+    }
     if (operation.target.kind !== "runtime" || operation.target.runtimeId !== this.#options.runtimeId)
       return refuse(problem("bad-request", `This connection is for runtime ${this.#options.runtimeId}`, operation.correlationId, "not-applied", { status: 400 }))
     // As the gateway holds it: a connection acts only as its own device, never as a runtime or the gateway itself.
@@ -220,8 +225,8 @@ export class DirectServer {
       connection.principal = principal
       this.#expireAt(connection)
       this.#send(connection, { type: "renewed", expiresAt: principal.expiresAt })
-    } catch (error) {
-      hostWarn("direct", "a renewal was refused; the connection ends", { device: connection.principal.deviceId, error: error instanceof Error ? error.message : String(error) })
+    } catch {
+      this.#log.warn("a renewal was refused", { stage: "renew", route: "direct", outcome: "refused" })
       this.#closing(connection)
     }
   }
@@ -252,7 +257,7 @@ export class DirectServer {
     if (!this.#connections.delete(connection)) return
     clearTimeout(connection.expiry)
     for (const conversation of connection.conversations) this.watchers.unwatch(conversation, connection)
-    hostLog("direct", "a direct connection ended", { device: connection.principal.deviceId, connections: this.#connections.size })
+    this.#log.info("a direct connection ended", { stage: "connect", route: "direct", outcome: "closed", connections: this.#connections.size })
   }
 
   #send(connection: Connection, frame: GatewayClientFrame): void {
@@ -281,6 +286,9 @@ const STATUS_WORDS = { 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 
  * gateway and here alike.
  */
 export interface DirectSink {
+  /** A replay tail can outlive the last reader. Only an attached reader holds a provider. */
+  viewing?(conversation: string): boolean
+  onWatchChange?(listener: (conversation: string) => void): () => void
   watches(conversation: string): boolean
   /** `compact`: the update in the compact live form, where it has one; it goes so to watchers that all read it. */
   live(conversation: string, text: string, options: { n: number; correlationId?: string; compact?: string }): void
@@ -295,12 +303,23 @@ type Watched<W> = { tail: LiveTail; watchers: Set<W>; linger: ReturnType<typeof 
  * whose connection dropped finds what went by meanwhile.
  */
 export class DirectWatchers<W> implements DirectSink {
+  readonly #log = new OperationLog("direct")
   readonly #runtimeId: string
   readonly #now: () => number
   readonly #watched = new Map<string, Watched<W>>()
   readonly #deliver: (watcher: W, frame: GatewayClientFrame, ephemeral?: boolean) => void
   readonly #formOf: (watcher: W) => LiveForm
   #updates = 0
+  #changed?: (conversation: string) => void
+
+  onWatchChange(listener: (conversation: string) => void): () => void {
+    this.#changed = listener
+    for (const id of this.#watched.keys()) if (this.viewing(id)) listener(id)
+    return () => {
+      this.#changed = undefined
+      for (const id of this.#watched.keys()) if (this.viewing(id)) listener(id)
+    }
+  }
 
   /** `deliver`: where each watcher's frames go, and whether it's passing state. `formOf`: the live form a watcher reads. */
   constructor(runtimeId: string, deliver: (watcher: W, frame: GatewayClientFrame, ephemeral?: boolean) => void, formOf: (watcher: W) => LiveForm, now: () => number = Date.now) {
@@ -314,6 +333,10 @@ export class DirectWatchers<W> implements DirectSink {
     return { watched: this.#watched.size, updates: this.#updates }
   }
 
+  viewing(conversation: string): boolean {
+    return Boolean(this.#watched.get(conversation)?.watchers.size)
+  }
+
   watches(conversation: string): boolean {
     return this.#watched.has(conversation)
   }
@@ -324,11 +347,13 @@ export class DirectWatchers<W> implements DirectSink {
     if (!watched) {
       watched = { tail: new LiveTail(DIRECT_SEQ_BASE + this.#now()), watchers: new Set(), linger: undefined }
       this.#watched.set(conversation, watched)
-      hostLog("direct", "a conversation is watched directly", { conversation })
+      this.#log.info("a conversation is watched directly", { route: "direct", stage: "watch", outcome: "opened" })
     }
     clearTimeout(watched.linger)
     watched.linger = undefined
+    const first = !watched.watchers.size
     watched.watchers.add(watcher)
+    if (first) this.#changed?.(conversation)
     const stream = sessionStream(this.#runtimeId, conversation)
     const at = new Date(this.#now()).toISOString()
     const reads = this.#formOf(watcher)
@@ -341,6 +366,7 @@ export class DirectWatchers<W> implements DirectSink {
   unwatch(conversation: string, watcher: W): void {
     const watched = this.#watched.get(conversation)
     if (!watched?.watchers.delete(watcher) || watched.watchers.size) return
+    this.#changed?.(conversation)
     watched.linger = setTimeout(() => {
       if (this.#watched.get(conversation) === watched && !watched.watchers.size) this.#watched.delete(conversation)
     }, LINGER_MS)
@@ -370,7 +396,10 @@ export class DirectWatchers<W> implements DirectSink {
   }
 
   close(): void {
-    for (const watched of this.#watched.values()) clearTimeout(watched.linger)
-    this.#watched.clear()
+    for (const [id, watched] of this.#watched) {
+      clearTimeout(watched.linger)
+      this.#watched.delete(id)
+      if (watched.watchers.size) this.#changed?.(id)
+    }
   }
 }

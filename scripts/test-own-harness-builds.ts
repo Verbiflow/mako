@@ -14,6 +14,9 @@ import type { ProviderUpdateSource } from "@mako/host/harnesses/update-source"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
 import { runtimeRowView } from "../src/lib/runtime-updates.ts"
 
+/** The vendor's feed, never asked in a test: it names nothing newer than any build here. */
+const noNewerRelease = async () => "0.0.0"
+
 /**
  * Mako's own harness builds (`docs/pinned-harness-builds.md`): a download is held to its sha256, unpacked, and put in
  * place whole or not at all; the resolvers find it only in a host; Settings' rows are Mako's copy, installed by that
@@ -126,7 +129,7 @@ const scratch = testScratch("mako-own-builds-")
   }
   await rm(join(root, "fake", "1.2.3"), { recursive: true, force: true })
   const emitted: unknown[] = []
-  const updates = new RuntimeUpdates({
+  const updates = new RuntimeUpdates({ served: noNewerRelease,
     sources: () => [fake],
     processes: new DiscoveryProcesses(),
     path: join(scratch, "readings.json"),

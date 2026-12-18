@@ -30,6 +30,11 @@ export interface FileCandidate {
 }
 
 export interface UsageEvent extends UsageTokenCounts {
+  /** Presence survives normalization to zero. Positive counts are always evidence, even in older ledgers. */
+  readKnown?: boolean
+  writeKnown?: boolean
+  /** A store's own modification time for this record, where available. */
+  revision?: number
   key: string
   source: string
   session: string
@@ -317,8 +322,12 @@ export function parseObject(line: string): JsonObject | undefined {
 }
 
 /** A harness's tokens as a usage record counts them, which keeps no reasoning split. */
-export function usageCounts(tokens: HarnessTokens): UsageTokenCounts {
-  return { input: tokens.input, output: tokens.output, cacheRead: tokens.cacheRead, cacheWrite: tokens.cacheWrite }
+export function usageCounts(tokens: HarnessTokens, read?: number | null, write?: number | null): UsageTokenCounts & Pick<UsageEvent, "readKnown" | "writeKnown"> {
+  return {
+    input: tokens.input, output: tokens.output, cacheRead: tokens.cacheRead, cacheWrite: tokens.cacheWrite,
+    ...read != null && { readKnown: true },
+    ...write != null && { writeKnown: true },
+  }
 }
 
 export function fingerprint(

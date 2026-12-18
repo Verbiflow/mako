@@ -1,3 +1,4 @@
+import { withHostClient } from "@mako/host/base/host-client"
 import { registeredHarnessIds } from "./registered-harnesses.ts"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
@@ -26,15 +27,18 @@ try {
       let state: LiveSessionState
       let owner: LiveConversations
       const response = Promise.withResolvers<ProviderSteerResult>()
+      const steering = Promise.withResolvers<void>()
       const driver: ProviderLiveDriver = {
         ...noCapabilities,
         resume: fixtureResume(),
         steering: { kind: "supported", hears: "at its next step", lands: "step", via: "Injected driver fixture", steer: async (_id, input) => {
           calls++
+          steering.resolve()
           assert.equal(input.expectedRunId, state.nativeRunId)
           if (outcome === "accepted") {
             assert.equal(input.attachments?.length, 1)
             assert.ok(input.attachments?.[0]?.path)
+            assert.equal(input.attachments[0].data, "eA==")
             assert.equal(readFileSync(input.attachments[0].path, "utf8"), "x")
           }
           const journal = new LiveJournal(directory, id)
@@ -42,6 +46,7 @@ try {
           journal.close()
           assert.equal(snapshot?.requests.find(r => r.id === queuedId)?.status, "canceled", "Provider write sees durable queue ownership already transferred")
           assert.equal(snapshot?.control?.actions?.at(-1)?.state.kind, "dispatching")
+          assert.ok(!JSON.stringify(snapshot).includes("eA=="))
           return response.promise
         } },
         approvalEvidence: { kind: "submission-only", reason: "Injected driver fixture" },
@@ -71,7 +76,9 @@ try {
         await owner.start(provider, root, { conversationId: id })
         for (let i = 0; owner.snapshot(id)?.session.connection !== "connected" && i < 100; i++) await delay(5)
         owner.submit(id, first, "first")
-        owner.submit(id, queuedId, "move this message", outcome === "accepted" ? [{ name: "context.txt", mimeType: "text/plain", size: 1, data: "eA==" }] : [])
+        const remote = "gateway:desktop:fixture"
+        const files = outcome === "accepted" ? [{ name: "context.png", mimeType: "image/png", size: 1, data: "eA==" }] : []
+        withHostClient(remote, () => owner.submit(id, queuedId, "move this message", files))
         if (outcome === "held-refused") owner.editQueued(id, { requestId: queuedId, expectedText: "move this message", change: { kind: "pause" } })
         const input: LiveActionInput = { kind: "steer-queued", id: randomUUID(), requestId: first, queuedRequestId: queuedId, text: "move this message", attachments: owner.snapshot(id)!.requests.find(r => r.id === queuedId)!.attachments }
         await assert.rejects(owner.act(id, { ...input, requestId: randomUUID() }), /no longer running/)
@@ -86,7 +93,8 @@ try {
           assert.equal(owner.snapshot(id)?.control?.actions?.length ?? 0, 0)
           continue
         }
-        const pending = owner.act(id, input)
+        const pending = withHostClient(remote, () => owner.act(id, input))
+        if (files.length) await Promise.race([steering.promise, pending])
         assert.equal(calls, 1)
         assert.equal((await owner.act(id, input)).state.kind, "dispatching")
         assert.equal(calls, 1)

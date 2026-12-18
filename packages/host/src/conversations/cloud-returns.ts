@@ -1,10 +1,12 @@
 import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir } from "node:fs/promises"
-import { basename, dirname, isAbsolute, join, relative, sep } from "node:path"
+import { dirname, join, normalize } from "node:path"
+import { folderOf, nameOf, within } from "../base/path-style.js"
+import { projectMembers } from "./placed-checkouts.js"
 import { z } from "zod"
 import type { Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
-import { MoveCheckpointSchema, ReturnDepartureSchema, type MoveCheckpoint, type MoveCarryRepository, type ReturnState } from "@mako/protocol/moves"
+import { MoveTreeSchema, MoveCheckpointSchema, ReturnDepartureSchema, type MoveTree, type MoveCheckpoint, type MoveCarryRepository, type ReturnState } from "@mako/protocol/moves"
 import type { ArchivedThread, ListedSession } from "@mako/protocol/thread-listing"
 import { describeGatewayFailure } from "@mako/protocol/gateway-http"
 import { describeSync, withFreshLink, type ReceivedRecords, type ReceivingSession, type RecordsLink, type StagedRecords } from "@mako/sessions/record-sync"
@@ -17,7 +19,7 @@ import { HandoffSchema, MoveIdSchema, RuntimeIdSchema, type ClaimReceipt, type E
 import { SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import type { CloudAccount } from "../usage/index.js"
 import type { ThreadFileHistory } from "@mako/protocol"
-import { applyMoveCheckpoint, captureMoveCheckpoint, mergeReturned, openCarry, planOutsideReturn, ProjectMissingError, reattachWorktree, returnOutside, sameCheckout, type CarriedNotes, type CheckpointTrees, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
+import { createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, verifyReturningWorktree, verifyMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, openCarry, planOutsideReturn, ProjectMissingError, returnOutside, sameCheckout, type CarriedNotes, type OpenedCarry, type OutsideReturned } from "../workspaces/index.js"
 import { cloudRuntimeOf, MovePlanSchema, namedUuid, onBranchHere } from "./cloud-moves.js"
 import type { CloudWorktrees } from "./cloud-worktrees.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -33,8 +35,8 @@ import { localWords } from "@mako/protocol/computer-words"
  *    store toward this Mac, so nothing there runs it from then, and sends the checkout as a checkpoint and each
  *    Session's records with what went of them.
  * 3. The cloud records the Thread released, with what the machine packed: nothing runs it in the cloud from now.
- * 4. This Mac keeps its worktree again as it is right then (a checkpoint of its own, in the return's folder), lays the
- *    machine's checkout over it, merges in what the person changed meanwhile, and writes each Session's records into
+ * 4. This Mac keeps its worktree again as it is right then, computes each merge, checks the saved state before
+ *    replacing any files and writes each Session's records into
  *    its harness's store, holding at least what went. Only what this Mac sent forward comes back to its place.
  * 5. This Mac claims the Thread in its own store, each Session one generation on, and its conversations stop being
  *    the cloud's. The cloud is told the return is done, and ends the machine.
@@ -44,8 +46,8 @@ import { localWords } from "@mako/protocol/computer-words"
  * readyForReturn`), and kept as it is (4's copy) while the machine packs. A Thread whose project isn't on this Mac is
  * refused before the cloud is asked anything, and one whose worktree can't be kept cancels at 3: it goes on in the cloud.
  *
- * A failure before 3 cancels the return: the Thread goes on in the cloud. One after 3 and before 5 puts this Mac's
- * worktree back from the copy it kept and gives the Thread back to the cloud. Either way the machine, which released
+ * A failure before 3 cancels the return. One after 3 and before 5 restores only a proven checkout, retaining
+ * the saved copies on ambiguity, and gives the Thread back to the cloud. Either way the machine, which released
  * the Thread as it packed, is told to take it back (`mako:move-stay`) before the return counts as stayed. An answer the
  * cloud didn't give is asked for again, never guessed: until it's heard, the Thread runs nowhere (`unsettled`, waiting
  * on the cloud). So is work of this Mac's after the cloud let go that isn't a refusal (recording the claim), waiting on
@@ -80,6 +82,19 @@ const ReturnSessionSchema = z.lazy(() => z.object({
 const TreesSchema = z.lazy(() => z.object({ index: z.string(), work: z.string() }))
 const PhaseSchema = z.enum(["preparing", "released", "applied", "claimed", "done", "staying", "stayed"])
 
+const KeptCheckoutSchema = z.object({ checkpoint: MoveCheckpointSchema, file: z.string(), repoRoot: z.string().optional(), origin: z.string().optional(), trees: TreesSchema.optional(), like: MoveCheckpointSchema.optional() })
+const ReplacementSchema = z.lazy(() => z.object({
+  path: z.string(),
+  checkpoint: MoveCheckpointSchema.optional(),
+  merge: z.object({ tree: z.string().regex(/^[0-9a-f]{40,64}$/), merged: z.array(z.string()), conflicts: z.array(z.string()), mine: z.string().optional() }).optional(),
+}))
+
+/** The checkout the write must yield, including the exact tree Git computed for a merge. */
+function expectedCheckout(entry: z.infer<typeof ReplacementSchema>): MoveCheckpoint {
+  if (!entry.checkpoint) throw new Error("The interrupted checkout has no recorded result.")
+  return entry.merge ? { ...entry.checkpoint, work: entry.merge.tree } : entry.checkpoint
+}
+
 const ReturnPlanSchema = z.lazy(() => z.object({
   move: MoveIdSchema,
   thread: ThreadIdSchema,
@@ -101,13 +116,9 @@ const ReturnPlanSchema = z.lazy(() => z.object({
    * This Mac's worktree as it was before the return laid the machine's over it, kept until the return is done; `others`,
    * each other repository's in a project of several.
    */
-  /** `trees`: what each copy holds, compared by tree with what was laid (`sameCheckout`). */
-  kept: z.object({ checkpoint: MoveCheckpointSchema, file: z.string(), trees: TreesSchema.optional(), others: z.array(z.object({ path: z.string(), checkpoint: MoveCheckpointSchema, file: z.string(), trees: TreesSchema.optional() })).optional() }).optional(),
-  /**
-   * The repositories the machine's checkout was laid in, each written down before it was: a host that stops after takes
-   * the worktree up again from `kept` as it was then, never keeping again what's partly the cloud's as the person's.
-   */
-  laying: z.array(z.string()).optional(),
+  kept: KeptCheckoutSchema.extend({ others: z.array(KeptCheckoutSchema.extend({ path: z.string() })).optional() }).optional(),
+  // Write the intended result before checkout. An older plan with only paths cannot prove a completed write.
+  laying: z.array(z.union([ReplacementSchema, z.string().transform((path): z.infer<typeof ReplacementSchema> => ({ path }))])).optional(),
   /** How the Thread's work landed where it wasn't simply laid down (`ReturnLanded`), once it was taken here. */
   landed: z.object({
     merged: z.array(z.string()),
@@ -122,6 +133,7 @@ const ReturnPlanSchema = z.lazy(() => z.object({
       kept: z.string().optional(),
     }),
   }).optional(),
+  tree: MoveTreeSchema.optional(),
   /** What the agents hear on their next turn here about how its work landed (`notices`), and which have heard it. */
   note: z.string().optional(),
   told: z.array(z.string()).optional(),
@@ -150,13 +162,15 @@ const ReturnPlanSchema = z.lazy(() => z.object({
   take: z.object({
     repository: z.object({ url: z.string(), branch: z.string().optional() }),
     here: z.string(),
+    created: CreatedCheckoutSchema.optional(),
+    retained: z.array(z.string()).optional(),
     repoRoot: z.string(),
     /**
      * A project folder of several repositories, as its carry says once it's released: `folder`, the folder here
      * mirroring the machine's project folder, made in this device's checkout of the whole project (`root`); each
      * repository's worktree at its place inside (`members`, the first the Thread's own, `here`), `from` the machine's.
      */
-    project: z.object({ folder: z.string(), root: z.string(), members: z.array(z.object({ path: z.string(), repoRoot: z.string(), from: z.string() })).min(2) }).optional(),
+    project: z.object({ folder: z.string(), root: z.string(), members: z.array(z.object({ path: z.string(), repoRoot: z.string(), from: z.string(), origin: z.string().optional(), created: CreatedCheckoutSchema.optional() })).min(2) }).optional(),
   }).optional(),
 }))
 type ReturnPlan = z.infer<typeof ReturnPlanSchema>
@@ -192,7 +206,7 @@ export type CloudReturnsOptions = {
    * readyForReturn`): `repository`, the GitHub repository it works in; `project`, the folder the person chose as its
    * project's now. Throws `ProjectMissingError` when its project isn't here.
    */
-  ready(input: { thread: ThreadId; folder: string; branch?: string; repository: string; project?: string }): Promise<void>
+  ready(input: { thread: ThreadId; folder: string; head?: string; branch?: string; repository: string; project?: string }): Promise<void>
   /** Pulls each session's records into this Mac's record store, writing none into its harness (`SessionCatalog.stageRecords`). */
   stageRecords(link: RecordsLink, sessions: ReceivingSession[]): Promise<StagedRecords[]>
   cloud: {
@@ -218,6 +232,7 @@ export type CloudReturnsOptions = {
   followed?: { laid(cloudThread: string, path: string): Promise<MoveCheckpoint | undefined>; forget(cloudThread: string): Promise<void> }
   /** This Mac's journal takes the Thread's file history from the cloud (`Attribution.carryThreadHistory`); false while it isn't open. */
   carryHistory?(history: ThreadFileHistory): Promise<boolean>
+  carryTree?(thread: ThreadId, tree: MoveTree): void
   /** This Mac takes the Thread's notes files as the cloud kept them (`Apexes.adoptNotes`): its plan and rules came back with it. */
   carryNotes?(thread: string, notes: CarriedNotes): void
   /** The owner of the Thread's worktree writes, which the follow writes through too: every write here is one of its. */
@@ -558,29 +573,72 @@ export class CloudReturns {
   }
 
   /** A worktree here for a Thread this device takes: in its checkout of `url`, cloned if it has none, fetched. */
-  async #makeTakeWorktree(url: string, folder: string): Promise<{ here: string; repoRoot: string }> {
+  async #makeTakeWorktree(url: string, folder: string): Promise<{ here: string; repoRoot: string; created: CreatedCheckout }> {
     const take = this.#options.take
     if (!take) throw new Error("Taking a cloud Thread isn't wired here.")
     const found = await take.checkout(url)
     if ("refused" in found) throw new Error(localWords(`This device couldn't clone ${url.replace(/^https:\/\//, "")}: ${found.refused}`))
     const repoRoot = found.folder
+    await verifyReturningWorktree(this.#options.git, repoRoot, repoRoot, url)
     // The machine's checkpoint builds on the remote's commits: fetched, so they're here.
     await this.#options.git.output(repoRoot, ["fetch", "--quiet", "--no-tags", "origin"]).catch((error: Error) => hostWarn("returns", "a repository couldn't be fetched for a Thread this device takes", { error: error.message }))
-    const here = take.arrivalFolder(repoRoot, basename(folder))
-    await reattachWorktree(this.#options.git, repoRoot, here, undefined)
-    return { here, repoRoot }
+    const here = take.arrivalFolder(repoRoot, nameOf(folder))
+    return { here, repoRoot, created: await createMoveWorktree(this.#options.git, repoRoot, here) }
   }
 
-  /** A take's worktree, made for it and holding nothing of the person's, removed once the Thread stays in the cloud. */
-  async #dropTakeWorktree(plan: ReturnPlan): Promise<void> {
+  /** A refused take may already have local work. Only discard a linked worktree
+   * we made, with the exact checkout we expected, including any untracked files. */
+  async #dropTakeWorktree(plan: ReturnPlan, project = plan.take?.project): Promise<void> {
     const take = plan.take
     if (!take) return
-    for (const { path, repoRoot } of take.project?.members ?? [{ path: take.here, repoRoot: take.repoRoot }]) {
+    const git = this.#options.git
+    for (const { path, repoRoot, created, origin } of project?.members ?? [{ path: take.here, origin: take.repository.url, ...take }]) {
       if (!existsSync(path)) continue
-      await this.#options.git.output(repoRoot, ["worktree", "remove", "--force", path]).catch((error: Error) => hostWarn("returns", "a worktree made for a Thread that stayed in the cloud couldn't be removed", { move: plan.move, folder: path, error: error.message }))
+      let location = path
+      try {
+        await verifyReturningWorktree(git, path, repoRoot, origin, created)
+        const repository = await git.openRepository(path)
+        if (!created || !repository || normalize(repository.gitDir) !== normalize(created.gitDir)) throw new Error("The worktree identity could not be verified.")
+        const entry = plan.laying?.find((each) => each.path === path)
+        const expected = entry ? expectedCheckout(entry) : initialCheckout(created).checkpoint
+        const privateFolder = await mkdtemp(join(dirname(path), ".mako-discard-"))
+        const isolated = join(privateFolder, "checkout")
+        try {
+          await repository.withLockedIndex(async () => {
+            await verifyMoveCheckpoint(git, path, expected, created, { discard: true })
+            // Git considers the machine's own unstaged edits dirty. Isolate the
+            // checkout first so no recursive delete can race a writer at its public path.
+            // A restart never repeats a removal. Keep both possible locations
+            // discoverable if the process stops between the move and its answer.
+            if (plan.phase === "staying") {
+              await this.#write({ ...plan, take: { ...take, retained: [...take.retained ?? [], path, isolated] } })
+            }
+            try {
+              await git.output(repoRoot, ["worktree", "move", path, isolated])
+            } finally {
+              if (existsSync(isolated)) location = isolated
+            }
+            try {
+              await verifyReturningWorktree(git, isolated, repoRoot, origin, created)
+              await verifyMoveCheckpoint(git, isolated, expected, created, { discard: true })
+            } catch (error) {
+              if (!existsSync(path)) {
+                await git.output(repoRoot, ["worktree", "move", isolated, path])
+                location = path
+              }
+              throw error
+            }
+            await git.output(repoRoot, ["worktree", "remove", "--force", isolated])
+          })
+        } finally {
+          await rmdir(privateFolder).catch(() => undefined)
+        }
+      } catch (error) {
+        hostWarn("returns", "a worktree was kept after a refused take", { move: plan.move, folder: location, error: errorMessage({ error }) })
+        take.retained = [...take.retained ?? [], location]
+      }
     }
-    // The folder mirroring the project, once nothing of it is left.
-    if (take.project) await rmdir(take.project.folder).catch(() => undefined)
+    if (project) await rmdir(project.folder).catch(() => undefined)
   }
 
   /**
@@ -588,30 +646,34 @@ export class CloudReturns {
    * project folder (the one holding them all), made in this device's checkout of the whole project, cloned whole if it
    * has none, each repository's worktree at its place inside. Replaces the one worktree the plan made, which then goes.
    */
-  async #makeTakeProject(plan: ReturnPlan, repositories: readonly MoveCarryRepository[]): Promise<NonNullable<NonNullable<ReturnPlan["take"]>["project"]>> {
+  async #makeTakeProject(plan: ReturnPlan, folder: string, repositories: readonly MoveCarryRepository[]): Promise<NonNullable<NonNullable<ReturnPlan["take"]>["project"]>> {
     const take = plan.take
     const finder = this.#options.take
     if (!take || !finder?.projectCheckout) throw new Error(localWords("A project of several repositories doesn't move to this device yet. Bring it back to the device it came from."))
-    const paths = repositories.map((repository) => repository.path)
-    const project = commonFolder(paths)
-    const members = repositories.map((repository, at) => {
-      const inside = relative(project, repository.path)
-      const remote = at === 0 ? take.repository.url : repository.url
-      if (!inside || inside.startsWith("..") || isAbsolute(inside)) throw new Error(`${repository.path} isn't inside the Thread's project folder, ${project}.`)
-      if (!remote) throw new Error(`The cloud didn't say which repository ${inside} is, so the project can't be cloned here.`)
-      return { path: inside, remote, from: repository.path }
-    })
-    const found = await finder.projectCheckout(basename(project), members.map(({ path, remote }) => ({ path, remote })))
-    if ("refused" in found) throw new Error(localWords(`This device couldn't clone ${basename(project)}'s repositories: ${found.refused}`))
-    const here = finder.arrivalFolder(found.folder, basename(project))
-    const made: Array<{ path: string; repoRoot: string; from: string }> = []
-    for (const member of members) {
-      const repoRoot = join(found.folder, member.path)
-      await this.#options.git.output(repoRoot, ["fetch", "--quiet", "--no-tags", "origin"]).catch((error: Error) => hostWarn("returns", "a repository couldn't be fetched for a Thread this device takes", { error: error.message }))
-      await reattachWorktree(this.#options.git, repoRoot, join(here, member.path), undefined)
-      made.push({ path: join(here, member.path), repoRoot, from: member.from })
+    // Early machines recorded the primary repository as the folder. Only those
+    // carries need the common parent. A deeper common prefix is part of each slot.
+    const project = folder === repositories[0]!.path ? commonFolder(repositories.map(row => row.path)) : folder
+    const members = projectMembers(project, repositories.map(({ path, url }, at) => ({ path, url: at === 0 ? take.repository.url : url })))
+    const found = await finder.projectCheckout(nameOf(project), members.map(({ path, remote }) => ({ path, remote })))
+    if ("refused" in found) throw new Error(localWords(`This device couldn't clone ${nameOf(project)}'s repositories: ${found.refused}`))
+    const here = finder.arrivalFolder(found.folder, nameOf(project))
+    const made: Array<{ path: string; repoRoot: string; from: string; origin: string; created: CreatedCheckout }> = []
+    const projectHere = { folder: here, root: found.folder, members: made }
+    await mkdir(dirname(here), { recursive: true, mode: 0o700 })
+    await mkdir(here, { mode: 0o700 })
+    try {
+      for (const member of members) {
+        const repoRoot = join(found.folder, member.path)
+        await verifyReturningWorktree(this.#options.git, repoRoot, repoRoot, member.remote)
+        await this.#options.git.output(repoRoot, ["fetch", "--quiet", "--no-tags", "origin"]).catch((error: Error) => hostWarn("returns", "a repository couldn't be fetched for a Thread this device takes", { error: error.message }))
+        const path = join(here, member.path)
+        made.push({ path, repoRoot, from: member.from, origin: member.remote, created: await createMoveWorktree(this.#options.git, repoRoot, path) })
+      }
+      return projectHere
+    } catch (error) {
+      await this.#dropTakeWorktree(plan, projectHere)
+      throw error
     }
-    return { folder: here, root: found.folder, members: made }
   }
 
   /** The native session a conversation begun in the cloud runs there, as its machine says; undefined if it never started. */
@@ -622,8 +684,16 @@ export class CloudReturns {
 
   /** The Thread's worktree made ready to take it, by what the move that took it there recorded (`ready`). */
   async #ready(thread: ThreadId, forward: z.infer<typeof MovePlanSchema>, project?: string): Promise<void> {
-    const branch = forward.branch ?? forward.checkpoint?.branch
-    await this.#options.ready({ thread, folder: forward.folder, repository: forward.repository.url, ...branch && { branch }, ...project !== undefined && { project } })
+    const paths = [forward.folder, ...forward.others.map(other => other.path)]
+    this.#options.worktrees.roots(thread, paths)
+    const primary = { path: forward.folder, url: forward.repository.url, branch: forward.branch, checkpoint: forward.checkpoint }
+    for (const member of [primary, ...forward.others]) {
+      const laid = await this.#options.followed?.laid(forward.cloudThread, member.path)
+      await this.#options.ready({
+        thread, folder: member.path, repository: member.url, head: laid?.head ?? member.checkpoint?.head,
+        branch: laid?.branch ?? member.branch ?? member.checkpoint?.branch, project: member === primary ? project : undefined,
+      })
+    }
   }
 
   /** The move that took the Thread to the cloud runtime `runtime`, as its plan stands done. */
@@ -634,6 +704,12 @@ export class CloudReturns {
       if (plan?.phase === "started" && plan.thread === thread && cloudRuntimeOf(plan.cloudThread) === runtime) return plan
     }
     throw new Error(localWords("This Mac has no record of the move that took this Thread to the cloud."))
+  }
+
+  async #departurePlan(plan: ReturnPlan) {
+    const forward = await this.#forward(plan.thread, cloudRuntimeOf(plan.cloudThread))
+    if (forward.folder !== plan.folder || forward.move !== plan.forward.move) throw new Error("Restore the original move record before bringing this Thread back.")
+    return forward
   }
 
   async #resume(plan: ReturnPlan): Promise<ThreadReturnOutcome> {
@@ -666,9 +742,11 @@ export class CloudReturns {
         if (outcome) return outcome
       }
       if (plan.phase === "applied") {
+        await this.#verifyProject(plan)
         // Each session goes on here in the mode it ran in there, which the person may have changed meanwhile.
         for (const session of plan.sessions) if (session.modeId) this.#options.rememberMode?.(session.harness, session.nativeId, session.modeId)
         this.#claim(plan)
+        if (plan.tree) this.#options.carryTree?.(plan.thread, plan.tree)
         plan.phase = "claimed"
         plan.timings.claimed = Date.now() - plan.began
         await this.#write(plan)
@@ -775,23 +853,31 @@ export class CloudReturns {
       await mkdir(this.#options.folder, { recursive: true })
       const into = await mkdtemp(join(this.#options.folder, `${plan.move}-kept-`))
       scratch = into
-      const forward = await this.#forward(plan.thread, cloudRuntimeOf(plan.cloudThread)).catch(() => undefined)
+      const forward = await this.#departurePlan(plan)
       // Weighed against what was laid here last (or sent), so files laid here that this Mac ignores read as untouched.
-      const like = async (path: string) => (await this.#options.followed?.laid(plan.cloudThread, path)) ?? (path === plan.folder ? forward?.checkpoint : forward?.others.find((other) => other.path === path)?.checkpoint)
-      const copy = async (path: string, at: number): Promise<{ checkpoint: MoveCheckpoint; file: string; trees: CheckpointTrees }> => {
+      const roots = this.#options.worktrees.roots(plan.thread, [plan.folder, ...forward.others.map(other => other.path)])
+      const copy = async (path: string, at: number): Promise<z.infer<typeof KeptCheckoutSchema>> => {
         // The copy kept as the return began, if nothing changed since: it stands, and no bundle is written again.
         const was = at === 0 ? plan.kept : plan.kept?.others?.find((other) => other.path === path)
+        const repoRoot = roots.get(path)!
+        const member = at === 0 ? undefined : forward.others[at - 1]
+        const origin = member?.url ?? forward.repository.url
+        if (was?.repoRoot && (was.repoRoot !== repoRoot || was.origin !== origin)) throw new Error("Restore the original project before bringing this Thread back.")
+        await verifyReturningWorktree(this.#options.git, path, repoRoot, origin)
         const before = was?.trees && existsSync(was.file) ? { checkpoint: was.checkpoint, trees: was.trees } : undefined
-        const taken = await captureMoveCheckpoint(this.#options.git, path, await mkdtemp(join(into, "repository-")), undefined, await like(path), before)
-        if (taken.reused && was) return { checkpoint: was.checkpoint, file: was.file, trees: taken.trees }
+        const base = await this.#options.followed?.laid(plan.cloudThread, path) ?? (member ? member.checkpoint : forward.checkpoint)
+        const taken = await captureMoveCheckpoint(this.#options.git, path, await mkdtemp(join(into, "repository-")), undefined, base, before)
+        if (!base && was && !taken.reused)
+          throw new Error("The local checkout changed and the original move has no merge base. Save your changes before trying again.")
+        if (taken.reused && was) return { repoRoot, origin, checkpoint: was.checkpoint, file: was.file, trees: taken.trees, like: base }
         const file = join(this.#options.folder, `${plan.move}.kept-${at}-${taken.checkpoint.sha256.slice(0, 16)}.bundle`)
         await rename(taken.file, file)
         made.push(file)
-        return { checkpoint: taken.checkpoint, file, trees: taken.trees }
+        return { repoRoot, origin, checkpoint: taken.checkpoint, file, trees: taken.trees, like: base }
       }
       const first = await copy(plan.folder, 0)
       const others: NonNullable<Kept["others"]> = []
-      for (const [at, other] of (forward?.others ?? []).entries()) others.push({ path: other.path, ...(await copy(other.path, at + 1)) })
+      for (const [at, other] of forward.others.entries()) others.push({ path: other.path, ...(await copy(other.path, at + 1)) })
       return { kept: { ...first, ...others.length && { others } } }
     } catch (error) {
       const named = keptFiles(plan.kept)
@@ -834,8 +920,8 @@ export class CloudReturns {
   }
 
   /**
-   * Step 4: this Mac's worktree kept, the machine's checkout laid over it, each Session's records taken into its
-   * harness's store. A failure puts back what it laid and gives the Thread back to the cloud.
+   * Keep this Mac's worktree, replace it with the merged checkout and take each Session's records.
+   * A failure restores only verified results and gives the Thread back to the cloud.
    *
    * Everything comes down first; then the worktree is kept again and the machine's laid and merged over it as one write
    * of the worktree's (`CloudWorktrees`). The carry is taken only as far as this Mac sent it forward, by this Mac's own
@@ -847,12 +933,13 @@ export class CloudReturns {
     if (!departure) throw new Error("the return was released with nothing packed")
     const account = this.#account()
     const worktrees = this.#options.worktrees
-    /** The repositories this return laid anything in, an earlier try's too: what a failure puts back from the copies kept. */
-    const laid = new Set<string>(plan.laying)
+    // Once giving back has begun, a restart must never lay the checkout or retry a rollback.
+    if (plan.reason !== undefined) return this.#giveBack(plan, failureReason(plan, plan.reason), true)
+    let canRestore = !plan.laying?.length
     try {
       // Released before this Mac kept its worktree (an earlier version kept it only as it took it): made ready now, and
       // kept below, or the Thread is given back, as any failure to take it here is.
-      if (!plan.kept) {
+      if (!plan.kept && !plan.laying?.length) {
         const forward = await this.#forward(plan.thread, cloudRuntimeOf(plan.cloudThread))
         await worktrees.returnWrite(plan.cloudThread, () => this.#ready(plan.thread, forward))
       }
@@ -866,7 +953,7 @@ export class CloudReturns {
           parts[part] = Math.round(performance.now() - began)
         }
       }
-      const forward = await this.#forward(plan.thread, cloudRuntimeOf(plan.cloudThread)).catch(() => undefined)
+      const forward = await this.#departurePlan(plan)
       const scratch = await mkdtemp(join(this.#options.folder, `${plan.move}-back-`))
       let ahead: StagedRecords[] = []
       // How the work landed, repository by repository, and what came back from outside the worktree, read while the
@@ -890,12 +977,15 @@ export class CloudReturns {
           const carryFile = join(scratch, "carry.bundle")
           await timed("carryRead", () => account.readCheckpoint(plan.cloudThread, departure.carry?.sha256 ?? "", carryFile))
           carried = await openCarry(this.#options.git, carryFile, departure.carry, scratch)
-          const sent = new Set((forward?.others ?? []).map((other) => other.path))
+          const sent = new Map(forward.others.map(other => [other.path, other.url]))
+          if (carried.carry.repositories[0]?.path !== plan.folder) throw new Error("The returning checkout does not match the Thread’s original folder.")
           for (const repository of carried.carry.repositories.slice(1)) {
             if (!sent.has(repository.path)) {
               hostWarn("returns", "the cloud's carry named a repository this Mac never sent; it isn't written", { move: plan.move, path: repository.path })
               continue
             }
+            if (repository.url && repository.url.toLowerCase() !== sent.get(repository.path)?.toLowerCase())
+              throw new Error("The returning repository does not match this project.")
             const bundle = join(scratch, `${repository.checkpoint.sha256}.bundle`)
             await timed("othersRead", () => account.readCheckpoint(plan.cloudThread, repository.checkpoint.sha256, bundle))
             others.push({ repository, file: bundle })
@@ -904,28 +994,21 @@ export class CloudReturns {
           // read now, while the carry is open.
           for (const entry of carried.carry.outside) outsideBytes.set(entry.path, await carried.bytes(entry.path))
         }
+        if (others.length !== forward.others.length) throw new Error("The return is missing part of the project. Keep the Thread in the cloud.")
         await worktrees.returnWrite(plan.cloudThread, async () => {
-          // Kept again unless an earlier try (a host that stopped) began laying: then the copy it took stands.
-          const kept = plan.laying?.length && plan.kept ? plan.kept : await timed("kept", () => this.#keepAgain(plan))
-          const lay = async (path: string) => {
-            laid.add(path)
-            if (plan.laying?.includes(path)) return
-            plan.laying = [...plan.laying ?? [], path]
-            await this.#write(plan)
-          }
-          await lay(plan.folder)
-          const theirs = forward ? onBranchHere(departure.checkpoint, forward) : departure.checkpoint
-          await timed("checkpointApplied", () => applyMoveCheckpoint(this.#options.git, plan.folder, file, theirs, { replace: true }))
-          // What the person changed in the worktree meanwhile is merged in, never written over; then the project's other
-          // repositories the same way.
-          const sent = (await this.#options.followed?.laid(plan.cloudThread, plan.folder)) ?? forward?.checkpoint
-          if (sent) landed.push(await timed("merged", () => this.#merge(plan, plan.folder, sent, kept, theirs, scratch)))
-          for (const { repository, file: bundle } of others) {
-            await lay(repository.path)
-            await timed("othersApplied", () => applyMoveCheckpoint(this.#options.git, repository.path, bundle, repository.checkpoint, { replace: true }))
-            const base = (await this.#options.followed?.laid(plan.cloudThread, repository.path)) ?? forward?.others.find((other) => other.path === repository.path)?.checkpoint
-            const mine = kept.others?.find((other) => other.path === repository.path)
-            if (base && mine) landed.push(await timed("merged", () => this.#merge(plan, repository.path, base, mine, repository.checkpoint, scratch)))
+          const kept = plan.laying?.length ? plan.kept : await timed("kept", () => this.#keepAgain(plan))
+          if (!kept) throw new Error("The original worktree copy is missing. Keep this Thread in the cloud.")
+          const members = [
+            { path: plan.folder, file, checkpoint: onBranchHere(departure.checkpoint, forward) },
+            ...others.map(({ repository, file }) => ({ ...repository, file })),
+          ]
+          await timed("checkpointApplied", () => this.#replaceProject(plan, kept, members, scratch))
+          canRestore = true
+          for (const entry of plan.laying ?? []) {
+            if (!entry.merge) continue
+            const { merged, conflicts, mine } = entry.merge
+            const prefix = entry.path === plan.folder ? "" : entry.path + ": "
+            landed.push({ merged: merged.map((path) => prefix + path), conflicts: conflicts.map((path) => prefix + path), mine })
           }
         })
       } finally {
@@ -961,7 +1044,7 @@ export class CloudReturns {
       const done: OutsideReturned = opened
         ? await timed("outside", async () => {
           // What left this Mac, by path and hash: the only files the way back may put in place or remove.
-          const left = new Map((forward?.carry?.manifest.outside ?? []).map((entry) => [entry.path, entry.sha256]))
+          const left = new Map((forward.carry?.manifest.outside ?? []).map((entry) => [entry.path, entry.sha256]))
           const steps = await planOutsideReturn(opened.carry, left)
           return returnOutside({
             ...opened,
@@ -976,6 +1059,7 @@ export class CloudReturns {
       if (done.failed.length) hostWarn("returns", "files outside the worktree didn't come back to their places", { move: plan.move, failed: done.failed.map((each) => `${each.path}: ${each.why}`).join("; ").slice(0, 2_000) })
       const history = carried?.history ? (await this.#options.carryHistory?.(carried.history)) ?? false : undefined
       // Its plan and rules as the cloud left them; a machine from before carries none, and those here stand.
+      if (carried?.tree) plan.tree = carried.tree
       if (carried?.notes) this.#options.carryNotes?.(plan.thread, { files: carried.notes.files, ...(carried.notes.apiRun !== undefined && { apiRun: carried.notes.apiRun }) })
       const mine = landed.find((each) => each.mine)?.mine
       const apart = done.waiting.length + done.unsent.length > 0
@@ -994,32 +1078,24 @@ export class CloudReturns {
       // What the person reads is the reason; what lay beneath it (a store's own error, the versions and columns a
       // refusal weighed) is for the log alone.
       const cause = error instanceof Error && error.cause !== undefined ? errorMessage({ error: error.cause }) : undefined
-      hostWarn("returns", "a return couldn't be taken here; the worktree is put back and the Thread given back", { move: plan.move, reason, ...cause !== undefined && { cause } })
-      const kept = plan.kept
-      // Only what this return laid is put back: a worktree it never wrote holds the person's latest, not the copy.
-      if (kept && laid.size) {
-        // A worktree that can't be put back keeps its copy beside the plan, and the Thread still goes back to the cloud.
-        let whole = true
-        await worktrees.returnWrite(plan.cloudThread, async () => {
-          for (const each of [{ path: plan.folder, checkpoint: kept.checkpoint, file: kept.file }, ...kept.others ?? []]) {
-            if (!laid.has(each.path)) continue
-            await applyMoveCheckpoint(this.#options.git, each.path, each.file, each.checkpoint, { replace: true }).catch((restore: Error) => {
-              hostWarn("returns", "this Mac's worktree couldn't be put back as it was; its copy stays", { move: plan.move, folder: each.path, file: each.file, error: errorMessage({ error: restore }) })
-              whole = false
-            })
-          }
-        })
-        if (!whole) plan.kept = undefined
-        // Put back whole, the worktree is the person's again: a later try keeps it afresh.
-        else plan.laying = undefined
+      hostWarn("returns", "a return could not be completed here", { move: plan.move, reason, ...cause !== undefined && { cause } })
+      if (error instanceof ProjectMissingError) plan.missing = error.missing
+      // This write also ends checkout recovery. A host interrupted during
+      // rollback must already have warned about the copies it leaves behind.
+      plan.reason = failureReason(plan, reason)
+      await this.#write(plan)
+      if (canRestore && plan.kept && plan.laying?.length) {
+        try {
+          await worktrees.returnWrite(plan.cloudThread, () => this.#restoreProject(plan))
+        } catch (restore) {
+          hostWarn("returns", "the checkout could not be safely restored and the original copies stay", { move: plan.move, error: errorMessage({ error: restore }) })
+          return this.#giveBack(plan, plan.reason)
+        }
+        plan.laying = undefined
+        plan.reason = reason
         await this.#write(plan)
       }
-      if (error instanceof ProjectMissingError) plan.missing = error.missing
-      // From the archive there's no machine to give it back to: it stays archived, as it was.
-      if (plan.from === "archive") return this.#stayArchived(plan, reason)
-      const given = await heard(account.giveBackReturn(plan.cloudThread, plan.move, reason))
-      if (given.phase === "given-back") return this.#stay(plan, given.reason)
-      throw new Error(localWords(`the cloud reads the return as ${given.phase} after this Mac gave it back`), { cause: error })
+      return this.#giveBack(plan, plan.reason)
     }
     plan.phase = "applied"
     plan.timings.applied = Date.now() - plan.began
@@ -1030,12 +1106,13 @@ export class CloudReturns {
   /**
    * A take's step 4: the machine's checkout laid in the worktree made for it, each Session's records taken into its
    * harness's store here, and what it carried from outside its folder kept apart, since none of it left this device. A
-   * failure gives the Thread back to the cloud, and the worktree, which held nothing of the person's, goes (`#stay`).
+   * failure gives the Thread back to the cloud. Only verified disposable worktrees go (`#stay`).
    */
   async #takeHere(plan: ReturnPlan): Promise<ThreadReturnOutcome | undefined> {
     const departure = plan.departure
     const take = plan.take
     if (!departure || !take) throw new Error("the return was released with nothing packed")
+    if (plan.reason !== undefined) return this.#giveBack(plan, plan.reason, true)
     const account = this.#account()
     try {
       let carried: OpenedCarry | undefined
@@ -1052,28 +1129,29 @@ export class CloudReturns {
           carried = await openCarry(this.#options.git, carryFile, departure.carry, scratch)
           // A project of several: its folder made here now, as the carry names it, and the one worktree planned goes.
           const repositories = carried.carry.repositories
+          if (repositories[0]?.path !== plan.folder) throw new Error("The returning project names a different primary repository.")
           if (repositories.length > 1 && !take.project) {
-            const project = await this.#options.worktrees.returnWrite(plan.cloudThread, () => this.#makeTakeProject(plan, repositories))
+            const folder = carried.carry.folder
+            const project = await this.#options.worktrees.returnWrite(plan.cloudThread, () => this.#makeTakeProject(plan, folder, repositories))
             await this.#dropTakeWorktree(plan)
             const first = project.members[0]!
             take.project = project
+            take.created = first.created
             take.here = first.path
             take.repoRoot = first.repoRoot
             await this.#write(plan)
           }
           for (const repository of repositories.slice(1)) {
             const member = take.project?.members.find((each) => each.from === repository.path)
-            if (!member) throw new Error(`the cloud's carry named ${repository.path}, which this device's project doesn't hold`)
+            if (!member || member.origin !== repository.url) throw new Error(`the cloud's carry named ${repository.path}, which this device's project doesn't hold`)
             const bundle = join(scratch, `${repository.checkpoint.sha256}.bundle`)
             await account.readCheckpoint(plan.cloudThread, repository.checkpoint.sha256, bundle)
             others.push({ path: member.path, file: bundle, checkpoint: repository.checkpoint })
           }
           for (const entry of carried.carry.outside) outsideBytes.set(entry.path, await carried.bytes(entry.path))
         }
-        await this.#options.worktrees.returnWrite(plan.cloudThread, async () => {
-          await applyMoveCheckpoint(this.#options.git, take.here, file, departure.checkpoint, { replace: true })
-          for (const other of others) await applyMoveCheckpoint(this.#options.git, other.path, other.file, other.checkpoint, { replace: true })
-        })
+        const members = [{ path: take.here, file, checkpoint: departure.checkpoint }, ...others]
+        await this.#options.worktrees.returnWrite(plan.cloudThread, () => this.#replaceProject(plan, undefined, members, scratch))
       } finally {
         await rm(scratch, { recursive: true, force: true })
       }
@@ -1114,6 +1192,7 @@ export class CloudReturns {
         }, await planOutsideReturn(opened.carry, new Map()), waiting)
         : { placed: [], removed: [], waiting: [], unsent: [], failed: [] }
       if (carried?.history) await this.#options.carryHistory?.(carried.history)
+      if (carried?.tree) plan.tree = carried.tree
       if (carried?.notes) this.#options.carryNotes?.(plan.thread, { files: carried.notes.files, ...(carried.notes.apiRun !== undefined && { apiRun: carried.notes.apiRun }) })
       if (done.unsent.length || done.waiting.length || done.failed.length) {
         const result: ReturnLanded = { merged: [], conflicts: [], outside: { placed: [], removed: [], waiting: done.waiting, ...done.unsent.length && { unsent: done.unsent }, ...done.failed.length && { failed: done.failed }, kept: waiting } }
@@ -1124,9 +1203,9 @@ export class CloudReturns {
     } catch (error) {
       const reason = errorMessage({ error })
       hostWarn("returns", "a Thread couldn't be taken here; it's given back to the cloud", { move: plan.move, reason })
-      const given = await heard(account.giveBackReturn(plan.cloudThread, plan.move, reason))
-      if (given.phase === "given-back") return this.#stay(plan, given.reason)
-      throw new Error(localWords(`the cloud reads the return as ${given.phase} after this device gave it back`), { cause: error })
+      plan.reason = reason
+      await this.#write(plan)
+      return this.#giveBack(plan, reason)
     }
     plan.phase = "applied"
     plan.timings.applied = Date.now() - plan.began
@@ -1138,6 +1217,7 @@ export class CloudReturns {
   async #keepTakeWorktree(plan: ReturnPlan): Promise<void> {
     const take = plan.take
     if (!take || !this.#options.take) return
+    await this.#verifyProject(plan)
     const git = this.#options.git
     const read = async (path: string) => {
       const [base, branch] = await Promise.all([
@@ -1158,18 +1238,103 @@ export class CloudReturns {
     this.#options.take.attachWorktree({ path: take.project.folder, thread: plan.thread, repoRoot: take.project.root, project: take.project.root, branch: first.branch, base: first.base }, members.map(({ path, repoRoot, base }) => ({ path, repoRoot, base })))
   }
 
-  /**
-   * The person's changes to `folder` while the Thread was away, merged into the machine's checkout laid there
-   * (`mergeReturned`); nothing to merge when the worktree still read as what this Mac sent (`base`).
-   */
-  async #merge(plan: ReturnPlan, folder: string, base: MoveCheckpoint, kept: { checkpoint: MoveCheckpoint; file: string; trees?: CheckpointTrees }, theirs: MoveCheckpoint, scratch: string): Promise<Pick<ReturnLanded, "merged" | "conflicts" | "mine">> {
-    if (await sameCheckout(this.#options.git, folder, base, kept)) return { merged: [], conflicts: [] }
-    const file = join(scratch, `${base.sha256}.base.bundle`)
-    await this.#account().readCheckpoint(plan.cloudThread, base.sha256, file)
-    const merged = await mergeReturned(this.#options.git, folder, { base, mine: kept.checkpoint, theirs, bundles: { base: file, mine: kept.file } })
-    hostLog("returns", "the person's changes here were merged with the cloud's", { move: plan.move, folder, head: base.head === kept.checkpoint.head ? "same" : "moved", index: base.index === kept.checkpoint.index ? "same" : "changed", work: base.work === kept.checkpoint.work ? "same" : "changed", files: merged.merged.slice(0, 20).join(", ").slice(0, 1_000), conflicts: merged.conflicts.length })
-    const prefix = folder === plan.folder ? "" : `${folder}: `
-    return { merged: merged.merged.map((path) => `${prefix}${path}`), conflicts: merged.conflicts.map((path) => `${prefix}${path}`), ...merged.mine && { mine: merged.mine } }
+  /** Plan every merge from the copies the person can recover. An import cannot establish a new baseline. */
+  async #replaceProject(plan: ReturnPlan, kept: Kept | undefined, members: Pick<ProjectCheckpoint, "path" | "checkpoint" | "file">[], scratch: string): Promise<void> {
+    const git = this.#options.git
+    const remaining: ProjectCheckpoint[] = []
+    const earlier = plan.laying ?? []
+    const take = plan.take
+    const paths = members.map(member => member.path)
+    const roots = this.#options.worktrees.roots(plan.thread, paths)
+    if (take?.project && take.project.members.length !== paths.length) throw new Error("A repository is missing from the arriving project.")
+    const fresh = (path: string) => take?.project ? take.project.members.find(each => each.path === path)
+      : take && { created: take.created, repoRoot: take.repoRoot, origin: take.repository.url }
+    for (const [at, member] of members.entries()) {
+      const { path, checkpoint } = member
+      const saved = earlier[at]
+      if (saved !== undefined) {
+        if (saved.path !== path || JSON.stringify(saved.checkpoint) !== JSON.stringify(checkpoint))
+          throw new Error("The interrupted checkout could not be verified. Keep the Thread in the cloud.")
+        continue
+      }
+      if (!kept) {
+        const destination = fresh(path)
+        if (!destination?.created || !destination.origin) throw new Error("The new worktree could not be verified. Keep the Thread in the cloud.")
+        const { created, repoRoot, origin } = destination
+        remaining.push({ ...member, before: { ...initialCheckout(created), repoRoot, origin } })
+        continue
+      }
+      const copy = path === plan.folder ? kept : kept.others?.find((each) => each.path === path)
+      if (!copy?.trees || !copy.origin || copy.repoRoot !== roots.get(path)) throw new Error("A repository has no verified local copy. Keep the Thread in the cloud.")
+      const base = copy.like
+      const item: ProjectCheckpoint = { ...member, before: copy }
+      if (base && !await sameCheckout(git, path, base, copy)) {
+        const file = join(scratch, base.sha256 + ".base.bundle")
+        await this.#account().readCheckpoint(plan.cloudThread, base.sha256, file)
+        item.merge = { base, mine: copy.checkpoint, bundles: { base: file, mine: copy.file } }
+      }
+      remaining.push(item)
+    }
+    if (earlier.length > members.length) throw new Error("A repository is missing from the interrupted return.")
+    if (earlier.length) await this.#verifyProject(plan)
+    const pending = await prepareProjectCheckpoints(git, remaining)
+    for (const saved of earlier) {
+      const created = fresh(saved.path)?.created
+      if (take && !created) throw new Error("The interrupted worktree could not be verified.")
+      await verifyMoveCheckpoint(git, saved.path, expectedCheckout(saved), created)
+    }
+    for (const { path, checkpoint } of remaining) {
+      const apply = pending.get(path)!
+      plan.laying = [...plan.laying ?? [], { path, checkpoint, merge: apply.merge }]
+      await this.#write(plan)
+      await apply()
+    }
+  }
+
+  /** Recheck the local registration and the Git link, including after a restart
+   * or a records write. A different clone can have exactly the expected trees. */
+  async #verifyProject(plan: ReturnPlan): Promise<void> {
+    const { take, kept } = plan
+    const members = take ? take.project?.members ?? [{ path: take.here, repoRoot: take.repoRoot, origin: take.repository.url, created: take.created }]
+      : kept && [{ path: plan.folder, ...kept }, ...kept.others ?? []]
+    if (!members) throw new Error("The original checkout could not be verified.")
+    const roots = this.#options.worktrees.roots(plan.thread, members.map(member => member.path))
+    for (const member of members) {
+      const { path, repoRoot, origin } = member
+      // Older hosts recorded no roots in applied plans. Finishing their claim
+      // writes no files. Never infer a root for a replacement or rollback.
+      const root = repoRoot ?? (plan.phase === "applied" ? roots.get(path) : undefined)
+      if (!root || (!take && roots.get(path) !== root))
+        throw new Error("Restore the original project to finish bringing this Thread back.")
+      await verifyReturningWorktree(this.#options.git, path, root, origin, "created" in member ? member.created : undefined)
+    }
+  }
+
+  /** Only put a copy back over the exact result we intended. A late edit or a partial
+   * checkout leaves the worktree and the kept bundles available for recovery. */
+  async #restoreProject(plan: ReturnPlan): Promise<void> {
+    await this.#verifyProject(plan)
+    const members: ProjectCheckpoint[] = []
+    for (const entry of plan.laying ?? []) {
+      const copy = entry.path === plan.folder ? plan.kept : plan.kept?.others?.find((other) => other.path === entry.path)
+      if (!copy) throw new Error("The original worktree copy is missing.")
+      members.push({ path: entry.path, checkpoint: copy.checkpoint, file: copy.file, before: { repoRoot: copy.repoRoot, origin: copy.origin, checkpoint: expectedCheckout(entry) } })
+    }
+    const pending = await prepareProjectCheckpoints(this.#options.git, members)
+    for (const apply of pending.values()) await apply()
+  }
+
+  async #giveBack(plan: ReturnPlan, reason: string, recovering = false): Promise<ThreadReturnOutcome> {
+    if (plan.from === "archive") return this.#stayArchived(plan, reason)
+    const account = this.#account()
+    if (recovering) {
+      const state = await heard(account.returnState(plan.cloudThread, plan.move))
+      if (state?.phase === "given-back") return this.#stay(plan, state.reason)
+      if (state?.phase !== "released") throw new Error("The cloud has not confirmed the return's state.")
+    }
+    const given = await heard(account.giveBackReturn(plan.cloudThread, plan.move, reason))
+    if (given.phase === "given-back") return this.#stay(plan, given.reason)
+    throw new Error(localWords(`the cloud reads the return as ${given.phase} after this Mac gave it back`))
   }
 
   /**
@@ -1256,9 +1421,9 @@ export class CloudReturns {
 
   async #stay(plan: ReturnPlan, reason: string): Promise<ThreadReturnOutcome> {
     plan.phase = "staying"
-    plan.reason = reason
+    plan.reason = failureReason(plan, reason)
     await this.#write(plan)
-    await dropKept(plan.kept)
+    if (!plan.laying?.length) await dropKept(plan.kept)
     await this.#dropTakeWorktree(plan)
     // Its machine runs it again once told; until then it's still the cloud's, and a later start tells it.
     await this.#tellStay(plan).catch((error: Error) => hostWarn("returns", "a machine still to be told its Thread stays couldn't be told yet", { move: plan.move, error: error.message }))
@@ -1273,7 +1438,7 @@ export class CloudReturns {
     plan.phase = "stayed"
     plan.reason = `${reason.replace(/[.\s]*$/, "")}. It stays archived.`
     await this.#write(plan)
-    await dropKept(plan.kept)
+    if (!plan.laying?.length) await dropKept(plan.kept)
     hostLog("returns", "an archived Thread couldn't be restored here; it stays archived", { move: plan.move, reason })
     const outcome = stayedOutcome(plan)
     this.#options.step(plan.asked, plan.move, outcome)
@@ -1282,7 +1447,9 @@ export class CloudReturns {
 
   /** The machine takes back the Thread it released as it packed; nothing to tell when it was never asked to pack. */
   async #tellStay(plan: ReturnPlan): Promise<void> {
-    if (plan.departing) await this.#options.cloud.callThread(plan.cloudThread, "mako:move-stay", [{ move: plan.move, device: plan.device, reason: (plan.reason ?? "It stays in the cloud.").slice(0, 2_000) }], plan.asked)
+    // An older journal or an already accepted receipt may still name just the records error.
+    plan.reason = failureReason(plan, plan.reason ?? "It stays in the cloud.")
+    if (plan.departing) await this.#options.cloud.callThread(plan.cloudThread, "mako:move-stay", [{ move: plan.move, device: plan.device, reason: plan.reason.slice(0, 2_000) }], plan.asked)
     plan.phase = "stayed"
     await this.#write(plan)
   }
@@ -1306,9 +1473,9 @@ export class CloudReturns {
 
 /** The deepest folder holding every one of `paths`. */
 function commonFolder(paths: readonly string[]): string {
-  let common = dirname(paths[0] ?? sep)
-  while (!paths.every((path) => path === common || path.startsWith(common.endsWith(sep) ? common : `${common}${sep}`))) {
-    const up = dirname(common)
+  let common = folderOf(paths[0] ?? "/")
+  while (!paths.every((path) => within(common, path))) {
+    const up = folderOf(common)
     if (up === common) break
     common = up
   }
@@ -1352,10 +1519,19 @@ export function landedNote(landed: ReturnLanded, waiting: string): string | unde
   return lines.length ? lines.join(" ") : undefined
 }
 
+/** A cloud receipt can predate local recovery. Only the local journal can prove rollback finished. */
+function failureReason(plan: ReturnPlan, reason: string): string {
+  return plan.kept && plan.laying?.length
+    ? "The return may have updated only part of the project. Mako kept the original worktree copies. Save your local changes before retrying."
+    : reason
+}
+
 /** How a return that stayed answers, from its plan: why, and what lets it come (the project's folder). */
 function stayedOutcome(plan: ReturnPlan): Extract<ThreadReturnOutcome, { kind: "stayed" }> {
   const { missing } = plan
-  return { kind: "stayed", reason: plan.reason ?? "It stayed in the cloud.", ...missing && { missing } }
+  const reason = plan.reason ?? "It stayed in the cloud."
+  const retained = plan.take?.retained?.filter((path) => existsSync(path))
+  return { kind: "stayed", reason: retained?.length ? reason + " Review the files kept in " + retained.join(", ") + "." : reason, ...missing && { missing } }
 }
 
 /** A cloud call whose answer this Mac didn't get: what's unsettled waits on the cloud, not on anything here. */

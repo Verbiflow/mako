@@ -1,3 +1,5 @@
+import { useCloudHistory } from "@/state/cloud-account"
+import { findHistory, useDiscovery } from "@/state/cloud-history"
 import { useGitPush } from "@/state/git-push"
 import { APEX_WORD } from "@mako/host/contracts/agents"
 import { apexPick, useApexList } from "@/state/apexes"
@@ -24,15 +26,16 @@ import { Shimmer } from "@/components/ui/shimmer"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   capabilityCatalog,
-  skillItems,
   type CapabilityItem,
 } from "@/lib/composer-capabilities"
 import { fileDir, fileName, workspaceName } from "@/lib/format"
-import { fuzzy, type FuzzyMatch } from "@/lib/fuzzy"
+import { bestReferences, matchingTranscripts, REFERENCE_LIMIT, topReferences, transcriptIndex } from "@/lib/reference-search"
+import { mentionMatcher, mentionScorer, type FuzzyMatch } from "@/lib/fuzzy"
 import { activeAcp, activeLiveAcp, useAcp } from "@/state/acp"
 import {
   capabilityToken,
   fileKind,
+  fileToken,
   threadReferenceId,
   threadToken,
 } from "@/lib/mentions"
@@ -45,17 +48,18 @@ import { useComposerAppView } from "@/state/project-setup"
 import { useProviders } from "@/state/providers"
 import { useSession } from "@/state/session"
 import { skills, useSkills } from "@/state/skills"
+import { matchingPeers, usePeerReferences } from "@/state/peer-references"
+import { useThreadTitleLookup } from "@/state/thread-titles"
 import { useThreads } from "@/state/threads"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useWorktrees } from "@/state/worktrees"
-import { codeOfThread, handleOfThread, handleProject, handleSearchKey } from "@/lib/thread-handle"
+import { codeOfThread, handleOfThread } from "@/lib/thread-handle"
 import { handleCode } from "@mako/host/contracts/thread-handles"
 import { addressableFins, finMentionHint, finPick, useThreadChildren } from "@/state/apex-fins"
 import { FIN_WORD } from "@mako/host/contracts/agents"
 import type { LiveSessionCommand } from "@/lib/types"
 import { openSettings } from "@/lib/open-settings"
 
-const REFERENCE_LIMIT = 9
 const EMPTY_COMMANDS: LiveSessionCommand[] = []
 
 export type MentionKind = "@" | "/" | "#"
@@ -160,15 +164,54 @@ export function MentionMenu({
     mcp.ensure(workspaceCwd)
   }, [capabilities, workspaceCwd])
 
+  const titleOf = useThreadTitleLookup(kind === "@")
   const threads = useThreads((state) => state.threads)
   const threadOf = useThreadGroups((state) => state.threadOf)
   const folderMap = useWorktrees((state) => state.folderMap)
+  const transcripts = useMemo(() => kind === "@"
+    ? transcriptIndex(threads, (ref) => rowThread(ref, threadOf), folderMap)
+    : [], [kind, threads, threadOf, folderMap])
+  const peers = usePeerReferences(kind === "@")
+  const localSessions = useMemo(() => new Set(transcripts.map(row => row.ref.sessionId)), [transcripts])
+  const remoteRows = useMemo(() => {
+    if (!peers) return []
+    return matchingPeers(peers, query, localSessions).map(({ item, score }) => {
+      const { id, harness, title, device, branch, blocked, status, session } = item
+      const value = threadToken(harness, id)
+      const hint = [blocked ?? status, device, branch, session.slice(0, 8), !blocked && "Requires device access"].filter(Boolean).join(" · ")
+      return { score, item: { value, title, hint, blocked, inert: !!blocked,
+        icon: <HarnessIcon harness={harness} className="size-3.5" /> } }
+    })
+  }, [peers, query, localSessions])
+  const entitled = useCloudHistory()
+  const revision = useDiscovery(state => state.revision)
+  const [saved, setSaved] = useState<{ term: string; revision: number; rows: Row[] }>()
+  const term = kind === "@" && entitled ? query.trim() : ""
+  useEffect(() => {
+    if (term.length < 2) return
+    let current = true
+    const timer = setTimeout(() => {
+      void findHistory({ kind: "find", surface: "mention", term }).then(list => {
+        if (!current) return
+        const rows = list?.rows.flatMap(item => {
+          if (!item.mention || localSessions.has(item.session)) return []
+          const value = threadToken(item.harness, item.mention)
+          return [{ value, key: value, title: item.title ?? item.project ?? "Saved conversation", indices: [],
+            hint: [item.project, item.owner, new Date(item.activity).toLocaleDateString(), item.session.slice(0, 8)].filter(Boolean).join(" · "),
+            icon: <HarnessIcon harness={item.harness} className="size-3.5" /> }]
+        }) ?? []
+        setSaved({ term, revision, rows })
+      })
+    }, 180)
+    return () => { current = false; clearTimeout(timer) }
+  }, [term, revision, localSessions])
   const typed = handleCode(query)
   const appView = useComposerAppView()
   const { files } = useWorkspaceFiles(kind === "@")
   // Folders are every directory a listed file sits in; `@src/lib/` reads
   // as the folder, the way agent CLIs take a directory mention.
-  const folders = useMemo(() => {
+  const paths = useMemo(() => {
+    if (kind !== "@") return []
     const seen = new Set<string>()
     for (const file of files) {
       let at = file.path.lastIndexOf("/")
@@ -179,13 +222,32 @@ export function MentionMenu({
         at = folder.lastIndexOf("/")
       }
     }
-    return [...seen].sort()
-  }, [files])
+    return [
+      ...files.map((file) => ({ ...file, key: file.path.toLowerCase(), folder: false })),
+      ...[...seen].sort().map((path) => ({ path, key: path.toLowerCase() + "/ folder directory", folder: true, changed: false })),
+    ]
+  }, [kind, files])
+
+  const fileMatches = useMemo(() => {
+    const score = mentionScorer(query)
+    return bestReferences(query.trim() ? paths : paths.slice(0, REFERENCE_LIMIT), (row) => score(row.key))
+      .map(({ item, score }) => {
+        const { path, folder } = item
+        const suffix = folder ? "/" : ""
+        return { score, item: {
+          value: fileToken(path + suffix), title: fileName(path) + suffix,
+          hint: fileDir(path), badge: item.changed ? "changed" : undefined, code: true,
+          icon: folder ? <FolderIcon className="size-3.5 text-muted-foreground" /> :
+            <FileIcon className={cn("size-3.5", fileKind(path) === "code" && "text-muted-foreground")} />,
+        } }
+      })
+  }, [paths, query])
 
   // A Fin of a host before direct messages has no `child.name`, and isn't offered.
   const apexThread = useAcp((state) => (kind === "@" ? activeLiveAcp(state)?.threadId : undefined))
   const fins = useThreadChildren(apexThread)
   const finGroups = useMemo<Group[]>(() => {
+    if (kind !== "@") return []
     const rows = rankReferences(addressableFins(fins).map((fin) => ({
       value: finPick(fin.fin),
       title: fin.title,
@@ -194,7 +256,7 @@ export function MentionMenu({
       key: `${fin.title} ${fin.name} fin`,
     })), query)
     return rows.length ? [{ label: `${FIN_WORD}s`, rows }] : []
-  }, [fins, query])
+  }, [fins, kind, query])
   // The person's Apexes, each with what it covers: picked, the message goes to that Apex instead.
   const apexes = useApexList()
   const apexGroups = useMemo<Group[]>(() => {
@@ -210,7 +272,7 @@ export function MentionMenu({
   }, [apexes, apexThread, kind, query])
 
   const referenceGroups = useMemo<Group[]>(() => {
-    if (capabilities) return []
+    if (kind !== "@") return []
     const conflicts = git?.files.filter(file => file.status === "conflicted").length ?? 0
     const app = appSetupRow(appView)
     const candidates = [
@@ -235,51 +297,27 @@ export function MentionMenu({
         icon: <GitPullRequestIcon className="size-3.5" />,
         key: `pull request pr #${pull.number} ${pull.number} ${pull.title} ${pull.head} github checks review`,
       }] : []),
-      ...threads.map((thread) => {
-        // A typed handle finds its Thread by its word and code, last in the key, and the row then says the handle
-        // where its folder's name stood: the pick writes the token any mention of it does.
-        const id = rowThread(thread, threadOf)
-        const project = handleProject(thread, folderMap)
-        const named = id !== undefined && typed !== undefined && codeOfThread(id).startsWith(typed)
-        return {
-          value: threadToken(thread.harness, threadReferenceId(thread)),
-          title: thread.title ?? "Untitled conversation",
-          hint: [harnessTitle(thread.harness), named ? handleOfThread(id, project) : thread.cwd ? workspaceName(thread.cwd) : null]
-            .filter(Boolean)
-            .join(" · "),
-          icon: <HarnessIcon harness={thread.harness} className="size-3.5" />,
-          key: `${thread.title ?? ""} ${thread.cwd ?? ""} ${thread.harness} ${thread.model ?? ""}${id === undefined ? "" : ` ${handleSearchKey(id, project)}`}`,
-        }
-      }),
-      ...files.map((file) => ({
-        value: `@${file.path}`,
-        title: fileName(file.path),
-        hint: fileDir(file.path),
-        badge: file.changed ? "changed" : undefined,
-        code: true,
-        icon: (
-          <FileIcon
-            className={cn(
-              "size-3.5",
-              fileKind(file.path) === "code" && "text-muted-foreground"
-            )}
-          />
-        ),
-        key: file.path,
-      })),
-      ...folders.map((folder) => ({
-        value: `@${folder}/`,
-        title: `${fileName(folder)}/`,
-        hint: fileDir(folder),
-        icon: <FolderIcon className="size-3.5 text-muted-foreground" />,
-        code: true,
-        key: `${folder}/ folder directory`,
-      })),
     ]
-    if (kind === "#") return []
-    const rows = rankReferences(candidates, query)
+    const score = mentionScorer(query)
+    const rows = topReferences([
+      ...bestReferences(candidates, (row) => score(row.key.toLowerCase())),
+      ...matchingTranscripts(transcripts, query, titleOf).map(({ item, score }) => {
+        const { ref, id, project, title } = item
+        const named = id && typed && codeOfThread(id).startsWith(typed)
+        const where = named ? handleOfThread(id, project) : ref.cwd && workspaceName(ref.cwd)
+        const session = ref.title !== title ? ref.title : undefined
+        const value = threadToken(ref.harness, threadReferenceId(ref))
+        return { score, item: {
+          value, title: title ?? "Untitled conversation",
+          hint: [harnessTitle(ref.harness), session, where].filter(Boolean).join(" · "),
+          icon: <HarnessIcon harness={ref.harness} className="size-3.5" />,
+        } }
+      }),
+      ...remoteRows,
+      ...fileMatches,
+    ]).map(({ item }) => ({ ...item, key: item.value, indices: [] }))
     return rows.length ? [{ label: "Context", rows }] : []
-  }, [appView, blockedPull, capabilities, files, folderMap, folders, git, kind, pull, query, threadOf, threads, typed])
+  }, [appView, blockedPull, git, kind, fileMatches, remoteRows, pull, query, titleOf, transcripts, typed])
 
   // `#` names a pull request, any of the repository's, open, closed or merged, or an issue, open or closed.
   const pullSearch = usePullRequestSearch(kind === "#" ? query : null)
@@ -316,9 +354,14 @@ export function MentionMenu({
     }, ...issues]
   }, [kind, pullSearch, issueSearch])
 
+  const catalog = useMemo(
+    () => capabilities ? capabilityCatalog(skillsSnapshot, mcpSnapshot, harness, transports) : null,
+    [capabilities, harness, mcpSnapshot, skillsSnapshot, transports]
+  )
+  const foreign = catalog?.foreign ?? 0
   const capabilityGroups = useMemo<Group[]>(() => {
-    if (!capabilities) return []
-    return capabilityCatalog(skillsSnapshot, mcpSnapshot, harness, transports, query).groups.map(
+    if (!catalog) return []
+    return catalog.search(query).map(
       (group) => ({
         label: group.label,
         total: group.total,
@@ -336,12 +379,7 @@ export function MentionMenu({
         })),
       })
     )
-  }, [capabilities, harness, mcpSnapshot, query, skillsSnapshot, transports])
-
-  const foreign = useMemo(
-    () => (capabilities ? skillItems(skillsSnapshot, harness).foreign : 0),
-    [capabilities, harness, skillsSnapshot]
-  )
+  }, [catalog, query])
 
   const commands = useAcp(
     (state) => activeLiveAcp(state)?.session.commands ?? EMPTY_COMMANDS
@@ -357,8 +395,8 @@ export function MentionMenu({
   // one that can't apply here says why instead of hiding.
   const makoGroup = useMemo<Group[]>(() => {
     if (kind !== "/" || !leading) return []
-    const term = query.trim()
-    const goalMatch = fuzzy(term, "goal") ?? (fuzzy(term, GOAL_WORDS) && { score: 0, indices: [] })
+    const match = mentionMatcher(query)
+    const goalMatch = match("goal") ?? (match(GOAL_WORDS) && { score: 0, indices: [] })
     const goalRows = goalMatch ? [{ score: goalMatch.score, row: {
       value: "/goal",
       key: "mako:goal",
@@ -368,7 +406,7 @@ export function MentionMenu({
       hint: goal && goal.status !== "complete" ? `Working toward: ${goal.objective}` : "Keep working until an objective is met; --budget caps its tokens",
       icon: <TargetIcon className="size-3.5" />,
     } satisfies Row }] : []
-    const sideMatch = fuzzy(term, "btw") ?? (fuzzy(term, SIDE_WORDS) && { score: 0, indices: [] })
+    const sideMatch = match("btw") ?? (match(SIDE_WORDS) && { score: 0, indices: [] })
     const sideRows = sideMatch ? [{ score: sideMatch.score, row: {
       value: "/btw",
       key: "mako:btw",
@@ -378,7 +416,7 @@ export function MentionMenu({
       hint: "Ask a side question without interrupting the turn",
       icon: <MessageCircleDashedIcon className="size-3.5" />,
     } satisfies Row }] : []
-    const reviewMatch = fuzzy(term, "review") ?? (fuzzy(term, REVIEW_WORDS) && { score: 0, indices: [] })
+    const reviewMatch = match("review") ?? (match(REVIEW_WORDS) && { score: 0, indices: [] })
     const reviewRows = reviewMatch ? [{ score: reviewMatch.score, row: {
       value: REVIEW_COMMAND,
       key: "mako:review",
@@ -389,7 +427,7 @@ export function MentionMenu({
       icon: <ScanSearchIcon className="size-3.5" />,
     } satisfies Row }] : []
     const matches = gitCommands
-      .map((command) => ({ command, match: fuzzy(term, command.name) ?? (fuzzy(term, COMMAND_WORDS[command.name]) && { score: 0, indices: [] }) }))
+      .map((command) => ({ command, match: match(command.name) ?? (match(COMMAND_WORDS[command.name]) && { score: 0, indices: [] }) }))
       .filter((entry) => entry.match)
     const scored = [...goalRows, ...sideRows, ...reviewRows, ...matches.map(({ command, match }) => {
       const Icon = COMMAND_ICONS[command.name]
@@ -406,7 +444,7 @@ export function MentionMenu({
       } satisfies Row }
     })]
     // Typed words rank the rows; with none they keep their order.
-    const rows = (term ? scored.toSorted((a, b) => b.score - a.score) : scored).map(({ row }) => row)
+    const rows = (query.trim() ? scored.toSorted((a, b) => b.score - a.score) : scored).map(({ row }) => row)
     return rows.length ? [{ label: "Mako", rows }] : []
   }, [gitCommands, goal, kind, leading, query])
 
@@ -414,12 +452,13 @@ export function MentionMenu({
   // thing only this session can answer.
   const commandGroup = useMemo<Group[]>(() => {
     if (kind !== "/" || !leading || commands.length === 0) return []
+    const match = mentionMatcher(query)
     const matches = commands
       // Mako's `/goal`, `/btw` and `/review` drive the harness's own goal, side question and review where it has them.
       .filter((command) => !MAKO_STANDS_IN.has(command.name))
       .map((command) => ({
         command,
-        match: fuzzy(query.trim(), command.name),
+        match: match(command.name),
       }))
       .filter(
         (entry): entry is { command: LiveSessionCommand; match: FuzzyMatch } =>
@@ -444,21 +483,25 @@ export function MentionMenu({
   }, [commands, commandsHarness, kind, leading, query])
 
   const groups = useMemo(
-    () => (capabilities ? [...makoGroup, ...commandGroup, ...capabilityGroups] : kind === "#" ? pullGroups : [...finGroups, ...apexGroups, ...referenceGroups]),
-    [capabilities, kind, makoGroup, commandGroup, capabilityGroups, pullGroups, finGroups, apexGroups, referenceGroups]
+    () => (capabilities ? [...makoGroup, ...commandGroup, ...capabilityGroups] : kind === "#" ? pullGroups : [...finGroups, ...apexGroups, ...referenceGroups,
+      ...saved?.term === term && saved.revision === revision && saved.rows.length ? [{ label: "Saved Cloud copies", rows: saved.rows }] : []]),
+    [capabilities, kind, makoGroup, commandGroup, capabilityGroups, pullGroups, finGroups, apexGroups, referenceGroups, saved, term, revision]
   )
   const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups])
 
-  const [cursor, setCursor] = useState(0)
+  // Live title, issue and file results can reorder while a key is held.
+  // A missing selection has no successor until the person navigates again.
+  const [choice, setChoice] = useState<{ key: string; keyboard: boolean } | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const listId = useId()
 
   const [lastQuery, setLastQuery] = useState(query)
   if (lastQuery !== query) {
     setLastQuery(query)
-    setCursor(0)
+    setChoice(null)
   }
-  const active = Math.min(cursor, Math.max(rows.length - 1, 0))
+  const needsChoice = query.includes(" ") && !choice?.keyboard
+  const active = choice ? rows.findIndex((row) => row.key === choice.key) : 0
 
   // A typed `$5` or `/usr` has nothing to offer; the menu steps aside rather
   // than covering the draft with an empty panel or swallowing Enter.
@@ -473,7 +516,7 @@ export function MentionMenu({
           ? query.trim() ? `No pull request or issue matches “${query.trim()}”` : "This repository has no pull requests or issues yet"
           : "Finding pull requests and issues…"
   const hidden =
-    rows.length === 0 && !pullNote && (capabilities ? Boolean(query.trim()) && !loading : true)
+    rows.length === 0 && !pullNote && (query.includes(" ") || (capabilities ? Boolean(query.trim()) && !loading : true))
 
   useEffect(() => {
     onVisibility?.(!hidden)
@@ -482,9 +525,12 @@ export function MentionMenu({
 
   // Capture-phase so the menu wins these keys before the textarea sees them.
   useEffect(() => {
-    if (hidden) return
+    // If a live update removes the selected row, even an empty menu
+    // must consume the confirmation instead of sending the unfinished draft.
+    if (hidden && active >= 0) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.isComposing || event.shiftKey || event.metaKey || event.altKey || event.ctrlKey) return
+      if (event.key === "Escape" || (active < 0 && (event.key === "Enter" || event.key === "Tab"))) {
         event.preventDefault()
         event.stopPropagation()
         onDismiss()
@@ -494,29 +540,25 @@ export function MentionMenu({
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault()
         event.stopPropagation()
-        setCursor((value) => {
-          const next =
-            (Math.min(value, rows.length - 1) +
-              (event.key === "ArrowDown" ? 1 : -1) +
-              rows.length) %
-            rows.length
-          listRef.current
-            ?.querySelector(`[data-index="${next}"]`)
-            ?.scrollIntoView({ block: "nearest" })
-          return next
-        })
+        const down = event.key === "ArrowDown"
+        const next = down ? (active + 1) % rows.length : (active <= 0 ? rows.length : active) - 1
+        setChoice({ key: rows[next]!.key, keyboard: true })
+        listRef.current?.querySelector(`[data-index="${next}"]`)?.scrollIntoView({ block: "nearest" })
         return
       }
       if (event.key === "Enter" || event.key === "Tab") {
         event.preventDefault()
         event.stopPropagation()
+        // A phrase can also be prose. A bare Enter dismisses it without
+        // sending or addressing someone. Tab, a click or arrows confirm intent.
+        if (event.key === "Enter" && needsChoice) return onDismiss()
         const row = rows[active]
         if (row && !row.inert) onPick(row.value, row.context)
       }
     }
     window.addEventListener("keydown", onKey, true)
     return () => window.removeEventListener("keydown", onKey, true)
-  }, [active, hidden, onDismiss, onPick, rows])
+  }, [active, needsChoice, hidden, onDismiss, onPick, rows])
 
   if (hidden) return null
 
@@ -590,14 +632,15 @@ export function MentionMenu({
                 const selected = at === active
                 return (
                   <button
-                    key={row.value}
+                    key={row.key}
                     id={`${listId}-${at}`}
                     type="button"
                     role="option"
                     aria-selected={selected}
                     data-index={at}
                     title={row.blocked ?? row.hint}
-                    onMouseMove={() => setCursor(at)}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onMouseMove={() => { if (!selected) setChoice({ key: row.key, keyboard: false }) }}
                     aria-disabled={row.inert || undefined}
                     onClick={() => row.inert || onPick(row.value, row.context)}
                     className={cn(
@@ -657,7 +700,7 @@ export function MentionMenu({
 
       <div className="flex h-8 items-center gap-1 px-3 text-label text-faint">
         <Keys keys={["↑", "↓"]} /> move
-        <Keys keys={["↩"]} /> insert
+        <Keys keys={[needsChoice ? "Tab" : "↩"]} /> insert
         <Keys keys={["Esc"]} /> dismiss
         <span className="flex-1" />
         {capabilities && foreign > 0 ? (
@@ -759,17 +802,7 @@ function rankReferences<T extends Omit<Row, "indices"> & { key: string }>(
   items: T[],
   query: string
 ): Row[] {
-  const term = query.trim()
-  if (!term)
-    return items.slice(0, REFERENCE_LIMIT).map((item) => ({ ...item, indices: [] }))
-  const top: Array<{ item: T; score: number }> = []
-  for (const item of items) {
-    const match = fuzzy(term, item.key)
-    if (!match) continue
-    const at = top.findIndex((entry) => match.score > entry.score)
-    if (at === -1) top.push({ item, score: match.score })
-    else top.splice(at, 0, { item, score: match.score })
-    if (top.length > REFERENCE_LIMIT) top.pop()
-  }
-  return top.map((entry) => ({ ...entry.item, indices: [] }))
+  const score = mentionScorer(query)
+  return bestReferences(query.trim() ? items : items.slice(0, REFERENCE_LIMIT), (item) => score(item.key.toLowerCase()))
+    .map(({ item }) => ({ ...item, key: item.value, indices: [] }))
 }

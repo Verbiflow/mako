@@ -1,7 +1,7 @@
 import { hostCommand } from "../../base/host-command.js"
 import { readdir, readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { isAbsolute, join } from "node:path"
 import { z } from "zod"
 import { resolveExecutable } from "../../base/executable.js"
 import { probeOpenFiles } from "../open-files-probe.js"
@@ -11,6 +11,7 @@ import type {
   ProviderProcessProbe,
 } from "../../threads/index.js"
 import { onWindows } from "../../base/platform.js"
+import { parentOfAncestor } from "../../base/path-style.js"
 
 const run = hostCommand
 const MAX_REGISTRY_ENTRY_BYTES = 64 * 1024
@@ -104,9 +105,8 @@ export function claudeProcessProbeFor(home = homedir()): ProviderProcessProbe {
     pollIntervalMs: 5_000,
     staleAfterMs: 15_000,
     async probe(signal, target) {
-      const marker = target?.path.lastIndexOf("/projects/") ?? -1
-      const configRoot = target && marker > 0 ? target.path.slice(0, marker) : join(home, ".claude")
-      if (target && marker < 0) return { kind: "unavailable", reason: "unsupported" }
+      const configRoot = target ? parentOfAncestor(target.path, "projects") : join(home, ".claude")
+      if (!configRoot || !isAbsolute(configRoot)) return { kind: "unavailable", reason: "unsupported" }
       let registered: ProviderActivitySession[] | null
       try {
         registered = await registrySessionsRoot(configRoot, signal)

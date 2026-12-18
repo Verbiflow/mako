@@ -6,9 +6,10 @@ import type { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdi
 import { errorMessage } from "../base/error-message.js"
 import { heavy } from "../base/heavy-packages.js"
 import { hostLog } from "../base/host-log.js"
-import { isMakoExternal } from "../contracts/mcp-reach.js"
+import { conversationServer, isMakoExternal } from "../contracts/mcp-reach.js"
 import type { McpListServer } from "../contracts/mcp-skills-integrations.js"
 import { throughMako, type McpList } from "./mcp-list.js"
+import { deviceTools } from "./device-mcp.js"
 import type { McpOAuth } from "./mcp-oauth.js"
 
 /**
@@ -27,7 +28,7 @@ const RETURNED = ["content-type", "mcp-session-id", "mcp-protocol-version"] as c
 const NOT_THROUGH_MAKO = -32601
 
 /** One list of servers a conversation reaches through Mako: Mako's own, or its Thread's (`ThreadServers`). */
-export type ServedList = Pick<McpList, "listed" | "served" | "values" | "signInKey">
+export type ServedList = Pick<McpList, "listed" | "served" | "values" | "signInKey"> & Partial<Pick<McpList, "enrollment">>
 
 export interface McpProxyDeps {
   list: ServedList
@@ -37,7 +38,7 @@ export interface McpProxyDeps {
   cwd(conversationId: string): string | undefined
   fetch?: typeof fetch
   /** The sign-ins of servers that ask for one (`McpOAuth`), and the person's card when one isn't there (`McpTool.askSignIn`). */
-  oauth?: Pick<McpOAuth, "token" | "unauthorized" | "callback">
+  oauth?: Pick<McpOAuth, "token" | "unauthorized" | "callback"> & Partial<Pick<McpOAuth, "deviceToken" | "deviceLogin">>
   signInNeeded?(conversationId: string, server: string, thread: boolean): void
   /** A cloud machine's host: what a server waits on (a value, a sign-in) lives on the person's device, and a client hears so. */
   onMachine?: boolean
@@ -53,11 +54,17 @@ interface Running {
 
 export class McpProxy {
   readonly #deps: McpProxyDeps
+  /** A running grant cannot follow a server name into a different account. */
+  readonly #enrollments = new Map<string, ServedList["enrollment"]>()
   /** By grant, then server name. */
   readonly #running = new Map<string, Map<string, Promise<Running>>>()
 
   constructor(deps: McpProxyDeps) {
     this.#deps = deps
+  }
+
+  deviceTools() {
+    return deviceTools(this.#deps)
   }
 
   /**
@@ -66,11 +73,12 @@ export class McpProxy {
    * wait for a slow one (Grok) would leave it unconnected for the turn.
    */
   open(grant: string, conversationId: string): string[] {
+    this.#enrollments.set(grant, this.#deps.list.enrollment)
     // A Thread's own servers all go through here, with values or without: none is projected into a harness's config.
     const own = this.#deps.threadList?.(conversationId)
     // Mako's remote server for outside agents never reaches a Thread, under any name (`isMakoExternal`).
     const served = [...(own?.now().filter((server) => server.enabled).map((server) => ({ server, list: own })) ?? []), ...this.#deps.list.served(this.#deps.cwd(conversationId)).map((server) => ({ server, list: this.#deps.list }))]
-      .filter(({ server }) => !isMakoExternal({ name: server.name, url: server.transport === "stdio" ? undefined : server.url }))
+      .filter(({ server }) => !conversationServer(server.name) && !isMakoExternal({ name: server.name, url: server.transport === "stdio" ? undefined : server.url }))
     for (const { server, list } of served) if (server.transport === "stdio") void this.#start(grant, conversationId, server, list).catch(() => undefined)
     return [...new Set(served.map(({ server }) => server.name))]
   }
@@ -91,7 +99,7 @@ export class McpProxy {
    */
   async handle(grant: string, conversationId: string, name: string, request: IncomingMessage, response: ServerResponse, body: string, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
     const found = await this.#find(conversationId, name)
-    if (!found) {
+    if (!found || signal.aborted || conversationServer(name) || !this.#enrollments.has(grant) || (found.list === this.#deps.list && this.#enrollments.get(grant) !== found.list.enrollment)) {
       response.writeHead(404).end()
       return
     }
@@ -108,6 +116,7 @@ export class McpProxy {
 
   /** Stops every stdio server a grant started. */
   close(grant: string): void {
+    this.#enrollments.delete(grant)
     const running = this.#running.get(grant)
     if (!running) return
     this.#running.delete(grant)
@@ -115,6 +124,7 @@ export class McpProxy {
   }
 
   async #http(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "http" | "sse" }>, list: ServedList, request: IncomingMessage, response: ServerResponse, body: string, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
+    const key = list.signInKey(server.name)
     const values = await list.values(server, leaseOf(grant, conversationId, server))
     if ("missing" in values) {
       answerMissing(response, message, server.name, values.missing, this.#deps.onMachine)
@@ -128,19 +138,21 @@ export class McpProxy {
     for (const [header, value] of Object.entries(values.values)) headers.set(header, value)
     // A server that signs in: the host sets its token, refreshed as needed; without one the person is asked to sign in.
     const oauth = server.auth === "oauth" ? this.#deps.oauth : undefined
-    const key = list.signInKey(server.name)
     const own = list !== this.#deps.list
+    const sent = await oauth?.token(key)
     if (oauth) {
-      const token = await oauth.token(key)
-      if (!token) return this.#needsSignIn(conversationId, server.name, own, response, message)
-      headers.set("authorization", `Bearer ${token}`)
+      if (!sent) return this.#needsSignIn(conversationId, server.name, own, response, message)
+      headers.set("authorization", `Bearer ${sent.token}`)
     }
     const method = request.method === "DELETE" ? "DELETE" : "POST"
-    const send = () => (this.#deps.fetch ?? fetch)(server.url, { method, headers, ...(method === "POST" && { body }), signal, redirect: "error" })
+    const send = () => {
+      signal.throwIfAborted()
+      return (this.#deps.fetch ?? fetch)(server.url, { method, headers, ...(method === "POST" && { body }), signal, redirect: "error" })
+    }
     let upstream = await send()
-    if (oauth && upstream.status === 401) {
+    if (oauth && sent && upstream.status === 401) {
       await upstream.body?.cancel().catch(() => undefined)
-      const token = await oauth.unauthorized(key, server.url)
+      const token = await oauth.unauthorized(key, server.url, sent)
       if (!token) return this.#needsSignIn(conversationId, server.name, own, response, message)
       headers.set("authorization", `Bearer ${token}`)
       upstream = await send()
@@ -192,6 +204,7 @@ export class McpProxy {
     const initializing = "method" in message && message.method === "initialize"
     // A client that starts over (a second `initialize`) gets a new process: a server answers `initialize` once.
     if (initializing && (await this.#running.get(grant)?.get(server.name)?.catch(() => undefined))?.initialized) this.#stop(grant, server.name)
+    signal.throwIfAborted()
     let running: Running
     try {
       running = await this.#start(grant, conversationId, server, list)
@@ -202,6 +215,7 @@ export class McpProxy {
       }
       throw error
     }
+    signal.throwIfAborted()
     if (!("method" in message) || !("id" in message)) {
       await running.transport.send(message)
       response.writeHead(202).end()
@@ -245,6 +259,7 @@ export class McpProxy {
       transport.onclose = () => {
         if (servers.get(server.name) === started) servers.delete(server.name)
       }
+      if (this.#running.get(grant) !== servers) throw new Error("This task grant is no longer active")
       await transport.start()
       hostLog("tools", "started a server on Mako's list", { server: server.name, conversation: conversationId })
       return running

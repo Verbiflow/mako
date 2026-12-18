@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { MethodTable } from "../base/methods.js"
@@ -38,6 +39,7 @@ import {
   type AutomationDefinition,
   type AutomationDiffEntry,
   type AutomationDraft,
+  type AutomationElsewhere,
   type AutomationLocal,
   type AutomationProjectReading,
   type AutomationProposal,
@@ -48,6 +50,7 @@ import {
   type AutomationRunUsage,
   type AutomationHook,
   type AutomationsReading,
+  type AutomationSwitched,
   type AutomationTemplate,
   type AutomationTrigger,
   type AutomationView,
@@ -56,21 +59,20 @@ import {
 import { ForwardedOutcomeSchema, PROPOSAL_TTL_MS, type ForwardedOutcome, type ProposalChange } from "../contracts/config-proposals.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import { GOAL_OBJECTIVE_LIMIT, goalTokens } from "../contracts/live-goals.js"
-import { CloudRunStartSchema, dataMarker, eventMarker, untrustedDataText, untrustedEventText, type CloudRun, type CloudRunStart, type CloudRunStarted } from "@mako/protocol/automations-cloud"
+import { CloudRunStartSchema, dataMarker, eventMarker, untrustedDataText, untrustedEventText, type AutomationSwitch, type CloudRun, type CloudRunStart, type CloudRunStarted, type StandingSwitch } from "@mako/protocol/automations-cloud"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { readAutomationFile, writeAutomationFile, type AutomationFileReading } from "./automation-file.js"
 import { shippedWidens } from "./automation-defaults.js"
 import type { UserAutomationReading } from "./user-automations.js"
 import type { AutomationStore } from "./automation-store.js"
-import { AUTOMATION_TEMPLATES } from "./automation-templates.js"
 import { ConfigProposals } from "../base/config-proposals.js"
 import { localWords } from "@mako/protocol/computer-words"
 
 /**
  * Automations: stored `agents_start`s and what starts them (`contracts/automations.ts`).
  *
- * The definitions are the project's file; on/off, next runs, run records and proposals are this Mac's
- * (`AutomationStore`). It serves every project a window has open and every one with an automation on, not only the
+ * The definitions are the project's file; next runs, run records and proposals are this Mac's (`AutomationStore`). On
+ * or off is one switch for the person's whole account, mirrored here (`mirror`, `AutomationCloud`). It serves every project a window has open and every one with an automation on, not only the
  * one in front: the scheduler ticks over all of them (`AutomationScheduler`, `HostJobs` here; the cloud account's
  * Durable Object in a later slice).
  *
@@ -117,7 +119,7 @@ export type AutomationThreadReading =
    * goes on, and its timeout, a cap on a turn at work, doesn't stop a Thread that waits; the wait's own horizon ends it.
    */
   | { state: "waiting"; on: string }
-  | { state: "ended"; status: Exclude<ReportStatus, "progress">; summary: string }
+  | { state: "ended"; status: Exclude<ReportStatus, "progress">; summary: string; cancelled?: boolean }
   /** Not on this host now (not loaded, or another place's): the timeout still applies. */
   | { state: "unknown" }
 
@@ -142,6 +144,7 @@ export interface AutomationClaims {
  * where the person said to run it (`place`: this device, or the cloud). Offered, it runs here, whatever place it names.
  */
 export interface AutomationOffer {
+  external?: AutomationRun["external"]
   event?: unknown
   place?: "here" | "cloud"
 }
@@ -179,8 +182,9 @@ export interface AutomationsDeps {
    * the Apex its `to` gave it to). `to`: where `to` sent it, or why it stayed a Thread of its own.
    */
   startThread(launch: AutomationLaunch): Promise<{ thread?: string; place?: string; conversation?: string; to?: AutomationRun["to"] }>
-  threadOf(conversation: string, request: string): AutomationThreadReading
-  stopThread(conversation: string): Promise<void>
+  externalTurn?(owner: string, key: string): { conversation: string; request: string } | undefined
+  threadOf(conversation: string, request: string, exact?: boolean): AutomationThreadReading
+  stopThread(conversation: string, request?: string): Promise<void>
   runGate(project: string, command: string, timeoutMs: number): Promise<GateOutcome>
   /** The project's HEAD, its branch and the commit's subject; undefined outside a repository. */
   head(project: string): Promise<{ head: string; branch?: string; subject?: string } | undefined>
@@ -225,6 +229,11 @@ export interface AutomationsDeps {
    * admitted since `since`, the run's message `request` first, unless the person wrote among them. How many it folded.
    */
   fold?(conversation: string, since: number, request: string): Promise<number>
+  /**
+   * Sets the switch of an automation whose definition is on another of the account's devices
+   * (`AutomationCloud.switchElsewhere`), once this device is signed in.
+   */
+  switches?(): { switchElsewhere(key: string, id: string, on: boolean): Promise<void> } | undefined
   /** The account's webhooks (`AutomationCloud.hook`), once this Mac is signed in to one with the cloud. */
   hooks?(): { hook(name: string, provider?: AutomationHook["provider"], rotate?: boolean, secret?: string): Promise<AutomationHook> } | undefined
   now?(): number
@@ -281,6 +290,11 @@ export function automationUuid(name: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-${((Number.parseInt(hex[16] ?? "0", 16) & 0x3) | 0x8).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
 }
 
+/** Older builds named the conversation itself this way. Now it only names a slot in this host's store. */
+export function standingKey(project: string, id: string): string {
+  return automationUuid(`${project}\0${id}\0standing`)
+}
+
 /** A schedule occurrence's name: the contract's, shared with the cloud. */
 export const slotName = scheduleOccurrence
 
@@ -321,6 +335,8 @@ export class Automations {
   /** What this Mac kept is read and the schedule started: `start` waits on nothing more. */
   #loaded = false
   readonly #proposals: ConfigProposals<AutomationProposal>
+  /** The account's automations whose definitions are only on other devices, as last read. */
+  #elsewhere: AutomationElsewhere[] = []
   /** Proposals being applied now: their own decision settles them, never `#settleOnAlready`. */
   readonly #applying = new Set<string>()
 
@@ -394,6 +410,19 @@ export class Automations {
     return [...new Set([...(this.#deps.user ? [USER_AUTOMATIONS] : []), ...open, ...kept])]
   }
 
+  /**
+   * Every project the person ever turned an automation on in, beside those served: what the list shows, so one that's
+   * off stays there to turn on again, and what mirrors the account's switches (`AutomationCloud`).
+   */
+  known(): string[] {
+    const store = this.#deps.store
+    const kept = store.projects().filter((project) => store.ids(project).some((id) => {
+      const local = store.local(project, id)
+      return local.approved !== undefined || local.switched !== undefined
+    }))
+    return [...new Set([...this.projects(), ...kept])]
+  }
+
   async #file(project: string): Promise<AutomationFileReading> {
     if (isUserAutomations(project)) return this.#userFile()
     const cached = this.#files.get(project)
@@ -410,7 +439,7 @@ export class Automations {
    */
   async #userFile(): Promise<UserAutomationReading> {
     const user = this.#deps.user
-    if (!user) return { exists: false, definitions: [], legacy: false, kept: [], skipped: [], shipped: new Set(), edited: new Set(), seen: new Set(), intros: new Map() }
+    if (!user) return { exists: false, definitions: [], legacy: false, kept: [], skipped: [], shipped: new Set(), edited: new Set(), seen: new Set(), intros: new Map(), startOff: new Set() }
     const reading = await user.read()
     const store = this.#deps.store
     const fresh: string[] = []
@@ -419,9 +448,11 @@ export class Automations {
       const local = store.local(USER_AUTOMATIONS, definition.id)
       const now = this.#now()
       if (!reading.seen.has(definition.id)) {
-        store.setLocal(USER_AUTOMATIONS, definition.id, { ...approve(local, definition), enabled: true, paused: undefined, failures: 0, enabledAt: now, scheduledThrough: now, nextRunAt: this.#nextRun(definition, now) })
+        // One that starts off is approved as shipped and left off: the person's switch turns it on with no review.
+        if (reading.startOff.has(definition.id)) store.setLocal(USER_AUTOMATIONS, definition.id, { ...approve(local, definition), enabled: false, switched: { at: now, by: "default", pending: true } })
+        else store.setLocal(USER_AUTOMATIONS, definition.id, { ...approve(local, definition), enabled: true, paused: undefined, failures: 0, enabledAt: now, scheduledThrough: now, nextRunAt: this.#nextRun(definition, now), switched: { at: now, by: "default", pending: true } })
         fresh.push(definition.id)
-        hostLog("automations", "a shipped default turned on", { automation: definition.id })
+        hostLog("automations", reading.startOff.has(definition.id) ? "a shipped default approved, off" : "a shipped default turned on", { automation: definition.id })
         continue
       }
       if (isApproved(local, automationFingerprint(definition))) continue
@@ -450,8 +481,11 @@ export class Automations {
 
   async read(project?: string): Promise<AutomationsReading> {
     await this.start()
-    const projects = project === undefined ? this.projects() : [project]
-    return { projects: await Promise.all(projects.map((each) => this.reading(each))) }
+    if (project !== undefined) return { projects: [await this.reading(project)] }
+    const served = new Set(this.projects())
+    const readings = await Promise.all(this.known().map((each) => this.reading(each)))
+    // One that isn't served is listed for its automations alone: a folder since deleted has none, and isn't.
+    return { projects: readings.filter((reading) => served.has(reading.project) || reading.automations.length > 0), elsewhere: this.#elsewhere }
   }
 
   async reading(project: string): Promise<AutomationProjectReading> {
@@ -523,8 +557,9 @@ export class Automations {
     return ids.flatMap((each) => store.runs(project, each)).sort((a, b) => b.at - a.at).slice(0, Math.max(1, Math.min(limit, 500)))
   }
 
-  templates(): AutomationTemplate[] {
-    return AUTOMATION_TEMPLATES
+  /** The starting points Automations offers: read when it lists them, not as the host starts. */
+  async templates(): Promise<AutomationTemplate[]> {
+    return (await import("./automation-templates.js")).AUTOMATION_TEMPLATES
   }
 
   /** The run a Thread is, by its conversation, however old: for its "Run of <name>" line. */
@@ -633,20 +668,22 @@ export class Automations {
     }
     const local = store.local(project, definition.id)
     const fingerprint = automationFingerprint(definition)
-    if (local.enabled && !isApproved(local, fingerprint) && (clean || approveAs === fingerprint)) store.setLocal(project, definition.id, { ...approve(local, definition), nextRunAt: this.#nextRun(definition, this.#now()) })
+    if (local.enabled && !isApproved(local, fingerprint) && (clean || approveAs === fingerprint)) store.setLocal(project, definition.id, this.#decided({ ...approve(local, definition), nextRunAt: this.#nextRun(definition, this.#now()) }))
     return this.#changed(project)
   }
 
   async remove(project: string, id: string): Promise<AutomationProjectReading> {
     // A default Mako ships stays listed, so no later release turns it on again: off is how it goes.
     if (isUserAutomations(project) && (await this.#userFile()).shipped.has(id)) return this.setEnabled(project, id, false)
+    const name = (await this.#definition(project, id))?.name ?? id
     await this.#write(project, (definitions) => definitions.filter((each) => each.id !== id))
-    this.#deps.store.setLocal(project, id, { ...this.#deps.store.local(project, id), enabled: false })
+    const decided = this.#decided({ ...this.#deps.store.local(project, id), enabled: false })
+    this.#deps.store.setLocal(project, id, { ...decided, switched: { ...decided.switched!, gone: { name } } })
     return this.#changed(project)
   }
 
   /**
-   * On or off. On approves the definition as it stands now and clears a pause: at once the first time, and after an
+   * On or off, for every device of the account: decided here, then the account's switch (`AutomationCloud`). On approves the definition as it stands now and clears a pause: at once the first time, and after an
    * earlier approval only with `approve`, the fingerprint of what the file says now, given once the person saw what
    * changed since. Off passes over what was queued.
    */
@@ -663,10 +700,112 @@ export class Automations {
     const now = this.#now()
     if (!enabled) this.#dropQueued(project, id, "It was turned off before its turn.")
     store.setLocal(project, id, enabled
-      ? { ...approve(local, definition), enabled: true, paused: undefined, failures: 0, enabledAt: now, scheduledThrough: now, nextRunAt: this.#nextRun(definition, now) }
-      : { ...local, enabled: false, nextRunAt: undefined })
+      ? this.#decided({ ...approve(local, definition), enabled: true, paused: undefined, failures: 0, enabledAt: now, scheduledThrough: now, nextRunAt: this.#nextRun(definition, now) })
+      : this.#decided({ ...local, enabled: false, nextRunAt: undefined }))
     hostLog("automations", enabled ? "turned on" : "turned off", { automation: id })
     return this.#changed(project)
+  }
+
+  /** Decided here now: what the account's one switch is to say (`AutomationCloud.sync`). Never earlier than what stood. */
+  #decided(local: AutomationLocal): AutomationLocal {
+    const at = Math.max(this.#now(), (local.switched?.at ?? 0) + 1)
+    return { ...local, switched: { ...local.switched, at, by: "decision", pending: true, gone: undefined, waiting: undefined } }
+  }
+
+  /**
+   * What this device has to tell the account of an automation's switch. One from before switches were shared tells what
+   * it had (`kept`). Undefined: the person never turned it on here, so there's nothing to say.
+   */
+  switchOf(view: Pick<AutomationView, "local" | "definition">): { pending: boolean; say: Omit<AutomationSwitch, "project" | "here" | "device"> } | undefined {
+    const { local, definition } = view
+    if (!local.switched && !local.enabled && local.approved === undefined) return undefined
+    const { at, by, pending } = local.switched ?? { at: local.enabledAt ?? 0, by: "kept" as const, pending: true }
+    return {
+      pending: pending === true,
+      say: { id: definition.id, name: definition.name, on: local.enabled, at, by, ...(local.approved !== undefined && { fingerprint: local.approved }), ...(local.enabled && local.paused?.kind === "failures" && { paused: { reason: local.paused.reason, at: local.paused.at } }) },
+    }
+  }
+
+  /** Automations deleted here that the account hasn't heard of yet. */
+  goneFrom(project: string): Array<{ id: string; say: Omit<AutomationSwitch, "project" | "here" | "device"> }> {
+    const store = this.#deps.store
+    return store.ids(project).flatMap((id) => {
+      const switched = store.local(project, id).switched
+      return switched?.gone && switched.pending ? [{ id, say: { id, name: switched.gone.name, on: false, at: switched.at, by: switched.by, gone: true as const } }] : []
+    })
+  }
+
+  /** A deleted automation's switch is the account's now: nothing of it is kept here. */
+  async goneHeard(project: string, id: string): Promise<void> {
+    this.#deps.store.setLocal(project, id, { ...this.#deps.store.local(project, id), switched: undefined })
+    await this.#deps.store.save()
+  }
+
+  /**
+   * The account's switch, mirrored here: on or off, paused, who runs it, and the approval of the same definition the
+   * person gave on another device. `sent`: it answers what this device told it at that time. A decision made here since
+   * then stands until the account hears it.
+   */
+  async mirror(project: string, id: string, standing: StandingSwitch, place: Pick<AutomationSwitched, "home" | "copyOf">, sent?: number): Promise<void> {
+    const store = this.#deps.store
+    const definition = await this.#definition(project, id)
+    if (!definition) return
+    const local = store.local(project, id)
+    if (local.switched?.pending && local.switched.at !== sent) return
+    const now = this.#now()
+    const switched: AutomationSwitched = { at: standing.at, by: standing.by, ...place }
+    let next: AutomationLocal = { ...local, switched }
+    if (standing.on && standing.fingerprint === automationFingerprint(definition) && !isApproved(local, standing.fingerprint)) next = approve(next, definition)
+    if (standing.on !== local.enabled) {
+      next = standing.on
+        ? { ...next, enabled: true, paused: undefined, failures: 0, enabledAt: standing.at, scheduledThrough: now, nextRunAt: this.#nextRun(definition, now) }
+        : { ...next, enabled: false, nextRunAt: undefined, cloudIssue: undefined }
+      hostLog("automations", standing.on ? "turned on from the account" : "turned off from the account", { automation: id })
+    }
+    if (standing.on && standing.paused && !next.paused) next = { ...next, paused: { kind: "failures", reason: standing.paused.reason, at: standing.paused.at } }
+    // Turned on again elsewhere after it paused: the newer decision says no pause.
+    else if (standing.on && !standing.paused && next.paused?.kind === "failures") next = { ...next, paused: undefined, failures: 0 }
+    if (isDeepStrictEqual(compact(next), compact(local))) return
+    if (!next.enabled || next.paused) this.#dropQueued(project, id, next.enabled ? "It was paused before its turn." : "It was turned off before its turn.")
+    store.setLocal(project, id, next)
+    await this.#changed(project)
+  }
+
+  /** The account couldn't be reached with a decision made here: its row says its other devices haven't heard. */
+  async switchesWait(): Promise<void> {
+    const store = this.#deps.store
+    for (const project of this.known()) {
+      let waits = false
+      for (const id of store.ids(project)) {
+        const local = store.local(project, id)
+        if (!local.switched?.pending || local.switched.waiting || local.switched.by !== "decision") continue
+        store.setLocal(project, id, { ...local, switched: { ...local.switched, waiting: true } })
+        waits = true
+      }
+      if (!waits) continue
+      await store.save()
+      this.#deps.emit({ type: "automations-changed", reading: await this.reading(project) })
+    }
+  }
+
+  /** The account's automations on other devices, as it last said. */
+  setElsewhere(elsewhere: AutomationElsewhere[]): void {
+    if (isDeepStrictEqual(elsewhere, this.#elsewhere)) return
+    this.#elsewhere = elsewhere
+    this.#deps.emit({ type: "automations-elsewhere", elsewhere })
+  }
+
+  elsewhere(): AutomationElsewhere[] {
+    return this.#elsewhere
+  }
+
+  /** The switch of one whose definition is only on another device, set in the account. */
+  async setElsewhereEnabled(key: string, id: string, enabled: boolean): Promise<AutomationElsewhere[]> {
+    await this.start()
+    const switches = this.#deps.switches?.()
+    if (!switches) throw new Error("It's on another of your devices: sign in to Mako to turn it on or off from here.")
+    await switches.switchElsewhere(key, id, enabled)
+    return this.#elsewhere
   }
 
   /**
@@ -684,7 +823,8 @@ export class Automations {
       const never = approvedDefinitionOf(local) === undefined
       if (cause.kind !== "person") return { refused: `${definition.name} runs only as the person approved it, and its definition ${never ? "was never approved" : "changed since they did"}. Ask them to review it in Automations.` }
       if (approveAs !== fingerprint) return { refused: `${definition.name} ${never ? "hasn't been approved yet" : "changed since you approved it"}: review it, then run it.` }
-      this.#deps.store.setLocal(project, id, { ...approve(local, definition), ...(local.paused?.kind === "changed" && { paused: undefined }) })
+      const approved = approve(local, definition)
+      this.#deps.store.setLocal(project, id, local.enabled ? this.#decided(approved) : approved)
       await this.#changed(project)
     }
     const occurrence = `now-${createHash("sha256").update(clientKey).digest("hex").slice(0, 16)}`
@@ -774,7 +914,33 @@ export class Automations {
       await claims?.decline(project, asRun, !definition ? localWords("It isn't in the project's file on its Mac now.") : !local.enabled ? localWords("It's off on its Mac now.") : local.paused ? localWords("It's paused on its Mac.") : localWords("Its definition isn't one the person approved on its Mac.")).catch(() => undefined)
       return undefined
     }
+    const request = cloudRun.external
+    const address = definition.address
+    if (address || request) {
+      if (!request || !address || !local.cloudRegistered || !claims || cloudRun.status !== "offered" || request.work !== "accepted" ||
+          cause.kind !== "event" || cause.source !== address.service || request.service !== address.service ||
+          request.installation !== address.installation || request.scope !== address.scope || !address.actors.includes(request.actor) ||
+          (request.owner !== address.apex && !address.delegates?.includes(request.owner)) || cloudRun.fingerprint !== automationFingerprint(definition) ||
+          cloudRun.clientKey !== automationClientKey(definition.id, cloudRun.occurrence)) return
+      return this.fire(project, definition, cause, cloudRun.occurrence, { event: cloudRun.event, external: { request, seq: cloudRun.seq } })
+    }
     return this.fire(project, definition, cause, cloudRun.occurrence, { event: cloudRun.event })
+  }
+
+  /** Apply only this execution's newer account row. A Stop never goes to another turn in the same Fin. */
+  async externalUpdate(project: string, row: CloudRun): Promise<void> {
+    const request = row.external
+    if (!request) return
+    await this.#inTurn(project, row.automation, async () => {
+      const run = this.#deps.store.run(project, row.automation, row.occurrence)
+      const held = run?.external
+      if (!run || !held || held.seq >= row.seq || held.request.id !== request.id || held.request.account !== request.account ||
+          run.approved !== row.fingerprint || run.clientKey !== row.clientKey || (request.executor && run.to?.apex && request.executor !== run.to.apex)) return
+      if (request.turn && (request.turn.conversation !== run.thread?.conversation || request.turn.request !== run.thread.request)) return
+      const stop = request.work === "stopping" && !held.stopSent && run.status === "fired" && run.thread
+      await this.#record({ ...run, external: { ...held, seq: row.seq, request, ...(stop && { stopSent: true }) } })
+      if (stop) await this.#deps.stopThread(stop.conversation, stop.request)
+    })
   }
 
   /**
@@ -817,7 +983,7 @@ export class Automations {
       return kept
     }
     const now = this.#now()
-    const base: AutomationRun = { occurrence, automation: id, project, clientKey: automationClientKey(id, occurrence), cause, status: "fired", at: now, approved: automationFingerprint(definition), ...(checkout && { checkout }) }
+    const base: AutomationRun = { ...(offer?.external && { external: offer.external }), occurrence, automation: id, project, clientKey: automationClientKey(id, occurrence), cause, status: "fired", at: now, approved: automationFingerprint(definition), ...(checkout && { checkout }) }
     const runs = store.runs(project, id)
     const limit = definition.limits.maxRunsPerDay
     if (limit !== undefined && runs.filter((run) => COUNTED.has(run.status) && run.at > now - DAY_MS).length >= limit)
@@ -860,7 +1026,7 @@ export class Automations {
    * occurrence stays open for the cloud's own offer.
    */
   async #claim(project: string, definition: AutomationDefinition, run: AutomationRun): Promise<AutomationRun | undefined> {
-    if (!this.#claimable(project, definition, run.cause)) return undefined
+    if (!run.external && !this.#claimable(project, definition, run.cause)) return undefined
     const claims = this.#deps.claims?.()
     if (!claims) return { ...run, status: "skipped", why: localWords("This Mac isn't signed in to the cloud account it registered this automation with, so it can't claim this run.") }
     const answer = await claims.claim(project, run).catch((error: Error) => ({ unreachable: error.message }))
@@ -911,17 +1077,24 @@ export class Automations {
     return this.#claimThenLaunch(project, definition, { ...base, ...(gate && { gate }) }, offer)
   }
 
-  async #claimThenLaunch(project: string, definition: AutomationDefinition, run: AutomationRun, offer?: AutomationOffer): Promise<AutomationRun> {
-    const held = await this.#claim(project, definition, run)
+  async #claimThenLaunch(project: string, definition: AutomationDefinition, base: AutomationRun, offer?: AutomationOffer): Promise<AutomationRun> {
+    const turn = base.external && this.#deps.externalTurn?.(base.external.request.owner, base.clientKey)
+    if (base.external && !turn)
+      return this.#passOver(offer, { ...base, status: "skipped", why: "The approved Apex is unavailable here." })
+    const held = await this.#claim(project, definition, base)
     if (held) return held
-    return this.#launch(project, definition, run, offer)
-  }
-
-  async #launch(project: string, definition: AutomationDefinition, base: AutomationRun, offer?: AutomationOffer): Promise<AutomationRun> {
+    if (turn) {
+      // Keep the same reserved turn even if the Apex or its approval changes while the claim is in flight.
+      const current = await this.#definition(project, base.automation)
+      const local = this.#deps.store.local(project, base.automation)
+      if (!current || !local.enabled || local.paused || !local.cloudRegistered || automationFingerprint(current) !== base.approved || local.approved !== base.approved)
+        return this.#failedToStart({ ...base, thread: turn }, "This address is no longer approved here.")
+    }
     const now = this.#now()
     const standing = definition.thread === "standing"
-    const conversationId = automationUuid(standing ? `${project}\0${definition.id}\0standing` : `${project}\0${base.clientKey}`)
-    const requestId = automationUuid(`${project}\0${base.clientKey}\0prompt`)
+    const binding = standing ? this.#deps.store.standing(project, definition.id, standingKey(project, definition.id)) : undefined
+    const conversationId = turn?.conversation ?? binding?.conversation ?? automationUuid(`${project}\0${base.clientKey}`)
+    const requestId = turn?.request ?? automationUuid(`${project}\0${base.clientKey}\0prompt`)
     const template = definition.start.workspace?.branch
     const timezone = definition.triggers.find((trigger): trigger is ScheduleTrigger => trigger.kind === "schedule")?.timezone
     // A pull request's checkout works on its branch; a template names one per run.
@@ -932,7 +1105,8 @@ export class Automations {
     const cloud = offer?.place === "cloud" || (offer === undefined && definition.start.place === "cloud")
     // Kept before its Thread starts: a host that stops between the two starts the same Thread again (`#recover`).
     const run: AutomationRun = { ...base, status: "fired", startedAt: now, thread: { conversation: conversationId, request: requestId, ...(branch && { branch }), ...(cloud && { place: "cloud" }) } }
-    await this.#record(run)
+    if (binding) binding.prepared = requestId
+    await this.#record(run, standing)
     return this.#startThread(project, definition, run, offer)
   }
 
@@ -958,6 +1132,14 @@ export class Automations {
         }
       }
       const grants = gateGrants(project, run)
+      // Only an explicitly prepared standing run is safe to recover. Cross this boundary before
+      // routing or submitting, either of which can have taken effect even if its answer was lost.
+      if (definition.thread === "standing") {
+        const binding = store.standing(project, definition.id, standingKey(project, definition.id))
+        if (binding.prepared !== thread.request || binding.conversation !== thread.conversation) return run
+        delete binding.prepared
+        await store.save(true)
+      }
       const started = await this.#deps.startThread({
         project,
         definition,
@@ -975,16 +1157,17 @@ export class Automations {
       return this.#record({ ...now, ...(started.to && { to: started.to }), thread: { ...thread, ...(started.conversation && { conversation: started.conversation }), ...(started.thread && { thread: started.thread }), ...(started.place && { place: started.place }) } })
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
-      if (error instanceof AutomationNotStartedError) return this.#failedToStart(run, `Its Thread didn't start: ${why}`)
+      const kept = this.#deps.store.run(project, definition.id, run.occurrence) ?? run
+      if (error instanceof AutomationNotStartedError) return this.#failedToStart(kept, `Its Thread didn't start: ${why}`)
       // Something may have started: the run stays fired, and its timeout or its Thread's end settles it.
       hostWarn("automations", "a run's start failed after it may have begun", { automation: definition.id, occurrence: run.occurrence, error: why })
-      return run
+      return kept
     }
   }
 
-  async #record(run: AutomationRun): Promise<AutomationRun> {
+  async #record(run: AutomationRun, required = false): Promise<AutomationRun> {
     this.#deps.store.putRun(run)
-    await this.#deps.store.save()
+    await this.#deps.store.save(required)
     this.#deps.emit({ type: "automation-run", run })
     if (run.status !== "fired") hostLog("automations", "run recorded", { automation: run.automation, occurrence: run.occurrence, status: run.status, ...(run.why && { why: run.why.slice(0, 200) }) })
     return run
@@ -1005,7 +1188,9 @@ export class Automations {
     const paused = local.enabled && failures >= AUTOMATION_PAUSE_AFTER_FAILURES
       ? { kind: "failures" as const, reason: `Paused after ${failures} failed runs in a row. The last: ${why}`.slice(0, 1000), at: this.#now() }
       : local.paused
-    store.setLocal(project, id, { ...local, failures, ...(paused && { paused }) })
+    const next: AutomationLocal = { ...local, failures, ...(paused && { paused }) }
+    // Paused everywhere: another device taking over would only fail the same way.
+    store.setLocal(project, id, paused && !local.paused ? this.#decided(next) : next)
     if (paused && !local.paused) {
       hostWarn("automations", "paused after failures", { automation: id, failures })
       this.#dropQueued(project, id, "It was paused before its turn.")
@@ -1122,11 +1307,15 @@ export class Automations {
   }
 
   async #settle(run: AutomationRun): Promise<void> {
-    const reading = this.#deps.threadOf(run.thread!.conversation, run.thread!.request)
+    const reading = this.#deps.threadOf(run.thread!.conversation, run.thread!.request, !!run.external)
     if (reading.state !== "ended") return
     await this.#inTurn(run.project, run.automation, async () => {
       const now = this.#deps.store.run(run.project, run.automation, run.occurrence)
       if (now?.status !== "fired") return
+      if (now.external && reading.cancelled) {
+        await this.#record({ ...now, status: "skipped", endedAt: this.#now(), why: "The Fin stopped." })
+        return
+      }
       const failed = reading.status === "failed"
       const thread = now.thread!
       const usage = this.#deps.usageOf?.(thread.conversation, thread.request)
@@ -1198,7 +1387,7 @@ export class Automations {
       for (const id of store.ids(project)) {
         const local = store.local(project, id)
         if (present.has(id) || (!local.enabled && local.approved === undefined)) continue
-        store.setLocal(project, id, { enabled: false, failures: 0 })
+        store.setLocal(project, id, { enabled: false, failures: 0, ...(local.switched?.gone && { switched: local.switched }) })
         this.#dropQueued(project, id, "It left the project's file.")
         hostLog("automations", "an automation left its file; what this Mac kept of it is cleared", { automation: id })
         left = true
@@ -1223,8 +1412,8 @@ export class Automations {
 
   /**
    * Fires the latest slot due since the last tick: late (asleep, closed) within its grace (`automationGrace`, by its
-   * cadence), once. A schedule whose preferred place is another device by name is that device's: this one runs a slot
-   * of it only when the account offers it (`offered`), so it never races the device it names.
+   * cadence), once. A schedule another device runs (its home, `runsHere`, or the place it names) is that device's: this
+   * one runs a slot of it only when the account offers it (`offered`), so it never races that device.
    */
   async #schedule(project: string, definition: AutomationDefinition, local: AutomationLocal, now: number): Promise<void> {
     const schedules = definition.triggers.filter((trigger): trigger is ScheduleTrigger => trigger.kind === "schedule")
@@ -1253,7 +1442,7 @@ export class Automations {
     // every 30 s on every idle Mac.
     if (latest !== undefined || missedOld || nextRunAt !== local.nextRunAt) await store.save()
     // Another device's slot is its own to run or miss: this one neither runs nor records it.
-    if (!(await this.#placedHere(definition))) return
+    if (!runsHere(local) || !(await this.#placedHere(definition))) return
     // A missed slot is recorded only when no catch-up runs in its place: the catch-up already says the schedule ran.
     if (latest === undefined) {
       if (missedOld) await this.#missed(project, definition, through, graceStart, automationGrace(definition, now))
@@ -1313,7 +1502,8 @@ export class Automations {
     const definitions = only ? [only] : (await this.#file(project)).definitions.filter((definition) => definition.triggers.some((trigger) => trigger.kind === "commit"))
     const enabled = definitions.filter((definition) => {
       const local = store.local(project, definition.id)
-      return local.enabled && !local.paused && isApproved(local, automationFingerprint(definition))
+      // A commit reaches every device that pulls it: only the one that runs this hears it.
+      return local.enabled && !local.paused && runsHere(local) && isApproved(local, automationFingerprint(definition))
     })
     if (!enabled.length) return
     const read = await this.#deps.head(project).catch(() => undefined)
@@ -1336,7 +1526,7 @@ export class Automations {
     for (const run of this.#deps.store.active()) {
       // A run the cloud holds settles by the cloud's record of it (`recordCloud`), never by this Mac's clock.
       if (run.status !== "fired" || !run.thread || run.cloud) continue
-      const reading = this.#deps.threadOf(run.thread.conversation, run.thread.request)
+      const reading = this.#deps.threadOf(run.thread.conversation, run.thread.request, !!run.external)
       if (reading.state === "ended") {
         await this.#settle(run)
         continue
@@ -1345,8 +1535,19 @@ export class Automations {
       const definition = await this.#definition(run.project, run.automation)
       const timeoutMs = (definition?.limits.timeoutMin ?? 60) * 60_000
       if (now - (run.startedAt ?? run.at) < timeoutMs) continue
-      await this.#deps.stopThread(run.thread.conversation).catch((error: Error) => hostWarn("automations", "a run past its time couldn't be stopped", { conversation: run.thread?.conversation, error: error.message }))
-      const why = `Stopped after ${Math.round(timeoutMs / 60_000)} minutes, its limit.`
+      if (run.external) {
+        // A timeout cannot prove that the Fin stopped. Leave it observable for a late terminal result.
+        await this.#inTurn(run.project, run.automation, async () => {
+          const current = this.#deps.store.run(run.project, run.automation, run.occurrence)
+          if (!current?.external || current.status !== "fired" || current.external.stopSent || !current.thread) return
+          await this.#record({ ...current, external: { ...current.external, stopSent: true } })
+          await this.#deps.stopThread(current.thread.conversation, current.thread.request)
+        })
+        continue
+      }
+      const unconfirmed = reading.state === "unknown" && this.#deps.store.standingRun(run.thread.conversation, run.thread.request)
+      if (!unconfirmed) await this.#deps.stopThread(run.thread.conversation).catch((error: Error) => hostWarn("automations", "a run past its time couldn't be stopped", { conversation: run.thread?.conversation, error: error.message }))
+      const why = unconfirmed ? "The standing Thread never confirmed this run." : `Stopped after ${Math.round(timeoutMs / 60_000)} minutes, its limit.`
       await this.#inTurn(run.project, run.automation, async () => {
         const current = this.#deps.store.run(run.project, run.automation, run.occurrence)
         if (current?.status !== "fired") return
@@ -1364,8 +1565,9 @@ export class Automations {
   async #recover(): Promise<void> {
     await this.#readLegacyLaunches()
     for (const run of this.#deps.store.active()) {
-      if (run.status !== "fired" || !run.thread || run.cloud || this.#deps.threadOf(run.thread.conversation, run.thread.request).state !== "unknown") continue
-      if (run.thread.place && run.thread.place !== "here") continue
+      if (run.status !== "fired" || !run.thread || run.cloud) continue
+      // A missing Fin after a restart is uncertain. Never repeat an external operation or construct a new brief.
+      if (run.external || (run.thread.place && run.thread.place !== "here")) continue
       // Only a start a stopped host may have cut: an older one settles by its Thread's end or its timeout.
       if (this.#now() - (run.startedAt ?? run.at) > RECOVER_WITHIN_MS) continue
       // Started again only from the definition it was started with, while that is still the approved one; the file as
@@ -1376,7 +1578,11 @@ export class Automations {
         hostWarn("automations", "a cut-short run wasn't started again: its definition isn't the approved one now", { automation: run.automation, occurrence: run.occurrence })
         continue
       }
-      void this.#startThread(run.project, definition, run).catch(() => undefined)
+      const standing = definition.thread === "standing"
+      if (standing && this.#deps.store.standing(run.project, run.automation, standingKey(run.project, run.automation)).prepared !== run.thread.request) continue
+      if (this.#deps.threadOf(run.thread.conversation, run.thread.request, standing).state !== "unknown") continue
+      const start = () => this.#startThread(run.project, definition, run)
+      void (standing ? this.#inTurn(run.project, run.automation, start) : start()).catch(() => undefined)
     }
   }
 
@@ -1536,13 +1742,13 @@ export class Automations {
     if (proposal.change === "create") {
       const now = this.#now()
       this.#deps.store.setLocal(project, automation, proposal.startOff
-        ? approve({ enabled: false, failures: 0 }, after)
-        : { ...approve({ enabled: true, failures: 0 }, after), enabledAt: now, scheduledThrough: now, nextRunAt: this.#nextRun(after, now) })
+        ? this.#decided(approve({ enabled: false, failures: 0 }, after))
+        : this.#decided({ ...approve({ enabled: true, failures: 0 }, after), enabledAt: now, scheduledThrough: now, nextRunAt: this.#nextRun(after, now) }))
       hostLog("automations", proposal.startOff ? "a create was approved, off as proposed" : "a create was approved and turned on", { automation })
       return
     }
     const local = this.#deps.store.local(project, automation)
-    this.#deps.store.setLocal(project, automation, { ...approve(local, after), ...(local.enabled && { nextRunAt: this.#nextRun(after, this.#now()) }) })
+    this.#deps.store.setLocal(project, automation, local.enabled ? this.#decided({ ...approve(local, after), nextRunAt: this.#nextRun(after, this.#now()) }) : approve(local, after))
   }
 
   /** A cloud run's start, asked by the account of this cloud Thread's host (`AutomationsDeps.cloudStart`). */
@@ -1613,6 +1819,16 @@ function definitionJson(definition: AutomationDefinition): JsonValue {
 /** `local` approving `definition`: its fingerprint and the definition itself, and a pause for a change cleared. */
 function approve(local: AutomationLocal, definition: AutomationDefinition): AutomationLocal {
   return { ...local, approved: automationFingerprint(definition), approvedDefinition: definitionJson(definition), ...(local.paused?.kind === "changed" && { paused: undefined }) }
+}
+
+/** Whether this device starts its runs itself: it's its home, or nothing says another is. Offered, any device runs one. */
+function runsHere(local: Pick<AutomationLocal, "switched">): boolean {
+  return local.switched?.copyOf === undefined && local.switched?.home?.self !== false
+}
+
+/** Without what's absent, as it's kept: two states that read the same compare the same. */
+function compact(local: AutomationLocal): JsonValue {
+  return JsonSchema.parse(JSON.parse(JSON.stringify(local)))
 }
 
 const CHANGED_REASON = "Its definition changed after you turned it on (a pull, or an edit outside Mako). Turn it on again to run what it says now."
@@ -1760,6 +1976,7 @@ export function declareAutomationMethods(methods: MethodTable, automations: Auto
   methods.handle("mako:automations-save", (project: string, definition: JsonValue, replaces?: string, approve?: string) => automations.save(project, definition, replaces, approve))
   methods.handle("mako:automations-delete", (project: string, id: string) => automations.remove(project, id))
   methods.handle("mako:automations-enabled", (project: string, id: string, enabled: boolean, approve?: string) => automations.setEnabled(project, id, enabled, approve))
+  methods.handle("mako:automations-elsewhere", (key: string, id: string, enabled: boolean) => automations.setElsewhereEnabled(key, id, enabled))
   methods.handle("mako:automations-run-now", (project: string, id: string, clientKey: string, approve?: string) => automations.runNow(project, id, clientKey, { kind: "person" }, approve))
   methods.handle("mako:automations-run-waiting", (project: string, id: string, occurrence: string, place: "here" | "cloud") => automations.runWaiting(project, id, occurrence, place === "cloud" ? "cloud" : "here"))
   methods.handle("mako:automations-decide", (proposal: string, approve: boolean) => automations.decide(proposal, approve, "view"))

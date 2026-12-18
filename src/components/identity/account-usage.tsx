@@ -1,7 +1,7 @@
 import { type ReactNode } from "react"
 import { openAccountRow } from "@/state/account-row"
 import { useMinuteClock } from "@/lib/minute-clock"
-import { CheckIcon, RotateCcwIcon } from "lucide-react"
+import { CheckIcon, ChevronDownIcon, RotateCcwIcon } from "lucide-react"
 import { Action, Chip } from "@/components/ui/kit"
 import { UsageMeter } from "@/components/usage/usage-meter"
 import { HarnessIcon } from "@/components/ui/provider-icon"
@@ -25,6 +25,10 @@ import { cn } from "@/lib/utils"
 import { descriptorFor } from "@/state/descriptors"
 import { useThreads } from "@/state/threads"
 import { useUsageShown } from "@/state/usage-shown"
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu"
+import { prepaidRoom, resetClears, resetOptions, spentWindows } from "@mako/host/contracts/reset-credits"
+import type { ResetCreditOption } from "@/lib/types"
+import { limitTime } from "@/lib/account-health"
 
 /**
  * Plan limits for every account Mako can see, grouped by the harness that
@@ -588,10 +592,12 @@ export function AccountFooter({
   const now = useMinuteClock()
   const spendsCredits = useThreads((state) => descriptorFor(state, account.harness)?.usage.resetCredits.state === "implemented")
   const readsBalance = useThreads((state) => descriptorFor(state, account.harness)?.usage.balance.state === "implemented")
-  const credits = spendsCredits && usage?.status === "ok" ? usage.resetCredits : undefined
+  const credits = spendsCredits && usage?.status === "ok" && (usage.resetCredits?.available ?? 0) > 0 ? usage.resetCredits : undefined
   const notes =
     usage?.status === "ok"
       ? [
+          // Past a limit with prepaid credits left, the agent spends them by itself: the work hasn't stopped.
+          ...(prepaidRoom(usage) && usage.windows.some((window) => window.usedPercent >= 100 && (window.resetsAt === null || window.resetsAt > now)) ? ["On prepaid credits"] : []),
           ...(readsBalance ? (usage.balances ?? []).map(balanceText) : []),
           ...(credits
             ? [density === "menu" ? resetCreditsText({ ...credits, expiresAt: null }) : resetCreditsText(credits)]
@@ -599,7 +605,9 @@ export function AccountFooter({
           readingAgeText(usage.readAt, now),
         ].filter((note) => note !== null)
       : []
-  const reset = spendsCredits && offersReset(usage, now)
+  // Offered whenever the account holds one, at any reading: the person decides when a reset is worth spending.
+  const options = spendsCredits && usage?.status === "ok" ? resetOptions(usage.resetCredits) : []
+  const reset = options.length > 0 && usage?.status === "ok" ? usage : undefined
   if (notes.length === 0 && !reset && !actions) return null
   return (
     <div className={cn("flex min-h-6 items-center gap-3", className)}>
@@ -611,7 +619,7 @@ export function AccountFooter({
       </span>
       {reset || actions ? (
         <span className="relative z-10 flex shrink-0 items-center gap-1">
-          {reset ? <ResetCreditAction account={account} label={label} /> : null}
+          {reset ? <ResetCreditAction account={account} label={label} usage={reset} options={options} now={now} /> : null}
           {actions}
         </span>
       ) : null}
@@ -619,27 +627,53 @@ export function AccountFooter({
   )
 }
 
-/** Worth spending a reset on: a window is nearly out and credits remain. */
-function offersReset(usage: AccountUsage | undefined, now: number): boolean {
-  return usage?.status === "ok" && (usage.resetCredits?.available ?? 0) > 0 &&
-    (bindingWindow(windowsAt(usage.windows, now))?.usedPercent ?? 0) >= 90
-}
-
-function ResetCreditAction({ account, label }: { account: ProviderAccount; label: string }) {
+/**
+ * "Use a reset": the one kind the account holds, or a menu of its kinds (a 5-hour, a weekly, a model's, a full reset),
+ * each saying what it refills. One the provider takes only at a limit waits for one; while resets cool down, none goes.
+ */
+function ResetCreditAction({ account, label, usage, options, now }: { account: ProviderAccount; label: string; usage: Extract<AccountUsage, { status: "ok" }>; options: ResetCreditOption[]; now: number }) {
   const key = usageKey(account.harness, account.name)
   const resetting = useAccounts((state) => state.resetting === key)
   const other = useAccounts((state) => Boolean(state.resetting) && state.resetting !== key)
+  const cooling = usage.resetCredits?.coolingUntil !== undefined && usage.resetCredits.coolingUntil > now ? usage.resetCredits.coolingUntil : undefined
+  const spent = spentWindows(usage, now)
+  const waits = (option: ResetCreditOption) => cooling !== undefined || (option.atLimitOnly === true && !spent.some((window) => resetClears(option, window)))
+  const why = (option: ResetCreditOption) =>
+    cooling !== undefined ? `Resets can be used again at ${limitTime(cooling, now)}`
+      : waits(option) ? "Works only while this account is at a limit"
+        : option.description ?? option.label
+  const use = (option: ResetCreditOption) => void accountActions.useReset(account.harness, account.name, label, option.id ? option : undefined)
+  const face = resetting ? <Shimmer text="Resetting…" /> : "Use a reset"
+  if (options.length === 1) {
+    const option = options[0]!
+    return (
+      <Action size="xs" tone="tonal" disabled={resetting || other || waits(option)} title={why(option)} onClick={() => use(option)} className="text-label" data-reset-kind={option.kind}>
+        <RotateCcwIcon className="text-faint" aria-hidden />
+        {face}
+      </Action>
+    )
+  }
   return (
-    <Action
-      size="xs"
-      tone="tonal"
-      disabled={resetting || other}
-      onClick={() => void accountActions.useReset(account.harness, account.name, label)}
-      className="text-label"
-    >
-      <RotateCcwIcon className="text-faint" aria-hidden />
-      {resetting ? <Shimmer text="Resetting…" /> : "Use a reset credit"}
-    </Action>
+    <Menu modal={false}>
+      <MenuTrigger asChild>
+        <Action size="xs" tone="tonal" disabled={resetting || other} className="text-label" data-reset-kinds={options.length}>
+          <RotateCcwIcon className="text-faint" aria-hidden />
+          {face}
+          <ChevronDownIcon aria-hidden className="size-3 opacity-60" />
+        </Action>
+      </MenuTrigger>
+      <MenuContent align="end" className="min-w-64">
+        {options.map((option) => (
+          <MenuItem key={`${option.kind}:${option.scope ?? ""}`} data-reset-kind={option.kind} disabled={waits(option)} title={why(option)} onSelect={() => use(option)}>
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span>{option.label}</span>
+              <span className="text-label text-faint">{waits(option) ? why(option) : option.description}</span>
+            </span>
+            <span className="text-label text-faint">{option.available === 1 ? "1 left" : `${option.available} left`}</span>
+          </MenuItem>
+        ))}
+      </MenuContent>
+    </Menu>
   )
 }
 

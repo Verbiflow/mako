@@ -1,7 +1,12 @@
+import { InstalledReadingSchema } from "./record-writers.js"
+import { AsyncLocalStorage } from "node:async_hooks"
+import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises"
+import { recordsOverHttp } from "@mako/protocol/records-http"
+import type { LinkCredential } from "./link-credential.js"
 import { GatewayHttpError, describeGatewayFailure } from "@mako/protocol/gateway-http"
 import { CHUNK_HEADER_BYTES, RECORD_ASK_HASHES, currentVersions, type PackedChunk, type RecordHoldings, type RecordRemote } from "@mako/protocol/records"
 import { z } from "zod"
-import type { CapturedBytes, RecordStore } from "./record-store.js"
+import type { CapturedBytes, CaptureHeads, RecordStore } from "./record-store.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
 import { RecordSync, RecordSyncConflictError, describeSync, refusedBy } from "./record-sync.js"
 import { inSlices } from "./slices.js"
@@ -36,6 +41,16 @@ export const SyncScopeSchema = z.object({
    * and gives a scope only while the account's plan has the cloud.
    */
   history: z.enum(["on", "paused"]).optional(),
+  /** Only these exact native sessions may go to these two destinations, including background captures. */
+  inventory: z.object({
+    /** Older hosts omit the enrollment. They can still upload, but cannot retire local content. */
+    enrollment: z.string().min(1).optional(),
+    copies: z.string(), originals: z.string(), history: z.enum(["on", "paused"]),
+    /** The owner's activity order. A late backfill says nothing about when the person worked. */
+    keys: z.array(z.string()),
+    /** Older copies require an explicit path in addition to a claim. Older hosts request none. */
+    readings: z.array(z.object({ key: z.string().min(1), path: z.string().min(1) })).optional(),
+  }).optional(),
 })
 export type SyncScope = z.infer<typeof SyncScopeSchema>
 
@@ -64,7 +79,7 @@ export const HistoryProgressSchema = z.lazy(() => z.object({
 export type HistoryProgress = z.infer<typeof HistoryProgressSchema>
 
 /** A Session to check the account for (`ScopedUploads.verify`). */
-export const HeldQuerySchema = z.lazy(() => z.object({ harness: z.string().min(1), nativeId: z.string().min(1) }))
+export const HeldQuerySchema = z.lazy(() => z.object({ harness: z.string().min(1), nativeId: z.string().min(1), beforeMs: z.number().int().positive().optional(), background: z.literal(true).optional(), installed: z.union([z.string(), InstalledReadingSchema]).nullable().optional() }))
 export type HeldQuery = z.infer<typeof HeldQuerySchema>
 /** At most this many Sessions in one check. */
 export const HELD_QUERY_MOST = 1_000
@@ -248,6 +263,72 @@ const HISTORY_LOAD_WAIT_MS = 30_000
 /** Captures whose stored bytes one read counts (`RecordStore.capturedBytes`), a few ms of the loop each. */
 const BYTES_A_READ = 5_000
 
+/** One background slot, interval and byte pace across both forms. Give the waiting form the next turn. */
+export class HistoryLane {
+  starts: number[] = []
+  after = 0
+  steps = 0
+  freeAt = 0
+  running = false
+  readonly waiting = new Set<() => void>()
+  readonly #window = new Set<() => void>()
+
+  constructor(readonly pace: HistoryPace) {}
+
+  /** Foreground copies and a running history upload take priority over automatic cleanup. */
+  get busy(): boolean {
+    return this.running || this.#window.size > 0 || !!this.pace.busy?.()
+  }
+
+  /** Older originals also wait for the window's copies, which may still be drawing their first transcript. */
+  window(resume: () => void, pending: boolean): boolean {
+    if (pending) this.#window.add(resume)
+    else if (this.#window.delete(resume) && !this.#window.size && !this.running) {
+      this.waiting.delete(resume)
+      this.#resume()
+    }
+    return this.#window.size > 0
+  }
+
+  finish(): void {
+    this.running = false
+    if (!this.#window.size) this.#resume()
+  }
+
+  #resume(): void {
+    const waiting = [...this.waiting]
+    this.waiting.clear()
+    for (const resume of waiting) resume()
+  }
+}
+
+/** Recheck the flight after credential renewal and on every HTTP attempt, including a delayed retry. */
+const sending = new AsyncLocalStorage<{ signal: AbortSignal; dispatch?: () => void }>()
+
+function beforeSend(): void {
+  const flight = sending.getStore()
+  flight?.signal.throwIfAborted()
+  flight?.dispatch?.()
+}
+
+export function uploadRemote(link: LinkCredential): RecordRemote {
+  return recordsOverHttp({
+    id: link.current.id, base: link.current.base,
+    authorization: async () => {
+      const authorization = await link.authorization()
+      sending.getStore()?.signal.throwIfAborted()
+      return authorization
+    },
+    renew: () => link.renew(),
+    fetch: (url, init) => {
+      const signal = sending.getStore()?.signal
+      return fetch(url, signal ? { ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal } : init)
+    },
+  })
+}
+
+type PrepareCopy = (session: HeldQuery, path: string, signal: AbortSignal) => Promise<void>
+
 type Wanted = SyncScope["sessions"][number]
 /** A Session pushed: one of the scope's, or the whole history's (`tier` "history", never at work). */
 type Pushing = { harness: string; nativeId: string; busy: boolean; tier: SyncTier | "history" }
@@ -279,7 +360,7 @@ type Retry = { failures: number; steps: number; after: number; failedAt: number;
  * content-addressed chunks.
  *
  * While the scope asks for it (`SyncScope.history`), every other Session the store captured goes after the scope's,
- * the newest capture first, one at a time beside them at a pace of its own (`HistoryPace`): the whole history, which
+ * in the owner's activity order, one at a time beside them at a pace of its own (`HistoryPace`): the whole history, which
  * the store's marks resume after a restart, and which `verify` answers for, Session by Session, by hash.
  */
 export class ScopedUploads {
@@ -288,16 +369,17 @@ export class ScopedUploads {
   readonly #urgent: RecordSync
   readonly #paced: RecordSync
   /** The whole history's pushes and pace, when it's kept; the scope says whether it goes (`SyncScope.history`). */
-  readonly #history: { pace: HistoryPace; sync: RecordSync } | undefined
+  readonly #history: { lane: HistoryLane; sync: RecordSync } | undefined
+  readonly #prepare?: PrepareCopy
+  readonly #windowReady?: () => boolean
+  #readings = new Map<string, string>()
+  readonly #stale = new Set<string>()
+  #checked = 0
+  readonly #resume = () => this.#pump()
   /** The scope's Sessions, by key: the whole history is every other. */
-  #scopeKeys = new Set<string>()
-  /** The whole history's Sessions, the newest capture first; worked out again once a capture or the scope moved. */
+  #window = new Map<string, Wanted>()
+  /** The whole history's Sessions, in the owner's order; worked out again once a capture or the scope moved. */
   #historyOrder: string[] | null = null
-  /** When each of the whole history's pushes in the last interval started (`HistoryPace.sessions`). */
-  #historyStarts: number[] = []
-  /** The whole history waits until then: the account answered busy or not at all, `#historySteps` times in a row. */
-  #historyAfter = 0
-  #historySteps = 0
   #historyWaiting: { why: NonNullable<HistoryProgress["waiting"]>; until?: number } | undefined
   #historyPushes = 0
   #historySent = 0
@@ -312,13 +394,18 @@ export class ScopedUploads {
   #heads: Map<string, number> | null = null
   #through = 0
   #pushed: Map<string, { capture: number; at: number }> | null = null
+  /** A live push gets the first request. Catch-up can run beside it once it has reached the remote. */
+  readonly #opening = new Set<string>()
   /** Pushes under way, by Session: `busy` for a Session at work, `history` for the whole history's. */
-  readonly #flights = new Map<string, { busy: boolean; history: boolean; done: Promise<void> }>()
+  readonly #flights = new Map<string, { busy: boolean; history: boolean; path: string | undefined; done: Promise<void>; controller: AbortController }>()
   /**
    * Pushes ended, counted, and the count at each Session's last: a comparison passes over one whose push ended after it
    * asked the account its list, which the list may not hold while the store believes it pushed.
    */
   #landings = 0
+  // A fresh capture of a Session that just went waits for the rest of this pass. Live work is exempt.
+  #windowRound = 0
+  #historyRound = 0
   readonly #landed = new Map<string, number>()
   readonly #retries = new Map<string, Retry>()
   /** Each Session's last failure, while its pushes fail in a row: gone once one goes. */
@@ -349,7 +436,7 @@ export class ScopedUploads {
     store: RecordStore,
     remote: RecordRemote,
     log: (level: "info" | "warn", message: string, fields: Record<string, string | number>) => void,
-    options: { now?: () => number; bytesPerSecond?: number; work?: WorkUnderWay; pushName?: string; budget?: UploadBudget; history?: HistoryPace } = {}
+    options: { now?: () => number; bytesPerSecond?: number; work?: WorkUnderWay; pushName?: string; budget?: UploadBudget; history?: HistoryPace | HistoryLane; prepare?: PrepareCopy; initialHeads?: CaptureHeads; windowReady?: () => boolean } = {}
   ) {
     this.#work = options.work
     this.#pushName = options.pushName ?? "push"
@@ -362,12 +449,19 @@ export class ScopedUploads {
     // A device's own records: only this store writes them, so a unit that went on in two places there goes on from
     // this store's content, never waiting on the person (`RecordSync`'s `soleWriter`).
     const own = { soleWriter: true, log }
-    this.#urgent = new RecordSync(store, remote, { ...own, ...budget && { budget } })
+    this.#urgent = new RecordSync(store, pacedRemote(remote, 0), { ...own, ...budget && { budget } })
     // Paced, one pack in flight: more would only be held in memory waiting for the pace.
     this.#paced = options.bytesPerSecond ? new RecordSync(store, pacedRemote(remote, options.bytesPerSecond), { ...own, uploads: 1, ...budget && { budget } }) : this.#urgent
     // The whole history at a pace of its own, beside the window's: its bytes never slow a Session someone reaches for.
     const history = options.history
-    this.#history = history && { pace: history, sync: new RecordSync(store, pacedRemote(remote, history.bytesPerSecond), { ...own, uploads: 1, ...budget && { budget } }) }
+    const lane = history instanceof HistoryLane ? history : history && new HistoryLane(history)
+    this.#prepare = options.prepare
+    if (options.initialHeads) {
+      this.#heads = options.initialHeads.heads
+      this.#through = options.initialHeads.through
+    }
+    this.#windowReady = options.windowReady
+    this.#history = lane && { lane, sync: new RecordSync(store, pacedRemote(remote, lane.pace.bytesPerSecond, Date.now, lane), { ...own, uploads: 1, ...budget && { budget } }) }
     // A budget that sheds holds back new pushes (`#pump`); they start once it stops.
     this.#unhear = budget?.onResumed(() => this.#pump()) ?? (() => {})
   }
@@ -376,12 +470,53 @@ export class ScopedUploads {
     return this.#remote.id
   }
 
+  #allowed?: Set<string>
+
   /** The Sessions to keep in step, most wanted first; said again as they change. */
   scope(scope: SyncScope): void {
-    this.#scope = scope
-    this.#scopeKeys = new Set(scope.sessions.map(keyOf))
+    const inventory = scope.inventory
+    if (this.#prepare) this.#readings = new Map(inventory?.readings?.map(({ key, path }) => [key, path]))
+    for (const key of this.#stale) if (!this.#readings.has(key)) this.#stale.delete(key)
+    if (inventory) {
+      const destination = this.#history && !this.#prepare ? inventory.originals : inventory.copies
+      const allowed = new Set(destination === this.#remote.id ? inventory.keys : [])
+      this.#allowed = allowed
+      this.#scope = { ...scope, history: this.#prepare && !inventory.readings ? undefined : inventory.history, sessions: scope.sessions.filter(session => allowed.has(keyOf(session))) }
+    } else {
+      this.#allowed = undefined
+      this.#scope = this.#prepare ? { ...scope, history: undefined } : scope
+    }
+    this.#window = new Map(this.#scope.sessions.map(session => [keyOf(session), session]))
     this.#historyOrder = null
+    for (const [key, flight] of this.#flights) {
+      const current = this.#window.get(key)
+      // A promoted history read can finish on the same path. A changed path or revoked claim stops the old read.
+      if (current) {
+        if (flight.path && flight.path !== current.path) flight.controller.abort()
+      } else if (!flight.history || !this.#canSendHistory(key) || flight.path !== this.#readings.get(key)) flight.controller.abort()
+    }
     this.look()
+  }
+
+  /** A window copy uses the same destination and account check as its upload. */
+  wanted(key: string): Wanted | undefined {
+    const session = this.#window.get(key)
+    return this.#scope.paused && !session?.busy ? undefined : session
+  }
+
+  /** A Session can age out before its last change was copied. Check a bounded part of the held copies per look. */
+  async checkCopies(current: (session: HeldQuery, path: string) => Promise<boolean>): Promise<void> {
+    const scope = this.#scope
+    if (!this.#prepare || !this.#readings.size || scope.history !== "on" || scope.paused ||
+        this.#budget?.shedding || this.#history?.lane.pace.busy?.()) return
+    const keys = this.#historyKeys()
+    for (let n = 0; n < Math.min(32, keys.length); n++) {
+      if (scope !== this.#scope || this.#stopped) break
+      const key = keys[this.#checked++ % keys.length]!
+      const path = this.#readings.get(key)
+      if (!path || !this.#heads?.has(key) || this.#behind(key) || this.#flights.has(key)) continue
+      if (!await current(sessionOf(key), path) && scope === this.#scope) this.#stale.add(key)
+    }
   }
 
   /** Reads what was captured since the last look, in any process, and starts the pushes due. */
@@ -408,13 +543,13 @@ export class ScopedUploads {
         }
       this.#through = Math.max(this.#through, read.through)
       // The bytes of what was captured since, once the first count is whole: a few captures a look.
-      if (this.#history && this.#counted) this.#addBytes(this.#store.capturedBytes(this.#bytesThrough, BYTES_A_READ))
+      if (this.#history && !this.#prepare && this.#counted) this.#addBytes(this.#store.capturedBytes(this.#bytesThrough, BYTES_A_READ))
     } catch (error) {
       this.#log("warn", "uploads couldn't read the store", { remote: this.#remote.id, error: error instanceof Error ? error.message : String(error) })
       return
     }
     this.#pump()
-    if (this.#history && this.#scope.history && !this.#counted && !this.#counting) this.#counting = this.#countBytes().finally(() => (this.#counting = undefined))
+    if (this.#history && !this.#prepare && this.#scope.history && !this.#counted && !this.#counting) this.#counting = this.#countBytes().finally(() => (this.#counting = undefined))
     if (!this.#reconciling && (this.#reconciledAt === 0 || this.#now() - this.#reconciledAt >= RECONCILE_MS)) this.#reconciling = this.#reconcile().finally(() => (this.#reconciling = undefined))
   }
 
@@ -481,17 +616,22 @@ export class ScopedUploads {
       }
       if (this.#stopped) return
       const key = keyOf(session)
+      const stillDue = () => !this.#stopped && !this.#flights.has(key) && (this.#landed.get(key) ?? 0) <= asked &&
+        (this.#window.has(key) || this.#canSendHistory(key))
+      if (!stillDue()) continue
       const thought = this.#store.remoteVersionCount(this.#remote.id, session.harness, session.nativeId)
       const holds = listed.get(key) ?? 0
-      if (this.#stopped || thought === 0 || holds >= thought || this.#flights.has(key) || (this.#landed.get(key) ?? 0) > asked) continue
+      if (thought === 0 || holds >= thought) continue
       try {
         const holdings: RecordHoldings = {}
         for (let after = ""; ;) {
           const page = await this.#remote.holdings(session.harness, session.nativeId, after)
+          if (!stillDue()) break
           Object.assign(holdings, page.holdings)
           if (page.next === null) break
           after = page.next
         }
+        if (!stillDue()) continue
         await this.#store.remoteHolds(this.#remote.id, session.harness, session.nativeId, { holdings })
         await this.#store.forgetPushed(this.#remote.id, session.harness, session.nativeId)
         this.#pushed?.delete(key)
@@ -502,6 +642,18 @@ export class ScopedUploads {
       }
     }
     if (short) this.#pump()
+  }
+
+  /** Forget the local receipt with the copy. SQLite can reuse capture
+   * numbers from the end of the table after the newest session goes. */
+  droppedCopy(harness: string, nativeId: string): void {
+    const key = keyOf({ harness, nativeId })
+    this.#heads?.delete(key)
+    this.#pushed?.delete(key)
+    this.#retries.delete(key)
+    this.#failures.delete(key)
+    this.#stale.delete(key)
+    this.#through = Math.min(this.#through, this.#store.captureThrough())
   }
 
   /** Whether the store holds the session at all (captured, or for originals taken by the backfill). */
@@ -536,6 +688,7 @@ export class ScopedUploads {
     const { harness, nativeId } = session
     const key = keyOf(session)
     const verdict = (state: HeldState, why?: string): HeldVerdict => ({ harness, nativeId, state, ...why !== undefined && { why } })
+    if (this.#allowed && !this.#allowed.has(key)) return verdict("unknown", "this account has no verified claim to the Session")
     const head = this.#heads?.get(key)
     if (head === undefined) return verdict("behind", "the store holds no records of it")
     const mark = pushed.get(key)
@@ -600,10 +753,9 @@ export class ScopedUploads {
     // Said only once lasting, and kept while behind: a Session the next try heals never shows, one failing stays until it
     // goes. One whose last try got no answer is never said as its own: the account not answering is said once, below.
     const now = this.#now()
-    const inScope = new Set(this.#scope.sessions.map(keyOf))
     let retrying = 0
     for (const [key, failure] of this.#failures) {
-      if (!inScope.has(key) || !this.#behind(key)) continue
+      if (!this.#window.has(key) || !this.#behind(key)) continue
       const retry = this.#retries.get(key)
       // Records that went on in two places wait for something new, tried once: lasting by their time alone.
       const tried = retry !== undefined && (retry.failures >= LASTING_TRIES || retry.conflictAt !== undefined)
@@ -616,7 +768,7 @@ export class ScopedUploads {
     if (this.#answeredAt !== undefined) status.answeredAt = this.#answeredAt
     const unanswered = this.#unanswered
     if (unanswered && unanswered.tries >= LASTING_TRIES && now - unanswered.since >= LASTING_MS) status.unreachable = { since: unanswered.since, at: unanswered.at }
-    if (this.#history && this.#scope.history) status.history = this.#progress()
+    if (this.#history && !this.#prepare && this.#scope.history) status.history = this.#progress()
     return status
   }
 
@@ -628,7 +780,7 @@ export class ScopedUploads {
     let wholeBytes = 0
     for (const [key, head] of this.#heads ?? []) {
       // Pulled from another machine, never captured here: not this Mac's to send.
-      if (head === 0) continue
+      if (head === 0 || (this.#allowed && !this.#allowed.has(key))) continue
       const stored = this.#bytesOf.get(key) ?? 0
       sessions += 1
       bytes += stored
@@ -656,6 +808,9 @@ export class ScopedUploads {
 
   stop(): void {
     this.#stopped = true
+    for (const flight of this.#flights.values()) flight.controller.abort()
+    this.#history?.lane.waiting.delete(this.#resume)
+    this.#history?.lane.window(this.#resume, false)
     this.#unhear()
     if (this.#wake) clearTimeout(this.#wake)
   }
@@ -715,8 +870,12 @@ export class ScopedUploads {
     let nextRetry = Number.POSITIVE_INFINITY
     // A Session of the scope, not at work, behind and due or on its way: the whole history waits for it.
     let windowWaits = false
-    for (const session of this.#scope.sessions) {
-      const key = keyOf(session)
+    let repeated: Wanted | undefined
+    // Count active window pushes once per pass, even when thousands of captures are waiting.
+    const flying = [...this.#flights.values()].filter(each => !each.history)
+    let active = flying.length
+    let catchingUp = flying.some(each => !each.busy)
+    for (const [key, session] of this.#window) {
       const flight = this.#flights.get(key)
       if (flight) {
         if (!flight.busy && !flight.history) windowWaits = true
@@ -729,15 +888,23 @@ export class ScopedUploads {
         nextRetry = Math.min(nextRetry, retry.after)
         continue
       }
+      if (!session.busy && (this.#landed.get(key) ?? 0) > this.#windowRound) {
+        repeated ??= session
+        continue
+      }
       if (!session.busy) windowWaits = true
-      // The whole history's push is beside these, never counted among them.
-      const flying = [...this.#flights.values()].filter((each) => !each.history)
-      if (flying.length >= FLIGHTS) continue
-      const catchingUp = flying.some((each) => !each.busy)
-      if (!session.busy && (this.#scope.paused || catchingUp)) continue
+      if (active >= FLIGHTS) continue
+      if (!session.busy && (this.#scope.paused || catchingUp || this.#opening.size)) continue
       this.#start(session, key)
+      active++
+      if (!session.busy) catchingUp = true
     }
-    nextRetry = Math.min(nextRetry, this.#pumpHistory(now, windowWaits))
+    if (!windowWaits && !this.#opening.size) {
+      this.#windowRound = this.#landings
+      if (repeated && !this.#scope.paused && active < FLIGHTS)
+        this.#start(repeated, keyOf(repeated))
+    }
+    nextRetry = Math.min(nextRetry, this.#pumpHistory(now, windowWaits || this.#opening.size > 0))
     if (this.#wake) clearTimeout(this.#wake)
     this.#wake = undefined
     if (Number.isFinite(nextRetry)) {
@@ -754,72 +921,121 @@ export class ScopedUploads {
   #pumpHistory(now: number, windowWaits: boolean): number {
     const history = this.#history
     this.#historyWaiting = undefined
-    if (!history || !this.#scope.history) return Number.POSITIVE_INFINITY
+    if (!history) return Number.POSITIVE_INFINITY
+    const { lane } = history
+    const enabled = this.#scope.history === "on" && !this.#scope.paused
+    const waiting = lane.window(this.#resume, enabled && (windowWaits || this.#windowReady?.() === false))
+    if (!this.#scope.history) return Number.POSITIVE_INFINITY
     if (this.#scope.history === "paused" || this.#scope.paused) {
       this.#historyWaiting = { why: "power" }
       return Number.POSITIVE_INFINITY
     }
     if ([...this.#flights.values()].some((flight) => flight.history)) return Number.POSITIVE_INFINITY
-    if (this.#historyAfter > now) {
-      this.#historyWaiting = { why: "account", until: this.#historyAfter }
-      return this.#historyAfter
+    if (lane.after > now) {
+      this.#historyWaiting = { why: "account", until: lane.after }
+      return lane.after
     }
-    if (windowWaits) {
+    if (waiting) {
+      lane.waiting.add(this.#resume)
       this.#historyWaiting = { why: "window" }
       return Number.POSITIVE_INFINITY
     }
-    const { pace } = history
-    this.#historyStarts = this.#historyStarts.filter((at) => at > now - pace.intervalMs)
-    const [first] = this.#historyStarts
-    if (first !== undefined && this.#historyStarts.length >= pace.sessions) {
+    const { pace } = lane
+    lane.starts = lane.starts.filter((at) => at > now - pace.intervalMs)
+    const [first] = lane.starts
+    if (first !== undefined && lane.starts.length >= pace.sessions) {
       this.#historyWaiting = { why: "budget", until: first + pace.intervalMs }
       return first + pace.intervalMs
     }
     let nextRetry = Number.POSITIVE_INFINITY
+    let next: string | undefined
     for (const key of this.#historyKeys()) {
-      if (this.#flights.has(key) || !this.#behind(key)) continue
+      const needsCopy = this.#prepare && (!this.#heads?.has(key) || this.#stale.has(key))
+      if (this.#flights.has(key) || (!needsCopy && !this.#behind(key))) continue
       const retry = this.#retries.get(key)
       if (retry?.conflictAt !== undefined) continue
       if (retry && retry.after > now) {
         nextRetry = Math.min(nextRetry, retry.after)
         continue
       }
-      // Read only with a push to start: the reading is the cores' since the last, over seconds.
-      if (pace.busy?.()) {
-        this.#historyWaiting = { why: "load" }
-        return now + HISTORY_LOAD_WAIT_MS
-      }
-      this.#historyStarts.push(now)
-      this.#start({ ...sessionOf(key), busy: false, tier: "history" }, key, true)
+      next ??= key
+      if ((this.#landed.get(key) ?? 0) > this.#historyRound) continue
+      next = key
+      break
+    }
+    if (!next) {
+      this.#historyRound = this.#landings
+      return nextRetry
+    }
+    if ((this.#landed.get(next) ?? 0) > this.#historyRound) this.#historyRound = this.#landings
+    if (lane.running) {
+      lane.waiting.add(this.#resume)
       return Number.POSITIVE_INFINITY
     }
-    return nextRetry
+    // Read only when there is work to start. The reading spans the time since the last one.
+    if (pace.busy?.()) {
+      this.#historyWaiting = { why: "load" }
+      return now + HISTORY_LOAD_WAIT_MS
+    }
+    lane.running = true
+    lane.starts.push(now)
+    this.#start({ ...sessionOf(next), busy: false, tier: "history" }, next, true)
+    return Number.POSITIVE_INFINITY
   }
 
-  /** The whole history's Sessions: every one the store captured but the scope's, the newest capture first. */
+  #canSendHistory(key: string): boolean {
+    return this.#scope.history === "on" && !this.#scope.paused && (!this.#allowed || this.#allowed.has(key)) && (!this.#prepare || this.#readings.has(key))
+  }
+
+  /** The owner's order survives a restart. Only legacy scopes without an inventory use capture order. */
   #historyKeys(): string[] {
     if (this.#historyOrder) return this.#historyOrder
-    const heads = [...(this.#heads ?? [])].filter(([key, head]) => head > 0 && !this.#scopeKeys.has(key))
-    this.#historyOrder = heads.sort((left, right) => right[1] - left[1]).map(([key]) => key)
+    const ordered = this.#allowed ?? [...(this.#heads ?? [])].sort((a, b) => b[1] - a[1]).map(([key]) => key)
+    this.#historyOrder = [...ordered].filter(key => !this.#window.has(key) &&
+      (this.#prepare ? this.#readings.has(key) : (this.#heads?.get(key) ?? 0) > 0))
     return this.#historyOrder
   }
 
   #start(session: Pushing, key: string, history = false): void {
     // The capture this push is sure to carry whole: whatever lands while it runs is behind it, and goes next.
     const head = this.#heads?.get(key) ?? 0
-    const done = namedWork(this.#work, `${this.#pushName} ${session.harness} ${session.nativeId.slice(0, 8)}`, () => this.#push(session, key, head, history)).finally(() => {
+    const controller = new AbortController()
+    if (session.busy) this.#opening.add(key)
+    const dispatch = () => {
+      if (this.#opening.delete(key)) queueMicrotask(this.#resume)
+    }
+    const push = () => this.#push(session, key, head, history, controller.signal)
+    const done = namedWork(this.#work, `${this.#pushName} ${session.harness} ${session.nativeId.slice(0, 8)}`,
+      () => sending.run({ signal: controller.signal, dispatch: session.busy ? dispatch : undefined }, push)).finally(() => {
+      this.#opening.delete(key)
       this.#landed.set(key, ++this.#landings)
       this.#flights.delete(key)
+      if (history) this.#history?.lane.finish()
       this.#pump()
     })
-    this.#flights.set(key, { busy: session.busy, history, done })
+    const path = history ? this.#readings.get(key) : this.#prepare && this.#window.get(key)?.path
+    this.#flights.set(key, { busy: session.busy, history, path, done, controller })
   }
 
-  async #push(session: Pushing, key: string, head: number, history: boolean): Promise<void> {
+  async #push(session: Pushing, key: string, head: number, history: boolean, signal: AbortSignal): Promise<void> {
     const started = this.#now()
+    const lane = this.#history?.lane
     try {
+      if (history && this.#prepare) {
+        const path = this.#readings.get(key)
+        if (!path) return
+        await this.#prepare(session, path, signal)
+        if (signal.aborted) return
+        this.#stale.delete(key)
+        this.look()
+        head = this.#heads?.get(key) ?? 0
+        if (!head) throw new Error("The reading copy is not available yet.")
+      }
       const report = await (history && this.#history ? this.#history.sync : session.busy ? this.#urgent : this.#paced).push(session.harness, session.nativeId)
-      if (this.#stopped) return
+      // Timing-only captures leave the content already held. Without a
+      // network wait their receipt writes can chain through a whole window.
+      if (this.#prepare && !report.requests) await nextTurn()
+      if (signal.aborted) return
       const at = this.#now()
       await this.#store.notePushed(this.#remote.id, session.harness, session.nativeId, head, at)
       this.#pushed?.set(key, { capture: Math.max(head, this.#pushed.get(key)?.capture ?? 0), at })
@@ -828,9 +1044,8 @@ export class ScopedUploads {
       this.#failures.delete(key)
       this.#heard(true)
       if (streak) this.#log("info", "pushed after failing", { remote: this.#remote.id, harness: session.harness, nativeId: session.nativeId, failures: streak.failures, failingMs: at - streak.since })
-      if (history) {
-        this.#historySteps = 0
-        this.#historyAfter = 0
+      if (history && lane) {
+        lane.steps = 0
         if (report.versions || report.chunks) {
           this.#historyPushes += 1
           this.#historySent += report.bytes
@@ -842,7 +1057,7 @@ export class ScopedUploads {
         if (report.ms >= 1_000) this.#log("info", "pushed slowly", { remote: this.#remote.id, harness: session.harness, nativeId: session.nativeId, tier: session.tier, versions: report.versions, bytes: report.bytes, ms: Math.round(report.ms), calls: describeSync(report) })
       }
     } catch (error) {
-      if (this.#stopped) return
+      if (signal.aborted) return
       const failed = error instanceof Error ? error : new Error(String(error))
       const failure = failureOf(failed, session, started)
       const words = failureWords(failed)
@@ -862,11 +1077,11 @@ export class ScopedUploads {
       }
       this.#retries.set(key, retry)
       // The account busy or gone: the whole history waits, as long as it asked at least, longer each time in a row.
-      if (retry.unanswered) {
+      if (retry.unanswered && lane) {
         const asked = failed instanceof GatewayHttpError ? (failed.retryAfterMs ?? 0) : 0
-        if (history) this.#historySteps += 1
-        const backoff = history ? Math.min(HISTORY_WAIT_MOST_MS, HISTORY_WAIT_MS * 2 ** (this.#historySteps - 1)) : 0
-        this.#historyAfter = Math.max(this.#historyAfter, this.#now() + Math.max(asked, backoff))
+        if (history) lane.steps += 1
+        const backoff = history ? Math.min(HISTORY_WAIT_MOST_MS, HISTORY_WAIT_MS * 2 ** (lane.steps - 1)) : 0
+        lane.after = Math.max(lane.after, this.#now() + Math.max(asked, backoff))
       }
       this.#heard(!retry.unanswered)
       this.#failed += 1
@@ -918,7 +1133,7 @@ export function countTiers(scope: SyncScope, forms: { readable(session: Wanted):
     if (held) tier.held += 1
     if (whole) tier.whole += 1
     if (readable && whole) tier.inCloud += 1
-    // A Thread counts in the tier of its first Session in the scope's order: the order puts a Thread's Sessions together.
+    // Count each Thread once, in its highest tier, even when a Fin and its parent go at different times.
     const thread = threads.get(session.thread)
     if (!thread) threads.set(session.thread, { tier: session.tier, whole: readable && whole })
     else thread.whole &&= readable && whole
@@ -956,26 +1171,34 @@ function kindOf(error: Error): SyncFailureKind {
  * A remote whose uploads go at no more than `bytesPerSecond` on average: each one waits until the bytes before it
  * would have gone at that rate. Reads and small calls aren't paced.
  */
-export function pacedRemote(remote: RecordRemote, bytesPerSecond: number, now: () => number = Date.now): RecordRemote {
-  let freeAt = 0
+export function pacedRemote(remote: RecordRemote, bytesPerSecond: number, now: () => number = Date.now, clock = { freeAt: 0 }): RecordRemote {
   const pace = async (chunks: readonly PackedChunk[]) => {
+    if (!bytesPerSecond) return
     const bytes = chunks.reduce((total, chunk) => total + CHUNK_HEADER_BYTES + chunk.body.length, 0)
-    const start = Math.max(now(), freeAt)
-    freeAt = start + (bytes / bytesPerSecond) * 1_000
+    const start = Math.max(now(), clock.freeAt)
+    clock.freeAt = start + (bytes / bytesPerSecond) * 1_000
     const wait = start - now()
-    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
+    if (wait > 0) await delay(wait, undefined, { signal: sending.getStore()?.signal })
   }
   return {
     id: remote.id,
-    missing: (hashes, trace) => remote.missing(hashes, trace),
+    missing: async (hashes, trace) => {
+      beforeSend()
+      return remote.missing(hashes, trace)
+    },
     putChunks: async (pack, trace) => {
       await pace(pack)
+      beforeSend()
       return remote.putChunks(pack, trace)
     },
     readChunks: (hashes, trace) => remote.readChunks(hashes, trace),
-    push: (bundle, trace) => remote.push(bundle, trace),
+    push: async (bundle, trace) => {
+      beforeSend()
+      return remote.push(bundle, trace)
+    },
     pushWith: async (bundle, chunks, trace) => {
       await pace(chunks)
+      beforeSend()
       return remote.pushWith(bundle, chunks, trace)
     },
     holdings: (harness, nativeId, after, trace) => remote.holdings(harness, nativeId, after, trace),

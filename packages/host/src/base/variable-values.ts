@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto"
-import { readdir, readFile } from "node:fs/promises"
+import { readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { VARIABLE_NAME } from "@mako/protocol/variables"
 import { heldFolder, HeldPrintsWriter, HeldRedaction, printsOf } from "@mako/sessions/held-redaction"
@@ -32,7 +32,11 @@ export async function readPlacedVariables(dir = MACHINE_VARIABLES_DIR): Promise<
 
 /** Names only, for an agent's tool: the variables placed on this machine now. */
 export async function placedVariableNames(dir = MACHINE_VARIABLES_DIR): Promise<string[]> {
-  return (await readPlacedVariables(dir)).map((each) => each.name).sort()
+  // An unreadable directory is not evidence that the person needs to provide the values again.
+  const entries = await readdir(dir, { withFileTypes: true })
+  const names = entries.filter((entry) => entry.isFile() && VARIABLE_NAME.test(entry.name)).map((entry) => entry.name)
+  const files = await Promise.all(names.map((name) => stat(join(dir, name))))
+  return names.filter((_, index) => files[index]!.size > 0).sort()
 }
 
 /** What one host holds: each Thread's values on a Mac, and its machine's placed ones on a cloud machine. */
@@ -41,7 +45,16 @@ export class VariableValues {
   #placed: Held[] = []
   readonly #prints: HeldPrintsWriter | null
   #redaction: HeldRedaction | null = null
+  #maskVersion = {}
   #kept: Promise<void> = Promise.resolve()
+
+  /** Opaque identity only. Never pin a superseded redactor in a display cache. */
+  maskVersion(): object { return this.#maskVersion }
+
+  #replace(redaction: HeldRedaction | null): void {
+    this.#redaction = redaction
+    this.#maskVersion = {}
+  }
 
   /**
    * `prints`: where this host keeps the prints of what it holds (`HeldPrintsWriter`), which every process that captures
@@ -56,7 +69,12 @@ export class VariableValues {
 
   /** Keeps the values a Thread's processes get, replacing what it held; none forgets them. */
   hold(thread: string, values: Record<string, string>): void {
-    if (Object.keys(values).length) this.#byThread.set(thread, { ...values })
+    // Renewing a lease often returns the same set. Keep the existing redaction instead of hashing every Thread again.
+    const held = this.#byThread.get(thread)
+    const names = Object.keys(values)
+    if (!held && !names.length) return
+    if (held && names.length === Object.keys(held).length && names.every((name) => held[name] === values[name])) return
+    if (names.length) this.#byThread.set(thread, { ...values })
     else this.#byThread.delete(thread)
     this.#keep()
   }
@@ -67,14 +85,25 @@ export class VariableValues {
    */
   saw(name: string, value: string): Promise<void> {
     if (!this.#prints) return Promise.resolve()
+    void this.remember([{ name, value }])
+    return this.#kept
+  }
+
+  /** Record a launch's prints together without keeping the app's values in any Thread. A launch can fail closed. */
+  remember(seen: HeldValue[]): Promise<void> {
     const prints = this.#prints
-    const held = this.held()
-    this.#kept = this.#kept.then(async () => {
-      await prints.hold([...held, { name, value }])
+    const held = [...this.held(), ...seen]
+    const pending = this.#kept.then(async () => {
+      if (!prints) {
+        this.#replace(await memoryRedaction(held))
+        return
+      }
+      await prints.hold(held)
       await prints.hold(this.held())
       await this.#refresh()
-    }).catch((error: Error) => hostWarn("variables", "the prints of a value couldn't be kept", { error: error.message }))
-    return this.#kept
+    })
+    this.#kept = pending.catch(() => hostWarn("variables", "the prints of a value couldn't be kept"))
+    return pending
   }
 
   /** The values a Thread's processes get, as the account last gave them to this host. */
@@ -127,7 +156,7 @@ export class VariableValues {
     const prints = this.#prints
     if (!prints) {
       this.#kept = this.#kept.then(async () => {
-        this.#redaction = await memoryRedaction(held)
+        this.#replace(await memoryRedaction(held))
       })
       return
     }
@@ -140,7 +169,7 @@ export class VariableValues {
   async #refresh(): Promise<void> {
     if (!this.#prints) return
     const prints = await this.#prints.prints()
-    this.#redaction = prints.length ? new HeldRedaction(prints, await this.#prints.key()) : null
+    this.#replace(prints.length ? new HeldRedaction(prints, await this.#prints.key()) : null)
   }
 }
 

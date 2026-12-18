@@ -14,6 +14,7 @@ import {
   BrowserTargetSchema,
 } from "../packages/control-runtime/src/contracts/browser-control.js"
 import { RecordingReceiptSchema } from "@mako/control/control"
+import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 
 const executable =
   process.env.CHROMIUM_EXECUTABLE ??
@@ -37,6 +38,7 @@ const child = spawn(
     "--headless=new",
     "--remote-debugging-port=0",
     `--user-data-dir=${join(root, "profile")}`,
+    ...ownProfileChromiumFlags(),
     "--no-first-run",
     "--disable-background-timer-throttling",
     "--disable-renderer-backgrounding",

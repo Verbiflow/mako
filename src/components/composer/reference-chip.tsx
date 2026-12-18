@@ -1,12 +1,16 @@
-import { capabilityToken, threadToken } from "@/lib/mentions"
+import { capabilityToken, fileToken, threadToken } from "@/lib/mentions"
 import { isMakoServerName } from "@/lib/composer-capabilities"
 import { fileName } from "@/lib/format"
 import { skillChipTitle, skillSourceLabel, type SkillAppendixEntry } from "@/lib/skill-references"
+import { peerReference } from "@mako/host/contracts/cloud-history"
+import { usePeerReferences } from "@/state/peer-references"
+import { useReferenceName } from "@/state/reference-names"
 import { findThreadReference } from "@/lib/thread-references"
 import type { SkillDelivery } from "@/lib/types"
 import { UNIVERSAL_SKILL_PROVIDER } from "@mako/host/contracts/skill-reach"
-import { useState } from "react"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { useRef, useState } from "react"
+import type { PressedPlace } from "@/lib/pressed-anchor"
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { InlineFilePreview } from "@/components/transcript/file-preview"
 import { useThreads } from "@/state/threads"
 import { MakoMark } from "@/components/ui/mako-mark"
@@ -50,7 +54,7 @@ export function FileChip({
   const [open, setOpen] = useState(false)
   if (!interactive) {
     return (
-      <span className={chip} title={path} data-copy-file={path} data-copy-record={recordId} data-copy-reference={`@${path}`}>
+      <span className={chip} title={path} data-copy-file={path} data-copy-record={recordId} data-copy-reference={fileToken(path)}>
         {body}
       </span>
     )
@@ -63,7 +67,7 @@ export function FileChip({
           title={`Preview ${body}`}
           data-copy-file={path}
           data-copy-record={recordId}
-          data-copy-reference={`@${path}`}
+          data-copy-reference={fileToken(path)}
           className={cn(chip, "pressable leading-[1.25]")}
         >
           {recordId ? <ContextGlyph mimeType={mimeType} /> : null}
@@ -100,18 +104,20 @@ export function ThreadChip({
   /** The heading's title, for a reference that carried no token. */
   title?: string
 }) {
+  const remote = !!id && peerReference(id)
+  const peer = usePeerReferences(remote)?.get(id ?? "")
   const thread = useThreads((state) =>
-    harness && id ? findThreadReference(state.threads, harness, id) : undefined
+    harness && id && !remote ? findThreadReference(state.threads, harness, id) : undefined
   )
-  const label = thread?.title ?? title ?? "Referenced conversation"
+  const label = useReferenceName(thread) ?? (peer?.harness === harness ? peer?.title : undefined) ?? title
   return (
     <span
-      title={thread?.title ?? title ?? `${harness ?? "referenced"} conversation`}
+      title={label ?? `${harness ?? "referenced"} conversation`}
       data-copy-reference={harness && id ? threadToken(harness, id) : undefined}
       className={chip}
     >
       {harness ? <HarnessIcon harness={harness} className="size-3.5 shrink-0" /> : null}
-      {label}
+      {label ?? "Referenced conversation"}
     </span>
   )
 }
@@ -199,7 +205,7 @@ export function ContextItemChip({ item, record }: { item: SentItem; record?: Att
   if (item.kind === "conversation") {
     const token = item.conversation.ref ? parseThreadToken(item.conversation.ref) : null
     return token ? (
-      <ThreadChip harness={token.harness} id={token.id} />
+      <ThreadChip harness={token.harness} id={token.id} title={item.conversation.title} />
     ) : (
       <ThreadChip harness={item.conversation.harness} title={item.conversation.title} />
     )
@@ -233,6 +239,17 @@ function WindowChip({
   recordId?: string
 }) {
   const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const anchor = useRef<PressedPlace | null>(null)
+  // The answer can carry the chip out of the pane while the person is reading the picture.
+  // Keep the place they pressed until they close it, leaving the transcript free to follow.
+  function show(next: boolean) {
+    if (next && trigger.current) {
+      const place = trigger.current.getBoundingClientRect()
+      anchor.current = { getBoundingClientRect: () => place }
+    }
+    setOpen(next)
+  }
   const picture: Attachment = {
     id: file.path,
     index: 0,
@@ -243,9 +260,11 @@ function WindowChip({
     ...(file.contextPath && { contextPath: file.contextPath }),
   }
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={show}>
+      <PopoverAnchor virtualRef={anchor} />
       <PopoverTrigger asChild>
         <button
+          ref={trigger}
           type="button"
           title={`Capture of ${file.window.app}${file.window.title ? ` — ${file.window.title}` : ""}`}
           data-copy-file={file.path}
@@ -260,7 +279,12 @@ function WindowChip({
       <PopoverContent
         aria-label={`Capture of ${file.window.app}`}
         align="start"
-        className="w-[min(44rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0"
+        collisionPadding={8}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          if (document.activeElement === document.body) trigger.current?.focus({ preventScroll: true })
+        }}
+        className="max-h-[var(--radix-popover-content-available-height)] w-[min(44rem,calc(100vw-2rem))] gap-0 overflow-y-auto p-0"
       >
         {open ? <WindowCapturePreview item={picture} app={file.window.app} title={file.window.title} outline={file.outline} /> : null}
       </PopoverContent>

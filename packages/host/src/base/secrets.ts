@@ -18,6 +18,7 @@ import { basename, dirname, join, sep } from "node:path"
 import { z } from "zod"
 import { borrowSealContext, type Borrower, type Lease, type Refusal } from "@mako/protocol/borrow"
 import { stagedLeftover, stageFile, writeFileAtomically, type StagedFile } from "@mako/lazy/atomic-file"
+import { withFileLock } from "./file-lock.js"
 import { hostWarn } from "./host-log.js"
 import { KeychainUnavailable, type LegacySafeStorage } from "./secure-storage.js"
 
@@ -84,7 +85,20 @@ export interface SecretRecord extends SecretListing {
   readonly value: string
 }
 
-export interface SecretWrite {
+/** Compare under the same lock as the mutation. Null means the name must still be absent. */
+export interface SecretCondition {
+  ifVersion?: string | null
+}
+
+export class SecretChanged extends Error {
+  constructor() { super("The saved record changed.") }
+}
+
+function checkVersion(condition: SecretCondition, record?: SecretListing | null): void {
+  if (condition.ifVersion !== undefined && condition.ifVersion !== (record?.version ?? null)) throw new SecretChanged()
+}
+
+export interface SecretWrite extends SecretCondition {
   /** When the provider said the value lapses. */
   expiresAt?: string | null
   /** Optional work may stop waiting for a borrowing lock; a write already holding it finishes atomically. */
@@ -106,7 +120,7 @@ export interface Secrets {
     value: string,
     options?: SecretWrite
   ): Promise<SecretRecord>
-  delete(kind: SecretKind, name: string): Promise<void>
+  delete(kind: SecretKind, name: string, condition?: SecretCondition): Promise<void>
   /** Every saved record of this kind, by name, without values. */
   list(kind: SecretKind): Promise<SecretListing[]>
   /**
@@ -195,11 +209,13 @@ export function memorySecrets({
     async write(kind, name, value, options = {}) {
       const record = written(kind, name, value, options)
       if (!durable) throw new SecretUnavailable()
+      checkVersion(options, records.get(key(kind, name)))
       records.set(key(kind, name), record)
       return record
     },
-    async delete(kind, name) {
+    async delete(kind, name, condition = {}) {
       checked(kind, name)
+      checkVersion(condition, records.get(key(kind, name)))
       records.delete(key(kind, name))
     },
     async list(kind) {
@@ -491,11 +507,13 @@ export function fileSecrets(root: string, sealer: SecretSealer): Secrets {
     async write(kind, name, value, options = {}) {
       const record = written(kind, name, value, options)
       if (!(await sealer.available())) throw new SecretUnavailable()
+      if (options.ifVersion !== undefined) checkVersion(options, await load(kind, name))
       await put(record)
       return record
     },
-    async delete(kind, name) {
+    async delete(kind, name, condition = {}) {
       checked(kind, name)
+      if (condition.ifVersion !== undefined) checkVersion(condition, await load(kind, name))
       await rm(pathOf(kind, name), { force: true })
     },
     async list(kind) {
@@ -516,7 +534,12 @@ export function fileSecrets(root: string, sealer: SecretSealer): Secrets {
       return found.sort((a, b) => a.name.localeCompare(b.name))
     },
   }
-  const locked = <T>(work: () => Promise<T>, needsKey = true) => sealer.withLock ? sealer.withLock(work, needsKey) : work()
+  const locked = async <T>(work: () => Promise<T>, needsKey = true) => {
+    if (sealer.withLock) return sealer.withLock(work, needsKey)
+    // File keys and temporary stores have no keychain lock. Other hosts can still share their directory.
+    await mkdir(root, { recursive: true, mode: 0o700 })
+    return withFileLock(join(root, "records.lock"), work)
+  }
   // Changes go one at a time, each under the store's lock. Reads and listings wait only for the changes queued before
   // them, and run side by side: a record is replaced by rename, so a reader sees it whole, and a record names the key
   // that sealed it. An absent record needs no key, and a listing never does.
@@ -528,7 +551,7 @@ export function fileSecrets(root: string, sealer: SecretSealer): Secrets {
       return secrets.read(kind, name)
     },
     write: (kind, name, value, options) => queued(() => locked(() => secrets.write(kind, name, value, options))),
-    delete: (kind, name) => queued(() => locked(() => secrets.delete(kind, name), false)),
+    delete: (kind, name, condition) => queued(() => locked(() => secrets.delete(kind, name, condition), false)),
     list: async (kind) => {
       await writes
       return secrets.list(kind)
@@ -798,11 +821,12 @@ export function adoptingLegacy(
       adopted.add(`${kind}\0${name}`)
       return record
     },
-    async delete(kind, name) {
+    async delete(kind, name, condition = {}) {
       checked(kind, name)
       const path = legacy.path(kind, name)
-      if (path) await rm(path, { force: true })
-      await secrets.delete(kind, name)
+      if (path && condition.ifVersion === undefined) await rm(path, { force: true })
+      await secrets.delete(kind, name, condition)
+      if (path && condition.ifVersion !== undefined) await rm(path, { force: true })
       adopted.add(`${kind}\0${name}`)
     },
     async list(kind) {

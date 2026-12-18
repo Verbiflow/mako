@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite"
 import type { JsonValue } from "../contracts/json.js"
+import type { MovedSessions } from "./moved-sessions.js"
 import { DAYS, type UsageEvent } from "./scan.js"
 import { isBillingUnit } from "../contracts/usage-ledger.js"
 
@@ -45,7 +46,7 @@ export class UsageLedger {
     else if (version === 5) this.fromVersion5()
     else if (version !== UsageLedger.VERSION) {
       this.db.exec(`
-        DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS stores; DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS billed; DROP TABLE IF EXISTS kept;
+        DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS stores; DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS billed; DROP TABLE IF EXISTS kept; DROP TABLE IF EXISTS cache_facts;
         PRAGMA user_version = ${UsageLedger.VERSION};
       `)
     }
@@ -58,6 +59,8 @@ export class UsageLedger {
         input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL, cache_write_1h INTEGER NOT NULL, cost REAL, summed INTEGER NOT NULL,
         incomplete INTEGER NOT NULL, estimate REAL, price_table TEXT, fast INTEGER NOT NULL DEFAULT 0, reader TEXT
       ) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS cache_facts (key TEXT PRIMARY KEY, reads INTEGER, writes INTEGER, revision REAL) WITHOUT ROWID;
+      CREATE TRIGGER IF NOT EXISTS forget_cache AFTER DELETE ON events BEGIN DELETE FROM cache_facts WHERE key = OLD.key; END;
       CREATE INDEX IF NOT EXISTS events_at ON events (at);
       CREATE TABLE IF NOT EXISTS sessions (source TEXT NOT NULL, session TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (source, session)) WITHOUT ROWID;
     `)
@@ -221,23 +224,30 @@ export class UsageLedger {
    * call, a fork's copy of its parent's calls included; Mako's helper runs
    * are no session.
    */
-  *sessions(since: number): Generator<{ source: string; at: number }> {
-    for (const row of this.db.prepare("SELECT source, at FROM sessions WHERE at >= ? AND session NOT LIKE 'helper:%'").iterate(since))
-      yield { source: String(row.source), at: Number(row.at) }
+  *sessions(since: number, moved: MovedSessions): Generator<{ source: string; at: number }> {
+    for (const row of this.db.prepare("SELECT source, session, at FROM sessions WHERE at >= ? AND session NOT LIKE 'helper:%'").iterate(since)) {
+      const source = String(row.source)
+      // A return may have added a later call from elsewhere. Count this Session at its last local call instead.
+      const session = moved.get(source)?.get(String(row.session))
+      const at = session ? session.lastHere : Number(row.at)
+      if (at !== undefined) yield { source, at }
+    }
   }
 
-  /** Every event at or after `since`, oldest first. */
-  /**
-   * Every call kept since `since`, oldest first, as the summary sums them: its time as a number, never a string to
-   * parse again, and without the key and session it never reads. Over 90 days a busy ledger holds hundreds of thousands
-   * of calls, and making each a full `UsageEvent` was half of a read.
-   */
-  *events(since: number): Generator<LedgerEvent> {
-    const query = "SELECT source, at, model, cwd, input, output, cache_read, cache_write, cache_write_1h, cost, summed, fast, incomplete, estimate, price_table, billed.unit AS billed_unit, billed.amount AS billed_amount FROM events LEFT JOIN billed USING (key) WHERE at >= ? ORDER BY at"
+  /** Oldest first. Leave copied events in the ledger so a handoff learned after a scan needs no rescan. */
+  *events(since: number, moved: MovedSessions = new Map()): Generator<LedgerEvent> {
+    const query = `SELECT source, ${moved.size ? "session," : ""} at, model, cwd, input, output, cache_read, cache_write, cache_write_1h, cost, summed, fast, incomplete, estimate, price_table, reads, writes, billed.unit AS billed_unit, billed.amount AS billed_amount FROM events LEFT JOIN billed USING (key) LEFT JOIN cache_facts USING (key) WHERE at >= ? ORDER BY at`
     for (const row of this.db.prepare(query).iterate(since)) {
+      const source = String(row.source)
+      const at = Number(row.at)
+      const session = moved.get(source)?.get(String(row.session))
+      if (session) {
+        if (session.away.some((span) => at > span.after && at <= span.through)) continue
+        session.lastHere = at
+      }
       const event: LedgerEvent = {
-        source: String(row.source),
-        at: Number(row.at),
+        source,
+        at,
         model: String(row.model),
         cwd: String(row.cwd),
         input: Number(row.input),
@@ -245,6 +255,8 @@ export class UsageLedger {
         cacheRead: Number(row.cache_read),
         cacheWrite: Number(row.cache_write),
       }
+      if (row.reads) event.readKnown = true
+      if (row.writes) event.writeKnown = true
       if (row.cache_write_1h) event.cacheWrite1h = Number(row.cache_write_1h)
       if (row.summed) event.summed = true
       if (row.fast) event.fast = true
@@ -263,31 +275,69 @@ export class UsageLedger {
     this.db.close()
   }
 
-  /** A key read again keeps the larger counts, and the model once one names it: a streamed call's later reading, or the same call in a fork. */
+  /**
+   * Keep the input split from one observation. Combining maxima double counts tokens when a store first
+   * reports total input and later identifies the cached part. A revision orders corrections in mutable stores.
+   * For unordered forks or streams, prefer more input, then a more detailed split of the same input.
+   * Only explicit zeroes and revisions need a side row. Older builds insert into events by position.
+   */
   private insert(reader: string, events: readonly UsageEvent[]): void {
     if (!events.length) return
-    const statement = this.db.prepare(`
-      INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT (key) DO UPDATE SET
-        input = max(input, excluded.input), output = max(output, excluded.output),
-        cache_read = max(cache_read, excluded.cache_read), cache_write = max(cache_write, excluded.cache_write),
-        cache_write_1h = max(cache_write_1h, excluded.cache_write_1h),
-        incomplete = max(incomplete, excluded.incomplete), fast = max(fast, excluded.fast),
-        cost = CASE WHEN excluded.cost IS NULL THEN cost WHEN cost IS NULL THEN excluded.cost ELSE max(cost, excluded.cost) END,
-        estimate = coalesce(estimate, excluded.estimate), price_table = coalesce(price_table, excluded.price_table),
-        model = CASE WHEN model = 'unknown' THEN excluded.model ELSE model END
+    const insert = this.db.prepare("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (key) DO NOTHING")
+    const previous = this.db.prepare("SELECT input, cache_read, cache_write, cache_write_1h, reads, writes, revision FROM events LEFT JOIN cache_facts USING (key) WHERE key = ?")
+    const update = this.db.prepare(`
+      UPDATE events SET input = ?, cache_read = ?, cache_write = ?, cache_write_1h = ?,
+        output = CASE WHEN ? THEN ? ELSE max(output, ?) END,
+        incomplete = max(incomplete, ?), fast = max(fast, ?),
+        cost = CASE WHEN ? THEN ? ELSE coalesce(max(cost, ?), cost, ?) END,
+        estimate = coalesce(estimate, ?), price_table = coalesce(price_table, ?),
+        model = CASE WHEN model = 'unknown' THEN ? ELSE model END
+      WHERE key = ?
     `)
+    const facts = this.db.prepare("INSERT OR REPLACE INTO cache_facts VALUES (?, ?, ?, ?)")
+    const clear = this.db.prepare("DELETE FROM cache_facts WHERE key = ?")
     const session = this.db.prepare("INSERT INTO sessions VALUES (?, ?, ?) ON CONFLICT (source, session) DO UPDATE SET at = max(at, excluded.at)")
     const billed = this.db.prepare("INSERT INTO billed VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET unit = excluded.unit, amount = max(amount, excluded.amount)")
     for (const event of events) {
       const at = Date.parse(event.timestamp)
       if (Number.isNaN(at)) continue
-      statement.run(
+      const { changes } = insert.run(
         event.key, event.source, event.session, at, event.model, event.cwd,
         event.input, event.output, event.cacheRead, event.cacheWrite, event.cacheWrite1h ?? 0, event.reportedCost ?? null, event.summed ? 1 : 0,
         event.incomplete ? 1 : 0, event.estimate?.amount ?? null, event.estimate?.table ?? null, event.fast ? 1 : 0, reader
       )
       session.run(event.source, event.session, at)
+      const revision = event.revision !== undefined && Number.isFinite(event.revision) ? event.revision : null
+      let reads = event.cacheRead === 0 && event.readKnown
+      let writes = event.cacheWrite === 0 && event.writeKnown
+      if (!changes) {
+        const row = previous.get(event.key)!
+        if (row.revision !== null && (revision === null || revision < Number(row.revision))) continue
+        const corrected = revision !== null && (row.revision === null || revision > Number(row.revision))
+        const cached = event.cacheRead + event.cacheWrite
+        const oldCached = Number(row.cache_read) + Number(row.cache_write)
+        const growth = event.input + cached - (Number(row.input) + oldCached)
+        const same = growth === 0 && cached === oldCached && event.cacheRead === row.cache_read
+        const replace = corrected || growth > 0 || (growth === 0 && (cached > oldCached ||
+          (cached === oldCached && event.cacheRead > Number(row.cache_read)) ||
+          (same && (event.cacheWrite1h ?? 0) >= Number(row.cache_write_1h))))
+        const cost = event.reportedCost ?? null
+        update.run(
+          replace ? event.input : Number(row.input), replace ? event.cacheRead : Number(row.cache_read),
+          replace ? event.cacheWrite : Number(row.cache_write), replace ? event.cacheWrite1h ?? 0 : Number(row.cache_write_1h),
+          Number(corrected), event.output, event.output, Number(!!event.incomplete), Number(!!event.fast),
+          Number(corrected), cost, cost, cost, event.estimate?.amount ?? null, event.estimate?.table ?? null, event.model, event.key
+        )
+        if (!corrected && same) {
+          reads ||= !!row.reads
+          writes ||= !!row.writes
+        } else if (!replace) {
+          reads = !!row.reads
+          writes = !!row.writes
+        }
+        if (!reads && !writes && revision === null && (row.reads || row.writes)) clear.run(event.key)
+      }
+      if (reads || writes || revision !== null) facts.run(event.key, Number(!!reads), Number(!!writes), revision)
       if (event.billed) billed.run(event.key, event.billed.unit, event.billed.amount)
     }
   }

@@ -229,7 +229,7 @@ export function Composer({
   const presentation = sendPresentation({ running, hasContent, editingQueued: saving, canSteer: steering?.canSteer === true, steerByDefault, sendLabel, answering, straight })
   // A file still being read isn't in `picked` yet: the message waits for it rather than going without it.
   const reads = reading === 0 ? undefined : reading === 1 ? "Reading a file" : `Reading ${reading} files`
-  const ready = hasContent && !over && !disabled && sendable && reads === undefined
+  const ready = editing?.standing.kind !== "missing" && hasContent && !over && !disabled && sendable && reads === undefined
 
   const [held, setHeld] = useState<{ how?: "queue" | "steer" } | undefined>(undefined)
   const send = async (how?: "queue" | "steer", asked = false) => {
@@ -578,7 +578,7 @@ function EditingLine({ editing, onAct }: { editing: EditingQueued; onAct: () => 
           </button>
         </span>
       ) : (
-        <span className="min-w-0 flex-1 truncate">Editing a queued message</span>
+        <span className="min-w-0 flex-1 truncate">{editing.standing.kind === "missing" ? "Original no longer waiting. Copy your draft before canceling." : "Editing a queued message"}</span>
       )}
       <button type="button" className="web-quiet-button web-composer-editing-cancel text-label" onClick={editing.cancel}>
         Cancel

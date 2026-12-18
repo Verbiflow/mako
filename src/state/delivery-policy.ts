@@ -1,4 +1,4 @@
-import { HostCallTimeoutError, isHostReconnectingError } from "@mako/host/contracts/host-connection"
+import { hostInterruption, isHostReconnectingError } from "@mako/host/contracts/host-connection"
 
 /** How long one try of a message may wait for the host's answer before it waits in the outbox instead. */
 export const DELIVERY_PATIENCE_MS = 20_000
@@ -35,7 +35,10 @@ export const WAITING_FOR_MAKO = "Waiting for Mako"
  * takes once (`LiveConversations.submit`), so asking again never sends it twice.
  */
 export function waitsFor(error: Error): string | undefined {
-  if (error instanceof DeliveryWaitError || error instanceof HostCallTimeoutError) return "Waiting for Mako, which hasn't answered yet"
+  const issue = hostInterruption(error)
+  if (issue?.interruption === "cloud") return issue.unconfirmed ? "Waiting for the cloud Thread to confirm delivery" : "Waiting for the cloud Thread to reconnect"
+  if (issue?.interruption === "device") return issue.unconfirmed ? "Waiting for the device to confirm delivery" : "Waiting for the device to reconnect"
+  if (error instanceof DeliveryWaitError || issue?.interruption === "timeout") return "Waiting for Mako, which hasn't answered yet"
   if (isHostReconnectingError(error)) return "Waiting for Mako to reconnect"
   return BUSY.find(([pattern]) => pattern.test(error.message))?.[1]
 }

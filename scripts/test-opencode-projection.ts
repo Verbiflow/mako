@@ -1,3 +1,6 @@
+import { configureOpenCodeCalls, OPENCODE_CALL_PLUGIN_ID } from "@mako/host/harnesses/opencode/call-plugin"
+import { WriteHolds } from "@mako/host/harnesses/write-holds"
+import { ToolDelivery } from "@mako/host/harnesses/tool-delivery"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
@@ -369,6 +372,15 @@ try {
   assert.deepEqual(mcp.observe([server("docs", { status: "connected" }), server("drive", { status: "needs_auth", error: "Unauthorized" })]),
     [{ label: "MCP server failed", detail: "drive · sign-in required", tone: "warning", setup: true }])
   assert.equal(mcp.observe([server("docs", { status: "failed", error: "crashed" })]).length, 1, "failing again after recovering is a new marker")
+  const registration = new ToolDelivery({ makoUrl: "thread", computerUrl: "computer" })
+  const partial = new OpenCodeMcpHealth(registration)
+  partial.observe([server("mako", { status: "failed", error: "failed" }), server("mako-computer", { status: "connected" })])
+  assert.equal(registration.thread, "unavailable")
+  assert.equal(registration.computer, "offered")
+  partial.observe([server("mako", { status: "pending" })])
+  assert.equal(registration.thread, "unconfirmed")
+  partial.observe([server("mako", { status: "connected" })])
+  assert.equal(registration.note(), undefined)
   const [refused] = mcp.failed("big", `Invalid config\n${"x".repeat(300)}`)
   assert.deepEqual(refused, { label: "MCP server failed", detail: "big · Invalid config", body: `Invalid config\n${"x".repeat(300)}`, tone: "warning", setup: true },
     "a long error stays one line beside the label, whole in the body")
@@ -404,12 +416,21 @@ process.stdin.on("end", () => process.exit(0))
   const env: NodeJS.ProcessEnv = { ...process.env, OPENCODE_BIN_PATH: executable, HOME: home, XDG_DATA_HOME: join(home, "data"), XDG_CONFIG_HOME: join(home, "config") }
   const encoder = new TextEncoder()
   let push: (native: OpenCodeEvent) => void = () => {}
-  let mcpServers: McpServer[] = []
+  const grant = { token: "", computerUrl: "http://localhost/computer", makoUrl: "http://localhost/mako" }
+  const delivery = new ToolDelivery(grant)
+  let attempted = 0
+  let mcpServers: McpServer[] = [{ name: "mako", status: { status: "connected" } }, { name: "mako-computer", status: { status: "disabled" } }]
   let compactID: string | undefined
   let activated = false
   const unexpected: string[] = []
   const reply = (data: JsonValue | McpServer[]) => new Response(JSON.stringify({ data }), { headers: { "content-type": "application/json" } })
+  const id = "conversation-driver"
+  const writeHolds = new WriteHolds()
+  const plugin = await configureOpenCodeCalls({}, id, { url: "http://localhost/calls", token: "" })
+  assert.ok(plugin)
   const driver = createOpenCodeDriver({
+    writeHolds,
+    toolDelivery: new Map([[id, delivery]]),
     stores: nativeStores,
     servers,
     approvalRoot: async () => join(home, "approvals"),
@@ -432,11 +453,18 @@ process.stdin.on("end", () => process.exit(0))
             push(event("agent.updated", {}, home))
             push(event("plugin.updated", {}, home))
           }, 50)
-          return reply(activated ? [{ id: "opencode.builtin", source: { type: "builtin" }, features: { server: true }, state: { status: "active" } }] : [])
+          return reply(activated ? [
+            { id: "opencode.builtin", source: { type: "builtin" }, features: { server: true }, state: { status: "active" } },
+            { id: OPENCODE_CALL_PLUGIN_ID, source: { type: "local", path: plugin }, features: { server: true }, state: { status: "active" } },
+          ] : [])
         case "/api/agent": return reply([{ id: "build", name: "build", mode: "primary" }, ...activated ? [{ id: "plan", name: "plan", mode: "primary" }] : []])
         case "/api/command": case "/api/skill": case "/api/shell": return reply([])
         case "/api/config": return new Response("[]", { headers: { "content-type": "application/json" } })
         case "/api/session": return reply({ id: root, title: "Fixture" })
+        case "/api/experimental/mcp/mako":
+          attempted++
+          throw new Error("The registration reply was lost")
+        case "/api/experimental/mcp/mako-computer": return new Response(null, { status: 204 })
         case "/api/mcp": return reply(mcpServers)
         case `/api/session/${root}/compact`:
           compactID = z.object({ id: z.string() }).parse(JSON.parse(String(init?.body))).id
@@ -448,7 +476,6 @@ process.stdin.on("end", () => process.exit(0))
     },
   })
   const emitted: LiveDriverEvent[] = []
-  const id = "conversation-driver"
   const until = async <T>(label: string, probe: () => T | undefined | false): Promise<T> => {
     const deadline = Date.now() + 5000
     for (;;) {
@@ -462,8 +489,12 @@ process.stdin.on("end", () => process.exit(0))
   const activities = () => emitted.flatMap(item => item.type === "live-activity" ? [item.activity] : [])
   const session = () => emitted.flatMap(item => item.type === "live-session" ? [item.session] : []).at(-1)
   try {
-    const started = await driver.start(home, admitted("opencode", { conversationId: id, emit: item => { emitted.push(item) } }, { env }))
+    const started = await driver.start(home, admitted("opencode", { conversationId: id, conversationTools: grant, nativeCalls: () => ({ folder: home }), emit: item => { emitted.push(item) } }, { env }))
     assert.equal(started.status, "ready", started.error)
+    assert.equal(writeHolds.attends(id), false, "a lost add reply makes submission wait for the checkpoint even with an active plugin")
+    assert.equal(attempted, 1, "an uncertain addition is never replayed")
+    assert.equal(delivery.thread, "unconfirmed", "the same server name cannot attest to the launch grant")
+    assert.equal(delivery.computer, "unavailable", "a disabled registration is known before the first prompt")
     assert.ok(started.modes.some(mode => mode.id === "plan"), "the session starts with the agents the folder's plugins add")
     const assistantMessageID = "msg_a"
     push(event("session.execution.started", { sessionID: root }))

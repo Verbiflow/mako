@@ -9,7 +9,7 @@ import { historyJsonChunks } from "@mako/host/contracts/history-pages"
 import type { Entry } from "@mako/sessions/entries"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { ConversationControlSchema } from "@mako/host/contracts/conversation-control"
-import { LiveHistoryReadSchema, type LiveHistoryRead, type LiveHistoryPage } from "@mako/host/contracts/live-history"
+import { LIVE_HISTORY_CHUNK_CHARS, SNAPSHOT_CHUNK_CHARS, LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts, type LiveHistoryRead, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { auditSnapshot, auditId } from "./performance-audit-fixtures"
 
@@ -72,20 +72,20 @@ async function read<T>(reader: LiveHistoryReader, source: LiveSnapshot, input: L
       said.length = 0
       await assert.rejects(read(reader, source, { kind: "earlier", token, before }), /Invalid retained history cursor/)
       assert.equal(said.length, 1, "one cursor rejection has one diagnostic")
-      assert.deepEqual(said[0]!.fields, {
-        conversation: source.session.id, kind: "earlier", reason,
-        beforeBlocks: before.blocks, beforeBase: before.base,
-        covered: 6, blocks: source.blocks.length, baseStart: 10, baseEnd: 13,
-        revision: source.revision, epoch: source.epoch,
-      })
+      const fields = said[0]!.fields!
+      assert.equal(fields.reason, reason)
+      assert.equal(fields.page, "earlier")
+      assert.equal(fields.outcome, "failed")
+      for (const name of ["conversation", "epoch", "beforeBlocks", "beforeBase", "baseStart", "baseEnd", "token"])
+        assert.ok(!(name in fields), "the refusal identifies the failed check without any cursor coordinates")
     }
     said.length = 0
     await assert.rejects(read(reader, source, { kind: "range", token,
       from: { blocks: 6, base: 13 }, to: { blocks: source.blocks.length + 1, base: 13 } }), /Invalid retained history cursor/)
-    assert.equal(said[0]!.fields?.kind, "range", "a range reports its failing endpoint")
-    assert.equal(said[0]!.fields?.beforeBlocks, source.blocks.length + 1)
+    assert.equal(said[0]!.fields?.page, "range", "a range reports its failing endpoint")
+    assert.equal(said[0]!.fields?.reason, "blocks-after-end")
     const serialized = JSON.stringify(said)
-    for (const privateValue of [token, "private saved content", "private-path", "private-native-id"])
+    for (const privateValue of [token, source.epoch, source.session.id, "private saved content", "private-path", "private-native-id"])
       assert.ok(!serialized.includes(privateValue), "cursor diagnostics contain no private content or view tokens")
     said.length = 0
     const valid = await read<LiveHistoryPage>(reader, source, { kind: "earlier", token, before: { blocks: 6, base: 13 } })
@@ -94,10 +94,10 @@ async function read<T>(reader: LiveHistoryReader, source: LiveSnapshot, input: L
     assert.equal(said.length, 0, "a valid continuation is quiet")
     assert.throws(() => LiveHistoryReadSchema.parse({ kind: "earlier", token, before: { blocks: -1, base: 13 } }))
     await assert.rejects(reader.read("another-conversation", { kind: "earlier", token, before: { blocks: 6, base: 13 } }, async () => source), /expired/)
-    assert.equal(said[0]!.fields?.why, "it belongs to another conversation", "a foreign view retains its own refusal")
+    assert.equal(said[0]!.fields?.reason, "wrong-view", "a foreign view retains its own refusal")
     reader.released(source.session.id)
     await assert.rejects(read(reader, source, { kind: "earlier", token, before: { blocks: 6, base: 13 } }), /expired/)
-    assert.equal(said.at(-1)!.fields?.why, "its conversation was let go", "an expired view retains its own refusal")
+    assert.equal(said.at(-1)!.fields?.reason, "released", "an expired view retains its own refusal")
   } finally { stop() }
   console.log("PASS: rejected history cursors name their boundary and read kind without logging content or tokens")
 }
@@ -513,6 +513,41 @@ console.log("PASS: conditional refresh owner/epoch and eviction fences")
   assert.equal(shown.requests[3]!.attachments[0]!.data, "BBBB", "a failed request keeps its bytes, which Send again sends")
   assert.ok(source.requests[2]!.attachments[0]!.data, "the host's own request keeps them")
   console.log(`PASS: a window reads no transcript's resource paths, nor a completed request's saved attachment bytes (${Math.round(whole / 1024)} KB → ${Math.round(text.length / 1024)} KB)`)
+}
+
+// The same snapshot through an older window, an older owner, and a pair that can use wider frames.
+// Three-byte characters exercise the frame size bound after JSON encoding.
+{
+  const source = auditSnapshot(1)
+  const id = source.session.id
+  const text = "界".repeat(3 * SNAPSHOT_CHUNK_CHARS) + "😀".repeat(100)
+  source.requests[0]!.text = text
+  const reader = new LiveHistoryReader()
+  const legacy = await reader.read(id, { kind: "snapshot" }, async () => source)
+  assert.equal(legacy.next, LIVE_HISTORY_CHUNK_CHARS, "an older reader still gets its fixed offsets")
+  await assert.rejects(reader.read(id, { kind: "part", record: legacy.record, offset: 1 }, async () => source), /Invalid history read position/)
+  for (const wide of [false, true]) {
+    const offsets: number[] = []
+    const restored = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, async (input) => {
+      const request = !wide && input.kind === "snapshot" ? { kind: "snapshot" as const } : input
+      const chunk = await reader.read(id, request, async () => source)
+      const wire = JSON.stringify(chunk)
+      assert.ok(Buffer.byteLength(wire) < 2 * 1024 * 1024)
+      if (chunk.data) offsets.push(chunk.offset)
+      return LiveHistoryChunkSchema.parse(JSON.parse(wire))
+    })
+    assert.equal(restored.requests[0]!.text, text)
+    const stride = wide ? SNAPSHOT_CHUNK_CHARS : LIVE_HISTORY_CHUNK_CHARS
+    assert.deepEqual(offsets.sort((a, b) => a - b), Array.from({ length: wide ? 4 : 7 }, (_, i) => i * stride))
+  }
+  source.revision++
+  source.requests = [{ ...source.requests[0]!, text: text.slice(0, SNAPSHOT_CHUNK_CHARS) }]
+  let calls = 0
+  await readHistoryParts({ kind: "snapshot" }, (part) => {
+    calls++
+    return reader.read(id, part, async () => source)
+  })
+  assert.equal(calls, 2, "when the second part is the last the reader asks for nothing beyond it")
 }
 
 // A window asks for an answer's parts ahead: the host makes each once, in order, keeping those it passed, and an ask past

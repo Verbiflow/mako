@@ -17,6 +17,7 @@ import { createControlSession, type ControlSessionOptions } from "./control-sess
 import { serveControlSession } from "./control-session-server.js"
 import { controlSessionBuild } from "./control-session-protocol.js"
 import { BrowserService } from "./browser-service.js"
+import { ownProfileChromiumFlags } from "./chromium-flags.js"
 import {
   CloudWorkerMessageSchema,
   type CloudControlConfig,
@@ -269,6 +270,7 @@ async function initialize(current: CloudControlConfig, directory: string) {
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-background-networking",
+      ...ownProfileChromiumFlags(),
       ...(current.browser.sandbox ? [] : ["--no-sandbox"]),
       "about:blank",
     ])

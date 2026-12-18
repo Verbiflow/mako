@@ -1,3 +1,5 @@
+import type { HistoryRow } from "@mako/host/contracts/cloud-history"
+import { historyBrowser } from "@/state/cloud-history"
 import { createHook, createStore } from "@/state/store"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { viewer } from "@/state/viewer"
@@ -18,6 +20,7 @@ import { causeText } from "@/lib/mend"
 
 export interface SearchState {
   open: boolean
+  history?: boolean
   query: string
   options: SearchOptions
   results?: SearchResults
@@ -84,15 +87,39 @@ export const search = {
   open(seed?: string) {
     if (!hasBridge()) return
     // Search stands over the agent's tab: a file tab in front of it would hide it, and its keys with it.
+    if (searchStore.get().history) search.close()
     viewer.showAgent()
     searchStore.set({ open: true, asked: searchStore.get().asked + 1 })
     if (seed !== undefined) search.setQuery(seed)
   },
 
+  history(folder?: string) {
+    if (!hasBridge()) return
+    clearTimeout(timer)
+    generation++
+    viewer.showAgent()
+    searchStore.set({ open: true, history: true, running: false })
+    void historyBrowser.start(folder)
+  },
+
+  saved(row: HistoryRow, origin: "rail" | "search" | "history", folder?: string) {
+    clearTimeout(timer)
+    generation++
+    viewer.showAgent()
+    searchStore.set({ open: true, history: true, running: false })
+    void historyBrowser.pick(row, origin, folder)
+  },
+
+  closeHistory() {
+    historyBrowser.invalidate()
+    if (searchStore.get().history) search.close()
+  },
+
   close() {
+    if (searchStore.get().history) historyBrowser.close()
     clearTimeout(timer)
     generation += 1
-    searchStore.set({ open: false, running: false })
+    searchStore.set({ open: false, history: false, running: false })
   },
 
   setQuery(query: string) {

@@ -6,6 +6,7 @@ import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { toast } from "sonner"
 import { z } from "zod"
 import type { LiveAction, LiveActionInput, LiveSnapshot } from "@/lib/types"
@@ -53,7 +54,7 @@ const { failAroundTheDoor } = await import("./live-door-watch")
 const { receivingLive: receivingThroughTheDoor, readingLive: readingThroughTheDoor } = await import("../src/state/live-door")
 failAroundTheDoor(acpStore, receivingThroughTheDoor, readingThroughTheDoor)
 const { applyLiveSnapshot } = await import("../src/state/live-recovery")
-const { restorePendingMessages, steerTo } = await import("../src/state/acp-queue")
+const { restorePendingMessages, sendWaitingNow, steerTo } = await import("../src/state/acp-queue")
 const { pendingMessages } = await import("../src/state/message-outbox")
 const { noteSending, openingText } = await import("../src/web-client/drafts")
 const { outboxHolds } = await import("../src/web-client/outbox")
@@ -139,12 +140,42 @@ if (!reloaded) {
       if (busy-- > 0) throw new Error("Wait for this conversation to connect and finish its pending operation")
       return { input, digest: "fixture", bindingId: auditId(902), createdAt: 1, state: { kind: "accepted" } } satisfies LiveAction
     })
+    const reading = mock.method(bridge, "liveSnapshot", async () => snapshot(true))
     const early = crypto.randomUUID()
     const began = performance.now()
     assert.equal(await steerTo(conversation, "a moment early", [], early), true)
     assert.deepEqual(asked, [{ how: "steer", id: early }, { how: "steer", id: early }, { how: "steer", id: early }], "asked again until the host took it, never sent as a message")
     assert.ok(performance.now() - began < 1_500, "well inside the two seconds a busy host is waited on")
     assert.equal(errors.mock.callCount(), 0, "and nothing needs saying")
+
+    assert.equal(reading.mock.callCount(), 0, "a definite busy refusal needs no snapshots")
+
+    // The patience timer expires independently of the original call. A late unknown answer cannot release it.
+    asked.length = 0
+    const delayed = Promise.withResolvers<never>()
+    steering.mock.mockImplementation(async (_id: string, input: LiveActionInput) => {
+      asked.push({ how: "steer", id: input.id })
+      return delayed.promise
+    })
+    const held = crypto.randomUUID()
+    mock.timers.enable({ apis: ["setTimeout"] })
+    const sending = steerTo(conversation, "held", [], held)
+    await new Promise(resolve => setImmediate(resolve))
+    mock.timers.tick(20_000)
+    assert.equal(await sending, true)
+    await sendWaitingNow(conversation)
+    await restorePendingMessages()
+    assert.equal(reading.mock.callCount(), 0, "a still-pending dispatch does not cause more wakes")
+    delayed.reject(new RuntimeDisconnectedError(true))
+    await new Promise(resolve => setImmediate(resolve))
+    await sendWaitingNow(conversation)
+    await restorePendingMessages()
+    assert.deepEqual(asked, [{ how: "steer", id: held }])
+    assert.equal(outboxHolds(held), true)
+    applyLiveSnapshot(snapshot(true, { id: held, state: { kind: "accepted" } }))
+    assert.equal(outboxHolds(held), false)
+    assert.equal(acpStore.get().conversations[conversation]?.pendingPrompts?.some(prompt => prompt.id === held), false)
+    mock.timers.reset()
 
     // 4. The page dies while the steer is on its way: the outbox and the draft both still hold it.
     applyLiveSnapshot(snapshot(true))
@@ -179,7 +210,14 @@ if (!reloaded) {
     if (landed) {
       assert.deepEqual(asked, [], "a steer that landed is only let go")
       assert.equal(outboxHolds(id), false)
-    } else assert.deepEqual(asked, [{ how: "prompt", id }], "one the host never heard, with no turn left, goes as the next message under its ID")
+    } else {
+      await sendWaitingNow(conversation)
+      assert.deepEqual(asked, [], "a restored snapshot without a receipt cannot turn an unknown steer into a prompt")
+      assert.equal(outboxHolds(id), true)
+      reading.mock.mockImplementation(async () => snapshot(false, { id, state: { kind: "not-accepted", reason: "Turn ended" } }))
+      await sendWaitingNow(conversation)
+      assert.deepEqual(asked, [{ how: "prompt", id }], "only the explicit refusal permits a follow-up")
+    }
   } finally {
     // Each reload starts from what the dying page left.
     writeFileSync(storage, JSON.stringify(before))

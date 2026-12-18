@@ -1,3 +1,5 @@
+import { AdmissionRefusedError } from "../contracts/host-connection.js"
+import type { FinDeparture } from "../contracts/agents.js"
 import type { ContextTransfer, ConversationControl } from "../contracts/conversation-control.js"
 import { pendingQuestion } from "../contracts/live-questions.js"
 import { isBusyNativeAgent, isBusyProviderWork } from "../contracts/native-agents.js"
@@ -39,7 +41,9 @@ export interface MoveAccess {
  */
 export type MoveScope = "thread" | "provider"
 
-/** Release refused: something in the Thread is still working, and the move waits for it. */
+/** A paused provider gets a short grace period. Its outstanding saves have their own completion and hard deadline. */
+export type MoveWait = { waitMs?: number; pauseBy?: number }
+
 /**
  * How long a move waits for what passes in a moment (`settledBlockers`), and how often it looks. A turn's checkpoint
  * of a large worktree on a busy machine outlasted five seconds (a fork's, asked back as its turn ended, 2026-11-29),
@@ -116,6 +120,13 @@ export class LiveMoves {
     }
   }
 
+  /** Idle cleanup needs a current owner. A cached answer during a store fault cannot rule out a move. */
+  idleOwner(resident: Resident): number | undefined {
+    if (!this.access.dependencies.threads) return 0
+    const execution = this.execution(resident.snapshot)
+    return execution?.state === "here" && !this.unreadable.has(resident.snapshot.session.id) ? execution.generation : undefined
+  }
+
   /** Whether the host may dispatch or spawn for this journal now. */
   executes(resident: Resident): boolean {
     const execution = this.execution(resident.snapshot)
@@ -156,7 +167,7 @@ export class LiveMoves {
   assertAdmits(resident: Resident): void {
     const execution = this.execution(resident.snapshot)
     const refusal = execution && executionRefusal(execution)
-    if (refusal) throw new Error(refusal)
+    if (refusal) throw new AdmissionRefusedError(refusal)
   }
 
   /** A provider switch starts a process, so it waits for the move like a new tab. */
@@ -200,7 +211,7 @@ export class LiveMoves {
    * the handoff for the destination. Refuses, naming what is still busy,
    * rather than wait; the caller asks again when that settles.
    */
-  async release(input: { operationId: string; move: MoveId; actor: Actor }, scope: MoveScope = "thread"): Promise<Handoff> {
+  async release(input: { operationId: string; move: MoveId; actor: Actor; fins?: FinDeparture }, scope: MoveScope = "thread"): Promise<Handoff> {
     const threads = this.store()
     if (threads.moveStatus(input.move)?.phase !== "leaving") return threads.release(input)
     const residents = this.quiet(threads, input.move, scope)
@@ -257,13 +268,13 @@ export class LiveMoves {
   /**
    * What keeps the Thread from leaving, once what passes in a moment has
    * passed: a turn's own checkpoint as it ends, a provider starting or
-   * closing, waited for up to `waitMs`. A turn, an approval, a question or
+   * closing, waited for up to `waitMs`. During a handoff, saves can finish until `pauseBy`. Otherwise a turn, an approval, a question or
    * background work is said at once, never waited for. Empty when it could go.
    * A move asks this, so one asked as a turn ends goes once the turn's
    * bookkeeping is done rather than being refused for it.
    */
-  async settledBlockers(thread: ThreadId, waitMs = PASSING_WAIT_MS, scope: MoveScope = "thread"): Promise<string[]> {
-    const deadline = Date.now() + waitMs
+  async settledBlockers(thread: ThreadId, { waitMs = PASSING_WAIT_MS, pauseBy }: MoveWait = {}, scope: MoveScope = "thread"): Promise<string[]> {
+    const deadline = Math.min(Date.now() + waitMs, pauseBy ?? Infinity)
     for (;;) {
       const reasons = this.blockers(thread, scope)
       if (!reasons.length) return []
@@ -273,8 +284,25 @@ export class LiveMoves {
       })
       const passing = reasons.length === residents.filter((resident) => this.busy(resident, scope)).length &&
         residents.every((resident) => !this.busy(resident, scope) || passingWork(resident))
-      if (!passing || Date.now() >= deadline) return reasons
-      await new Promise((resolve) => setTimeout(resolve, PASSING_STEP_MS))
+      if (pauseBy !== undefined) {
+        const remaining = pauseBy - Date.now()
+        if (remaining <= 0) return reasons
+        // A stalled host can wake past the provider grace period with the file reads still queued.
+        // Give those reads a chance to finish, then check the entire Thread again before release.
+        const saves = residents.flatMap((resident) => [...(resident.checkpointing ?? [])])
+        if (saves.length && passing && !residents.some((resident) => resident.rewinding)) {
+          let timer: ReturnType<typeof setTimeout> | undefined
+          try {
+            await Promise.race([Promise.all(saves), new Promise((resolve) => { timer = setTimeout(resolve, remaining) })])
+          } finally {
+            clearTimeout(timer)
+          }
+          continue
+        }
+      } else if (!passing) return reasons
+      const left = deadline - Date.now()
+      if (left <= 0) return reasons
+      await new Promise((resolve) => setTimeout(resolve, Math.min(left, PASSING_STEP_MS)))
     }
   }
 
@@ -331,6 +359,7 @@ export class LiveMoves {
     if (resident.opening || resident.waking) return "is starting"
     if (resident.closing) return "is closing"
     if (resident.transferring || this.access.pending(resident)) return "is switching providers"
+    if (resident.storageFault) return "is saving its conversation"
     if (resident.checkpointing || resident.rewinding) return "is saving or rewinding its workspace"
     if (snapshot.session.status === "running" || snapshot.requests.some((request) => request.status === "dispatching"))
       return "is running a turn"

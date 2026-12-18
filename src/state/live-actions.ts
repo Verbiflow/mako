@@ -1,3 +1,4 @@
+import { cloudHold, holdCloud } from "./cloud-recovery"
 import { readLiveSnapshot } from "@/state/live-history"
 import { toast } from "sonner"
 import { z } from "zod"
@@ -44,6 +45,7 @@ export async function performLiveAction(
   id: string,
   input: LiveActionInput
 ): Promise<boolean> {
+  if (cloudHold(id)) return false
   try {
     const result = await getMako().liveAction(id, input)
     if (result.state.kind === "not-accepted") {
@@ -53,6 +55,7 @@ export async function performLiveAction(
     if (result.state.kind === "uncertain" || result.state.kind === "failed") toast.error(result.state.reason)
     return actionRetainsInput(result)
   } catch (error) {
+    if (holdCloud(id, { error }, true)) return false
     const snapshot = await readLive(id, () => readLiveSnapshot(id).catch(() => null))
     if (snapshot) {
       const receipt = snapshot.control?.actions?.find(
@@ -63,6 +66,7 @@ export async function performLiveAction(
         return actionRetainsInput(receipt)
       }
     }
+    if (cloudHold(id)) return false
     toast.error(actionError(input, error instanceof Error ? error.message : String(error)))
     return false
   }
@@ -72,10 +76,12 @@ export async function acknowledgeLiveAction(
   id: string,
   actionId: string
 ): Promise<void> {
+  if (cloudHold(id)) return
   try {
     await getMako().liveAcknowledgeAction(id, actionId)
     await readLive(id, () => readLiveSnapshot(id))
   } catch (error) {
+    if (cloudHold(id) || holdCloud(id, { error }, true)) return
     toast.error(error instanceof Error ? error.message : String(error))
   }
 }

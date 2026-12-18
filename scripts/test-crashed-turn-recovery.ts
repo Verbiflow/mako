@@ -78,6 +78,8 @@ if (process.argv[2] === "child") {
             start: 0, total: 2, hasEarlier: false }) },
           nativeInspection: async (saved) => {
             inspections += 1
+            // The harness holds the native file from the moment it starts. A retry must inspect before waking it.
+            if (mode === "retry" && world.starts.length) return { kind: "held", by: "an open native session" }
             assert.equal(saved.path, binding.path)
             assert.ok(readFileSync(saved.path!, "utf8").length > 0)
             return { kind: "available", checkpoint: "scripted-consistent-native-read", strategy: "same-session" }
@@ -129,6 +131,8 @@ if (process.argv[2] === "child") {
               const retry = world.live.snapshot(state.conversation)!.control!.transfers.find((row) => row.retry)!.retry!
               assert.equal(retry.cause, "launch-stalled")
               world.live.wakeDue(retry.at)
+              await until(() => inspections > 1, "the retry did not check ownership again")
+              assert.equal(reads, 2, "the retry read the interrupted turn before starting a process that would hold it")
             }
             await until(() => world.prompts.length === (mode === "queued" ? 3 : 1), `${harness}/${mode}: crash continuation did not run`)
             assert.ok(withoutMakoFraming(world.prompts[0]!.text).startsWith("Continue where you left off."))

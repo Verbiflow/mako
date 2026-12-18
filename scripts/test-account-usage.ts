@@ -76,7 +76,7 @@ assert.deepEqual(weeklyOnly, {
   windows: [
     { usedPercent: 23, windowMinutes: 10_080, resetsAt: 1_791_189_980_000 },
   ],
-  balances: [{ label: "Credits", remaining: 62_494.05, unit: "credits" }],
+  balances: [{ label: "Credits", remaining: 62_494.05, unit: "credits", prepaid: true }],
 })
 
 const twoWindows = parseChatGptUsage(
@@ -503,9 +503,9 @@ assert.deepEqual((await accounts.launch("cursor", { PATH: "/fixture/bin" }, { tr
     rateLimitResetCredits: {
       availableCount: 2,
       credits: [
-        { status: "available", expiresAt: 1_901_000_000 },
-        { status: "available", expiresAt: 1_900_500_000 },
-        { status: "redeemed", expiresAt: 1_800_000_000 },
+        { id: "RateLimitResetCredit_later", resetType: "codexRateLimits", status: "available", expiresAt: 1_901_000_000, title: "Full reset", description: "One free rate limit reset." },
+        { id: "RateLimitResetCredit_soon", resetType: "codexRateLimits", status: "available", expiresAt: 1_900_500_000, title: "Full reset" },
+        { id: "RateLimitResetCredit_spent", resetType: "codexRateLimits", status: "redeemed", expiresAt: 1_800_000_000 },
       ],
     },
   })
@@ -517,9 +517,15 @@ assert.deepEqual((await accounts.launch("cursor", { PATH: "/fixture/bin" }, { tr
       { usedPercent: 64, windowMinutes: 10_080, resetsAt: 1_900_300_000_000 },
       { usedPercent: 3, windowMinutes: 10_080, resetsAt: null, scope: "Spark" },
     ],
-    balances: [{ label: "Credits", remaining: 120.5, unit: "credits" }],
-    resetCredits: { available: 2, expiresAt: 1_900_500_000_000 },
-  }, "the general limit comes from its own id, a model's cap is scoped, and the soonest unspent credit's expiry is kept")
+    balances: [{ label: "Credits", remaining: 120.5, unit: "credits", prepaid: true }],
+    resetCredits: {
+      available: 2,
+      expiresAt: 1_900_500_000_000,
+      options: [{ id: "RateLimitResetCredit_soon", kind: "full", label: "Full reset", available: 2, expiresAt: 1_900_500_000_000 }],
+    },
+  }, "the general limit comes from its own id, a model's cap is scoped, credits are prepaid, and a kind spends its soonest-expiring credit")
+  assert.deepEqual(resetCreditRequest("attempt-1"), { idempotencyKey: "attempt-1" }, "no credit named: Codex spends its next")
+  assert.deepEqual(resetCreditRequest("attempt-1", "RateLimitResetCredit_soon"), { idempotencyKey: "attempt-1", creditId: "RateLimitResetCredit_soon" })
   assert.equal(parseCodexRateLimits({ rateLimits: "nope" }).status, "error")
   assert.deepEqual(codexUpdatedWindows({ rateLimits: { limitId: "codex", primary: { usedPercent: 40, windowDurationMins: 300, resetsAt: 1_900_000_000 } } }),
     [{ usedPercent: 40, windowMinutes: 300, resetsAt: 1_900_000_000_000 }])
@@ -980,8 +986,10 @@ assert.deepEqual(claudeRateLimitWindow({ status: "allowed_warning", rateLimitTyp
   const upload = new UsageDigestUpload({
     read: async () => summary,
     limits: () => harnessAccounts.usage.held(),
-    name: async () => "Studio Mac",
-    send: async (digest) => { sent.push({ at: Date.now(), readAt: digest.limits.map((limit) => limit.readAt) }); return "sent" },
+    destination: () => ({
+      name: "Studio Mac", since: 0,
+      send: async (digest) => { sent.push({ at: Date.now(), readAt: digest.limits.map((limit) => limit.readAt) }); return "sent" },
+    }),
   })
   mock.timers.enable({ apis: ["setTimeout", "Date"], now: LOOK })
   const even = mock.method(Math, "random", () => 0.5)
@@ -1026,7 +1034,7 @@ assert.deepEqual(claudeRateLimitWindow({ status: "allowed_warning", rateLimitTyp
   const fixtures = join(import.meta.dirname, "fixtures", "codex-reset-credit")
   const params = JSON.parse(readFileSync(join(fixtures, "ConsumeAccountRateLimitResetCreditParams.json"), "utf8"))
   const response = JSON.parse(readFileSync(join(fixtures, "ConsumeAccountRateLimitResetCreditResponse.json"), "utf8"))
-  const sent = resetCreditRequest("attempt-1")
+  const sent = resetCreditRequest("attempt-1", "RateLimitResetCredit_soon")
   for (const key of params.required) assert.ok(key in sent, `the request carries ${key}`)
   for (const key of Object.keys(sent)) assert.ok(key in params.properties, `${key} is a field Codex reads`)
   const outcomes: string[] = response.definitions.ConsumeAccountRateLimitResetCreditOutcome.oneOf.flatMap((entry: { enum: string[] }) => entry.enum)

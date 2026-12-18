@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { basename } from "node:path"
+import { basename, relative } from "node:path"
 import { agyConversationPath } from "@mako/sessions"
 import { fileResumeEvidence, nativeCheckpoint } from "../native-continuation.js"
 import { probeOpenFiles } from "../open-files-probe.js"
@@ -12,7 +12,7 @@ export const antigravityProbe: ProviderProcessProbe = {
     const result = await probeOpenFiles({
       processNames: ["agy", "antigravity"], signal,
       sourcePath: target?.path,
-      accept: (path) => target ? path === target.path : /\/conversations\/[a-f0-9-]{36}\.db$/.test(path),
+      accept: (path) => target ? relative(path, target.path) === "" : /[\\/]conversations[\\/][a-f0-9-]{36}\.db$/i.test(path),
     })
     if (result.kind === "unavailable") return result
     return { kind: "available", sessions: result.paths.map((path) => ({ nativeId: basename(path, ".db"), path, status: "open" })) }

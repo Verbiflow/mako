@@ -1,6 +1,7 @@
 import type { Json } from "@mako/protocol"
 import { HOST_FAILURE_KINDS, PROVIDER_FAILURE_KINDS, type ProviderFailureKind } from "./provider-failure.js"
 import { z } from "zod"
+import { NEWER_CAUSE_TEXT, NewerRetrySchema, SentRetrySchema, readCause, savedCause } from "./retry-cause.js"
 
 /** A verdict with its origin: typed host facts, native protocol facts, or text admitted by a native transport. */
 const CurrentFailureEvidenceSchema = z.lazy(() => z.union([
@@ -37,11 +38,11 @@ export function storedFailureEvidence(evidence: ProviderFailureEvidence) {
 /**
  * Failure kinds older builds don't know, each saved as the one they read, with the exact one beside it (as
  * `OLDER_READING` does for reasons): a lost session reads as a session Mako couldn't reopen, as it did before, and a
- * process Linux ended for memory as a turn that didn't finish.
+ * process Linux ended for memory, or a keychain that couldn't be read, as a turn that didn't finish.
  */
-const NEWER_KINDS = ["model-refusal", "session-lost", "out-of-memory"] as const satisfies readonly ProviderFailureKind[]
+const NEWER_KINDS = ["model-refusal", "session-lost", "out-of-memory", "keychain-locked", "keychain-denied"] as const satisfies readonly ProviderFailureKind[]
 type NewerFailureKind = (typeof NEWER_KINDS)[number]
-const OLDER_FAILURE_READING = { "model-refusal": "unknown", "session-lost": "resume-failed", "out-of-memory": "unknown" } as const satisfies Record<NewerFailureKind, ProviderFailureKind>
+const OLDER_FAILURE_READING = { "model-refusal": "unknown", "session-lost": "resume-failed", "out-of-memory": "unknown", "keychain-locked": "unknown", "keychain-denied": "unknown" } as const satisfies Record<NewerFailureKind, ProviderFailureKind>
 const newerKind = (failure: ProviderFailureKind | undefined): failure is NewerFailureKind => NEWER_KINDS.some((kind) => kind === failure)
 /** A request's or failed transfer's `failure` as its row keeps it (`savedFailure`, `readStoredFailure`). */
 export const StoredFailureFields = { failure: z.enum(PROVIDER_FAILURE_KINDS).optional(), exactFailure: z.string().optional() }
@@ -66,8 +67,13 @@ const NewerFailureSchema = z.lazy(() => z.looseObject({ failure: z.enum(NEWER_KI
 /** An object (a request, a session) whose evidence names a kind older builds don't know, not yet saved beside one they do. */
 const NewerEvidenceSchema = z.lazy(() => z.looseObject({ failureEvidence: z.object({ kind: z.enum(NEWER_KINDS), source: z.string() }).loose() }))
 
-/** One JSON value, as `JSON.parse` revives it from the leaves up: a newer kind or evidence saved as older builds read it. */
+/** One JSON value, as `JSON.parse` revives it from the leaves up: a newer kind, evidence or retry cause saved as older builds read it. */
 function olderReadableValue(_key: string, value: Json): Json {
+  const retry = NewerRetrySchema.safeParse(value)
+  if (retry.success) {
+    const { cause, exactCause } = savedCause(retry.data.cause)
+    return { ...JsonObjectSchema.parse(value), cause, ...exactCause && { exactCause } }
+  }
   const failed = NewerFailureSchema.safeParse(value)
   const revived: Json = failed.success && failed.data.exactFailure === undefined ? { ...JsonObjectSchema.parse(value), ...savedFailure(failed.data.failure) } : value
   const evidenced = NewerEvidenceSchema.safeParse(revived)
@@ -87,7 +93,7 @@ function olderReadableValue(_key: string, value: Json): Json {
 export function olderReadable(text: string): string
 export function olderReadable(text: string | undefined): string | undefined
 export function olderReadable(text: string | undefined): string | undefined {
-  if (text === undefined || !NEWER_KIND_TEXT.some((kind) => text.includes(kind))) return text
+  if (text === undefined || (!NEWER_KIND_TEXT.some((kind) => text.includes(kind)) && !NEWER_CAUSE_TEXT.some((cause) => text.includes(cause)))) return text
   return JSON.stringify(JSON.parse(text, olderReadableValue))
 }
 
@@ -96,8 +102,13 @@ const SentExactSchema = z.lazy(() => z.looseObject({ exactFailure: z.string() })
 /** An object whose evidence was sent beside the reading every build knows (`storedFailureEvidence`). */
 const SentEvidenceSchema = z.lazy(() => z.looseObject({ failureEvidence: z.looseObject({ exact: z.custom<Json>(() => true) }) }))
 
-/** One JSON value as `JSON.parse` revives it: a kind and evidence sent for older readers, taken back exactly. */
+/** One JSON value as `JSON.parse` revives it: a kind, evidence and retry cause sent for older readers, taken back exactly. */
 function exactValue(_key: string, value: Json): Json {
+  const retry = SentRetrySchema.safeParse(value)
+  if (retry.success) {
+    const { exactCause, ...rest } = retry.data
+    return { ...JsonObjectSchema.parse(rest), cause: readCause(rest.cause, exactCause) }
+  }
   const sent = SentExactSchema.safeParse(value)
   let revived: Json = value
   if (sent.success) {
@@ -118,6 +129,6 @@ function exactValue(_key: string, value: Json): Json {
  * nothing sent so is returned as it is.
  */
 export function exactReadable(text: string | undefined): string | undefined {
-  if (text === undefined || (!text.includes('"exactFailure":') && !text.includes('"exact":{"kind"'))) return text
+  if (text === undefined || (!text.includes('"exactFailure":') && !text.includes('"exact":{"kind"') && !text.includes('"exactCause":'))) return text
   return JSON.stringify(JSON.parse(text, exactValue))
 }

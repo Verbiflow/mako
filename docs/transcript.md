@@ -2,6 +2,23 @@
 
 This page holds the session tree, exchanges, and never losing a paragraph. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
 
+## Edited prompts
+
+The owner answers a prompt version request from the fork index. Each fork made just before a prompt connects that
+prompt to the fork's first request. The host decodes each point once per lookup and follows those connections only
+for prompts with edits or for the first request of an edit. Later follow-ups keep their own identities. Versions
+stay in creation order even when an earlier fork's journal is unloaded.
+
+Mounted prompts share one read and one listener for fork changes per transcript owner. Opening a Fin or
+streaming text doesn't trigger another read. A new fork can change several prompts' version chains. If it
+arrives during a read, the window discards the outdated answer and asks once more for the latest index.
+
+The window keeps answers under the same bounded owner identities as transcript files. A saved copy or
+quiet owner gets no read. Reconnecting or changing the remote account gives mounted prompts a fresh owner
+and a fresh read. A failed read starts no timer. New demand can retry after five seconds, and reopening
+after thirty seconds checks for edits that haven't appeared in this window's list. Text never waits for it.
+`npx tsx --tsconfig tsconfig.app.json scripts/test-prompt-versions.ts` exercises these cases.
+
 ## The built-in runtime's session tree is not a tree
 
 It is a parent-linked chain: every entry is a child of the previous one, so
@@ -21,6 +38,22 @@ the entire tree and not just the live path, because navigating away leaves
 earlier turns on an abandoned branch and those are exactly the ones worth
 rewinding to — sessions exist whose live path contains no messages at all.
 
+## Code in an answer being written
+
+A visible fence colours one or more finished lines at a time. The open line stays plain. Markdown adds a newline
+even to an unfinished line, so the parser marks that case and the preview leaves the synthetic newline out until
+the answer settles. A piece made up of a simple open fence can draw its literal body directly (`growingFence`).
+Indentation, complex info strings and closing fences go through the regular parser. The whole answer still gets
+its normal final parse. Pieces retain their keys as they finish so that a selection inside a block stays put.
+
+`streamHighlights` sends only complete new lines down a block's own port to the highlight worker. Shiki returns
+the TextMate state at the end of the batch, which the worker uses for the next batch. While a grammar loads,
+one request runs and the newest suffix waits. The preview appends to a plain text node, replaces just the
+finished part with coloured lines, and moves any selection and reveal ranges with the text. Replacing the
+finished prefix or changing languages closes the old port. Only the final source and its lines enter the
+window's bounded highlight cache. If the worker fails, the open block remains readable and the usual settled
+highlighter can fill in the rest. The existing 100,000-character limit still bounds the work.
+
 ## The transcript is grouped by exchange
 
 Built-in sessions, native-store threads, and live ACP/app-server sessions all
@@ -33,6 +66,17 @@ agent did to answer it. Two things depend on that grouping and both were wrong
 before it existed: **copy belongs to the whole answer**, not to each fragment
 of a long reply, and the turn navigator needs something meaningful to jump
 between. The prompt gets its own surface so it is unmistakably the user's.
+
+Previous prompts and the Previous and Next prompt commands follow the person's
+questions by exchange ID. A wait, a report or a provider turn keeps its place in
+the transcript. The mark stays on the last question while the reader passes it.
+Live requests identify the author, so a pasted report still counts as a question.
+Saved prompts use the transcript's message headers. When several messages went
+together, only the person's words appear in the list. The navigator reads the
+attached context before shortening the label, so a file sent alone shows its
+name and a prompt with a file shows the words above it. A released turn keeps
+this label separately because its placeholder loses line breaks and may cut a
+message short.
 
 Words written for the agent never reach the person as markup. Harnesses and
 Mako wrap what they tell a model in tags (`<system-reminder>`, OpenCode's
@@ -51,6 +95,27 @@ Mako wrap what they tell a model in tags (`<system-reminder>`, OpenCode's
 The desk, the web client, the phone and a shared page all draw the entries
 the host builds there, so none of them parses a harness's raw records.
 `scripts/test-internal-envelopes.ts` covers it.
+
+For a live answer, the conversation owner resolves file names in batches through
+`mako:resolve-file-references`. The conversation ID is inside the first argument.
+The owner uses its journal, including the answer time for a finished turn, and
+opens files through the existing `mako:read-live-file` access checks. A match
+says where a file is. It grants no access to its contents. A missing conversation
+cannot resolve an absolute path against the viewer's disk. Saved records stay local.
+
+The text and web links draw before those checks return. An explicit path can
+open through its conversation while the check is pending or unsupported.
+A bare name waits for a match. A remote pick among ties stays in the window.
+File matches, previews and media checks are scoped to the conversation and
+owner, so a move, account change or return from a saved copy asks again.
+Activity time alone leaves the open file and its matches intact. Earlier pages
+share a limit of four simultaneous file and media checks with the visible
+answers. Each call releases its own slot. When the visible Thread gets a
+turn ahead of an older page, the oldest waiting batch goes next. Each
+answer keeps its own lookup time.
+For remote media the window sends batches to `mako:live-turn-media` with the
+conversation ID. Only its owner checks them against its records. An older
+owner that cannot answer never sends the viewer to its own disk.
 
 An answer's file names are links. `inlineFileTarget` (`src/lib/file-citations.ts`)
 turns inline code into one when the whole span reads as a path with a known
@@ -85,8 +150,11 @@ confirms paths in one call per turn (`mako:resolve-turn-media`,
 `packages/host/src/media/`): a named file counts only when it changed
 while its command ran, each kept file is copied by content hash so the
 turn keeps its own bytes after an overwrite or a `/tmp` cleanup, and the
-answer is stored by call and path, so a reopened conversation reads no
-disk. The turn's record of changes (`LiveRequest.changes`) adds media no
+answer is stored by call and path. On reopen the host checks the copy
+against its recorded SHA-256. After cleanup the original can restore a
+missing copy only if the bytes still match. Another device can read only
+a verified copy named by that conversation's records. The turn's record
+of changes (`LiveRequest.changes`) adds media no
 call names, such as a PNG a script drew (`changedMedia` in
 `src/lib/media-shelf.ts`), but only files the Thread changed for sure
 (`own`): a file only timing names (`maybe`) may be what a pull or another
@@ -195,10 +263,13 @@ turn's end its host reads the turn from the records as the transcript does
 (`turnMedia`, confirmed by `TurnMedia`, never a harness's own shape): images
 a call returned, files a call showed, made or wrote, images the answer
 attached or embedded, files its Fin reports name, and the branch's diff when
-it has commits of its own. Each goes to the account once by its SHA-256,
-then the turn's manifest; past 64 MiB a file, or past 512 MiB and 200 files
-a Thread, is named as skipped with why, never dropped unsaid. Copies go up in
-the background, one turn at a time, every read a stream; on a cloud machine
+it has commits of its own. The host snapshots reported files and media
+with a digest before sending them. A report's SHA-256 identifies the only
+bytes that can fill that entry. A missing file, a link, or different bytes
+at that path are skipped. Uploads and retries use the same snapshot until
+the turn's manifest is recorded. The manifest lists files that exceed
+the file, run or account limits and gives the reason for each skip.
+Copies go up in the background, one turn at a time, every read a stream; on a cloud machine
 they're its work (`ARTIFACTS_WORK`), so it says it's idle, and pauses, only
 once they're kept. Only a Thread that keeps them is read at all: an API
 run's by default, any Thread its person turns it on for
@@ -449,10 +520,10 @@ A client and a device on the same network or tailnet talk directly
 `CloudAccount.session()` that another Mac's desk uses) and the web client's
 `Gateway` both wrap the gateway session in `directRoutedSession`. It asks the
 device for its routes through the gateway (`mako:direct-routes`, passive),
-probes them, and moves that runtime's calls and live streams onto the first
-that answers. When the route closes or goes silent, it moves them back.
-Repeats stay on the gateway, and the device runs one operation once by ID
-whichever way it came (`CarriedOperations`, shared with the direct listener).
+and moves new calls and live followers when a direct route proves faster.
+If it closes or goes silent, the client falls back immediately. Repeats use
+the original connection while available and the gateway after that. The device
+runs an operation once by ID (`CarriedOperations`, shared with the direct listener).
 The device's side is `DirectRoutesHost` (`transport/direct-network.ts`,
 `direct-server.ts`):
 - a TLS listener on each private IPv4 address of a real interface, with its
@@ -557,3 +628,8 @@ the desk's and the touch form without a window: each device's row, Add a
 machine joining, its code run out and a removal failing, Wake, trusted devices
 and browsers (`web-desk.html?machine` and `phone-apex.html?machine` still run
 Threads on a machine).
+
+For a completed tool result longer than 12,000 characters, Show end jumps to
+its final line. Show start restores the beginning, including any recovery
+instructions. Show all reveals the whole available result. Show less returns
+to the start. Copy always uses the whole result. Running output continues to follow the latest text.

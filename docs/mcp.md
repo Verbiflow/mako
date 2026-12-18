@@ -2,6 +2,36 @@
 
 This page holds Mako's MCP registry and servers. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
 
+## What a Thread sees
+
+The `mako` server lists tools for the calling Thread. Top-level Threads can
+link issues and change appearance. Fins can report to the Thread that started
+them. Both keep the tools to lead Fins because they can start one after a
+harness has cached its listing. An automation run also gets `automation_run`.
+Simulator tools depend on setup or borrowing and project consent. A listing
+before the first turn can precede that consent check. The host checks access
+again when a tool runs.
+
+A harness with a tool budget gets a shorter listing (`fields=0`). Each tool
+keeps its description, field names, types and choices. The listing keeps
+field guidance for retry keys, rules, settings and the person's choice to
+use an app for a pull request. Put conditions that the schema cannot express
+in the tool description. For example, `worktree_bring` takes at most one of
+`entries`, `stayed` and `putBack`. Starting a `wait` needs a description even
+though listing and cancelling a wait do not. All three require a `clientKey`.
+
+Use `worktree_status.editsIn` to decide whether to move. A Session already
+in this Thread's worktree gets its folder and branch before `worktree_move`
+validates a requested branch or base. A Session in another Thread's worktree
+can still move out. For a move across several repositories omit `base` so
+each starts at its own commit.
+
+`npm run test:tool-budget` measures each role and checks the UTF-8 bytes
+counted by `fitTools`, including a run with simulators, `mako-computer` and
+room for `more_tools` and `call_tool`. Those last two appear only when a
+launch has servers that did not fit. The host validates calls against the
+same schemas for both listings.
+
 ## MCP
 
 Mako owns a redacted, provider-neutral MCP registry. Use the current
@@ -12,7 +42,7 @@ state read-only, destructive, idempotent, and open-world behavior. Provider
 OAuth remains provider-owned. Never send secret values over IPC, logs, tests,
 or registry snapshots.
 
-Mako keeps a list of its own (`tools/mcp-list.ts`, `<userRoot>/mcp-servers.json`,
+Mako keeps a list of its own (`tools/mcp-list.ts`,
 Settings › Integrations › MCP servers › Every harness): a server added there is
 origin provider `mako` in the registry and every harness's launch gets it
 through the same projection as another harness's portable server
@@ -22,7 +52,7 @@ a conflict, projected nowhere. The list holds no secret (a server whose
 arguments or URL carry one is refused) and is read once per host, so a launch
 reads nothing more for it. A server can name secrets instead (a stdio server's
 environment variables, an HTTP server's headers); their values are typed in
-Settings, kept in `Secrets` (kind `mcp-secret`, `<server>/<name>`), and never
+Settings, kept in `Secrets` (kind `mcp-secret`, by owner, server and name), and never
 reach a harness: such a server is never projected, and every launch is handed
 it as one of Mako's servers, on the binding's endpoint (`/servers/<name>`,
 `ToolGrant.servers`, `conversationServers`) with the grant's token, once its
@@ -62,15 +92,36 @@ with when it was last edited, a removal kept as `null` for a month, at most 64
 and 16 KB. Definitions and the names of their values only: a device that lacks a
 value shows the server waiting on it. A project's server follows by its
 repository's key; one of a folder without a GitHub remote stays on its device.
+The signed-in list and its agreement live together under
+`<userRoot>/preferences/<owner>/`. The owner is the same hash of the cloud
+origin and account ID that selects desktop settings. Saved values and OAuth
+sign-ins use that owner's prefix. Signing out restores the device's own
+`<userRoot>/mcp-servers.json`. That older file has no owner, so Mako keeps it
+local and leaves its agreement and values in place. Each enrollment retires the
+previous enrollment's queued edits and background repairs.
+
 Each look compares the list here, the account's and what the two last agreed on
 (`mcp-list-account.json`): a server changed only here goes up, one changed only
 in the account comes down, and where both changed the account's stands. It runs
 on the ten-minute look and five seconds after the list changes here
 (`McpList.changed`, a demand), never on a turn's path; a look asked for while one
-runs joins it. Its own key, not `mcp.servers`: a build before it reads that as
-harness servers to install and writes it back as it read it
-(`test-mcp-list-account.ts`, `scripts/prove-mcp-list-account-live.ts`). A
-cloud machine serves the account's list read-only (`McpList.followed`,
+runs joins it. Background repair keeps the changes that succeeded and leaves failed entries pending.
+A move checks that the whole list applied, even when it joins background repair. A missing
+change, a newer definition or a list that exceeds the account limits stops the move.
+Both devices refresh the account first, apply the definitions and check agreement before
+departure or warmup. Local edits need an account receipt on either device. A cloud machine reads the account
+directly. An unchanged list needs one account read and no write. The local list stays usable
+offline. The next check can retry missing changes without replacing successful ones.
+
+A harness configuration on this device does not identify a Mako account. Automatic
+sync leaves native files and the old `mcp-account.json` alone. Settings can still
+copy a server to a harness when the person requests it. Portable definitions already
+in the account's older `mcp.servers` preference can reach an eligible desktop launch
+while the owner is signed in. The harness must be available and accept imports,
+the name must be free and the definition must require no saved values.
+See `test-mcp-list-account.ts` and `test-mcp-account.ts`.
+
+A cloud machine serves the account's list read-only (`McpList.followed`,
 `followedServers`, from `mcp.list` as its preferences route reads it), beside
 any server its own file holds, which wins a name: a server with no value reaches
 every harness's launch there as on a Mac. Values and sign-ins never come to a
@@ -94,9 +145,13 @@ anything else, uses it once, and answers a page with no code or token that
 clears its address. The tokens are kept in `Secrets` (kind `mcp-oauth`, by the
 server's key), with the issuer and resource that are their identity: a server
 that later names another authorization server needs a fresh sign-in. The proxy
-sets `Authorization` itself, refreshing within a minute of expiry, one refresh
-at a time, and once on a 401; a refused refresh ends the sign-in and raises the
-card again. Sign out and removal delete the record before they revoke. Nothing
+sets `Authorization` itself, refreshing within a minute of expiry and once on
+a 401. Only requests for the same record version share a refresh. A new login
+gets a random ID. Refresh preserves that ID, using the existing record version
+for older logins. The store checks the expected version under the write lock,
+so late callbacks, refreshes and issuer changes cannot replace or delete a
+newer login. Sign out cancels pending sign-ins and removes this login before
+revocation. A refused refresh ends this sign-in and raises the card. Nothing
 of it goes to the account or a cloud machine (`test-mcp-oauth.ts`,
 `test-agent-ask-cards.tsx`, `scripts/prove-mcp-oauth-live.ts`).
 
@@ -128,11 +183,14 @@ back what Mako wrote with Codex, Grok and Devin in scratch homes.
 Whether a harness's own route for work Mako has a tool for goes ahead is one
 decision (`routeShellCall`, `routeNativeTool`, `contracts/native-calls.ts`;
 `spawnRefusal`, `contracts/native-routing.ts`), each driver delivering it
-as its harness allows: Claude's PreToolUse in process, Codex's and Devin's
-command hooks and OpenCode's plugin through `callGateAnswer`, Grok's client
-hooks, Cursor's shell rewrite. A warn reaches Codex, Grok, OpenCode and Devin
-only after the command ran, and each rule's note once per conversation
-(`CallNotes`), so a workaround of how a Thread hands off and waits is a deny,
+as its harness allows. Claude and Codex can give a note before the call.
+Grok, OpenCode, Devin and Antigravity give it after the command runs.
+Cursor rewrites the shell command. The shared gate reads commands only on
+declared shell tools and their aliases. A patch or an MCP tool can quote a
+command without running it. Arguments stay separate so a Git option or
+search term can't become a shell script.
+
+A workaround of how a Thread hands off and waits is a deny,
 refused before it runs with the exact Mako call to make: an agent CLI
 (`agent-cli-*`, foreground or nohup'd: `agents_start` with its harness),
 watching checks (`gh-watch`), a sleep loop that polls `gh` or sleeps 10 s or
@@ -219,3 +277,137 @@ tools routes nothing, and what runs natively is in the roster as before.
 case that must go ahead; `test:native-routing-live` runs each harness that
 takes the scripted model on an ordinary Thread, an Apex and with no Mako
 tools, and `test:native-routing-cursor` runs Cursor against its own service.
+
+A move starts the destination’s refresh alongside checkout preparation. It waits for the
+definitions before warming harnesses. If either host reports a refresh failure, a worktree
+handoff stops before the running turn pauses. This check concerns the list of definitions.
+It cannot verify that each server is reachable or signed in.
+
+### Reading Thread tool results
+
+The tools a Thread sees depend on its role, access and setup. The full
+`mako` listing has these reply formats.
+
+| Tools | Text in a successful reply |
+| --- | --- |
+| All `agents_*` and `simulator_*` tools | One JSON object |
+| `thread_move`, `thread`, `settings`, `appearance_get`, `appearance_set`, `harness`, `machine`, `automation`, `automation_run`, `wait`, `apex`, `memory_save`, `memory_recall`, `skill`, `hook`, `mcp` | One JSON object |
+| `worktree_status`, `worktree_bring`, `worktree_update`, `app_status`, `pull_request_status` | YAML reports or a short message |
+| Other `worktree_*`, `app_*` and `pull_request_*` tools, `recipe_*`, `port_holder`, `diff_comments`, `issue_link`, `thread_history`, `show`, `environment_variables` | Text for the reader, including logs, recipes or requested history |
+| `more_tools` and `call_tool` when other servers exceed the listing budget | Tool descriptions and schemas, or the other server's own content |
+
+Simulator replies put the JSON on one line so indentation in a console or
+accessibility tree doesn't push a complete reading out of the reply.
+Refusals set `isError`. For JSON tools the first line is `refused: <code>`
+and the rest is JSON. The exception is `agents_status`, which returns just
+the object with `refused` and `why`. A thrown host error is text, except
+that status puts the message in `error`. The SDK handles invalid arguments
+before a tool runs.
+
+Both HTTP and in-process Thread servers keep each text block through 32,000
+UTF-16 code units. Longer prose and YAML get an excerpt. Longer JSON gets
+a smaller object, with any refusal line still in front. `overflow.chars`
+counts the original text including that line. Read `overflow.file` for the
+complete text. If storage failed or the Thread has no scratch folder,
+`overflow.unkept` says why. No operation runs again to recover its answer.
+
+The object keeps outcomes and references first. Long explanations show
+their beginning and end. `overflow.counts` gives row counts, including
+pending stops, moves still in flight (`moving`) and unconfirmed children.
+`overflow.reportStatus` counts reports by status. A field ending in
+`Example` shows one row when the list doesn't fit. Without a file, look
+for `movingExample`, `unconfirmedExample` or `reportExample` to identify a Fin
+to inspect with `agents_read`. Missing rows say nothing about whether an
+action completed. Treat an unsettled result as unknown even if the
+file is unavailable. The standalone `mako mcp` command has no Thread
+output limit.
+
+### Reading long run output
+
+Checks share a limit of 400 lines and 24,000 characters across failed steps. Each
+step keeps its start and end, then errors ahead of source locations, with nearby
+lines where space permits. A gap appears as `[…]`. The log path still names the
+local process log. Mako masks held values and common terminal credentials before
+selecting lines. A Basic or Bearer prefix in a credential field is masked together
+with its value, including in the full retained copy. A parser's quoted
+punctuation after “unexpected token” stays visible. A clipped first or last
+line can include a second slice for a hidden error within the same budget. A progress redraw keeps errors as well as the last reading.
+
+An oversized app log reply keeps the start, matching lines and the end within
+11,500 characters. Its first line points to the full scrubbed reply in Thread
+scratch or says why it could not be kept. Other tools keep their own ordering,
+including the outcome and recovery advice before any prints in a computer call.
+
+## Using a tool on a paired desktop
+
+A Windows Thread can ask a named Mac to run one shared tool with the Mac's sign-in.
+A cloud Thread can use the same call. In Control, for example,
+
+```js
+await control.device("Studio").mcp({
+  server: "issues", tool: "lookup", args: { id: 42, project: "desk" },
+  reason: "Read issue 42", key: "read-issue-42-1"
+})
+```
+
+Nothing is shared by default. Pair each participating desktop and sign in to the named
+server on the receiving desktop. In Settings › Devices there, turn on Use
+from elsewhere and set protection to Enforce. A command grant is unnecessary.
+Only the receiving desktop can share a tool.
+
+1. The first signed call for an unshared tool is refused without contacting
+   the server or prompting anyone. It can leave a request in memory for up to
+   ten minutes. Only the latest 32 pending requests are kept.
+2. On the receiving desktop, refresh **MCP tools** in Devices. Review the
+   sending device, Thread, connection, tool and exact inputs. **Share tool**
+   allows that Thread to use those inputs again. For an integer or boolean
+   you can explicitly allow other values of its type. Strings stay fixed.
+   Dismiss removes the request. Neither action runs it.
+3. After sharing, call the tool again. Below full access, existing approval
+   rules apply. A prompt for this call offers allow once or decline. A device
+   or Thread denial still wins. **Stop sharing** withdraws access immediately
+   for subsequent calls, including answer recovery. No restart is needed.
+
+The local host seals up to 64 shares per owner in its device operations
+database. It binds each to the receiving account and device, signed source
+key, Thread and Apex context, server, tool, resource URL, issuer and login.
+A new sign-in always needs fresh consent, even if the clock has moved back.
+Checks run before each outbound request and before returning data. A change
+cannot recall an operation the server already received.
+
+This first version accepts only global, enabled OAuth servers on Mako's own
+list with an exact HTTPS resource URL, no extra headers, redirects, session
+IDs or event streams. The server must return JSON, advertise tools and list
+the named tool exactly once in one page of up to 256 tools. Each request
+must supply exactly the reviewed fields, up to 12 booleans, safe integers
+or short identifiers.
+No connection settings come from the caller. Only share tools whose text is
+safe for this Thread. The receiver rejects direct token echoes and auth headers,
+but cannot recognize arbitrary sensitive data or a malicious server's encoding.
+Only text comes back, up to 32 KiB. Each HTTP reply is limited to 256 KiB.
+At most four tools execute at once. The audit records server and tool names,
+caller and outcome without arguments, credentials or returned content.
+
+Use a unique non-secret key per intended effect. The receiver spends it before
+execution. If the link drops, use only the identical call and key from the same
+Thread and device to recover a sealed answer for up to 24 hours. An answered
+receipt means the host recorded a result. A status lookup requires the original
+request and the same live share. Re-sharing cannot recover an old answer or
+free its key. An unknown receipt proves nothing about the effect. Check independently and never try another key to repeat it.
+The spent key survives restart and answer expiry. Caller cancellation after
+send may leave work running within the receiver's own deadline. No automatic
+transport or authentication retry runs the tool again.
+
+Cloud calls require link 41, an active turn and a platform-certified runner.
+The receiving desktop matches the account relay’s Thread to the certificate,
+then binds the share to that Thread, its Apex, the machine generation and
+the runner key. A replacement runner needs a new share. Every cloud call
+requires local approval for that exact request, even at full access or when
+other calls are always allowed. The desktop checks the current assignment
+and device access after approval, before calling the tool and before releasing
+text. Only local windows can use `mako:device-mcp` to manage shares.
+
+Only a receipt ID, device ID, action and disposition can follow a saved turn.
+Older readers omit MCP receipts. A replacement leaves an uncertain effect
+unknown. It cannot automatically recover the old answer or repeat the call.
+Run `npx tsx scripts/test-device-mcp.ts` for the in-process proof and timings.

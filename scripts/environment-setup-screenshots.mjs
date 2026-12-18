@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
+import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 
 // Settings › Projects & Git › Environment's Setup part from `scripts/environment-setup-check.html`
 // (src/dev/environment-setup-check.tsx), light and dark: the setup and refresh steps, what Threads launch, the cloud
@@ -39,6 +40,7 @@ try {
         "--hide-scrollbars",
         "--allow-file-access-from-files",
         `--user-data-dir=${join(work, "profile")}`,
+        ...ownProfileChromiumFlags(),
         "--window-size=768,1100",
         "--virtual-time-budget=10000",
         ...flags,

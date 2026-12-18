@@ -8,34 +8,12 @@ import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { z } from "zod"
 import { Git } from "@mako/git"
-import type { CiReading } from "@mako/host/application/local-update-ci"
 import { LocalUpdates } from "@mako/host/application/local-updates"
 import { UPDATE_CHECKS } from "@mako/host/application/local-update-checks"
 import type { LocalBuildState } from "@mako/host/contracts/app-lifecycle"
 import { updateSourceText } from "@mako/host/contracts/update-source-text"
 
-/**
- * The update the person asked for on 2026-11-04, end to end: their checkout
- * 2 commits behind `origin/main`, with another session's uncommitted files,
- * its own code carrying a test that fails only in the updater's environment
- * (`concluded()`'s default took the updater's verdict file, fixed upstream).
- * Settings › Maintenance built that old code three times and failed each time.
- *
- * Against real repositories, Settings' own `LocalUpdates`:
- *   - the reading says what each build takes before anything builds: where
- *     from, which commit, how far behind, every uncommitted file and who
- *     changed it;
- *   - Build, unchosen, builds the upstream's commit in Mako's own clean copy,
- *     passes, and leaves the person's checkout exactly as it was: HEAD, branch,
- *     index, every file's bytes and times, the stash;
- *   - the checks are `UPDATE_CHECKS`, in order, the verdict variable seen by
- *     the performance check alone;
- *   - building the checkout as it is, chosen, fails on its old test, and the
- *     failure says so plainly: the checks, the checkout's code, and to build
- *     the upstream instead;
- *   - a check that runs the Mac out of file handles is the Mac's, said so.
- */
-
+// Neither a clean upstream build nor a dirty checkout build should run the fixture’s tests.
 const root = await realpath(await mkdtemp(join(tmpdir(), "mako-behind-dirty-")))
 const globalConfig = join(root, "gitconfig")
 await writeFile(globalConfig, "")
@@ -203,13 +181,11 @@ try {
   if (ready.kind !== "ready") throw new Error("unreachable")
   assert.equal(ready.from, "upstream")
   assert.ok(ready.took && ready.took.ms >= 0, "the build is timed")
-  assert.deepEqual(Object.keys(ready.took.steps).sort(), ["checking", "compiling", "copying", "packaging", "verifying"], "and each step")
+  assert.deepEqual(Object.keys(ready.took.steps).sort(), ["compiling", "copying", "packaging", "verifying"], "and each step")
   const after = snapshot(person)
   assert.deepEqual(after, before, "the person's checkout is exactly as it was")
   const ran = await checksRun()
-  assert.deepEqual(ran.map((check) => check.script).slice(0, 1), [UPDATE_CHECKS.compile])
-  assert.deepEqual(new Set(ran.slice(1, 3).map((check) => check.script)), new Set(UPDATE_CHECKS.checks))
-  assert.deepEqual(ran.slice(3).map((check) => check.script), [UPDATE_CHECKS.performance], "the update's own performance check, last and alone")
+  assert.deepEqual(ran.map((check) => check.script), [UPDATE_CHECKS.compile])
   const copy = join(updatesRoot, "upstream.noindex")
   for (const check of ran) {
     assert.equal(check.cwd, copy, "every check ran in Mako's clean copy")
@@ -217,26 +193,21 @@ try {
     assert.equal(check.draft, false, "with none of the checkout's uncommitted files")
     assert.equal(check.revision, upstream)
     assert.equal(check.dirty, "0")
-    assert.equal(check.source, person, "a reference is exported from the checkout's history")
-    assert.deepEqual(check.changed, ["app.txt", "package.json", "performance.cjs"], "the files the build differs in from the installed app")
-    assert.equal(check.verdict !== null, check.script === UPDATE_CHECKS.performance, "only the performance check is handed the verdict file")
-    assert.equal(check.allowed !== null, check.script === UPDATE_CHECKS.performance, "and the updater's gross line")
+    assert.equal(check.source, person, "the build knows the source checkout")
+    assert.equal(check.changed, null)
+    assert.equal(check.verdict, null)
+    assert.equal(check.allowed, null)
   }
   assert.ok(!existsSync(join(copy, "draft.md")))
 
-  // The checkout as it is, chosen: its old test fails, and the failure says whose and what next.
+  // Even an older checkout with a failing performance test can build.
   await rm(log, { force: true })
   updates.start("checkout")
-  const failed = await settled(updates)
-  assert.equal(failed.kind, "error")
-  if (failed.kind !== "error") throw new Error("unreachable")
-  assert.equal(failed.failure?.step, "checking")
-  assert.equal(failed.failure?.blame, "code")
-  assert.equal(failed.failure?.what, `Checking (test:performance) failed on the checkout at ${old.slice(0, 8)} with 2 uncommitted files.`)
-  assert.equal(failed.failure?.next, "Build origin/main instead: it doesn't take the checkout's own changes. Or fix the checkout and build again.")
-  assert.match(failed.failure?.details ?? "", /with nobody to choose, unsure fails/)
-  assert.equal(failed.message, `${failed.failure?.what} ${failed.failure?.next} Your installed app and agents were not changed.`)
+  const local = await settled(updates)
+  assert.equal(local.kind, "ready", JSON.stringify(local))
+  if (local.kind === "ready") assert.equal(local.from, "checkout")
   const asIs = await checksRun()
+  assert.deepEqual(asIs.map((check) => check.script), [UPDATE_CHECKS.compile])
   assert.ok(asIs.every((check) => check.app === "half-done edit" && check.draft === true), "the checkout as it is carries its uncommitted files")
   assert.deepEqual(snapshot(person), before, "and is still exactly as it was")
 
@@ -253,68 +224,7 @@ try {
   }
   assert.deepEqual(snapshot(person), before)
 
-  // What CI vouches for. Each build is a new updater's, as an identical one is handed back without building.
-  let builds = 0
-  const buildWith = async (reading: CiReading, from?: "upstream" | "checkout", checkout = person) => {
-    const asked: string[] = []
-    const fresh = new LocalUpdates(git, join(root, `ci-${(builds += 1)}`), "A".repeat(40), () => {}, installed, { ...roomy, candidate, writers, ciPassed: async (commit) => {
-      asked.push(commit)
-      return reading
-    } })
-    await fresh.load()
-    await fresh.select(checkout)
-    await rm(log, { force: true })
-    fresh.start(from)
-    return { state: await settled(fresh), asked, ran: (await checksRun()).map((check) => check.script).sort() }
-  }
-  const passed = { passed: true, run: "https://example.invalid/run" } as const
-  const everything = [UPDATE_CHECKS.compile, ...UPDATE_CHECKS.checks, UPDATE_CHECKS.performance].sort()
-
-  // A commit from before the machine checks has nothing lighter to run, whatever CI says: CI isn't even asked.
-  const beforeThem = await buildWith(passed, "upstream")
-  assert.equal(beforeThem.state.kind, "ready")
-  assert.deepEqual(beforeThem.asked, [])
-  assert.deepEqual(beforeThem.ran, everything, "a commit from before the machine checks runs every check")
-
-  await writeFile(join(writer, "package.json"), scripts({
-    [UPDATE_CHECKS.performance]: `node performance.cjs ${UPDATE_CHECKS.performance}`,
-    [UPDATE_CHECKS.machine]: `node record.cjs ${UPDATE_CHECKS.machine}`,
-  }))
-  run(writer, "commit", "-qam", "The machine checks")
-  run(writer, "push", "-q", "origin", "main")
-  const vouchable = run(writer, "rev-parse", "HEAD")
-
-  const green = await buildWith(passed, "upstream")
-  assert.equal(green.state.kind, "ready")
-  assert.deepEqual(green.asked, [vouchable], "CI is asked of the very commit it builds")
-  assert.deepEqual(green.ran, [UPDATE_CHECKS.compile, UPDATE_CHECKS.machine].sort(), "a commit CI passed compiles and runs what only this Mac can tell")
-
-  const unvouched = await buildWith({ passed: false, why: "no green run" }, "upstream")
-  assert.equal(unvouched.state.kind, "ready")
-  assert.deepEqual(unvouched.ran, everything, "a commit CI hasn't passed runs every check")
-
-  // The working tree, as it is: CI passed nothing of it, so it isn't asked, whatever it would say. A checkout with the
-  // machine checks, on the very commit CI passed, so its local changes are all that stands in the way.
-  const local = join(root, "local")
-  run(root, "clone", "-q", remote, local)
-  await writeFile(join(local, "app.txt"), "a local edit\n")
-  const dirty = await buildWith(passed, "checkout", local)
-  assert.deepEqual(dirty.asked, [], "a build with local changes never asks CI")
-  assert.deepEqual(dirty.ran, everything, "and runs every check")
-  run(local, "checkout", "--", "app.txt")
-  const clean = await buildWith(passed, "checkout", local)
-  assert.deepEqual(clean.asked, [], "nor does the checkout as it is with none: only an upstream build is CI's commit, clean")
-  assert.deepEqual(clean.ran, everything)
-
-  // A machine check failing a commit CI passed: it blocks the update, and says where to look without claiming whose it is.
-  await writeFile(join(root, "emfile"), UPDATE_CHECKS.machine)
-  const mine = await buildWith(passed, "upstream")
-  await rm(join(root, "emfile"))
-  assert.equal(mine.state.kind, "error")
-  if (mine.state.kind === "error") assert.match(mine.state.failure?.next ?? "", /what's different on this one/)
-  assert.deepEqual(snapshot(person), before)
-
-  console.log("Behind and dirty: the update says what it builds (upstream commit, how far behind, each uncommitted file and who changed it), builds the upstream clean in its own copy by default with the person's checkout byte-for-byte untouched, runs UPDATE_CHECKS in order with the verdict variable seen by the performance check alone, and says plainly when the checkout's own code fails (build the upstream instead) or the Mac does")
+  console.log("Both update sources compile without running tests, preserve the checkout and report machine failures.")
 } finally {
   await git.close()
   await rm(root, { recursive: true, force: true })

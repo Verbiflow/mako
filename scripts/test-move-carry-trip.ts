@@ -15,6 +15,7 @@ import { ARRIVED_CARRY, arriveMove, readyForMove, type MoveArrivalDeps } from "@
 import { departMove, stayMove, type MoveDepartureDeps } from "@mako/host/conversations/move-departure"
 import { captureMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
 import { captureCarry, cloneRepository, openCarry, readOutside } from "@mako/host/workspaces/move-carry"
+import { MoveIdSchema, RuntimeIdSchema } from "@mako/host/contracts/thread-execution"
 import { ThreadStore, type JournalFacts } from "@mako/host/threads/store"
 
 /**
@@ -92,10 +93,11 @@ try {
   keep(app.checkpoint.sha256, app.file)
   keep(api.checkpoint.sha256, api.file)
   const outside = await readOutside([{ path: notes, access: "write" }, { path: script, access: "write" }], project)
+  const tree = { fins: [{ child: randomUUID() }] }
   const sent = await captureCarry(git, {
     folder: project,
     repositories: [{ path: first, checkpoint: app.checkpoint }, { path: second, url: `file://${remotes.api}`, checkpoint: api.checkpoint }],
-    outside: outside.read, left: outside.left, history,
+    outside: outside.read, left: outside.left, history, tree,
   }, scratch)
   keep(sent.ref.sha256, sent.file)
 
@@ -137,12 +139,24 @@ try {
   // Getting ready: a repository the machine can't clone keeps the Thread on the Mac, saying which; then the real one.
   await assert.rejects(readyForMove(arrival, { folder: first, repositories: [{ path: join(project, "gone"), url: `file://${join(root, "gone.git")}` }] }), /couldn't clone .*gone\.git at .*\/gone:/)
   assert.ok(!existsSync(join(project, "gone")), "a clone that failed leaves nothing behind")
-  assert.deepEqual(await readyForMove(arrival, { folder: first, repositories: [{ path: second, url: `file://${remotes.api}` }] }), { folder: first, carry: true, promptActor: true, account: true })
+  assert.deepEqual(await readyForMove(arrival, { folder: first, repositories: [{ path: second, url: `file://${remotes.api}` }] }), { folder: first, carry: true, promptActor: true, promptHold: true, account: true })
   assert.ok(existsSync(join(second, ".git")), "cloned beside the first")
 
   // The arrival: both checkouts, the outside files, the history, before any session opens in its own folder.
-  const move = randomUUID()
-  const input = { move, folder: first, checkpoint: app.checkpoint, sessions: [{ harness: "codex", nativeId: "n-1", open: { conversationId: conversation, cwd: project } }], carry: sent.ref }
+  const move = MoveIdSchema.parse(randomUUID())
+  const deviceStore = new ThreadStore(join(root, "device.sqlite"), { now: () => clock++, realPath: (path) => path })
+  const placed = deviceStore.registerJournal(facts, deviceStore.person())
+  deviceStore.beginMove({ move, thread: placed.thread, target: { kind: "cloud", runtime: RuntimeIdSchema.parse(randomUUID()) }, actor: deviceStore.person() })
+  const handoff = deviceStore.release({ move, actor: deviceStore.person(), operationId: randomUUID() })
+  deviceStore.close()
+  let adopted = 0
+  arrival.carryTree = (value, parent) => {
+    assert.equal(parent, placed.thread)
+    assert.deepEqual(value, tree)
+    return ++adopted
+  }
+  arrival.take = (_handoff, adopt) => adopt?.()
+  const input = { move, handoff, folder: first, checkpoint: app.checkpoint, sessions: [{ harness: "codex", nativeId: "n-1", open: { conversationId: conversation, cwd: project } }], carry: sent.ref }
   const arrived = await arriveMove(arrival, input)
   assert.equal(arrived.checkout, "applied")
   assert.deepEqual(arrived.carried, { repositories: 2, outside: 2, failed: [], history: true })
@@ -159,6 +173,7 @@ try {
   await arriveMove(arrival, input)
   assert.equal(readFileSync(notes, "utf8"), "the agent's work since\n")
   assert.equal(carried.length, 1)
+  assert.equal(adopted, 2, "a retry after checkout but before claim recovers the tree without applying files twice")
 
   // In the cloud: the second repository changes, the outside file changes, the script it carried is removed.
   writeFileSync(join(second, "work.txt"), "api, changed in the cloud\n")
@@ -182,6 +197,7 @@ try {
     scratch: join(root, "machine-scratch"),
     outside: () => [],
     history: () => history,
+    tree: () => tree,
   }
   const device = randomUUID()
   const leaving = randomUUID()
@@ -197,6 +213,7 @@ try {
   assert.equal((await back.bytes(notes)).toString(), "notes, changed in the cloud\n")
   assert.deepEqual(back.carry.gone, [script], "and the one it removed")
   assert.deepEqual(back.history, history)
+  assert.deepEqual(back.tree, tree)
 
   // Taken back, then packed for a device that asked for no carry: none.
   stayMove(departure, { move: leaving, device, reason: "the test goes on" })

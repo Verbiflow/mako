@@ -1,4 +1,5 @@
-import { childGroup, childStateOf, rollup, type Rollup } from "@mako/host/contracts/children"
+import { apexWorkedAt } from "@mako/host/contracts/apex-belonging"
+import { finGroup, rollup, type Rollup } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { listedCounts, threadChildren, type AcpState } from "@/state/acp-state"
 
@@ -6,22 +7,15 @@ import { listedCounts, threadChildren, type AcpState } from "@/state/acp-state"
 // (the actions on Fins, which bring the live state with them) so the web app's list paints without that code.
 
 const NO_CHILDREN: readonly NativeAgent[] = []
-const rollupOf = new WeakMap<readonly NativeAgent[], Rollup>()
-
-/** A roster's count, made once per roster: every row of an Apex reads it on each change the rail hears. */
-function counted(children: readonly NativeAgent[]): Rollup {
-  let held = rollupOf.get(children)
-  if (!held) {
-    held = rollup(children)
-    rollupOf.set(children, held)
-  }
-  return held
-}
 
 export function threadRollup(state: AcpState, thread: string | undefined): Rollup {
+  return (thread ? listedCounts(state).get(thread) : undefined) ?? rollup(threadChildren(state, thread))
+}
+
+/** The clock shown beside a parent row. A report can touch its journal without moving this time. */
+export function parentWorkedAt(state: AcpState, thread: string | undefined, promptedAt: number | undefined): number | undefined {
   const children = threadChildren(state, thread)
-  // As its host listed it (`listedCounts`): an Apex's count before this window holds its roster, its newest Session's.
-  return children.length || !thread ? counted(children) : (listedCounts(state).get(thread) ?? counted(children))
+  return threadRollup(state, thread).working ? undefined : apexWorkedAt(promptedAt, children)
 }
 
 const askingOf = new WeakMap<readonly NativeAgent[], readonly NativeAgent[]>()
@@ -34,7 +28,7 @@ export function threadAsking(state: AcpState, thread: string | undefined): reado
   const children = threadChildren(state, thread)
   let held = askingOf.get(children)
   if (!held) {
-    const asking = children.filter((agent) => childGroup(childStateOf(agent)) === "needs")
+    const asking = children.filter((agent) => finGroup(agent) === "needs")
     held = asking.length ? asking : NO_CHILDREN
     askingOf.set(children, held)
   }

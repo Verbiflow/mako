@@ -4,7 +4,7 @@ import { sha256Hex } from "./sha256.js"
 import { PROPOSAL_FIELDS } from "./config-proposals.js"
 import { BriefSchema, PlaceSchema, ReportStatusSchema, type Brief } from "./agents.js"
 import { knownTimezone, parseCron } from "./automation-cron.js"
-import { AwayOrderSchema, WhenAwayWordSchema, automationClientKey, automationGraceMs, awayOrder, DEFAULT_AWAY_ORDER, PLACEMENT_REASONS, PLACEMENT_STEPS, scheduleOccurrence, type AwayStep } from "@mako/protocol/automations-cloud"
+import { ExternalAddressSchema, ExternalRequestSchema, externalTrigger, AwayOrderSchema, WhenAwayWordSchema, automationClientKey, automationGraceMs, awayOrder, DEFAULT_AWAY_ORDER, PLACEMENT_REASONS, PLACEMENT_STEPS, scheduleOccurrence, type AwayStep } from "@mako/protocol/automations-cloud"
 import type { JsonValue } from "./json.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { ROUTE_LEVELS } from "./routing.js"
@@ -294,11 +294,16 @@ export const AutomationDefinitionSchema = z.object({
   start: AutomationStartSchema.default({ access: "edits", place: "here", whenAway: "queue" as const }),
   thread: AutomationThreadSchema.default("new"),
   to: AutomationToSchema.default("new"),
+  address: ExternalAddressSchema.optional(),
   triggers: z.array(AutomationTriggerSchema).max(8).default([{ kind: "manual" }]),
   gate: AutomationGateSchema.optional(),
   limits: AutomationLimitsSchema.default({ overlap: "skip", timeoutMin: 60 }),
   result: AutomationResultSchema.default("report"),
-})
+}).refine(({ address, to, start, thread, triggers, limits, gate }) => !address || (
+  to === `apex:${address.apex}` && thread === "new" && start.place === "here" && awayOrderOf(start).every(step => step === "wait") &&
+  ["ask", "plan", "chat", "deny"].includes(start.access) && !gate && limits.overlap === "skip" &&
+  triggers.length > 0 && triggers.every(trigger => externalTrigger(address, trigger))
+), "An external address takes comments or messages for its named Apex in a new local Fin. Use restricted access, no gate, no fallback and skip overlap.")
 export type AutomationDefinition = z.infer<typeof AutomationDefinitionSchema>
 
 /**
@@ -351,9 +356,31 @@ export const AutomationPauseSchema = z.lazy(() => z.object({
 }))
 export type AutomationPause = z.infer<typeof AutomationPauseSchema>
 
+/**
+ * An automation's one switch, as this device last knew it (`@mako/protocol/automations-cloud`, `SWITCHES_PATH`): the
+ * account holds it for every device, and `AutomationLocal.enabled` mirrors it here.
+ */
+export const AutomationSwitchedSchema = z.lazy(() => z.object({
+  at: z.number(),
+  by: z.enum(["decision", "kept", "default"]),
+  /** Decided here, and not yet the account's. */
+  pending: z.literal(true).optional(),
+  /** The account couldn't be reached with it: its other devices haven't heard, and its row says so. */
+  waiting: z.literal(true).optional(),
+  /** Deleted here: the account is told, then nothing of it is kept. */
+  gone: z.object({ name: z.string() }).optional(),
+  /** The one device that runs it while it can. `self`: this one. */
+  home: z.object({ self: z.boolean(), name: z.string().optional() }).optional(),
+  /** Another checkout of the same project on this device runs it; this one only shows it. */
+  copyOf: z.string().optional(),
+}))
+export type AutomationSwitched = z.infer<typeof AutomationSwitchedSchema>
+
 /** What this Mac keeps of one automation: never in the shared file. */
 export const AutomationLocalSchema = z.lazy(() => z.object({
+  /** On or off: signed in, the account's one switch for every device (`switched`); signed out, this device's. */
   enabled: z.boolean(),
+  switched: AutomationSwitchedSchema.optional(),
   /**
    * The fingerprint (`automationFingerprint`) of the definition the person approved: turning it on, saving it in Mako,
    * approving an agent's proposal, or reviewing a change before Run now. Nothing runs any other definition: one whose
@@ -466,6 +493,8 @@ export type AutomationRunUsage = z.infer<typeof AutomationRunUsageSchema>
 
 /** One run, from its trigger to its Thread's result. */
 export const AutomationRunSchema = z.lazy(() => z.object({
+  /** Last account revision observed here, separate from the local turn and its private result. */
+  external: z.object({ request: ExternalRequestSchema, seq: z.number().int().positive(), stopSent: z.boolean().optional() }).optional(),
   /** Names the run within its automation: a schedule's slot (`2026-11-19T06:17Z`), `commit-<sha>`, `now-<key>`. */
   occurrence: z.string().min(1).max(200),
   automation: AutomationIdSchema,
@@ -658,7 +687,7 @@ export function beforeFingerprint(before: JsonValue | undefined): string | undef
 
 
 /** The parts of a definition a proposal's diff names, in the order a card shows them. */
-export const AUTOMATION_DIFF_FIELDS = ["name", "prompt", "triggers", "start", "limits", "gate", "thread", "to", "result"] as const
+export const AUTOMATION_DIFF_FIELDS = ["name", "prompt", "triggers", "start", "limits", "gate", "thread", "to", "address", "result"] as const
 export type AutomationDiffField = (typeof AUTOMATION_DIFF_FIELDS)[number]
 
 /** One part that changes, before and after; absent on a side that doesn't have it. */
@@ -747,8 +776,26 @@ export const AutomationProjectReadingSchema = z.lazy(() => z.object({
 }))
 export type AutomationProjectReading = z.infer<typeof AutomationProjectReadingSchema>
 
-/** Every project this host keeps automations for: the open ones, and those with one on. */
-export const AutomationsReadingSchema = z.lazy(() => z.object({ projects: z.array(AutomationProjectReadingSchema) }))
+/** One of the account's automations whose definition isn't on this device: shown by name, with its one switch. */
+export const AutomationElsewhereSchema = z.lazy(() => z.object({
+  /** Its project's key in the account. */
+  key: z.string(),
+  id: z.string(),
+  name: z.string(),
+  on: z.boolean(),
+  /** Why it stopped after failures, while it's on. */
+  paused: z.string().optional(),
+  /** The device that runs it, by name. */
+  home: z.string().optional(),
+}))
+export type AutomationElsewhere = z.infer<typeof AutomationElsewhereSchema>
+
+/** Every project this host keeps automations for: the open ones, and those with one the person ever turned on. */
+export const AutomationsReadingSchema = z.lazy(() => z.object({
+  projects: z.array(AutomationProjectReadingSchema),
+  /** The account's automations that live only on other devices. */
+  elsewhere: z.array(AutomationElsewhereSchema).optional(),
+}))
 export type AutomationsReading = z.infer<typeof AutomationsReadingSchema>
 
 /** How Run now went: its run record, or why there's none. */
@@ -802,6 +849,7 @@ export interface AutomationDraft {
  * | `save` | `(project: string, definition: JsonValue, replaces?: string, approve?: string)` | `AutomationProjectReading`: the person's edit, applied at once; `replaces` renames; `approve` (its fingerprint) approves it where the file had changed since their approval |
  * | `delete` | `(project: string, id: string)` | `AutomationProjectReading` |
  * | `enabled` | `(project: string, id: string, enabled: boolean, approve?: string)` | `AutomationProjectReading`; on again after a change needs `approve`, the current fingerprint, once the person saw the change |
+ * | `elsewhere` | `(key: string, id: string, enabled: boolean)` | `AutomationElsewhere[]`: the switch of one whose definition is on another device, set in the account |
  * | `run-now` | `(project: string, id: string, clientKey: string, approve?: string)` | `AutomationRunNowResult`; a repeat of `clientKey` is the same run; an unapproved definition runs only with `approve`, which approves it |
  * | `run-waiting` | `(project: string, id: string, occurrence: string, place: "here" \| "cloud")` | `AutomationRunNowResult`: an occurrence the account keeps waiting for its preferred device, claimed and run on this one or in the cloud |
  * | `decide` | `(proposal: string, approve: boolean)` | `AutomationProposal` as decided |
@@ -822,6 +870,7 @@ export const AUTOMATION_CALLS = {
   save: "mako:automations-save",
   delete: "mako:automations-delete",
   enabled: "mako:automations-enabled",
+  elsewhere: "mako:automations-elsewhere",
   runNow: "mako:automations-run-now",
   runWaiting: "mako:automations-run-waiting",
   decide: "mako:automations-decide",
@@ -841,9 +890,10 @@ export const AUTOMATION_CALLS = {
  *
  *   * `{ type: "automations-changed", reading }`: a project's automations, local state or proposals changed; `reading`
  *     replaces that project's whole reading.
+ *   * `{ type: "automations-elsewhere", elsewhere }`: the account's automations on other devices changed; all of them.
  *   * `{ type: "automation-run", run }`: a run was recorded or moved; the newest record of its occurrence.
  */
-export type AutomationEvent = { type: "automations-changed"; reading: AutomationProjectReading } | { type: "automation-run"; run: AutomationRun }
+export type AutomationEvent = { type: "automations-changed"; reading: AutomationProjectReading } | { type: "automations-elsewhere"; elsewhere: AutomationElsewhere[] } | { type: "automation-run"; run: AutomationRun }
 
 /* ------------------------------------------------------------------ */
 /* helpers both sides share                                             */

@@ -15,14 +15,17 @@
     "./browser": "./dist/browser.js",
     "./desktop": "./dist/desktop.js",
     "./contracts": "./dist/contracts.js",
+    "./screencast-order": "./dist/screencast-order.js",
     "./preview-contracts": "./dist/preview-contracts.js",
+    "./pointer": "./dist/pointer.js",
     "./session": "./dist/session.js",
     "./session-launch": "./dist/session-launch.js",
     "./extension": "./dist/browser-extension-protocol.js",
     "./cli": "./dist/control-cli.js",
     "./mcp": "./dist/control-mcp.js",
     "./heavy-packages": "./dist/heavy-packages.js",
-    "./processes": "./dist/processes.js"
+    "./processes": "./dist/processes.js",
+    "./chromium-flags": "./dist/chromium-flags.js"
   },
   "bin": {
     "mako-control": "dist/control-cli.js"

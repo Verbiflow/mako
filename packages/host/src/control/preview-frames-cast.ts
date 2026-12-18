@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { ScreencastOrder } from "@mako/control-runtime/screencast-order"
 import { FRAME_IMAGE_LIMIT, loopbackEndpoint } from "@mako/control-runtime/preview-contracts"
 
 /** The largest screencast the frame server asks for, as the host's own capture (`BrowserCapture`). */
@@ -19,6 +20,7 @@ const MessageSchema = z.lazy(() => z.object({
   result: z.record(z.string(), z.json()).optional(),
   error: z.object({ message: z.string() }).loose().optional(),
 }))
+type CastFrame = (order: ScreencastOrder, capturedAt: number | undefined, jpeg: Uint8Array<ArrayBuffer>) => void
 type CdpResult = NonNullable<z.infer<typeof MessageSchema>["result"]>
 type CdpParams = Record<string, string | number | boolean>
 /** A text message off the connection; CDP sends nothing else. */
@@ -40,7 +42,8 @@ const DetachedSchema = z.lazy(() => z.object({ sessionId: z.string() }))
 export class ScreencastCast {
   readonly #endpoint: string
   readonly #targetId: string
-  readonly #frame: (capturedAt: number, jpeg: Uint8Array<ArrayBuffer>) => void
+  #order = new ScreencastOrder()
+  readonly #frame: CastFrame
   readonly #lost: () => void
   #socket: WebSocket | undefined
   #sessionId: string | undefined
@@ -52,7 +55,7 @@ export class ScreencastCast {
   #casting = false
   #ended = false
 
-  constructor(source: { endpoint: string; targetId: string }, frame: (capturedAt: number, jpeg: Uint8Array<ArrayBuffer>) => void, lost: () => void) {
+  constructor(source: { endpoint: string; targetId: string }, frame: CastFrame, lost: () => void) {
     if (!loopbackEndpoint(source.endpoint)) throw new Error("The frame server reaches browsers on this machine's loopback only")
     this.#endpoint = source.endpoint
     this.#targetId = source.targetId
@@ -102,6 +105,7 @@ export class ScreencastCast {
   async #startScreencast() {
     const { width, height } = size(this.#box)
     await this.#send("Page.startScreencast", { format: "jpeg", quality: 90, maxWidth: width, maxHeight: height, everyNthFrame: 1 }, this.#sessionId)
+    this.#order = new ScreencastOrder()
     if (!this.#ended) this.#casting = true
   }
 
@@ -158,7 +162,7 @@ export class ScreencastCast {
     const jpeg = Buffer.from(frame.data.data, "base64")
     if (!jpeg.byteLength || jpeg.byteLength > FRAME_IMAGE_LIMIT) return
     const timestamp = frame.data.metadata.timestamp
-    this.#frame(timestamp === undefined ? Date.now() : timestamp * 1000, new Uint8Array(jpeg.buffer, jpeg.byteOffset, jpeg.byteLength))
+    this.#frame(this.#order, timestamp === undefined ? undefined : timestamp * 1000, new Uint8Array(jpeg.buffer, jpeg.byteOffset, jpeg.byteLength))
   }
 
   #send(method: string, params: CdpParams, sessionId?: string, timeoutMs = COMMAND_MS): Promise<CdpResult> {

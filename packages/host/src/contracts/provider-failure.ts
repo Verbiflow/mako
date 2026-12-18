@@ -1,6 +1,7 @@
 import type { ProviderFailureEvidence } from "./provider-failure-evidence.js"
 import { errorMessage, type FailureBoundary } from "./error-message.js"
 import { nativeVerificationPending } from "./native-verification-message.js"
+import { localWords } from "@mako/protocol/computer-words"
 
 /**
  * Host failures carry their kind. Only native decoders and transports admit provider text for classification;
@@ -49,6 +50,13 @@ export const PROVIDER_FAILURE_KINDS = [
   "launch-stalled",
   /** Linux's out-of-memory killer ended the agent's process (`killedForMemory`); its work so far stands. */
   "out-of-memory",
+  /**
+   * This Mac's keychain didn't answer for the sign-in the agent runs on: it's locked, or a keychain dialog is open.
+   * Nothing was sent, and the message goes by itself once the keychain reads again (`RetryCause` "keychain").
+   */
+  "keychain-locked",
+  /** The keychain refused the sign-in's read: the person denied access or cancelled the unlock. Sent again, macOS asks again. */
+  "keychain-denied",
   "unknown",
 ] as const
 export type ProviderFailureKind = (typeof PROVIDER_FAILURE_KINDS)[number]
@@ -59,7 +67,7 @@ export function goesOnWithHistory(kind: ProviderFailureKind | undefined): boolea
 }
 
 /** Host-owned failures are never quota evidence; only the provider can attest to quota. */
-export const HOST_FAILURE_KINDS = ["unknown", "auth", "permission", "wrong-account", "missing-folder", "resume-failed", "launch-failed", "launch-stalled", "rejected-input", "transport-limit", "network", "out-of-memory"] as const
+export const HOST_FAILURE_KINDS = ["unknown", "auth", "permission", "wrong-account", "missing-folder", "resume-failed", "launch-failed", "launch-stalled", "rejected-input", "transport-limit", "network", "out-of-memory", "keychain-locked", "keychain-denied"] as const
 export type HostFailureKind = (typeof HOST_FAILURE_KINDS)[number]
 
 /**
@@ -416,6 +424,20 @@ export function describeProviderFailure(
         retriable: true,
         title: `This machine ran out of memory, and Linux stopped ${providerLabel}`,
         guidance: "Linux stops agents before Mako when memory runs out. What it did so far stands; continue once fewer agents or builds are running here.",
+      }
+    case "keychain-locked":
+      return {
+        kind,
+        retriable: true,
+        title: localWords(`Waiting for this Mac's keychain to read ${providerLabel}'s sign-in`),
+        guidance: "The keychain is locked or showing a dialog. Nothing was sent; the message goes by itself once the keychain reads again.",
+      }
+    case "keychain-denied":
+      return {
+        kind,
+        retriable: true,
+        title: localWords(`This Mac's keychain refused ${providerLabel}'s sign-in`),
+        guidance: "Nothing was sent. Send it again, and when macOS asks, unlock the keychain or choose Always Allow.",
       }
     case "unknown":
       return {

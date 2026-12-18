@@ -10,6 +10,8 @@ import {
   formatToolArguments,
   hasToolArguments,
   makoCallRefusal,
+  personHold,
+  personHoldWords,
   makoCallWords,
   namedByLabel,
   normalizeToolOutput,
@@ -261,7 +263,8 @@ export function ToolWords({ call }: { call: ToolCall }) {
         {call.startedAt !== undefined ? <RunningFor since={call.startedAt} /> : null}
       </>
     )
-  const tone = call.isError && !stopped && !links.over.has(call.id) ? "text-negative" : "text-muted-foreground"
+  // The person pausing or stopping the computer is their decision, never a failure's red (`personHold`).
+  const tone = call.isError && !stopped && !links.over.has(call.id) && !personHold(call) ? "text-negative" : "text-muted-foreground"
   // A program's last caption (`say`) is its line once its live steps are gone: what it said it did last.
   const said = callCaptions(call).at(-1)
   return (
@@ -327,7 +330,7 @@ export function LeadSlot({ glyph, open = false, opens = true }: { glyph: ReactNo
  */
 export function CallGlyph({ call, icon }: { call: ToolCall; icon?: ComponentType<{ className?: string }> }) {
   const links = useBackgroundLinks()
-  const tone = call.isError && !makoCallRefusal(call) && !links.refused.has(call.id) && !stoppedByAct(links, call) && !links.over.has(call.id) ? "text-negative" : call.pending ? "text-foreground/80" : "text-faint"
+  const tone = call.isError && !makoCallRefusal(call) && !personHold(call) && !links.refused.has(call.id) && !stoppedByAct(links, call) && !links.over.has(call.id) ? "text-negative" : call.pending ? "text-foreground/80" : "text-faint"
   if (call.tool.kind === "agent" && !icon) return <AgentMark callId={call.id} className={cn("size-3.5", tone)} />
   const mako = call.tool.server === "mako" && call.tool.tool ? makoToolGroup(call.tool.tool) : undefined
   return <ToolGlyph kind={call.tool.kind} override={icon} mako={mako} className={cn("size-3.5", tone)} />
@@ -357,6 +360,8 @@ export function Status({ call }: { call: ToolCall }) {
   if (call.pending) return null
   const exit = failedExitCode(call, harness)
   if (makoCallRefusal(call)) return null
+  const held = personHold(call)
+  if (held) return <span data-person-hold={held} className="shrink-0 text-label text-faint">{personHoldWords(held).toLowerCase()}</span>
   if (call.isError) return <span className="shrink-0 text-label text-negative">{exit === undefined ? "failed" : `failed · exit ${exit}`}</span>
   if (call.isCutOff) return <span className="shrink-0 text-label text-faint">{call.isCanceled ? "stopped" : "cut off"}</span>
   if (call.isCanceled) return <span className="shrink-0 text-label text-faint">canceled</span>
@@ -398,7 +403,7 @@ function DefaultBody({ call, dense }: { call: ToolCall; dense: boolean }) {
         </CopyableBlock>
       ) : null}
       {call.result ? (
-        <Output text={call.result} dense={dense} isError={call.isError && !links.over.has(call.id)} running={call.pending} />
+        <Output text={call.result} dense={dense} isError={call.isError && !links.over.has(call.id) && !personHold(call)} running={call.pending} />
       ) : steps ? (
         <StepList steps={steps} />
       ) : call.pending ? (
@@ -413,6 +418,10 @@ function DefaultBody({ call, dense }: { call: ToolCall; dense: boolean }) {
 
 const CLAMP = 12_000
 
+function showLastLine(block: HTMLPreElement | null) {
+  if (block) block.scrollTop = block.scrollHeight
+}
+
 /** A call's output, its first `CLAMP` characters until asked for all; while `running`, its newest. */
 export function Output({
   text,
@@ -425,30 +434,37 @@ export function Output({
   isError?: boolean
   running?: boolean
 }) {
-  const [full, setFull] = useState(false)
+  const [view, setView] = useState<"start" | "end" | "full">("start")
   // Streamed output is plain text, and a running command's can grow without end.
   const normalized = running ? text : normalizeToolOutput(text)
-  const clipped = !full && normalized.length > CLAMP
+  const long = normalized.length > CLAMP
+  const clipped = view !== "full" && long
+  const end = running || view === "end"
 
   return (
     <CopyableBlock label="output" text={normalized}>
       <pre
+        key={clipped ? (end ? "end" : "start") : "full"}
+        ref={end && clipped && !running ? showLastLine : undefined}
         className={cn(
           "font-mono text-label leading-[1.6] break-words whitespace-pre-wrap",
           dense ? "max-h-40 overflow-y-auto" : "max-h-[26rem] overflow-y-auto",
           isError ? "text-negative/90" : "text-muted-foreground"
         )}
       >
-        {!clipped ? normalized : running ? `…\n${normalized.slice(-CLAMP)}` : `${normalized.slice(0, CLAMP)}\n…`}
+        {!clipped ? normalized : end ? `…\n${normalized.slice(-CLAMP).replace(/^[\uDC00-\uDFFF]/, "")}` : `${normalized.slice(0, CLAMP).replace(/[\uD800-\uDBFF]$/, "")}\n…`}
       </pre>
-      {clipped ? (
-        <button
-          type="button"
-          onClick={() => setFull(true)}
-          className="mt-1 text-label text-muted-foreground hover:underline"
-        >
-          Show all {normalized.length.toLocaleString()} characters
-        </button>
+      {long ? (
+        <div className="mt-1 flex flex-wrap gap-x-3 text-label text-muted-foreground">
+          {!running && clipped ? (
+            <button type="button" onClick={() => setView(end ? "start" : "end")} className="hover:underline">
+              {end ? "Show start" : "Show end"}
+            </button>
+          ) : null}
+          <button type="button" onClick={() => setView(clipped ? "full" : "start")} className="hover:underline">
+            {clipped ? `Show all ${normalized.length.toLocaleString()} characters` : "Show less"}
+          </button>
+        </div>
       ) : null}
     </CopyableBlock>
   )

@@ -13,6 +13,7 @@ import {
 import { resolveExecutable } from "@mako/host/base/executable"
 import { resolveCodexExecutable } from "@mako/host/harnesses/codex/executable"
 import { claudeSdkBinary, codexBinary } from "./harness-binaries.ts"
+import { FIXTURE_ROOT } from "./native-decoding.ts"
 
 /**
  * Each harness's record tables (`packages/sessions/src/harnesses/`) against
@@ -23,7 +24,9 @@ import { claudeSdkBinary, codexBinary } from "./harness-binaries.ts"
  * failed: sessions from other builds hold them.
  *
  * Claude, OpenCode and Cursor are checked both ways from the tables in their
- * own builds. Codex's response items come from its generated protocol
+ * own builds. Claude Code from 2.1.339 is compiled to native code and keeps no
+ * such tables, so a build of it without source is held to the transcripts its
+ * decode pairs recorded (`claudeNative`). Codex's response items come from its generated protocol
  * schema; its events, turn items and extensions have no listing outside
  * Rust, so each declared name must still be in the binary. Grok's and
  * Devin's saved ACP updates are held to the SDK's union at compile time
@@ -77,9 +80,81 @@ async function version(executable: string, args = ["--version"]): Promise<string
 const KEEP_ALIVE = "A kind of pending work a remote session's keep-alive waits on, not an attachment type."
 const CLAUDE_KEEP_ALIVE_WORK = { task_notification: KEEP_ALIVE, owed_detached_result: KEEP_ALIVE, eval_tool: KEEP_ALIVE, schedule_wakeup: KEEP_ALIVE }
 
+/**
+ * Bun heads every module it bundles with `// @bun`. A build that keeps its
+ * JavaScript as text, as Claude Code did through 2.1.337, holds thousands of
+ * them; one compiled ahead of time to native code (2.1.339 on) keeps only
+ * those of the few scripts it embeds as files (8 in 2.1.341).
+ */
+const SOURCE_MODULES = 500
+
+function carriesSource(text: string): boolean {
+  let count = 0
+  for (let at = text.indexOf("// @bun"); at !== -1 && count < SOURCE_MODULES; at = text.indexOf("// @bun", at + 1)) count++
+  return count >= SOURCE_MODULES
+}
+
+const PairNative = z.object({ native: z.object({ version: z.string() }) })
+
+/** Every record the transcripts of Claude's decode pairs recorded on `version` hold, by table. */
+async function recordedKinds(version: string): Promise<{ pairs: number, records: Set<string>, subtypes: Set<string>, attachments: Set<string> }> {
+  const folder = join(FIXTURE_ROOT, "claude", "pairs")
+  const kinds = { pairs: 0, records: new Set<string>(), subtypes: new Set<string>(), attachments: new Set<string>() }
+  const Line = z.object({ type: z.string(), subtype: z.string().optional(), attachment: z.object({ type: z.string() }).optional() })
+  for (const name of (await readdir(folder)).filter((entry) => !entry.includes("@"))) {
+    const pair = PairNative.parse(JSON.parse(await readFile(join(folder, name, "pair.json"), "utf8")))
+    if (pair.native.version !== version) continue
+    kinds.pairs++
+    const home = join(folder, name, "home")
+    const files = (await readdir(home, { recursive: true }).catch(() => [])).filter((file) => file.endsWith(".jsonl"))
+    for (const file of files) {
+      for (const line of (await readFile(join(home, file), "utf8")).split("\n")) {
+        if (!line.trim()) continue
+        const record = Line.parse(JSON.parse(line))
+        kinds.records.add(record.type)
+        if (record.type === "system" && record.subtype) kinds.subtypes.add(record.subtype)
+        if (record.type === "attachment" && record.attachment) kinds.attachments.add(record.attachment.type)
+      }
+    }
+  }
+  return kinds
+}
+
+/**
+ * A native build keeps no source to read its tables from, so it is held to
+ * what it wrote: every record in the transcripts the decode pairs recorded on
+ * it is one the tables place. A kind no recorded session reaches surfaces
+ * through `harness:doctor` once a person's session holds it. Each table's
+ * names are still searched as strings, to be sure this is the build the pairs
+ * name, and the ones it no longer names are listed.
+ */
+async function claudeNative(text: string, built: string): Promise<void> {
+  const recorded = await recordedKinds(built)
+  if (!recorded.pairs) return void failures.push(`claude: this build of ${built} keeps no source, and no decode pair was recorded on it to hold its records to; record them (npm run harness:decode-pairs) first`)
+  for (const [where, kinds, declared, unsaved] of [
+    ["claude records", recorded.records, CLAUDE_RECORD_TYPES, {}],
+    ["claude system subtypes", recorded.subtypes, CLAUDE_SYSTEM_SUBTYPES, {}],
+    ["claude attachments", recorded.attachments, CLAUDE_ATTACHMENT_TYPES, CLAUDE_KEEP_ALIVE_WORK],
+  ] as const) {
+    const known = new Set<string>(declared)
+    const added = [...kinds].filter((name) => !known.has(name) && !Object.hasOwn(unsaved, name)).sort()
+    if (added.length) failures.push(`${where}: ${built}'s recorded sessions hold ${added.join(", ")}, which the table doesn't place`)
+    const named = declared.filter((name) => text.includes(name))
+    if (!named.length) failures.push(`${where}: the build names none of the table's kinds, so this isn't the build it was meant to be`)
+    const gone = declared.filter((name) => !named.includes(name))
+    if (gone.length) notes.push(`${where}: this build doesn't name ${gone.join(", ")}, which another build's sessions may hold`)
+  }
+  notes.push(`claude ${built} is native code with no source to read its tables from: held to the ${recorded.pairs} decode pairs recorded on it`)
+}
+
 async function claude(): Promise<void> {
   const binary = builds.get("claude") ?? claudeSdkBinary()
   const text = await build(binary)
+  if (!carriesSource(text)) {
+    const built = await version(binary)
+    await claudeNative(text, built)
+    return void checked.push(`Claude Code ${built}`)
+  }
   const loader = /\{user:"transcript",assistant:"transcript"[^}]*\}/.exec(text)?.[0] ?? ""
   compare("claude records", new Set([...loader.matchAll(/(?:"([a-z-]+)"|\b([a-z]+)):"/g)].map((match) => match[1] ?? match[2]!)), CLAUDE_RECORD_TYPES)
   compare("claude system subtypes", matches(text, /type:"system",subtype:"([a-z_]+)"/g), CLAUDE_SYSTEM_SUBTYPES)

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type { SessionSettings } from "@mako/sessions/settings"
 import type { ForkInput } from "../contracts/conversation-control.js"
+import { pathInside } from "../contracts/worktree-paths.js"
 import type { MovedPaths } from "../contracts/file-references.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
@@ -88,8 +89,6 @@ export function moveHold(
   return moves.hold(lead, companions)
 }
 
-const holds = (folder: string, path: string) => path === folder || path.startsWith(`${folder}/`)
-
 /**
  * Moving a Thread's Sessions into its worktree, one at a time; when each
  * goes is `WorkspaceMoves`'s to decide.
@@ -120,7 +119,7 @@ export class ThreadWorktreeMoves {
     const anchor = lead ?? members[0]?.session.id
     const worktree = anchor ? this.deps.worktrees.threadCheckout(anchor)?.path : undefined
     return members
-      .filter(({ session }) => (holds(cwd, session.cwd) || holds(session.cwd, cwd)) && !(worktree && holds(worktree, session.cwd)))
+      .filter(({ session }) => (pathInside(cwd, session.cwd) || pathInside(session.cwd, cwd)) && !(worktree && pathInside(worktree, session.cwd)))
       .map(({ session }) => session.id)
   }
 
@@ -130,7 +129,7 @@ export class ThreadWorktreeMoves {
     if (!cwd) return undefined
     return this.companions(id)
       .map((other) => this.deps.conversations.session(other)?.cwd ?? cwd)
-      .reduce((outer, folder) => holds(folder, outer) ? folder : outer, cwd)
+      .reduce((outer, folder) => pathInside(folder, outer) ? folder : outer, cwd)
   }
 
   /**

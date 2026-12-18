@@ -1,8 +1,10 @@
+import { DISPLAY_REVISION_VERSION } from "@mako/protocol"
 import { ConversationControlSchema, compactionPending, compareNativeCheckpoint } from "@mako/host/contracts/conversation-control"
 import type { SessionSettings } from "@mako/sessions/settings"
 import { Git } from "@mako/git"
 import { ProviderFailureError, providerTextEvidence } from "@mako/host/contracts/provider-failure"
 import assert from "node:assert/strict"
+import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
 import { workingThreads } from "@mako/host/conversations/cloud-handoffs"
 import { ThreadIdSchema, SessionIdSchema } from "@mako/host/contracts/thread-identity"
 import { AgentAskGate } from "@mako/host/conversations/agent-ask-gate"
@@ -16,6 +18,9 @@ import { createHash, randomUUID } from "node:crypto"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { JournalWriteError, LiveJournal } from "@mako/host/conversations/live-journal"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
+import { ThreadStore } from "@mako/host/threads/store"
+import { namedUuid } from "@mako/host/conversations/cloud-moves"
+import type { ThreadPlacement } from "@mako/host/contracts/thread-identity"
 import { SessionMemory } from "@mako/host/threads/session-memory"
 import { WorkspaceSnapshots } from "@mako/host/workspaces/snapshots"
 import { reduceLiveUpdates, type LiveUpdate } from "@mako/sessions/live-content"
@@ -34,7 +39,17 @@ import { continueTurnPrompt, crashedChildTurn, savedContinuation } from "@mako/h
 import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts"
 import { namedWork } from "@mako/host/base/event-loop"
 import { BULK_LOADS } from "@mako/host/conversations/live-records"
-import { ownedSessions } from "@mako/host/conversations/session-report"
+import { createFakeGateway } from "@mako/protocol/fake-gateway"
+import { LISTED_FINS, type SessionsReport } from "@mako/protocol/thread-listing"
+import { HostJobs } from "@mako/host/base/host-jobs"
+import { listedUnderApex } from "@mako/host/contracts/agents"
+import { backgroundWork } from "@mako/host/contracts/background-work"
+import { withChildren } from "@mako/host/contracts/native-agents"
+import { Agents } from "@mako/host/conversations/agents"
+import { checkpointThreads } from "@mako/host/conversations/cloud-checkpoints"
+import { finActivity } from "@mako/host/conversations/fin-window"
+import { fakeCatalog } from "./lib/agents-world.ts"
+import { finAsking, ownedSessions, REPORT_WORK, SessionPublisher, sessionOrderIn } from "@mako/host/conversations/session-report"
 import { ThreadArchives } from "@mako/host/threads/archives"
 import { ThreadLifecycle } from "@mako/host/threads/lifecycle"
 import { OlderRequestSchema } from "./fixtures/older-request-schema.ts"
@@ -149,6 +164,319 @@ function fixture(options: { autoContinueDelayMs?: number } = {}) {
       await owner.stop()
       rmSync(root, { recursive: true, force: true })
     },
+  }
+}
+
+/** A desktop's full report and the background reads of those same rows, after a cold start. */
+async function coldAccountReport() {
+  const f = fixture()
+  const store = new ThreadStore(join(f.root, "threads.sqlite"), { oneConversation: true })
+  const account = JSON.stringify(["https://example.com", "owner"])
+  let owner: string | undefined = account
+  const work = namedWork()
+  const driver: ProviderLiveDriver = {
+    ...f.dependencies.driver(),
+    start: async (cwd, { conversationId }) => ({ ...f.state, cwd, id: conversationId, nativeId: conversationId }),
+  }
+  const deps = { ...f.dependencies, root: join(f.root, "journals"), driver: () => driver, threads: store, publicationOwner: () => owner, work }
+  const top = Array.from({ length: 32 }, () => randomUUID())
+  const parent = top[0]!
+  const ask = { id: randomUUID(), at: Date.now(), want: { kind: "move" as const, move: randomUUID(), handsOff: true } }
+  const count = LISTED_FINS * 2 + 1
+  const jobs = new HostJobs()
+  let agents: Agents | undefined
+  let live = new LiveConversations(deps)
+  try {
+    for (const conversationId of top) {
+      await live.start(driver.provider, f.root, { conversationId })
+      await live.opened(conversationId)
+    }
+    const placed = store.journalPlacement(parent)!
+    const children: string[] = []
+    for (let i = 0; i < count; i++) {
+      const name = `fin-${i}`
+      const op = `start:${placed.session}:${name}`
+      const conversationId = namedUuid(op)
+      await live.start(driver.provider, f.root, { conversationId, parent: {
+        parent: placed.thread, parentSession: placed.session, name, role: "worker", origin: "started",
+        asked: { brief: { objective: name } }, op, startedBy: { kind: "agent", session: placed.session },
+      } })
+      await live.opened(conversationId)
+      children.push(conversationId)
+    }
+    live.asks.raise(parent, ask)
+    owner = undefined
+    const offline = randomUUID()
+    await live.start(driver.provider, f.root, { conversationId: offline })
+    await live.opened(offline)
+    owner = account
+    await live.stop()
+
+    // Both Fins reported a cut. Only the first still needs help after restart.
+    const cut = randomUUID()
+    const first = children[0]!
+    for (const id of children.slice(0, 2)) {
+      const child = store.journalPlacement(id)!.thread
+      const request = id === first ? cut : randomUUID()
+      const journal = new LiveJournal(deps.root, id)
+      try {
+        const saved = journal.read()!
+        const requests = [{ id: request, text: "work", attachments: [], status: "interrupted" as const,
+          interruption: { reason: "connection-lost" as const, at: Date.now(), autoContinue: { at: Date.now() } } }]
+        journal.commit({ ...saved, revision: saved.revision + 1, requests: id === first ? requests : [...requests, {
+          id: randomUUID(), text: "continue", attachments: [], status: "canceled", continues: { requestId: request, reason: "connection-lost", auto: true },
+        }] }, saved)
+      } finally {
+        journal.close()
+      }
+      store.keepReport({ id: `report:${child}:cut:${request}`, child, status: "blocked", implicit: true,
+        summary: "Turn cut short", question: "Continue?", ownerGeneration: 1, at: Date.now() })
+    }
+    live = new LiveConversations({ ...deps, agents: () => agents })
+    agents = new Agents({
+      store: () => store, catalog: fakeCatalog().catalog, jobs, live,
+      continueOn: async () => assert.fail(), startLive: async () => assert.fail(),
+      harnesses: () => [driver.provider], runs: () => false, harnessLabel: id => id, modes: () => undefined,
+    })
+    const publication = () => store.publication(account)
+    const rows = () => ownedSessions({
+      publication: publication(), summaries: () => live.summaries(), native: () => [], activity: () => undefined,
+      work: () => live.lifecycleWork(), waitingOn: id => live.waitingOn(id), hidden: () => new Set(),
+      lastMoved: id => live.lastMoved(id), placement: id => store.journalPlacement(id),
+      sessionOrder: p => sessionOrderIn(store.thread(p.thread)?.sessions, p.session),
+      childThread: thread => listedUnderApex(store.edges().of(thread)),
+      executions: ids => store.executionsOf(ids), titles: ids => store.titlesOf(ids),
+      marks: ids => store.marksOf(ids), forks: ids => store.forksOf(ids),
+      background: id => {
+        const held = live.held(id)
+        return held && backgroundWork(held.session, withChildren(held.nativeAgents, agents!.roster(id)))?.count
+      },
+      asking: id => finAsking(agents!.personAsk(id)), asked: id => live.askWaiting(id),
+      roster: id => agents!.roster(id), now: Date.now,
+    })
+    const sent: SessionsReport[] = []
+    const publisher = new SessionPublisher({ publication, enrollment: () => "device", rows, work })
+    const link = await createFakeGateway().connectRuntime()
+    const report = () => publisher.report({ link, served: { version: DISPLAY_REVISION_VERSION, sessions: frame => (sent.push(frame), true), ephemeral: () => false, live: () => true } })
+    const memory = () => {
+      const { loaded, bytes, loads } = live.residency().memory
+      return { loaded, bytes, loads }
+    }
+    const cold = { loaded: 0, bytes: 0, loads: [] }
+    assert.deepEqual(memory(), cold)
+    assert.equal(publication().sessions.size, top.length + count)
+    assert.equal(agents.roster(parent).length, count)
+    assert.equal(live.summaries().length, top.length + count + 1)
+    assert.equal(live.strandedRequest(first), cut)
+    assert.equal(live.strandedRequest(children[1]!), undefined)
+    assert.deepEqual(memory(), cold, "walking the roster leaves the journals cold")
+    const revision = live.listedOne(parent)?.revision
+    work.run(REPORT_WORK, report)
+    const listed = sent.flatMap(frame => frame.listed)
+    const row = listed.find(each => each.conversation === parent)
+    assert.equal(listed.length, top.length)
+    assert.deepEqual(new Set(listed.map(each => each.conversation)), new Set(top))
+    assert.equal(row?.fins?.length, LISTED_FINS)
+    assert.equal(row?.waitingOn, "Wants to move this Thread to the cloud")
+    assert.equal(row?.waitingFor, "needs-you")
+    assert.equal(row?.state, "waiting")
+    assert.equal(finActivity(publisher.listed()!.find(each => each.conversation === parent)!)?.length, count)
+    assert.equal(row?.displayRevision, revision)
+    assert.deepEqual(row?.fins?.filter(fin => fin.state.kind === "blocked").map(fin => fin.thread), [store.journalPlacement(first)!.thread])
+    assert.deepEqual(memory(), cold, "publication reads the ask from the listing")
+    checkpointThreads(rows(), id => live.activeRequest(id))
+    assert.deepEqual(memory(), cold, "the background reader uses the same cold rows")
+    publisher.close()
+
+    // The answer still needs the real journal. Every subsequent row must reflect the new control.
+    assert.deepEqual(live.asks.settle(parent, ask.id), ask)
+    assert.equal(rows().find(each => each.conversation === parent)?.waitingOn, undefined)
+    assert.equal(live.residency().memory.loaded, 1)
+    assert.ok(live.snapshot(first))
+    assert.equal(live.strandedRequest(first), cut)
+    assert.ok(live.letGo(first))
+    assert.equal(live.strandedRequest(first), cut)
+    assert.equal(live.loaded(first), false)
+    console.log("PASS: a desktop publishes every eligible Session and keeps the full Fin roster without loading cold journals")
+  } finally {
+    agents?.dispose()
+    jobs.stop()
+    await live.stop()
+    store.close()
+    await f.cleanup()
+  }
+}
+
+async function finCreationAccount() {
+  const f = fixture()
+  const path = join(f.root, "threads.sqlite")
+  const open = () => new ThreadStore(path, { oneConversation: true, realPath: value => value })
+  let threads = open()
+  const account = JSON.stringify(["https://example.com", "first"])
+  const other = JSON.stringify(["https://example.com", "second"])
+  let signedIn: string | undefined = account
+  const driver: ProviderLiveDriver = {
+    ...f.dependencies.driver(),
+    start: async (cwd, { conversationId }) => ({ ...f.state, cwd, id: conversationId, nativeId: conversationId }),
+  }
+  let switchDuringStart = false
+  const live = new LiveConversations({
+    ...f.dependencies, driver: () => driver, threads, publicationOwner: () => signedIn,
+    restoreWorktree: async () => { if (switchDuringStart) signedIn = other },
+  })
+  const start = async (source: ThreadPlacement, name: string) => {
+    const op = `start:${source.session}:${name}`
+    const conversationId = namedUuid(op)
+    await live.start(driver.provider, f.root, { conversationId, parent: {
+      parent: source.thread, parentSession: source.session, name, role: "worker", origin: "started",
+      asked: { brief: { objective: name } }, op, startedBy: { kind: "agent", session: source.session },
+    } })
+    await live.opened(conversationId)
+    return { ...threads.journalPlacement(conversationId)!, conversationId }
+  }
+  try {
+    const record = { harness: driver.provider, nativeId: randomUUID(), path: join(f.root, "parent.jsonl") }
+    const parent = threads.registerJournal({ conversationId: randomUUID(), createdAt: Date.now(), harness: record.harness,
+      bindings: [{ provider: record.harness, nativeId: record.nativeId, path: record.path }] }, threads.person())
+    assert.equal(threads.reviewCandidates(account).length, 0, "a journal alone cannot prove the local catalog source")
+    assert.deepEqual(threads.place(record, threads.person()), parent)
+    const child = await start(parent, "first")
+    const nested = await start(child, "second")
+    signedIn = undefined
+    const offline = await start(parent, "offline")
+    signedIn = account
+    switchDuringStart = true
+    const changed = await start(parent, "changed")
+    assert.equal(signedIn, other)
+    assert.deepEqual(await start(parent, "first"), child, "replay cannot replace the creator")
+    await start(parent, "offline")
+    assert.equal(threads.publication(account).natives.size, 0)
+    assert.equal(threads.publication(account).sessions.size, 0)
+    assert.equal(threads.publication(account).review, true)
+    await live.stop()
+    threads.close()
+    threads = open()
+    const confirm = (owner: string) => threads.confirmSessions(owner, [parent.session], row => row.session)
+    assert.equal(confirm(other), false, "another account cannot assign a parent over conflicting creation evidence")
+    assert.equal(confirm(JSON.stringify(["https://other.example.com", "first"])), false)
+    assert.ok(confirm(account))
+    assert.deepEqual(threads.publication(account).sessions, new Set([parent.session, child.session, nested.session]),
+      "only fresh signed-in Fins follow their exact parent through restart")
+    assert.ok(!threads.publication(account).conversations.has(offline.conversationId))
+    assert.ok(!threads.publication(account).conversations.has(changed.conversationId))
+    assert.equal(threads.publication(other).sessions.size, 0)
+    const key = `${driver.provider}\n${child.conversationId}`
+    assert.equal(threads.publication(account).natives.get(key), child.session)
+
+    const unrelated = threads.registerJournal({ conversationId: randomUUID(), createdAt: Date.now(), harness: driver.provider,
+      bindings: [] }, threads.person(), account)
+    const edge = threads.edges().of(child.thread)!
+    const db = new DatabaseSync(path)
+    try {
+      const withheld = () => {
+        const publication = threads.publication(account)
+        assert.ok(publication.review)
+        assert.ok(publication.sessions.has(unrelated.session))
+        assert.ok(!publication.threads.has(child.thread))
+        assert.ok(!publication.conversations.has(nested.conversationId))
+        assert.ok(!publication.natives.has(key))
+      }
+      const assign = db.prepare("UPDATE journal_accounts SET owner=? WHERE session=?")
+      assign.run(other, parent.session)
+      withheld()
+      assert.deepEqual(threads.publication(other).sessions, new Set([parent.session]))
+      assign.run(account, parent.session)
+      assert.ok(threads.publication(account).sessions.has(nested.session))
+      const rewrite = db.prepare("UPDATE thread_parents SET record=? WHERE child_thread=?")
+      for (const change of [{ parentSession: unrelated.session }, { op: "different" }, { origin: "attached" },
+        { remote: { device: randomUUID(), access: "full" } }]) {
+        rewrite.run(JSON.stringify({ ...edge, ...change }), child.thread)
+        withheld()
+      }
+      rewrite.run(JSON.stringify(edge), child.thread)
+      const move = db.prepare("UPDATE executions SET generation=? WHERE session_id=?")
+      for (const session of [child.session, parent.session]) {
+        move.run(2, session)
+        withheld()
+        move.run(1, session)
+      }
+      const device = db.prepare("UPDATE fin_launches SET device=? WHERE session=?")
+      device.run(randomUUID(), child.session)
+      withheld()
+      device.run(threads.deviceId, child.session)
+      assert.ok(threads.publication(account).sessions.has(nested.session))
+      // The launch sees its own tentative ownership. A rollback must clear that cached view too.
+      const op = `start:${parent.session}:rollback`
+      const conversationId = namedUuid(op)
+      const facts = { conversationId, createdAt: Date.now(), harness: driver.provider, bindings: [] }
+      const failed = () => threads.startFin(facts, edge.startedBy, { ...edge, op, name: "rollback" }, account, () => {
+        assert.ok(threads.publication(account).conversations.has(conversationId))
+        throw new Error("journal unavailable")
+      })
+      assert.throws(failed, /journal unavailable/)
+      assert.equal(threads.journalPlacement(conversationId), undefined)
+      assert.equal(threads.edges().byOp(op), undefined)
+      assert.ok(!threads.publication(account).conversations.has(conversationId))
+      assert.equal(threads.publication(other).conversations.has(conversationId), false)
+      threads.registerJournal({ ...facts, bindings: [{ provider: driver.provider, nativeId: child.conversationId,
+        path: join(f.root, "other.jsonl") }] }, threads.person())
+      withheld()
+    } finally {
+      db.close()
+    }
+  } finally {
+    await live.stop()
+    threads.close()
+    await f.cleanup()
+  }
+}
+
+async function activityThroughIdle() {
+  const start = Date.parse("2026-10-31T19:30:00-07:00")
+  let now = start
+  const clock = mock.method(Date, "now", () => now)
+  const f = fixture()
+  try {
+    const starting = f.owner.start("test-provider", f.root, { conversationId: f.id })
+    f.started.resolve(f.state)
+    await starting
+    await f.owner.opened(f.id)
+    const thread = ThreadIdSchema.parse(randomUUID())
+    const session = SessionIdSchema.parse(randomUUID())
+    const rows = () => ownedSessions({
+      summaries: () => f.owner.summaries(), native: () => [], activity: () => undefined,
+      work: () => [], waitingOn: () => undefined, hidden: () => new Set(),
+      lastMoved: id => f.owner.lastMoved(id), placement: () => ({ thread, session }),
+      executions: () => new Map(), titles: () => new Map(), now: Date.now,
+    })
+    now += SYNC_WINDOW_MS + 1
+    assert.equal(rows().length, 0)
+    const prompt = now
+    f.owner.submit(f.id, randomUUID(), "synthetic message")
+    await tick()
+    assert.deepEqual(f.sent, ["synthetic message"])
+    assert.equal(rows()[0]?.promptedAt, new Date(prompt).toISOString())
+    f.owner.observe({ type: "live-session", session: { ...f.state, status: "running" } })
+    now += SYNC_WINDOW_MS + 1
+    assert.equal(rows()[0]?.state, "working")
+    f.owner.observe({ type: "live-update", id: f.id, update: { kind: "text", text: "synthetic output" } })
+    f.owner.snapshot(f.id)
+    assert.equal(f.owner.lastMoved(f.id), now)
+    f.prompts[0]!.resolve()
+    f.owner.observe({ type: "live-session", session: f.state })
+    await tick()
+    const end = now
+    const idle = rows()[0]
+    assert.deepEqual([idle?.state, idle?.promptedAt, idle?.activityAt], ["idle", new Date(prompt).toISOString(), new Date(end).toISOString()])
+    now += SYNC_WINDOW_MS
+    assert.equal(rows().length, 1)
+    now++
+    assert.equal(rows().length, 0)
+    assert.equal(f.owner.snapshot(f.id)?.requests[0]?.status, "completed")
+    assert.equal(f.owner.lastMoved(f.id), end)
+  } finally {
+    clock.mock.restore()
+    await f.cleanup()
   }
 }
 
@@ -347,13 +675,17 @@ async function resumesAfterQuitInFirstTurn() {
   const firstMemory = new SessionMemory(join(root, "memory.sqlite"), { pid: 11_201, startedAt: Date.now(), label: "the host that quits" }, { alive: () => true })
   const first = new LiveConversations(dependencies(firstMemory))
   await first.start("test-provider", root, { conversationId: id })
-  first.submit(id, randomUUID(), "Ask me a question")
+  const interrupted = randomUUID()
+  first.submit(id, interrupted, "Ask me a question")
   await waitFor(() => first.snapshot(id)?.session.status === "running", "the first turn did not start")
   await first.stop()
   firstMemory.close()
   const memory = new SessionMemory(join(root, "memory.sqlite"), { pid: 11_202, startedAt: Date.now(), label: "the restarted host" }, { alive: () => true })
   const owner = new LiveConversations(dependencies(memory))
   try {
+    assert.equal(owner.loaded(id), false)
+    assert.equal(await owner.cancelCurrent(id, interrupted), false)
+    assert.equal(owner.loaded(id), false, "a stale Stop must not read in a journal or trigger recovery")
     const reopened = owner.snapshot(id)
     assert.ok(reopened)
     assert.equal(reopened.control?.bindings[0]?.path, undefined, "the quit host never learned the record's path")
@@ -949,7 +1281,7 @@ async function bulkLoadsAreNamed() {
       work: () => [],
       waitingOn: (id: string) => owner.waitingOn(id),
       hidden: () => new Set(archives.snapshot().keys),
-      lastMoved: (id: string, revision: number) => owner.lastMoved(id, revision),
+      lastMoved: (id: string) => owner.lastMoved(id),
       // SAFETY: test IDs in the Thread store's shapes, which brand plain UUIDs.
       placement: (id: string) => ({ thread: id, session: id }) as never,
       executions: () => new Map(),
@@ -2593,7 +2925,7 @@ async function autoContinuedTurn() {
     f.owner.submit(f.id, randomUUID(), "first")
     await tick()
     await dropTurn(f, 0)
-    await f.owner.cancel(f.id)
+    assert.equal(await f.owner.cancelCurrent(f.id, null), true)
     assert.equal(f.owner.snapshot(f.id)!.requests[0]?.interruption?.autoContinue, undefined)
     await sleep(60)
     assert.equal(f.owner.snapshot(f.id)!.requests.length, 1, "Stop declined the continuation")
@@ -3310,13 +3642,16 @@ async function approvalOfAGoneProcess() {
     assert.equal(f.owner.snapshot(f.id)?.permissions[0]?.gone, undefined)
     f.owner.observe({ type: "live-session", session: { ...f.state, status: "ready", connection: "disconnected" } })
     assert.equal(f.owner.snapshot(f.id)?.permissions[0]?.gone, true, "the process that asked has gone")
-    await f.owner.cancel(f.id)
+    assert.equal(await f.owner.cancelCurrent(f.id, null), true)
     assert.deepEqual(f.owner.snapshot(f.id)?.permissions, [], "Stop puts the unanswerable request away")
   } finally {
     await f.cleanup()
   }
 }
 
+await coldAccountReport()
+await finCreationAccount()
+await activityThroughIdle()
 await workChecksLeaveBatchingAlone()
 await refusedStartup()
 await settledVerdicts()

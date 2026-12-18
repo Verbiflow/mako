@@ -22,7 +22,7 @@ import { LIVE_FORM, PING, PONG, SUBPROTOCOL, WHOLE_LIVE_FORM, decodeReply, decod
 import { createFakeGateway, type FakeGatewayOptions, type GatewayLogLine } from "@mako/protocol/fake-gateway"
 import { compactLiveBatch, type LiveBatch } from "@mako/host/contracts/live-conversations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
-import { MachineRuntime, PASSING_EVENTS, type MachineRuntimeOptions } from "@mako/host/usage/machine-runtime"
+import { BORROW_HOLD_MS, MachineRuntime, PASSING_EVENTS, type MachineRuntimeOptions } from "@mako/host/usage/machine-runtime"
 import { hostLog, hostWarn } from "@mako/host/base/host-log"
 import type { AgentMessage, ArtifactCapState, HostMessage, MachineRuntimeState, MachineRefresh } from "@mako/host/contracts/machine-agent"
 import { hostCallInput, hostOperations, hostReplyValue, toHostOperation } from "@mako/host/contracts/host-operations"
@@ -1141,22 +1141,47 @@ test("a machine says it's idle only once its turn's save has landed, so idle mea
   assert.deepEqual(settles, ["a turn ended"], "one save per turn's end")
 })
 
-test("linked while what the Thread borrows is placed: a move's steps and reads go on, anything that may start a turn waits for it", async () => {
-  const agent = machineAgent({ dataRoot: await mkdtemp(join(tmpdir(), "mako-machine-borrow-")) })
+test("linked while files are placed, the checkout waits alongside turns while reads and readiness go on", async (t) => {
+  const agent = machineAgent({ dataRoot: await mkdtemp(join(scratch, "placing-")) })
   await agent.until("the host's hello", () => agent.messages.some((message) => message.type === "hello" && message.protocol >= 12))
   const reads = new Set(["mako:live-snapshot"])
-  assert.equal(agent.runtime.held("mako:live-prompt", ["c-1", "r-1", "hi", []], reads), undefined, "nothing waits before the agent says it's placing")
-  agent.tell({ type: "borrow-placing" })
-  await new Promise((resolve) => setTimeout(resolve, 50))
-  for (const [channel, args] of [["mako:move-ready", [{ folder: "/w" }]], ["mako:move-arrive", [{}]], ["mako:live-snapshot", ["c-1"]], ["mako:live-start", ["claude", "/w", { conversationId: "c-1", resume: "n-1" }]]] as const)
+  const checkout = ["mako:move-stage", "mako:move-arrive"]
+  const prompt = ["c-1", "r-1", "hi", []]
+  assert.equal(agent.runtime.held("mako:live-prompt", prompt, reads), undefined)
+  for (const channel of checkout) assert.equal(agent.runtime.held(channel, [{}], reads), undefined)
+
+  const placing = async (active: boolean) => {
+    const before = agent.messages.length
+    agent.tell(active ? { type: "borrow-placing" } : { type: "borrow-placed" })
+    // The agent's channel is ordered. Wait for the next answer so the placement message has been read.
+    agent.tell({ type: "inspect" })
+    await agent.until("placement message read", () => agent.messages.slice(before).some((message) => message.type === "state"))
+  }
+  await placing(true)
+  for (const [channel, args] of [["mako:move-ready", [{ folder: "/w" }]], ["mako:move-depart", [{}]], ["mako:live-snapshot", ["c-1"]], ["mako:live-start", ["claude", "/w", { conversationId: "c-1", resume: "n-1" }]]] as const)
     assert.equal(agent.runtime.held(channel, [...args], reads), undefined, `${channel} goes on`)
-  let prompted = false
-  let started = false
-  void agent.runtime.held("mako:live-prompt", ["c-1", "r-1", "hi", []], reads)?.then(() => (prompted = true))
-  void agent.runtime.held("mako:live-start", ["claude", "/w", { conversationId: "c-2", initialRequest: { id: "r-2", text: "go" } }], reads)?.then(() => (started = true))
-  await new Promise((resolve) => setTimeout(resolve, 100))
-  assert.deepEqual([prompted, started], [false, false], "a message and a start with one wait")
-  agent.tell({ type: "borrow-placed" })
-  await agent.until("both go on once it's placed", () => prompted && started)
-  assert.equal(agent.runtime.held("mako:live-prompt", ["c-1", "r-3", "again", []], reads), undefined, "and nothing waits after")
+
+  const released: string[] = []
+  const waiting = [...checkout.map((channel) => [channel, [{}]] as const), ["mako:live-prompt", prompt] as const, ["mako:live-start", ["claude", "/w", { conversationId: "c-2", initialRequest: { id: "r-2", text: "go" } }]] as const]
+  for (const [channel, args] of waiting) {
+    const held = agent.runtime.held(channel, [...args], reads)
+    assert.ok(held, `${channel} must wait for placement`)
+    void held.then(() => released.push(channel))
+  }
+  await placing(true)
+  assert.deepEqual(released, [], "a repeated announcement cannot release waiting calls")
+  await placing(false)
+  await agent.until("all calls released", () => released.length === waiting.length)
+  assert.deepEqual(released.sort(), waiting.map(([channel]) => channel).sort())
+  for (const channel of checkout) assert.equal(agent.runtime.held(channel, [{}], reads), undefined)
+
+  await placing(true)
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const late = checkout.map((channel) => {
+    const held = agent.runtime.held(channel, [{}], reads)
+    assert.ok(held)
+    return assert.rejects(held, /still placing/)
+  })
+  t.mock.timers.tick(BORROW_HOLD_MS)
+  await Promise.all(late)
 })

@@ -7,7 +7,7 @@ import { useThreadMarks } from "@/state/thread-marks"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { attentionLine } from "@mako/host/contracts/notifications"
 import { useTabDrag } from "@/state/tab-drag"
-import { useApexWorkedAt } from "@/state/apex-belonging"
+import { MonitorOffIcon } from "lucide-react"
 import { ApexAsks } from "@/components/rail/apex-asks"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { ArchiveButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
@@ -17,7 +17,7 @@ import { purposeWords, titleTone } from "@/lib/rail-marks"
 import { useApexFins, useLeadsFins, useShownApexAsk } from "@/state/fin-pips"
 import { useIsMadeApex } from "@/state/apexes"
 import { archivedLive, nativeThreadTarget, useThreadArchives, type ThreadTarget } from "@/state/thread-lifecycle"
-import { copyAge, formatRelative, workspaceName } from "@/lib/format"
+import { copyAge, workspaceName } from "@/lib/format"
 import { quietTitle } from "@/lib/quiet-device"
 import {
   foldedThreadState,
@@ -34,7 +34,7 @@ import { ProjectAvatar } from "@/components/rail/rail-avatars"
 import { apexMark, threadMarkState, threadStatusLabel, waitingCount } from "@/lib/live-mark-state"
 import { finNeedsYou } from "@/lib/rail-marks"
 import { threadStatus, useThreads, type ThreadStatus } from "@/state/threads"
-import { threadFolderKey } from "@/lib/thread-folders"
+import { remoteProjectName, threadFolderKey } from "@/lib/thread-folders"
 import { acpForThread } from "@/state/acp"
 import { useRailAcp } from "@/state/acp-state"
 import { openConversation, useWindowRoutes } from "@/state/window-routes"
@@ -44,10 +44,10 @@ import { runPlace } from "@mako/host/contracts/account-devices"
 import type { AcpPresence } from "@/state/acp-presence"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useThreadPurposes } from "@/state/thread-purposes"
-import { useThreadTitles } from "@/state/thread-titles"
+import { useThreadTitle } from "@/state/thread-titles"
 import { openFoldedThread } from "@/state/thread-sessions"
 import { cn } from "@/lib/utils"
-import { usePrefs } from "@/state/prefs"
+import { togglePinned, usePrefs } from "@/state/prefs"
 
 const IDLE: ThreadStatus = { kind: "idle" }
 
@@ -58,12 +58,16 @@ const IDLE: ThreadStatus = { kind: "idle" }
 export const LiveAgentRow = memo(function LiveAgentRow({
   presence,
   folded,
+  age,
+  at,
   indent = false,
   detailed = false,
 }: {
   presence: AcpPresence
   /** Set when this row stands for a Thread with several Sessions. */
   folded?: FoldedThread
+  at?: number
+  age?: string
   indent?: boolean
   /** The rail's minute: the times the row says (when it moved, when its device was last seen) are read again as it turns. */
   now?: number
@@ -88,9 +92,6 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const allOpen = use(ApexesOpen)
   const shownFins = useApexFins(thread, withFins)
   const fins = allOpen && withFins ? { ...shownFins, open: true } : shownFins
-  // A row with Fins says when the person last worked it, never when a Fin's report last woke it (`apexWorkedAt`).
-  const workedAt = useApexWorkedAt(withFins ? thread : undefined, presence.promptedAt)
-  const rowAt = withFins && workedAt !== undefined ? workedAt : presence.movedAt
   const work = useThreadMarks((state) => (thread ? state.byThread[thread]?.status : undefined)) ?? null
   const markedUnread = useThreadMarks((state) => (thread ? state.byThread[thread]?.unreadAt != null : false))
   const viewedMember = useThreads((state) => {
@@ -115,11 +116,10 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const routed = useWindowRoutes((state) => state.routes !== null)
   // A cloud Thread on one of the person's own machines is marked, and named, as that machine.
   const place = presence.placedOn ? runPlace(false, "runtime") : runPlace(presence.elsewhere === CLOUD_WHERE, presence.elsewhereKind)
-  // Its device can't be heard: nothing there is shown at work, and the row says when it was last seen instead; its tip
-  // says what the device is, by what it said as it went ("Studio is asleep").
+  // Device contact belongs to the place mark and its tip. Every Thread keeps its own date.
   const lastSeen = presence.quietSince === undefined ? undefined : `last seen ${copyAge(presence.quietSince)}`
   const placeName = presence.placedOn ?? presence.elsewhere
-  const where = placeName ? (lastSeen ? `${quietTitle(placeName, presence.quietWhy)}, ${lastSeen}` : `on ${placeName}`) : undefined
+  const where = lastSeen ? `${quietTitle(placeName ?? "Device", presence.quietWhy)}, ${lastSeen}` : placeName ? `on ${placeName}` : undefined
   // A Thread the public run API started names the key that started it.
   const via = presence.via ? `via ${presence.via}` : undefined
   const label =
@@ -135,7 +135,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
               ? presence.background === 1 ? "Waiting on a background task" : `Waiting on ${presence.background ?? 0} background tasks`
               : presence.openElsewhere
                 ? `Open in ${harnessLabel(presence.harness)}`
-                : "Ready"
+                : presence.status === "closed" ? "Closed" : "Ready"
   const foldState = useThreads(
     (threadState) => (folded ? foldedThreadState(folded.members, (member) => threadStatus(member, threadState)) : null),
     sameFoldedThreadState
@@ -149,7 +149,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const markHarness = otherSession ? (foldState.sessions.find((session) => session.status === foldState.status)?.harness ?? presence.harness) : presence.harness
   // Marked to read again, a quiet row wears the unread sphere, as an answer not yet read does.
   const unreadMark = markedUnread && status.kind === "idle"
-  const named = useThreadTitles((titles) => (thread ? titles.byThread[thread]?.title : undefined))
+  const named = useThreadTitle(thread, presence.elsewhere ? undefined : presence.threadPath)
   // A Thread's name titles its row, this Mac's from its store, another device's from the account's list.
   const title =
     named ?? threadName(presence.threadTitle, presence, harnessLabel)
@@ -160,20 +160,24 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const archiveTargets = folded?.members.map((member): ThreadTarget =>
     member.kind === "native" ? nativeThreadTarget(member.ref) : { kind: "live", id: member.key }
   )
+  const pinned = usePrefs((prefs) => Boolean(thread && prefs.railPins.includes(thread)))
   const menu: ThreadMenuProps = {
     target: { kind: "live", id: presence.key },
     title,
     archived,
     running: presence.status === "running" || presence.status === "starting" || presence.status === "needs-permission",
     controlled: true,
+    pinned,
+    onPin: thread ? () => togglePinned(undefined, thread) : undefined,
     path: presence.threadPath,
     thread,
     cwd: presence.cwd,
     archiveTargets,
   }
   const markLabel = otherSession ? threadStatusLabel(status, markHarness) : label
-  const projectName = threadFolderKey(presence) ? workspaceName(presence.workspace ?? presence.cwd) : "tmp"
-  const projectMark = <ProjectAvatar name={projectName} folder={presence.workspace ?? presence.cwd} className="size-3.5" />
+  const projectName = presence.elsewhere ? remoteProjectName(presence) ?? "Other sessions"
+    : threadFolderKey(presence) ? workspaceName(presence.workspace ?? presence.cwd) : "tmp"
+  const projectMark = <ProjectAvatar name={projectName} folder={presence.elsewhere ? undefined : presence.workspace ?? presence.cwd} className="size-3.5" />
   // A row with Fins is two lines wherever it isn't under its project's header: its name, then (an Apex's project and)
   // where its Fins stand.
   const apexProject = useApexProject(madeApex ? presence : undefined)
@@ -183,21 +187,15 @@ export const LiveAgentRow = memo(function LiveAgentRow({
   const asked = Boolean(ask && !twoLines)
   // One working mark: the Apex's own turn and its Fins at work share its dot's ring, and its words say which.
   const mark = apexMark(!otherSession && presence.status === "starting" ? "starting" : unreadMark ? "unread" : asked ? "needs" : threadMarkState(status), asked && ask ? finNeedsYou(ask.text) : markLabel, fins.counts, waitingCount(status))
-  const dot = <StatusDot state={mark.state} label={mark.label} fins={mark.fins === "dot"} />
-
-  const end = (
+  const dot = (
     <>
-      {presence.elsewhere && (!routed || place !== "device") ? <PlaceMark place={place} data-elsewhere={place} className="text-faint/80" /> : null}
-      <RowEnd status={status} updatedAt={rowAt === undefined ? undefined : new Date(rowAt).toISOString()} finsWorking={mark.fins === "beside"} work={work} dot={dot}>
-        {quiet ? (
-          <span data-last-seen title={placeName ? `${quietTitle(placeName, presence.quietWhy)}, ${lastSeen}` : `Last seen ${copyAge(presence.quietSince!)}`} className="tabular text-label text-faint">
-            {/* "seen", so it doesn't read as an idle row's time of its last change. */}
-            seen {formatRelative(presence.quietSince!)}
-          </span>
-        ) : undefined}
-      </RowEnd>
+      {lastSeen ? (
+        <MonitorOffIcon aria-hidden data-offline data-elsewhere={place} className="size-3 shrink-0 text-faint" />
+      ) : presence.elsewhere && (!routed || place !== "device") ? <PlaceMark place={place} data-elsewhere={place} className="text-faint/80" /> : null}
+      <StatusDot state={mark.state} label={mark.label} fins={mark.fins === "dot"} />
     </>
   )
+  const end = <RowEnd status={status} updatedAt={at} finsWorking={mark.fins === "beside"} work={work} dot={dot} />
 
   return (
     <>
@@ -208,6 +206,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); open() } }}
         aria-label={[
           title,
+          age,
           where,
           via,
           setup ? "setup Thread" : undefined,
@@ -220,8 +219,10 @@ export const LiveAgentRow = memo(function LiveAgentRow({
         // What the row no longer draws (where it runs, its branch, its Sessions, setup) is its tip.
         data-tip={[
           title,
+          age,
           where ? `${where}${presence.waitingOn ? ` · ${presence.waitingOn}` : ""}` : mark.fins === "dot" ? mark.label : status.kind === "idle" ? undefined : label,
           via,
+          presence.elsewhere && !indent ? projectName : undefined,
           fins.label,
           work ? WORK_STATUS_WORDS[work] : undefined,
           foldState ? `${foldState.sessions.length} sessions` : undefined,

@@ -21,7 +21,8 @@ const target = {
 let stops = 0
 const recording = await ControlRecording.create(
   target,
-  { directory, maxDurationMs: 10_000 },
+  // Isolate page scaling from camera motion.
+  { directory, maxDurationMs: 10_000, zoom: false },
   async () => {
     stops++
   }
@@ -45,7 +46,11 @@ await handle.close()
 const journalWrite = fileHandle.writeFile
 let slowWrites = false
 fileHandle.writeFile = async function (this: FileHandle, ...args: Parameters<FileHandle["writeFile"]>) {
-  if (slowWrites) await delay(200)
+  if (slowWrites) {
+    // The new viewport is already visible when the journal stalls. This is still the same output pixel.
+    recording.pointer({ x: 50, y: 50, pressed: false })
+    await delay(200)
+  }
   return journalWrite.apply(this, args)
 }
 await recording.frame(await frame("#3a2828", 480, 300), 1600, 1000)
@@ -53,10 +58,11 @@ await delay(80)
 recording.pointer({ x: 100, y: 100, pressed: true })
 await delay(80)
 slowWrites = true
-await recording.frame(await frame("#283a28", 1600, 1000), 1600, 1000)
+// A transient half-size viewport must not reinterpret an input from the previous picture.
+await recording.frame(await frame("#283a28", 1600, 1000), 800, 500)
 slowWrites = false
 await delay(80)
-recording.pointer({ x: 260, y: 180, pressed: false })
+recording.pointer({ x: 130, y: 90, pressed: false })
 await delay(80)
 assert.equal((await recording.stop()).status, "finalizing")
 await recording.stop()
@@ -84,8 +90,8 @@ assert.ok(
 )
 assert.deepEqual(timeline.target, target)
 assert.deepEqual(result.dimensions, { width: 1600, height: 1000 })
-assert.deepEqual(timeline.frames.map((f: {width:number;height:number;viewportWidth:number;viewportHeight:number}) => [f.width,f.height,f.viewportWidth,f.viewportHeight]), [[480,300,1600,1000],[1600,1000,1600,1000]])
-assert.equal(timeline.pointer.length, 2)
+assert.deepEqual(timeline.frames.map((f: {width:number;height:number;viewportWidth:number;viewportHeight:number}) => [f.width,f.height,f.viewportWidth,f.viewportHeight]), [[480,300,1600,1000],[1600,1000,800,500]])
+assert.equal(timeline.pointer.length, 3)
 // Inspect decoded video, not just the event journal. Pointer coordinates are in
 // the reported viewport even when the first JPEG has fewer pixels. The pointer
 // glides into each target and lands as input does; before its glide there is none.
@@ -110,11 +116,15 @@ assert.equal(hasCursor(await snapshot(Math.max(0, timeline.pointer[0].at - GLIDE
 const firstPointer = await snapshot(timeline.pointer[0].at + 40)
 assert.equal(hasCursor(firstPointer, 100, 100), true, "Cursor uses viewport coordinates, not small JPEG coordinates")
 assert.equal(hasCursor(firstPointer, 30, 30), false)
-const movedPointer = await snapshot(timeline.pointer[1].at + 40)
-assert.equal(hasCursor(movedPointer, 260, 180), true)
+const movedPointer = await snapshot(timeline.pointer[2].at + 40)
+assert.equal(hasCursor(movedPointer, 260, 180), true, "A new input uses its own viewport")
+assert.equal(timeline.pointer[2].x, 130, "The dispatch journal keeps the original page coordinates")
 assert.equal(hasCursor(movedPointer, 100, 100), false, "Cursor movement removes the old cursor")
 const beforeChange = await snapshot(timeline.frames[1].at - 40)
 const afterChange = await snapshot(timeline.frames[1].at + 40)
+const resized = await snapshot(timeline.frames[1].at + 18)
+assert.equal(hasCursor(resized, 100, 100), true, "The resting arrow stays at its original position across a resize")
+assert.equal(hasCursor(resized, 200, 200), false)
 const colorOffset = (500 * 1600 + 800) * 3
 assert.ok(beforeChange[colorOffset]! > beforeChange[colorOffset + 1]!, "Future green pixels cannot replace the earlier red source")
 assert.ok(afterChange[colorOffset + 1]! > afterChange[colorOffset]!, "New source pixels reach the video")

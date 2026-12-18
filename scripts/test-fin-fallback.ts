@@ -503,9 +503,46 @@ try {
   }
   console.log("one episode, one notice: a reset read to the second and to the millisecond is the same reset")
 
-  // The person's click doesn't land (its harness wouldn't let go of the session, as on 2026-11-30): the Fin isn't left
-  // silent until the reset. The tree's notice still says it waits, when it goes on by itself, and offers the next place;
-  // the next press moves it, and nothing more is asked.
+  // The person's click on a harness that won't let go of the session (as on 2026-11-30) lands: the process it leaves is
+  // closed again by its execution admission until it's gone (#2188), so the Fin goes on at the next place and the
+  // notice goes with it, rather than staying where nothing takes its input.
+  {
+    const held = { claude: named("personal"), codex: named("default") }
+    let stuck = true
+    const r = await run("source-stuck", {
+      accounts: held,
+      selected: { claude: "personal" },
+      start: { harness: "claude" },
+      person: false,
+      closing: (_binding, harness) => {
+        if (stuck && harness === "claude") throw new Error("The session's process didn't exit")
+      },
+      fin: (turn, end) => {
+        if (turn === 1) {
+          held.claude[0]!.spentUntil = RESET
+          end({ limit: { resetsAt: RESET }, fail: WEEKLY })
+          return "Partial labels."
+        }
+        return "Done."
+      },
+    })
+    assert.ok(!("refused" in r))
+    const notice = () => r.world.agents.roster(r.apex.conversation).find((agent) => agent.child?.limitNotice)?.child?.limitNotice
+    await until("the Fin held on the tree's notice", () => notice()?.waiting?.count === 1, 15_000)
+    const next = await r.world.agents.nextPlace(r.apex.conversation, notice()!.id)
+    assert.equal(next?.label, "Codex", "the next place, a press away")
+    assert.equal(await r.world.agents.continueNext(r.apex.conversation, randomUUID(), next!.choice), true, "the press lands though Claude won't let go")
+    await until("it moved", () => r.world.live.session(r.fin())?.harness === "codex", 12_000)
+    await until("the notice gone", () => notice() === undefined)
+    // Its process exits later, as the stuck one did, so the world's own close finds nothing left to wait for.
+    stuck = false
+    await r.world.close()
+  }
+  console.log("a click on a harness that won't let go of the session: the Fin goes on at the next place")
+
+  // The person's click doesn't land (the next place won't start): the Fin isn't left silent until the reset. The tree's
+  // notice still says it waits, when it goes on by itself, and offers the next place; the next press moves it, and
+  // nothing more is asked.
   {
     const held = { claude: named("personal"), codex: named("default") }
     let stuck = true
@@ -514,8 +551,8 @@ try {
       selected: { claude: "personal" },
       start: { harness: "claude" },
       person: false,
-      closing: (_binding, harness) => {
-        if (stuck && harness === "claude") throw new Error("The session's process didn't exit")
+      starting: (_conversation, harness) => {
+        if (stuck && harness === "codex") throw new Error("Codex didn't start")
       },
       fin: (turn, end) => {
         if (turn === 1) {

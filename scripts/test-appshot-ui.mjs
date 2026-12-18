@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { atSize, capturedPage, navigate, wheelIntoView, withMotion } from "./lib/test-window.mjs"
+import { atSize, capturedPage, navigate, press, wheelIntoView, withMotion } from "./lib/test-window.mjs"
 
 /**
  * Appshots in the production desk with the fixture bridge (`?mock`): the
@@ -118,7 +118,7 @@ async function check() {
   const settled = () => evaluate(`Promise.all(document.getAnimations().filter(a => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity).map(a => a.finished.catch(() => {}))).then(() => true)`)
   const toggleElements = async () => {
     await settled()
-    await click('[aria-label="Capture of Electron"] button[aria-pressed]')
+    await press(page, '[aria-label="Capture of Electron"] button[aria-pressed]')
     await until(`document.querySelector('[aria-label="Capture of Electron"] button[aria-pressed]').getAttribute("aria-pressed") === "true"`, "the elements toggle on")
   }
   const text = (selector) => evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].map(n => n.textContent).join("\\n")`)
@@ -295,22 +295,53 @@ async function check() {
   await page.debugger.sendCommand("Input.insertText", { text: " Why did the two invoices fail to sync?" })
   await capture("09-draft.png")
   await settled()
-  await key("Enter", "Enter", 0, 13)
-  await new Promise((done) => setTimeout(done, 500))
-  // The send the composer's own ⌘↩ and annotations use, should Enter have been taken by a menu.
-  await evaluate(`document.querySelector("[data-composer] textarea").value.includes("Why did") && window.dispatchEvent(new Event("mako:composer-send")); true`)
-  await until(`Boolean(document.querySelector('[data-context-chip="window"]'))`, "the window chip in the sent prompt", 20_000)
-  // The message draws its capture below its words, as the host sends it (`LiveDispatch`), and the reply is long. The
-  // transcript follows its end while the picture loads, until the reader leaves it: the chip is brought into view with
-  // the wheel (`wheelIntoView`), which leaves it, and stays there while its picture loads, before it's opened. Brought
-  // there by script, the transcript went back to its end at the next change, and it took a loop of tries.
-  await wheelIntoView(page, `document.querySelector('[data-context-chip="window"]')`)
-  await until(`(() => { const chip = document.querySelector('[data-context-chip="window"]'); const box = chip.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight && [...chip.closest('[class~="group/prompt"]').querySelectorAll('img')].every(image => image.complete) })()`, "the chip in view, its picture loaded")
-  await click('[data-context-chip="window"]')
-  await until(`Boolean(document.querySelector('[aria-label="Capture of Electron"] img'))`, "the chip's preview")
+  // The mock keeps the image in readFile. Let its inline copy reach the live transcript after the reader scrolls up.
+  await evaluate(`(() => {
+    const picture = Promise.withResolvers()
+    window.releasePicture = picture.resolve
+    window.mako.readLiveFile = async (_id, path) => {
+      await picture.promise
+      return window.mako.readFile(path)
+    }
+    return true
+  })()`)
+  await press(page, '[data-composer] button[aria-label="Send"]')
+  const chip = '[data-context-chip="window"]'
+  const sent = `document.querySelector('${chip}')`
+  const pane = `${sent}?.closest('[data-transcript-viewport]')`
+  // Before the long reply draws, the chip already fits and wheelIntoView would do nothing.
+  const below = `${pane} && ${sent}.getBoundingClientRect().bottom < ${pane}.getBoundingClientRect().top`
+  await until(below, "the reply taking the sent chip above the pane", 20_000)
+  await wheelIntoView(page, sent)
+  const reading = await evaluate(`${sent}.getBoundingClientRect().top`)
+  await evaluate("window.releasePicture()")
+  await until(`(() => {
+    const view = ${pane}.getBoundingClientRect(), box = ${sent}.getBoundingClientRect()
+    const image = ${sent}.closest('[class~="group/prompt"]').querySelector('img')
+    return box.top >= view.top && box.bottom <= view.bottom && image?.complete && image.naturalWidth > 0
+  })()`, "the chip in the transcript, its picture loaded")
+  assert.ok(Math.abs(await evaluate(`${sent}.getBoundingClientRect().top`) - reading) <= 1, "loading the picture keeps the reader's place")
+  await press(page, chip)
+  const preview = `document.querySelector('[aria-label="Capture of Electron"]')`
+  await until(`${preview}?.querySelector('img')?.naturalWidth > 0`, "the chip's preview")
+  await settled()
+  const bounds = () => evaluate(`${preview}.getBoundingClientRect().toJSON()`)
+  const opened = await bounds()
+  // Reproduce the movement even on a fast desk where the whole answer was drawn before the press.
+  await evaluate(`import('/src/components/transcript/transcript-end.ts').then(m => m.landTranscriptsAtEnd())`)
+  await until(below, "the desk returning to the newest turn with the preview open")
   await toggleElements()
   await until(`document.querySelectorAll('svg[aria-label="Element boxes"] g').length > 20`, "the boxes from the staged outline")
+  const shown = await bounds()
+  assert.ok(Math.abs(shown.top - opened.top) <= 1, "the preview stays where it opened")
+  assert.ok(await evaluate(`(() => {
+    const box = ${preview}.getBoundingClientRect()
+    return box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth
+  })()`), "the entire preview fits in the window")
   await capture("10-transcript-chip.png")
+  await key("Escape", "Escape", 0, 27)
+  await until(`!${preview} && document.activeElement === ${sent}`, "Escape returns focus to the chip")
+  assert.ok(await evaluate(below), "returning focus leaves the reader at the newest turn")
 
   clearTimeout(watchdog)
   console.log(`Appshot UI: settings (switch and its check press, ⌘S refused, modifiers that arrived alone, ⌃↑ refused as Mission Control, ⌃⌥⌘S free and checked, a refusal at start falling back to ⇧⇧, keys taken since, another app's reaction, the Diagnostics readout, ⇧⇧ that missed the helper), the capture's pill, flight and tile, the elements over the picture and the sent chip; ${shots.length} screenshots in ${evidence}`)

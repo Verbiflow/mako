@@ -11,6 +11,7 @@ import assert from "node:assert/strict"
 import { createElement, type ReactElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { SectionTargetContext } from "@/components/settings/section-title"
 import { SETTINGS_SECTIONS } from "@/components/settings/settings-dialog"
 import { enterLanding, matchedRows, rowAnchor, rowLink, searchLanding, sectionForLink, sectionMatches, SETTINGS_GROUPS } from "@/components/settings/sections/manifest"
 import { ConversationDisplay } from "@/components/settings/conversation-section"
@@ -44,6 +45,8 @@ const READ_FIRST = new Set([
   "integrations#what-your-cloud-sees",
   "integrations#computer-use",
   "account#devices",
+  "account#trusted-devices",
+  "account#read-while-this-computer-sleeps",
   "account#sync",
   "account#agents-in-the-cloud",
   "account#handing-off",
@@ -99,7 +102,10 @@ const READ_FIRST = new Set([
   const missing: string[] = []
   const drawnAnyway: string[] = []
   for (const section of SETTINGS_SECTIONS) {
-    const root = draw(createElement(section.Component))
+    const component = createElement(section.Component)
+    const root = section.id === "maintenance"
+      ? draw(createElement(SectionTargetContext, { value: { anchor: "storage" } }, component))
+      : draw(component)
     for (const row of section.rows ?? []) {
       const link = rowLink(section, row)
       const drawn = found(root, rowAnchor(row), row.title)
@@ -143,6 +149,8 @@ const READ_FIRST = new Set([
     return found && `${found.section.id}#${found.row ? rowAnchor(found.row) : ""}`
   }
   assert.equal(landing("agents", "lid"), "general#keep-awake", "'lid' opens General at the Mac-awake choice")
+  for (const query of ["offline reading", "read while this computer sleeps", "server copies"])
+    assert.equal(landing("general", query), "account#read-while-this-computer-sleeps", "both names keep the original deep link")
   assert.equal(landing("general", "lid"), "general#keep-awake", "and stays there as it's typed")
   assert.equal(landing("general", "badge"), "general#count-on-the-app-icon", "'badge' lands on the app icon's count")
   assert.equal(landing("general", "rewind"), "maintenance#rewind-checkpoints", "a word for a setting on another page opens that page")

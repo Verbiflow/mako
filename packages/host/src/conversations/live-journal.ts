@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util"
 import { FolderHoldSchema } from "../contracts/folder-hold.js"
 import { askedWaiting, type AgentAsk } from "../contracts/agent-asks.js"
 import { HostFailureError } from "../contracts/provider-failure.js"
@@ -5,6 +6,8 @@ import { checkpointCountersAvailable, type WalPrimer, type WalCheckpoint } from 
 import type { JournalDormancy, Sleeper } from "./journal-dormancy.js"
 import { ProviderFailureEvidenceSchema, StoredFailureFields, readStoredFailure, savedFailure, storedFailureEvidence, type ProviderFailureEvidence } from "../contracts/provider-failure-evidence.js"
 import type { ProviderFailureKind } from "../contracts/provider-failure.js"
+import type { RequestRetry } from "../contracts/delivery-retry.js"
+import { savedRetry } from "../contracts/retry-cause.js"
 import type { SnapshotSettlement } from "../contracts/snapshot-budget.js"
 import { LiveInputQuestionSchema } from "../contracts/live-questions.js"
 import { ApprovalOriginSchema, NativeApprovalIdentitySchema } from "../contracts/approval-response.js"
@@ -28,9 +31,10 @@ import {
   PromptAttachmentSchema,
   RequestRetrySchema,
 } from "../contracts/conversation-control.js"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
+import { openReadOnly } from "@mako/sessions/read-only-sqlite"
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
 import { DatabaseSync, type StatementSync } from "node:sqlite"
 import { z } from "zod"
 import { ExecutionContextSchema } from "../contracts/execution-context.js"
@@ -51,10 +55,12 @@ import { laterPrompt, personPromptedAt, type PromptedRequest } from "../contract
 import { ACCESS_TIER_NAMES } from "../contracts/access.js"
 import type { LiveSessionMode } from "../contracts/providers-acp.js"
 import { hostWarn } from "../base/host-log.js"
+import { journalActivity, KEEP_ACTIVITY, STREAM_ACTIVITY, workChanged } from "./last-moved.js"
 import { foldMakoLog, MAKO_LOG_SCHEMA, makoFacts, makoLogDifference, type MakoLogEvent, type MakoLogState } from "./mako-log.js"
 import { baseKeptBecause, baseKeptOnceHeld, refreshedFacts, sourceOfPage, storedBase } from "./base-source.js"
 import { RECLAIM_MIN_BYTES, journalOpened, type Reclaimed } from "./journal-reclaim.js"
 import { topic } from "../base/topic.js"
+import { appendRows, prepareRangeWrite } from "./journal-append-ranges.js"
 import type { JournalWriteOp, JournalWriter, JournalWrites } from "./journal-writer.js"
 import { cutOffRequests, mergedBaseSteps } from "./stream-merging.js"
 import { errorMessage } from "../base/error-message.js"
@@ -118,13 +124,13 @@ export const HarnessTurnSchema = z.lazy(() => z.object({ id: z.string(), kind: z
  * one they read it as, with the exact one beside it (`OLDER_READING`), so a
  * journal this build writes still opens in a build before it.
  */
-/** Only owned slots (failure evidence and kind) are encoded; native permission/tool payloads remain opaque. */
-const RequestEvidenceFieldsSchema = z.lazy(() => z.looseObject({ ...StoredFailureFields, failureEvidence: ProviderFailureEvidenceSchema.optional() }).overwrite(readStoredFailure))
+/** Only owned slots (failure evidence and kind, a retry's cause) are encoded; native permission/tool payloads remain opaque. */
+const RequestEvidenceFieldsSchema = z.lazy(() => z.looseObject({ ...StoredFailureFields, failureEvidence: ProviderFailureEvidenceSchema.optional(), retry: RequestRetrySchema.optional() }).overwrite(readStoredFailure))
 const RequestEvidencePatchSchema = z.lazy(() => z.looseObject({ set: RequestEvidenceFieldsSchema.optional() }))
 const TransferFailureFieldsSchema = z.lazy(() => z.looseObject({ state: z.looseObject(StoredFailureFields).overwrite(readStoredFailure).optional() }))
 const TransferFailurePatchSchema = z.lazy(() => z.looseObject({ set: TransferFailureFieldsSchema.optional() }))
-function storedRequestFields<Fields extends { failure?: ProviderFailureKind | undefined; failureEvidence?: ProviderFailureEvidence | undefined }>(fields: Fields): Fields {
-  return { ...fields, ...savedFailure(fields.failure), failureEvidence: fields.failureEvidence && storedFailureEvidence(fields.failureEvidence) }
+function storedRequestFields<Fields extends { failure?: ProviderFailureKind | undefined; failureEvidence?: ProviderFailureEvidence | undefined; retry?: RequestRetry | undefined }>(fields: Fields) {
+  return { ...fields, ...savedFailure(fields.failure), failureEvidence: fields.failureEvidence && storedFailureEvidence(fields.failureEvidence), ...fields.retry && { retry: savedRetry(fields.retry) } }
 }
 function storedTransferFields(fields: z.infer<typeof TransferFailureFieldsSchema>) {
   return fields.state ? { ...fields, state: { ...fields.state, ...savedFailure(fields.state.failure) } } : fields
@@ -203,6 +209,7 @@ export const LiveRequestSchema = z.object({
   admissionOrder: z.number().int().positive().optional(),
   notification: z.literal(true).optional(),
   quiet: z.literal(true).optional(),
+  preserveQuestions: z.literal(true).optional(),
   expects: z.literal("answer").optional(),
   joined: z.array(z.object({ id: z.string().max(200), at: z.number() })).max(JOINED_MAX).optional(),
   joinedInto: z.string().max(200).optional(),
@@ -521,11 +528,37 @@ export function* journalRowSteps(db: DatabaseSync, withLog: boolean): Steps<Jour
     if (rows.length < ROWS_PER_STEP) break
     yield
   }
-  const appends = db.prepare("SELECT block_id, value FROM block_appends ORDER BY block_id, sequence").all().map((value) => {
+  const appends = appendRows(db, false).all().map(value => {
     const row = AppendRowSchema.parse(value)
-    return { block: row.block_id, value: AppendValueSchema.parse(JSON.parse(row.value)) }
+    return { block: row.block_id, value: decodeAppend(row) }
   })
   const base = yield* baseRowSteps(db)
+  const { requests, order } = yield* requestRowSteps(db)
+  const harnessTurns = db.prepare("SELECT value FROM harness_turns ORDER BY rowid").all()
+    .map((row) => HarnessTurnSchema.parse(JSON.parse(RowSchema.parse(row).value)))
+  const logBegun = Boolean(db.prepare("SELECT 1 AS found FROM log LIMIT 1").get())
+  const log = withLog ? yield* makoLogRowSteps(db) : undefined
+  return { metadata, revision, blocks, appends, base, requests, order, harnessTurns, log, logBegun }
+}
+
+function assembledBlocks(rows: JournalRows) {
+  const { blocks } = rows
+  for (const { block, value } of rows.appends) blocks[block] = applyAppend(blocks[block], value)
+  return blocks
+}
+
+/** Only a complete, local source can reproduce the original answer. Never
+ * reconcile a journal or follow an external base on behalf of a review. */
+export function* forkReviewSource(db: DatabaseSync): Steps<LiveSnapshot | undefined> {
+  const rows = yield* journalRowSteps(db, false)
+  if (!rows || rows.base) return
+  const saved = MetadataSchema.parse(JSON.parse(rows.metadata))
+  if (saved.baseSource || saved.baseCoveredBlocks || saved.baseLiveStart !== undefined || saved.control?.ancestry ||
+    rows.requests.some(request => request.status === "queued" || request.status === "dispatching")) return
+  return { ...saved, revision: Math.max(saved.revision, rows.revision), blocks: assembledBlocks(rows), requests: rows.requests, base: null }
+}
+
+function* requestRowSteps(db: DatabaseSync): Steps<Pick<JournalRows, "requests" | "order">> {
   const requests: LiveRequest[] = []
   const requestRows = db.prepare("SELECT rowid AS at, value FROM requests WHERE rowid > ? ORDER BY rowid LIMIT ?")
   for (let last = -1; ;) {
@@ -540,11 +573,7 @@ export function* journalRowSteps(db: DatabaseSync, withLog: boolean): Steps<Jour
   }
   const orderRow = db.prepare("SELECT keys FROM request_order WHERE id=1").get()
   const order = orderRow ? KeyListSchema.safeParse(JSON.parse(RowKeysSchema.parse(orderRow).keys)).data : undefined
-  const harnessTurns = db.prepare("SELECT value FROM harness_turns ORDER BY rowid").all()
-    .map((row) => HarnessTurnSchema.parse(JSON.parse(RowSchema.parse(row).value)))
-  const logBegun = Boolean(db.prepare("SELECT 1 AS found FROM log LIMIT 1").get())
-  const log = withLog ? yield* makoLogRowSteps(db) : undefined
-  return { metadata, revision, blocks, appends, base, requests, order, harnessTurns, log, logBegun }
+  return { requests, order }
 }
 
 function* makoLogRowSteps(db: DatabaseSync): Steps<MakoLogEntry[]> {
@@ -605,13 +634,66 @@ function inOrder(requests: LiveRequest[], order: readonly string[]): void {
 const AppendRowSchema = z.lazy(() => z.object({
   block_id: z.number().int().nonnegative(),
   value: z.string(),
+  patch: z.string().nullable(),
 }))
-/** A text block's new end, stored as a JSON string, or what a tool block's input and output gained. */
-const AppendValueSchema = z.lazy(() => z.union([
+const GrowthSchema = z.lazy(() => z.union([
   z.string().transform((text) => ({ kind: "text" as const, text })),
   ToolGrowthSchema.transform((growth) => ({ kind: "tool" as const, growth })),
 ]))
-type AppendValue = z.infer<typeof AppendValueSchema>
+const RangePatch = z.lazy(() => z.tuple([z.int().nonnegative(), z.array(z.tuple([z.int().nonnegative(), z.int().nonnegative()]))]))
+
+function decodeAppend(row: z.infer<typeof AppendRowSchema>) {
+  return {
+    payload: GrowthSchema.parse(JSON.parse(row.value)),
+    patch: row.patch === null ? undefined : RangePatch.parse(JSON.parse(row.patch)),
+  }
+}
+type AppendValue = ReturnType<typeof decodeAppend>
+
+function appendValue(before: Entry | undefined, block: Entry, growth?: ToolGrowth) {
+  if (!before || before.id !== block.id || before.record !== block.record || before.at !== block.at) return
+  let payload: string | ToolGrowth
+  if (growth && block.type === "tool" && before.type === "tool") payload = growth
+  else if ((block.type === "text" || block.type === "thinking") && before.type === block.type) {
+    if (block.model !== before.model || block.usage !== before.usage) return
+    if (block.type === "text" && before.type === "text" && block.phase !== before.phase) return
+    if (block.text.length === before.text.length && block.stream === before.stream) return
+    if (!continues(block.text, before.text)) return
+    payload = block.text.slice(before.text.length)
+  } else return
+
+  const value = JSON.stringify(payload)
+  const prior = before.stream, next = block.stream
+  if (prior === next) return { value, patch: null }
+  // Only byte ranges within the same stream qualify. A new source, a
+  // database reference or a removed reference needs a whole block.
+  if (!prior?.ranges || !next?.ranges || prior.file !== next.file || prior.rows || next.rows) return
+  let keep = 0
+  while (keep < prior.ranges.length && keep < next.ranges.length) {
+    const a = prior.ranges[keep]!, b = next.ranges[keep]!
+    if (a !== b && (a[0] !== b[0] || a[1] !== b[1])) break
+    keep++
+  }
+  if (keep === prior.ranges.length && keep === next.ranges.length) return { value, patch: null }
+  return { value, patch: JSON.stringify([keep, next.ranges.slice(keep)]) }
+}
+
+function applyAppend(before: Entry | undefined, part: AppendValue): Entry {
+  const { payload, patch } = part
+  let block: Entry
+  if (payload.kind === "text" && (before?.type === "text" || before?.type === "thinking"))
+    block = { ...before, text: before.text + payload.text }
+  else if (payload.kind === "tool" && before?.type === "tool") block = growTool(before, payload.growth)
+  else throw new Error("Journal append has no matching block")
+  if (patch) {
+    const [keep, tail] = patch
+    const stream = block.stream
+    if (!stream?.ranges || stream.rows || keep > stream.ranges.length) throw new Error("Journal append has no matching stream")
+    block.stream = { ...stream, ranges: stream.ranges.slice(0, keep).concat(tail) }
+  }
+  return block
+}
+
 const ProgressSchema = z.lazy(() => z.object({ revision: z.number().int().nonnegative() }))
 /** The `prompted` row: when the person last sent a request here, or null for never, and how many requests it read. */
 const PromptedRowSchema = z.lazy(() => z.object({ at: z.number().nonnegative().nullable(), requests: z.number().int().nonnegative() }))
@@ -639,13 +721,13 @@ export type MakoLogEntry = Omit<z.infer<typeof LogRowSchema>, "value"> & MakoLog
 
 /**
  * Kept in their own tables, or by this host only; `revision` is in `progress`, which every flush moves; `wakeAt` is
- * read from `requests`, and `promptedAt` from `prompted`, which each commit of the requests keeps. `elsewhere`, `elsewhereKind`, `placedOn`, `via`, `order`,
+ * read from `requests`, and `promptedAt` from `prompted`, which each commit of the requests keeps. `accountListed`, `elsewhere`, `elsewhereKind`, `placedOn`, `via`, `order`,
  * `waitingOn`, `waitingFor`, `attention`, `threadTitle`, `quietSince`, `cloudContinue`, `movedAt`, `rail` and `copy` are a cloud
  * router's word on a conversation it relays or reads from the account's copy, never a journal's; a journal's own
  * conversation says `waitingOn` and `waitingFor` from its control's asks (`askedListing`), read, never stored. `parent` is its
  * Thread's edge, read from the Thread store whenever it's listed, and `children` its children's count, read from them.
  */
-type UnstoredMetadata = "hasCompactionRecovery" | "hasSignInHold" | "folderHold" | "parent" | "children" | "fins" | "blocks" | "requests" | "harnessTurns" | "spentThrough" | "base" | "revision" | "activityAt" | "nativeActivity" | "side" | "turnWait" | "suggestion" | "historyFailure" | "elsewhere" | "elsewhereKind" | "placedOn" | "via" | "waitingOn" | "waitingFor" | "attention" | "threadTitle" | "quietSince" | "quietWhy" | "cloudContinue" | "movedAt" | "rail" | "copy" | "wakeAt" | "promptedAt" | "order"
+type UnstoredMetadata = "hasCompactionRecovery" | "hasSignInHold" | "folderHold" | "parent" | "children" | "fins" | "blocks" | "requests" | "harnessTurns" | "spentThrough" | "base" | "revision" | "activityAt" | "nativeActivity" | "side" | "turnWait" | "suggestion" | "historyFailure" | "accountListed" | "elsewhere" | "elsewhereKind" | "placedOn" | "via" | "waitingOn" | "waitingFor" | "attention" | "threadTitle" | "quietSince" | "quietWhy" | "cloudContinue" | "movedAt" | "rail" | "copy" | "wakeAt" | "promptedAt" | "order"
 
 /**
  * Whether `next` holds metadata `previous` did not. Fields are compared by
@@ -702,16 +784,124 @@ export function askedListing(asks: readonly AgentAsk[] | undefined): Pick<LiveSu
   return waiting ? { waitingOn: waiting.line, waitingFor: waiting.for } : {}
 }
 
+/** An older binding can name the same native session. Only the active one can supply its path and account. */
+export function bindingMetadata({ session, control }: Pick<LiveSnapshot, "session" | "control">) {
+  const binding = control?.bindings.find((each) => each.id === control.activeBindingId)
+  if (!binding || binding.provider !== session.harness || binding.nativeId !== session.nativeId)
+    return { path: undefined, pin: null }
+  return { path: binding.path, pin: binding.account === "" ? null : binding.account }
+}
+
+/** Every additional binding must be an accepted handoff in this journal. A return to
+ * a previous binding is valid, as is a reconnect on the first binding. */
+function reviewedBindings(control: NonNullable<LiveSnapshot["control"]>, summary: LiveSummary,
+  records: readonly { harness: string; nativeId: string; path: string }[], tab: boolean, split: boolean, fork: boolean) {
+  const { bindings, transfers, questions, merges } = control
+  const original = bindings[0]
+  if (!original || !original.includesBase || bindings.length !== records.length ||
+    (!split && !fork && questions?.length) || (tab && (merges.length || (!split && transfers.length))) ||
+    new Set(bindings.map(binding => binding.id)).size !== bindings.length ||
+    new Set(bindings.map(binding => binding.path)).size !== bindings.length) return
+  // Forks begin with no bindings. The first transfer allocates a fresh ID
+  // and must carry the inherited history into that exact binding.
+  if (fork) {
+    const first = transfers[0]
+    if (!first || first.state.kind !== "accepted" || first.state.carried !== "transcript" ||
+      first.state.bindingId !== original.id || first.input.bindingId || !first.state.manifest.includesBase ||
+      control.ancestry?.provider !== original.provider || questions?.some(question => !question.retired)) return
+  } else if (original.id !== summary.session.id) return
+  for (const [index, binding] of bindings.entries()) {
+    const listed = summary.nativeIds?.[index]
+    if (!binding.nativeId || !binding.path || binding.resumed || binding.seeded || binding.lost || binding.accountFrom !== undefined ||
+      listed?.provider !== binding.provider || listed.nativeId !== binding.nativeId ||
+      summary.nativePaths?.[index] !== binding.path || !records.some(record => record.harness === binding.provider &&
+        record.nativeId === binding.nativeId && record.path === binding.path)) return
+  }
+  const seen = new Set([original.id])
+  const requests = new Set<string>()
+  let carried = 0
+  let active = original
+  for (const transfer of transfers) {
+    const { input, state } = transfer
+    if (state.kind !== "accepted" || state.carried === "native" || state.nativeForkDeclined !== undefined || transfer.first !== undefined ||
+      requests.has(input.id) || (input.bindingId && (input.bindingId !== state.bindingId || !seen.has(input.bindingId)))) return
+    const target = bindings.find(binding => binding.id === state.bindingId)
+    if (!target || target.provider !== input.provider || !target.includesBase ||
+      (!seen.has(target.id) && (bindings[seen.size] !== target || !state.manifest.includesBase))) return
+    if (transfer.compaction && transfer.compaction.bindingId !== active.id) return
+    // LiveTransfers can queue its own transcript for the next request. Only that exact
+    // consumed carry belongs to this launch. An external merge never proves a switch.
+    const merge = merges[carried]
+    if (merge?.id === input.id) {
+      if (merge.status !== "consumed" || merge.sourceId !== input.id || merge.sourceRevision !== 0 ||
+        state.carried !== "transcript" || !(state.manifest.includesBase || state.manifest.toBlock > state.manifest.fromBlock) ||
+        !isDeepStrictEqual(merge.manifest, state.manifest)) return
+      carried++
+    }
+    requests.add(input.id)
+    seen.add(target.id)
+    active = target
+  }
+  if (carried !== merges.length || seen.size !== bindings.length || active.id !== control.activeBindingId ||
+    active.provider !== summary.session.harness || active.nativeId !== summary.session.nativeId ||
+    (summary.threadPath && active.path !== summary.threadPath)) return
+  // Dismissal by itself proves nothing. An independently retired question can no longer be answered.
+  for (const question of questions ?? []) {
+    const binding = bindings.find(item => item.id === question.bindingId)
+    if (!binding || binding.nativeId !== question.native.sessionId ||
+      question.native.questions.some(item => item.isSecret || (!question.retired && !question.answered?.includes(item.id)))) return
+  }
+  return original
+}
+
+/** Reopen the journal at confirmation. A snapshot that misses pending WAL entries cannot prove a launch. */
+export function reviewLaunch(root: string, summary: LiveSummary, session: string, tab: boolean,
+  records: readonly { harness: string; nativeId: string; path: string }[], split: boolean, reviewRevision: number, forkParent?: string) {
+  const { id, harness, nativeId } = summary.session
+  if (!UuidSchema.safeParse(id).success) return
+  try {
+    const file = join(realpathSync(root), id + ".sqlite")
+    if (realpathSync(file) !== file) return
+    const { database, access } = openReadOnly(file)
+    try {
+      database.exec("BEGIN")
+      const text = metadataRow(database)
+      if (!text || (access !== "live" && statSync(file + "-wal", { throwIfNoEntry: false })?.size)) return
+      const saved = MetadataSchema.parse(JSON.parse(text))
+      const { control, baseSource } = saved
+      const progress = database.prepare("SELECT revision FROM progress WHERE id=1").get()
+      if (reviewRevision > summary.revision || (reviewRevision !== summary.revision && progress?.revision !== summary.revision) ||
+        !control || (forkParent ? control.ancestry?.parentId !== forkParent : control.ancestry) || control.asks?.length ||
+        saved.permissions.length || saved.baseSupplied !== undefined || saved.createdAt !== summary.createdAt ||
+        saved.session.id !== id || saved.session.harness !== harness || saved.session.nativeId !== nativeId ||
+        saved.session.status === "running" || saved.session.status === "starting" ||
+        saved.threadPath !== summary.threadPath || Math.max(saved.revision, Number(progress?.revision ?? 0)) !== summary.revision ||
+        ((tab || control.session !== undefined) && control.session !== session)) return
+      const original = reviewedBindings(control, summary, records, tab, split, Boolean(forkParent))
+      if (!original || (baseSource && (baseSource.path !== original.path || baseSource.nativeId !== original.nativeId ||
+        baseSource.harness !== original.provider))) return
+      const base = database.prepare(`SELECT json_extract(value,'$.ref.harness') AS harness,
+        json_extract(value,'$.ref.nativeId') AS native, json_extract(value,'$.ref.path') AS path
+        FROM base WHERE id=1 AND json_type(value)<>'null'`).get()
+      if (forkParent && !base) return
+      if (base && (!baseSource || base.path !== original.path || base.native !== original.nativeId || base.harness !== original.provider)) return
+      return createHash("sha256").update(text).update(JSON.stringify(base ?? null)).digest("hex")
+    } finally {
+      database.close()
+    }
+  } catch {
+    return
+  }
+}
+
 /** What a journal's metadata row says about the conversation, without its content. */
 export function journalSummary(metadata: string) {
   const { session, revision, threadPath, createdAt, control } =
     MetadataSchema.parse(JSON.parse(metadata))
-  // Session paths live on bindings in the stored metadata. Choose the active binding, never an older binding
-  // with the same provider/native ID: metadata readers must not load a journal to locate its current session.
-  const binding = control?.bindings.find((binding) => binding.id === control.activeBindingId)
-  const path = binding?.provider === session.harness && binding.nativeId === session.nativeId ? binding.path : undefined
+  const { path, pin } = bindingMetadata({ session, control })
   return {
     session: path ? { ...session, nativePath: path } : session,
+    pin,
     revision,
     threadPath,
     createdAt,
@@ -809,6 +999,12 @@ export class LiveJournal implements Sleeper {
   private writer?: JournalWriter
   private writes?: JournalWrites
   private queued?: { from: number; blocks: Entry[]; revision: number }
+  private activityReady: boolean
+  private moved: number
+  /** The latest work known to this open journal, including output handed to the writer. No database access. */
+  get lastMoved(): number {
+    return this.moved
+  }
   private settling = false
   /** Whether the turn index holds every block (`turnIndexed`): then each commit says so again at its revision. */
   private indexed = false
@@ -816,6 +1012,7 @@ export class LiveJournal implements Sleeper {
   private carried?: readonly MakoLogEvent[]
   private readonly path: string
   private readonly appends = new Map<number, number>()
+  private rangeWrite?: StatementSync
   /** Mako's log folded, once read; a failed commit drops it so the next reads it again. */
   private log?: MakoLogState
   /** Journals written before `options` had its own row keep it in metadata until their next commit. */
@@ -869,6 +1066,14 @@ export class LiveJournal implements Sleeper {
   private readonly opening = randomUUID()
   /** Writes this journal has begun on its file: its commits, streamed ones too, and every other write. */
   private writesBegun = 0
+  // Only the exact committed snapshot can attest to a sweep. A weak key
+  // lets a batch of commits drop each snapshot even within the same turn.
+  private readonly committedViews = new WeakMap<LiveSnapshot, number>()
+
+  holdsCommit(snapshot: LiveSnapshot): boolean {
+    return !this.closed && this.committedViews.get(snapshot) === this.writesBegun
+  }
+
   /** The journal's database file. */
   get file(): string {
     return this.path
@@ -914,6 +1119,9 @@ export class LiveJournal implements Sleeper {
       ${TURN_INDEX_TABLE};
       ${MAKO_LOG_TABLE};
       COMMIT`)
+      const activity = journalActivity(connection)
+      this.moved = activity.at
+      this.activityReady = activity.ready
       this.indexed = turnIndexed(connection)
       for (const value of this.db
         .prepare(
@@ -967,6 +1175,7 @@ export class LiveJournal implements Sleeper {
         }
       }
       this.statements.clear()
+      this.rangeWrite = undefined
       connection.close()
     } catch (error) {
       hostWarn("journal", "a journal at rest couldn't close its connection", { path: this.path, error: errorMessage({ error }) })
@@ -1012,6 +1221,12 @@ export class LiveJournal implements Sleeper {
     this.writer = writer
   }
 
+  /** A separate read-only connection must not outrun this journal's writer.
+   * This only waits. The reader still has to verify the actual revision. */
+  waitForWrites(): Promise<void> | undefined {
+    return this.writes?.pending() ? this.writes.throughCurrent() : undefined
+  }
+
   /**
    * Waits for the writer to have written what it was given. A write that failed there is made good here, at once: each
    * block the writer was given since this connection last wrote is written whole from what memory holds, so the rows
@@ -1037,6 +1252,7 @@ export class LiveJournal implements Sleeper {
         db.exec("BEGIN IMMEDIATE")
         db.prepare("INSERT OR REPLACE INTO progress VALUES (1, ?)").run(queued.revision)
         if (this.indexed) db.prepare(TURN_INDEX_THROUGH).run(queued.revision)
+        db.prepare(STREAM_ACTIVITY).run(this.moved)
         const upsert = db.prepare("INSERT OR REPLACE INTO blocks VALUES (?, ?)")
         const clear = db.prepare("DELETE FROM block_appends WHERE block_id=?")
         for (let index = queued.from; index < queued.blocks.length; index += 1) {
@@ -1058,7 +1274,7 @@ export class LiveJournal implements Sleeper {
   }
 
   /**
-   * Hands a flush to the writer when it is only what a running turn streams: blocks new or grown, and the revision.
+   * Hands a flush to the writer when a turn streams new or growing blocks, its activity time and revision.
    * Anything else in it (a request, the session's state, the base, the controls, Mako's log) is this connection's to
    * commit, and so is every flush of a turn that isn't running that changes anything the journal keeps, so what a
    * window or a harness is told happened is committed before either hears it, as it always was. A flush that changes
@@ -1067,7 +1283,7 @@ export class LiveJournal implements Sleeper {
    * yet: one transaction under way and one waiting, whatever the disk does.
    */
   private streamed(next: LiveSnapshot, previous: LiveSnapshot | undefined, grown: ReadonlyMap<number, ToolGrowth> | undefined): boolean {
-    if ((!this.writes && !this.writer) || !previous || this.closed || this.settling) return false
+    if (!this.activityReady || (!this.writes && !this.writer) || !previous || this.closed || this.settling) return false
     // The writer closed every journal's writes as the host stops (`JournalWriter.closeAll`): this one writes its own.
     if (this.writes?.closed()) {
       this.settleWrites()
@@ -1104,15 +1320,10 @@ export class LiveJournal implements Sleeper {
       const before = previous.blocks[index]
       if (block === before) continue
       const count = this.appends.get(index) ?? 0
-      const growth = grown?.get(index)
-      if (count < 128 && growth && block.type === "tool" && before?.type === "tool") {
+      const delta = count < 128 ? appendValue(before, block, grown?.get(index)) : undefined
+      if (delta !== undefined) {
         this.pager.detach("blocks", index)
-        ops.push(["append", index, count, JSON.stringify(growth)])
-        counts.set(index, count + 1)
-      } else if (count < 128 && (block.type === "text" || block.type === "thinking") && before?.type === block.type && before.id === block.id &&
-        block.text.length > before.text.length && continues(block.text, before.text)) {
-        this.pager.detach("blocks", index)
-        ops.push(["append", index, count, JSON.stringify(block.text.slice(before.text.length))])
+        ops.push(["append", index, count, delta.value, delta.patch])
         counts.set(index, count + 1)
       } else {
         this.pager.detach("blocks", index, block)
@@ -1125,6 +1336,10 @@ export class LiveJournal implements Sleeper {
       else this.appends.delete(index)
     }
     this.queued = { from: Math.min(this.queued?.from ?? from, from), blocks, revision: next.revision }
+    if (next.activityAt !== undefined && next.activityAt > this.moved) {
+      this.moved = next.activityAt
+      ops.push(["activity", this.moved])
+    }
     writes.write(next.revision, ops, this.indexed)
     return true
   }
@@ -1254,29 +1469,52 @@ export class LiveJournal implements Sleeper {
    * Pages `blocks[from, to)` in place, as far as `until` (a `performance.now()`
    * deadline) lets it: each block's content is read back from its row from
    * then on. The caller holds that the rows hold these blocks as they are:
-   * this journal's last commit wrote them. Returns where it stopped.
+   * this journal's last commit wrote them. Report both progress and actual
+   * replacements. A sweep can visit short entries without changing any.
    */
-  pageBlocks(blocks: Entry[], from: number, to: number, until: number, inlineChars?: number): number {
+  pageBlocks(blocks: Entry[], from: number, to: number, until: number, inlineChars?: number) {
+    let changed = false
+    let exact = true
     let at = from
-    for (; at < to && performance.now() < until; at++) blocks[at] = this.pager.page(blocks[at]!, "blocks", at, inlineChars)
-    return at
+    for (; at < to && performance.now() < until; at++) {
+      const entry = blocks[at]!
+      const paged = this.pager.page(entry, "blocks", at, inlineChars)
+      if (paged !== entry) {
+        // A plain row was written from this entry as JSON. Never infer
+        // equivalence from a pending write or an append reconstruction.
+        if (this.appends.has(at) || (this.queued && at >= this.queued.from)) exact = false
+        blocks[at] = paged
+        changed = true
+      }
+    }
+    return { at, changed, exact }
   }
 
   /**
    * Pages the entries of `entries[from, to)` whose row holds them, in place,
-   * as `pageBlocks` does; an entry no row holds yet (written ahead later, or
-   * not at all while the base comes from its source unread) stays.
+   * as `pageBlocks` does. Until a turn needs a copy, the sweep can page
+   * long fields of a restored history without growing the journal.
    */
-  pageBase(entries: Entry[], from: number, to: number, until: number, inlineChars?: number): number {
+  pageBase(entries: Entry[], from: number, to: number, until: number, inlineChars?: number) {
+    let changed = false
+    let exact = true
     let at = from
     for (; at < to && performance.now() < until; at++) {
       const entry = entries[at]!
-      if (this.closed || this.baseRows[at] !== entry) continue
-      const paged = this.pager.page(entry, "base", at, inlineChars)
-      entries[at] = paged
-      this.baseRows[at] = paged
+      if (this.closed) break
+      const held = this.baseRows[at] === entry
+      if (!held && (this.rowsNamed !== false || this.staging || this.baseRowsCut || this.baseRows.length)) continue
+      const paged = this.pager.page(entry, held ? "base" : "temporary", at, inlineChars)
+      if (paged !== entry) {
+        // Only a row bound by entry identity can certify a prior copy.
+        // A temporary spill still reclaims memory without giving evidence.
+        if (!held) exact = false
+        entries[at] = paged
+        if (held) this.baseRows[at] = paged
+        changed = true
+      }
     }
-    return at
+    return { at, changed, exact }
   }
 
   /** How many entries this journal paged are still in memory somewhere: what a closed journal waits on before its rows written ahead go. */
@@ -1303,7 +1541,7 @@ export class LiveJournal implements Sleeper {
     const cut = this.cut()
     const hasSignInHold = this.db.prepare(`SELECT 1 FROM requests WHERE value LIKE '%"signIn":%' AND json_extract(value, '$.signIn') IS NOT NULL AND json_extract(value, '$.status') != 'canceled' LIMIT 1`).get() !== undefined
     const folderHold = HeldFolderRowSchema.parse(this.db.prepare(`SELECT json_extract(value, '$.folder.path') AS path FROM requests WHERE value LIKE '%"folder":%' AND json_extract(value, '$.folder.path') IS NOT NULL AND json_extract(value, '$.status') = 'held' LIMIT 1`).get())?.path
-    return { ...summary, revision: Math.max(summary.revision, this.revision()), ...wakeAt !== undefined && { wakeAt }, ...promptedAt !== undefined && { promptedAt }, ...unsettled && { unsettled }, ...cut && { cut }, ...hasSignInHold && { hasSignInHold: true }, ...folderHold !== undefined && { folderHold } }
+    return { ...summary, lastMoved: this.moved, revision: Math.max(summary.revision, this.revision()), ...wakeAt !== undefined && { wakeAt }, ...promptedAt !== undefined && { promptedAt }, ...unsettled && { unsettled }, ...cut && { cut }, ...hasSignInHold && { hasSignInHold: true }, ...folderHold !== undefined && { folderHold } }
   }
 
   /**
@@ -1441,23 +1679,7 @@ export class LiveJournal implements Sleeper {
   private *readRows(rows: JournalRows): Steps<LiveSnapshot> {
     const stored = MetadataSchema.parse(JSON.parse(rows.metadata))
     const metadata = { ...stored, revision: Math.max(stored.revision, rows.revision) }
-    const { blocks } = rows
-    const tails = new Map<number, AppendValue[]>()
-    for (const { block, value } of rows.appends) {
-      const parts = tails.get(block) ?? []
-      parts.push(value)
-      tails.set(block, parts)
-    }
-    for (const [index, parts] of tails) {
-      let block = blocks[index]
-      for (const part of parts) {
-        if (part.kind === "text" && (block?.type === "text" || block?.type === "thinking"))
-          block = { ...block, text: block.text + part.text }
-        else if (part.kind === "tool" && block?.type === "tool") block = growTool(block, part.growth)
-        else throw new Error("Journal append has no matching block")
-      }
-      if (block) blocks[index] = block
-    }
+    const blocks = assembledBlocks(rows)
     const read = storedBaseOf(rows.base)
     // Until the next commit writes both, the base row and `baseLiveStart` stay in messages.
     this.messageBase = Boolean(read?.entryIndex)
@@ -1511,16 +1733,20 @@ export class LiveJournal implements Sleeper {
     return this.log
   }
 
-  private appendLog(events: readonly MakoLogEvent[], origin: "host" | "journal"): void {
+  private appendLog(events: readonly MakoLogEvent[], origin: "host" | "journal"): number {
     const insert = this.db.prepare("INSERT INTO log (at, kind, value, origin, schema) VALUES (?, ?, ?, ?, ?)")
     const at = Date.now()
     for (const event of events) insert.run(at, event.kind, logRow(event), origin, MAKO_LOG_SCHEMA)
+    return at
   }
 
   /** `grown`: tool blocks of `next` that differ from `previous` only by these appends (`deliverLiveUpdates`). */
-  commit(next: LiveSnapshot, previous?: LiveSnapshot, grown?: ReadonlyMap<number, ToolGrowth>): void {
+  commit(next: LiveSnapshot, previous?: LiveSnapshot, grown?: ReadonlyMap<number, ToolGrowth>, cause: "live" | "restore" = "live"): void {
     this.writesBegun += 1
-    if (this.streamed(next, previous, grown)) return
+    if (this.streamed(next, previous, grown)) {
+      this.committedViews.set(next, this.writesBegun)
+      return
+    }
     const timed = journalCommits.heard ? performance.now() : undefined
     try {
       this.beforeWrite()
@@ -1569,26 +1795,14 @@ export class LiveJournal implements Sleeper {
         const before = previous?.blocks[index]
         if (block === before) continue
         const count = this.appends.get(index) ?? 0
-        const growth = grown?.get(index)
-        if (next.session.status === "running" && count < 128 && growth && block.type === "tool" && before?.type === "tool") {
+        const delta = next.session.status === "running" && count < 128 ? appendValue(before, block, grown?.get(index)) : undefined
+        if (delta !== undefined) {
           this.pager.detach("blocks", index)
-          append.run(index, count, JSON.stringify(growth))
-          counts.set(index, count + 1)
-        } else if (
-          next.session.status === "running" &&
-          count < 128 &&
-          (block.type === "text" || block.type === "thinking") &&
-          before?.type === block.type &&
-          before.id === block.id &&
-          block.text.length > before.text.length &&
-          continues(block.text, before.text)
-        ) {
-          this.pager.detach("blocks", index)
-          append.run(
-            index,
-            count,
-            JSON.stringify(block.text.slice(before.text.length))
-          )
+          append.run(index, count, delta.value)
+          if (delta.patch !== null) {
+            this.rangeWrite ??= prepareRangeWrite(this.db)
+            this.rangeWrite.run(index, count, delta.patch)
+          }
           counts.set(index, count + 1)
         } else writeBlock(index)
       }
@@ -1633,13 +1847,21 @@ export class LiveJournal implements Sleeper {
       }
       const events = [...(this.carried ?? []), ...this.logState().advance(makoFacts(next))]
       this.carried = undefined
-      if (events.length) this.appendLog(events, "host")
+      const loggedAt = events.length ? this.appendLog(events, "host") : 0
+      // Recovery can pause a goal or settle an interrupted turn. Those are facts about the previous host's work.
+      const moved = Math.max(this.moved, next.createdAt, next.activityAt ?? 0, cause === "live" && events.some(workChanged) ? loggedAt : 0)
+      // Create this row on a commit, so listing older journals never writes a schema change to each one.
+      if (!this.activityReady)
+        this.db.exec("CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, through INTEGER NOT NULL)")
+      if (!this.activityReady || events.length || moved !== this.moved) this.kept(KEEP_ACTIVITY).run(moved)
       if (events.length && process.env.MAKO_LOG_CHECK === "1") {
         const difference = makoLogDifference(this.makoLog(), makoFacts(next))
         if (difference) throw new Error(`Mako's log lost a change to ${next.session.id}'s facts. ${difference}`)
       }
       const rows = timed === undefined ? 0 : performance.now()
       this.db.exec("COMMIT")
+      this.moved = moved
+      this.activityReady = true
       if (timed !== undefined) journalCommits.publish({ conversation: next.session.id, running: next.session.status === "running", beginMs: begun - timed, rowsMs: rows - begun, commitMs: performance.now() - rows, background: this.checkpoints?.active() ?? false })
       this.checkpoints?.committed()
       this.checkpointWhile(next.session.status === "running")
@@ -1653,13 +1875,23 @@ export class LiveJournal implements Sleeper {
     } catch (error) {
       // SQLite rolls a full disk, an I/O error or a busy lock back itself, and a ROLLBACK then would throw over why.
       if (this.db.isTransaction) this.db.exec("ROLLBACK")
+      this.rangeWrite = undefined // The transaction may have rolled back creation of the table.
       this.log = undefined
       this.carried = undefined
       // What the rows hold is no longer known: the next write of the base writes each.
       if (written) this.forgetBaseRows()
       throw new JournalWriteError(error)
     }
-    if (!this.rowsNamed && next.base) this.stageBase(next.base)
+    // Restoring a covered history advances the view, but no turn needs its own copy yet. Writing one on
+    // every read doubled the journal until close, when the compactor removed exactly what the read wrote.
+    // Keep legacy whole copies and rows already in use up to date. A queued turn or switch starts the
+    // sliced write before dispatch waits for it, whether the queue or the history arrived first.
+    if (!this.rowsNamed && next.base && (this.staging || this.baseRowsCut || storedBase(next) ||
+      next.session.status === "running" || next.session.status === "starting" ||
+      next.requests.some(request => request.status === "queued" || request.status === "dispatching") ||
+      next.control?.transfers.some(transfer => transfer.state.kind === "queued" || transfer.state.kind === "preparing")))
+      this.stageBase(next.base)
+    this.committedViews.set(next, this.writesBegun)
   }
 
   /**
@@ -1715,6 +1947,7 @@ export class LiveJournal implements Sleeper {
     this.stopStaging()
     this.stagedBase = undefined
     for (const [index, entry] of write.rows) this.baseRows[index] = entry
+    this.pager.baseWritten()
     this.baseRows.length = write.length
     this.baseRowsCut = true
   }
@@ -1830,6 +2063,7 @@ export class LiveJournal implements Sleeper {
         setImmediate(() => this.stageSlice())
         return
       }
+      this.pager.baseWritten()
       this.baseRows.length = entries.length
       this.baseRowsCut = true
       this.stagedBase = staging.base
@@ -2003,7 +2237,6 @@ function journalRows(connection: () => DatabaseSync, appends: () => ReadonlyMap<
   let on: DatabaseSync | undefined
   let base: ReturnType<DatabaseSync["prepare"]> | undefined
   let block: ReturnType<DatabaseSync["prepare"]> | undefined
-  let tail: ReturnType<DatabaseSync["prepare"]> | undefined
   return {
     read(table: PagedTable, row: number): string | undefined {
       // Asked for at each read: a journal whose streamed rows are still with its writer waits for them first, and one
@@ -2011,7 +2244,7 @@ function journalRows(connection: () => DatabaseSync, appends: () => ReadonlyMap<
       const db = connection()
       if (db !== on) {
         on = db
-        base = block = tail = undefined
+        base = block = undefined
       }
       if (table === "base") {
         base ??= db.prepare("SELECT value FROM base_entries WHERE id=?")
@@ -2020,12 +2253,11 @@ function journalRows(connection: () => DatabaseSync, appends: () => ReadonlyMap<
       block ??= db.prepare("SELECT value FROM blocks WHERE id=?")
       const value = RowSchema.safeParse(block.get(row)).data?.value
       if (value === undefined || !appends().get(row)) return value
-      tail ??= db.prepare("SELECT value FROM block_appends WHERE block_id=? ORDER BY sequence")
+      // The first range patch may have arrived since this connection read an earlier block.
+      const tail = appendRows(db, true)
       let entry = EntrySchema.parse(JSON.parse(value))
-      for (const part of tail.all(row).map((stored) => AppendValueSchema.parse(JSON.parse(RowSchema.parse(stored).value)))) {
-        if (part.kind === "text" && (entry.type === "text" || entry.type === "thinking")) entry = { ...entry, text: entry.text + part.text }
-        else if (part.kind === "tool" && entry.type === "tool") entry = growTool(entry, part.growth)
-      }
+      for (const part of tail.all(row))
+        entry = applyAppend(entry, decodeAppend(AppendRowSchema.parse(part)))
       return JSON.stringify(entry)
     },
   }
@@ -2069,6 +2301,43 @@ function dropRowsAhead(path: string): void {
   }
 }
 
+/** Look up a retained file without reading any transcript blocks or waking an idle conversation. */
+export function promptFile(root: string, id: string, real: string, resident?: LiveSnapshot) {
+  const match = (file: { path?: string }) => file.path === real
+  const fromControl = (control: LiveSnapshot["control"]) => {
+    for (const transfer of control?.transfers ?? []) {
+      const file = transfer.input.attachments.find(match)
+      if (file) return file
+    }
+    for (const action of control?.actions ?? []) {
+      if (action.input.kind === "compact") continue
+      const file = action.input.attachments.find(match)
+      if (file) return file
+    }
+  }
+  if (resident) {
+    for (const request of resident.requests) {
+      const file = request.attachments.find(match)
+      if (file) return file
+    }
+    return fromControl(resident.control)
+  }
+  const path = join(root, `${id}.sqlite`)
+  if (!existsSync(path)) return
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    const name = basename(real)
+    for (const row of db.prepare("SELECT value FROM requests WHERE instr(value, ?) > 0").iterate(name)) {
+      const file = StoredRequestSchema.parse(JSON.parse(RowSchema.parse(row).value)).attachments.find(match)
+      if (file) return file
+    }
+    const metadata = metadataRow(db)
+    if (metadata?.includes(name)) return fromControl(MetadataSchema.parse(JSON.parse(metadata)).control)
+  } finally {
+    db.close()
+  }
+}
+
 /**
  * One request as journal `id` keeps it, read without loading the
  * conversation: a turn's review reads a conversation nobody has open.
@@ -2081,6 +2350,24 @@ export function storedRequest(root: string, id: string, requestId: string): Live
   try {
     const row = db.prepare("SELECT value FROM requests WHERE id=?").get(requestId)
     return row ? StoredRequestSchema.parse(JSON.parse(RowSchema.parse(row).value)) : undefined
+  } finally {
+    db.close()
+  }
+}
+
+/** A saved cut report needs the request order and recovery state, even when the transcript has a native base. */
+export function storedQueue(root: string, id: string): Pick<LiveSnapshot, "requests" | "control"> | undefined {
+  const path = join(root, `${id}.sqlite`)
+  if (!existsSync(path)) return undefined
+  const db = new DatabaseSync(path, { readOnly: true })
+  try {
+    db.exec("BEGIN")
+    const metadata = metadataRow(db)
+    if (!metadata) return undefined
+    const { control } = MetadataSchema.parse(JSON.parse(metadata))
+    const { requests, order } = atOnce(requestRowSteps(db))
+    if (order) inOrder(requests, order)
+    return { requests, control }
   } finally {
     db.close()
   }
@@ -2125,10 +2412,12 @@ export function storedRetirementState(root: string, id: string): { finished: boo
       const request = StoredRequestSchema.parse(JSON.parse(RowSchema.parse(row).value))
       if (request.status === "queued" || request.status === "held" || request.status === "dispatching") pending = true
     }
+    // SQLite can create an empty WAL just to read a closed journal. Only a nonempty log can hold newer work.
+    const wal = statSync(`${path}-wal`, { throwIfNoEntry: false })
     return {
       finished: !pending && !summary.hasSessionQuestions && !summary.hasCompactionRecovery && summary.transferWakeAt === undefined &&
         (summary.session.status === "ready" || summary.session.status === "failed" || summary.session.status === "closed"),
-      at: Math.max(summary.createdAt, statSync(path).mtimeMs, existsSync(`${path}-wal`) ? statSync(`${path}-wal`).mtimeMs : 0),
+      at: Math.max(summary.createdAt, statSync(path).mtimeMs, wal?.size ? wal.mtimeMs : 0),
     }
   } finally { db.close() }
 }
@@ -2381,9 +2670,9 @@ const TURN_ROWS = `SELECT id, json_extract(value,'$.type') AS type, json_extract
  * when it opened, whatever is written after, and nothing of the conversation is read in. `snapshot` is its metadata and
  * requests with no blocks; a page reads its blocks by index (`at`), each kept for the view's life so a preview and the
  * detail read later are the same entry, and the counts a page carries (`before`) come from an index of the blocks that
- * begin a turn or name a request, made by SQLite once. A journal that keeps a copy of its history isn't read cold, nor
- * one whose session's record merges with its blocks: those are read as a resident's are. One whose record covers every
- * block is, its pages the record's.
+ * begin a turn or name a request, made by SQLite once. A journal that keeps its own history needs a resident.
+ * A session covering every block can be paged from the record or, for a passive reader, merged with the covered
+ * stream here without a writer (`LiveSources.passiveBase`).
  *
  * Reading a 122 MB journal in whole took 1.8 s and 50 to 100 MB of heap, all of it paged out again 15 s later.
  */
@@ -2394,13 +2683,15 @@ export class ColdJournal {
   readonly key: string
   readonly #db: DatabaseSync
   readonly #block: ReturnType<DatabaseSync["prepare"]>
-  readonly #tail: ReturnType<DatabaseSync["prepare"]>
+  readonly #tail?: ReturnType<DatabaseSync["prepare"]>
   readonly #appended: ReadonlyMap<number, number>
   readonly #read = new Map<number, Entry>()
   #turns: z.infer<typeof TurnRowSchema>[] | undefined
   #chars = 0
+  readonly #stamp?: string
 
-  private constructor(db: DatabaseSync, key: string, snapshot: LiveSnapshot, length: number, appended: ReadonlyMap<number, number>, turns?: z.infer<typeof TurnRowSchema>[]) {
+  private constructor(db: DatabaseSync, key: string, snapshot: LiveSnapshot, length: number, appended: ReadonlyMap<number, number>, turns?: z.infer<typeof TurnRowSchema>[], stamp?: string) {
+    this.#stamp = stamp
     this.#db = db
     this.#turns = turns
     this.key = key
@@ -2408,7 +2699,7 @@ export class ColdJournal {
     this.length = length
     this.#appended = appended
     this.#block = db.prepare("SELECT value FROM blocks WHERE id=?")
-    this.#tail = db.prepare("SELECT value FROM block_appends WHERE block_id=? ORDER BY sequence")
+    if (appended.size) this.#tail = appendRows(db, true)
   }
 
   /** Conversation `id`'s journal under `root`, read cold; undefined when there is none, or it keeps a base. */
@@ -2417,7 +2708,7 @@ export class ColdJournal {
   }
 
   /** `open` as `Steps`, its requests parsed `ROWS_PER_STEP` at a time: a long Fin's 793 held the loop 73 ms at once. */
-  static *opening(root: string, id: string, scanned?: ColdScan): Steps<ColdJournal | undefined> {
+  static *opening(root: string, id: string, scanned?: ColdScan, passive = false): Steps<ColdJournal | undefined> {
     const path = join(root, `${id}.sqlite`)
     if (!existsSync(path)) return undefined
     const key = join(realpathSync(root), `${id}.sqlite`)
@@ -2428,6 +2719,7 @@ export class ColdJournal {
       db.exec("BEGIN")
       const metadata = metadataRow(db)
       const base = db.prepare("SELECT value FROM base WHERE id=1").get()
+      const stamp = passive ? journalStamp(key) : undefined
       const kept = base !== undefined && RowSchema.parse(base).value !== "null"
       if (!metadata || kept) {
         ColdJournal.#end(db)
@@ -2439,29 +2731,24 @@ export class ColdJournal {
       // since is read here, as every one was.
       const scan = scanned?.revision === revision ? scanned : readTurnIndex(db)
       const counted = scan ?? BlockCountSchema.parse(db.prepare("SELECT count(*) AS count, max(id) AS last FROM blocks").get())
-      // Blocks are kept by index; a journal whose ids say otherwise is read whole, as it always was. One whose history is
-      // its session's record is read cold only when that record covers every block with nothing to merge: its pages are
-      // the record's, read a page at a time (`LiveConversations.coldView`); one that merges reads them all.
+      // A passive read can merge a whole, covered record without starting a writer. A fork needs its parent's
+      // history, a span may need an older capture, and a hand-off or recovery needs the resident's own checks.
       const source = stored.baseSource
-      const recordOnly = source && !source.span && stored.baseLiveStart === undefined && (stored.baseCoveredBlocks ?? 0) === counted.count
-      if ((source && !recordOnly) || (counted.last ?? -1) !== counted.count - 1) {
+      const control = stored.control
+      const binding = control?.bindings.length === 1 ? control.bindings[0] : undefined
+      const merge = passive && source && counted.count > 0 && stored.session.id === id && binding &&
+        binding.provider === source.harness && binding.id === control?.activeBindingId &&
+        !control.ancestry && !control.compactionRecovery && !control.questions?.length && !control.transfers.length &&
+        !control.actions?.some(action => action.state.kind === "dispatching") &&
+        !control.approvalResponses?.some(response => response.state.kind === "dispatching") &&
+        stored.baseSupplied === undefined && baseKeptBecause({ ...stored, base: null, blocks: { length: counted.count } }) === null
+      const covered = source && !source.span && (stored.baseCoveredBlocks ?? 0) === counted.count &&
+        (stored.baseLiveStart === undefined || merge)
+      if ((source && !covered) || (counted.last ?? -1) !== counted.count - 1) {
         ColdJournal.#end(db)
         return undefined
       }
-      const requests: LiveRequest[] = []
-      const requestRows = db.prepare("SELECT rowid AS at, value FROM requests WHERE rowid > ? ORDER BY rowid LIMIT ?")
-      for (let last = -1; ;) {
-        const rows = requestRows.all(last, ROWS_PER_STEP)
-        for (const row of rows) {
-          const request = RowAtSchema.parse(row)
-          requests.push(StoredRequestSchema.parse(JSON.parse(request.value)))
-          last = request.at
-        }
-        if (rows.length < ROWS_PER_STEP) break
-        yield
-      }
-      const orderRow = db.prepare("SELECT keys FROM request_order WHERE id=1").get()
-      const order = orderRow ? KeyListSchema.safeParse(JSON.parse(RowKeysSchema.parse(orderRow).keys)).data : undefined
+      const { requests, order } = yield* requestRowSteps(db)
       if (order) inOrder(requests, order)
       const harnessTurns = db.prepare("SELECT value FROM harness_turns ORDER BY rowid").all()
         .map((row) => HarnessTurnSchema.parse(JSON.parse(RowSchema.parse(row).value)))
@@ -2479,7 +2766,7 @@ export class ColdJournal {
         blocks: [],
         requests,
       }
-      return new ColdJournal(db, key, snapshot, counted.count, appended, scan?.turns)
+      return new ColdJournal(db, key, snapshot, counted.count, appended, scan?.turns, stamp)
     } catch (error) {
       ColdJournal.#end(db)
       throw error
@@ -2491,8 +2778,33 @@ export class ColdJournal {
     db.close()
   }
 
+  /** A transaction still shows the original rows after a write or file replacement. Only reuse an unchanged one. */
+  current(): boolean {
+    try {
+      return this.#db.isOpen && this.#stamp !== undefined && this.#stamp === journalStamp(this.key)
+    } catch {
+      return false
+    }
+  }
+
+  /** The covered stream for one merge. Keep only the merged history in the view once the merge ends. */
+  *stream(): Steps<Entry[]> {
+    const blocks: Entry[] = []
+    for (let at = 0; at < this.length; at++) {
+      const entry = this.#entry(at, false)
+      if (!entry) throw new Error("A block of the covered stream is missing")
+      blocks.push(entry)
+      yield
+    }
+    return blocks
+  }
+
   /** Block `index` as the journal held it when this opened, its appends folded in; the same object each time. */
   at(index: number): Entry | undefined {
+    return this.#entry(index, true)
+  }
+
+  #entry(index: number, keep: boolean): Entry | undefined {
     if (index < 0 || index >= this.length) return undefined
     const held = this.#read.get(index)
     if (held) return held
@@ -2501,18 +2813,17 @@ export class ColdJournal {
     const value = RowSchema.parse(row).value
     let entry = EntrySchema.parse(JSON.parse(value))
     let chars = value.length
-    if (this.#appended.get(index)) {
+    if (this.#tail && this.#appended.get(index)) {
       for (const stored of this.#tail.all(index)) {
-        const text = RowSchema.parse(stored).value
-        const part = AppendValueSchema.parse(JSON.parse(text))
-        chars += text.length
-        if (part.kind === "text" && (entry.type === "text" || entry.type === "thinking")) entry = { ...entry, text: entry.text + part.text }
-        else if (part.kind === "tool" && entry.type === "tool") entry = growTool(entry, part.growth)
-        else throw new Error("Journal append has no matching block")
+        const row = AppendRowSchema.parse(stored)
+        chars += row.value.length + (row.patch?.length ?? 0)
+        entry = applyAppend(entry, decodeAppend(row))
       }
     }
-    this.#read.set(index, entry)
-    this.#chars += chars
+    if (keep) {
+      this.#read.set(index, entry)
+      this.#chars += chars
+    }
     return entry
   }
 

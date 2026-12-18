@@ -6,7 +6,7 @@ import { setImmediate as tick } from "node:timers/promises"
 import { treeCutWords } from "@mako/protocol/moves"
 import { keepHostLog, openHostLog } from "@mako/host/base/host-log"
 import { ThreadMoveTool, type HostMoves } from "@mako/host/conversations/thread-move-tool"
-import { CloudMoves, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
+import { CloudMoves, moveCorrelation, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
 import * as diagnostics from "@mako/host/conversations/move-diagnostics"
 import { AgentAskGate } from "@mako/host/conversations/agent-ask-gate"
 import type { ThreadMoveOutcome, ThreadMoveStep } from "@mako/host/contracts/cloud-threads"
@@ -69,7 +69,8 @@ async function runTool(key: string, action: HostMoves["move"], handsOff = false)
   finally { clearTimeout(timer) }
   await tick()
   await log.flush()
-  const lines = (await readFile(path, "utf8")).split("\n").filter((line) => line.includes(`move=${answer.move}`))
+  const lines = (await readFile(path, "utf8")).split("\n").filter((line) => line.includes(`correlationId=${moveCorrelation(answer.move)}`))
+  assert.ok(lines.every(line => !line.includes(conversation) && !line.includes(answer.move)))
   assert.equal(calls, 1, "settled notifications never invoke the action twice")
   assert.deepEqual(invoked, [{ conversation, move: answer.move }])
   assert.equal(tool.pending(conversation), false)
@@ -94,6 +95,8 @@ function cloud(label: string, kind: "plan" | "own-branch" | "fork", failure?: { 
       threadSessions: () => [{ session, journals: [conversation], natives: [] }],
       execution: () => undefined,
       moveStatus: () => undefined,
+      assertMovePlace: later,
+      worktrees: later,
       person: later,
     }),
     checkout: () => undefined,
@@ -174,8 +177,8 @@ try {
     assert.deepEqual(current.steps.at(-1), { conversation, move, step: { kind: "kept-here", reason: originalReason } })
     assert.equal(reads, 0)
     assert.deepEqual(current.counts, { ownBranch: 1, release: 0, remote: 0 })
-    const line = (await readFile(path, "utf8")).split("\n").find((line) => line.includes(`move=${move}`) && line.includes("before its plan was saved"))
-    assert.ok(line?.includes(`conversation=${conversation}`) && line.includes("stage=own-branch") && line.includes("reasonRedacted=true"))
+    const line = (await readFile(path, "utf8")).split("\n").find((line) => line.includes(`correlationId=${moveCorrelation(move)}`) && line.includes("before its plan was saved"))
+    assert.ok(line && !line.includes(conversation) && line.includes("stage=own-branch") && line.includes("reasonRedacted=true"))
   })
   for (const [name, error, reason] of [
     ["nonstring", Object.defineProperty(new Error(), "message", { value: 23 }), 23],
@@ -224,7 +227,7 @@ try {
     assert.equal(result.dispatchError, undefined)
     const terminal = result.lines.filter((line) => line.includes("an agent's move ended"))
     assert.equal(terminal.length, 1)
-    assert.ok(terminal[0]?.includes(`conversation=${conversation}`) && terminal[0].includes("stage=move-result") && terminal[0].includes(originalReason))
+    assert.ok(terminal[0] && !terminal[0].includes(conversation) && terminal[0].includes("stage=move-result") && terminal[0].includes(originalReason))
     assert.ok(terminal[0]?.includes("reasonRedacted=false"))
   })
   await check("an unrecognized resolved reason is withheld rather than logging user content", async () => {
@@ -242,7 +245,7 @@ try {
     assert.equal(result.dispatchError, undefined)
     const terminal = result.lines.filter((line) => line.includes("an agent's move failed"))
     assert.equal(terminal.length, 1)
-    assert.ok(terminal[0]?.includes(`conversation=${conversation}`) && terminal[0].includes("stage=move-call") && terminal[0].includes("code=EACCES"))
+    assert.ok(terminal[0] && !terminal[0].includes(conversation) && terminal[0].includes("stage=move-call") && terminal[0].includes("code=EACCES"))
     assert.ok(terminal[0]?.includes("reasonRedacted=true"))
     assert.ok(terminal[0]!.length < 600)
     for (const privatePart of ["ghp_", "https:", "PRIVATE_", "/Users/", "UNQUOTED_USER_CONTENT"]) assert.ok(!terminal[0]!.includes(privatePart))
@@ -252,14 +255,14 @@ try {
     const result = await runTool(kind, (id, move, handOff) => current.moves.move(id, move, handOff))
     const diagnostic = result.lines.filter((line) => line.includes("before its plan was saved"))
     assert.equal(diagnostic.length, 1)
-    assert.ok(diagnostic[0]?.includes(`conversation=${conversation}`))
+    assert.ok(!diagnostic[0]?.includes(conversation))
     assert.ok(diagnostic[0]?.includes(`stage=${kind === "plan" ? "plan" : "own-branch"}`))
     if (kind === "plan") assert.ok(diagnostic[0]?.includes("Moving to the cloud needs this Mac signed in to Mako Cloud."))
     if (kind === "own-branch") {
       assert.ok(diagnostic[0]?.includes("Git couldn't create the worktree.") && diagnostic[0].includes("code=EACCES"))
       for (const privatePart of ["ghp_", "https:", "PRIVATE_", "/Users/", "UNQUOTED_USER_CONTENT"]) assert.ok(!result.lines.join("\n").includes(privatePart))
     }
-    if (kind === "fork") assert.ok(diagnostic[0]?.includes("currentConversation=synthetic-fork") && diagnostic[0].includes("Send it one, then move it to the cloud."))
+    if (kind === "fork") assert.ok(diagnostic[0]?.includes("forked=true") && diagnostic[0].includes("Send it one, then move it to the cloud."))
     assert.deepEqual(current.counts, { ownBranch: kind === "plan" ? 0 : 1, release: 0, remote: 0 })
     assert.deepEqual(await readdir(current.folder).catch(() => []), [], "early diagnostics do not invent a move plan")
   })

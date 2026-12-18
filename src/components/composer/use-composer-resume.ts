@@ -1,3 +1,4 @@
+import { useMoveInFlight } from "@/state/cloud-moves"
 import { useMemo } from "react"
 import { harnessLabel } from "@/lib/harness-label"
 import { activeLiveAcp, useAcp } from "@/state/acp"
@@ -25,9 +26,10 @@ export function useComposerResume(idle: boolean): { resume: ComposerResume; run(
       action.input.kind === "compact" && action.input.requestId === newest.id && action.state.kind === "completed"))
     return { key: current.key, harness: current.harness, requests, compacted }
   }, shallowEqual)
+  const moving = useMoveInFlight(live?.key)
   const resetAt = useLimitReset(live?.key)
   return useMemo(() => {
-    if (!live || !idle) return null
+    if (!live || !idle || moving) return null
     const resume = composerResume(live.requests, turnStops(live.requests, false), { provider: harnessLabel(live.harness), compacted: live.compacted, resetAt })
     if (!resume) return null
     return {
@@ -36,5 +38,5 @@ export function useComposerResume(idle: boolean): { resume: ComposerResume; run(
         ? continueTurn(live.key, resume.reason)
         : sendTo(live.key, resume.request.text, resume.request.attachments),
     }
-  }, [live, idle, resetAt])
+  }, [live, idle, moving, resetAt])
 }

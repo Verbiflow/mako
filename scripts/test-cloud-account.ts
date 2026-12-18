@@ -1,3 +1,7 @@
+import { newKeyPair, softwareSigner } from "@mako/protocol/device-trust"
+import { UnlistedProjectSigner } from "@mako/host/base/project-clone"
+import { DesktopProjectRequestSchema, desktopGitSigned, signDesktopGit, type DesktopGitScope, type DesktopProjectRequest } from "@mako/protocol/desktop-git"
+import type { PreferencesAccount } from "@mako/host/contracts/preferences"
 import type { CloudFinStatus } from "@mako/protocol/cloud-fins"
 import type { AccountEvent } from "@mako/protocol/account-events"
 import { PROJECTLESS_READER } from "@mako/protocol/borrow"
@@ -10,6 +14,7 @@ import { PROJECTLESS_READER } from "@mako/protocol/borrow"
  */
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
+import { monitorNetwork } from "@mako/host/base/network-watch"
 import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto"
 import { once } from "node:events"
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs"
@@ -56,6 +61,7 @@ import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { TREE_EDGES_PATH, TREE_NOTICES_PATH, noticeIdOf, type TreeEdge } from "@mako/protocol/tree-notices"
 import { QuietNoteSchema, type QuietNote } from "@mako/protocol/handoff"
 import { MOVE_REASON_MAX, MoveHandOverRequestSchema, MoveRefuseRequestSchema } from "@mako/protocol/moves"
+import { AdmissionRefusedError, CloudRecoveryError, OwnerUnavailableError } from "@mako/host/contracts/host-connection"
 import { HandoffSchema, type Handoff } from "@mako/host/contracts/thread-execution"
 import { accountEventClock, FileAccountEventCursors, memoryAccountEventCursors } from "@mako/host/usage/account-event-cursor"
 import { GrantedSecrets } from "@mako/host/base/secret-grants"
@@ -100,7 +106,14 @@ const recordPath = (name: string) => join(vault, "mako-sign-in", ...`${name}.jso
 type FakeDevice = CloudDevice & { credential: string; removed: boolean; successor?: string | undefined; retired: string[] }
 
 /** The gateway's identity API, in memory. */
-async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeEnrolled?: Promise<void>; finLimits?: () => CloudFinStatus | null | Promise<CloudFinStatus | null>; tree?: boolean } = {}) {
+async function fakeCloud({ runtimeEnrolled, finLimits, preferences, tree = true, withdrawal, variableReply }: {
+  preferences?: (device: string) => Promise<number>
+  withdrawal?: () => Promise<number>
+  variableReply?: (device: string) => Promise<number>
+  runtimeEnrolled?: Promise<void>
+  finLimits?: () => CloudFinStatus | null | Promise<CloudFinStatus | null>
+  tree?: boolean
+} = {}) {
   const codes = new Map<string, { challenge: string; device: Pick<CloudDevice, "name" | "platform" | "appVersion"> }>()
   const devices = new Map<string, FakeDevice>()
   /** Every live socket: whose device, and whether it's the account's connection or the device's runtime's link. */
@@ -114,6 +127,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
   /** Repositories asked for project bases. */
   const bases: unknown[] = []
   /** What each move's claim and refusal carried, as the cloud took them. */
+  const moveProblems: ReturnType<typeof problem>[] = []
   const moves: Array<{ move: string; step: string; body: unknown }> = []
   /** The browsers signed in to the account, as the cloud lists them. */
   const browsers: Array<Omit<CloudBrowserSession, "method"> & { method: string | null }> = []
@@ -125,11 +139,19 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
   const following = new Set<ServerSocket>()
   /** Each subscription to the account's stream: `<stream> after <n>`. */
   const subscribes: string[] = []
+  const pings = { account: 0, runtime: 0 }
+  const clientPings = new Map<ServerSocket, number>()
+  const silentClients = new Set<ServerSocket>()
   const eventFrame = (event: { seq: number; at: string; text: string }) =>
     encodeGatewayClientFrame({ type: "event", event: { v: PROTOCOL_VERSION, stream: `account:${account.id}`, seq: event.seq, at: event.at, event: Payload.encoded(event.text) } })
   /** The credential each refresh came with, in order. */
   const refreshedWith: string[] = []
   let authorship: CommitAuthor = "you"
+  const projectRequests: DesktopProjectRequest[] = []
+  const project = { device: "", linked: false, status: 403, requests: projectRequests }
+  const github = { id: "1001", login: "ada", source: "linked", linkedAt: new Date().toISOString() }
+  let disconnectStatus = 404
+  let deviceLink: boolean | null | undefined
   let authorshipAnswers: number | undefined
   let authorshipUnreadable = false
   const account = { id: "u1", name: "Ada Lovelace", email: "ada@example.com", image: null, entitlements: ["cloud"] }
@@ -151,6 +173,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
     const device = claims && devices.get(claims.did)
     return device && !device.removed && !options.refuseTokens ? device : undefined
   }
+  const waits: Array<() => Promise<{ status: number; messages?: unknown[] }>> = []
   const publicDevice = ({ credential: _credential, removed: _removed, successor: _successor, retired: _retired, ...device }: FakeDevice): CloudDevice => device
   const json = async (request: IncomingMessage) => {
     let text = ""
@@ -213,6 +236,14 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
     }
     const caller = verify(bearer)
     if (!caller) return send(401, JSON.stringify({ title: "The connection token isn't valid here" }))
+    if (url.pathname.includes("/waiting/")) {
+      const answer = await waits.shift()?.()
+      return send(answer?.status ?? 404, JSON.stringify({ messages: answer?.messages }))
+    }
+    if (url.pathname === "/v1/preferences" && preferences) {
+      const status = await preferences(caller.id)
+      return send(status, JSON.stringify({ revision: 0, preferences: {} }))
+    }
     if (request.method === "POST" && ["/v1/cloud/fins/reserve", "/v1/cloud/fins/cancel"].includes(url.pathname)) {
       const limits = await finLimits?.()
       return limits ? send(200, JSON.stringify({ ok: false, reason: "slots", limits })) : send(404)
@@ -235,6 +266,15 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
       const limits = await finLimits?.()
       return send(limits ? 200 : 404, limits ? JSON.stringify(limits) : undefined)
     }
+    if (variableReply && url.pathname.startsWith(`/v1/accounts/${account.id}/variables`)) {
+      const status = await variableReply(caller.id)
+      if (status !== 200) return send(status, "{}")
+      if (url.pathname.endsWith("/local")) return send(status, JSON.stringify({ devices: [caller.id] }))
+      if (url.pathname.endsWith("/take")) return send(status, JSON.stringify({ variables: {}, versions: {} }))
+      if (request.method === "DELETE") return send(status, JSON.stringify({ removed: true }))
+      if (request.method === "GET") return send(status, JSON.stringify({ variables: [] }))
+      return send(status, JSON.stringify({ variable: { name: "FIELD", scope: "project", updatedAt: 1, updatedBy: { kind: "web" } } }))
+    }
     if (request.method === "GET" && url.pathname === "/v1/devices")
       return send(200, JSON.stringify({ devices: [...devices.values()].filter((device) => !device.removed).map(publicDevice), current: caller.id }))
     if (request.method === "GET" && url.pathname === "/v1/browser-sessions") return send(200, JSON.stringify({ sessions: browsers }))
@@ -249,7 +289,30 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
       browsers.splice(at, 1)
       return send(204, "")
     }
+    if (withdrawal && request.method === "DELETE" && url.pathname === `/v1/accounts/${account.id}/sign-ins/claude/accounts/work`)
+      return send(await withdrawal(), "")
     if (request.method === "GET" && url.pathname === `/v1/accounts/${account.id}/sign-ins`) return send(200, JSON.stringify({ signIns: [], kept: [] }))
+    if (url.pathname === "/v1/sessions" && request.method === "GET") return send(200, JSON.stringify({ sessions: [], seq: 0 }))
+    if (url.pathname === `/v1/accounts/${account.id}/github-account`) {
+      if (deviceLink !== undefined) return send(200, JSON.stringify({ github: null, deviceLink: deviceLink ?? undefined }))
+      return send(200, JSON.stringify({ github, projectRead: project.device ? caller.id === project.device : undefined }))
+    }
+    if (url.pathname === `/v1/accounts/${account.id}/github-account/disconnect` && request.method === "POST") {
+      assert.deepEqual(await json(request), { device: caller.id, id: github.id, linkedAt: github.linkedAt })
+      return send(disconnectStatus)
+    }
+    if (url.pathname === `/v1/accounts/${account.id}/github-account/device` && url.search === "?purpose=project-sync" && deviceLink)
+      return send(201, JSON.stringify({ flow: randomUUID(), userCode: "EXAMPLE", verificationUri: "https://github.com/login/device", expiresAt: Date.now() + 10000, intervalMs: 5000 }))
+    if (url.pathname.startsWith(`/v1/accounts/${account.id}/github-account/device/`)) {
+      if (project.linked && request.method === "POST") return send(200, JSON.stringify({ state: "linked", github }))
+      return send(request.method === "DELETE" ? 204 : 403)
+    }
+    if (url.pathname === `/v1/accounts/${account.id}/github-access/project-read`) {
+      const signed = DesktopProjectRequestSchema.parse(await json(request))
+      project.requests.push(signed)
+      return send(project.status, JSON.stringify({ v: 1 }))
+    }
+    if (url.pathname === `/v1/accounts/${account.id}/github-access/desktop-read`) return send(404)
     // Who the account's cloud commits are authored as, answered as the gateway answers it, with no token saved.
     if (url.pathname === `/v1/accounts/${account.id}/github-authorship`) {
       if (authorshipAnswers !== undefined) return send(authorshipAnswers, JSON.stringify({ title: "No such route" }))
@@ -297,6 +360,12 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
       // A Thread made ahead is ready once it has been asked for before: its machine came up meanwhile.
       const ready = body.prepare === true && threads.filter((made) => made.threadId === body.threadId).length > 1
       return send(201, JSON.stringify({ threadId: body.threadId, home: "cloud", machine: "m-0123456789abcdef", ready }))
+    }
+    if (url.pathname.includes("/moves/") && moveProblems.length) {
+      const failure = moveProblems.shift()!
+      request.resume()
+      response.writeHead(failure.status ?? 500, { "content-type": "application/problem+json" }).end(JSON.stringify(failure))
+      return
     }
     // A move's answers, its bodies held to the protocol's own schemas, as the gateway holds them.
     const moving = /^\/v1\/threads\/([\w-]+)\/moves\/([\w-]+)\/(hand-over|refuse)$/.exec(url.pathname)
@@ -361,7 +430,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
       ws.on("message", (data) => {
         const text = String(data)
         // Answered by the cloud's edge without waking anything.
-        if (text === PING) return ws.send(PONG)
+        if (text === PING) { pings.account += 1; return ws.send(PONG) }
         const frame = decodeClientFrame(text)
         if (frame.type === "subscribe") {
           subscribes.push(`${frame.stream} after ${frame.after}`)
@@ -382,7 +451,7 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
     void gateway.connectRuntime().then((link) => {
       ws.on("message", (data) => {
         const text = String(data)
-        if (text === PING) return ws.send(PONG)
+        if (text === PING) { pings.runtime += 1; return ws.send(PONG) }
         const frame = decodeRuntimeFrame(text)
         if (frame.type === "enroll") enrolments.push(frame)
         if (frame.type === "going-quiet") quiets.push(frame.reason)
@@ -409,14 +478,20 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
     const session = gateway.connectClient({ kind: "client", client: "desktop", deviceId })
     ws.on("message", (data) => {
       const text = String(data)
-      if (text === PING) return ws.send(PONG)
+      if (text === PING) {
+        clientPings.set(ws, (clientPings.get(ws) ?? 0) + 1)
+        if (!silentClients.has(ws)) ws.send(PONG)
+        return
+      }
       const frame = decodeClientFrame(text)
       if (frame.type === "renew") {
         calls.push("client renew")
         if (verify(frame.token)?.id === deviceId) ws.send(encodeGatewayClientFrame({ type: "renewed", expiresAt: Math.floor(Date.now() / 1000) + options.tokenSeconds }))
         else goodbye(ws, 4001)
       } else if (frame.type === "call") {
-        void session.then((client) => client.call(frame.operation)).then((reply) => ws.send(encodeGatewayClientFrame({ type: "reply", reply })))
+        void session.then((client) => client.call(frame.operation)).then((reply) => {
+          if (!silentClients.has(ws)) ws.send(encodeGatewayClientFrame({ type: "reply", reply }))
+        })
       }
     })
   }
@@ -431,11 +506,17 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
     server.close()
   })
   return {
+    github,
+    project,
+    answerDisconnect: (status: number) => { disconnectStatus = status },
+    offerDeviceLink: (enabled: boolean | null) => { deviceLink = enabled },
     answerAuthorship: (status: number) => { authorshipAnswers = status },
     loseAuthorshipAnswers: (lost: boolean) => { authorshipUnreadable = lost },
     url,
     moves,
+    moveProblems,
     browsers,
+    waits,
     calls,
     borrowReaders,
     correlations,
@@ -445,6 +526,9 @@ async function fakeCloud({ runtimeEnrolled, finLimits, tree = true }: { runtimeE
     options,
     refreshedWith,
     subscribes,
+    pings,
+    clientPings,
+    silentClients,
     /** Records an event on the account's stream, as the account's object does, and sends it to every follower. */
     announce(event: AccountEvent | { type: string }, at = new Date().toISOString()) {
       const entry = { seq: accountEvents.length + 1, at, text: JSON.stringify(event) }
@@ -552,7 +636,13 @@ async function signedIn(cloud: Awaited<ReturnType<typeof fakeCloud>>, options: P
  */
 async function sleepyProxy(port: number) {
   const pairs = new Set<{ near: Socket; far: Socket; asleep: boolean }>()
+  let offline = false, refused = 0
   const proxy = createTcpServer((near) => {
+    if (offline) {
+      refused += 1
+      near.destroy()
+      return
+    }
     const pair = { near, far: connect(port, "127.0.0.1"), asleep: false }
     pairs.add(pair)
     near.on("data", (chunk) => pair.asleep || pair.far.write(chunk))
@@ -577,8 +667,148 @@ async function sleepyProxy(port: number) {
     proxy.close()
   })
   // SAFETY: listening on a TCP host and port, so the address is an AddressInfo.
-  return { url: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`, sleep: () => pairs.forEach((pair) => (pair.asleep = true)) }
+  return {
+    url: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`,
+    sleep: () => pairs.forEach((pair) => (pair.asleep = true)),
+    offline: (value: boolean) => { offline = value },
+    refused: () => refused,
+  }
 }
+
+test("an awake gateway-only owner checks a burst of network changes once and recovers silent sockets", async () => {
+  const cloud = await fakeCloud()
+  cloud.account.entitlements = ["devices"]
+  const network = await sleepyProxy(Number(new URL(cloud.url).port))
+  // Supply native and ip monitor lines on demand without changing this machine's network.
+  const helper = spawn(process.execPath, ["-e", "process.stdin.pipe(process.stdout)"])
+  after(() => { helper.kill() })
+  const stopped = once(helper, "close")
+  let starts = 0, linked = 0, notices = 0
+  const ran: string[] = []
+  const mac = await signedIn(cloud, {
+    url: network.url, direct: false,
+    runtime: {
+      serve: (link, { runtimeId, credential, threads }) =>
+        serveRuntime(link, { runtimeId, build: "test", credential, threads, handle: async ({ id }) => {
+          ran.push(id)
+          return { v: PROTOCOL_VERSION, id, ok: true }
+        } }),
+    },
+    onRuntimeLinked: () => { linked += 1 },
+    watchNetwork: (changed, signal) => {
+      starts += 1
+      return monitorNetwork(helper, () => { notices += 1; changed() }, signal)
+    },
+  })
+  try {
+    await waitFor(() => linked === 1 && cloud.subscribes.length === 1, "the idle owner enrolled and subscribed")
+    const runtimeId = cloud.enrolments[0]!.runtimeId
+    const actor = { kind: "client", client: "phone", deviceId: "phone-1" } as const
+    const phone = await cloud.gateway.connectClient(actor)
+    const read = (id: string) => phone.call({ v: PROTOCOL_VERSION, id, op: "files.read", target: { kind: "runtime", runtimeId }, input: Payload.of({}), correlationId: randomUUID(), actor, attempt: 1 })
+    const before = randomUUID(), after = randomUUID()
+    assert.ok((await read(before)).ok)
+    assert.deepEqual(cloud.pings, { account: 0, runtime: 0 })
+    helper.stdin.write("ready\nlocal unrelated dev lo\n" + "changed\n".repeat(32) + "Deleted default via router\n2: eth0    inet6 address\n")
+    await waitFor(() => cloud.pings.account > 0 && cloud.pings.runtime > 0, "one ping on each healthy link")
+    assert.equal(notices, 34)
+    assert.equal(linked, 1)
+    assert.equal(cloud.subscribes.length, 1)
+    // Round-trip a real request on the original link after the burst.
+    const during = randomUUID()
+    assert.ok((await read(during)).ok)
+    // A new route needn't change the machine's addresses. Lose both sockets without a close or a sleep.
+    network.sleep()
+    const began = performance.now()
+    helper.stdin.write("changed\n".repeat(32))
+    await waitFor(() => linked === 2 && cloud.subscribes.length === 2, "both links recovered through the passive listener")
+    console.log(`  network signal to both links recovered in ${(performance.now() - began).toFixed(0)} ms`)
+    assert.deepEqual(cloud.pings, { account: 1, runtime: 1 })
+    assert.equal(starts, 1)
+    assert.ok((await read(after)).ok)
+    assert.deepEqual(ran, [before, during, after])
+  } finally { await mac.accounts.close() }
+  assert.ok(helper.killed)
+  await stopped
+})
+
+test("passive network recovery survives a temporary outage even with a stranded HTTP connection", async () => {
+  const cloud = await fakeCloud()
+  const network = await sleepyProxy(Number(new URL(cloud.url).port))
+  let notify = () => {}
+  const mac = await signedIn(cloud, {
+    url: network.url, direct: false, runtime: laptop,
+    watchNetwork: async (changed, signal) => {
+      notify = changed
+      await once(signal, "abort")
+    },
+  })
+  try {
+    await waitFor(() => cloud.enrolments.length === 1 && cloud.subscribes.length === 1, "both links started")
+    network.sleep()
+    network.offline(true)
+    notify()
+    await waitFor(() => network.refused() >= 2, "both replacements found the network still down")
+    network.offline(false)
+    const began = performance.now()
+    notify()
+    await waitFor(() => cloud.enrolments.length === 2 && cloud.subscribes.length === 2, "the new route brought both links back")
+    console.log(`  both links after a temporary outage in ${(performance.now() - began).toFixed(0)} ms`)
+    assert.equal(cloud.refreshedWith.length, 1, "both dials share the new token")
+  } finally { await mac.accounts.close() }
+})
+
+test("passive network listeners stop at sign-out and a failed helper leaves the direct fallback available", async () => {
+  const cloud = await fakeCloud()
+  let starts = 0, stopped = 0
+  let stale = () => {}
+  const mac = await signedIn(cloud, {
+    watchNetwork: async (changed, signal) => {
+      starts += 1
+      if (starts >= 2) throw new Error("listener unavailable")
+      stale = changed
+      await once(signal, "abort")
+      stopped += 1
+    },
+  })
+  try {
+    stale()
+    await mac.accounts.signOut()
+    assert.equal(stopped, 1)
+    for (const attempt of [2, 3]) {
+      await mac.accounts.signIn()
+      await cloud.approve(mac.opened.at(-1) ?? "")
+      await mac.until(connected, "connected again")
+      const pings = cloud.pings.account
+      stale()
+      mac.accounts.addressesChanged()
+      await waitFor(() => cloud.pings.account === pings + 1, "the existing address check reaches the new account")
+      const subscriptions = cloud.subscribes.length
+      cloud.dropAll()
+      await waitFor(() => cloud.subscribes.length > subscriptions, "account reconnected")
+      assert.equal(starts, attempt, "one helper attempt per sign-in, even across reconnects")
+      await mac.accounts.signOut()
+    }
+  } finally { await mac.accounts.close() }
+})
+
+test("waking an idle owner replaces recently heard account and runtime sockets that silently lost traffic", async () => {
+  const cloud = await fakeCloud()
+  const network = await sleepyProxy(Number(new URL(cloud.url).port))
+  let linked = 0
+  const mac = await signedIn(cloud, { url: network.url, runtime: laptop, onRuntimeLinked: () => { linked += 1 } })
+  try {
+    await waitFor(() => linked === 1 && cloud.subscribes.length === 1, "the idle owner enrolled and subscribed")
+    network.sleep()
+    const began = performance.now()
+    mac.accounts.wake()
+    mac.accounts.wake()
+    await waitFor(() => linked === 2 && cloud.subscribes.length === 2, "both links recovered without a watched send or ownership wait")
+    assert.equal(cloud.enrolments.length, 2)
+    assert.ok(connected(mac.accounts.account().state))
+    console.log(`  idle owner recovered both links in ${(performance.now() - began).toFixed(0)} ms`)
+  } finally { await mac.accounts.close() }
+})
 
 test("a held ownership check promptly replaces a half-open account, then returns to idle", async () => {
   const cloud = await fakeCloud()
@@ -750,6 +980,59 @@ test("this Mac's reads of the broker say it reads a borrower in no project, so t
   assert.equal(cloud.borrowReaders.length, 5)
   assert.ok(cloud.borrowReaders.every((said) => said === PROJECTLESS_READER.value), JSON.stringify(cloud.borrowReaders))
   assert.equal(PROJECTLESS_READER.header, "x-mako-borrowers")
+})
+
+for (const status of [401, 200]) test(`variable calls cannot follow a late ${status} onto a replacement device`, async () => {
+  const repository = "https://github.com/acme/shop"
+  const received: string[] = []
+  const release = Promise.withResolvers<void>()
+  const dispatched = Promise.withResolvers<void>()
+  const cloud = await fakeCloud({ variableReply: async (device) => {
+    received.push(device)
+    if (received.length === 6) dispatched.resolve()
+    await release.promise
+    return status
+  } })
+  cloud.account.entitlements = []
+  const { accounts, opened, until } = await signedIn(cloud)
+  const device = await accounts.deviceId()
+  assert.ok(device)
+  const answers = Promise.allSettled([
+    accounts.variablesHere(repository, true),
+    accounts.variablesHere(repository, false),
+    accounts.removeVariable("FIELD", "project", { repository }),
+    accounts.takeVariables(repository),
+    accounts.variables(repository),
+    accounts.putVariable({ name: "FIELD", scope: "project", repository, value: "fixture" }, { account: "u1", device }),
+  ])
+  await dispatched.promise
+  await accounts.signOut()
+  await accounts.signIn()
+  await cloud.approve(opened.at(-1) ?? "")
+  await until(connected, "a second enrollment on the same account")
+  assert.notEqual(await accounts.deviceId(), device)
+  release.resolve()
+  const replies = await answers
+  assert.equal(received.length, 6, "no old operation is sent a second time")
+  assert.ok(received.every((id) => id === device))
+  assert.equal(replies.filter((reply) => reply.status === "fulfilled").length, 0, "late successes cannot supply state either")
+})
+
+test("only an explicit 401 renews a variable request on the same device", async () => {
+  const received: string[] = []
+  const statuses = [401, 200, 503]
+  const cloud = await fakeCloud({ variableReply: async (id) => {
+    received.push(id)
+    return statuses.shift() ?? 200
+  } })
+  cloud.account.entitlements = []
+  cloud.options.rotate = true
+  const { accounts } = await signedIn(cloud)
+  const device = await accounts.deviceId()
+  const repository = "https://github.com/acme/shop"
+  assert.deepEqual(await accounts.variablesHere(repository, true), [device])
+  await assert.rejects(accounts.variablesHere(repository, false))
+  assert.deepEqual(received, [device, device, device])
 })
 
 test("the sign-in survives a restart and reconnects from the sealed credential", async () => {
@@ -1397,6 +1680,138 @@ test("the browsers signed in to the account are listed, and signed out one at a 
   assert.equal(mac.accounts.account().state.status, "signed-in", "this Mac stays signed in")
 })
 
+test("a paired desktop without cloud can only begin the GitHub approval flow when the gateway offers it", async () => {
+  const cloud = await fakeCloud()
+  cloud.account.entitlements = []
+  const mac = await signedIn(cloud)
+  cloud.offerDeviceLink(null)
+  await assert.rejects(mac.accounts.githubAccount(), /unavailable|isn't available/)
+  cloud.offerDeviceLink(false)
+  await assert.rejects(mac.accounts.githubAccount(), /unavailable|isn't available/)
+  cloud.offerDeviceLink(true)
+  assert.equal(await mac.accounts.githubAccount(), null)
+  await assert.rejects(mac.accounts.connectGitHub("unused"), /paired desktop/)
+  assert.equal(cloud.calls.some((call) => call.startsWith("PUT") && call.endsWith("/github-account")), false)
+  const { flow } = await mac.accounts.githubDeviceStart()
+  assert.deepEqual(await mac.accounts.githubDevicePoll(flow), { state: "gone" })
+  await mac.accounts.githubDeviceCancel(flow)
+})
+
+test("disconnect checks the enrollment and exact link, and never sends an old gateway an unconditional deletion", async () => {
+  const cloud = await fakeCloud()
+  cloud.account.entitlements = []
+  const mac = await signedIn(cloud)
+  const state = mac.accounts.account().state
+  assert.equal(state.status, "signed-in")
+  const expected = { account: state.account.id, device: state.device.id, createdAt: state.device.createdAt, id: cloud.github.id, linkedAt: cloud.github.linkedAt }
+  const disconnect = mac.accounts.githubDisconnect.bind(mac.accounts)
+  for (const stale of [{ account: "another" }, { device: "other" }, { createdAt: "earlier" }, { id: "1002" }, { linkedAt: "before" }])
+    assert.equal(await disconnect({ ...expected, ...stale }), "changed")
+  cloud.github.source = "sign-in"
+  assert.equal(await disconnect(expected), "changed")
+  assert.equal(cloud.calls.some((call) => call.endsWith("/disconnect")), false)
+  cloud.github.source = "linked"
+  assert.equal(await disconnect(expected), "unavailable")
+  cloud.answerDisconnect(409)
+  assert.equal(await disconnect(expected), "changed")
+  cloud.answerDisconnect(204)
+  assert.equal(await disconnect(expected), "disconnected")
+  assert.equal(cloud.calls.some((call) => call.startsWith("DELETE") && call.includes("/github-account")), false)
+  assert.equal(mac.accounts.account().state.status, "signed-in")
+})
+
+test("only this enrollment's GitHub approval permits a fresh project read and no outcome retries it", async () => {
+  const cloud = await fakeCloud()
+  cloud.account.entitlements = []
+  let wakes = 0
+  const mac = await signedIn(cloud, { onProjectReadChanged: () => { wakes++ } })
+  const other = await signedIn(cloud)
+  const device = await mac.accounts.deviceId()
+  const sibling = await other.accounts.deviceId()
+  assert.ok(device && sibling && device !== sibling)
+  const signer = await softwareSigner(await newKeyPair())
+  const key = { id: signer.id, spki: signer.spki, name: "Mac", device, posture: "file" as const }
+  const input = { account: cloud.account.id, device, remote: "https://github.com/acme/shop", folder: join(scratch, randomUUID()),
+    operation: "clone" as const, confirm: (id: string) => id === "1001" }
+  const allowed = async () => true
+  const posts = () => cloud.calls.filter(call => call.includes("github-access/"))
+  cloud.project.device = sibling
+  const wait = await mac.accounts.desktopGitRead(input, async (scope, proof) => {
+    assert.equal(proof?.verified, false)
+    throw new UnlistedProjectSigner(scope.githubId, () => !!proof?.current() && proof.eligible(), true)
+  }, allowed).catch((error: Error) => error)
+  assert.ok(wait instanceof UnlistedProjectSigner && !wait.eligible())
+  assert.equal(existsSync(input.folder), false)
+  assert.deepEqual(posts(), [])
+  cloud.project.device = device
+  cloud.project.linked = true
+  assert.equal((await mac.accounts.githubDevicePoll(randomUUID())).state, "linked")
+  assert.equal(wakes, 1)
+  assert.deepEqual(await mac.accounts.githubAccount(), cloud.github)
+  assert.equal(wakes, 1)
+  assert.ok(wait.eligible())
+  const sign = async (scope: DesktopGitScope) => ({ grant: await signDesktopGit(scope, cloud.url, signer, Date.now()), key })
+  let siblingApproval: boolean | undefined
+  assert.equal(await other.accounts.desktopGitRead({ ...input, device: sibling }, async (scope, proof) => {
+    siblingApproval = proof?.verified
+    return { ...await sign(scope), key: { ...key, device: sibling } }
+  }, allowed), false)
+  assert.equal(siblingApproval, false)
+  assert.equal(await mac.accounts.desktopGitRead({ ...input, confirm: undefined }, sign, allowed), false)
+  assert.equal(await mac.accounts.desktopGitRead({ ...input, confirm: () => false }, sign, allowed), false)
+  assert.deepEqual(posts(), [])
+  for (const status of [401, 403, 404, 409, 500, 200]) {
+    cloud.project.status = status
+    const count = posts().length
+    assert.equal(await mac.accounts.desktopGitRead(input, async (scope, proof) => {
+      assert.ok(proof?.verified && proof.eligible())
+      return sign(scope)
+    }, allowed), false)
+    assert.deepEqual(posts().slice(count), ["POST /v1/accounts/u1/github-access/project-read"])
+    assert.equal(existsSync(input.folder), false)
+    const signed = cloud.project.requests.at(-1)!
+    assert.equal(signed.grant.repository, "acme/shop")
+    assert.ok(await desktopGitSigned(signed.grant, signed.key))
+  }
+  assert.equal(new Set(cloud.project.requests.map(row => row.grant.nonce)).size, 6)
+  await mac.accounts.signOut()
+  assert.ok(!wait.eligible())
+})
+
+test("a desktop asks only on explicit clone and an old gateway leaves the peer fallback available", async () => {
+  const cloud = await fakeCloud()
+  const mac = await signedIn(cloud)
+  const device = await mac.accounts.deviceId()
+  assert.ok(device)
+  const input = { account: cloud.account.id, device, remote: "https://github.com/acme/shop", folder: join(scratch, randomUUID()), operation: "clone" as const }
+  const key = await softwareSigner(await newKeyPair())
+  const signRead = (scope: DesktopGitScope) => signDesktopGit(scope, cloud.url, key, Date.now())
+  const allowed = async () => true
+  const requests = () => cloud.calls.filter((call) => call.includes("/github-"))
+  await mac.accounts.ready()
+  await mac.accounts.sessionListings()
+  mac.accounts.session().close()
+  assert.deepEqual(requests(), [], "opening the account session and listing Threads ask nothing about GitHub")
+  assert.equal(await mac.accounts.desktopGitRead({ ...input, account: "wrong" }, signRead, allowed), false)
+  assert.equal(await mac.accounts.desktopGitRead({ ...input, device: "other" }, signRead, allowed), false)
+  assert.equal(await mac.accounts.desktopGitRead(input, signRead, async () => false), false)
+  assert.deepEqual(requests(), [])
+  assert.equal(await mac.accounts.desktopGitRead(input, signRead, allowed), false)
+  assert.deepEqual(requests(), ["GET /v1/accounts/u1/github-account", "POST /v1/accounts/u1/github-access/desktop-read"])
+  assert.equal(existsSync(input.folder), false)
+  let current = true
+  assert.equal(await mac.accounts.desktopGitRead(input, async (scope) => {
+    current = false
+    return signRead(scope)
+  }, async () => current), false)
+  assert.equal(requests().length, 3, "a placement change during signing prevents dispatch")
+  assert.equal(await mac.accounts.desktopGitRead(input, async (scope) => {
+    await mac.accounts.signOut()
+    return signRead(scope)
+  }, allowed), false)
+  assert.equal(requests().length, 4, "no dispatch on a changed enrollment")
+})
+
 test("who cloud commits are authored as is read and chosen through the account, As you until chosen otherwise", async () => {
   const cloud = await fakeCloud()
   const mac = await signedIn(cloud, { secretName: "cloud/authorship" })
@@ -1447,6 +1862,23 @@ test("a move handed over goes as JSON carries its handoff, and its refusal withi
   const { reason } = MoveRefuseRequestSchema.parse(cloud.moves[1]?.body)
   assert.equal(reason.length, MOVE_REASON_MAX)
   assert.ok(reason.startsWith("The arrival failed: ") && reason.endsWith("…"))
+
+  const thread = "t-0123456789abcdef"
+  for (const outcome of ["unknown", "not-applied"] as const) {
+    for (const ask of [
+      () => mac.accounts.moveAnswer(thread, move),
+      () => mac.accounts.handOverMove(thread, move, { claim, operations: ["an operation"] }),
+      () => mac.accounts.refuseMove(thread, move, "could not arrive"),
+    ]) {
+      cloud.moveProblems.push(problem("owner-unavailable", "Held", "c", outcome, { status: 409 }))
+      await assert.rejects(ask(), (error) => error instanceof CloudRecoveryError && error.unconfirmed === (outcome === "unknown"))
+    }
+  }
+  for (const failure of [problem("owner-unavailable", "Temporary", "c", "unknown", { status: 503 }), problem("failed", "Conflict", "c", "not-applied", { status: 409 })]) {
+    cloud.moveProblems.push(failure)
+    await assert.rejects(mac.accounts.moveAnswer(thread, move), { message: failure.title })
+  }
+  assert.equal(cloud.moves.length, 2, "no held operation was retried")
 })
 
 test("a base the cloud can't read says where on GitHub to give it access, and only ever a GitHub page", async () => {
@@ -1839,6 +2271,122 @@ function callThrough(session: ReturnType<CloudAccounts["session"]>, from: CloudA
   return session.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "files.read", target: { kind: "runtime", runtimeId }, input: Payload.of({}), correlationId: randomUUID(), actor, attempt: 1 })
 }
 
+test("passive changes release shared watches on a silent viewer and preserve other links without replay", async () => {
+  const cloud = await fakeCloud()
+  cloud.account.entitlements = ["devices"]
+  const ran: string[] = []
+  const owner = await signedIn(cloud, {
+    runtime: {
+      serve: (link, { runtimeId, credential, threads }) =>
+        serveRuntime(link, { runtimeId, build: "test", credential, threads, handle: async ({ id }) => {
+          ran.push(id)
+          return { v: PROTOCOL_VERSION, id, ok: true, value: Payload.of(ran.length) }
+        } }),
+    },
+  })
+  await waitFor(() => cloud.enrolments.length === 1, "owner linked")
+  const runtimeId = cloud.enrolments[0]!.runtimeId
+  let notify = () => {}
+  const { accounts } = await signedIn(cloud, {
+    runtime: laptop, direct: false,
+    watchNetwork: async (changed, signal) => {
+      notify = changed
+      await once(signal, "abort")
+    },
+  })
+  try {
+    await waitFor(() => cloud.enrolments.length === 2 && cloud.subscribes.length === 2, "both accounts and runtimes linked")
+    const session = accounts.session()
+    const streams = [`session:${runtimeId}:first`, `session:${runtimeId}:second`]
+    const watches = streams.map((stream) => session.subscribe({ stream, after: 0 }))
+    const healthy = accounts.session()
+    assert.ok((await callThrough(session, accounts, runtimeId)).ok)
+    assert.equal(cloud.clients().length, 1, "two watches and the read share one connection")
+    const silent = cloud.clients()[0]!
+    assert.ok((await callThrough(healthy, accounts, runtimeId)).ok)
+    const kept = cloud.clients()[1]!
+    cloud.silentClients.add(silent)
+    const lost = callThrough(session, accounts, runtimeId)
+    await waitFor(() => ran.length === 3, "owner handled the request whose answer is lost")
+    const began = performance.now()
+    for (let i = 0; i < 32; i++) notify()
+    await Promise.all(watches.map((watch) => assert.rejects(watch.next(5_000), { name: "LinkClosedError" })))
+    const reply = await lost
+    assert.equal(!reply.ok && reply.problem.outcome, "unknown")
+    assert.equal(cloud.clientPings.get(silent), 1)
+    assert.equal(cloud.clientPings.get(kept), 1)
+    assert.deepEqual(cloud.pings, { account: 1, runtime: 1 })
+    const fresh = streams.map((stream) => session.subscribe({ stream, after: 1 }))
+    const read = await callThrough(session, accounts, runtimeId)
+    assert.equal(read.ok && read.value?.decode(), 4)
+    assert.equal(new Set(ran).size, 4)
+    const replacement = cloud.clients().find((socket) => socket !== silent && socket !== kept)!
+    fresh.forEach((_, index) => replacement.send(encodeGatewayClientFrame({ type: "event", event: { v: PROTOCOL_VERSION, stream: streams[index]!, seq: 2, at: new Date().toISOString(), event: Payload.of(index) } })))
+    assert.deepEqual(await Promise.all(fresh.map(async (watch) => (await watch.next(1_000)).event.decode())), [0, 1])
+    console.log(`  viewer released two watches and read fresh answers in ${(performance.now() - began).toFixed(0)} ms`)
+    assert.ok(cloud.clients().includes(kept))
+    assert.equal(cloud.subscribes.length, 2)
+    assert.equal(cloud.enrolments.length, 2)
+  } finally {
+    await accounts.close()
+    await owner.accounts.close()
+  }
+})
+
+test("passive changes queued before sleep, while asleep or after shutdown cannot probe a viewer", async (t) => {
+  const cloud = await fakeCloud()
+  let notify = () => {}
+  const { accounts } = await signedIn(cloud, {
+    direct: false,
+    watchNetwork: async (changed, signal) => {
+      notify = changed
+      await once(signal, "abort")
+    },
+  })
+  const session = accounts.session()
+  session.subscribe({ stream: "session:d-peer:hold", after: 0 })
+  await waitFor(() => cloud.clients().length === 1, "viewer connected")
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  try {
+    notify()
+    accounts.leaving("sleep")
+    notify()
+    t.mock.timers.tick(1_000)
+    t.mock.timers.reset()
+    // A round trip on the same socket observes any pings sent ahead of this request.
+    await callThrough(session, accounts, "d-peer")
+    assert.equal(cloud.clientPings.size, 0)
+    accounts.wake()
+    await callThrough(session, accounts, "d-peer")
+    assert.deepEqual([...cloud.clientPings.values()], [1], "explicit wake resumes the viewer")
+    notify()
+    session.close()
+    await accounts.close()
+    notify()
+    assert.deepEqual([...cloud.clientPings.values()], [1])
+  } finally { await accounts.close() }
+})
+
+test("a follower or call draining after account shutdown cannot reopen a session", async () => {
+  const cloud = await fakeCloud()
+  const { accounts } = await signedIn(cloud)
+  const session = accounts.session()
+  const subscription = session.subscribe({ stream: "session:d-peer:drain", after: 0 })
+  await waitFor(() => cloud.clients().length === 1, "watch open")
+  const closing = accounts.close()
+  assert.equal(await accounts.deviceId(), undefined, "a follower can no longer acquire a session as this device")
+  await closing
+  await assert.rejects(subscription.next())
+  await waitFor(() => cloud.clients().length === 0, "watch closed")
+  assert.throws(() => accounts.session(), /account connection is closed/)
+  await assert.rejects(callThrough(session, accounts, "d-peer"), /account connection is closed/)
+  assert.throws(() => session.subscribe({ stream: "session:d-peer:drain", after: 0 }), /account connection is closed/)
+  const media = { threadId: "drain", stream: randomUUID(), request: Payload.of({}) }
+  assert.throws(() => session.watch(media), /account connection is closed/)
+  assert.throws(() => session.ssh(media), /account connection is closed/)
+  assert.equal(cloud.clients().length, 0)
+})
+
 test("another Mac calls this one through the cloud as itself; its session renews in the socket, and signing out closes it", async () => {
   const cloud = await fakeCloud()
   // Tokens 3 s long are due as soon as they're handed out, so the session renews about every second.
@@ -1891,9 +2439,9 @@ test("another device removed from the account is never reached directly again by
   while (cloud.enrolments.length === 0) await sleep(10)
   const session = studio.accounts.session()
   await callThrough(session, studio.accounts, runtimeId)
-  await waitFor(() => routes.some((route) => route.runtime === runtimeId), "the other Mac asked how else it's reached")
+  await waitFor(() => routes.some(route => route.stage === "route"), "the other Mac asked how else it's reached")
   cloud.announce({ type: "device-removed", deviceId: macId, reason: "removed", by: null })
-  await waitFor(() => routes.some((route) => route.runtime === runtimeId && route.via === "gateway" && route.why === "removed"), "the removed device held to the gateway")
+  await waitFor(() => routes.some((route) => route.runtime === undefined && route.via === "gateway" && route.why === "removed"), "the removed device held to the gateway")
   session.close()
 })
 
@@ -1955,6 +2503,29 @@ test("another device removed from the account loses its direct connections to th
   assert.equal(await open(removed).opening, 403, "and it's refused from then on")
   assert.equal(stays.socket.readyState, WebSocket.OPEN, "another device's connection carries on")
   stays.socket.close()
+})
+
+test("a late 401 never retries another enrollment’s sign-in withdrawal", async () => {
+  const entered = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<number>()
+  let sent = 0
+  const cloud = await fakeCloud({ withdrawal: async () => {
+    sent++
+    entered.resolve()
+    return answer.promise
+  } })
+  const mac = await signedIn(cloud)
+  const original = mac.accounts.signInEnrollment()
+  const removal = assert.rejects(mac.accounts.removeAccountSignIn("claude", "work"))
+  await entered.promise
+  await mac.accounts.signOut()
+  await mac.accounts.signIn()
+  await cloud.approve(mac.opened.at(-1) ?? "")
+  await mac.until(connected, "re-enrolled")
+  assert.notEqual(mac.accounts.signInEnrollment(), original)
+  answer.resolve(401)
+  await removal
+  assert.equal(sent, 1)
 })
 
 test("a grant or a revoke while signed in reads the sign-ins again, with nothing else asking", async () => {
@@ -2115,15 +2686,139 @@ test("cloud Fin refresh is single-flight and publishes on completion", async () 
 })
 
 
+test("replayed Fin changes share one follow-up read and publish only the new answer", async () => {
+  const pending = Promise.withResolvers<CloudFinStatus>()
+  const status: CloudFinStatus = { at: Date.now(), day: new Date().toISOString().slice(0, 10), unavailable: "usage", runningSandboxes: 0, reservedTodayCents: 0, revision: 20 }
+  let reads = 0
+  const cloud = await fakeCloud({ finLimits: () => ++reads === 1 ? pending.promise : status })
+  let pushes = 0
+  const mac = await signedIn(cloud, { onFinLimitsChanged: () => { pushes += 1 } })
+  const first = mac.accounts.cloudFinLimits()
+  await waitFor(() => reads === 1, "initial Fin read")
+  const before = pushes
+  for (let revision = 1; revision <= 20; revision += 1) {
+    mac.accounts.heardFinLimits(revision)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  mac.accounts.heardFinLimits()
+  const next = mac.accounts.cloudFinLimits()
+  pending.resolve({ ...status, revision: 0 })
+  assert.equal(await first, null)
+  assert.deepEqual(await next, status)
+  assert.equal(reads, 2)
+  assert.equal(pushes, before + 1)
+  assert.deepEqual(mac.accounts.heldCloudFinLimits(), status)
+})
+
+test("a Free device needs a matching waiting receipt and never repeats a send on a new sign-in", async () => {
+  const cloud = await fakeCloud()
+  cloud.account.entitlements = []
+  const mac = await signedIn(cloud)
+  const session = randomUUID()
+  const id = randomUUID()
+  const input = { conversation: randomUUID(), text: "Review" }
+  const message = { id, session, ...input, from: await mac.accounts.deviceId(), at: new Date().toISOString() }
+  const send = () => mac.accounts.waitMessage(session, id, input)
+  cloud.waits.push(async () => ({ status: 200, messages: [message] }))
+  assert.deepEqual(await send(), [message])
+  for (const messages of [[], [{ ...message, from: randomUUID() }], [{ ...message, session: randomUUID() }], [{ ...message, conversation: randomUUID() }], [{ ...message, text: "Changed" }], undefined]) {
+    cloud.waits.push(async () => ({ status: 200, messages }))
+    await assert.rejects(send(), error => error instanceof OwnerUnavailableError && error.unconfirmed)
+  }
+  for (const messages of [undefined, [message], [{ ...message, id: randomUUID(), session: randomUUID() }]]) {
+    cloud.waits.push(async () => ({ status: 200, messages }))
+    await assert.rejects(mac.accounts.claimWaiting(session, id), "a malformed claim reply cannot authorize admission")
+  }
+  cloud.waits.push(async () => ({ status: 200, messages: [] }))
+  assert.deepEqual(await mac.accounts.claimWaiting(session, id), { granted: true })
+  cloud.waits.push(async () => ({ status: 503 }), async () => ({ status: 404 }))
+  await assert.rejects(send(), error => error instanceof OwnerUnavailableError && error.unconfirmed)
+  await assert.rejects(send(), AdmissionRefusedError)
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<{ status: number }>()
+  cloud.waits.push(() => { entered.resolve(); return release.promise })
+  const pending = send()
+  await entered.promise
+  await mac.accounts.signOut()
+  await mac.accounts.signIn()
+  await cloud.approve(mac.opened.at(-1)!)
+  await mac.until(connected, "re-enrolled")
+  const before = cloud.calls.length
+  release.resolve({ status: 401 })
+  await assert.rejects(pending, error => error instanceof OwnerUnavailableError && error.unconfirmed)
+  assert.equal(cloud.calls.slice(before).some(call => call.includes("/waiting/")), false)
+})
+
+test("preferences use the enrolled device without a cloud plan and a 401 never retries on its successor", async () => {
+  const devices: string[] = []
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<number>()
+  const reading = Promise.withResolvers<void>()
+  const answer = Promise.withResolvers<number>()
+  const cloud = await fakeCloud({ preferences: async (device) => {
+    devices.push(device)
+    if (devices.length === 1) return 401
+    if (devices.length === 3) {
+      entered.resolve()
+      return release.promise
+    }
+    if (devices.length === 4) {
+      reading.resolve()
+      return answer.promise
+    }
+    return 200
+  } })
+  cloud.account.entitlements = []
+  const ends: (PreferencesAccount | undefined)[] = []
+  const mac = await signedIn(cloud, { onPreferencesAccount: (end) => ends.push(end) })
+  const before = ends.at(-1)!
+  const edits = { theme: { value: "light", at: 3, op: "here" } }
+  assert.equal((await before.write(edits))?.revision, 0)
+  assert.equal(devices.length, 2, "one ordinary token retry")
+  assert.equal(devices[0], devices[1])
+  const pending = before.write(edits)
+  await entered.promise
+  await mac.accounts.signOut()
+  assert.equal(ends.at(-1), undefined)
+  await mac.accounts.signIn()
+  await cloud.approve(mac.opened.at(-1)!)
+  await mac.until(connected, "re-enrolled")
+  const after = ends.at(-1)!
+  assert.equal(after.account, before.account, "the same account, a different enrollment")
+  release.resolve(401)
+  await assert.rejects(pending, /account changed/)
+  await assert.rejects(before.write(edits), /account changed/)
+  assert.equal(devices.length, 3, "neither a retry nor a queued write reached the new sign-in")
+  const delayed = after.read()
+  await reading.promise
+  assert.notEqual(devices[3], devices[0])
+  await mac.accounts.signOut()
+  cloud.account.id = "u2"
+  await mac.accounts.signIn()
+  await cloud.approve(mac.opened.at(-1)!)
+  await mac.until(connected, "another account")
+  answer.resolve(200)
+  assert.equal(await delayed, undefined)
+  assert.equal((await ends.at(-1)!.read())?.account, "u2")
+  assert.deepEqual(cloud.calls.filter((call) => call.endsWith(" /v1/preferences")), [
+    "PATCH /v1/preferences", "PATCH /v1/preferences", "PATCH /v1/preferences",
+    "GET /v1/preferences", "GET /v1/preferences",
+  ])
+})
+
 test("a late cloud Fin refresh after sign-out cannot restore the old account's limits", async () => {
   const pending = Promise.withResolvers<CloudFinStatus | null>()
   const cloud = await fakeCloud({ finLimits: () => pending.promise })
   const mac = await signedIn(cloud)
   const reading = mac.accounts.cloudFinLimits()
   await waitFor(() => cloud.calls.some((call) => call === "GET /v1/cloud/fins"), "the old account's request started")
+  mac.accounts.heardFinLimits(1)
+  const followUp = mac.accounts.cloudFinLimits()
   await mac.accounts.signOut()
   pending.resolve({ at: Date.now(), day: new Date().toISOString().slice(0, 10), unavailable: "policy", runningSandboxes: 0, reservedTodayCents: 0 })
   assert.equal(await reading, null)
+  assert.equal(await followUp, null)
+  assert.equal(cloud.calls.filter((call) => call === "GET /v1/cloud/fins").length, 1)
   assert.equal(mac.accounts.heldCloudFinLimits(), undefined)
 })
 
@@ -2236,6 +2931,7 @@ test("a device posts its Fin's notice and keeps a Fin's record on its own sign-i
   // A cloud from before either path: unserved, which is no failure.
   const pathless = await fakeCloud({ tree: false })
   const there = await signedIn(pathless)
+  assert.equal(await there.accounts.treeEvidence({ edge: { ...edge, place: { kind: "cloud", thread: "t-aaaaaaaaaaaaaaaa" } }, session: randomUUID() }), null)
   assert.equal(await there.accounts.treeEdge({ ask: "end", op: edge.op }), "unserved")
   assert.equal(await there.accounts.postTreeNotice(notice("one")), "unserved")
 })

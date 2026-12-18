@@ -63,7 +63,7 @@ function writeJournal(id: string, blocks: Entry[], status?: LiveSnapshot["sessio
 }
 
 async function read<T>(reader: LiveHistoryReader, live: LiveConversations, id: string, input: LiveHistoryRead): Promise<T> {
-  let part: LiveHistoryChunk = await reader.read(id, input, () => live.refreshedSnapshot(id), () => live.coldView(id))
+  let part: LiveHistoryChunk = await reader.read(id, input, () => live.refreshedSnapshot(id), passive => live.coldView(id, { passive }))
   const pieces = [part.data]
   while (part.next !== null) {
     part = await reader.read(id, { kind: "part", record: part.record, offset: part.next }, () => live.refreshedSnapshot(id))
@@ -156,6 +156,7 @@ whole.close()
 const reply = expected.blocks.at(-1)
 assert.ok(reply?.type === "text" && reply.text.endsWith("and the end of it."), "the journal kept the reply's end as an append")
 
+let roster = [fin]
 let reader!: LiveHistoryReader
 const live = new LiveConversations({
   appPath: root, root: host, driver: () => driver, emit: () => {},
@@ -166,7 +167,7 @@ const live = new LiveConversations({
   historyHeld: () => reader.coldBytes(),
   historyHolds: (key) => reader.holds(key),
   agents: () => ({
-    roster: (id) => (id === quiet ? [fin] : []),
+    roster: (id) => (id === quiet ? roster : []),
     stopChild: async () => false, settled: () => {}, leadsFins: () => true, frontDoor: () => [], ruleLines: () => ({}),
   }),
   resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
@@ -176,7 +177,7 @@ const reclaims = new JournalReclaims((key) => reader.holds(key))
 reader = new LiveHistoryReader(recordPage, undefined, undefined, (id) => live.held(id), (key) => void reclaims.released(key))
 try {
   // The newest page, read where the journal lies: nothing of the conversation is read in.
-  const opened = await read<LiveSnapshot>(reader, live, quiet, { kind: "snapshot" })
+  const opened = await read<LiveSnapshot>(reader, live, quiet, { kind: "snapshot", passive: "project" })
   assert.equal(live.held(quiet), undefined, "a window's read leaves the conversation on disk")
   assert.equal(live.residency().memory.loaded, 0)
   assert.equal(opened.session.status, "ready")
@@ -217,6 +218,13 @@ try {
   assert.ok(reader.holds(key))
   assert.deepEqual(await new JournalReclaims((held) => reader.holds(held)).reclaim(join(host, `${quiet}.sqlite`)), { skipped: true }, "a compaction skips a journal a cold view holds")
 
+  roster = []
+  const without = await read<LiveSnapshot>(reader, live, quiet, { kind: "snapshot", passive: "project",
+    epoch: opened.epoch, ifCurrent: { token, revision: opened.revision } })
+  assert.notEqual(without.history!.token, token, "the same journal gets a fresh token when the roster changes")
+  assert.equal(without.nativeAgents?.agents.length ?? 0, 0)
+  assert.equal(live.loaded(quiet), false)
+
   // Rows written after the view opened don't reach it: its read transaction holds the journal as it was.
   const writer = new LiveJournal(host, quiet)
   const now = writer.read()!
@@ -226,6 +234,9 @@ try {
   assert.deepEqual(unversioned(again.blocks), unversioned(historyPage(token, expected, opened.history!.before!, versions, arrayBlocks(expected.blocks)).blocks))
 
   // Reading the conversation in lets its cold views go: a window reading one opens it again, from memory.
+  const written = await read<LiveSnapshot>(reader, live, quiet, { kind: "snapshot", passive: "project" })
+  assert.equal(written.blocks.at(-1)?.id, "later", "an identical passive request checks for a journal write")
+  assert.ok(live.loaded(quiet))
   assert.ok(live.snapshot(quiet))
   assert.equal(reader.coldBytes(), 0, "its cold view went when it was read in")
   await assert.rejects(read(reader, live, quiet, { kind: "earlier", token, before: opened.history!.before! }), new RegExp(HISTORY_VIEW_EXPIRED.slice(0, 30)))
@@ -233,6 +244,7 @@ try {
   assert.equal(reopened.blocks.at(-1)?.id, "later", "read again, from memory, with what was written since")
 
   // One its last host left running is read in, as a window's read always did.
+  assert.equal(await live.coldView(running, { passive: true }), undefined)
   assert.equal(await live.coldView(running), undefined)
   await read<LiveSnapshot>(reader, live, running, { kind: "snapshot" })
   assert.ok(live.held(running), "read in")
@@ -257,7 +269,9 @@ try {
   assert.equal(reclaims.released(join(realpathSync(host), `${shrunk}.sqlite`)), undefined, "and owed no longer")
 
   // One whose history is its record, covering every block: its newest page, then the one before, nothing read in.
+  const passive = await read<LiveSnapshot>(reader, live, recorded, { kind: "snapshot", passive: "project" })
   const recordedView = await read<LiveSnapshot>(reader, live, recorded, { kind: "snapshot" })
+  assert.equal(passive.history!.token, recordedView.history!.token)
   assert.equal(live.held(recorded), undefined, "a record's history is read where it lies too")
   assert.deepEqual(recordedView.base?.entries.map((entry) => entry.id), recordEntries.slice(-RECORD_PAGE).map((entry) => entry.id).slice(-recordedView.base!.entries.length), "the record's newest page")
   assert.equal(recordedView.blocks.length, 0, "every block is the record's")
@@ -265,7 +279,15 @@ try {
   const shown = recordedView.base!.start
   assert.deepEqual(earlierRecord.base?.entries.at(-1)?.id, recordEntries[shown - 1]!.id, "the page before it is the record's")
   assert.equal(live.held(recorded), undefined)
+  // The earlier page extended the pinned view. An identical newest page validates it, even with no checkpoint.
+  const reread = await read<LiveSnapshot>(reader, live, recorded, { kind: "snapshot", passive: "project" })
+  assert.equal(reread.history!.token, recordedView.history!.token)
+  assert.equal(live.loaded(recorded), false)
+  recordEntries[recordEntries.length - 1] = { type: "text", id: "changed", text: words(42, 200) }
+  const changed = await read<LiveSnapshot>(reader, live, recorded, { kind: "snapshot", passive: "project" })
+  assert.equal(changed.base?.entries.at(-1)?.id, "changed", "an unchanged record size and missing checkpoint do not prove identity")
   // One that merges its record with its blocks is read in, where the merge runs.
+  assert.equal(await live.coldView(merging, { passive: true }), undefined, "a merge without a matching binding needs a resident")
   assert.equal(await live.coldView(merging), undefined, "a record that merges with its blocks is read in")
 
   // Read in between the cold journal opening and its view being held: the view isn't held, the read is from memory.
@@ -290,6 +312,9 @@ try {
   console.log(`cold history: a 3,000-turn journal's first read held the loop at most ${Math.round(longest)} ms`)
   console.log(`cold history: ${pages + 1} pages and a call's whole output read where the journal lies, the same as memory gives, nothing read in; reading it in lets the view go`)
 } finally {
+  // The reader owns cold transactions even for conversations that never became resident.
+  for (const id of [quiet, running, shrunk, recorded, raced, long]) reader.released(id)
+  await reclaims.stop()
   await live.stop()
   rmSync(root, { recursive: true, force: true })
 }

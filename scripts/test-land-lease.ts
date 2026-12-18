@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git } from "@mako/git"
 import type { PullRequest } from "@mako/host/contracts/git-workspace-search"
+import { GitHubRateLimitError } from "@mako/host/git/github-reads"
 import { mergeQueueRequired, queuePull } from "@mako/host/git/github"
 import { AccountLandLeases, LAND_HOLD_MS, landing, LandLeases, type LandAccount } from "@mako/host/git/land-lease"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
@@ -92,29 +93,62 @@ try {
 
   // Queued only with the queue's entry to show for it; otherwise refused naming what holds it back (#2206, 2026-12-11:
   // "added to the merge queue" while GitHub had only turned auto-merge on, blocked by two code scanning alerts).
-  const target = { repository: "acme/app", base: "main" }
+  const target = { repository: "acme/app", base: "main", id: "PR_1", headRefOid: "a".repeat(40) }
   interface Facts { mergeable: string; reviewDecision: string | null; statusCheckRollup: { __typename: string; name: string; status: string; conclusion: string }[] }
   interface Alert { number: number; rule: { id: string; severity: string }; most_recent_instance: { location: { path: string; start_line: number } } }
   const github = (enqueue: () => string, facts: Facts, alerts: Alert[] = [], queued = false) => async (_cwd: string, args: string[]) => {
-    if (args[0] === "pr" && args.includes("id,headRefOid")) return JSON.stringify({ id: "PR_1", headRefOid: "a".repeat(40) })
     if (args[0] === "pr") return JSON.stringify(facts)
     if (args[1] === "graphql" && args.some((arg) => arg.includes("enqueuePullRequest"))) return enqueue()
-    if (args[1] === "graphql") return JSON.stringify({ data: { repository: { pullRequest: { isInMergeQueue: queued, timelineItems: { nodes: [] } } } } })
+    if (args[1] === "graphql") return JSON.stringify({ data: { repository: { pullRequest: { headRefOid: target.headRefOid, isInMergeQueue: queued, timelineItems: { nodes: [] } } } } })
     if (args[1] === "repos/acme/app/rules/branches/main") return JSON.stringify([{ type: "merge_queue" }, { type: "required_status_checks", parameters: { required_status_checks: [{ context: "pr-gate" }, { context: "lint" }] } }])
     if (args[1]?.startsWith("repos/acme/app/code-scanning/alerts?pr=")) return JSON.stringify(alerts)
     if (args[1]?.startsWith("repos/acme/app/code-scanning/alerts/")) return "[]"
     throw new Error("gh: HTTP 404")
   }
   const green = { mergeable: "MERGEABLE", reviewDecision: null, statusCheckRollup: [{ __typename: "CheckRun", name: "pr-gate", status: "COMPLETED", conclusion: "SUCCESS" }, { __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "SUCCESS" }] }
-  assert.deepEqual(await queuePull(root, 7, target, undefined, github(() => JSON.stringify({ data: { enqueuePullRequest: { mergeQueueEntry: { position: 2 } } } }), green)), { position: 2 })
-  assert.deepEqual(await queuePull(root, 7, target, undefined, github(() => JSON.stringify({ data: { enqueuePullRequest: { mergeQueueEntry: null } } }), green, [], true)), {}, "no entry in the answer, but GitHub says it's queued")
+  for (const missing of [{ id: undefined }, { headRefOid: "short" }]) {
+    const message = await refused(queuePull(root, 7, { ...target, ...missing }, undefined, async () => assert.fail("invalid target reached GitHub")))
+    assert.match(message, "id" in missing ? /valid pull request ID/ : /valid head commit/)
+    assert.match(message, /No queue request was sent.*pull_request_status/)
+  }
+  const emptyEntry = () => JSON.stringify({ data: { enqueuePullRequest: { mergeQueueEntry: null } } })
+  const submit = async (runner: ReturnType<typeof github>, reads: number) => {
+    let writes = 0
+    let calls = 0
+    try {
+      return await queuePull(root, 7, target, undefined, async (cwd, args) => {
+        if (args.some(arg => arg.includes("mutation("))) writes++
+        else calls++
+        return runner(cwd, args)
+      })
+    } finally {
+      assert.equal(writes, 1, "never replay the mutation")
+      assert.equal(calls, reads, "only read what can establish the outcome or its blockers")
+    }
+  }
+  assert.deepEqual(await submit(github(() => JSON.stringify({ data: { enqueuePullRequest: { mergeQueueEntry: { position: 2 } } } }), green), 0), { position: 2 })
+  assert.deepEqual(await submit(github(emptyEntry, green, [], true), 1), {}, "the checked head is queued")
+  const uncertain = /didn't confirm.*Do not resubmit.*pull_request_status/
+  await assert.rejects(submit(github(() => { throw new Error("connection lost") }, green), 0), uncertain)
+  await assert.rejects(submit(github(() => "{", green), 1), uncertain, "a malformed answer proves no refusal")
+  await assert.rejects(submit(async () => "{", 1), uncertain, "issue events cannot prove which head joined")
+  await assert.rejects(submit(async (_cwd, args) => {
+    if (args.some(arg => arg.includes("mutation("))) return emptyEntry()
+    throw new GitHubRateLimitError(Date.now() + 60_000)
+  }, 1), /didn't confirm.*Do not resubmit.*rate limiting/, "a limit reading back cannot undo a submission")
+  await assert.rejects(queuePull(root, 7, { ...target, headRefOid: "b".repeat(40) }, undefined, github(emptyEntry, green, [], true)), uncertain, "a different head's queue entry proves nothing")
+  const unknown = await refused(submit(github(emptyEntry, green), 5))
+  assert.match(unknown, /isn't in main's merge queue.*didn't say why.*pull_request_status.*eligibility change/)
+  assert.doesNotMatch(unknown, /push|try again|merge again/i)
   const alert = { number: 731, rule: { id: "js/bad-code-sanitization", severity: "error" }, most_recent_instance: { location: { path: "scripts/zoom.mjs", start_line: 136 } } }
-  await assert.rejects(queuePull(root, 7, target, undefined, github(() => JSON.stringify({ data: { enqueuePullRequest: { mergeQueueEntry: null } } }), green, [alert])),
-    /^Error: #7 isn't in main's merge queue: code scanning alert #731 \(js\/bad-code-sanitization\) at scripts\/zoom\.mjs:136\. Fix the alerts/, "no entry: not queued, and the alert says why")
+  await assert.rejects(queuePull(root, 7, target, undefined, github(emptyEntry, green, [alert])),
+    /^Error: #7 isn't in main's merge queue: code scanning alert #731 \(js\/bad-code-sanitization\) at scripts\/zoom\.mjs:136\. Use pull_request_status/, "no entry: not queued, and the alert says why")
   const notMergeable = () => { throw Object.assign(new Error("Command failed"), { stderr: "GraphQL: Pull request is not mergeable (enqueuePullRequest)" }) }
   await assert.rejects(queuePull(root, 7, target, undefined, github(notMergeable, { mergeable: "CONFLICTING", reviewDecision: "REVIEW_REQUIRED", statusCheckRollup: [{ __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "FAILURE" }] })),
-    /^Error: #7 isn't in main's merge queue: it conflicts with main; it needs an approving review; required check pr-gate hasn't run on its head; required check lint failed\. Fix that/)
+    /^Error: #7 isn't in main's merge queue: it conflicts with main; it needs an approving review; required check pr-gate hasn't run on its head; required check lint failed\. Use pull_request_status/)
   await assert.rejects(queuePull(root, 7, target, undefined, github(notMergeable, green)), /^Error: #7 isn't in main's merge queue: GitHub said: GraphQL: Pull request is not mergeable \(enqueuePullRequest\)\./, "nothing found: GitHub's own words")
+  const inProgress = { ...green, statusCheckRollup: green.statusCheckRollup.map(check => ({ ...check, status: "IN_PROGRESS", conclusion: "" })) }
+  await assert.rejects(submit(github(notMergeable, inProgress), 4), /wait.*acme\/app#7.*"until":"checks"/)
   console.log("merge queue: queued only with an entry; refused naming the alerts, checks, review or conflict that hold it back")
 
   // A hold past its limit (a host stopped mid-merge) is taken back by the next lander.

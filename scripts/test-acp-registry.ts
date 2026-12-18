@@ -164,6 +164,7 @@ const owner = new LiveConversations({
   emit: (event) => receive(event),
 })
 let loseStartReply = false
+let refuseStart = false
 const storage = new Map<string, string>()
 Object.assign(globalThis, {
   localStorage: {
@@ -191,6 +192,7 @@ Object.assign(globalThis, {
         cwd: string,
         options: LiveStartOptions
       ) => {
+        if (refuseStart) throw new Error("Fixture refused the start")
         const session = await owner.start(provider, cwd, options)
         if (loseStartReply)
           throw new Error("Start reply lost after durable acceptance")
@@ -267,12 +269,31 @@ try {
         ...activeLiveAcp(acpStore.get())!,
         sending: true,
         canceling: true,
+        stop: { phase: "requested", background: false, expected: "previous-request" },
       },
     },
   })
   owner.observe({ type: "live-session", session: sessions.get(b.key)! })
   assert.equal(activeLiveAcp(acpStore.get())?.sending, false)
   assert.equal(activeLiveAcp(acpStore.get())?.canceling, false)
+  const { identifyMessage } = await import("../src/state/message-outbox.ts")
+  const { preserveSendingDraft, sendRecoveryStore, settleSendingDraft } = await import("../src/state/send-recovery.ts")
+  const { draftText, projectDraftKey } = await import("../src/state/drafts.ts")
+  const key = projectDraftKey("/refused")
+  const request = preserveSendingDraft({ key, text: "Draft with a chip", attachments: [{
+    id: "attachment", index: 1, kind: "text", mimeType: "text/plain", name: "note",
+    feedback: { kind: "diff", id: "note", owner: { folder: "/refused" } },
+    detail: { kind: "comment", path: "a.ts", side: "new", startLine: 1, endLine: 1, source: "diff", code: "a", comment: "Review" },
+  }] })
+  assert.ok(request)
+  const files: PromptAttachment[] = []
+  identifyMessage(files, request)
+  refuseStart = true
+  assert.equal(await acp.startFresh("test", "/refused", "Expanded prompt", files), false)
+  assert.equal(draftText(key), "", "the expanded prompt must not compete with the composer's original draft")
+  assert.equal(sendRecoveryStore.get().pending.get(request)?.attachments[0]?.feedback?.id, "note")
+  settleSendingDraft(request)
+  refuseStart = false
   loseStartReply = true
   assert.equal(
     await acp.startFresh("test", "/c", "accepted C", [], "accepted C"),

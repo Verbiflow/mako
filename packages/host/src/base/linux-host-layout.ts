@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { z } from "zod"
 
@@ -13,6 +13,7 @@ import { z } from "zod"
  *   current        the build that runs (a link)
  *   staged         a build laid out and checked, waiting to run once no turn runs (a link)
  *   previous       what ran before the last swap, to go back to if the new one doesn't start (a link)
+ *   retry          a pending restart while no host can answer stop
  *   trial.json     a swap not yet proven: the new build, the one before, and how often it has been started
  *   follows        `release` (the rolling host-linux release) or `mac` (the Mac that set it up over SSH)
  *   node/v<ver>/   Node builds a build named
@@ -50,7 +51,9 @@ function readParsed<T>(file: string, schema: z.ZodType<T>): T | undefined {
   }
 }
 
-export function layoutPath(root: string, name: "current" | "staged" | "previous" | "trial.json" | "follows" | "builds" | "node" | "downloads"): string {
+type BuildLink = "current" | "staged" | "previous" | "retry"
+
+export function layoutPath(root: string, name: BuildLink | "trial.json" | "follows" | "builds" | "node" | "downloads"): string {
   return join(root, name)
 }
 
@@ -66,7 +69,7 @@ export function readFollows(root: string, env: NodeJS.ProcessEnv = process.env):
 }
 
 /** The folder a link of the layout names, resolved; undefined where it's missing or names nothing there. */
-export function linked(root: string, name: "current" | "staged" | "previous"): string | undefined {
+export function linked(root: string, name: BuildLink): string | undefined {
   try {
     return realpathSync(layoutPath(root, name))
   } catch {
@@ -75,15 +78,22 @@ export function linked(root: string, name: "current" | "staged" | "previous"): s
 }
 
 /** `name` names `target` from now on, in one rename, so nothing reads it half-made. */
-export function pointLink(root: string, name: "current" | "staged" | "previous", target: string): void {
+export function pointLink(root: string, name: BuildLink, target: string): void {
   const part = `${layoutPath(root, name)}.${process.pid}.part`
   rmSync(part, { force: true })
   symlinkSync(target, part)
   renameSync(part, layoutPath(root, name))
 }
 
-export function dropLink(root: string, name: "current" | "staged" | "previous"): void {
-  rmSync(layoutPath(root, name), { force: true })
+/** Only one caller can remove a link. During backoff, either the launcher retries or stop cancels it. */
+export function dropLink(root: string, name: BuildLink): boolean {
+  try {
+    unlinkSync(layoutPath(root, name))
+    return true
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return false
+    throw error
+  }
 }
 
 export function readTrial(root: string): HostTrial | undefined {

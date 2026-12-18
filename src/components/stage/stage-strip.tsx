@@ -8,13 +8,13 @@ import { useApexView } from "@/state/apex-fins"
 import { Fragment, useCallback, useMemo, type ReactNode, type Ref } from "react"
 import { observeVisibleRead } from "@/lib/visible-read"
 import { threadAppDriver } from "@/state/thread-app"
-import { CheckoutChip } from "@/components/stage/checkout-chip"
+import { BackgroundCheckout, CheckoutChip } from "@/components/stage/checkout-chip"
 import { AppControl } from "@/components/stage/app-control"
 import { onScreenTab, useOnScreen, useThreadTabs, type OnScreen } from "@/state/thread-sessions"
 import { closeWorkbenchPane } from "@/state/session-panes"
 import { activeAcp, useAcp } from "@/state/acp"
-import { usePrefs } from "@/state/prefs"
 import { useSession } from "@/state/session"
+import { useRemoteProjectDraft } from "@/state/run-place"
 import { useWorktrees, workingFolder } from "@/state/worktrees"
 import { useThreads } from "@/state/threads"
 import { AGENT_TAB_ID, viewer, useViewer } from "@/state/viewer"
@@ -39,10 +39,6 @@ export function StageStrip({
   const liveTitle = useAcp((state) => activeAcp(state)?.title)
   const liveThreadPath = useAcp((state) => activeAcp(state)?.threadPath)
   const nativeTitle = useSession((state) => state.meta?.sessionName)
-  const renamed = usePrefs((prefs) => {
-    const path = viewing?.path ?? liveThreadPath
-    return path ? prefs.titleOverrides[path] : undefined
-  })
   const active = useOnScreen()
   const bound = pane?.session
   // A Fin opened from its Apex's strip keeps that strip: the Apex's Sessions, none of them selected, and its tab.
@@ -54,6 +50,7 @@ export function StageStrip({
   )
   const sessionTabs = useThreadTabs(here)
   const workspaceCwd = useSession((state) => state.meta?.cwd)
+  const remote = useRemoteProjectDraft()
   // A pane without focus names only its Thread and tab; its folder is the tab's.
   const shownTab = sessionTabs.find((tab) => tab.id === onScreenTab(here))
   const shownRef = shownTab?.kind === "session" ? shownTab.ref : undefined
@@ -61,7 +58,9 @@ export function StageStrip({
   const checkoutCwd =
     here.cwd ??
     (shownTab?.kind === "draft" ? shownTab.draft.cwd : refCwd ?? shownTab?.presence?.cwd) ??
-    (bound ? undefined : workspaceCwd)
+    (bound || remote?.workspace === workspaceCwd ? undefined : workspaceCwd)
+  // A remote path can happen to name a different local checkout.
+  const elsewhere = bound ? shownTab?.kind === "session" && shownTab.presence?.elsewhere : active.elsewhere
   // Observe the existing strip, which has geometry even before its app's first answer.
   const followApp = useCallback((element: HTMLDivElement | null) => {
     if (element && checkoutCwd) return observeVisibleRead(element, () => threadAppDriver()?.watch?.(checkoutCwd))
@@ -73,11 +72,9 @@ export function StageStrip({
     viewing && (!liveHarness || viewing.path !== liveThreadPath)
   )
   const agentHarness = viewingOwnsAgent ? viewing?.harness : liveHarness
-  // A row the Thread store doesn't place is one conversation, so a rename
-  // in the rail names it here too. A Thread's name stays in the rail: the
-  // tab names the Session, as its agent titled it.
+  // Before the Session is placed in the strip, show the same name as its row.
   const agentTitle =
-    (here.thread ? undefined : renamed) ??
+    here.title ??
     (viewingOwnsAgent ? viewing?.title : liveTitle) ??
     nativeTitle ??
     "New thread"
@@ -89,7 +86,9 @@ export function StageStrip({
         <>
           <ShareButton />
           <AppControl cwd={checkoutCwd} focused={!bound} />
-          <CheckoutChip cwd={checkoutCwd} />
+          {bound ? (!elsewhere && checkoutCwd ? <BackgroundCheckout cwd={checkoutCwd} /> : null) : (
+            <CheckoutChip cwd={checkoutCwd} device={active.elsewhere} />
+          )}
           {!canClosePane ? (
             <div className="flex shrink-0 items-center gap-0.5 px-1">
               <IconAction
@@ -267,7 +266,7 @@ export function WorkbenchStrip({ children, end, ref }: { children: ReactNode; en
         {children}
       </div>
       {end ? (
-        <div data-slide-anchor="end" className="flex shrink-0 items-center">
+        <div data-slide-anchor="end" className="flex max-w-[75%] shrink-0 items-center">
           {end}
         </div>
       ) : null}

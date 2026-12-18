@@ -70,8 +70,13 @@ try {
       const old = ask("old"), older = ask("older")
       state = { ...state, status: "ready" }; owner.observe({ type: "live-session", session: state })
       assert.equal(current()?.id, older.id, "Turn completion alone does not erase optional native questions")
-      owner.submit(id, randomUUID(), "Move on with the next task")
+      owner.submit(id, randomUUID(), "Keep the examples", [], undefined, undefined, undefined, undefined, { preserveQuestions: true })
+      assert.equal(current()?.id, older.id, "A direct Fin note leaves a native question open on admission")
       await waitPrompts(1)
+      assert.equal(current()?.id, older.id, "Dispatching the note still leaves the question open")
+      state = { ...state, status: "ready" }; owner.observe({ type: "live-session", session: state })
+      owner.submit(id, randomUUID(), "Move on with the next task")
+      await waitPrompts(2)
       assert.equal(current(), undefined, "Ordinary accepted input retires every older question")
       assert.ok(ask("old").retired, "Late replay cannot restore a retired question")
       const writes = prompts
@@ -83,7 +88,7 @@ try {
       const late = ask("arrived-after-enqueue")
       assert.equal(current()?.id, late.id)
       state = { ...state, status: "ready" }; owner.observe({ type: "live-session", session: state })
-      await waitPrompts(2)
+      await waitPrompts(3)
       assert.equal(current(), undefined, "Queue dispatch retires questions that arrived after enqueue")
       const fresh = ask("fresh")
       const before = snapshot().control!

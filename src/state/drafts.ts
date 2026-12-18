@@ -1,5 +1,6 @@
 import { ProposedPlanSchema, type ProposedPlan } from "@mako/sessions/content"
 import { z } from "zod"
+import { ProjectDraftSchema, type ProjectDraft } from "./project-draft"
 import { SavedAttachmentSchema, onDraftsFlush, readDraftStorage, savedAttachment, storageKey, writeDraftStorage } from "@/lib/draft-persistence"
 import type { Attachment } from "@/lib/attachments"
 import { createHook, createStore } from "@/state/store"
@@ -8,10 +9,13 @@ export interface SessionDraft {
   key: string
   text: string
   plans?: ProposedPlan[]
+  project?: ProjectDraft
+  files?: boolean
   updatedAt: number
 }
 
 export interface RejectedDraft {
+  project?: ProjectDraft
   id: string
   key: string
   text: string
@@ -31,6 +35,8 @@ export interface QueuedEditRecord {
   requestId: string
   /** The words the host held when the edit began: a save replaces them only if they still stand. */
   expectedText: string
+  /** A device queue can replace the ID on edit. Never attach this draft to the replacement. */
+  waiting?: true
   /** Where the caret stood in the draft set aside, in the draft's own offsets. */
   caret?: number
   /** The message's words, files and chips are in the edit's draft; until then the composer puts them there. */
@@ -57,6 +63,8 @@ const DraftSchema = z.object({
   key: z.string(),
   text: z.string(),
   plans: z.array(ProposedPlanSchema).optional(),
+  project: ProjectDraftSchema.optional(),
+  files: z.boolean().optional(),
   updatedAt: z.number(),
 })
 /** The index (`keys`), or the drafts kept the old way, in one value (`drafts`). */
@@ -65,6 +73,7 @@ const StoredSchema = z.object({
   drafts: z.array(DraftSchema).optional(),
   rejected: z.array(
     z.object({
+      project: ProjectDraftSchema.optional(),
       id: z.string(),
       key: z.string(),
       text: z.string(),
@@ -82,6 +91,7 @@ const StoredSchema = z.object({
         ]),
         requestId: z.string(),
         expectedText: z.string(),
+        waiting: z.literal(true).optional(),
         caret: z.number().int().nonnegative().optional(),
         loaded: z.literal(true).optional(),
       })
@@ -127,10 +137,29 @@ export function rememberDraft(key: string, text: string) {
   putDraft(key, text, plans)
 }
 
-function putDraft(key: string, text: string, plans?: ProposedPlan[]) {
+// A blank composer needs no disk record until the first word, plan or file.
+let currentProject: ProjectDraft | undefined
+export function bindProjectDraft(project?: ProjectDraft) {
+  currentProject = project
+  if (!project) return
   const drafts = draftsStore.get().drafts
-  const draft = text || plans?.length ? { key, text, plans, updatedAt: Date.now() } : undefined
+  const at = drafts.findIndex(item => item.key === project.key)
+  const draft = drafts[at]
+  if (draft) draftsStore.set({ drafts: drafts.with(at, { ...draft, project }) })
+}
+
+export function markProjectFiles(key: string, files: boolean) {
+  const draft = draftsStore.get().drafts.find(item => item.key === key)
+  if (Boolean(draft?.files) !== files && (draft?.project || currentProject?.key === key))
+    putDraft(key, draft?.text ?? "", draft?.plans, draft?.project, files)
+}
+
+function putDraft(key: string, text: string, plans?: ProposedPlan[], route?: ProjectDraft, hasFiles?: boolean) {
+  const drafts = draftsStore.get().drafts
   const at = drafts.findIndex((each) => each.key === key)
+  const project = route ?? drafts[at]?.project ?? (currentProject?.key === key ? currentProject : undefined)
+  const files = hasFiles ?? drafts[at]?.files
+  const draft = text || plans?.length || files ? { key, text, plans, ...(project && { project, files }), updatedAt: Date.now() } : undefined
   // Changed where it stands, so the index of drafts is written again only when one comes or goes.
   draftsStore.set({ drafts: at < 0 ? (draft ? [...drafts, draft] : drafts) : draft ? drafts.with(at, draft) : drafts.toSpliced(at, 1) })
 }
@@ -170,17 +199,19 @@ export function clearCapturedDraft(
   plans?: ProposedPlan[]
 ): void {
   const draft = draftsStore.get().drafts.find((draft) => draft.key === key)
-  if (draft?.text === text && draft.plans === plans) putDraft(key, "")
+  if (draft?.text === text && draft.plans === plans) putDraft(key, "", undefined, undefined, false)
 }
 
 export function restoreEmptyDraft(
   key: string,
   text: string,
-  plans?: ProposedPlan[]
+  plans?: ProposedPlan[],
+  project?: ProjectDraft,
+  files?: boolean
 ): boolean {
   const draft = draftsStore.get().drafts.find((draft) => draft.key === key)
-  if (draft?.text || draft?.plans?.length) return false
-  putDraft(key, text, plans)
+  if (draft?.text || draft?.plans?.length || draft?.files) return false
+  putDraft(key, text, plans, project, project && files)
   return true
 }
 
@@ -213,12 +244,13 @@ export function retainRejectedDraft(
   key: string,
   text: string,
   attachments: Attachment[],
-  plans?: ProposedPlan[]
+  plans?: ProposedPlan[],
+  project?: ProjectDraft
 ): void {
   draftsStore.set({
     rejected: [
       ...draftsStore.get().rejected,
-      { id: crypto.randomUUID(), key, text, attachments, plans },
+      { id: crypto.randomUUID(), key, text, attachments, plans, project },
     ],
   })
 }

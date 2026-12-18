@@ -1,3 +1,6 @@
+import { promptFingerprint } from "./live-assets.js"
+import { bindAttachments } from "./prompt-chips.js"
+import { AdmissionRefusedError } from "../contracts/host-connection.js"
 import type { AccessTier } from "../contracts/access.js"
 import { childMode } from "../contracts/agents.js"
 import type { LiveSessionMode } from "../contracts/providers-acp.js"
@@ -88,6 +91,14 @@ function closeRetiredMove({ error }: FailureBoundary): string {
   return `Its harness couldn't be closed: ${errorMessage({ error })} Nothing changed.`
 }
 
+/** Earlier messages go to the current session first. A quiet switch carries the queue to its destination. */
+export function transferGoesFirst(transfer: ContextTransfer | undefined, requests: readonly LiveRequest[]): boolean {
+  if (!transfer) return false
+  if (transfer.state.kind !== "queued" || quietSwitch(transfer)) return true
+  return !requests.some((request) => request.status === "queued" && request.id !== transfer.input.id &&
+    (request.createdAt ?? 0) <= transfer.createdAt)
+}
+
 /** Durable switch acceptance and provider preparation, separate from token ingestion. */
 export class LiveTransfers {
   private readonly host: LiveAccess
@@ -118,7 +129,7 @@ export class LiveTransfers {
     }
   }
   /** `move`: a quiet switch. It has no message of its own, so it goes ahead of what's queued, which is for its destination. */
-  accept(id: string, input: TransferInput, actor?: Actor, continues?: TurnContinuation, move?: SwitchMove): LiveSnapshot {
+  accept(id: string, input: TransferInput, actor?: Actor, continues?: TurnContinuation, move?: SwitchMove, preserveQuestions?: true): LiveSnapshot {
     const command = TransferInputSchema.parse(input)
     const inputDigest = createHash("sha256")
       .update(JSON.stringify(command))
@@ -134,7 +145,7 @@ export class LiveTransfers {
           ? existing.inputDigest !== inputDigest
           : JSON.stringify(existing.input) !== JSON.stringify(command)
       )
-        throw new Error(
+        throw new AdmissionRefusedError(
           "This transfer ID was already used with different content"
         )
       return resident.snapshot
@@ -145,42 +156,46 @@ export class LiveTransfers {
       const same = failed && isDeepStrictEqual({ ...command, id: undefined, recoveryOf: undefined }, { ...failed.input, id: undefined, recoveryOf: undefined })
       if (move || !same || failed.state.kind !== "failed" || failed.state.removed || !failed.compaction ||
         recovery?.id !== failed.compaction.recoveryId || recovery.state.kind !== "replace" || recovery.state.transferId !== failed.input.id ||
-        recovery.bindingId !== control.activeBindingId) throw new Error("This compaction handoff or its destination changed. Nothing was sent.")
+        recovery.bindingId !== control.activeBindingId) throw new AdmissionRefusedError("This compaction handoff or its destination changed. Nothing was sent.")
       move = { compaction: failed.compaction, wanted: () => this.host.control(resident).compactionRecovery?.state.kind === "replace" }
     }
     if (!move && !command.text.trim() && !command.attachments.length)
-      throw new Error("A transfer needs a request or an attachment")
+      throw new AdmissionRefusedError("A transfer needs a request or an attachment")
     if (this.pending(resident))
-      throw new Error("A provider switch is already pending")
+      throw new AdmissionRefusedError("A provider switch is already pending")
     // One switch at a time: asked for while another is committed and closing its source, it waits behind that one,
     // and so does that one's own message, which goes first.
     const inFlight = resident.transferPhase && (resident.transferPhase.phase === "committed" || resident.transferPhase.phase === "closing") ? resident.transferPhase.id : undefined
     if (
       !move && resident.snapshot.requests.some((request) => request.status === "queued" && request.id !== inFlight)
     )
-      throw new Error(
+      throw new AdmissionRefusedError(
         "Send or remove queued messages before switching providers"
       )
     if (resident.snapshot.requests.some((request) => request.id === command.id))
-      throw new Error("That request ID already exists")
+      throw new AdmissionRefusedError("That request ID already exists")
     if (!startableDriver(this.host.dependencies, command.provider))
-      throw new Error(
+      throw new AdmissionRefusedError(
         `${command.provider} has no available interactive transport`
       )
+    const requestDigest = command.attachments.length ? promptFingerprint(command.text, command.attachments, command.tuning) : undefined
     command.attachments = this.host.retainAttachments(command.attachments, command.id)
+    bindAttachments(command, input.attachments)
     const previous = resident.snapshot
     resident.snapshot = {
       ...previous,
       control: {
-        ...(continues?.auto ? control : retireQuestionsForInput(control, command.id)),
+        ...(continues?.auto || preserveQuestions ? control : retireQuestionsForInput(control, command.id)),
         ...command.recoveryOf && recovery && { compactionRecovery: { ...recovery, state: { kind: "replace" as const, transferId: command.id } } },
         transfers: [
           ...control.transfers,
           {
             input: command,
+            preserveQuestions,
             actor,
             continues,
             inputDigest,
+            requestDigest,
             createdAt: Date.now(),
             state: { kind: "queued" },
             ...inFlight && { behind: inFlight },
@@ -460,6 +475,7 @@ export class LiveTransfers {
       // as fresh input. An ordinary reconnect needs none because its native conversation already has it.
       const crashed = transfer.continues?.auto && transfer.continues.reason === "host-crashed"
       const manifest = await prepareLiveContext({
+        handoff: true,
         snapshot: source,
         root: join(this.host.dependencies.root, "context"),
         fromBlock: reconnect && !crashed ? source.blocks.length : prior?.coveredBlocks ?? 0,
@@ -486,13 +502,7 @@ export class LiveTransfers {
           modeId &&
           modeId !== connection.session.currentMode
         ) {
-          if (
-            connection.session.modes.length > 0 &&
-            !connection.session.modes.some((mode) => mode.id === modeId)
-          )
-            throw new Error(
-              "The requested agent mode is unavailable for this provider"
-            )
+          requireMode(connection.session.modes, modeId)
           await connection.driver.setMode(bindingId, modeId)
           prepared = {
             ...connection,
@@ -503,6 +513,7 @@ export class LiveTransfers {
           }
         }
       } else {
+        if (!prior && modeId) requireMode(driver.modes, modeId)
         preparedId = bindingId
         this.host.bindingOwners.set(bindingId, source.session.id)
         resident.transferOpening = { bindingId, said: [] }
@@ -569,13 +580,7 @@ export class LiveTransfers {
           held = session.nativeId
         }
         const mode = modeId ?? null
-        if (
-          reconnect &&
-          mode &&
-          session.modes.length > 0 &&
-          !session.modes.some((item) => item.id === mode)
-        )
-          throw new Error("The requested agent mode is unavailable after reconnecting")
+        if (mode) requireMode(session.modes, mode)
         if (mode && mode !== session.currentMode) {
           await driver.setMode(bindingId, mode)
           prepared.session = { ...session, currentMode: mode }
@@ -929,11 +934,13 @@ function messageOf(transfer: ContextTransfer, createdAt: number, fields: Pick<Li
   return LiveRequestSchema.parse({
     actor: transfer.actor,
     continues: transfer.continues,
+    preserveQuestions: transfer.preserveQuestions,
     id: transfer.input.id,
     createdAt,
     text: transfer.input.text,
     displayText: transfer.input.displayText ?? transfer.input.text,
     attachments: transfer.input.attachments,
+    inputDigest: transfer.requestDigest,
     ...transfer.input.grants && { grants: transfer.input.grants },
     ...transfer.input.notification && { notification: transfer.input.notification },
     ...fields,
@@ -1014,6 +1021,12 @@ function undoSwitch(current: LiveSnapshot, control: ConversationControl, before:
       }),
     },
   }
+}
+
+/** Check the declared selection before launch and the modes actually offered before a switch commits. */
+function requireMode(modes: readonly LiveSessionMode[] | undefined, id: string): void {
+  if (modes?.length && !modes.some(mode => mode.id === id))
+    throw new Error("The requested agent mode is unavailable for this provider")
 }
 
 /**

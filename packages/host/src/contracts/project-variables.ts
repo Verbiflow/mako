@@ -12,12 +12,19 @@ export type ProjectVariableRow = VariableListing & { overridden?: "thread" | "pr
 
 /**
  * Where a project's variables stand: `ready`, read from the account; `signed-out` and `no-cloud`, this Mac can't keep
- * any for now; `no-repository`, the project has no GitHub repository its Threads are known by, so only the person's
- * own variables apply; `unavailable`, the account doesn't keep them yet.
+ * any for now; `no-repository`, the project has no GitHub repository for a launch to use;
+ * `unavailable`, the account doesn't keep them yet.
  */
 export type ProjectVariablesState = "ready" | "signed-out" | "no-cloud" | "no-repository" | "unavailable"
 
+/** An Environment form can only change the account, device and repository it opened on. */
+export type ProjectVariableTarget = { account: string; device: string; repository: string | null }
+
+/** The sign-in that opened a variable request. */
+export type ProjectVariableOwner = Pick<ProjectVariableTarget, "account" | "device">
+
 export type ProjectVariablesView = {
+  target?: ProjectVariableTarget
   /** The project's main checkout. */
   project: string
   repository: string | null
@@ -25,6 +32,8 @@ export type ProjectVariablesView = {
   variables: ProjectVariableRow[]
   /** This Mac gives the project's and the person's variables to its own Threads of the project. */
   here: boolean
+  /** Devices the person enabled for this repository. Missing when the account did not say. */
+  devices?: string[]
   /** Why the account couldn't be read just now, if it couldn't. */
   problem?: string
 }

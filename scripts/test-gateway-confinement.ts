@@ -1,30 +1,48 @@
 import "./lib/scratch-git.mjs"
 // What another device may ask of a host through the gateway: only the calls its clients send (`GATEWAY_ALLOWED`), and
 // of those, any that names a path reads only the Thread's folders, after symlinks, never a folder of keys, through the
-// descriptor it verified. Each path-reading channel is tried with a key and a `.png` symlink to it.
+// descriptor it verified. Each path-reading channel is tried with a key and a link to it.
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, dirname, join, parse } from "node:path"
 import { promisify } from "node:util"
+import { z } from "zod"
 import { Git } from "@mako/git"
+import { declareConversationMethods } from "@mako/host/conversations"
+import { declareAttributionMethods } from "@mako/host/attribution"
+import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
+import { NO_TRANSCRIPT_COPY } from "@mako/host/contracts/git-workspace-search"
 import { HostMethods } from "@mako/host/transport/methods"
 import { unwatchedWork } from "@mako/host/base/event-loop"
+import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { withHostClient } from "@mako/host/base/host-client"
 import { GATEWAY_ALLOWED, MACHINE_REFUSED, gatewayAllows } from "@mako/host/contracts/gateway-allowed"
 import { GATEWAY_REFUSED, fromHostOperation, hostCallInput, toHostOperation } from "@mako/host/contracts/host-operations"
 import { hostChannels } from "@mako/host/contracts/host-call-inputs"
 import { WorkspaceGit } from "@mako/host/git/workspace-git"
+import { verifyFilePreview } from "@mako/host/workspaces/file-previews"
 import { ArtifactPreviews } from "@mako/host/workspaces/artifact-previews"
 import { ConversationFiles, OUTSIDE_THREAD_WORDS, WorkspaceFiles } from "@mako/host/workspaces/files"
 import { confinedRoots, openConfined, secretPath } from "@mako/host/workspaces/confined-read"
 import { ConversationMedia, NOT_THIS_CONVERSATIONS, TurnMedia, type ConversationHistory } from "@mako/host/media/index"
 import type { Entry } from "@mako/sessions/entries"
 
+const attachmentPreview = z.object({ contents: z.literal("attachment"), previewUrl: z.string() })
 const run = promisify(execFile)
-const scratch = await mkdtemp(join(tmpdir(), "mako-gateway-confinement-"))
+// A directory junction exercises real link resolution on Windows without requiring Developer Mode.
+async function linkToFile(file: string, link: string): Promise<string> {
+  if (process.platform === "win32") {
+    await symlink(dirname(file), link, "junction")
+    return join(link, basename(file))
+  }
+  await symlink(file, link)
+  return link
+}
+
+const scratch = await realpath(await mkdtemp(join(tmpdir(), "mako-gateway-confinement-")))
 try {
   const root = join(scratch, "project")
   const dataDir = join(scratch, "thread-data")
@@ -36,25 +54,85 @@ try {
   await writeFile(join(root, "notes.md"), "The Thread's notes")
   await writeFile(join(dataDir, "out.md"), "The Thread's data")
   // The two ways a key is reached from inside: a `.png` link to it in the folder, and a `.ssh` folder inside the root.
-  await symlink(key, join(root, "shot.png"))
+  const linkedKey = await linkToFile(key, join(root, "shot.png"))
+  assert.equal(await realpath(linkedKey), key)
   await mkdir(join(root, ".ssh"))
   await writeFile(join(root, ".ssh", "id_rsa"), "PRIVATE KEY IN THE REPO")
   const git = new Git()
   const previews = new ArtifactPreviews(() => [])
   const owned = async () => dataDir
-  const withheld = (read: { withheld?: string; contents: string; previewUrl?: string }, why: string) => {
-    assert.equal(read.withheld, OUTSIDE_THREAD_WORDS, why)
+  const withheld = (read: { withheld?: string; contents: string; previewUrl?: string }, why: string, reason = OUTSIDE_THREAD_WORDS) => {
+    assert.equal(read.withheld, reason, why)
     assert.equal(read.contents, "", `${why}: nothing of it is read`)
     assert.equal(read.previewUrl, undefined, `${why}: and nothing is signed`)
   }
   const keyed = (path: string) => [
     [key, "the key, by its absolute path"],
     ["~/.ssh/id_rsa", "~/.ssh/id_rsa"],
-    [join(path, "shot.png"), "a .png symlink to the key"],
+    [linkedKey, "a link to the key"],
     [join(path, ".ssh", "id_rsa"), "a key in a .ssh folder inside the Thread's folder"],
   ] as const
 
-  // mako:read-live-file (a conversation's read): confined to its folder, its repository and its data folder.
+  // Exercise the method table, before any call can be forwarded or handed a folder index.
+  {
+    const files = new ConversationFiles(git, previews)
+    const prompt = join(root, "message.html")
+    await writeFile(prompt, "attachment")
+    const host = (cloudMachine: boolean) => {
+      const methods = new HostMethods({ cloudMachine, fixtureDesk: false, route: async () => ({ handled: false }),
+        presentHistory: value => value, breadcrumb() {}, declaring: async () => {}, work: unwatchedWork })
+      const live = {
+        session: () => ({ cwd: root }),
+        keptPrompt: (id: string, real: string) => id === "shared" && real === prompt ? async () => Buffer.from("attachment") : undefined,
+      }
+      // SAFETY: only the live file methods run, against this temporary checkout and one retained attachment.
+      declareConversationMethods(methods, { files, conversations: { live }, threads: {}, workspaces: { environments: { fileDataDir: owned } },
+        ...cloudMachine && { arrival: {} } } as never)
+      // SAFETY: only the resolver is called. Its return makes dispatch observable.
+      declareAttributionMethods(methods, () => ({ resolveFiles: async () => [{ kind: "none" }] } as never))
+      return methods
+    }
+    const desktop = host(false)
+    const machine = host(true)
+    const general = [
+      ["mako:live-files-folders", ["shared", [""]]],
+      ["mako:live-files-find", ["shared", "notes"]],
+      ["mako:live-files-grep", ["shared", "notes"]],
+      ["mako:resolve-file-references", [{ liveId: "shared" }, ["notes.md"]]],
+      ["mako:resolve-file-references", [{ threadPath: prompt }, ["notes.md"]]],
+    ] as const
+    for (const [channel, args] of general) {
+      for (const client of ["gateway:web:phone", "gateway:desktop:", "gateway:desktop:viewer"])
+        await assert.rejects(desktop.invoke(channel, [...args], client), new RegExp(GATEWAY_REFUSED))
+      await desktop.invoke(channel, [...args], "window")
+      await machine.invoke(channel, [...args], "gateway:web:phone")
+    }
+    const correlationId = randomUUID()
+    const decisions: HostLogLine[] = []
+    const stop = followHostLog(line => { if (line.fields?.op === "file-open") decisions.push(line) })
+    const read = async (methods: HostMethods, client: string, path: string, id = "shared", purpose?: "preview") =>
+      decodeRuntimeValue(await methods.invoke("mako:read-live-file", [id, path, purpose], client, false, correlationId))
+    for (const client of ["gateway:web:phone", "gateway:desktop:", "gateway:desktop:viewer"]) {
+      for (const path of ["notes.md", "missing.md", join(root, "notes.md"), join(dataDir, "out.md")]) {
+        for (const purpose of [undefined, "preview"] as const)
+          assert.partialDeepStrictEqual(await read(desktop, client, path, "shared", purpose), { contents: "", withheld: NO_TRANSCRIPT_COPY })
+      }
+      const attachment = attachmentPreview.parse(await read(desktop, client, prompt))
+      assert.equal((await verifyFilePreview(new URL("other.html", attachment.previewUrl).href)).kind, "invalid")
+      assert.partialDeepStrictEqual(await read(desktop, client, prompt, "other"), { contents: "", withheld: NO_TRANSCRIPT_COPY })
+    }
+    assert.partialDeepStrictEqual(await read(desktop, "window", "notes.md"), { contents: "The Thread's notes" })
+    assert.partialDeepStrictEqual(await read(machine, "gateway:web:phone", "notes.md"), { contents: "The Thread's notes" })
+    stop()
+    assert.deepEqual(decisions.map(({ fields }) => [fields?.stage, fields?.outcome, fields?.reason]), [
+      ["transcript", "refused", "withheld"], ["transcript", "ok", undefined], ["workspace", "ok", undefined],
+    ])
+    assert.ok(decisions.every(({ fields }) => fields?.correlationId === correlationId))
+    assert.doesNotMatch(JSON.stringify(decisions), /notes|message[.]html|attachment|phone|viewer|shared|\.md|html/i)
+    files.close()
+  }
+
+  // A cloud conversation's read stays confined to its folder, its repository and its data folder.
   {
     const files = new ConversationFiles(git, previews)
     assert.equal((await files.read(root, "notes.md", owned, undefined, true)).contents, "The Thread's notes")
@@ -65,6 +143,7 @@ try {
         withheld(read, `read-live-file${purpose ? " (preview)" : ""}: ${why}`)
       }
     }
+    files.close()
   }
 
   // mako:read-file (a cloud folder's read, a window's workspace): the same confinement.
@@ -83,8 +162,13 @@ try {
     const home = join(scratch, "home")
     await mkdir(join(home, "project"), { recursive: true })
     await writeFile(join(home, "diary.md"), "Private")
-    assert.deepEqual(await confinedRoots([home, scratch, "/"], home), [], "the home folder, its parent and / are no root")
-    assert.deepEqual(await confinedRoots([join(home, "project")], home), [join(await (await import("node:fs/promises")).realpath(home), "project")], "a folder below it is")
+    assert.deepEqual(await confinedRoots([home, scratch, parse(home).root], home), [], "home, its parent and the volume root are excluded")
+    const project = join(home, "project")
+    const roots = await confinedRoots([project], home)
+    assert.deepEqual(roots, [await realpath(project)], "a folder below it is allowed")
+    const linked = await linkToFile(join(home, "diary.md"), join(project, "link"))
+    assert.equal(await realpath(linked), join(home, "diary.md"))
+    assert.equal(await openConfined(linked, roots), undefined, "a link cannot extend a project to its parent")
     assert.equal(await openConfined(join(home, "diary.md"), await confinedRoots([home], home)), undefined)
   }
 
@@ -92,11 +176,14 @@ try {
   {
     assert.ok(secretPath("/Users/me/.ssh/id_rsa") && secretPath("/Users/me/.aws/credentials") && secretPath("/Users/me/.gnupg/x") && secretPath("/Users/me/Library/Keychains/login.keychain-db"))
     assert.ok(!secretPath("/Users/me/project/sshd.md"))
+    assert.ok(secretPath("C:/Users/me/.SSH/id_rsa"))
+    assert.ok(secretPath(String.raw`C:\Users\me\.aws\credentials`))
+    assert.ok(secretPath(String.raw`\\server\share\.gnupg\key`))
     const roots = await confinedRoots([root])
     const opened = await openConfined(join(root, "notes.md"), roots)
     assert.ok(opened, "a file in the folder opens")
     await opened!.handle.close()
-    assert.equal(await openConfined(join(root, "shot.png"), roots), undefined, "a link out of the folder doesn't")
+    assert.equal(await openConfined(linkedKey, roots), undefined, "a link out of the folder doesn't")
   }
 
   // Off the allowlist: every call no other device's client sends is refused through the gateway, by name and unrun.
@@ -111,10 +198,13 @@ try {
       methods.handle(channel, (() => { ran.push(channel) }) as never)
       await assert.rejects(withHostClient("gateway:web:phone", () => methods.invoke(channel, [key], "gateway:web:phone")), new RegExp(GATEWAY_REFUSED))
     }
+    for (const channel of ["mako:git-status", "mako:git-stage", "mako:read-file", "mako:files-folders"]) {
+      await assert.rejects(methods.invoke(channel, [], "gateway:desktop:viewer"), new RegExp(GATEWAY_REFUSED))
+    }
     assert.deepEqual(ran, [], "and no handler ran")
     // An answer's embed (`embedded`) is kept only for this Mac's own windows: another device can't have a key kept by
     // naming it, through a `.png` link, as embedded media.
-    const embedded = [{ callId: "answer:m1", path: join(root, "shot.png"), evidence: "embedded", endedAt: Date.now() }]
+    const embedded = [{ callId: "answer:m1", path: linkedKey, evidence: "embedded", endedAt: Date.now() }]
     const asked = fromHostOperation(toHostOperation("mako:resolve-turn-media", hostCallInput([embedded], false), { id: randomUUID(), target: { kind: "runtime", runtimeId: "laptop" }, actor: { kind: "client", client: "web", deviceId: "phone" }, correlationId: "c", attempt: 1 }))
     assert.ok(asked.kind === "refused" && asked.problem.type.endsWith("forbidden"), "an embedded check from another device is refused")
     await assert.rejects(methods.invoke("mako:resolve-turn-media", [embedded], "gateway:web:phone"), new RegExp(GATEWAY_REFUSED))
@@ -214,18 +304,25 @@ try {
     await conversations.confirm("c2", [{ callId: "show2", path: other }])
     const copy = kept?.kind === "kept" ? kept.media.file : ""
     const files = new ConversationFiles(git, previews)
-    const phone = (conversation: string, path: string) => files.read(root, path, owned, "preview", true, (real) => conversations.kept(conversation, real))
+    const phone = (conversation: string, path: string) => files.read(root, path, owned, "preview", "transcript", (real) => conversations.kept(conversation, real))
     const drawn = await phone("c1", copy)
     assert.equal(drawn.withheld, undefined, "the phone reads the conversation's kept copy")
     assert.ok(drawn.previewUrl, "signed for it, so it draws")
-    withheld(await phone("c2", copy), "another conversation can't read it")
+    withheld(await phone("c2", copy), "another conversation can't read it", NO_TRANSCRIPT_COPY)
     const [theirs] = await new ConversationMedia(media, async (id) => histories.get(id) ?? null).confirm("c2", [{ callId: "show2", path: other }])
-    withheld(await phone("c1", theirs?.kind === "kept" ? theirs.media.file : ""), "nor this one theirs")
-    withheld(await phone("c1", join(scratch, "media", "media.db")), "and nothing else in the store is read")
+    withheld(await phone("c1", theirs?.kind === "kept" ? theirs.media.file : ""), "nor this one theirs", NO_TRANSCRIPT_COPY)
+    withheld(await phone("c1", join(scratch, "media", "media.db")), "and nothing else in the store is read", NO_TRANSCRIPT_COPY)
+    await writeFile(copy, Buffer.alloc(33, 9))
+    withheld(await phone("c1", copy), "a replaced copy no longer satisfies the conversation's grant", NO_TRANSCRIPT_COPY)
+    await rm(copy)
+    const linkedSource = await linkToFile(home, copy)
+    assert.equal(await realpath(linkedSource), home)
+    withheld(await phone("c1", linkedSource), "a link cannot turn a grant for the copy into a grant for its source", NO_TRANSCRIPT_COPY)
+    files.close()
     media.close()
   }
 
-  console.log("PASS: another device reaches only the allowlisted calls; a phone reads only its conversation's kept media; a runtime is no Thread's agent here, a borrower reaches its simulator and the gateway its moves; read-live-file and read-file read only the Thread's folders after symlinks, never a key, through the descriptor they verified; a Thread at ~ opens nothing")
+  console.log("PASS: another device reaches only the allowlisted calls; a phone reads only its conversation's kept media; a runtime is no Thread's agent here, a borrower reaches its simulator and the gateway its moves; a desktop serves only transcript evidence and a cloud machine confines reads to the Thread; a Thread at ~ opens nothing")
 } finally {
   await rm(scratch, { recursive: true, force: true })
 }

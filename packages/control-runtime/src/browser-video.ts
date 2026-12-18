@@ -254,6 +254,8 @@ export class BrowserVideo {
   private keyedAt = -Infinity
   private recoverTimer?: NodeJS.Timeout
   private rateTimer?: NodeJS.Timeout
+  /** Retunes when the dwell ends, for a change the dwell held back. */
+  private dwellTimer?: NodeJS.Timeout
   private bitrate?: number
   private calm = 0
   private closed = false
@@ -302,12 +304,23 @@ export class BrowserVideo {
 
   /**
    * Starts the capture again at the rate the viewers' box now gets, when it changed and the last change is
-   * `FPS_DWELL_MS` old: viewers wait for its first key frame, as when a source takes over.
+   * `FPS_DWELL_MS` old: viewers wait for its first key frame, as when a source takes over. A change the dwell holds
+   * back is made the moment the dwell ends, not at whichever bitrate tick comes after it, which can be most of a
+   * second later.
    */
   private retune() {
     const wanted = this.fpsFor(this.demand())
     if (wanted === this.fps || this.closed || !this.opening || !this.viewers.size) return
-    if (performance.now() - this.fpsChangedAt < FPS_DWELL_MS) return
+    const held = this.fpsChangedAt + FPS_DWELL_MS - performance.now()
+    if (held > 0) {
+      clearTimeout(this.dwellTimer)
+      this.dwellTimer = setTimeout(() => {
+        this.dwellTimer = undefined
+        this.retune()
+      }, Math.ceil(held))
+      this.dwellTimer.unref()
+      return
+    }
     this.fps = wanted
     this.fpsChangedAt = performance.now()
     const previous = this.opening
@@ -509,7 +522,8 @@ export class BrowserVideo {
   private async stop() {
     clearTimeout(this.recoverTimer)
     clearInterval(this.rateTimer)
-    this.recoverTimer = this.rateTimer = undefined
+    clearTimeout(this.dwellTimer)
+    this.recoverTimer = this.rateTimer = this.dwellTimer = undefined
     this.latestPoster = this.bitrate = undefined
     this.calm = 0
     const opening = this.opening

@@ -5,7 +5,7 @@ import { MoveSteps as Steps } from "./move-steps"
 import { activeAcp, useAcp } from "@/state/acp"
 import { askReturnAgain, bringBack, fixFailedMove, giveMoveAccess, bringBackFromChosenProject, checkMoveAgain, dismissCheckoutStayed, dismissFailedMove, dismissFollowStopped, loadAwayHeld, runHereAnyway, dismissMissingProject, retryFailedMove, useCloudMoves, whileAwaySentence } from "@/state/cloud-moves"
 import { localWords } from "@mako/protocol/computer-words"
-import { cloudStepWords, comingBackWords, MOVE_WORDS, moveHere, returnStepWords, stillOnWords } from "@/lib/move-words"
+import { cloudStepWords, handoffProgress, comingBackWords, MOVE_WORDS, moveHere, returnStepWords, stillOnWords } from "@/lib/move-words"
 
 /** A move's steps in the order they're taken, each in the words every client says it in (`move-words.ts`). */
 const stepsOf = (kinds: readonly string[], handOff: boolean) => kinds.map((kind) => ({ kind, words: cloudStepWords(kind, handOff) }))
@@ -18,20 +18,18 @@ const OWN_BRANCH_STEPS = stepsOf(["own-branch", "packing", "handing-over", "resu
 const HANDOFF_STEPS = stepsOf(["packing", "pausing", "handing-over", "resuming"], true)
 
 /** What each step means for the person, under the title. */
-function detail(step: ThreadMoveStep, handOff: boolean): string {
+function detail(step: ThreadMoveStep, handOff: boolean, there?: string): string {
   switch (step.kind) {
     case "own-branch":
       return "Only its own changes leave the project folder; yours and other threads' stay there. It moves to the cloud from its new worktree."
     case "packing":
       return handOff ? "Its worktree and sessions go ahead while its agent keeps working here." : "Its worktree and sessions go ahead while it still runs here."
     case "pausing":
-      return "Its turn stops where it is. What it did so far is saved and goes with it."
+      return handoffProgress(there)
     case "handing-over":
-      return localWords("This Mac let go of it; nothing runs it until a cloud machine takes it.")
+      return `Waiting for ${there ?? "the cloud"} to confirm it has the Thread.`
     case "resuming":
-      return handOff ? "A cloud machine took it. Its turn goes on there from where it paused, at the same folder." : "A cloud machine took it. Its sessions pick up where they left off, at the same folder."
-    case "unsettled":
-      return step.reason
+      return `${there ?? "The cloud"} has the Thread. ${handOff ? "The turn is continuing automatically." : "Your sessions are reopening."}`
     default:
       return ""
   }
@@ -53,8 +51,8 @@ function returnDetail(step: ThreadReturnStep): string {
 
 /**
  * Above the composer while the Thread on screen moves to the cloud or comes back: where it is, step by step, and what
- * that means for the Thread. A move whose answer this Mac can't hear yet says so, in caution: the Thread runs nowhere
- * until it hears, and the host asks again. A way back that's unsettled says who it waits on, the cloud or this Mac,
+ * that means for the Thread. An unsettled move says what it needs, including help with recovery.
+ * A way back that's unsettled says who it waits on, the cloud or this Mac,
  * and offers to ask again now.
  */
 export function useThreadMoveNotice(): ComposerNotice | null {
@@ -74,7 +72,9 @@ export function useThreadMoveNotice(): ComposerNotice | null {
   if (moving) {
     const unsettled = moving.step.kind === "unsettled"
     const handOff = moving.handOff === true
-    const steps: ReadonlyArray<{ kind: string; words: string }> = handOff ? HANDOFF_STEPS : moving.ownBranch ? OWN_BRANCH_STEPS : STEPS
+    const phases = handOff ? HANDOFF_STEPS : moving.ownBranch ? OWN_BRANCH_STEPS : STEPS
+    const device = moving.to?.name
+    const steps = device ? phases.map((phase) => phase.kind === "resuming" ? { ...phase, words: `Resuming on ${device}` } : phase) : phases
     const at = steps.findIndex((each) => each.kind === moving.step.kind)
     if (moving.step.kind === "resuming" && moving.step.whileAway)
       return {
@@ -88,13 +88,12 @@ export function useThreadMoveNotice(): ComposerNotice | null {
     return {
       id: "thread-move",
       tone: unsettled ? "caution" : "progress",
-      title: unsettled ? MOVE_WORDS.unconfirmed : handOff ? MOVE_WORDS.handingOff : MOVE_WORDS.moving,
-      description: unsettled ? undefined : steps[at]?.words,
-      detail: (
+      title: unsettled ? MOVE_WORDS.unconfirmed : device ? `Moving to ${device}` : handOff ? MOVE_WORDS.handingOff : MOVE_WORDS.moving,
+      description: moving.step.kind === "unsettled" ? moving.step.reason : moving.step.kind === "pausing" ? "Saving changes · Resumes automatically" : steps[at]?.words,
+      detail: unsettled ? undefined : (
         <>
-          <p>{detail(moving.step, handOff)}</p>
-          {unsettled && <p>{localWords("Keep this Mac awake until the move is confirmed.")}</p>}
-          {!unsettled && <Steps steps={steps} at={at} />}
+          <p>{detail(moving.step, handOff, device)}</p>
+          <Steps steps={steps} at={at} />
         </>
       ),
       actions: unsettled ? [{ label: moving.checking ? MOVE_WORDS.checking : MOVE_WORDS.checkStatus, disabled: moving.checking, primary: true, onClick: () => void checkMoveAgain(key) }] : undefined,

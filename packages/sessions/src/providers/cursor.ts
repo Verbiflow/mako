@@ -1,3 +1,4 @@
+import type { CursorRetirement, CursorReturn } from "./cursor-sdk-stage.js"
 import { readPromptAttachments } from "../prompt-attachments.js"
 import type { WriterEvidenceLookups } from "../record-evidence.js"
 import type { WriterEvidence } from "../record-writers.js"
@@ -33,6 +34,7 @@ import { isDeepStrictEqual } from "node:util"
 import {
   newestCursorSdkAgentId,
   cursorSdkAgentIdForDirectory,
+  cursorSdkIndexRecords,
   readCursorSdkAgent,
   readCursorSdkAgentStamps,
   readCursorSdkRunEvents,
@@ -851,6 +853,16 @@ export class CursorProvider implements SessionProvider {
     return [{ name: "cursor", path: dirname(this.chatRoot) }, { name: "cursor-sdk", path: this.sdkStateRoot }, { name: "cursor-desktop", path: this.desktop.root }]
   }
 
+  async retireCold(proof: CursorRetirement): Promise<boolean> {
+    const { transferCursorAgent } = await import("./cursor-sdk-stage.js")
+    return transferCursorAgent(this, this.stores, this.sdkStateRoot, { retire: proof })
+  }
+
+  async warmCold(proof: CursorReturn): Promise<boolean> {
+    const { transferCursorAgent } = await import("./cursor-sdk-stage.js")
+    return transferCursorAgent(this, this.stores, this.sdkStateRoot, { warm: proof })
+  }
+
   async records(path: string): Promise<SessionRecords | null> {
     if (this.desktop.owns(path)) return this.desktop.records(path)
     const directory = dirname(path)
@@ -862,12 +874,7 @@ export class CursorProvider implements SessionProvider {
     if (this.isSdkStore(path)) {
       const index = cursorSdkIndexPath(this.sdkStateRoot)
       const agentId = cursorSdkAgentIdForDirectory(this.stores, index, basename(directory))
-      if (agentId) databases.push({ path: index, tables: [
-        { table: "agents", where: "agent_id = ?", params: [agentId] },
-        { table: "runs", where: "agent_id = ?", params: [agentId] },
-        // The SDK appends a run's events under the next `seq` and deletes them only with the run, never rewriting one; `scripts/test-source-retention.ts` holds the shipped SDK to that.
-        { table: "run_events", where: "run_id IN (SELECT run_id FROM runs WHERE agent_id = ?)", params: [agentId], immutable: true },
-      ] })
+      if (agentId) databases.push(cursorSdkIndexRecords(index, agentId))
     }
     const files = (await filesUnder(directory)).filter((file) => !/^store\.db(?:-wal|-shm|-journal)?$/.test(basename(file)))
     // Its Task children are never rows: their stores and plain transcripts come with it.
@@ -937,7 +944,7 @@ export class CursorProvider implements SessionProvider {
           : undefined
       const agent = this.isSdkStore(file.path) ? this.sdkAgentOf(file.path, meta) : null
       const nativeId =
-        agent?.agentId ?? meta.agentId ?? dirname(file.path).split("/").pop() ?? ""
+        agent?.agentId ?? meta.agentId ?? basename(dirname(file.path))
       const ref: ThreadRef = {
         harness: this.harness,
         nativeId,

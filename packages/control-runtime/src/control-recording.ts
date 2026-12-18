@@ -3,7 +3,8 @@ import { Mp4Writer, mp4Units, readMp4, retimeMp4 } from "./mp4.js"
 import { onLinux, onMac } from "./platform.js"
 import { VideoHelper } from "./video-helper.js"
 import { RecordingEncoder } from "./recording-encoder.js"
-import { recordingEncoder, recordingVideoEncoding } from "./recording-encoder-process.js"
+import { RECORDING_COMPOSITE_VERSION, videoHelperFeatures } from "./video-helper-composite.js"
+import { recordingEncoder, RecordingEncoderProcess, recordingVideoEncoding } from "./recording-encoder-process.js"
 import {
   mkdir,
   mkdtemp,
@@ -22,14 +23,16 @@ import { randomUUID } from "node:crypto"
 import { performance } from "node:perf_hooks"
 import { heavy } from "./heavy-packages.js"
 import { imageSize } from "image-size"
-import { RecordingRenderer, type RecordingOverlay } from "./recording-render.js"
+import { RecordingRenderer, poseKey, recordingPoint, roundPose, type RecordingOverlay } from "./recording-render.js"
 import {
+  HINT_LOOKAHEAD_MS,
   MOTION_LOOKAHEAD_MS,
   PRESS_MS,
   PRESS_SQUASH_MS,
   captionAt,
   nextMotionAt,
   pointerAt,
+  recordingPointerAt,
   zoomAt,
   type KeySample,
 } from "./recording-motion.js"
@@ -98,10 +101,12 @@ function differs(thumbnail: Buffer, reference: Buffer) {
 
 /** What changes the picture's overlay from one slot to the next; equal keys draw the same pixels. */
 function overlayKey(overlay: RecordingOverlay, at: number) {
-  const pointer = overlay.pointer ? `${Math.round(overlay.pointer.x * 4)},${Math.round(overlay.pointer.y * 4)},${Math.round((overlay.opacity ?? 1) * 8)}` : ""
-  const age = overlay.press ? at - overlay.press.at : -1
-  const press = overlay.press ? `${Math.floor((age / PRESS_MS) * 16)},${age < PRESS_SQUASH_MS}` : ""
-  const zoom = overlay.zoom ? `${Math.round(overlay.zoom.scale * 200)},${Math.round(overlay.zoom.x)},${Math.round(overlay.zoom.y)}` : ""
+  const pose = overlay.pose ? roundPose(overlay.pose) : undefined
+  const pointer = pose ? `${Math.round(pose.x * 4)},${Math.round(pose.y * 4)},${poseKey(pose)}` : ""
+  const press = [...(overlay.earlierTaps ?? []), overlay.press].map((tap) =>
+    tap ? `${tap.at},${Math.floor(((at - tap.at) / PRESS_MS) * 16)},${at - tap.at < PRESS_SQUASH_MS}` : ""
+  ).join("/")
+  const zoom = overlay.zoom ? `${Math.round(overlay.zoom.scale * 2000)},${Math.round(overlay.zoom.x)},${Math.round(overlay.zoom.y)}` : ""
   return `${pointer}|${press}|${overlay.caption ?? ""}|${zoom}`
 }
 
@@ -113,12 +118,13 @@ interface ShownOverlay {
 
 /**
  * What counts as activity for idle trimming: the pointer moving, a new click, a new or longer key hint, a zoom. A
- * ripple fading or a hint going away is the tail of an action, not a new one: `shown` is the last click and hint
- * drawn, so their going away changes nothing here.
+ * ripple fading, a hint going away or the pointer settling after a click is the tail of an action, not a new one:
+ * `shown` is the last click and hint drawn, so their going away changes nothing here.
  */
 function activityKey(overlay: RecordingOverlay, shown: ShownOverlay) {
-  const pointer = overlay.pointer ? `${Math.round(overlay.pointer.x * 4)},${Math.round(overlay.pointer.y * 4)},${Math.round((overlay.opacity ?? 1) * 8)}` : ""
-  const zoom = overlay.zoom ? `${Math.round(overlay.zoom.scale * 200)},${Math.round(overlay.zoom.x)},${Math.round(overlay.zoom.y)}` : ""
+  const pose = overlay.pose
+  const pointer = pose ? `${Math.round(pose.x * 4)},${Math.round(pose.y * 4)},${Math.round(pose.opacity * 8)}` : ""
+  const zoom = overlay.zoom ? `${Math.round(overlay.zoom.scale * 2000)},${Math.round(overlay.zoom.x)},${Math.round(overlay.zoom.y)}` : ""
   return `${pointer}|${overlay.press?.at ?? shown.pressAt ?? ""}|${overlay.caption ?? shown.caption}|${zoom}`
 }
 interface IncomingFrame {
@@ -150,6 +156,8 @@ export class ControlRecording {
   private error: string | undefined
   private readonly frames: Frame[] = []
   private readonly pointers: Pointer[] = []
+  /** Browser inputs in the fixed picture, separate from the unmodified dispatch journal. */
+  private readonly picturePointers: Pointer[] = []
   private readonly keys: KeySample[] = []
   /** The thumbnail of the last picture that counted as a change, for idle trimming. */
   private reference: Buffer | undefined
@@ -211,12 +219,9 @@ export class ControlRecording {
   }
   private dropped = 0
   private writing: Promise<void> | undefined
-  /**
-   * The time of a frame taken in and not yet in the video's queue, its timeline line still being written: the video
-   * waits for it at any slot from then on, rather than show the picture before it there and this one only once its
-   * line is written (40 ms and more late on a loaded Linux runner, 2026-12-09).
-   */
-  private storingAt: number | undefined
+  /** A validated picture waiting for its journal write. Its geometry already applies to new input,
+   * and the encoder waits for its pixels from the capture timestamp onward. */
+  private storingFrame: Frame | undefined
   private pendingFrame: IncomingFrame | undefined
   private frameTimer: ReturnType<typeof setTimeout> | undefined
   private nextWriteAt = -Infinity
@@ -429,12 +434,18 @@ export class ControlRecording {
       void this.stop("Recording reached its action limit")
       return
     }
-    this.pointers.push({
+    const sample = {
       at: Math.max(0, (point.dispatchedAt ?? performance.now()) - this.start),
       x: point.x,
       y: point.y,
       pressed: point.pressed,
-    })
+    }
+    this.pointers.push(sample)
+    const frame = this.storingFrame ?? this.frames.at(-1)
+    const size = this.dimensions
+    this.picturePointers.push(frame && size
+      ? { ...sample, ...recordingPoint(frame, sample, size.width, size.height) }
+      : sample)
   }
   /** A key the agent pressed or text it inserted, for the recording's key hints. Secret text arrives masked. */
   key(event: { text?: string; key?: string; dispatchedAt?: number }) {
@@ -519,7 +530,6 @@ export class ControlRecording {
       return Promise.resolve()
     }
     const bytes = data
-    this.storingAt = at
     this.writing = (async () => {
       const metadataStart = performance.now()
       // Capture already uses this bounded header reader. Do not dispatch a
@@ -545,6 +555,7 @@ export class ControlRecording {
         viewportHeight: height,
         ...metadata,
       }
+      this.storingFrame = frame
       if (!this.dimensions) {
         let resolve!: () => void, reject!: (error: Error) => void
         const promise = new Promise<void>((yes, no) => {
@@ -618,7 +629,7 @@ export class ControlRecording {
         this.videoQueue.push(queued)
         this.queuedVideoBytes += bytes.length
       }
-      this.storingAt = undefined
+      this.storingFrame = undefined
       this.encodingTiming.maxQueuedFrames = Math.max(
         this.encodingTiming.maxQueuedFrames,
         this.videoQueue.length
@@ -644,8 +655,8 @@ export class ControlRecording {
       })
       .finally(() => {
         this.writing = undefined
-        if (this.storingAt !== undefined) {
-          this.storingAt = undefined
+        if (this.storingFrame !== undefined) {
+          this.storingFrame = undefined
           this.videoWake?.()
         }
         void this.flushFrame()
@@ -753,28 +764,14 @@ export class ControlRecording {
     await this.finishing
     return this.receipt()
   }
-  /** The pointer, click, key hint and zoom drawn over `frame` at `at`. */
-  private overlayAt(at: number, frame: Frame, pointers: readonly Pointer[] = this.pointers, zoom = this.options.zoom): RecordingOverlay {
-    const width = frame.viewportWidth ?? frame.width,
-      height = frame.viewportHeight ?? frame.height
-    const motion = pointerAt(pointers, at, { x: width / 2, y: height / 2 }, Math.hypot(width, height))
-    const overlay: RecordingOverlay = {}
-    if (motion.pointer) {
-      overlay.pointer = motion.pointer
-      if (motion.opacity < 1) overlay.opacity = motion.opacity
-    }
-    if (motion.press) overlay.press = motion.press
-    const caption = this.options.keys ? captionAt(this.keys, at) : undefined
-    if (caption) overlay.caption = caption
-    const zoomed = zoom ? zoomAt(pointers, at, motion) : undefined
-    if (zoomed) overlay.zoom = zoomed
+  /** Browser samples already live in the fixed output picture. Native overlays use the driver's clock and size. */
+  private overlayAt(at: number, view: { width: number; height: number }, native?: readonly Pointer[]): RecordingOverlay {
+    const overlay: RecordingOverlay = native
+      ? pointerAt(native, at, view)
+      : recordingPointerAt(this.picturePointers, at, view)
+    if (this.options.keys) overlay.caption = captionAt(this.keys, at)
+    if (!native && this.options.zoom) overlay.zoom = zoomAt(this.picturePointers, at)
     return overlay
-  }
-  /** When the overlay next starts to move, from `after` on. */
-  private nextMotion(after: number, frame: Frame) {
-    const width = frame.viewportWidth ?? frame.width,
-      height = frame.viewportHeight ?? frame.height
-    return nextMotionAt(this.pointers, this.options.keys ? this.keys : [], after, { x: width / 2, y: height / 2 }, Math.hypot(width, height), this.options.zoom)
   }
   /**
    * Whether a picture is a change worth showing in a trimmed recording. A blinking caret or a turning spinner alters a
@@ -815,9 +812,10 @@ export class ControlRecording {
     if (!last || !this.dimensions) return
     try {
       const at = this.endedAt ?? last.frame.at
-      const overlay = this.overlayAt(at, last.frame)
+      const overlay = this.overlayAt(at, this.dimensions)
       delete overlay.press
-      const pixels = await this.renderer.render(last.bytes, last.frame, at, overlay, this.dimensions.width, this.dimensions.height, "rgb")
+      delete overlay.earlierTaps
+      const pixels = await this.renderer.render(last.bytes, this.dimensions, at, overlay, this.dimensions.width, this.dimensions.height, "rgb")
       const sharp = await heavy.sharp.load("recording frame")
       const poster = join(this.directory, "poster.jpg")
       await sharp(pixels, { raw: { width: this.dimensions.width, height: this.dimensions.height, channels: 3 } })
@@ -834,8 +832,10 @@ export class ControlRecording {
    * before the input it leads into. */
   private async encodeLive() {
     const encoder = this.encoder!
+    const dimensions = this.dimensions!
     const interval = 1000 / this.options.fps
-    const lookahead = this.options.cursor || this.options.keys ? MOTION_LOOKAHEAD_MS : 0
+    // The pointer glides into each input before it lands.
+    const lookahead = this.options.cursor ? MOTION_LOOKAHEAD_MS : this.options.keys || this.options.zoom ? HINT_LOOKAHEAD_MS : 0
     let current: QueuedImage | undefined
     const shown: ShownOverlay = { caption: "" }
     let previousState = "",
@@ -886,7 +886,7 @@ export class ControlRecording {
         // for the whole backlog.
         const nextChangeAt = Math.min(
           this.videoQueue[0]?.frame.at ?? Infinity,
-          current ? this.nextMotion(nextOrdinal * interval, current.frame) : Infinity
+          current ? nextMotionAt(this.picturePointers, this.options.keys ? this.keys : [], nextOrdinal * interval, dimensions, this.options.zoom) : Infinity
         )
         if (current && Number.isFinite(nextChangeAt)) {
           const changeOrdinal = Math.max(nextOrdinal, Math.ceil(nextChangeAt / interval))
@@ -908,8 +908,8 @@ export class ControlRecording {
           await wait(remaining)
           continue
         }
-        // A frame from this slot's time or before is still on its way into the queue: wait for it (`storingAt`).
-        if (!this.sourceEnded && this.storingAt !== undefined && this.storingAt <= at) {
+        // A frame from this slot's time or before is still on its way into the queue: wait for it (`storingFrame`).
+        if (!this.sourceEnded && this.storingFrame !== undefined && this.storingFrame.at <= at) {
           await wait(interval)
           continue
         }
@@ -946,11 +946,13 @@ export class ControlRecording {
           current = next
         }
         if (!current) throw new Error("No video frame was available")
-        const overlay = this.overlayAt(at, current.frame)
-        const overlayState = overlayKey(overlay, at)
+        // The final picture already includes the last source frame. Include taps in that fractional slot too.
+        const finalFrame = this.sourceEnded && ordinal === finalCount - 1
+        const sampleAt = finalFrame ? this.endedAt ?? at : at
+        const overlay = this.overlayAt(sampleAt, dimensions)
+        const overlayState = overlayKey(overlay, sampleAt)
         const activity = activityKey(overlay, shown)
         const state = `${imageRevision}:${overlayState}`
-        const finalFrame = this.sourceEnded && ordinal === finalCount - 1
         const still = at - lastChangeAt
         // Pointer, click, key and zoom motion is always activity; a picture is activity only when it changed enough.
         // A small change inside a still stretch that is being trimmed is not drawn, so the stretch can be cut.
@@ -983,10 +985,15 @@ export class ControlRecording {
         this.lastPicture = current
         const write = encoder
           .write(
-            frameAt,
+            finalFrame ? sampleAt : frameAt,
             frameAt - trimmed,
             changed
-              ? { bytes: current.bytes, frame: current.frame, ...overlay }
+              ? {
+                  bytes: current.bytes,
+                  // The helper still needs the real JPEG size to choose its scaling path.
+                  frame: { width: recordedFrame.width, height: recordedFrame.height, viewportWidth: dimensions.width, viewportHeight: dimensions.height },
+                  ...overlay,
+                }
               : undefined
           )
           .then(async (timing) => {
@@ -1135,11 +1142,11 @@ export class ControlRecording {
       ) * 2
     )
     const output = join(this.directory, "recording.mp4")
-    const frames = this.renderNativeOverlayFrames({ ...frame, file: frame.file }, width, height)
+    const native = { ...frame, file: frame.file }
     // The pointer is drawn in the video helper, never by FFmpeg: on a Mac its own decoder reads the native video, on
     // Linux the video's units are handed to it (`composite`), decoded with OpenH264 and drawn under the pictures.
-    if (onMac()) await this.overlayWithHelper(this.sourceVideo, output, frames, width, height)
-    else if (onLinux()) await this.overlayWithComposite(this.sourceVideo, output, frames, width, height)
+    if (onMac()) await this.overlayWithHelper(this.sourceVideo, native, width, height)
+    else if (onLinux()) await this.overlayWithComposite(this.sourceVideo, output, this.renderNativeOverlayFrames(native, width, height), width, height)
     else {
       // No helper draws over a video here yet: it is kept as it is and the pointer stays in the timeline.
       await rename(this.sourceVideo, output)
@@ -1155,35 +1162,29 @@ export class ControlRecording {
     this.video = output
   }
 
-  /** The native video under the pointer pictures, through the Mac video helper's VideoToolbox. */
-  private async overlayWithHelper(source: string, output: string, frames: AsyncGenerator<Buffer>, width: number, height: number) {
-    const writer = new Mp4Writer(output, 1000 / this.options.fps)
+  /** A Mac helper with overlay support gets placements at every timestamp, even when only the video moves.
+   * The same bounded pipeline as a browser recording keeps small commands from running ahead of the decoder. */
+  private async overlayWithHelper(source: string, frame: Frame & { file: string }, width: number, height: number) {
+    const features = await videoHelperFeatures(recordingEncoder())
     let failure: string | undefined
-    let writing: Promise<void> = Promise.resolve()
-    const helper = new VideoHelper(recordingEncoder(), { kind: "overlay", video: source }, { fps: this.options.fps, keyint: this.options.fps, quality: 85 }, {
-      unit: (packet) => {
-        writing = writing.then(() => writer.add(packet, packet.capturedAt)).catch((error: Error) => void (failure ??= error.message))
-      },
-      ended: (reason) => void (failure ??= `Video encoding failed: ${reason}`),
-    })
-    const timeout = setTimeout(() => {
-      failure ??= "Video encoding timed out"
-      helper.close()
-    }, 120_000)
+    const encoder = new RecordingEncoderProcess(this.directory, width, height, this.options.fps, (reason) => (failure ??= reason), source)
+    const timeout = setTimeout(() => encoder.abort("Video encoding timed out"), 120_000)
     try {
-      let index = 0
-      for await (const picture of frames) {
-        if (failure) break
-        const at = (index * 1000) / this.options.fps
-        await new Promise<void>((resolve, reject) => helper.picture("rgba", index++, at, picture, { width, height }, (error) => (error ? reject(error) : resolve())))
+      if (features.overlay === RECORDING_COMPOSITE_VERSION) {
+        for (const { at, overlay } of this.nativeOverlays(frame)) {
+          const layout = await this.renderer.layout(frame, at, overlay, width, height)
+          await encoder.compose(layout, undefined, at)
+        }
+      } else {
+        let index = 0
+        for await (const sheet of this.renderNativeOverlayFrames(frame, width, height))
+          await encoder.write(sheet, (index++ * 1000) / this.options.fps)
       }
-      helper.close()
-      await helper.exited
-      await writing
-      if (failure) throw new Error(failure)
-      await writer.finish()
+      const result = await encoder.finish()
+      if (failure || result.error) throw new Error(failure ?? result.error)
     } catch (error) {
-      await writer.cancel()
+      encoder.abort("The video overlay could not be written")
+      await encoder.finish().catch(() => {})
       throw error
     } finally {
       clearTimeout(timeout)
@@ -1242,26 +1243,32 @@ export class ControlRecording {
     }
   }
 
-  private async *renderNativeOverlayFrames(
-    frame: Frame & { file: string },
-    width: number,
-    height: number
-  ): AsyncGenerator<Buffer> {
+  private *nativeOverlays(frame: Frame) {
     const trimmed = this.idleTrims.reduce((total, trim) => total + trim.trimmedMs, 0)
     const count = Math.max(
       1,
       Math.ceil((((this.endedAt ?? 0) - trimmed) * this.options.fps) / 1000)
     )
     const pointers = this.pointers.map((point) => ({ ...point, at: this.videoTime(point.at) }))
-    let previousState = ""
-    let rendered: Buffer | undefined
-    const background = await readFile(join(this.directory, frame.file))
     for (let index = 0; index < count; index++) {
       // Use the recording clock directly: exactly one duration per output frame.
       const at = (index * 1000) / this.options.fps
       // The whole journal is known here, so every glide is drawn ahead of the click it leads into. Zoom needs the
       // picture itself, which the helper draws under this sheet.
-      const overlay = this.overlayAt(at, frame, pointers, false)
+      const overlay = this.overlayAt(at, frame, pointers)
+      yield { at, overlay }
+    }
+  }
+
+  private async *renderNativeOverlayFrames(
+    frame: Frame & { file: string },
+    width: number,
+    height: number
+  ): AsyncGenerator<Buffer> {
+    let previousState = ""
+    let rendered: Buffer | undefined
+    const background = await readFile(join(this.directory, frame.file))
+    for (const { at, overlay } of this.nativeOverlays(frame)) {
       const state = overlayKey(overlay, at)
       if (rendered && state === previousState) {
         yield rendered

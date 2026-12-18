@@ -13,6 +13,23 @@ ids or branch on all known providers. Provider-specific wire syntax and paths
 belong under that provider's directory. A new provider adds one module to
 `packages/host/src/harnesses/harness-host.ts`; it does not add switches to shared consumers.
 
+On a start, resume or transfer, the driver names the harness that needs MCP discovery.
+If its account setup fails, the launch fails. If another harness can't prepare its
+account, the registry reports that harness as unavailable and retries on the next
+start. It reads neither that harness's default profile nor a cached listing in its
+place. Healthy sources still contribute their portable servers. To keep a known
+conflict from becoming a new launch permission, the registry remembers server
+names and fingerprints for the last 64 folders in this host. These can block a
+conflicting definition but can never supply a server. Full discovery and account
+sync still require every route, since a partial list could look like a removal.
+`scripts/test-mcp-startup.ts` exercises both launch and recovery.
+
+OpenCode's picker uses the same `provider/model` ID as its native session. Its profile declares
+`nativeModelIds` so a model-only start or reply skips a separate discovery server. The session server
+still reads the project's catalog after plugin activation. OpenCode resolves a model missing from that
+list when the turn runs. An explicit reasoning level still goes through `HarnessProfiles.resolveLaunch`
+for validation against the catalog, and a headless run still reads the defaults it needs.
+
 Every harness's launch, and so every command its agent runs, starts from the person's login shell's `PATH`
 (`base/login-path.ts`, `HarnessAccounts.launchOnLoginPath`). An app opened from the Finder has launchd's `PATH`, and
 agy, OpenCode and Claude Code ran their agents' commands on it: no Homebrew, no `~/.local/bin`, no nvm, and a model
@@ -104,6 +121,11 @@ its start and end flush at once. `npm run test:background-work` replays
 Claude's captured messages and covers the state, the ranking and the
 conflation; Settings > Diagnostics lists each session's background work with
 its sources.
+
+If the Codex app-server exits during Stop, its disconnect reaches the host
+immediately. Cleanup can no longer confirm how the turn ended. The session
+shows the failure so the next message can resume the same thread without
+repeating the interrupted request.
 
 Work Mako runs for a turn that nothing wakes its agent from is named once
 (`UnwaitedWork`, `conversations/unwaited-work.ts`): a turn that ends with its
@@ -251,7 +273,21 @@ count, as the code scanning rule doesn't count them). A wait on it until merge
 (`dequeued`), or when auto-merge is on (`gh pr merge`, a Mac built before the
 queue) but GitHub blocks it once its checks finish (`blocked`, with the same
 reasons), all read over GraphQL only for a base with a queue
-(`RequiredChecks.queue`, `readPull`'s `mergeQueue`). The lease is the account's once this
+(`RequiredChecks.queue`, `readPull`'s `mergeQueue`). The removal's note says
+GitHub's reason and, when the merge group's checks failed, which failed and the
+run to read, from the same query (the removal's `beforeCommit` is the group's
+head): "left the merge queue without merging: failed checks (Lint and
+typecheck); run <url>". A removal GitHub writes as it merges (`merged`) is no
+drop, and the queue's last word is what counts, so one it went back in after
+isn't either. When that GraphQL reading fails, the issue's REST events
+(`added_to_merge_queue`, `removed_from_merge_queue`, a conditional read) still
+say whether it was taken out, without the reason (`readQueueEvents`). The watch
+hears a removal from within `DEQUEUED_GRACE_MS` of the wait; a `wait` armed
+later on a pull request the queue dropped, with auto-merge off, is answered at
+once instead of armed (`pullStandingOutcome`), since nothing would end it until
+someone queued it again. On 2026-12-11, #2258's wait for its merge sat an hour
+after the queue dropped it for failed checks: the host ran a build from before
+the queue's outcomes, and `test-turn-waits-engine.ts` replays that sequence. The lease is the account's once this
 host's link agreed version 37 (`AccountLandLeases`, `@mako/protocol/land-lease`,
 `LAND_LEASE_PATH` on a device's sign-in, `machineLandLeasePath` on a machine's
 credential): one per repository and base across every device and machine, the
@@ -285,7 +321,10 @@ time, against a gateway the driver names in `MAKO_PROOF_CLOUDS` whose
 `/health` says `staging`, and ending through one path that signs out, stops
 the host's process group and removes its folders): opened, a start keeps
 its row (with its launch digest, `cloudFinInputSha256`, and its folder's
-committed source) before the account reserves it and makes it into its own
+committed source, or with `workspace.branch` that branch's pushed tip in each
+repository, else with `workspace.base` base's, as `docs/cloud-experience.md` says) before the account reserves it,
+under the Thread this device lists for its lead (`listedThreadOf`, so a Fin
+starts one as its lead does), and makes it into its own
 cloud Thread (`cloudFinThread(op)`), then is placed there through
 `mako:agents-place`, each step repeated under its op after a lost answer, and a
 stop asks the account first (`scripts/test-fins-cloud.ts`, in
@@ -301,7 +340,18 @@ costs there, its light cores and memory outside builds, learned per harness
 on that machine (`FinCostModel`, 75th percentiles moving over days, priors
 from 2026-11-03: 0.35 core, 0.8 GB, builds 6 cores and 3 GB). That is 17 on
 a 14-core, 36 GB Mac, 2 on a 2 vCPU 8 GB box, and at most `DEVICE_CEILING`
-(64). `CapacityGovernor` lowers it only under pressure that holds (memory
+(64). When memory or swap runs short or disk falls below the worktree
+reserve, admission immediately limits this device to one Fin and one
+managed build. The same holds when sampled build processes inside
+harnesses exceed the memory reserved for builds. A lower user limit still holds. A healthy reading opens at
+most one more place per ten seconds. A restarting host reads pressure
+before releasing local Fins. Their exit and crash continuations reacquire
+a place, one per room reading while busy, or immediately when idle.
+Stop and closure still win, and ordinary Threads need no Fin place.
+When the account replays changes to cloud Fin limits, all changes during
+one pending read share a single follow-up. The earlier answer stays out of
+the cache. Signing out cancels the follow-up.
+The slower `CapacityGovernor` also responds to sustained pressure (memory
 pressure or swap, heat, the person's own work, disk; a 5-minute average,
 held 3 minutes, then a Fin a minute, never below half) and brings it back
 after relief holds 5 minutes; running Fins are never touched. A machine's
@@ -309,8 +359,9 @@ work is CPU time really spent since the last reading (`coresBusy`), never the
 load average, and the person's own work, the busy cores the Fins' own
 processes weren't measured to take, presses only while it leaves fewer idle
 cores than their reserve: on 2026-11-05 six short `git status` at a time
-held this 14-core Mac's load at 18 with 5 cores idle. Every check run holds
-one of the builds capacity keeps room for (`BuildSlots`). What's shared (the
+held this 14-core Mac's load at 18 with 5 cores idle. Every Mako app check holds
+one of the builds capacity keeps room for (`BuildSlots`). A suite started
+directly by a harness shell runs outside those slots. What's shared (the
 device's room for Fins, its build slots, a base to land on) speaks one
 vocabulary (`contracts/leases.ts`): a holder, a hold limit, release when the
 work ends, and a line served by priority class, then round robin across
@@ -810,7 +861,7 @@ itself (`roleRule`), and one with no role, or a role with none, goes to
 separate routing switch). It keeps words an older build shows and its Apexes
 follow (`ROLE_RULE_WHEN`), its edge says `rule` as its source, and a placed
 lead carries the rules for roles for its own Fins there (`PlacedRules.roleRules`).
-`agents_status` sums spend by role too (`spend.byRole`). Beside
+`agents_status` with `detail: true` sums spend by role too (`spend.byRole`). Beside
 them the person keeps standing rules in their own words for every Fin and
 every Apex (`forFins`, `forApexes`, at most `ROLE_RULES_CHARS`; empty is
 none, and then briefs and notes are byte for byte as before). Each is saved
@@ -851,7 +902,18 @@ from that turn's reply, as before. While the ask waits the Fin reads as working,
 so a `wait` start and what waits `after` it hold
 (`test:fin-turn-ends`; `AgentsDeps.reportAsks`, which `AgentsWorld` leaves
 off unless a test passes `reportAsks`, so a script of one turn per Fin keeps
-its subject). A Fin whose word is progress
+its subject).
+
+A wait armed by a Fin records the request that armed it (`originRequest`).
+When that turn completes without a report, Mako keeps the wait's description
+as quiet progress, even for an empty reply or a wake already queued. This
+survives restart. A cancelled wait no longer counts, and a replacement belongs
+to the turn that armed the replacement. Explicit reports still stand. The
+wake starts a separate turn whose result can release Fins queued `after` it.
+A result reported while the Fin is idle or blocked also rechecks the queue
+immediately, even when its Apex requested no wake (`test:turn-waits`).
+
+A Fin whose word is progress
 (said this turn, or before a turn Mako's note started) that ends a turn with a
 reply and no result hasn't said it's done: its end is a report marked
 `unfinished` (kept as `failed`, so an older build never reads it as done) that
@@ -1055,7 +1117,11 @@ repeat is `deduped`, a stale owner's is refused) and wakes the Apex through
 the same digest as a Fin's here (`noticeOf`). One that isn't taken is tried
 again after 5 s, doubling to 5 minutes, on a job that runs only while one
 waits; it never expires, so a device away for weeks takes them when it's
-back. The Apex's device tells its places it's back when its runtime's link
+back. If the sending host shuts down while a notice is in flight, a late reply
+leaves the stored report alone. The next host sends it with the same notice ID
+so the recipient can recognize a repeat.
+
+The Apex's device tells its places it's back when its runtime's link
 opens and when its host starts (`knock`), and a place that hears from it
 sends at once; it asks each how its Fins stand then too, which no notice
 says of a Fin with nothing to report. A Fin on a cloud machine has no device's sign-in to call its
@@ -1145,11 +1211,62 @@ place's answer to a list carries the same mark on each strip (`said`), so
 a notice from before the list changes nothing after it. A
 Fin whose standing changes with nothing to report (its turn ended after a
 report it made itself, or the person sent it on there) says its last report
-again with how it stands now (`restate`). Each place is also asked how the
-tree's Fins stand (`listAway`) before any start in that tree is admitted,
+again with how it stands now (`restate`). This includes progress that told
+the parent about a wait, handoff or answer. Quiet progress stays local.
+The machine counts that final post as work until the request settles.
+After a parent takes a cloud Fin's report, an account with a receipt for
+that exact report can hold its newer standing under the same notice number.
+The parent can then learn that work ended while it was disconnected, even
+if the machine has since gone to sleep. Taking the same report again
+neither wakes the parent a second time nor closes an outstanding question.
+Older accounts and device senders can still miss that update.
+
+An account upgrade can split the acknowledgement and the final update.
+The optional `POST /v1/tree/evidence` read compares the original device's
+record and report digest without sending report text. A saved Session
+release identifies a journal. It grants no access and says nothing about
+whether the work ended. An older gateway answers 404, so neither the
+runtime link nor its version changes.
+
+On reconnect, if a passive list cannot confirm a working cloud Fin,
+the original parent can compare the last report it kept with the update.
+The parent's mark may have advanced since the report through a passive
+list. It must be at least the mark on the report and still older than
+the idle update from the same writer on that turn.
+A conflicting listing, changed owner, revoked device or missing
+report leaves the work unconfirmed. A verified idle update changes the
+cached standing once. It cannot answer a question, replay a brief or
+start queued work.
+
+Each place is also asked how the tree's Fins stand (`listAway`) before
+any start in that tree is admitted,
 when the Apex lists them and when its device is back, so work the Apex's
-device never sent counts against the running budget before admission. Where
-it runs, a placed Fin is a Thread of its own in the rail, and the device
+device never sent counts against the running budget before admission.
+A device answers for its Fins together. Each open cloud Thread answers for
+its own Fin. Lists and reads from a device use passive calls, so a sleeping
+machine stays asleep. If the owner cannot confirm a reading, `unconfirmed`
+explains why the state is the last one held here. A failed check of a
+working cloud Fin stays unconfirmed across a restart and still counts
+against the budget. Only one direct row for that Fin with a newer mark
+can confirm the list. Regaining confirmation counts as a change for a
+list's `since` mark.
+
+A replacement opened from a save without its parent record cannot prove
+the relationship. The parent can still read a result it already received.
+The replacement grants no transcript access on that basis. Only a newer
+standing from the matching owner can reconcile the cached work after a
+missed notice. Never replay a start to reconstruct a missing relationship.
+
+For an old save, call `agents_read` with the exact child Thread ID and
+`view` set to `saved` from the original parent Session. This also works
+offline. The parent reads its original objective and boundaries, saved
+reports, pending decisions and follow-ups. Pass a stored report ID in
+`report` to put that report first. A passive account check can confirm
+the journal and release even if the replacement lost its parent record.
+This view cannot direct the child. Agree with the person on any new
+work after reviewing outstanding decisions and uncertain effects.
+
+Where it runs, a placed Fin is a Thread of its own in the rail, and the device
 running it writes its row to the account's list (`listedUnderApex`), since
 its Apex's Thread isn't there. Every other device shows that row under its
 Apex, by the Apex's row that names the Fin among its Fins (`listedApexOf`,
@@ -1306,23 +1423,53 @@ check-in). A finished Fin's digest line
 (`finishedLine`) is its report's first paragraph past any heading, on one
 line, at most `FINISHED_CHARS`, with how many more characters the
 report holds (`agents_read` gives them), and every artifact by its ref with
-its label beside it.
+its label beside it. A supplied SHA-256 accompanies the file in the wake
+and in `agents_read`. Paths refer to the host that reported them. Verify
+the bytes of an independently authorized copy against the reported hash.
+A report grants no access to a file. If the references would crowd out the
+report, a short read gives whole hashes by artifact position. Increase
+`maxChars` for more detail.
 `agents_status` is an Apex's work in one read (`AgentsStatus`, `Agents.status`,
 `conversations/agent-status.ts`), so it paces itself on numbers, not on a
 list it reads row by row: its Fins counted as every surface counts them
 (`rollup`), except that one waiting out its harness's usage limit is queued,
 and why each queued one waits (`StatusWait`: a slot, the limit, its device,
 Fins it starts after, or a start held for it to decide); the Fins that aren't
-idle or done named, at most `STATUS_LISTED`, each with its harness and model,
-where it runs, age, last report and open pull requests (`detail` names every
-one, with what each spent and its pull requests' links); its tree's running
+idle or done named, at most `STATUS_LISTED`, with location, age, quiet time,
+questions and failures. It includes its tree's running
 budget and this device's Fins at once; once Fins may start in the cloud, the
 account's machines running of how many its plan and spend ceiling allow, as
 the account's last reading says (`room.machines`, `CloudFinLimits.running`);
 what the Shiver spent by model and
 billing route (`BillingRoute`: subscription, API key, or unknown); each
 harness it runs on with what's left of the window that runs out first, its
-reset and how old the reading is; and its own context left. All of it is what
+reset and how old the reading is; and its own context left.
+
+Both MCP servers leave account labels out of status. The default skips
+routine progress and completion reports, PRs, per-Fin models and spend by
+role. Pass `detail: true` for those fields, every Fin, each Fin's spend
+and PR links. For one report use `agents_read` with the Fin's name.
+The host result and `mako agents status --json` keep their original fields.
+
+Status makes no call to a Fin. It counts a cloud Fin as `unconfirmed`
+when its cached working flag conflicts with a reading of zero running
+machines or a check could not reach its owner. When several listed Fins
+share that same explanation and no listed unconfirmed Fin differs, compact
+MCP status gives it once in `unconfirmedWhy`. Otherwise each has its own
+`why`. Detailed status keeps each reason and last report on its row.
+A report can arrive before its turn ends, and a machine count identifies
+no particular turn. Neither releases a slot in `room.tree`. A passive
+`agents_list` can confirm work or its end once the owner is available.
+A fresh message supersedes an earlier failed check.
+
+In both compact and detailed status, `actions.total` counts open follow-ups
+from its Fins and those entrusted to it, even after a Fin finishes. Each
+report counts once. Pass `actions.oldest.agents_read` to `agents_read` to see
+the oldest one. The source can read the exact report. A custodian sees the
+action in its own inbox without gaining access to the source conversation.
+With no open follow-ups the `actions` field is absent.
+
+Spend and usage come from what
 memory holds: a conversation's measured turns (`conversationBuckets`, the
 composer meter's sums by model) or, out of memory, its harness's own session
 totals, else it's counted `unread` and never read in; an account's last good
@@ -1473,7 +1620,7 @@ goes (`ThreadStore.releaseEdge`), so it's a Thread of its own in every device's 
 child, `childThread`, and the Apex's row its Fin), its Apex hears it left (`releasedNote`) and its turns no longer
 reach it; the router doesn't offer it as Part of that Apex again, and the toast's Undo moves it back.
 `test-apexes.ts` holds the rules, and `prove-apex-adopt.ts` all of it on a real host in a scratch home, OpenCode answered by the scripted model.
-Rules come in layers (`RULE_LAYERS`): you everywhere, you in this folder, the folder (`<user root>/rule-layers.json`),
+Rules come in layers (`RULE_LAYERS`): you everywhere, you in this folder, the folder (the current [rule file](agent-abilities.md#5-rules-and-memory-follow-the-account)),
 the Apex's own and its Fins' (a Fin reads its Apex's Fin rules each turn, never the Apex's own); the person's rules
 for every Fin, every Thread that starts Fins and every Apex stay their own lines. Each layer is a standing line of Mako's note (`ruleLayerLines`,
 merged in `Agents.ruleLines`), said whole once and again only when it changes, within `RULES_BUDGET_CHARS`, the most
@@ -1505,8 +1652,13 @@ listed. The person's layers and lessons follow the account (`RulesAccount`, `too
 ten-minute look with skills and MCP servers, never on a turn's path): a project is named by its repository
 (`@mako/protocol/account-rules`, `projectKey`), so a clone at another path or on another Mac reads the same; each
 entry the later edit wins, a removal stays one, and a folder with no GitHub remote keeps its own here
-(`rules-account.json` keeps what this Mac and the account last agreed on, and each folder's project). The person's own
-instruction files (each harness's for every project, `HarnessConcepts.instructions.user`) reach cloud Threads only once
+(`rules-account.json` keeps what this Mac and the account last agreed on, and each folder's project).
+Each time the host checks those bindings, `Apexes.ruleFolders` keeps every path named by a rule or lesson. It
+looks up local Sessions in the worktree index and adds the first path to each remaining project folder. It resolves
+each distinct spelling once per check, so many Fins can share a project without repeating filesystem calls. The
+next check reads the worktrees, folder identities and Git remotes afresh in case a folder changed hands.
+
+The person's own instruction files (each harness's for every project, `HarnessConcepts.instructions.user`) reach cloud Threads only once
 they turn on Settings › Rules & skills's "Your instruction files in the cloud": a move or a Fin carries them (`home/`), and the
 account keeps the same set, sealed under a key of the account, for Threads started in the cloud
 (`@mako/protocol/account-home`, `CloudGlobalInstructions.sync`). The Mac sends it only when its digest changed, at a
@@ -1841,9 +1993,10 @@ and Provide writes each straight to the account by that repository or the Thread
 (`VariablePut`, sealed in its vault as Settings' are): the desk through its host
 (`mako:variables-put`, which prints the value at once), a browser and the phone
 under their own sign-in (`setVariablesWriter`, the gateway's `PUT /variables`).
-Only then is the ask allowed, whose answer carries no value. The allow checks each
-name is set, turns the project on here when it wasn't, and has the conversation's
-provider start again on the Thread's values before its next message
+Only then is the ask allowed. Its answer carries no value. The host checks the original
+repository and each name. The permission to use project variables on a device
+stays as the person set it in Settings. If enabled, the conversation's
+provider starts again on the Thread's values before its next message
 (`LiveConversations.refreshEnvironment`: an idle provider closes and wakes for the
 note, never on the values its last start kept for a quick wake; one holding a
 background task or a subagent, or a harness that can't reopen its session, keeps
@@ -1925,10 +2078,24 @@ provably gone: its lock is free and, on Linux, its pid is no longer the
 process that started then. A capture still running, in this process or
 another, keeps its chunks; one that finds a held chunk such an intent
 stored, or a sweep found unnamed, claims it in the transaction that finds
-it, so the drop, which reads the versions without the lock and judges under
-it, never takes a chunk named meanwhile, and what a capture found held
-earlier meets the drop generation (`RecordStore.slice`). `tsx
-scripts/records.ts orphans` shows, read only, each unnamed chunk's bytes,
+it. A capture that found a chunk held earlier checks the drop generation
+before continuing (`RecordStore.slice`).
+
+The repack checks up to 1,024 candidates at a time. It reads versions
+and stages each page outside the write lock. Under the lock, it checks
+SQLite's `data_version` and judges the page again if another connection
+committed a change, including a new claim. Each drop records where to
+scrub the deleted bytes and raises the generation in the same commit.
+Between pages it releases the writer and yields to
+captures. An import can name a held chunk without claiming it, so a new
+version makes the repack read the versions again once. Further changes
+or a new capture still writing between pages leave the rest for the
+next pass. Only a completed pass clears abandoned intents and records
+the sweep time. After an interruption the next pass can finish the
+remaining drops and scrub the entries already committed. It clears the
+scrub list in pages after syncing the packs.
+
+`tsx scripts/records.ts orphans` shows, read only, each unnamed chunk's bytes,
 intent and why the next repack drops it or not, each intent's owner, and
 the packs' dead space; `records.ts repack` says what it dropped (`--sweep`
 sweeps now). Then it trims the newest pack, which compaction never
@@ -1940,8 +2107,9 @@ finishes it the next time. `test/record-orphans.mjs` kills captures (SIGKILL, in
 processes of their own) at each step of their writes and repacks at each
 of theirs (the trim included), and `npm run bench:orphans -- --store <a bench:backfill --keep
 store>` measures it: on 380,000 chunks (840 MiB of packs) a sweep reads
-every version in 1.2 s without the lock, and dropping 3,300 chunks a killed
-capture and deleted sessions left held the store's turn 42 ms. It lays out quiet sessions that live capture scattered, several to a pack. It
+every version in 1.2 s without the lock. Before paging, dropping 3,300 chunks
+a killed capture and deleted sessions left held the store's turn 42 ms.
+It lays out quiet sessions that live capture scattered, several to a pack. It
 compacts packs under half live. Copies go to temporary files and the index
 switches in short turns, so a crash at any step loses nothing. `tsx
 scripts/records.ts backfill` compares the rail with the store's stamps and
@@ -2386,9 +2554,13 @@ one Mako's log has stopped, failed or uncertain, `cutOffRequests`).
 A copy the journal keeps is a row per entry (`base_entries`), written by
 identity: a history read again keeps the objects of the entries that say the
 same (`sharedEntries`), so a turn writes, weighs and holds only what it
-added. While the journal keeps no copy its rows stay, written ahead between
-other work (`stageBase`, `writeAhead`), so the next turn names them without
-writing them; the compaction drops them once the journal closes.
+added. Reading a covered history back from its source still advances the view
+and checks the record. It leaves no new rows to reclaim on close. A queued
+turn or switch starts writing the rows in slices (`stageBase`, `writeAhead`)
+so the turn can name them without writing them all at once. A native refresh
+that needs a new copy does the same and checks that the conversation
+hasn't changed during the write. Existing rows stay available while the
+journal is open. Compaction drops the ones no longer named once it closes.
 `npm run bench:live-read` fails if reading a huge conversation holds the
 event loop. A journal read in a slice at a time (`LiveRecords.loadSliced`, as a
 window or a notice reads a conversation not in memory) has its rows read
@@ -2405,9 +2577,20 @@ opened. It parses the metadata and requests, a slice at a time, and the
 blocks a page shows, by index; SQLite counts the turns and requests before
 a page. The conversation is read in only when something acts on it, which
 lets its cold views go (`historyLoaded`), and what they hold counts in the
-conversations' memory budget (`historyHeld`). One its last host left
-running or sending, or that keeps a base (`baseSource` or a copy), is read
-in as before (`LiveRecords.cold`). On copies of ten Fins' journals (22 to
+conversations' memory budget (`historyHeld`). A journal left running or
+sending, or one that keeps its own copy of the history, needs a resident
+(`LiveRecords.cold`). A passive reader can also read a settled Session whose
+single native record covers the entire stream. The owner merges the complete
+record with the covered blocks in slices, keeping the result in the existing
+view budget. Concurrent readers share the opening. Each repeat checks the
+journal and its write-ahead log, asks for the current record and roster,
+and checks the placement. A new native checkpoint or decoder takes the
+normal refresh path. Without a checkpoint the owner compares a fresh merge.
+A foreground open, recovery, fork or hand-off still gets the resident it
+needs. This avoids staging rows just to delete them and compact the file on
+each passive read (`test-merged-history.ts`).
+
+On copies of ten Fins' journals (22 to
 122 MB) the first reads took 2.4 s in all against 7.8 s, a 122 MB one's
 0.6 s against 1.8 s, and the host's RSS peaked at 0.9 GB against 1.6 GB
 (`test-cold-history.ts`). A history read from its session whose
@@ -2426,9 +2609,13 @@ reports) on a scratch host.
 
 The host doesn't hold a conversation's history whole, running or not: its
 finished entries are paged (`packages/host/src/conversations/paged-entries.ts`).
-The journal holds every live block as a row and, while the conversation is
-open, every entry of its history (`base_entries`, kept or written ahead), so
-a paged entry keeps its short fields (type, id, request, status, a call's
+The journal holds every live block as a row and each entry of a history
+it needs to keep (`base_entries`, kept or written ahead). For a restored
+history with no rows, only a sweep that reaches long fields opens an
+anonymous SQLite database with a small page cache. Those entries read from
+it until the journal commits their rows or the last paged entry goes. This
+keeps the same memory budget without expanding the journal on a read.
+A paged entry keeps its short fields (type, id, request, status, a call's
 name, a stream's or record's place) and reads its long ones back from its
 row when something reads them. It is still an entry: JSON, spreads, deep
 equality and every reader see what they saw, so nothing that reads history
@@ -2550,15 +2737,88 @@ range that reaches it. It gives way to the host every 64 turns and between
 Sessions. On 420 turns (4.6M characters) the newest took 45 ms, the loop held
 15 ms at most, nothing read in (`test-history-search-cold.ts`).
 
+A conversation chip or a Fin's `context` may travel to another computer.
+Each names the reference to pass as `thread` to `thread_history`. Use
+`turns` to see the Sessions available there and `export` to request a bundle
+there. The preparing host's absolute bundle path stays out of the item.
+The composer resolves a draft against the catalog again when it sends.
+An old prefetch cannot attach a record that disappeared or resolve a
+prefix that has become ambiguous.
+
+At read time `thread_history` checks the exact reference against the catalog
+past the rail's limit and the conversations' current and earlier bindings.
+A provider's distinct store identity takes precedence over a bare native ID.
+Conflicting Sessions, a missing tab and a record replaced at the same path
+do not select another history. A resume path alone grants no history.
+
+A live tool input or output may end in a marker naming an attachment.
+`thread_history` pages just the retained preview, labels it partial and
+points to the surrounding turn. A marker and a filename cannot prove
+ownership of the original bytes. A shortened native page can still be
+expanded by the catalog when the record, entry and output head agree.
+
+A transcript note gives the Session's position among the Thread's tabs
+when known. The preparing host checks its own store even when it reuses
+the same transcript file. It reports its record of the owner, whether it
+has a worktree registered for the Thread, and up to three completed
+handoffs that included that Session, in generation order. A host may have
+seen only part of the moves. Those facts neither place an individual turn
+nor establish that a checkout, a retained artifact or scratch still exists.
+The latest working directory is omitted from the handoff transcript header.
+
+For newer requests, `thread_history read` can also show the dispatch host.
+At the driver’s send gate the journal records the executing host’s kind
+and system alongside the delivery attempt’s Session and owner generation.
+Submission proves only that the host reached that gate. Acceptance is a
+separate receipt. Neither identifies the producer of a file. A fresh attempt
+gets its own evidence. Steers share the opening turn’s heading.
+
+A read joins a unique prompt to its retained block and request in that
+Session, including blocks merged into a native checkpoint. Inherited turns,
+older journals and arrivals carrying native records alone have unknown
+dispatch. Explicitly reading one accepted device turn can match this
+signed-in device using a Session-scoped digest. For a different device
+the host checks only matching file grants through the project history
+permission reader, under the caller’s Thread or Apex. It drops the hint
+if pairing, account, trust or caller ownership changes during the check.
+The hint identifies a possible place to investigate. It grants no file
+access. The lookup never lists, contacts or wakes devices. Default reads,
+ranges, searches and turns without a verifiable reference skip the check.
+
+The optional journal field `nativeDelivery.origin` needs no protocol version
+change. Older readers can discard it and new readers tolerate its absence.
+The move protocol still carries no dispatch history with native records.
+
 Mako never writes a session a harness didn't. A conversation goes on in
 another harness as a new real session of that harness, whose first turn
 carries a short note (`transcriptNote`) pointing at the conversation's
 transcript, then the person's message; the operation decides, and there is
 no setting. A switch back resumes the harness's own session with the turns
 since; a fork into the same harness is that harness's own fork, and a
-harness without one declares `fork: { kind: "transcript" }`. The transcript
-is written once, by `@mako/sessions/transcript-builder`, for a switch, a
-fork, an `@thread` reference and a copy alike: an index of every turn (each message
+harness without one declares `fork: { kind: "transcript" }`.
+
+For a switch, transcript fork or merge back, `prepareLiveContext` writes a
+chronological excerpt of at most 24 KiB. It gives the first and latest
+requests, the latest steer and answer, decisions, plans and recent tool
+outcomes priority. Selection uses the captured history, including the
+replacement base after a rewind. A return to a binding counts earlier
+entries for numbering alone. Drafts and waiting rows stay separate.
+When a crash leaves a submitted prompt without a receipt, the excerpt
+labels its delivery unknown. The destination receives its new message once,
+with its own attachments. The target's catalog determines which model
+options carry over, and its modes are checked before the switch commits.
+
+The excerpt marks gaps, clipped fields and incomplete captures. It omits
+thinking, raw records, tool inputs, attached context and attachment bytes.
+It masks held values and screens selected text for credentials before
+clipping. It never opens other histories or child files. To check a source,
+use `thread_history` with the source Session and turn where access permits.
+An incomplete capture may have different numbering, so search by the quoted
+words first. `scripts/test-handoff-transcript.ts` covers selection and limits.
+
+Explicit exports and `@thread` references keep the full transcript. Both
+formats use the same digest and writer in `@mako/sessions/transcript-builder`.
+The full file has an index of every turn (each message
 sent into a turn while the agent worked listed under it, by ref and line,
 the latest 24), then the turns newest first, a payload past `PAYLOAD_LIMITS` moved whole to
 `payloads/` with its size and first lines in its place. Nothing is cut. The
@@ -2593,7 +2853,10 @@ the window pairs them (`scripts/decode-compare.ts`). Pairs under
 same session wrote, and each known difference with its reason;
 `test:decoders` fails on any other. `npm run harness:decode-pairs -- grok
 --write` records them from the real CLI, sealed against
-`scripts/scripted-model.ts`, so no account is used. What only the harness's
+`scripts/scripted-model.ts`, so no account is used. Before keeping a pair,
+the recorder replaces its temporary paths in both filenames and contents.
+This includes Claude Code's project folders, where every non-alphanumeric
+character in the path becomes a dash. What only the harness's
 own model drives (a turn it starts after its background work settles) is
 recorded from a real session (`scripts/probe-provider-turn.mjs`, with
 `--scratch <dir>` in a scratch home holding the harness's sign-in without
@@ -2609,7 +2872,11 @@ something other than what it streamed. ACP captures mark where Mako sent a
 prompt (`prompted`), because the wire doesn't echo it and the reducer scopes
 plans and tool ids to the turn; a turn the harness opened carries the cause
 the host drew for it (`prompted` with `turn`), and a marker the host drew
-from its observers is `drawn`, so a replay draws both where live did. Where
+from its observers is `drawn`, so a replay draws both where live did.
+The recorder checks for an unanswered `session/prompt` at each ACP line.
+Antigravity can send a subagent's answer and the prompt reply in one read.
+Output before that reply still belongs to the prompt. Only output after it
+can ask the store whether the harness started another turn. Where
 Mako closed the session is `closed`: what the harness sends as it shuts down
 reaches no view, so a replay stops there. When the wire leaves out what the store
 keeps, the driver reads the store at a point the wire is known complete and
@@ -2902,3 +3169,65 @@ its open files are listed under `node`. Store writes are seeded from
 `updatedAt` at boot so the first paint after a restart is right.
 `scripts/test-thread-activity.ts` covers the promotion, settle, and identity
 rules.
+
+## Starting a Fin only with evidence
+
+Use `agents_start.after` for finish order. Add `requires` when a specific
+receipt must also exist. Every named Fin must finish successfully and every
+requirement must hold together. Both fields work in the same start. This
+example starts the release notes once the reviewer's exact question has been
+answered with “Ship” by the person and the publisher's change has merged.
+
+```json
+{
+  "name": "release-notes",
+  "brief": { "objective": "Write the release notes for this change." },
+  "clientKey": "notes-14",
+  "requires": [
+    { "fin": "review", "kind": "decision", "report": "report:<child>:release", "option": "Ship", "by": "person" },
+    { "fin": "publish", "kind": "merge", "url": "https://github.com/example/repo/pull/14", "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+  ]
+}
+```
+
+Use the real report ID and option label from `agents_read`. The decision
+maker is `person` or `apex`. Mako keeps a selected option on its exact answer
+receipt and waits for delivery. The person picks the option in the desk.
+The Apex passes the exact `ask` ID and option label to `agents_answer`.
+Free text in the desk (even when it repeats the label),
+a different question, a superseded report or an old receipt without a
+recorded selection cannot release the start.
+
+For artifacts, use `{"fin":"build","kind":"commit","revision":"<40 lowercase hex digits>"}`
+or `{"fin":"build","kind":"file","ref":"summary.json","sha256":"<64 lowercase hex digits>"}`.
+The producing Fin must include the matching commit ref or file ref and digest
+on one artifact in its final explicit done report. These are the producer's
+structured declarations. The scheduler never opens a reported path or reads
+a checkout to verify its bytes. For a merge, that report must include a
+`pull-request` artifact with the exact canonical public GitHub URL. The
+existing GitHub watcher shares one read per repository and pull number. It
+checks URL, head and merged state together, and checks again after restart.
+A passing check, a commit on the base branch or a message saying “merged”
+doesn't count.
+
+Each requirement names an existing local child by name or Thread ID. Mako
+binds the ID at admission, so a replacement with the same name can't qualify.
+Queued placeholders, guessed future names and other devices are unavailable
+as evidence sources. This prevents a start depending on itself or forming a
+cycle. The consumer also starts locally. Use up to eight requirements and at
+most twenty entries including `after`.
+
+The queued row in Overview, `agents_status` and `agents_read` tells you what
+is missing. A local `agents_read` of the queued start returns its full
+`requires` list, including the exact question ID. Use `agents_stop` on the queued Fin to cancel. Repeat a start with
+the same key for the same receipt. To change the requirements, stop that
+queued start and use a fresh key. A failed or stopped prerequisite, an
+incompatible result, a closed pull request or exhausted read retries give
+the Thread that started it the reason to review and retry. A normal
+unfinished turn still waits for a result. The queue rereads evidence before
+launch, including after workspace preparation. See
+`scripts/test-fin-requirements.ts` and `scripts/test-shiver-requirements.ts` in `npm run test:turn-waits`.
+
+The MCP client prefixes the requested place with `requires:v1:` for a gated start.
+Only a host that retains the requirements removes the prefix. A host that drops
+unknown fields refuses the unrecognized place before it starts a Fin.

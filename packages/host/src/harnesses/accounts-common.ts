@@ -21,10 +21,12 @@ import { userInfo } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { JsonValue } from "../contracts/json.js"
-import { securityKeychain } from "../base/keychain.js"
+import { securityKeychain, type KeychainRead } from "../base/keychain.js"
+import { HostFailureError } from "../contracts/provider-failure.js"
 import { FileLocks } from "../base/file-lock.js"
 import { publishFile } from "../base/published-files.js"
 import { onMac } from "../base/platform.js"
+import { localWords } from "@mako/protocol/computer-words"
 const run = hostCommand
 
 const credentialSalt = randomBytes(32)
@@ -470,7 +472,20 @@ export function jwtClaims(token: string | undefined): JwtClaims {
   }
 }
 
-/** A harness's own keychain item, which trusts `security`: see `securityKeychain`. */
+/**
+ * What a sign-in read the keychain couldn't answer fails with. One it can't answer for now (locked, or a dialog any app
+ * left open holding it) is `keychain-locked`, which a message waits out and goes on from by itself (`RetryCause`
+ * "keychain"): on 2026-12-11 a Fin failed for good on twenty minutes of an unanswered dialog. One it refused is
+ * `keychain-denied`, said with the one thing that fixes it.
+ */
+export function keychainReadError(read: Extract<KeychainRead, { kind: "failed" }>): HostFailureError {
+  const cause = { operation: "read-native-credentials", reason: read.reason }
+  return read.unavailable
+    ? new HostFailureError("keychain-locked", localWords(`This Mac's keychain didn't answer for this login (${read.reason}): it's locked, or a keychain dialog is open. Mako tries again by itself.`), { cause })
+    : new HostFailureError("keychain-denied", localWords(`This Mac's keychain refused this login (${read.reason}). Send again, and when macOS asks, unlock the keychain or choose Always Allow.`), { cause })
+}
+
+/** A harness's own keychain item, which trusts `security`: see `securityKeychain`. Required, a failed read throws `keychainReadError`. */
 export async function readKeychain(
   service: string,
   account?: string,
@@ -479,10 +494,7 @@ export async function readKeychain(
   if (!onMac()) return null
   const read = await securityKeychain().read({ service, account: account || undefined })
   if (read.kind === "found") return read.value.trim() || null
-  if (read.kind === "failed" && failurePolicy === "required")
-    throw new Error("Could not read macOS Keychain. Unlock it and allow access before using this login.", {
-      cause: { operation: "read-native-credentials", reason: read.reason },
-    })
+  if (read.kind === "failed" && failurePolicy === "required") throw keychainReadError(read)
   return null
 }
 

@@ -10,7 +10,7 @@ import { z } from "zod"
 import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
 import { DeviceAccess } from "@mako/host/control/device-access"
 import { cutFile, TransferStore } from "@mako/host/control/device-transfer"
-import { machineDeviceReach } from "@mako/host/control/machine-devices"
+import { machineDeviceReach, reconcileDeviceCalls } from "@mako/host/control/machine-devices"
 import { RemoteControl, RemoteControlHost, type RemoteSessions } from "@mako/host/control/remote-control"
 
 /**
@@ -63,6 +63,31 @@ try {
   }
   console.log("pieces: cut by content, an insert and an edit change a few")
 
+  // Validate the entire tree and stage every changed file before replacing any originals.
+  {
+    const dest = join(root, "checked")
+    mkdirSync(dest)
+    const store = new TransferStore(join(root, "checked-pieces"))
+    const file = join(dest, "first")
+    writeFileSync(file, "first")
+    writeFileSync(join(dest, "second"), "second")
+    const { entries } = await store.manifest(dest)
+    const swapped = entries.map((entry) => ({ ...entry, path: entry.path === "first" ? "second" : "first" }))
+    await store.assemble(dest, swapped, false)
+    assert.equal(readFileSync(file, "utf8"), "second")
+    assert.equal(readFileSync(join(dest, "second"), "utf8"), "first")
+    const fresh = await store.manifest(dest)
+    const original = fresh.entries.find((entry) => entry.kind === "file" && entry.path === "second")
+    assert.ok(original?.kind === "file")
+    await assert.rejects(store.assemble(dest, [{ ...original, path: "first" }, { ...original, pieces: [["0".repeat(64), original.size]] }], true), /Missing or damaged/)
+    assert.equal(readFileSync(file, "utf8"), "second", "a missing piece leaves the whole destination alone")
+    assert.deepEqual(readdirSync(dest).sort(), ["first", "second"])
+    await assert.rejects(store.assemble(dest, [{ ...original, path: "A" }, { ...original, path: "a" }], false), /Two transfer entries/)
+    await assert.rejects(store.assemble(dest, [{ ...original, path: "NUL.txt" }], false), /portable/)
+    await assert.rejects(store.assemble(dest, [{ kind: "link", path: "link", target: ".." }], true), /leaves/)
+    await assert.rejects(store.assemble(dest, [{ ...original, size: original.size + 1 }], false), /file size/)
+  }
+
   // ── The Mac: its host, its store, its switch and audit.
   const macRoot = join(root, "mac")
   mkdirSync(macRoot, { recursive: true })
@@ -75,8 +100,23 @@ try {
   }
   const mac = new RemoteControlHost(sessions, () => "Mac", { store: new TransferStore(join(macRoot, "transfers")), access })
 
+  {
+    const file = join(macRoot, "scope")
+    writeFileSync(file, "one approved file")
+    const who = { thread: "scope", label: "Scope", tier: "full" as const }
+    const scoped = new RemoteControlHost(sessions, () => "Mac", { store: new TransferStore(join(root, "scoped")) })
+    const run = (command: JsonObject) => scoped.run("cloud:scope", who, command, new AbortController().signal)
+    await run({ action: "xfer-manifest", path: file })
+    const hash = (await cutFile(file))[0]![0]
+    await run({ action: "xfer-get", hashes: [hash] })
+    await assert.rejects(run({ action: "xfer-get", hashes: ["0".repeat(64)] }), /isn't one/)
+    await assert.rejects(run({ action: "xfer-put", pieces: [[hash, ""]] }), /isn't one/)
+    scoped.close()
+  }
+
   // ── The account: the Mac's devices, and each operation relayed to the Mac as the account's call for one cloud Thread.
   let relayed = 0
+  const lookups: string[] = []
   const account = createServer((request, response) => {
     const answer = (status: number, value: JsonValue | DeviceControlAnswer) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value))
     if (request.headers.authorization !== "Bearer machine-credential") return answer(401, { title: "no" })
@@ -88,6 +128,11 @@ try {
       request.on("end", () => {
         relayed += 1
         const call = DeviceControlCallSchema.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")))
+        if (call.command.action === "device-receipt") {
+          lookups.push(String(call.command.id))
+          if (lookups.length === 1) return answer(200, { ok: true, value: { state: "answered" } })
+          return answer(200, { ok: false, reason: "lost" })
+        }
         mac.run("cloud:cloud-thread-1", call.caller, Answer.parse(call.command), AbortSignal.timeout(60_000)).then(
           (value: JsonValue) => answer(200, { ok: true, value } satisfies DeviceControlAnswer),
           (error: Error) => answer(200, { ok: false, reason: "failed", why: error.message } satisfies DeviceControlAnswer),
@@ -265,6 +310,14 @@ try {
   }
   console.log("the SDK: run follows a command's output; pull, push and forward are a device's")
 
+  const receipts = ["a", "b", "c"].map((letter) => ({
+    id: letter.repeat(43), device: "mac-id", action: "exec" as const, state: letter === "c" ? "answered" as const : "unknown" as const,
+  }))
+  const beforeRestore = relayed
+  const reconciled = await reconcileDeviceCalls({ gatewayUrl: `http://127.0.0.1:${accountPort}`, machine: "m-1", credential: "machine-credential" }, "thread-1", receipts)
+  assert.equal(relayed, beforeRestore + 2)
+  assert.deepEqual(lookups.sort(), ["a".repeat(43), "b".repeat(43)])
+  assert.equal(reconciled.filter((each) => each.state === "answered").length, 2, "a missing answer remains unknown")
   console.log(`${relayed} operations relayed through the account`)
   mac.close()
   machine.close()

@@ -57,6 +57,7 @@ import { spareInstaller } from "./spare-install.js"
 import { isSpareCheckout } from "./worktree-carry.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { AppKeySchema, type AppKey } from "../contracts/thread-environments.js"
+import { pathInside } from "../contracts/worktree-paths.js"
 import { worktreeCheckout, type WorktreeSummary } from "../contracts/thread-worktrees.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { listExternalEditors, openInExternalEditor } from "./editors.js"
@@ -84,22 +85,26 @@ export { ArtifactPreviews, type ProviderArtifactPreview } from "./artifact-previ
 export { Automations, AutomationNotStartedError, automationUsageOf, automationUuid, decisionNote, gateContext, type AutomationLaunch, type AutomationScheduler, type AutomationThreadReading, type AutomationsDeps, type RunWhenJudge, type ThreadDraftSource } from "./automations.js"
 export { AutomationStore } from "./automation-store.js"
 export { AutomationCloud, type AutomationCloudApi } from "./automation-cloud.js"
-export { planAutomationStart, standingTarget, type AutomationStartInput, type AutomationStartPorts, type StandingSession } from "./automation-start.js"
+export { planAutomationStart, reserveStanding, standingTarget, type AutomationStartInput, type AutomationStartPorts, type StandingSession } from "./automation-start.js"
 export { parseAutomationFile, readAutomationFile } from "./automation-file.js"
 export { UserAutomations, type UserAutomationReading } from "./user-automations.js"
 export { FIX_CHECKS, SHIPPED_DEFAULTS, SHIPPED_GATES, shippedWidens } from "./automation-defaults.js"
 export { PullChecks, PULL_CHECKS_EVERY_MS, reportOf, pullRepository, threadNow } from "./pull-checks.js"
-export { printedLooseEnds, readLooseEnds, type LooseEnd, type LooseEndsReading } from "./loose-ends.js"
-export { ghLooseEndsGitHub } from "./loose-ends-github.js"
-export { readFriction, readCorrections } from "./agent-friction.js"
+export type { LooseEnd, LooseEndsInput, LooseEndsReading, PrintedLooseEnds } from "./loose-ends.js"
+import type { LooseEndsInput, LooseEndsReading, PrintedLooseEnds } from "./loose-ends.js"
+export type { FrictionReading } from "./agent-friction.js"
+import type { FrictionReading } from "./agent-friction.js"
+export type { MemoryTidyReading } from "./memory-tidy.js"
+import type { MemoryTidyReading } from "./memory-tidy.js"
 export { checkoutConversations } from "./checkout-conversations.js"
 export { WorkspaceClients } from "./clients.js"
-export { applyMoveCheckpoint, captureMoveCheckpoint, MoveCheckpointError, readBlobs, verifyMoveCheckpoint, type CapturedBefore, type CaptureScreen, type CheckpointTrees, type ScreenedBlob } from "./move-checkpoint.js"
+export { verifyReturningWorktree, createMoveWorktree, CreatedCheckoutSchema, initialCheckout, type CreatedCheckout, type BeforeReplacement, applyMoveCheckpoint, checkMoveBundle, prepareMoveCheckpoint, prepareProjectCheckpoints, type ProjectCheckpoint, captureMoveCheckpoint, MoveCheckpointError, readBlobs, verifyMoveCheckpoint, type CapturedBefore, type CaptureScreen, type CheckpointTrees, type ScreenedBlob } from "./move-checkpoint.js"
 export { CheckoutLeave, cloudHasAll, type LeaveLedger, type LeaveOutcome, type LeftRepository } from "./leave-checkout.js"
 export { captureThreadCheckpoint, threadFingerprint, ThreadCheckpointRefused, type ThreadCheckpoint, type ThreadCheckpointInput } from "./thread-checkpoint.js"
-export { captureCarry, cloneRepository, openCarry, placeOutside, placeProjectFiles, planOutsideReturn, readOutside, readProjectFiles, returnOutside, type CarriedNotes, type OpenedCarry, type OutsideCandidate, type OutsideReturned, type ProjectFiles } from "./move-carry.js"
-export { mergeReturned, sameCheckout, unchangedSince } from "./move-merge.js"
+export { captureCarry, cloneRepository, openCarry, placeOutside, checkProjectFiles, placeProjectFiles, planOutsideReturn, readOutside, readProjectFiles, returnOutside, type CarriedNotes, type OpenedCarry, type OutsideCandidate, type OutsideReturned, type ProjectFiles } from "./move-carry.js"
+export { sameCheckout, unchangedSince } from "./move-merge.js"
 export { ProjectMissingError, reattachWorktree } from "./worktree-reattach.js"
+export { carryError } from "./cloud-carry-read.js"
 export { CloudCarriedFiles, declareCarriedFilesMethods } from "./cloud-carried-files.js"
 export { CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions } from "./cloud-global-instructions.js"
 export { ProjectVariables, VariableAsks, MachineVariableAsks, declareProjectVariablesMethods, registerVariableTools, type VariableAsking, type VariablesStore } from "./project-variables.js"
@@ -108,14 +113,17 @@ export { projectRecipe, readProjectRecipe, recipePath, type ProjectRecipeRead } 
 export { failedWords, RecipeRefresh, runBaseSetup, type BaseSetup, type SetupRun } from "./setup-runs.js"
 export { declareEnvironmentSetupMethods, EnvironmentSetups } from "./environment-setup.js"
 export { declareCheckoutRefreshMethods, CheckoutRefreshes } from "./checkout-refresh.js"
+export { confinedRoots, secretPath } from "./confined-read.js"
 export { answeredElsewhere, ElsewhereBoards, openElsewhereWords, type ElsewhereFolder } from "./elsewhere.js"
 export { RemoteTerminals, parseRemoteTerminalId, remoteTerminalId } from "./remote-terminals.js"
 export type { Relocation, WorkspaceConversations } from "./conversations.js"
 export { readSignedFile, readWindowFile } from "./file-readers.js"
+export { fileIdentity, filePreviewUrl } from "./file-previews.js"
+export { openConfined } from "./confined-read.js"
 export type { FileOwner } from "./file-previews.js"
 export { OwnedFiles, ownerFileRead } from "./owned-files.js"
 export { MediaRenditions } from "./media-renditions.js"
-export { ConversationFiles } from "./files.js"
+export { ConversationFiles, MissingWorkspaceFile } from "./files.js"
 export type { AgentHost, TabServices } from "./agent-host.js"
 export type { HostPool } from "./pool.js"
 export { SnapshotBudget } from "./snapshot-budget.js"
@@ -240,6 +248,23 @@ export interface WorkspacesDeps {
   probes?: ProcessReader
   /** Brings a Thread's variables into this host's memory before its processes start (`ProjectVariables.prepare`). */
   variables?: (checkout: string, thread: ThreadId) => Promise<Record<string, string>>
+}
+
+/** Loose ends' gate (`loose-ends.ts`), reading GitHub too: loaded at its first run, not as the host starts. */
+export async function readLooseEndsGate(input: Omit<LooseEndsInput, "github">, refOf: (conversation: string) => string | undefined): Promise<{ reading: LooseEndsReading; printed: PrintedLooseEnds }> {
+  const [{ readLooseEnds, printedLooseEnds }, { ghLooseEndsGitHub }] = await Promise.all([import("./loose-ends.js"), import("./loose-ends-github.js")])
+  const reading = await readLooseEnds({ ...input, github: ghLooseEndsGitHub() })
+  return { reading, printed: printedLooseEnds(reading, refOf) }
+}
+
+/** Agent friction's gate (`agent-friction.ts`): loaded at its first run, not as the host starts. */
+export async function readFriction(dataRoot: string, since: number, until: number): Promise<FrictionReading> {
+  return (await import("./agent-friction.js")).readFriction(dataRoot, since, until)
+}
+
+/** Tidy memories' gate (`memory-tidy.ts`): loaded at its first run, not as the host starts. */
+export async function readMemoryTidy(userRoot: string): Promise<MemoryTidyReading> {
+  return (await import("./memory-tidy.js")).readMemoryTidy(userRoot)
 }
 
 export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
@@ -377,7 +402,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       const users = await deps.retirementUsers(path)
       for (const app of await processes.activeRead()) {
         const checkout = processes.checkoutOf(app.app)
-        if (!checkout || checkout === path || checkout.startsWith(`${path}/`)) users.push("a running app")
+        if (!checkout || pathInside(path, checkout)) users.push("a running app")
       }
       return users
     },
@@ -395,7 +420,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     },
     packagesRemoved: async (path) => {
       await processes?.forgetPrepared(path)
-      for (const row of store.worktrees()) if (row.path.startsWith(`${path}/`)) await processes?.forgetPrepared(row.path)
+      for (const row of store.worktrees()) if (row.path !== path && pathInside(path, row.path)) await processes?.forgetPrepared(row.path)
     },
   }) : null
   if (!deps.readOnly && shared && store) {
@@ -449,7 +474,8 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   const cold = worktrees && store && shared && retention && !deps.readOnly ? new ColdWorktrees({
     root: worktrees.root,
     worktrees: () => store.worktrees(),
-    hotDays: async () => (await retention.settings()).days,
+    settings: () => retention.settings(),
+    closedFinished: (thread) => closedFinished(store.edges().of(thread)),
     quietAt: (thread) => deps.scratchOwner?.(thread)?.quietAt,
     leadsOpenFins: (thread) => store.edges().children(thread).some((edge) => edge.closedAt === undefined),
     title: (thread) => store.thread(thread)?.title,
@@ -660,6 +686,7 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
       }
     },
     folder: (cwd, claim) => environments.forFolder(cwd, claim),
+    ...(deps.variables?.projects && { variables: deps.variables.projects }),
     processes,
     ...(deps.buildSlots && { buildSlots: deps.buildSlots }),
     ...(deps.leaseOf && { leaseOf: deps.leaseOf }),

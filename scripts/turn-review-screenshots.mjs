@@ -68,7 +68,7 @@ async function shoot() {
     for (const type of ["mousePressed", "mouseReleased"]) await page.debugger.sendCommand("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 })
   }
   const press = async (key, code = key) => {
-    await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: { j: 74, ArrowRight: 39, Escape: 27 }[key] })
+    await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: { j: 74, ArrowRight: 39, ArrowDown: 40, Escape: 27, Enter: 13 }[key] })
     await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key, code })
   }
   const capture = async (name, selector) => {
@@ -80,15 +80,17 @@ async function shoot() {
       : undefined
     await writeFile(join(out, name), (await capturedPage(page, box)).toPNG())
   }
-  /** The stream scrolled so `path`'s header is at its top. */
+  /** Bring the header to the top, or as close as the remaining lines allow. */
   const scrollTo = async (path) => {
     const done = await evaluate(`(async () => {
-      const scroller = [...document.querySelectorAll("[data-review-stream] *")].find((el) => el.scrollHeight > el.clientHeight + 10 && getComputedStyle(el).overflowY === "auto")
       for (let i = 0; i < 80; i++) {
+        const scroller = [...document.querySelectorAll("[data-review-stream] *")].find(el => getComputedStyle(el).overflowY === "auto")
+        if (!scroller) return false
         const header = document.querySelector(${JSON.stringify(`[data-review-file="${path}"]`)})
         if (header) {
           const top = header.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-          if (Math.abs(top) < 2) return true
+          const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 1
+          if (Math.abs(top) < 2 || (atEnd && top >= 0 && top + header.clientHeight <= scroller.clientHeight)) return true
           scroller.scrollTop += top
         } else scroller.scrollTop += 300
         await new Promise((resolve) => setTimeout(resolve, 60))
@@ -100,9 +102,14 @@ async function shoot() {
   const writers = () => evaluate(`[...document.querySelectorAll("[data-review-stream] [data-writer]")].map((el) => [el.dataset.writer, el.textContent])`)
   for (const theme of ["dark", "light"]) {
     nativeTheme.themeSource = theme
-    await window.loadURL(`${process.env.MAKO_TURN_URL}?theme=${theme}`)
+    await window.loadURL(`${process.env.MAKO_TURN_URL}?theme=${theme}&holdWriters`)
     await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false })
     await until(`document.querySelectorAll("[data-review-file]").length >= 2 && document.querySelector("[data-turn-bar]")`, "the turn's files")
+
+    const viewed = '[data-review-file="docs/networking.md"] input'
+    await until(`Boolean(document.querySelector('${viewed}'))`, "the shared documentation file")
+    await click(viewed)
+    await until(`document.querySelector('${viewed}').checked`, "Viewed while writers are pending")
 
     // The scope menu: every turn of the conversation that changed files here.
     await pointer("[data-changes] button[aria-label^='Showing: Turn']")
@@ -117,12 +124,50 @@ async function shoot() {
 
     // The fetch helper, where the person and another thread wrote inside the turn's span.
     await scrollTo("src/net/fetch-retry.ts")
+    const writer = '[data-review-file="src/net/fetch-retry.ts"] [data-review-writers] button'
+    const line = `[...document.querySelectorAll("diffs-container")].flatMap(node => [...node.shadowRoot.querySelectorAll("[data-line]")]).find(el => el.textContent.includes("TIMEOUT_MS = 15_000"))`
+    await until(`Boolean(${line})`, "the changed text while attribution is pending")
+    await evaluate("document.fonts.ready")
+    await evaluate("document.querySelector('[data-review-stream]').focus()")
+    await press("ArrowDown")
+    const selected = `[...document.querySelectorAll("diffs-container")].flatMap(node => [...node.shadowRoot.querySelectorAll("[data-line][data-selected-line]")]).map(el => el.textContent)`
+    await until(`(${selected}).length > 0`, "a selectable diff before its writers")
+    // An unfinished comment is already on the selected lines before attribution answers.
+    await press("Enter")
+    const editor = "document.querySelector('[data-review-stream] [data-line-comment] input')"
+    await until(`${editor} === document.activeElement`, "the selected lines' field takes focus")
+    await page.debugger.sendCommand("Input.insertText", { text: "Keep my selection" })
+    await evaluate(`${editor}.setSelectionRange(5, 7, 'backward')`)
+    const draft = () => evaluate(`(() => {
+      const field = ${editor}
+      return [field?.value, field?.selectionStart, field?.selectionEnd, field?.selectionDirection, document.activeElement === field]
+    })()`)
+    const expectedDraft = ["Keep my selection", 5, 7, "backward", true]
+    await until(`${editor}?.selectionDirection === 'backward'`, "a backward selection")
+    assert.deepEqual(await draft(), expectedDraft)
+    const selection = await evaluate(selected)
+    const y = await evaluate(`(${line}).getBoundingClientRect().top`)
+    await evaluate("window.dispatchEvent(new Event('release-writers'))")
+    await until(`Boolean(document.querySelector(${JSON.stringify(writer)}))`, "a control for the shared file")
+    assert.deepEqual(await evaluate(selected), selection)
+    assert.ok(Math.abs(await evaluate(`(${line}).getBoundingClientRect().top`) - y) <= 1, "late writers leave code in place")
+    assert.deepEqual(await draft(), expectedDraft, "late attribution leaves the draft and selection focused")
+    // The usual full-window capture blurs the active field. Keep the selection for the picture and Escape.
+    await writeFile(join(out, `attr-review-turn-draft-${theme}.png`), (await capturedPage(page)).toPNG())
+    await press("Escape")
+    await until(`!${editor}`, "Escape lets the selected lines go")
+    await click(writer)
     await until(`[...document.querySelectorAll("[data-review-stream] [data-writer]")].some((el) => el.dataset.writer === "person")`, "the writers' rows")
     const rows = await writers()
     assert.ok(rows.some(([writer, words]) => writer === "other" && words.includes("Move logging under telemetry")), JSON.stringify(rows))
     assert.ok(rows.some(([writer, words]) => writer === "person" && words.includes("You")), JSON.stringify(rows))
     assert.ok(rows.some(([writer]) => writer === "turn"), JSON.stringify(rows))
     await capture(`attr-review-turn-writers-${theme}.png`)
+
+    await evaluate(`[...document.querySelectorAll("[data-review-stream] *")].find(el => el.scrollHeight > el.clientHeight + 10 && getComputedStyle(el).overflowY === "auto").scrollTop = 0`)
+    await until(`Boolean(document.querySelector('${viewed}'))`, "the first file mounted again")
+    assert.ok(await evaluate(`document.querySelector('${viewed}').checked`), "writer metadata leaves Viewed checked")
+    await click(viewed)
 
     // Only this thread's lines: no writer rows, others' lines are context.
     await click("[data-turn-bar] [role=switch]")

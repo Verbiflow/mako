@@ -56,8 +56,10 @@ export function accountNotices(link: () => NoticeLink | null, fetching: typeof f
  * while its runtime's link last agreed that the account holds notices; signed out, or in a build with no cloud, it
  * isn't, and nothing is posted or asked.
  */
-export function deviceTree(account: () => Pick<CloudAccount, "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "carriesTree"> | undefined): TreeAccount {
+export function deviceTree(account: () => Pick<CloudAccount, "holdsTreeNotices" | "postTreeNotice" | "treeEdge" | "treeEvidence" | "carriesTree" | "accountId"> | undefined, consent?: { load(): Promise<void>; allowed(): boolean }): TreeAccount {
   return {
+    loadConsent: consent?.load,
+    source: () => consent?.allowed() && account()?.carriesTree?.(true) ? account()?.accountId?.() : undefined,
     open: () => account()?.holdsTreeNotices?.() === true,
     carries: () => account()?.carriesTree?.() === true,
     post: async (body): Promise<NoticePosted> => {
@@ -70,6 +72,13 @@ export function deviceTree(account: () => Pick<CloudAccount, "holdsTreeNotices" 
         // The failure's own words, which name the network, the deadline or the account's refusal and never what was sent.
         return { kind: "failed", why: errorMessage({ error }) }
       }
+    },
+    evidence: async (ask) => {
+      const cloud = account()
+      const id = cloud?.accountId?.()
+      if (!cloud?.treeEvidence || !id) return null
+      const proof = await cloud.treeEvidence(ask)
+      return id === account()?.accountId?.() ? proof : null
     },
     edge: async (ask) => (await account()?.treeEdge?.(ask)) ?? "unserved",
   }

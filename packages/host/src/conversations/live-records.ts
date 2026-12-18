@@ -19,10 +19,11 @@ import type { Entry } from "@mako/sessions/entries"
 import { inSlices, StepsStopped } from "@mako/sessions/slices"
 import { closeCutOffCalls, recordCutOffCalls } from "./interrupted-turn.js"
 import { clearAutoContinue } from "./live-auto-continue.js"
+import { uncertainPaging } from "./peer-history-prefix.js"
 import { JournalReaders } from "./journal-readers.js"
-import { cutLast } from "../contracts/turn-continuation.js"
+import { cutLast, strandedTurn } from "../contracts/turn-continuation.js"
 import { JournalWriter } from "./journal-writer.js"
-import { ColdJournal, LiveJournal, askedListing, journalIds, listJournal, storedFirstRequest, storedRequest, turnIndexWhole, type ListedJournal } from "./live-journal.js"
+import { ColdJournal, LiveJournal, askedListing, bindingMetadata, journalIds, listJournal, storedFirstRequest, storedQueue, storedRequest, turnIndexWhole, type ListedJournal } from "./live-journal.js"
 import { backfillMemory } from "./live-ledger.js"
 import { conversationControl, residentOf, type Dependencies, type Resident } from "./live-runtime.js"
 import { interruptRequests, requestTurnEnd } from "./live-settlement.js"
@@ -78,6 +79,7 @@ const HELD_SHOWN = 12
 
 /** What an unloaded conversation keeps that its journal does not. */
 interface Unloaded {
+  review?: { from: number; through: number }
   generation: number
   commands: LiveSnapshot["session"]["commands"]
   activityAt?: number
@@ -91,11 +93,12 @@ export interface RecordHooks {
   flush(resident: Resident): void
   storageFailed(resident: Resident, boundary: FailureBoundary): void
   /** A journal was read in; what it names but doesn't keep is read now (`LiveSources.readBase`). */
-  loaded(resident: Resident): void
+  loaded(resident: Resident, reviewed?: number): void
+  reviewed?(snapshot: LiveSnapshot): number | undefined
   /** Preserve recovery intent before healing a crash's journal; queued inputs still have their original provenance here. */
   recovered?(previous: LiveSnapshot, snapshot: LiveSnapshot): void
   /** Entries of the conversation were paged: whatever still holds them warm (a window's view) may hold the paged ones instead. */
-  paged?(id: string): void
+  paged?(id: string, unchanged?: LiveSnapshot): void
   /** The conversation was let go: what still holds its entries (a window's view) lets them go too. */
   released?(id: string): void
   /** A closed journal much of which is free, to compact (`JournalReclaims`). */
@@ -123,6 +126,12 @@ export interface ForkFacts {
  * holds its history.
  */
 export type ColdRefusal = { kind: "busy" } | { kind: "structural"; why: string; record?: { path: string; harness: string } }
+
+export interface ColdOptions {
+  releasing?: boolean
+  refused?: (why: ColdRefusal) => void
+  passive?: boolean
+}
 
 export type { ListedJournal } from "./live-journal.js"
 
@@ -160,6 +169,10 @@ export class LiveRecords {
   private readonly residents = new Map<string, Resident>()
   /** Conversations on disk only, as the listing has them. */
   private readonly recovered = new Map<string, LiveSummary>()
+  /** Kept with the cold line but never sent with it. A missing binding (null) differs from an unpinned one. */
+  private readonly pins = new WeakMap<LiveSummary, string | null>()
+  /** Activity stays on the host, separate from the time the person last sent a message. */
+  private readonly activity = new WeakMap<LiveSummary, number>()
   /** Conversations the host before this one left with a message waiting, paused or running, as `open` found them. */
   private readonly unsettled = new Set<string>()
   /**
@@ -167,6 +180,8 @@ export class LiveRecords {
    * for (`Agents.watchCut`), from each journal's summary and kept as each is let go, so starting reads none in for it.
    */
   private readonly cutAtRest = new Set<string>()
+  /** The exact request a cut report still describes. A cold line lasts only until its next load. */
+  private readonly stranded = new WeakMap<LiveSummary, string | null>()
   /** Conversations `sweep` let go this host life; `load` puts each back as it was. */
   private readonly unloaded = new Map<string, Unloaded>()
   /** Residents `unload` let go, so a continuation still holding one cannot write through it. */
@@ -231,22 +246,22 @@ export class LiveRecords {
         {
           const { found } = read
           if (found) {
-            const { ancestry, threadSession, unsettled, cut, ...summary } = found
+            const { ancestry, threadSession, unsettled, cut, nativeBindings, pin, lastMoved, ...summary } = found
             if (unsettled) this.unsettled.add(id)
             if (cut) this.cutAtRest.add(id)
             if (ancestry) this.forks.set(id, { parentId: ancestry.parentId, point: ancestry.point, createdAt: summary.createdAt, ...ancestry.firstRequest && { firstRequest: ancestry.firstRequest } })
-            dependencies.memory?.rememberBindings(id, summary.nativeBindings, summary.createdAt)
+            dependencies.memory?.rememberBindings(id, nativeBindings, summary.createdAt)
             backfillMemory(dependencies.memory, dependencies.root, id, summary.session)
             journals.push({
               conversationId: id,
               createdAt: summary.createdAt,
               harness: summary.session.harness,
               threadPath: summary.threadPath,
-              bindings: summary.nativeBindings,
+              bindings: nativeBindings,
               ancestry,
               session: threadSession ? SessionIdSchema.parse(threadSession) : undefined,
             })
-            this.recovered.set(id, {
+            this.recover(id, pin, lastMoved, {
               ...summary,
               session: {
                 ...summary.session,
@@ -299,6 +314,26 @@ export class LiveRecords {
     // A fork made now joins the index as a saved one does at `open`.
     const ancestry = resident.snapshot.control?.ancestry
     if (ancestry) this.forks.set(resident.snapshot.session.id, { parentId: ancestry.parentId, point: ancestry.point, createdAt: resident.snapshot.createdAt, ...ancestry.firstRequest && { firstRequest: ancestry.firstRequest } })
+  }
+
+  private recover(id: string, pin: string | null | undefined, lastMoved: number, summary: LiveSummary): void {
+    this.recovered.set(id, summary)
+    this.activity.set(summary, lastMoved)
+    if (pin !== undefined) this.pins.set(summary, pin)
+  }
+
+  lastMoved(id: string): number | undefined {
+    const resident = this.residents.get(id)
+    const summary = resident ? this.summaryOf(resident) : this.recovered.get(id)
+    if (!summary) return undefined
+    return Math.max(summary.createdAt, summary.promptedAt ?? 0, resident?.journal.lastMoved ?? this.activity.get(summary) ?? 0)
+  }
+
+  pinnedAccount(id: string, harness: string): string | null | undefined {
+    const snapshot = this.residents.get(id)?.snapshot
+    if (snapshot) return snapshot.session.harness === harness ? bindingMetadata(snapshot).pin : null
+    const cold = this.recovered.get(id)
+    return cold?.session.harness === harness ? this.pins.get(cold) : null
   }
 
   /** The session as the listing has it, without reading an unloaded conversation's transcript back. */
@@ -374,6 +409,21 @@ export class LiveRecords {
   turnCut(id: string): boolean {
     const resident = this.residents.get(id)
     return resident ? cutLast(resident.snapshot.requests) : this.cutAtRest.has(id)
+  }
+
+  /** A cut alone is insufficient. A continuation, a queued message or a sign-in hold can supersede the report. */
+  strandedRequest(id: string): string | undefined {
+    const resident = this.residents.get(id)
+    if (resident) return strandedTurn(resident.snapshot.requests)?.id
+    const summary = this.recovered.get(id)
+    if (!summary || (!this.cutAtRest.has(id) && !this.unsettled.has(id))) return undefined
+    // Only a previous host's cut or unfinished queue needs a first reading. Apply the same recovery as a full open.
+    if (!this.stranded.has(summary)) {
+      const saved = storedQueue(this.dependencies.root, id)
+      if (!saved) return undefined
+      this.stranded.set(summary, strandedTurn(restartedQueue(saved).requests)?.id ?? null)
+    }
+    return this.stranded.get(summary) ?? undefined
   }
 
   unsettledIds(): readonly string[] {
@@ -493,7 +543,7 @@ export class LiveRecords {
     }
     const snapshot = afterRestart(previous, this.dependencies.root, (provider) => this.dependencies.driver(provider)?.backgroundStop.kind === "ends-with-turn")
     this.hooks.recovered?.(previous, snapshot)
-    journal.commit(snapshot, previous)
+    journal.commit(snapshot, previous, undefined, "restore")
     const resident = residentOf(snapshot, journal, { usedAt: this.dependencies.now?.() ?? Date.now(), loadedBy: by })
     this.add(resident)
     this.recovered.delete(id)
@@ -545,8 +595,9 @@ export class LiveRecords {
    * read (a cold journal's opening is `journalOpened`, which keeps a releasing journal from tidying it); a window's
    * view waits for the release instead.
    */
-  async cold(id: string, releasing = false, refused?: (why: ColdRefusal) => void): Promise<{ journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | undefined> {
-    const readable = () => !this.stopping() && !this.residents.has(id) && !this.reading.has(id) && (releasing || !this.releasing.has(id)) && this.recovered.has(id)
+  async cold(id: string, { releasing, refused, passive }: ColdOptions = {}): Promise<{ journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | undefined> {
+    const listed = this.recovered.get(id)
+    const readable = () => !!listed && this.recovered.get(id) === listed && !this.stopping() && !this.residents.has(id) && !this.reading.has(id) && (releasing || !this.releasing.has(id))
     // Why it isn't read cold, for a search: what's under way passes, what the journal is doesn't.
     const busy = () => (refused?.({ kind: "busy" }), undefined)
     if (!readable()) return busy()
@@ -557,7 +608,7 @@ export class LiveRecords {
       const path = join(this.dependencies.root, `${id}.sqlite`)
       const scanned = turnIndexWhole(path) ? undefined : await this.readers.scan(path).catch(() => undefined)
       if (!readable()) return busy()
-      journal = await inSlices(ColdJournal.opening(this.dependencies.root, id, scanned), undefined, () => this.stopping())
+      journal = await inSlices(ColdJournal.opening(this.dependencies.root, id, scanned, passive), undefined, () => this.stopping())
     } catch (error) {
       // Cut by the host's stop: the opening closed what it opened, and nothing's wrong with the journal.
       if (error instanceof StepsStopped) return busy()
@@ -578,7 +629,9 @@ export class LiveRecords {
     // One whose history is its session's record reads that record's newest page as it opens, as such a refresh would.
     const refreshable = !saved.baseSource && Boolean(binding?.path && binding.nativeId) &&
       (journal.length === 0 || (binding!.includesBase && onlyOpening(journal, binding!.coveredBlocks ?? 0)))
-    if (refreshable || saved.session.status === "running" || saved.requests.some((request) => request.status === "dispatching")) {
+    const pending = saved.baseSource && saved.baseLiveStart !== undefined && (saved.session.status === "starting" || saved.permissions.length > 0 ||
+      saved.requests.some((request) => request.status === "queued" || request.status === "held"))
+    if (pending || refreshable || saved.session.status === "running" || saved.requests.some((request) => request.status === "dispatching")) {
       journal.close()
       // Its history is its harness's own record: a search reads that instead.
       if (refreshable) refused?.({ kind: "structural", why: "its history is its session's own record", ...(binding?.path && { record: { path: binding.path, harness: binding.provider } }) })
@@ -593,6 +646,13 @@ export class LiveRecords {
       ...unloaded.activityAt !== undefined && { activityAt: unloaded.activityAt },
       ...unloaded.nativeActivity && { nativeActivity: unloaded.nativeActivity },
     } }
+  }
+
+  /** Only the very revision this host unloaded can carry display-only work
+   * across a memory sweep. A different disk revision starts afresh. */
+  unloadedReview(id: string, revision: number): number | undefined {
+    const review = this.unloaded.get(id)?.review
+    return review?.through === revision ? review.from : undefined
   }
 
   /** Lets go of a conversation now when nothing is using it, as the memory budget would. */
@@ -620,10 +680,11 @@ export class LiveRecords {
     })
     this.add(resident)
     this.recovered.delete(id)
+    const reviewed = this.unloadedReview(id, saved.revision)
     this.unloaded.delete(id)
     this.ownBindings(resident)
     this.scheduleSweep()
-    this.hooks.loaded(resident)
+    this.hooks.loaded(resident, reviewed)
     return resident
   }
 
@@ -810,7 +871,12 @@ export class LiveRecords {
    */
   private async pageOut(resident: Resident): Promise<void> {
     const id = resident.snapshot.session.id
-    let paged = 0
+    let paged = false
+    const journal = resident.journal
+    const stamp = journal.writeStamp()
+    const stable = () => resident.journalSnapshot === resident.snapshot && resident.journal === journal &&
+      !resident.storageFault && !resident.updates.length && journal.holdsCommit(resident.snapshot) && stamp === journal.writeStamp()
+    let exact = stable()
     const current = () => this.residents.get(id) === resident && !this.released.has(resident) && !this.stopped
     for (const table of ["blocks", "base"] as const) {
       let at = 0
@@ -826,13 +892,23 @@ export class LiveRecords {
         while (at < end && isPaged(entries[at]!)) at++
         if (at >= end) break
         const until = performance.now() + PAGE_SLICE_MS
-        const reached = table === "blocks" ? resident.journal.pageBlocks(entries, at, end, until) : resident.journal.pageBase(entries, at, end, until)
-        paged += reached - at
-        at = reached
+        try {
+          const reached = table === "blocks" ? resident.journal.pageBlocks(entries, at, end, until) : resident.journal.pageBase(entries, at, end, until)
+          paged ||= reached.changed
+          exact &&= reached.exact && stable()
+          if (reached.changed && !exact) uncertainPaging(snapshot)
+          at = reached.at
+        } catch (error) {
+          // Some entries may already have changed before a failed spill.
+          this.hooks.paged?.(id)
+          throw error
+        }
         await new Promise((resolve) => setImmediate(resolve))
       }
     }
-    if (paged) this.hooks.paged?.(id)
+    // A commit, unload or other change can land at any yield, including
+    // the one following the final replacement.
+    if (paged) this.hooks.paged?.(id, exact && stable() ? resident.snapshot : undefined)
   }
 
   /** Lets go of a conversation nothing is using; `load` brings it back as it was. */
@@ -846,10 +922,14 @@ export class LiveRecords {
     if (this.pinned(resident)) return false
     const { snapshot } = resident
     const id = snapshot.session.id
-    this.recovered.set(id, this.summaryOf(resident))
+    const summary = this.summaryOf(resident)
+    this.recover(id, bindingMetadata(snapshot).pin, resident.journal.lastMoved, summary)
+    this.stranded.set(summary, strandedTurn(snapshot.requests)?.id ?? null)
     if (cutLast(snapshot.requests)) this.cutAtRest.add(id)
     else this.cutAtRest.delete(id)
+    const reviewed = this.hooks.reviewed?.(snapshot)
     this.unloaded.set(id, {
+      review: reviewed === undefined ? undefined : { from: reviewed, through: snapshot.revision },
       generation: resident.generation,
       commands: snapshot.session.commands,
       activityAt: snapshot.activityAt,
@@ -936,17 +1016,7 @@ function onlyOpening(journal: ColdJournal, covered: number): boolean {
   return true
 }
 
-/**
- * A journal no host is writing, as this host takes it on: whatever was in
- * flight when the last one ended is settled, and nothing it was doing goes
- * on by itself.
- */
-function afterRestart(previous: LiveSnapshot, root: string, endsWithTurn: (provider: string) => boolean): LiveSnapshot {
-  const healed = endedTurnsOnRead(previous, endsWithTurn)
-  if (healed !== previous.nativeAgents) {
-    const ended = healed?.agents.filter((agent, index) => agent !== previous.nativeAgents?.agents[index]).length ?? 0
-    hostLog("residency", "roster entries a build before saved at work or lost ended with their turns", { conversation: previous.session.id, harness: previous.session.harness, ended })
-  }
+function restartedQueue(previous: Pick<LiveSnapshot, "control" | "requests">) {
   const strandedTransfers = new Set(
     previous.control?.transfers
       .filter(
@@ -962,6 +1032,45 @@ function afterRestart(previous: LiveSnapshot, root: string, endsWithTurn: (provi
   )
   const restartError =
     "The host restarted before the provider switch was activated. Submit a new switch to retry."
+  // A request still dispatching in a journal no host is writing was cut
+  // short by a host that never reached `stop()`: it died, or was killed.
+  // A continuation that host had scheduled died with it.
+  const requests = clearAutoContinue(
+    interruptRequests(
+      previous.requests,
+      "host-crashed",
+      "Mako closed unexpectedly while this turn was running; whether the provider finished it is unknown"
+    ).map((request) =>
+      strandedTransfers.has(request.id) &&
+      request.status === "queued"
+        ? {
+            ...request,
+            status: "failed" as const,
+            error: restartError,
+            failure: "resume-failed" as const,
+          }
+        // Messages still waiting are paused, as a quit pauses them (`closeForExit`): the queue says so and offers
+        // Resume. Left queued behind a turn the restart cut short, nothing would ever send them and nothing said why.
+        : request.status === "queued" && !compactionPending(previous.control?.compactionRecovery)
+          ? { ...request, status: "held" as const }
+          : request
+    )
+  )
+  return { requests, strandedTransfers, restartError }
+}
+
+/**
+ * A journal no host is writing, as this host takes it on: whatever was in
+ * flight when the last one ended is settled, and nothing it was doing goes
+ * on by itself.
+ */
+function afterRestart(previous: LiveSnapshot, root: string, endsWithTurn: (provider: string) => boolean): LiveSnapshot {
+  const healed = endedTurnsOnRead(previous, endsWithTurn)
+  if (healed !== previous.nativeAgents) {
+    const ended = healed?.agents.filter((agent, index) => agent !== previous.nativeAgents?.agents[index]).length ?? 0
+    hostLog("residency", "roster entries a build before saved at work or lost ended with their turns", { conversation: previous.session.id, harness: previous.session.harness, ended })
+  }
+  const { requests, strandedTransfers, restartError } = restartedQueue(previous)
   const snapshot: LiveSnapshot = {
     ...previous,
     nativeAgents: disconnectNativeAgents(healed),
@@ -1033,30 +1142,7 @@ function afterRestart(previous: LiveSnapshot, root: string, endsWithTurn: (provi
           : undefined,
     },
     permissions: [],
-    // A request still dispatching in a journal no host is writing was cut
-    // short by a host that never reached `stop()`: it died, or was killed.
-    // A continuation that host had scheduled died with it.
-    requests: clearAutoContinue(
-      interruptRequests(
-        previous.requests,
-        "host-crashed",
-        "Mako closed unexpectedly while this turn was running; whether the provider finished it is unknown"
-      ).map((request) =>
-        strandedTransfers.has(request.id) &&
-        request.status === "queued"
-          ? {
-              ...request,
-              status: "failed" as const,
-              error: restartError,
-              failure: "resume-failed" as const,
-            }
-          // Messages still waiting are paused, as a quit pauses them (`closeForExit`): the queue says so and offers
-          // Resume. Left queued behind a turn the restart cut short, nothing would ever send them and nothing said why.
-          : request.status === "queued" && !compactionPending(previous.control?.compactionRecovery)
-            ? { ...request, status: "held" as const }
-            : request
-      )
-    ),
+    requests,
   }
   const crashed = previous.requests.find((request) => request.status === "dispatching")
   const interruption = snapshot.requests.find((request) => request.id === crashed?.id)?.interruption

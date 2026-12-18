@@ -4,7 +4,8 @@ import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { ReportActionSchema, ReportActionTargetSchema, ReportDispositionSchema, pendingReportAction, type ReportAction, type ReportActionTarget, type ReportActionsPage, type ReportDisposition } from "../contracts/report-actions.js"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, renameSync } from "node:fs"
-import { realPath } from "../base/real-folders.js"
+import { FileLockBusyError, withFileLock, withFileLockSync } from "../base/file-lock.js"
+import { realPath, sameFolder } from "../base/real-folders.js"
 import { dirname, join } from "node:path"
 import { DatabaseSync, type SQLOutputValue, type StatementSync } from "node:sqlite"
 import { z } from "zod"
@@ -47,6 +48,7 @@ import {
   type Handoff,
   type MoveId,
   type Refusal,
+  type RuntimeId,
   type SessionExecution,
 } from "../contracts/thread-execution.js"
 import { ThreadGroupSchema, type ThreadGroup } from "../contracts/thread-groups.js"
@@ -58,10 +60,11 @@ import { WorkStatusSchema, type ThreadMarkChange, type ThreadMarkEntry } from ".
 import type { IssueLinkHow, IssueReading, IssueThread, ThreadIssueLink } from "../contracts/thread-issues.js"
 import { ApexProfileSchema, RetiredFinsSchema, type ApexProfile, type RetiredFins } from "../contracts/apexes.js"
 import { AppKeySchema, type AppKey, type ThreadEnvironmentValues } from "../contracts/thread-environments.js"
-import { AskAsideSchema, FinTurnSchema, INTERNAL_RUN_CLOSE, LimitNoticeSchema, ReportSchema, ThreadParentSchema, internalDiscoveredRun, type AskAside, type FinBack, type FinRerouted, type FinTurn, type FollowedRun, type LimitNotice, type Placed, type Report, type ThreadParent } from "../contracts/agents.js"
+import { AskAsideSchema, FinTurnSchema, INTERNAL_RUN_CLOSE, LimitNoticeSchema, ReportSchema, ThreadParentSchema, internalDiscoveredRun, type AskAside, type FinDeparture, type FinBack, type FinRerouted, type FinTurn, type FollowedRun, type LimitNotice, type Placed, type Report, type ThreadParent } from "../contracts/agents.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { enableSharedWal } from "../base/sqlite-wal.js"
-import { handTree, isApex, keepPlaceSources, keepPreSplitCopy, liveSession, placeBesideFin, placeBesideFins, retireStaleCheckIns, SPLIT_TABLES, splitApex, splitThreads, type Statements } from "./thread-split.js"
+import { handTree, isApex, keepPlaceSources, keepPreSplitCopy, liveSession, placeBesideFin, placeBesideFins, retireStaleCheckIns, SPLIT_TABLES, splitApex, splitThreadId, splitThreads, type Statements } from "./thread-split.js"
+import { reviewForks, type ForkPair } from "./review-forks.js"
 import { ThreadHandles, type HandleFound } from "./thread-handles.js"
 
 /**
@@ -134,7 +137,7 @@ const PLACE_BATCH = 500
 export const HELD_BY_TABLE = new Map<string, "edges" | "threads" | "both" | "neither">(Object.entries({
   thread_parents: "edges", native_claims: "edges", sources: "edges",
   memberships: "both", threads: "both", sessions: "both",
-  journals: "threads",
+  journals: "threads", journal_accounts: "neither", fin_launches: "neither", session_reservations: "neither", journal_natives: "neither",
   agent_answers: "neither", agent_asks_aside: "neither", agent_cancels: "neither", agent_notice_refusals: "neither", agent_placings: "neither", agent_pull_wakes: "neither", agent_report_action_ops: "neither",
   agent_report_actions: "neither", agent_spawns: "neither", apex_mail_out: "neither", apex_messages: "neither", apexes: "neither", fin_messages: "neither", app_environments: "neither", executions: "neither", fin_moves: "neither",
   limit_notices: "neither", locators: "neither", moves: "neither", operations: "neither", placement_changes: "neither", principals: "neither",
@@ -205,6 +208,10 @@ interface OperationContent {
   forkOf?: string
   /** A Thread's marks as changed (`markThread`), in words: `status:done`, `unread:true`. */
   marks?: string
+}
+
+function operationDigest(kind: string, content: OperationContent, actor: Actor): string {
+  return createHash("sha256").update(JSON.stringify({ kind, content, actor })).digest("hex")
 }
 
 /** A store whose `reads` is newer than this build: it's left as it is, and the error names the Mako that reads it. */
@@ -296,6 +303,58 @@ export interface JournalFacts {
 }
 
 export type SourceRef = Pick<ThreadRef, "harness" | "nativeId" | "path" | "identity" | "parentNativeId">
+
+/** Local evidence for the uploader. An incomplete view may add rows, but cannot replace an inventory. */
+export interface SessionPublication {
+  conversations: ReadonlySet<string>
+  sessions: ReadonlySet<string>
+  threads: ReadonlySet<string>
+  natives: ReadonlyMap<string, string>
+  review: boolean
+}
+
+// An older host must neither publish a pending launch nor offer it for reassignment.
+// Real account keys are pairs of service origin and account ID.
+const PENDING_FIN = "pending-fin"
+
+function freshBindings(facts: JournalFacts): boolean {
+  return !facts.threadPath && !facts.bindings.some(binding => binding.nativeId || binding.path)
+}
+
+function localFinLaunch(edge: ThreadParent): boolean {
+  return edge.origin === "started" && !edge.remote && !edge.placed && !edge.run &&
+    edge.startedBy.kind === "agent" && edge.startedBy.session === edge.parentSession &&
+    edge.op.startsWith(`start:${edge.parentSession}:`)
+}
+
+// Only the original account can ignore a draft when publishing siblings or use it for a first send.
+// Read the small reservation table once per inventory, so imported Sessions need no individual lookups.
+const EMPTY_RESERVATIONS = `SELECT r.session
+  FROM session_reservations r JOIN memberships m ON m.session_id=r.session AND m.thread_id=r.thread
+  JOIN sessions s ON s.id=r.session JOIN executions e ON e.session_id=r.session
+  WHERE r.owner=? AND e.owner_kind=? AND e.owner_id=? AND e.generation=1 AND e.move_id IS NULL
+    AND s.origin='new' AND s.merged_into IS NULL
+    AND NOT EXISTS (SELECT 1 FROM journals WHERE session_id=r.session)
+    AND NOT EXISTS (SELECT 1 FROM locators WHERE session_id=r.session)
+    AND NOT EXISTS (SELECT 1 FROM native_claims WHERE session_id=r.session)
+    AND NOT EXISTS (SELECT 1 FROM sources WHERE session_id=r.session)`
+
+const ReviewCandidateSchema = z.lazy(() => z.object({
+  thread: ThreadIdSchema, session: SessionIdSchema, conversation: z.string(),
+  origin: z.enum(["started", "new", "fork"]), revision: z.number(), title: z.string().nullable(),
+}))
+const ReviewRecordSchema = z.lazy(() => z.object({
+  harness: z.string().min(1), native: z.string().min(1), path: z.string().min(1), located: z.enum(["journal", "catalog"]),
+}))
+type ReviewCandidate = z.infer<typeof ReviewCandidateSchema> & {
+  pairing?: ForkPair
+  forkSource?: ReviewCandidate
+  source?: ThreadId
+  records: (z.infer<typeof ReviewRecordSchema> & { alternate?: { path: string; origin: "journal" | "catalog" } })[]
+  split?: { source: ThreadId; sibling: SessionId; siblingJournal?: string; operation: string; at: number; position: number; splitAt: number }
+  parent?: { thread: ThreadId; session: SessionId }
+  relations: string[]
+}
 
 export interface ThreadRecord {
   id: ThreadId
@@ -454,6 +513,7 @@ const ThreadPlaceRowSchema = z.lazy(() => z.object({ place: z.number(), id: z.st
 const OperationRowSchema = z.lazy(() => z.object({ kind: z.string(), digest: z.string(), result: z.string() }))
 const PlacementSchema = z.lazy(() => z.object({ thread: ThreadIdSchema, session: SessionIdSchema }))
 const CountSchema = z.lazy(() => z.object({ count: z.number() }))
+const ReminderCounts = z.lazy(() => z.object({ total: z.number(), delegated: z.number(), deferred: z.number() }))
 const ReportPositionSchema = z.lazy(() => z.object({ position: z.number() }))
 const FirstJournalSchema = z.lazy(() => z.object({ count: z.number(), first: z.number().nullable() }))
 const VersionSchema = z.lazy(() => z.object({ data_version: z.number() }))
@@ -860,6 +920,8 @@ CREATE TABLE IF NOT EXISTS turn_waits (
 CREATE INDEX IF NOT EXISTS turn_waits_armed ON turn_waits(conversation) WHERE state = 'armed';
 CREATE INDEX IF NOT EXISTS turn_waits_unsent ON turn_waits(at) WHERE state = 'fired' AND delivered_at IS NULL;
 CREATE INDEX IF NOT EXISTS turn_waits_request ON turn_waits(request) WHERE request IS NOT NULL;
+CREATE INDEX IF NOT EXISTS turn_waits_origin ON turn_waits(conversation, json_extract(record, '$.originRequest'))
+  WHERE json_extract(record, '$.originRequest') IS NOT NULL;
 CREATE TABLE IF NOT EXISTS apex_messages (
   request TEXT PRIMARY KEY, sender_thread TEXT NOT NULL, thread TEXT NOT NULL, steered TEXT, record TEXT NOT NULL,
   at INTEGER NOT NULL, heard_at INTEGER);
@@ -888,6 +950,8 @@ export const KeptAnswerSchema = z.lazy(() => z.object({
   op: z.string().min(1).max(600),
   by: z.enum(["lead", "person"]),
   answer: z.string().max(400),
+  /** Canonical option selected at claim time. Older answers and free text cannot prove a choice. */
+  choice: z.string().max(200).optional(),
   request: z.string().min(1).max(200),
   text: z.string().max(20_000),
   actor: z.object({ kind: z.literal("agent"), session: SessionIdSchema }).optional(),
@@ -1064,6 +1128,7 @@ export class ThreadStore {
   private readonly threadWrites = new Set<string>()
   private threadsTouched = false
   /** The statements that write what a Session's execution is read from (`writesExecutions`), and whether one ran since. */
+  private readonly publicationWrites = new Set<string>()
   private readonly executionWrites = new Set<string>()
   private executionsTouched = false
   /** Moves whenever a placement this store holds is new, changed or forgotten (`placementVersion`). */
@@ -1075,6 +1140,7 @@ export class ThreadStore {
   private readonly versionPerTurn: boolean
   /** Whether this turn of the loop has looked for other processes' commits already (`versionPerTurn`). */
   private versionRead = false
+  private published?: { owner: string; value: SessionPublication }
   /**
    * Counts the commits this store has seen, this host's and every other's. What's read of many Sessions or Threads at
    * once (`executionsOf`, `titlesOf`, `groups`) is answered from memory until it moves; never inside a write.
@@ -1299,8 +1365,471 @@ export class ThreadStore {
     })
   }
 
-  registerJournal(facts: JournalFacts, actor: Actor): ThreadPlacement {
-    return this.write(() => this.placeSession(this.registerOne(facts, actor)))
+  registerJournal(facts: JournalFacts, actor: Actor, creator?: string): ThreadPlacement {
+    return this.write(() => {
+      // Only a new launch can attest to its creator. Discovery, reopening and migration cannot.
+      const fresh = creator && freshBindings(facts) &&
+        (!facts.session || this.sql(`${EMPTY_RESERVATIONS} AND r.session=?`).get(creator, ...ownerColumns(this.self), facts.session)) &&
+        !this.sql("SELECT 1 FROM journals WHERE conversation_id = ?").get(facts.conversationId) ? creator : undefined
+      const placed = this.placeSession(this.registerOne(facts, actor))
+      if (fresh) {
+        this.sql("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(facts.conversationId, placed.session, placed.thread, fresh)
+        if (facts.session) this.sql("DELETE FROM session_reservations WHERE session=?").run(facts.session)
+      }
+      return placed
+    })
+  }
+
+  /** Keep the journal, its first edge and its creation evidence together. A failed commit releases all three. */
+  startFin(facts: JournalFacts, actor: Actor, parent: Omit<ThreadParent, "child" | "createdAt">, creator: string | undefined, commit: () => void): ThreadParent {
+    return this.write(() => {
+      if (this.sql("SELECT 1 FROM journals WHERE conversation_id=?").get(facts.conversationId))
+        throw new Error("That conversation already has a journal.")
+      const placed = this.registerJournal(facts, actor)
+      const edge = this.keepEdge({ ...parent, child: placed.thread, createdAt: this.now() })
+      if (edge.child !== placed.thread || edge.op !== parent.op) throw new Error("That start already belongs to another Thread.")
+      if (creator && this.self.kind === "device" && !facts.session && !facts.ancestry && freshBindings(facts) &&
+        localFinLaunch(edge) && actor.kind === "agent" && actor.session === edge.parentSession &&
+        this.sessionPlacement(edge.parentSession)?.thread === edge.parent && this.executionState(edge.parentSession).state === "here") {
+        // A nested Fin cannot outlive a condition on its own parent's publication.
+        const pending = !this.publication(creator).sessions.has(edge.parentSession) ||
+          this.sql("SELECT 1 FROM fin_launches WHERE session=?").get(edge.parentSession)
+        this.sql("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(facts.conversationId, placed.session, placed.thread, pending ? PENDING_FIN : creator)
+        if (pending) this.sql("INSERT INTO fin_launches VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+          .run(facts.conversationId, placed.session, placed.thread, creator, this.deviceId, edge.parent, edge.parentSession, edge.op, edge.createdAt, facts.createdAt)
+      }
+      commit()
+      return edge
+    })
+  }
+
+  /** A legacy tab was allocated before it had a Thread of its own. Its receipt names the old
+   * container, not a right to read the original Session that stayed there. A worktree can
+   * legitimately replace thread_places. Only the migration and original operation prove lineage. */
+  private reviewSplits(owner: string) {
+    const rows = this.sql(`SELECT x.thread_id AS thread, x.session_id AS session, x.from_thread AS source, sibling.id AS sibling, o.id AS operation,
+        CASE WHEN sibling.origin='started' THEN (SELECT conversation_id FROM journals WHERE session_id=sibling.id) END AS siblingJournal,
+        o.at, x.position, x.split_at AS splitAt, o.digest
+      FROM thread_splits x JOIN threads t ON t.id=x.thread_id JOIN threads old ON old.id=x.from_thread
+      JOIN memberships m ON m.thread_id=x.thread_id AND m.session_id=x.session_id
+      JOIN sessions s ON s.id=x.session_id JOIN journals j ON j.session_id=s.id
+      JOIN memberships kept ON kept.thread_id=x.from_thread JOIN sessions sibling ON sibling.id=kept.session_id
+      JOIN (SELECT id, actor, at, result, digest, json_extract(result,'$.session') AS allocated
+        FROM operations WHERE kind='create-session' GROUP BY allocated HAVING count(*)=1) o ON o.allocated=s.id
+      WHERE x.position>0 AND m.position=0
+        AND old.owner_id=t.owner_id AND old.merged_into IS NULL AND t.created_at=s.created_at
+        AND (sibling.origin='imported' OR (sibling.origin='started' AND
+          (SELECT count(*) FROM journals WHERE session_id=sibling.id)=1))
+        AND sibling.merged_into IS NULL AND sibling.parent_session IS NULL
+        AND kept.position=0 AND (SELECT count(*) FROM memberships WHERE thread_id=old.id)=1
+        AND t.created_by=? AND o.actor=? AND s.created_by=o.actor AND m.added_by=o.actor
+        AND s.created_at<=o.at AND m.added_at<=o.at AND o.at<=j.created_at AND j.registered_at<=x.split_at
+        AND json_extract(o.result,'$.thread')=old.id
+        AND s.id NOT IN (SELECT session_id FROM thread_splits GROUP BY session_id HAVING count(*)>1)
+        AND NOT EXISTS (SELECT 1 FROM thread_splits WHERE thread_id=old.id OR (from_thread=old.id AND position=x.position AND thread_id<>t.id))
+        AND NOT EXISTS (SELECT 1 FROM thread_places WHERE thread_id=t.id AND
+          (why<>'split' OR place_thread<>old.id OR (from_thread IS NOT NULL AND from_thread<>old.id)))
+        AND old.id NOT IN (SELECT merged_into FROM threads WHERE merged_into IS NOT NULL)
+        AND sibling.id NOT IN (SELECT merged_into FROM sessions WHERE merged_into IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM thread_parents WHERE child_thread IN (t.id,old.id))
+        AND NOT EXISTS (SELECT 1 FROM apexes WHERE thread_id IN (t.id,old.id))
+        AND NOT EXISTS (SELECT 1 FROM moves WHERE thread_id IN (t.id,old.id))
+        AND t.id NOT IN (SELECT thread FROM session_reservations)
+        AND old.id NOT IN (SELECT thread FROM session_reservations)
+        AND sibling.id NOT IN (SELECT session FROM session_reservations)
+        AND old.id NOT IN (SELECT thread FROM journal_accounts WHERE owner<>?)
+        AND sibling.id NOT IN (SELECT session FROM journal_accounts WHERE owner<>?)`)
+      .all(JSON.stringify({ kind: "service", name: "migration" }), JSON.stringify(this.person()), owner, owner)
+    const splits = new Map<SessionId, NonNullable<ReviewCandidate["split"]>>()
+    for (const found of rows) {
+      const source = ThreadIdSchema.parse(found.source)
+      const sibling = SessionIdSchema.parse(found.sibling)
+      const session = SessionIdSchema.parse(found.session)
+      if (splitThreadId(source, session) !== found.thread ||
+        found.digest !== operationDigest("create-session", { thread: source }, this.person())) continue
+      splits.set(session, { source, sibling, siblingJournal: found.siblingJournal === null ? undefined : String(found.siblingJournal),
+        operation: String(found.operation), at: Number(found.at), position: Number(found.position), splitAt: Number(found.splitAt) })
+    }
+    return splits
+  }
+
+  /** A tab needs its own allocation. Read the operations once for all tabs, never once per Session. */
+  private reviewTabs() {
+    const rows = this.sql(`SELECT m.session_id, p.from_thread, o.digest FROM operations o
+      CROSS JOIN memberships m ON m.session_id=json_extract(o.result,'$.session')
+      JOIN thread_places p ON p.thread_id=m.thread_id AND p.thread_id=json_extract(o.result,'$.thread')
+      WHERE o.kind='create-session' AND p.why='new' AND p.from_thread IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM thread_splits WHERE thread_id=p.thread_id)
+        AND NOT EXISTS (SELECT 1 FROM moves WHERE thread_id IN (p.thread_id,p.from_thread))
+      GROUP BY m.session_id HAVING count(*)=1`).all()
+    return new Map(rows.map(row => [String(row.session_id), row]))
+  }
+
+  /** A finished shell discovery can be independent of its parent. Require the local
+   * catalog identity AgentRuns adopted and no journal, delegation or owner of its own. */
+  private separateDiscoveries(edges: ThreadEdges) {
+    const separate = new Set<string>()
+    if (this.self.kind !== "device" || !edges.all.some(edge => edge.origin === "discovered")) return separate
+    // Each discovery already needs exactly one locator and source of its own. A second
+    // occurrence anywhere is a conflict. Build those keys once, including other devices.
+    const rows = this.sql(`SELECT p.child_thread, p.op, p.created_at, p.closed_at, p.run_harness, p.run_native_id FROM thread_parents p
+      CROSS JOIN threads t ON t.id=p.child_thread
+      CROSS JOIN memberships m ON m.thread_id=t.id AND m.position=0 CROSS JOIN sessions s ON s.id=m.session_id
+      CROSS JOIN executions e ON e.session_id=s.id
+      CROSS JOIN locators l INDEXED BY locators_session ON l.session_id=s.id AND l.harness=p.run_harness AND l.native_id=p.run_native_id
+      CROSS JOIN sources src ON src.session_id=s.id AND src.device_id=l.device_id AND src.harness=l.harness AND src.key=l.native_id
+      LEFT JOIN (
+        SELECT harness,native_id FROM native_claims
+        UNION SELECT harness,native FROM journal_natives
+        UNION SELECT harness,native_id FROM locators WHERE native_id IS NOT NULL GROUP BY harness,native_id HAVING count(*)>1
+        UNION SELECT harness,key FROM sources GROUP BY harness,key HAVING count(*)>1
+      ) conflict ON conflict.harness=l.harness AND conflict.native_id=l.native_id
+      WHERE p.run_native_id IS NOT NULL AND p.closed_at IS NOT NULL AND conflict.native_id IS NULL
+        AND t.owner_id=? AND t.merged_into IS NULL AND s.origin='imported' AND s.merged_into IS NULL AND s.parent_session IS NULL
+        AND l.origin='catalog' AND l.device_id=? AND e.owner_kind='device' AND e.owner_id=? AND e.generation=1 AND e.move_id IS NULL
+        AND (SELECT count(*) FROM memberships WHERE thread_id=t.id)=1
+        AND (SELECT count(*) FROM locators WHERE session_id=s.id)=1
+        AND (SELECT count(*) FROM sources WHERE session_id=s.id)=1
+        AND s.id NOT IN (SELECT session_id FROM native_claims)
+        AND NOT EXISTS (SELECT 1 FROM journals WHERE session_id=s.id)
+        AND t.id NOT IN (SELECT thread FROM journal_accounts) AND s.id NOT IN (SELECT session FROM journal_accounts)
+        AND t.id NOT IN (SELECT thread FROM session_reservations) AND s.id NOT IN (SELECT session FROM session_reservations)
+        AND NOT EXISTS (SELECT 1 FROM moves WHERE thread_id=t.id)
+        AND NOT EXISTS (SELECT 1 FROM thread_parents WHERE parent_thread=t.id)
+        AND s.id NOT IN (SELECT merged_into FROM sessions WHERE merged_into IS NOT NULL)
+        AND s.id NOT IN (SELECT parent_session FROM sessions WHERE parent_session IS NOT NULL)
+        AND t.id NOT IN (SELECT merged_into FROM threads WHERE merged_into IS NOT NULL)`)
+      .all(this.localPrincipal, this.deviceId, this.self.device)
+    for (const row of rows) {
+      const edge = edges.of(String(row.child_thread))
+      const run = edge?.run
+      if (edge?.origin !== "discovered" || edge.remote || edge.placed || edge.closedAt !== row.closed_at ||
+        edge.createdAt !== row.created_at || !run?.nativeId || !run.ended || run.ended.kind === "unknown" ||
+        run.stopping || run.device !== this.deviceId || run.harness !== row.run_harness || run.nativeId !== row.run_native_id ||
+        edge.startedBy.kind !== "agent" || edge.startedBy.session !== edge.parentSession ||
+        edge.op !== row.op || edge.op !== `discovered:${run.harness}:${run.nativeId}`) continue
+      separate.add(edge.child)
+    }
+    return separate
+  }
+
+  // The store retains earlier paths when a record moves. Keep both names in the
+  // choice. Only the reader can prove that the second still means the same file.
+  private reviewRecords(entries: Record<string, SQLOutputValue>[], paired: boolean) {
+    const first = entries[0]!
+    if (entries.length !== first.locatorCount) return
+    const records: ReviewCandidate["records"] = []
+    for (const entry of entries) {
+      const record = ReviewRecordSchema.parse(entry)
+      const previous = records.at(-1)
+      if (previous && previous.harness === record.harness && previous.native === record.native) {
+        if (first.origin !== "started" || paired || this.self.kind !== "device" || previous.alternate) return
+        previous.alternate = { path: record.path, origin: record.located }
+      } else {
+        // Journal locators sort first. A catalog alone cannot prove a launch.
+        if (first.origin === "started" && record.located !== "journal") return
+        records.push(record)
+      }
+    }
+    return records.length === first.identities ? records : undefined
+  }
+
+  /** On request only. Review one local launch at a time, even when it started Fins. */
+  reviewCandidates(owner: string): ReviewCandidate[] {
+    if (!this.writable || !owner) return []
+    const pairs = this.self.kind === "device" ? reviewForks(this.prepared, this.person(), owner) : []
+    const originals = JSON.stringify(pairs.map(pair => pair.original))
+    // Start with a binding and seek its locator by Session. A device-first plan
+    // compared each locator against every undisputed identity in the catalog.
+    const rows = this.sql(`SELECT j.conversation_id AS conversation, s.id AS session, t.id AS thread, s.origin, t.revision, t.title,
+        n.harness, n.native, l.path, l.origin AS located, b.identities, x.thread_id AS split,
+        (SELECT count(*) FROM locators WHERE session_id=s.id) AS locatorCount
+      FROM journals j JOIN sessions s ON j.session_id=s.id JOIN memberships m ON m.session_id=s.id
+      JOIN threads t ON t.id=m.thread_id JOIN journal_natives n ON n.conversation=j.conversation_id
+      JOIN (
+        SELECT *, count(*) OVER (PARTITION BY session_id) AS identities,
+          count(*) OVER (PARTITION BY harness, native_id) AS claims FROM (
+            SELECT session_id, harness, native_id FROM locators
+            UNION SELECT session_id, harness, native_id FROM native_claims
+            UNION SELECT session_id, harness, key FROM sources
+          )
+      ) b ON b.session_id=s.id AND b.harness=n.harness AND b.native_id=n.native
+      CROSS JOIN locators l INDEXED BY locators_session ON l.session_id=b.session_id AND l.harness=b.harness AND l.native_id=b.native_id
+      LEFT JOIN thread_splits x ON x.thread_id=t.id
+      WHERE b.claims=1 AND (s.parent_session IS NULL OR s.id IN (SELECT value FROM json_each(?))) AND l.device_id=?
+        AND ((x.thread_id IS NULL AND b.identities=1 AND s.origin='new'
+            AND t.id IN (SELECT thread_id FROM thread_places WHERE why='new'))
+          OR (((x.thread_id IS NULL AND s.origin='started') OR (x.session_id=s.id AND s.origin IN ('new','fork') AND l.origin='journal'))
+            AND EXISTS (SELECT 1 FROM sources WHERE session_id=s.id AND device_id=l.device_id AND harness=n.harness AND key=n.native)
+            AND NOT EXISTS (SELECT 1 FROM sources WHERE session_id=s.id AND device_id<>l.device_id)
+            AND NOT EXISTS (SELECT 1 FROM native_claims WHERE session_id=s.id AND device_id<>l.device_id)))
+        AND NOT EXISTS (SELECT 1 FROM moves WHERE thread_id=t.id)
+        AND s.merged_into IS NULL AND t.merged_into IS NULL AND t.owner_id=?
+        AND s.id NOT IN (SELECT merged_into FROM sessions WHERE merged_into IS NOT NULL)
+        AND (s.id NOT IN (SELECT parent_session FROM sessions WHERE parent_session IS NOT NULL) OR s.id IN (SELECT value FROM json_each(?)))
+        AND t.id NOT IN (SELECT merged_into FROM threads WHERE merged_into IS NOT NULL)
+        AND s.id NOT IN (SELECT session FROM session_reservations)
+        AND t.id NOT IN (SELECT thread_id FROM memberships GROUP BY thread_id HAVING count(*)>1)
+        AND s.id NOT IN (SELECT session_id FROM journals GROUP BY session_id HAVING count(*)>1)
+        AND (SELECT count(*) FROM journal_natives WHERE conversation=j.conversation_id)=b.identities
+        AND (n.harness,n.native) NOT IN (SELECT harness,native FROM journal_natives GROUP BY harness,native HAVING count(*)>1)
+        AND (s.id IN (SELECT value FROM json_each(?)) OR (n.conversation NOT IN (SELECT conversation FROM journal_accounts)
+          AND s.id NOT IN (SELECT session FROM journal_accounts) AND t.id NOT IN (SELECT thread FROM journal_accounts)))
+      ORDER BY s.id,n.harness,n.native,l.origin DESC,l.path`).all(JSON.stringify(pairs.map(pair => pair.session)), this.deviceId, this.localPrincipal, originals, originals)
+    if (!rows.length) return []
+    const grouped = new Map<SessionId, typeof rows>()
+    for (const row of rows) {
+      const key = SessionIdSchema.parse(row.session)
+      const group = grouped.get(key)
+      if (group) group.push(row)
+      else grouped.set(key, [row])
+    }
+    // An edge is never consent. Only a local start can be reviewed, after the exact parent belongs to this account.
+    const edges = this.edges()
+    const allowed = this.publication(owner)
+    const blocked = new Set(this.sql(`SELECT a.thread FROM journal_accounts a
+      LEFT JOIN fin_launches f ON a.owner=? AND f.conversation=a.conversation AND f.session=a.session AND f.thread=a.thread
+      WHERE coalesce(f.owner,a.owner)<>? UNION SELECT thread FROM session_reservations WHERE owner<>?`)
+      .all(PENDING_FIN, owner, owner).map(row => String(row.thread)))
+    const relations = new Map<string, string[]>()
+    // A differently owned descendant remains a conflict. A descendant's unrelated history
+    // (a linked grandchild, for example) cannot vouch for or disqualify an independent split launch.
+    for (const thread of blocked) {
+      const edge = edges.of(thread)
+      if (edge) blocked.add(edge.parent)
+    }
+    const splitBlocked = new Set(blocked)
+    const discoveries = this.separateDiscoveries(edges)
+    const shadows = new Set(this.sql(`SELECT child_thread FROM thread_parents p
+      WHERE NOT EXISTS (SELECT 1 FROM memberships WHERE thread_id=p.child_thread)
+        AND p.child_thread NOT IN (SELECT thread FROM journal_accounts)
+        AND p.child_thread NOT IN (SELECT thread FROM session_reservations)`).all().map(row => String(row.child_thread)))
+    for (const row of this.sql(`SELECT child_thread, parent_thread, p.run_harness, p.run_native_id, x.session_id AS splitSession,
+        (SELECT session_id FROM memberships WHERE thread_id=p.parent_thread AND position=0) AS originalSession
+      FROM thread_parents p LEFT JOIN thread_splits x ON x.thread_id=p.parent_thread ORDER BY child_thread`).all()) {
+      const child = String(row.child_thread)
+      const parent = String(row.parent_thread)
+      const edge = edges.of(child)
+      const discovery = edge && !row.splitSession && edge.parentSession === row.originalSession && discoveries.has(child)
+      const start = edge?.origin === "started" && !edge.remote && !edge.run && row.run_harness === null && row.run_native_id === null
+      if (!edge || edge.parent !== parent || (!discovery && !start) ||
+        (row.splitSession && edge.parentSession !== row.splitSession) || (edge.placed && !shadows.has(child))) {
+        blocked.add(child)
+        blocked.add(parent)
+        splitBlocked.add(child)
+        // An attachment to the original Session stays with that Session. It cannot
+        // affect a separate tab's review. Keep all account conflicts collected above.
+        const siblingAttachment = !row.splitSession && edge?.origin === "attached" && edge.parent === parent &&
+          edge.parentSession === row.originalSession && !edge.remote && !edge.run && !edge.placed
+        if (!siblingAttachment) splitBlocked.add(parent)
+        continue
+      }
+      // A placed child has no Session here. Its edge and questions are not part of a split parent's claim.
+      if (edge.placed) {
+        blocked.add(child)
+        blocked.add(parent)
+      }
+      for (const thread of [child, parent]) {
+        const keys = relations.get(thread) ?? []
+        keys.push(JSON.stringify([edge.child, edge.parent, edge.parentSession, edge.op, edge.placed?.target,
+          discovery && [edge.createdAt, edge.closedAt, edge.run?.ended?.at, edge.run?.ended?.kind]]))
+        relations.set(thread, keys)
+      }
+    }
+    // A conflicting descendant also disqualifies its unowned ancestors.
+    for (const thread of blocked) {
+      const edge = edges.of(thread)
+      if (edge) blocked.add(edge.parent)
+    }
+    const splits = rows.some(row => row.split) ? this.reviewSplits(owner) : undefined
+    const tabs = rows.some(row => !row.split && row.origin === "new") ? this.reviewTabs() : undefined
+    // Only an exact, independently published parent can qualify a Fin. Rebuild this
+    // evidence inside confirmSessions, where executionsOf also bypasses its cache.
+    const parents = new Set(edges.all.map(edge => edge.parentSession).filter(session => allowed.sessions.has(session)))
+    const ownedParents = new Map(this.sql(`SELECT m.session_id, m.thread_id FROM memberships m JOIN sessions s ON s.id=m.session_id
+      WHERE s.merged_into IS NULL AND m.session_id IN (SELECT value FROM json_each(?))`)
+      .all(JSON.stringify([...parents])).map(row => [String(row.session_id), row.thread_id]))
+    const needed = new Set(grouped.keys())
+    for (const parent of parents) needed.add(parent)
+    if (splits) for (const split of splits.values()) needed.add(split.sibling)
+    const executions = this.executionsOf(needed)
+    const paired = new Set<string>(pairs.flatMap(pair => [pair.original, pair.session]))
+    const launches = new Map<string, ReviewCandidate>()
+    const candidates: ReviewCandidate[] = []
+    for (const entries of grouped.values()) {
+      const first = entries[0]!
+      const row = ReviewCandidateSchema.parse(first)
+      if ((first.split ? splitBlocked : blocked).has(row.thread)) continue
+      const records = this.reviewRecords(entries, paired.has(row.session))
+      if (!records) continue
+      const execution = executions.get(row.session)
+      if (execution?.state !== "here" || execution.generation !== 1) continue
+      const edge = edges.of(row.thread)
+      if (edge && (ownedParents.get(edge.parentSession) !== edge.parent || executions.get(edge.parentSession)?.state !== "here")) continue
+      if (paired.has(row.session)) {
+        if (!edge && !blocked.has(row.thread))
+          launches.set(row.session, { ...row, records, relations: relations.get(row.thread) ?? [] })
+        continue
+      }
+      if (row.origin === "fork") continue
+      let source: ThreadId | undefined
+      const split = first.split ? splits?.get(row.session) : undefined
+      if (first.split) {
+        if (!split || edge || splitBlocked.has(split.source)) continue
+        const sibling = executions.get(split.sibling)
+        if (sibling?.state !== "here" || sibling.generation !== 1) continue
+        source = split.source
+      } else if (row.origin === "new") {
+        const place = tabs?.get(row.session)
+        if (!place) continue
+        source = ThreadIdSchema.parse(place.from_thread)
+        if (!allowed.threads.has(source) || blocked.has(source) ||
+          place.digest !== operationDigest("create-session", { thread: source }, this.person())) continue
+      }
+      candidates.push({ ...row, records, source, split, relations: relations.get(row.thread) ?? [],
+        ...edge && { parent: { thread: edge.parent, session: edge.parentSession } } })
+    }
+    for (const pairing of pairs) {
+      const original = launches.get(pairing.original)
+      const fork = launches.get(pairing.session)
+      if (!original || !fork || original.conversation !== pairing.sourceJournal || fork.conversation !== pairing.conversation) continue
+      if (!pairing.owned) candidates.push({ ...original, pairing })
+      else if (allowed.conversations.has(original.conversation) && allowed.sessions.has(original.session))
+        candidates.push({ ...fork, pairing, source: pairing.source, forkSource: { ...original, pairing } })
+    }
+    return candidates
+  }
+
+  /** Recheck under the write lock. A stale choice invalidates the entire selection. */
+  confirmSessions(owner: string, choices: string[], choiceOf: (candidate: ReviewCandidate) => string | undefined): boolean {
+    const selected = new Set(choices)
+    if (!selected.size || selected.size !== choices.length || !owner || !this.writable) return false
+    return this.write(() => {
+      const rows = this.reviewCandidates(owner).filter(row => {
+        const choice = choiceOf(row)
+        return choice && selected.delete(choice)
+      })
+      if (selected.size) return false
+      for (const row of rows)
+        this.sql("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(row.conversation, row.session, row.thread, owner)
+      return true
+    })
+  }
+
+  /** Only the original singleton launch on this device can follow its exact local parent. */
+  private pendingFins(owner: string) {
+    const pending = new Map<string, { thread: string; session: string; parentSession: string; keys: string[] }>()
+    if (this.self.kind !== "device") return pending
+    for (const row of this.sql(`SELECT f.*, p.record FROM fin_launches f
+      JOIN journal_accounts a ON a.conversation=f.conversation AND a.session=f.session AND a.thread=f.thread
+      JOIN journals j ON j.conversation_id=f.conversation AND j.session_id=f.session AND j.created_at=f.started_at
+      JOIN memberships m ON m.session_id=f.session AND m.thread_id=f.thread
+      JOIN memberships parent ON parent.session_id=f.parent_session AND parent.thread_id=f.parent
+      JOIN thread_parents p ON p.child_thread=f.thread AND p.parent_thread=f.parent AND p.op=f.op AND p.created_at=f.edge_at
+      JOIN sessions s ON s.id=f.session JOIN threads t ON t.id=f.thread
+      JOIN executions child ON child.session_id=f.session JOIN executions lead ON lead.session_id=f.parent_session
+      WHERE a.owner=? AND f.owner=? AND f.device=? AND t.owner_id=? AND t.merged_into IS NULL
+        AND child.owner_kind='device' AND child.owner_id=? AND child.generation=1 AND child.move_id IS NULL
+        AND lead.owner_kind='device' AND lead.owner_id=child.owner_id AND lead.generation=1 AND lead.move_id IS NULL
+        AND s.origin='started' AND s.parent_session IS NULL AND s.merged_into IS NULL
+        AND f.session NOT IN (SELECT merged_into FROM sessions WHERE merged_into IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM memberships WHERE thread_id=f.thread AND session_id<>f.session)
+        AND NOT EXISTS (SELECT 1 FROM journals WHERE session_id=f.session AND conversation_id<>f.conversation)`)
+      .all(PENDING_FIN, owner, this.deviceId, this.localPrincipal, this.self.device)) {
+      const edge = ThreadParentSchema.safeParse(JSON.parse(RecordRowSchema.parse(row).record)).data
+      if (!edge || edge.child !== row.thread || edge.parent !== row.parent || edge.parentSession !== row.parent_session ||
+        edge.op !== row.op || edge.createdAt !== row.edge_at || !localFinLaunch(edge)) continue
+      pending.set(String(row.conversation), { thread: edge.child, session: String(row.session), parentSession: edge.parentSession, keys: [] })
+    }
+    return pending
+  }
+
+  /** Every journal in a Session must agree. Neither a merged Session nor a reused native ID carries ownership across. */
+  publication(owner: string): SessionPublication {
+    this.syncVersion()
+    if (this.published?.owner === owner) return this.published.value
+    const conversations = new Set<string>()
+    const sessions = new Set<string>()
+    const threads = new Set<string>()
+    const natives = new Map<string, string>()
+    let review = !this.writable
+    if (this.writable) {
+      const pending = this.pendingFins(owner)
+      const withheld = new Set<string>()
+      const rows = this.sql(`SELECT m.thread_id AS thread, m.session_id AS session, j.conversation_id AS conversation, a.owner
+        FROM memberships m LEFT JOIN journals j ON j.session_id=m.session_id
+        LEFT JOIN journal_accounts a ON a.conversation=j.conversation_id AND a.session=m.session_id AND a.thread=m.thread_id
+        WHERE m.session_id NOT IN (${EMPTY_RESERVATIONS})`).all(owner, ...ownerColumns(this.self))
+      for (const row of rows) {
+        if (!row.owner || (row.owner === PENDING_FIN && !pending.has(String(row.conversation)))) review = true
+        if (row.owner === PENDING_FIN || row.owner !== owner) withheld.add(String(row.thread))
+      }
+      for (const row of rows) {
+        if (withheld.has(String(row.thread))) {
+          if (row.owner === owner) review = true
+          continue
+        }
+        threads.add(String(row.thread))
+        sessions.add(String(row.session))
+        conversations.add(String(row.conversation))
+      }
+      const disputed = new Set<string>()
+      for (const row of this.sql(`SELECT n.harness, n.native, n.conversation, a.session
+        FROM journal_natives n LEFT JOIN journal_accounts a ON n.conversation=a.conversation`).all()) {
+        const key = `${row.harness}\n${row.native}`
+        const fin = pending.get(String(row.conversation))
+        fin?.keys.push(key)
+        if ((!fin && !conversations.has(String(row.conversation))) || (natives.has(key) && natives.get(key) !== row.session)) disputed.add(key)
+        else natives.set(key, String(row.session))
+      }
+      for (const key of disputed) if (natives.delete(key)) review = true
+      for (const row of this.sql(`SELECT harness, native_id, session_id FROM locators WHERE native_id IS NOT NULL
+        UNION ALL SELECT harness, native_id, session_id FROM native_claims
+        UNION ALL SELECT harness, key AS native_id, session_id FROM sources`).all()) {
+        const key = `${row.harness}\n${row.native_id}`
+        if (natives.get(key) !== row.session_id && natives.delete(key)) review = true
+      }
+      // Walk outwards from independently owned Sessions. A missing link or a cycle grants nothing.
+      const children = new Map<string, string[]>()
+      for (const [conversation, fin] of pending) {
+        const group = children.get(fin.parentSession) ?? []
+        group.push(conversation)
+        children.set(fin.parentSession, group)
+      }
+      for (const parent of sessions) {
+        for (const conversation of children.get(parent) ?? []) {
+          const fin = pending.get(conversation)!
+          if (fin.keys.some(key => natives.get(key) !== fin.session)) continue
+          conversations.add(conversation)
+          sessions.add(fin.session)
+          threads.add(fin.thread)
+        }
+      }
+      for (const [conversation, fin] of pending) {
+        if (conversations.has(conversation)) continue
+        review = true
+        for (const key of fin.keys) natives.delete(key)
+      }
+    }
+    const value = { conversations, sessions, threads, natives, review }
+    this.published = { owner, value }
+    return value
+  }
+
+  /** Match account rows against this store's journals in one read, including closed journals. */
+  journalPlacements(ids: Iterable<string>): Map<string, ThreadPlacement> {
+    this.syncVersion()
+    const found = new Map<string, ThreadPlacement>()
+    const keys = [...ids]
+    if (!keys.length) return found
+    const rows = this.sql(`SELECT j.conversation_id, j.session_id, m.thread_id, s.merged_into
+      FROM journals j JOIN sessions s ON s.id=j.session_id LEFT JOIN memberships m ON m.session_id=j.session_id
+      WHERE j.conversation_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(keys))
+    for (const row of rows) {
+      const session = SessionIdSchema.parse(row.session_id)
+      found.set(String(row.conversation_id), row.merged_into ? this.placeSession(session) : { session, thread: ThreadIdSchema.parse(row.thread_id) })
+    }
+    return found
   }
 
   /** Where a journal's Session is, answered from memory until any commit moves a Session. */
@@ -1694,7 +2223,7 @@ export class ThreadStore {
    * device set it to work, a stop its device hasn't confirmed and whether the account has its record (`Placed`); a
    * member given as undefined is dropped. The edge as it stands after; undefined when there's none, or it isn't placed.
    */
-  keepPlaced(child: string, standing: Partial<Pick<Placed, "working" | "epoch" | "stop" | "said" | "recorded" | "heardAt">>): ThreadParent | undefined {
+  keepPlaced(child: string, standing: Partial<Pick<Placed, "moving" | "target" | "working" | "epoch" | "unconfirmedAt" | "machine" | "stop" | "said" | "recorded" | "heardAt">>): ThreadParent | undefined {
     return this.write(() => {
       const kept = this.sql("SELECT record FROM thread_parents WHERE child_thread = ?").get(child)
       if (!kept) return undefined
@@ -1856,6 +2385,24 @@ export class ThreadStore {
     this.syncVersion()
     const known = this.depth === 0 ? this.reportAsksSeen.get(child) : undefined
     if (known) return known
+    const kept = this.reportQuestions(child)
+    const { asking, superseded, latest } = kept
+    // Answered, or set aside unanswered (`setAsksAside`): either way nothing waits on it.
+    const answered = new Set((this.hasAsides()
+      ? this.sql("SELECT ask FROM agent_answers WHERE child_thread = ? UNION SELECT ask FROM agent_asks_aside WHERE child_thread = ?").all(child, child)
+      : this.sql("SELECT ask FROM agent_answers WHERE child_thread = ?").all(child)).map((row) => AnsweredAskRowSchema.parse(row).ask))
+    const open = asking.filter((report) => (report.retainsQuestion || report.id === latest) && !answered.has(report.id) && !superseded.has(report.id))
+    if (this.depth === 0) this.reportAsksSeen.set(child, open)
+    return open
+  }
+
+  /** An answered question can still be superseded before a dependent gets a place. */
+  questionSuperseded(child: string, ask: string): boolean {
+    this.syncVersion()
+    return this.reportQuestions(child).superseded.has(ask)
+  }
+
+  private reportQuestions(child: string) {
     // Reports are only ever added, so the newest row and how many there are say whether any is new. Every commit asked
     // this of every open Fin again: one Apex's Fins' 6,520 reports were parsed for each prompt it was sent.
     const rows = ReportStampRowSchema.parse(this.sql("SELECT coalesce(max(rowid), 0) AS seq, count(*) AS count FROM thread_reports WHERE child_thread = ?").get(child))
@@ -1871,14 +2418,7 @@ export class ThreadStore {
       }
       if (this.depth === 0) this.reportAsksKept.set(child, kept)
     }
-    const { asking, superseded, latest } = kept
-    // Answered, or set aside unanswered (`setAsksAside`): either way nothing waits on it.
-    const answered = new Set((this.hasAsides()
-      ? this.sql("SELECT ask FROM agent_answers WHERE child_thread = ? UNION SELECT ask FROM agent_asks_aside WHERE child_thread = ?").all(child, child)
-      : this.sql("SELECT ask FROM agent_answers WHERE child_thread = ?").all(child)).map((row) => AnsweredAskRowSchema.parse(row).ask))
-    const open = asking.filter((report) => (report.retainsQuestion || report.id === latest) && !answered.has(report.id) && !superseded.has(report.id))
-    if (this.depth === 0) this.reportAsksSeen.set(child, open)
-    return open
+    return kept
   }
 
   /** Whether a report of this id is kept. */
@@ -1928,6 +2468,21 @@ export class ThreadStore {
   /** Source Apex retains custody decisions even when source/receiver native work stops or is archived. */
   reportActionInbox(thread: string): ReportActionsPage {
     return this.reportActionPage("parent_thread = ? OR json_extract(record, '$.owner') = ?", [thread, thread])
+  }
+
+  /** A prompt highlights recent changes. Only the public pages use insertion order and durable cursors. */
+  reportActionReminders(thread: string) {
+    this.syncVersion()
+    if (!this.sql("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_report_actions'").get())
+      return { total: 0, delegated: 0, deferred: 0, items: [] }
+    const scope = "(parent_thread = ? OR json_extract(record, '$.owner') = ?) AND pending = 1"
+    const counts = ReminderCounts.parse(this.sql(`SELECT count(*) AS total,
+      count(*) FILTER (WHERE parent_thread <> ?) AS delegated,
+      count(*) FILTER (WHERE json_extract(record, '$.disposition.kind') = 'defer') AS deferred
+      FROM agent_report_actions WHERE ${scope}`).get(thread, thread, thread))
+    const rows = counts.total ? this.sql(`SELECT record FROM agent_report_actions WHERE ${scope}
+      ORDER BY json_extract(record, '$.updatedAt') DESC, rowid DESC LIMIT 8`).all(thread, thread) : []
+    return { ...counts, items: rows.map(row => ReportActionSchema.parse(JSON.parse(RecordRowSchema.parse(row).record))) }
   }
 
   /** A custodian can inspect only the explicit work assigned to itself, not sibling conversations. */
@@ -2492,6 +3047,16 @@ export class ThreadStore {
     return row ? keptTurnWait(row) : undefined
   }
 
+  /** A wait can fire while its originating turn is still running. Its queued note still carries the work on. */
+  turnWaitFrom(conversation: string, request: string): TurnWait | undefined {
+    this.syncVersion()
+    const row = this.sql(`SELECT record FROM turn_waits
+      WHERE conversation = ? AND json_extract(record, '$.originRequest') = ?
+      AND state IN ('armed', 'fired') AND json_extract(record, '$.cancelled') IS NULL
+      ORDER BY rowid DESC LIMIT 1`).get(conversation, request)
+    return row ? keptTurnWait(row) : undefined
+  }
+
   /**
    * Keeps that one of an armed wait's items is met, the first time it is, so an `all` wait's progress survives a
    * restart; and when `fire` answers a firing for the wait as it now stands (the item completed it), claims it in the
@@ -2822,6 +3387,48 @@ export class ThreadStore {
     return current
   }
 
+  /** A move transfers one Thread. Its checkout cannot also belong to another Thread, in either direction. */
+  assertMovePlace(id: string, paths: readonly string[] = []): void {
+    const thread = ThreadIdSchema.parse(id)
+    const owner = this.placeOf(thread)
+    // The stored owner may have since merged into this Thread. Follow its old ids too.
+    const shared = this.sql(`WITH RECURSIVE owners(id) AS (
+      SELECT ? UNION SELECT t.id FROM threads t JOIN owners o ON t.merged_into = o.id
+    ) SELECT 1 FROM thread_places WHERE place_thread IN owners OR thread_id IN owners LIMIT 1`).get(owner)
+    if (owner !== thread || shared) throw new SharedMovePlaceError()
+    if (!paths.length) return
+    const rows = this.worktrees()
+    const own = rows.filter(row => row.thread === owner)
+    const changed = own.length > 0 && (own.length !== paths.length || own.some(row => !paths.some(path => sameFolder(path, row.path))))
+    if (changed || rows.some(row => row.thread !== owner && paths.some(path => sameFolder(path, row.path))))
+      throw new Error("The Thread’s worktree changed. Continue on its current device and check its project before moving it.")
+  }
+
+  /** Serialize only the checkout write with making a sibling. An earlier sibling transaction must commit
+   * before the check, and a later one checks this lock inside its own transaction. A crash drops the lock. */
+  async writeMovePlace<T>(id: string, paths: readonly string[], write: () => Promise<T>): Promise<T> {
+    const thread = ThreadIdSchema.parse(id)
+    return withFileLock(this.placeLock(thread), async () => {
+      this.write(() => this.assertMovePlace(thread, paths))
+      return write()
+    })
+  }
+
+  private placeLock(thread: ThreadId): string {
+    return join(this.path + ".places", thread)
+  }
+
+  private checkPlaceChange(thread: string): void {
+    const path = this.placeLock(this.placeOf(ThreadIdSchema.parse(thread)))
+    if (!existsSync(path)) return
+    try {
+      withFileLockSync(path, () => {}, { waitMs: 0 })
+    } catch (error) {
+      if (error instanceof FileLockBusyError) throw new Error("This worktree is being updated. Try again when the update finishes.", { cause: error })
+      throw error
+    }
+  }
+
   /** The Threads a split made, each with the Thread and Session it came from, for a window carrying what it kept by Thread. */
   threadSplits(): { thread: ThreadId; from: ThreadId; session: SessionId; fromTitle?: string }[] {
     return this.sql("SELECT thread_id, from_thread, session_id, from_title FROM thread_splits ORDER BY from_thread, position").all().map((row) => {
@@ -2832,6 +3439,7 @@ export class ThreadStore {
 
   /** A Thread of its own for a fork or a second conversation, in `source`'s place. */
   private mintBeside(source: string, why: "fork" | "new", origin: SessionOrigin, parent: string | null, actor: Actor, owner: ExecutionOwner = this.self, id?: SessionId): string {
+    this.checkPlaceChange(source)
     const session = this.mintSession(origin, parent, actor, owner, id)
     const thread = randomUUID()
     this.sql("INSERT INTO threads (id, owner_id, created_at, created_by) VALUES (?, ?, ?, ?)").run(thread, this.localPrincipal, this.now(), JSON.stringify(actor))
@@ -3117,6 +3725,7 @@ export class ThreadStore {
     return this.write(() => {
       const dropped = this.sql("DELETE FROM apexes WHERE thread_id = ?").run(thread).changes > 0
       if (dropped && this.oneConversation) {
+        this.checkPlaceChange(thread)
         const made = splitApex(this.prepared, thread, this.now())
         if (made.length) hostLog("threads", "an Apex made a Thread again keeps its newest conversation; its earlier ones are Threads beside it", { thread, made: made.length })
       }
@@ -3303,10 +3912,11 @@ export class ThreadStore {
     this.write(() => {
       const found = this.sql("SELECT checkout FROM thread_worktree_repositories WHERE path = ?").get(path)
       const checkout = found ? z.object({ checkout: z.string() }).parse(found).checkout : path
+      const owner = this.sql("SELECT thread_id FROM thread_worktrees WHERE path = ? AND device_id = ?").get(checkout, this.deviceId)
+      if (owner) this.checkPlaceChange(MembershipRowSchema.parse(owner).thread_id)
       this.sql("DELETE FROM thread_worktree_repositories WHERE path = ?").run(path)
       if (checkout !== path && this.sql("SELECT 1 AS found FROM thread_worktree_repositories WHERE checkout = ? LIMIT 1").get(checkout)) return
       this.sql("DELETE FROM thread_worktree_repositories WHERE checkout = ?").run(checkout)
-      const owner = this.sql("SELECT thread_id FROM thread_worktrees WHERE path = ? AND device_id = ?").get(checkout, this.deviceId)
       this.sql("DELETE FROM thread_worktrees WHERE path = ? AND device_id = ?").run(checkout, this.deviceId)
       // The place is gone: a Thread that shared it doesn't inherit the owner's next worktree.
       if (owner && !this.sql("SELECT 1 AS found FROM thread_worktrees WHERE thread_id = ?").get(MembershipRowSchema.parse(owner).thread_id))
@@ -3375,11 +3985,16 @@ export class ThreadStore {
     return placed
   }
 
+  /** A startup preview may show known rows but must never create a Session or merge two on stale evidence. */
+  savedPlacements(refs: readonly SourceRef[]): Map<string, ThreadPlacement> {
+    this.syncVersion()
+    return this.recordedPlacements(refs.map((ref) => ({ ref, path: this.realPath(ref.path) })))
+  }
+
   /** The Thread a catalog row's session is in, read without placing it: undefined for a row never placed. */
   placedThread(ref: SourceRef): ThreadId | undefined {
-    this.syncVersion()
     try {
-      return this.recordedPlacements([{ ref, path: this.realPath(ref.path) }]).get(ref.path)?.thread
+      return this.savedPlacements([ref]).get(ref.path)?.thread
     } catch {
       return undefined
     }
@@ -3574,12 +4189,32 @@ export class ThreadStore {
     return { conversations: this.journalsOf(session), natives }
   }
 
+  /** Keep a sibling's shared place and an Apex's Fin handover provisional until the first journal is written. */
+  startBeside(source: { thread: string; session: string; generation: number }, facts: JournalFacts, creator: string | undefined, commit: () => void): ThreadId {
+    return this.write(() => {
+      const session = SessionIdSchema.parse(source.session)
+      const placed = this.sessionPlacement(session)
+      const execution = this.execution(session)
+      if (placed?.session !== session || placed.thread !== source.thread || execution?.state !== "here" || execution.generation !== source.generation)
+        throw new Error("The Thread moved. Reopen it before starting another conversation.")
+      if (creator && !this.publication(creator).sessions.has(session)) throw new Error("Reopen this Thread on its account.")
+      if (!facts.session || this.sessionPlacement(facts.session) || this.journalPlacement(facts.conversationId))
+        throw new Error("This conversation already exists. Open it again.")
+      const actor = this.person()
+      const tab = this.createSession({ operationId: facts.conversationId, thread: placed.thread, session: facts.session, actor, creator })
+      const registered = this.registerJournal(facts, actor, creator)
+      if (registered.session !== facts.session || registered.thread !== tab.thread) throw new Error("Reopen the Thread before starting another conversation.")
+      commit()
+      return registered.thread
+    })
+  }
+
   /**
    * A new, empty Session in an existing Thread: the `+` tab. It exists before
    * anything is sent so its draft and chips have an identity; its first
    * journal registers into it by ID.
    */
-  createSession(input: { operationId: string; thread: ThreadId; actor: Actor; session?: SessionId }): ThreadPlacement {
+  createSession(input: { operationId: string; thread: ThreadId; actor: Actor; session?: SessionId; creator?: string }): ThreadPlacement {
     const content: OperationContent = input.session ? { thread: input.thread, session: input.session } : { thread: input.thread }
     return this.write(() => this.receipt(input.operationId, "create-session", content, input.actor, () => {
       const thread = this.thread(input.thread)
@@ -3590,17 +4225,22 @@ export class ThreadStore {
       // A Thread that runs elsewhere stays whole: the machine running it is told of its new Session in that same Thread,
       // and a Thread minted beside it here would be one it never heard of.
       const apex = isApex(this.prepared, thread.id)
-      if (this.oneConversation && sameOwner(away, this.self) && !apex) {
-        // A second conversation is a Thread of its own, beside this one.
-        const session = this.mintBeside(thread.id, "new", "new", null, input.actor, away, input.session)
-        return this.placeSession(session)
+      // Check before adding an empty member, which withholds the group until its first journal arrives.
+      const local = sameOwner(away, this.self)
+      const creator = local && input.creator && this.publication(input.creator).threads.has(thread.id) ? input.creator : undefined
+      const beside = this.oneConversation && local && !apex
+      const session = beside
+        ? this.mintBeside(thread.id, "new", "new", null, input.actor, away, input.session)
+        : this.mintSession("new", null, input.actor, away, input.session)
+      if (!beside) {
+        this.addMember(thread.id, session, input.actor)
+        // An Apex started afresh: its new conversation leads every Fin, and its earlier ones are history.
+        if (this.oneConversation && apex) handTree(this.prepared, thread.id, session)
+        this.sql("UPDATE threads SET revision = revision + 1 WHERE id = ?").run(thread.id)
       }
-      const session = this.mintSession("new", null, input.actor, away, input.session)
-      this.addMember(thread.id, session, input.actor)
-      // An Apex started afresh: its new conversation leads every Fin, and its earlier ones are history.
-      if (this.oneConversation && apex) handTree(this.prepared, thread.id, session)
-      this.sql("UPDATE threads SET revision = revision + 1 WHERE id = ?").run(thread.id)
-      return { thread: thread.id, session: SessionIdSchema.parse(session) }
+      const placed = this.placeSession(session)
+      if (creator) this.sql("INSERT INTO session_reservations VALUES (?, ?, ?)").run(session, placed.thread, creator)
+      return placed
     }, PlacementSchema))
   }
 
@@ -3800,6 +4440,37 @@ export class ThreadStore {
   private titleRow(id: string): TitleRow | undefined {
     const found = this.sql(`${TITLE_ROW} WHERE id = ?`).get(id)
     return found ? TitleRowSchema.parse(found) : undefined
+  }
+
+  /**
+   * Placement evidence for a transcript note. Each host sees only some moves.
+   * A Session added later must never inherit its siblings' earlier handoffs.
+   * The local owner is the preparing host, which can itself be a cloud runtime.
+   */
+  transcriptSource(sessionId: string | undefined) {
+    const session = SessionIdSchema.safeParse(sessionId).data
+    if (!session) return undefined
+    const placement = this.sessionPlacement(session)
+    if (!placement || placement.session !== session) return undefined
+    const sessions = this.thread(placement.thread)?.sessions
+    if (!sessions?.includes(session)) return undefined
+    const execution = this.execution(session)
+    const owner = execution?.state === "elsewhere" ? execution.owner.kind
+      : execution?.state === "here" ? "preparing host"
+      : execution?.state === "leaving" ? "preparing host (leaving)"
+      : execution?.state === "in-transit" ? "none (in transit)" : undefined
+    const moves = this.sql(`SELECT m.source_kind, m.target_kind FROM moves m, json_each(m.handoff, '$.sessions') s
+      WHERE m.thread_id = ? AND m.phase = 'arrived' AND json_extract(s.value, '$.id') = ?
+      ORDER BY json_extract(s.value, '$.generation') DESC LIMIT 3`).all(placement.thread, session)
+    const worktree = this.sql("SELECT 1 FROM thread_worktrees WHERE thread_id = ? AND device_id = ?").get(placement.thread, this.deviceId)
+    return {
+      number: sessions.indexOf(session) + 1,
+      total: sessions.length,
+      fork: this.forksOf([session]).has(session),
+      owner,
+      worktree: Boolean(worktree),
+      moves: moves.reverse().map(({ source_kind, target_kind }) => `${source_kind}→${target_kind}`),
+    }
   }
 
   /** Who may execute a Session now, following merges; undefined for a Session this store never saw. */
@@ -4031,6 +4702,13 @@ export class ThreadStore {
     }, MoveBeganSchema))
   }
 
+  /** The last checkout this store sent away. A return can arrive before the claim receipt does. */
+  lastDeparture(thread: string): MoveId | undefined {
+    const row = this.sql(`SELECT id AS move FROM moves WHERE thread_id = ? AND source_kind = ? AND source_id = ?
+      AND phase IN ('released', 'arrived') ORDER BY rowid DESC LIMIT 1`).get(thread, ...ownerColumns(this.self))
+    return row ? MovedSchema.parse(row).move : undefined
+  }
+
   moveStatus(move: MoveId): MoveStatus | undefined {
     const row = this.moveRow(MoveIdSchema.parse(move))
     return row && { phase: row.phase, thread: ThreadIdSchema.parse(row.thread_id), target: ownerFrom(row.target_kind, row.target_id) }
@@ -4112,11 +4790,19 @@ export class ThreadStore {
    * journal is quiet and its provider is closed. Replaying the operation
    * returns the same handoff.
    */
-  release(input: { operationId: string; move: MoveId; actor: Actor }): Handoff {
+  release(input: { operationId: string; move: MoveId; actor: Actor; fins?: FinDeparture }): Handoff {
     return this.write(() => this.receipt(input.operationId, "release-move", { move: input.move }, input.actor, () => {
       const move = this.leavingMove(input.move)
       const thread = this.thread(ThreadIdSchema.parse(move.thread_id))
       if (!thread) throw new Error("That Thread no longer exists")
+      for (const route of input.fins?.() ?? []) {
+        const row = this.sql("SELECT record FROM thread_parents WHERE child_thread = ?").get(route.child)
+        const edge = row && ThreadParentSchema.parse(JSON.parse(RecordRowSchema.parse(row).record))
+        if (!edge || edge.parent !== thread.id || edge.op !== route.op || edge.closedAt !== undefined || edge.remote || edge.placed)
+          throw new Error("The Thread’s Fins changed during the move. Try moving it again.")
+        const next = ThreadParentSchema.parse({ ...edge, remote: route.remote })
+        this.sql("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify(next), edge.child)
+      }
       const moving = new Set(this.moveJournals(move.id).map((entry) => entry.session))
       if (thread.sessions.length !== moving.size || thread.sessions.some((session) => !moving.has(session)))
         throw new Error("This Thread's Sessions changed while it was moving; cancel the move and start again")
@@ -4144,10 +4830,13 @@ export class ThreadStore {
    * claimed at most once: claiming it again returns the first receipt, and a
    * move this store refused is never claimed.
    */
-  claim(input: { operationId: string; handoff: Handoff; actor: Actor }): ClaimReceipt {
+  claim(input: { following?: { parent: string; op: string; from: string; groupMove: string }; operationId: string; handoff: Handoff; actor: Actor; adopt?: () => void }): ClaimReceipt {
     const handoff = HandoffSchema.parse(input.handoff)
     if (!sameOwner(handoff.target, this.self)) throw new Error("This handoff is addressed to another environment")
-    return this.takeHandoff(input.operationId, handoff, input.actor)
+    return this.takeHandoff(input.operationId, handoff, input.actor, () => {
+      if (input.following) this.acceptFin(handoff.thread.id, input.following)
+      input.adopt?.()
+    })
   }
 
   /**
@@ -4158,13 +4847,29 @@ export class ThreadStore {
    * machine for (only the Thread's device reaches the machine, through the gateway); the store, made before the
    * machine knew its Thread, runs as itself. Taken once per move: asked again, the first answer.
    */
-  takeArrival(input: { operationId: string; handoff: Handoff; actor: Actor }): ClaimReceipt {
+  takeArrival(input: { operationId: string; handoff: Handoff; actor: Actor; adopt?: () => void }): ClaimReceipt {
     const handoff = HandoffSchema.parse(input.handoff)
     if (handoff.target.kind !== "cloud") throw new Error("This handoff is addressed to a device, not a cloud machine")
-    return this.takeHandoff(input.operationId, handoff, input.actor)
+    return this.takeHandoff(input.operationId, handoff, input.actor, input.adopt)
   }
 
-  private takeHandoff(operationId: string, handoff: Handoff, actor: Actor): ClaimReceipt {
+  /** Join the child only under the exact routed start that arrived with its parent. */
+  private acceptFin(child: string, following: { parent: string; op: string; from: string; groupMove: string }): void {
+    const edge = this.edges().of(child)
+    const target = edge?.placed?.target
+    const parent = this.arrivalAnswer(MoveIdSchema.parse(following.groupMove))
+    const owner = edge && this.execution(edge.parentSession)
+    if (!edge?.placed?.routed || edge.parent !== following.parent || edge.op !== following.op ||
+        edge.closedAt !== undefined || edge.placed.stop || target?.kind !== "device" || target.device !== following.from ||
+        parent?.kind !== "claimed" || owner?.state !== "here" ||
+        !parent.receipt.sessions.some(({ id, generation }) => id === edge.parentSession && generation === owner.generation) ||
+        this.openReportAsks(child).length || this.pendingActionThreads().has(child))
+      throw new Error("The parent or its Fin changed during the move. The Fin stays on its device.")
+    const local = ThreadParentSchema.parse({ ...edge, placed: undefined, asked: { ...edge.asked, place: undefined } })
+    this.sql("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify(local), child)
+  }
+
+  private takeHandoff(operationId: string, handoff: Handoff, actor: Actor, adopt?: () => void): ClaimReceipt {
     return this.write(() => {
       const known = this.moveRow(handoff.move)
       if (known?.phase === "arrived" && known.outcome) return ClaimReceiptSchema.parse(JSON.parse(known.outcome))
@@ -4181,12 +4886,14 @@ export class ThreadStore {
             throw new Error("This handoff is older than what this store knows about its Sessions")
         }
         this.acceptThread(handoff, actor)
+        this.rejoinFins(handoff.thread.id)
         const receipt = ClaimReceiptSchema.parse({
           move: handoff.move,
           owner: this.self,
           sessions: handoff.sessions.map((session) => ({ id: session.id, generation: session.generation + 1 })),
         })
         for (const session of receipt.sessions) this.setExecution(session.id, this.self, session.generation, null, actor)
+        adopt?.()
         this.recordArrival(handoff, "arrived", JSON.stringify(receipt), actor)
         return receipt
       }, ClaimReceiptSchema)
@@ -4243,6 +4950,37 @@ export class ThreadStore {
     }, MovedSchema))
   }
 
+  /** Refusal and return restore the same local edges, including reports made during transit. */
+  private rejoinFins(parent: string): void {
+    for (const row of this.sql("SELECT record FROM thread_parents WHERE parent_thread = ?").all(parent)) {
+      const edge = ThreadParentSchema.parse(JSON.parse(RecordRowSchema.parse(row).record))
+      if (!edge.remote?.source || !this.thread(edge.child)?.sessions.every((session) => this.executionState(session).state === "here")) continue
+      this.sql("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify({ ...edge, remote: undefined }), edge.child)
+    }
+  }
+
+  /** A returning parent can bring a new, acknowledged route to a Fin that followed it away. */
+  keepReturningFin(edge: ThreadParent, runtimeOf?: (thread: string) => RuntimeId): ThreadParent {
+    return this.write(() => {
+      const cloud = edge.placed?.target.kind === "cloud" ? edge.placed.target.thread : edge.placed?.moving?.thread
+      const runtime = cloud && runtimeOf?.(cloud)
+      const previous = this.edges().of(edge.child)
+      if (!previous?.remote?.source || previous.closedAt !== undefined || previous.op !== edge.op ||
+          previous.parent !== edge.parent || previous.parentSession !== edge.parentSession ||
+          !edge.placed?.recorded || !edge.placed.routed ||
+          this.executionState(edge.parentSession).state !== "here" ||
+          !this.thread(edge.child)?.sessions.every((session) => {
+            const owner = this.executionState(session)
+            return owner.state === "elsewhere" && (!cloud || (owner.owner.kind === "cloud" && owner.owner.runtime === runtime))
+          }))
+        throw new Error("The returning Thread could not confirm its Fin’s location.")
+      const placed = cloud ? { ...edge.placed, target: { kind: "cloud", thread: cloud }, moving: undefined } : edge.placed
+      const next = ThreadParentSchema.parse({ ...previous, placed, remote: undefined, asked: edge.asked })
+      this.sql("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify(next), edge.child)
+      return next
+    })
+  }
+
   /** The destination refused the Thread for good; it runs here again. */
   reclaim(input: { operationId: string; refusal: Refusal; actor: Actor }): void {
     const refusal = RefusalSchema.parse(input.refusal)
@@ -4252,6 +4990,7 @@ export class ThreadStore {
       if (move.phase === "arrived") throw new Error("This Thread's destination already claimed it")
       if (!sameOwner(refusal.by, handoff.target)) throw new Error("This refusal is from an environment the Thread was not sent to")
       for (const session of handoff.sessions) this.setExecution(session.id, this.self, session.generation + 1, null, input.actor)
+      this.rejoinFins(handoff.thread.id)
       this.setMovePhase(move.id, "reclaimed", { outcome: JSON.stringify(refusal) })
       return { move: move.id }
     }, MovedSchema))
@@ -4280,6 +5019,8 @@ export class ThreadStore {
   }
 
   private registerOne(facts: JournalFacts, actor: Actor): string {
+    for (const binding of facts.bindings)
+      if (binding.nativeId) this.sql("INSERT OR IGNORE INTO journal_natives VALUES (?, ?, ?)").run(facts.conversationId, binding.provider, binding.nativeId)
     const known = this.sql("SELECT session_id FROM journals WHERE conversation_id = ?").get(facts.conversationId)
     if (known) {
       const session = SessionRowSchema.parse(known).session_id
@@ -4505,6 +5246,8 @@ export class ThreadStore {
   private merge(loser: string, winner: string, reason: string, actor: Actor): void {
     const membership = MembershipRowSchema.parse(this.sql("SELECT thread_id FROM memberships WHERE session_id = ?").get(loser))
     const winnerThread = this.placeSession(winner).thread
+    this.checkPlaceChange(membership.thread_id)
+    this.checkPlaceChange(winnerThread)
     for (const table of ["journals", "sources", "locators", "native_claims"])
       this.sql(`UPDATE ${table} SET session_id = ? WHERE session_id = ?`).run(winner, loser)
     this.sql("UPDATE sessions SET parent_session = ? WHERE parent_session = ?").run(winner, loser)
@@ -4665,7 +5408,7 @@ export class ThreadStore {
   private receipt<T>(id: string, kind: string, content: OperationContent, actor: Actor, work: () => T, schema: z.ZodType<T>): T {
     z.string().uuid().parse(id)
     ActorSchema.parse(actor)
-    const digest = createHash("sha256").update(JSON.stringify({ kind, content, actor })).digest("hex")
+    const digest = operationDigest(kind, content, actor)
     const found = this.sql("SELECT kind, digest, result FROM operations WHERE id = ?").get(id)
     if (found) {
       const row = OperationRowSchema.parse(found)
@@ -4713,6 +5456,16 @@ export class ThreadStore {
   }
 
   private migrate(self: ExecutionOwner | undefined): void {
+    this.db.exec(`CREATE TABLE IF NOT EXISTS journal_accounts (
+      conversation TEXT PRIMARY KEY, session TEXT NOT NULL, thread TEXT NOT NULL, owner TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS fin_launches (
+        conversation TEXT PRIMARY KEY, session TEXT UNIQUE NOT NULL, thread TEXT NOT NULL, owner TEXT NOT NULL, device TEXT NOT NULL,
+        parent TEXT NOT NULL, parent_session TEXT NOT NULL, op TEXT UNIQUE NOT NULL, edge_at INTEGER NOT NULL, started_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS session_reservations (
+        session TEXT PRIMARY KEY, thread TEXT NOT NULL, owner TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS journal_natives (
+        conversation TEXT NOT NULL, harness TEXT NOT NULL, native TEXT NOT NULL,
+        PRIMARY KEY (conversation, harness, native))`)
     this.db.exec(EXECUTION_TABLES)
     this.db.exec(PLACEMENT_LOG)
     this.db.prepare("DELETE FROM placement_changes WHERE seq <= (SELECT max(seq) FROM placement_changes) - ?").run(PLACEMENT_LOG_KEEP)
@@ -4959,8 +5712,10 @@ export class ThreadStore {
       if (held === "edges" || held === "both") this.edgeWrites.add(text)
       if (held === "threads" || held === "both") this.threadWrites.add(text)
       if (writesExecutions(text)) this.executionWrites.add(text)
+      if (/^(journal_accounts|fin_launches|thread_parents|threads|journal_natives|journals|memberships|locators|sources|native_claims|session_reservations|sessions|executions)$/.test(TABLE_WRITE.exec(text)?.[1] ?? "")) this.publicationWrites.add(text)
     }
     // Asked for to be run: what the edges are read from is about to change.
+    if (this.publicationWrites.has(text)) this.published = undefined
     if (this.edgeWrites.has(text)) {
       this.edgesEpoch += 1
       // A claim or a source of this device's is added where it's written (`nativeAdded`); anything else reads them again.
@@ -5044,8 +5799,10 @@ export class ThreadStore {
     this.titlesSeen.clear()
     // Each Thread's record and conversations stand through a commit that wrote none of what they're read from: read
     // again at every commit, 30 Fins ending their turns at once re-read every Fin's of 356 for each of their commits.
-    if (external) this.dropHeld()
-    else if (this.threadsTouched) {
+    if (external) {
+      this.published = undefined
+      this.dropHeld()
+    } else if (this.threadsTouched) {
       this.conversationsSeen.clear()
       this.threadsSeen.clear()
       this.threadsTouched = false
@@ -5100,6 +5857,7 @@ export class ThreadStore {
       return result
     } catch (error) {
       this.db.exec("ROLLBACK")
+      this.published = undefined
       this.forgetPlacements()
       this.executions.clear()
       this.edgesEpoch += 1
@@ -5115,6 +5873,12 @@ export class ThreadStore {
     } finally {
       this.depth -= 1
     }
+  }
+}
+
+export class SharedMovePlaceError extends Error {
+  constructor() {
+    super("Another Thread shares this worktree. Keep working on the current device or start a separate Thread in its own worktree.")
   }
 }
 

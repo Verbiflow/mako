@@ -494,6 +494,22 @@ else process.exit(1);
   }
   console.log("ok  a key the cloud lost while this Mac still has it is sent again")
 
+  // The CLI can already be using a key when a second device joins the account.
+  {
+    const file = join(mac, ".codex", "auth.json")
+    const originalLogin = await readFile(file, "utf8")
+    const shared = cloud.get("codex")!
+    const own = JSON.stringify({ OPENAI_API_KEY: crypto.randomUUID() })
+    await write(file, own)
+    cloud.set("codex", { ...shared, mine: false })
+    calls.length = 0
+    assert.equal(row(await sync.check(), "codex")?.status, "waiting")
+    assert.ok(!calls.includes("join codex"), "a key already in use is a login")
+    assert.ok(await readFile(file, "utf8") === own)
+    cloud.set("codex", shared)
+    await write(file, originalLogin)
+  }
+
   // A second Mac: Grok isn't signed in here, and the account shares it from another device. This Mac takes it, so
   // Grok runs signed in the moment it's installed, and from then on mirrors it as the first Mac does.
   {

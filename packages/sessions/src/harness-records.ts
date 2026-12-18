@@ -3,7 +3,9 @@ import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { SQLInputValue, SQLOutputValue } from "node:sqlite"
 import { openReadOnly } from "./read-only-sqlite.js"
-import type { RecordWriterRule } from "./record-writers.js"
+import type { ThreadRef } from "./format.js"
+import type { RecordStore } from "./record-store.js"
+import type { InstalledReading, RecordWriterRule } from "./record-writers.js"
 
 /**
  * Where a harness keeps one session (`SessionProvider.records`): its files,
@@ -11,6 +13,37 @@ import type { RecordWriterRule } from "./record-writers.js"
  * (`record-store.ts`) keeps them as units and versions; each reader only
  * says where they are.
  */
+
+/** A provider can inspect and stage a capture, never remove it from the store. */
+type RecoveryStore = Pick<RecordStore, "folder" | "writers" | "restore" | "pathsOf" | "sessionAt" | "captured" |
+  "parentAt" | "childPaths" | "captureHead" | "heldStamp">
+
+/**
+ * A provider may retire its own records only after comparing them with this capture.
+ * Check current() again just before committing. A stale proof or any uncertain match
+ * leaves the originals alone. The catalog keeps the local capture until success.
+ */
+export interface ColdProof {
+  harness: string
+  nativeId: string
+  refs: readonly ThreadRef[]
+  store: RecoveryStore
+  capture: number
+  fingerprint: string
+  beforeMs: number
+  installed?: string | InstalledReading | null
+  current(): boolean
+}
+
+/** The provider owns the isolated staging home and its native store's restore gate. */
+export interface WarmProof {
+  harness: string
+  nativeId: string
+  path: string
+  store: RecoveryStore
+  installed?: string | InstalledReading | null
+  current(): boolean
+}
 
 export interface RecordTable {
   table: string

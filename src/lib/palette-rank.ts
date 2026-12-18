@@ -88,7 +88,9 @@ export function parseQuery(raw: string): Query {
 }
 
 function range(at: number, length: number): number[] {
-  return Array.from({ length }, (_, i) => at + i)
+  const out: number[] = []
+  for (let i = 0; i < length; i += 1) out.push(at + i)
+  return out
 }
 
 function bonus(query: number, field: number, at: number): number {
@@ -204,25 +206,38 @@ function typoWord(query: Query, field: Prepared): number[] | null {
   return null
 }
 
+/**
+ * Three rows of the distance table, kept between calls: a typed word is tried against every word of 5,000 titles
+ * that starts with its letter, and a table made for each call was most of a keystroke's search.
+ */
+let rows: [Int32Array, Int32Array, Int32Array] = [new Int32Array(32), new Int32Array(32), new Int32Array(32)]
+
 /** Optimal string alignment distance, giving up past `limit`. */
 export function damerau(a: string, b: string, limit: number): number {
-  const rows = a.length + 1
   const cols = b.length + 1
-  const d: number[] = Array.from({ length: rows * cols }, () => 0)
-  for (let i = 0; i < rows; i += 1) d[i * cols] = i
-  for (let j = 0; j < cols; j += 1) d[j] = j
-  for (let i = 1; i < rows; i += 1) {
+  if (rows[0].length < cols) rows = [new Int32Array(cols), new Int32Array(cols), new Int32Array(cols)]
+  // The two rows before this one, and this one.
+  let before = rows[0]
+  let previous = rows[1]
+  let current = rows[2]
+  for (let j = 0; j < cols; j += 1) previous[j] = j
+  for (let i = 1; i <= a.length; i += 1) {
+    current[0] = i
     let best = Infinity
     for (let j = 1; j < cols; j += 1) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1
-      let value = Math.min((d[(i - 1) * cols + j] ?? 0) + 1, (d[i * cols + j - 1] ?? 0) + 1, (d[(i - 1) * cols + j - 1] ?? 0) + cost)
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) value = Math.min(value, (d[(i - 2) * cols + j - 2] ?? 0) + 1)
-      d[i * cols + j] = value
+      let value = Math.min((previous[j] ?? 0) + 1, (current[j - 1] ?? 0) + 1, (previous[j - 1] ?? 0) + cost)
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) value = Math.min(value, (before[j - 2] ?? 0) + 1)
+      current[j] = value
       best = Math.min(best, value)
     }
     if (best > limit) return limit + 1
+    const spare = before
+    before = previous
+    previous = current
+    current = spare
   }
-  return d[rows * cols - 1] ?? limit + 1
+  return previous[cols - 1] ?? limit + 1
 }
 
 /** The best match of any of a row's fields: the first `primary` count in full, the rest on the word tiers at half. */

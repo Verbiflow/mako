@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { mock } from "node:test"
-import type { ControlPreview } from "@mako/control-runtime/contracts"
+import { encodeControlVideoBatch, type ControlPreview } from "@mako/control-runtime/contracts"
 
 const visibility = Object.assign(new EventTarget(), { hidden: false })
 const calls: { id: string; watching: boolean; box?: { width: number; height: number }; after?: string }[] = []
@@ -13,7 +13,9 @@ const framesEnded = new Promise<void>((resolve) => { framesEnd = resolve })
 let streamGate: { promise: Promise<void>; resolve: () => void } | undefined
 const previews = new Map<string, ControlPreview>()
 let requestGate: Promise<void> | undefined
+let replyGate: Promise<ControlPreview> | undefined
 let streamStarts = 0, streamStops = 0
+const videoReads: Array<{ viewer: string; sourceId?: string; answer: (batch: Uint8Array) => void }> = []
 const priorNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator")
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: { mediaDevices: { getUserMedia: async () => { streamStarts++; return { getTracks: () => [{ stop: () => { streamStops++ } }] } } } } })
 const priorWindow = Object.getOwnPropertyDescriptor(globalThis, "window")
@@ -27,6 +29,7 @@ Object.defineProperty(globalThis, "window", {
   value: {
     mako: {
       nativeWindowVideo: true,
+      controlVideo: (_id: string, viewer: string, _box?: { width: number; height: number }, sourceId?: string) => new Promise<Uint8Array>((answer) => videoReads.push({ viewer, answer, sourceId })),
       controlPreviewSource: async () => "window:42",
       controlPreviewFrame: async (stream: string, _key: string, after: number) => {
         frameReads.push({ stream, after })
@@ -37,6 +40,7 @@ Object.defineProperty(globalThis, "window", {
       },
       controlPreview: async (id: string, watching: boolean, _watcher: string, box?: { width: number; height: number }, after?: string) => {
         calls.push({ id, watching, box, after })
+        if (watching && id === "lifetime" && replyGate) return replyGate
         if (watching) await requestGate
         if (watching && id === "stream" && after !== undefined && after === previews.get(id)?.frame?.id) await streamGate?.promise
         const preview = previews.get(id)
@@ -53,7 +57,7 @@ Object.defineProperty(globalThis, "window", {
     },
   },
 })
-const { controlPreviewStore, receiveControlActivity, watchControlPreview, controlPreviewStream } =
+const { controlPreviewKey, controlPreviewStore, receiveControlActivity, watchControlPreview, watchControlVideo, controlPreviewStream } =
   await import("../src/state/control-preview.js")
 const { demandControlPreview } = await import("../src/lib/control-preview-decoder.js")
 mock.timers.enable({ apis: ["setTimeout", "Date"], now: 10_000 })
@@ -251,6 +255,16 @@ try {
   receiveControlActivity({ ...framedActivity, updatedAt: Date.now() + 1 })
   for (let i = 0; i < 4; i++) await flush()
   assert.equal(controlPreviewStore.get().previews.framed?.frame?.id, "stream-framed#7", "A host read doesn't put its older frame back")
+  const firstSource = controlPreviewStore.get().previews.framed!
+  const nextSource = { ...firstSource, frames: { stream: "stream-second", key: "k".repeat(24) }, frame: streamed("second", 1) }
+  previews.set("framed", nextSource)
+  receiveControlActivity({ ...framedActivity })
+  await flush()
+  const secondSource = controlPreviewStore.get().previews.framed!
+  assert.equal(secondSource.frame?.id, "second")
+  assert.notEqual(controlPreviewKey(firstSource), controlPreviewKey(secondSource), "A same-title stream gets a fresh canvas")
+  assert.equal(controlPreviewKey(secondSource), controlPreviewKey({ ...secondSource, frame: streamed("third", 2) }),
+    "The next picture of that stream keeps the canvas")
   framesEnd()
   // A host from before held reads answers at once with the frame the viewer has: no loop, its events and the timer pace it.
   previews.set("unheld", { activity: { ...live, conversationId: "unheld" }, frame: streamed("u1", 1) })
@@ -259,6 +273,261 @@ try {
   for (let i = 0; i < 5; i++) await flush()
   const unheld = calls.filter((call) => call.id === "unheld" && call.watching).length
   assert.equal(unheld, 2, "An unchanged frame answered at once is not read again in a loop")
+  const cloud = { activity: { ...live, conversationId: "cloud" }, video: true, frame: null } satisfies ControlPreview
+  previews.set("cloud", cloud)
+  receiveControlActivity(cloud.activity)
+  cleanups.push(watchControlPreview("cloud"))
+  await flush()
+  const changed = { ...cloud.activity, target: "other" }
+  previews.set("cloud", { ...cloud, activity: changed })
+  receiveControlActivity(changed)
+  await flush()
+  assert.notEqual(controlPreviewKey(controlPreviewStore.get().previews.cloud!), controlPreviewKey(cloud),
+    "Different targets in one clock tick get different players")
+  const received: number[] = []
+  let resets = 0
+  const watch = watchControlVideo("cloud", {
+    box: () => undefined,
+    packet: (packet) => { received.push(packet[0]!) },
+    reset: () => { resets++ },
+  })
+  cleanups.push(watch.stop)
+  const batch = (id: number) => encodeControlVideoBatch({ live: false, packets: [Uint8Array.of(id)] })
+  watch.restart()
+  videoReads[0]!.answer(batch(1))
+  await flush()
+  assert.deepEqual(received, [], "The old viewer cannot paint or pause its replacement")
+  assert.equal(videoReads.length, 2)
+  assert.notEqual(videoReads[0]!.viewer, videoReads[1]!.viewer)
+  videoReads[1]!.answer(batch(2))
+  await flush()
+  assert.deepEqual(received, [2])
+  receiveControlActivity({ ...changed })
+  await flush()
+  visibility.hidden = true
+  visibility.dispatchEvent(new Event("visibilitychange"))
+  videoReads[2]!.answer(batch(3))
+  await flush()
+  assert.deepEqual(received, [2], "An outstanding answer cannot paint a hidden document")
+  assert.equal(videoReads.length, 3)
+  visibility.hidden = false
+  visibility.dispatchEvent(new Event("visibilitychange"))
+  await flush()
+  assert.notEqual(videoReads[2]!.viewer, videoReads[3]!.viewer)
+  assert.equal(resets, 2, "Both a decoder restart and hiding a live viewer retire pending output")
+  videoReads[3]!.answer(encodeControlVideoBatch({ live: true, packets: [Uint8Array.of(4)] }))
+  await flush()
+  receiveControlActivity(cloud.activity)
+  videoReads[4]!.answer(batch(5))
+  await flush()
+  assert.deepEqual(received, [2, 4], "A switched target cannot finish a read for the previous canvas")
+  assert.equal(resets, 3)
+  assert.equal(videoReads.length, 5, "The old canvas never reads from the new target")
+  watch.stop()
+  const cancel = watchControlVideo("cancel", {
+    box: () => undefined,
+    packet: () => assert.fail("A stopped viewer received a packet"),
+    reset: () => assert.fail("A stopped viewer was reset"),
+  })
+  cancel.stop()
+  videoReads[5]!.answer(encodeControlVideoBatch({ live: true, packets: [] }))
+  await flush()
+  assert.equal(videoReads.length, 6, "Cancellation stops retries after an empty live batch")
+
+  const a = { ...live, conversationId: "lifetime", sourceId: crypto.randomUUID() }
+  const b = { ...a, sourceId: crypto.randomUUID() }
+  const again = { ...a, sourceId: crypto.randomUUID() }
+  const first = { activity: a, video: true, frame: null } satisfies ControlPreview
+  const last = { ...first, activity: again }
+  assert.notEqual(controlPreviewKey(first), controlPreviewKey(last))
+  previews.set("lifetime", first)
+  receiveControlActivity(a)
+  cleanups.push(watchControlPreview("lifetime"))
+  await flush()
+  const old = Promise.withResolvers<ControlPreview>()
+  replyGate = old.promise
+  receiveControlActivity({ ...a })
+  const invalid = watchControlVideo("lifetime", {
+    box: () => undefined,
+    packet: () => assert.fail("Old video reached another lifetime"),
+    reset: () => { resets++ },
+  })
+  const reconnect = videoReads.at(-1)!
+  const connected = resets
+  reconnect.answer(encodeControlVideoBatch({ live: true, reset: true, packets: [] }))
+  await flush()
+  assert.equal(resets, connected + 1, "A lost media watch retires an outstanding decode on the same target")
+  const pending = videoReads.at(-1)!
+  assert.equal(pending.sourceId, a.sourceId)
+  const resetAt = resets
+  receiveControlActivity(b)
+  assert.deepEqual(controlPreviewStore.get().previews.lifetime, { activity: b, frame: null, video: true })
+  assert.equal(resets, resetAt + 1)
+  receiveControlActivity(again)
+  previews.set("lifetime", last)
+  assert.deepEqual(controlPreviewStore.get().previews.lifetime, last)
+  const seen: string[] = []
+  const stopObserving = controlPreviewStore.subscribe(() => {
+    const shown = controlPreviewStore.get().previews.lifetime
+    if (shown?.activity.sourceId) seen.push(shown.activity.sourceId)
+  })
+  replyGate = undefined
+  old.resolve({ ...first, frame: streamed("delayed", 1) })
+  pending.answer(batch(9))
+  await flush()
+  stopObserving()
+  invalid.stop()
+  assert.deepEqual(controlPreviewStore.get().previews.lifetime, last)
+  assert.ok(seen.every(id => id === again.sourceId), "No transient old frame on A to B to A, including while the old read completes")
+  const firstWindow = await controlPreviewStream("lifetime", a.sourceId)
+  const secondWindow = await controlPreviewStream("lifetime", again.sourceId)
+  assert.ok(firstWindow && secondWindow && firstWindow.stream !== secondWindow.stream, "A reused native handle gets a new capture")
+  firstWindow.release()
+  secondWindow.release()
+  const { controlPointerTrail, receiveControlPointer } = await import("../src/state/control-pointer.js")
+  const point = { conversationId: "lifetime", width: 160, height: 100, at: Date.now(), x: 8, y: 4, pressed: false, glideMs: 0 }
+  receiveControlPointer({ ...point, sourceId: a.sourceId })
+  assert.equal(controlPointerTrail("lifetime", again.sourceId), undefined)
+  receiveControlPointer({ ...point, sourceId: again.sourceId })
+  assert.equal(controlPointerTrail("lifetime", again.sourceId)?.samples.length, 1)
+
+  const accepted: number[] = []
+  const switched = watchControlVideo("lifetime", {
+    box: () => undefined,
+    packet(bytes) {
+      accepted.push(bytes[0]!)
+      previews.set("lifetime", first)
+      receiveControlActivity(a)
+    },
+    reset() {},
+  })
+  videoReads.at(-1)!.answer(encodeControlVideoBatch({ live: true, packets: [Uint8Array.of(11), Uint8Array.of(12)] }))
+  await flush()
+  switched.stop()
+  assert.deepEqual(accepted, [11], "The rest of a batch belongs to the lifetime that asked for it")
+
+  // Hold the reply across a same-target resume. Activity can arrive before the watcher has a waiter to wake.
+  const resumed = { ...changed, conversationId: "resume" }
+  receiveControlActivity(resumed)
+  const firstRead = videoReads.length
+  const resumeReads = () => videoReads.slice(firstRead)
+  const finalFrames: number[] = []
+  const resuming = watchControlVideo("resume", {
+    box: () => undefined,
+    packet: (packet) => { finalFrames.push(packet[0]!) },
+    reset: () => assert.fail("A resume on the same target must keep its decoder"),
+  })
+  cleanups.push(resuming.stop)
+  const sameTarget = () => receiveControlActivity({ ...resumed })
+  const empty = (live: boolean) => encodeControlVideoBatch({ live, packets: [] })
+  resumeReads()[0]!.answer(batch(6))
+  sameTarget()
+  sameTarget()
+  await flush()
+  assert.deepEqual(finalFrames, [6], "A late pause still carries its final picture exactly once")
+  assert.equal(resumeReads().length, 2, "Activity during the paused read resumes once without another wake")
+  resumeReads()[1]!.answer(batch(7))
+  await flush()
+  mock.timers.tick(10_000)
+  await flush()
+  assert.equal(resumeReads().length, 2, "A current pause still sleeps without polling")
+  sameTarget()
+  await flush()
+  assert.equal(resumeReads().length, 3)
+  sameTarget()
+  resumeReads()[2]!.answer(empty(true))
+  await flush()
+  assert.equal(resumeReads().length, 4, "A full viewer list and a simultaneous nudge cause just one retry")
+  sameTarget()
+  resumeReads()[3]!.answer(empty(false))
+  await flush()
+  assert.equal(resumeReads().length, 5, "A pause in transit from a capacity wait cannot hide a resume")
+  assert.equal(new Set(resumeReads().map((read) => read.viewer)).size, 1)
+  assert.deepEqual(finalFrames, [6, 7])
+  sameTarget()
+  resuming.stop()
+  resumeReads()[4]!.answer(batch(8))
+  await flush()
+  assert.equal(resumeReads().length, 5, "Stop still wins over a pending resume")
+  assert.deepEqual(finalFrames, [6, 7])
+
+  // A yield inside one batch must not outlive the viewer or read past the player.
+  const heldPackets: number[] = []
+  const heldBatch = encodeControlVideoBatch({ live: true, packets: [9, 10].map((id) => Uint8Array.of(id)) })
+  const start = videoReads.length
+  let unblock = () => {}
+  const slow = watchControlVideo("paced", {
+    box: () => undefined,
+    packet(bytes) {
+      heldPackets.push(bytes[0]!)
+      if (bytes[0] === 9) return new Promise<void>((resolve) => { unblock = resolve })
+    },
+    reset() { unblock() },
+  })
+  cleanups.push(slow.stop)
+  videoReads[start]!.answer(heldBatch)
+  await flush()
+  assert.deepEqual(heldPackets, [9])
+  assert.equal(videoReads.length, start + 1, "The player paces only its own next packet and read")
+  unblock()
+  await flush()
+  assert.deepEqual(heldPackets, [9, 10])
+  videoReads[start + 1]!.answer(heldBatch)
+  await flush()
+  visibility.hidden = true
+  visibility.dispatchEvent(new Event("visibilitychange"))
+  await flush()
+  assert.deepEqual(heldPackets, [9, 10, 9], "A hidden viewer drops the rest of the held batch")
+  assert.equal(videoReads.length, start + 2)
+  visibility.hidden = false
+  visibility.dispatchEvent(new Event("visibilitychange"))
+  await flush()
+  assert.notEqual(videoReads[start + 2]!.viewer, videoReads[start + 1]!.viewer)
+  videoReads[start + 2]!.answer(heldBatch)
+  await flush()
+  slow.stop()
+  unblock()
+  await flush()
+  assert.deepEqual(heldPackets, [9, 10, 9, 9])
+  assert.equal(videoReads.length, start + 3, "A stopped player cannot read again after its last yield")
+  const ending = { ...changed, conversationId: "ending" }
+  receiveControlActivity(ending)
+  controlPreviewStore.set({ previews: { ...controlPreviewStore.get().previews, ending: { activity: ending, video: true, frame: null } } })
+  const lastPackets: number[] = []
+  const lastReads = videoReads.length
+  let retired = 0
+  const endingWatch = watchControlVideo("ending", {
+    box: () => undefined,
+    packet(bytes) {
+      lastPackets.push(bytes[0]!)
+      if (bytes[0] === 11) return new Promise<void>((resolve) => { unblock = resolve })
+    },
+    reset() { retired++; unblock() },
+  })
+  cleanups.push(endingWatch.stop)
+  const lastBatch = encodeControlVideoBatch({ live: false, packets: [11, 12].map((id) => Uint8Array.of(id)) })
+  videoReads[lastReads]!.answer(lastBatch)
+  await flush()
+  visibility.hidden = true
+  visibility.dispatchEvent(new Event("visibilitychange"))
+  assert.equal(retired, 0, "A pause already arrived, even while the player is catching up")
+  visibility.hidden = false
+  visibility.dispatchEvent(new Event("visibilitychange"))
+  unblock()
+  await flush()
+  assert.deepEqual(lastPackets, [11, 12])
+  assert.equal(videoReads.length, lastReads + 1, "Draining the last picture does not resume the reader")
+  receiveControlActivity({ ...ending })
+  await flush()
+  assert.equal(videoReads[lastReads + 1]!.viewer, videoReads[lastReads]!.viewer)
+  videoReads[lastReads + 1]!.answer(lastBatch)
+  await flush()
+  receiveControlActivity({ ...ending, target: "replacement" })
+  await flush()
+  assert.equal(retired, 1, "Switching targets retires even a paused decoder")
+  assert.deepEqual(lastPackets, [11, 12, 11], "The old viewer drops the rest of its final batch")
+  assert.equal(videoReads.length, lastReads + 2)
+  endingWatch.stop()
   open.resolve()
   visibility.hidden = true
   visibility.dispatchEvent(new Event("visibilitychange"))

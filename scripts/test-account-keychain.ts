@@ -75,7 +75,7 @@ process.exit(1)
     await report("password: \"credential-must-not-appear\"\n", 51)
     await assert.rejects(readKeychain("mako-fixture", undefined, "required"), (error) => {
       assert.ok(error instanceof Error)
-      assert.match(error.message, /Could not read macOS Keychain/)
+      assert.match(error.message, /keychain refused this login/)
       assert.doesNotMatch(JSON.stringify({ message: error.message, cause: error.cause }), /credential-must-not-appear/)
       return true
     })

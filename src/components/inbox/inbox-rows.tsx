@@ -1,6 +1,6 @@
 import { memo, useEffect, useState, type ReactNode } from "react"
 import { CheckIcon, CornerDownLeftIcon, KeyRoundIcon, RotateCcwIcon, XIcon } from "lucide-react"
-import { approvalWords, childStateOf } from "@mako/host/contracts/children"
+import { approvalWords, childStateOf, questionWords } from "@mako/host/contracts/children"
 import { planQuestion } from "@mako/host/contracts/apexes"
 import { ProposalBlock } from "@/components/automations/automation-proposal"
 import { ConfigProposalCard } from "@/components/inbox/config-proposal"
@@ -58,7 +58,7 @@ export function Choice({ n, primary, answer, disabled, title, onClick, children 
 
 /** The question as the row says it: the Fin's own words, not the state the mark and the section already say. */
 function questionOf(item: InboxRow): string {
-  return item.kind === "fin" ? item.ask.question : item.question
+  return item.kind === "fin" ? questionWords(item.ask) : item.question
 }
 
 /** Where the ask stands, after its Thread's title: the Thread that started it, then the harness. */
@@ -154,7 +154,7 @@ export const AskRow = memo(function AskRow({ item, selected, onSelect }: { item:
         <span className={cn(ROW_AGE, "ml-auto w-12")}>{formatRelative(item.since)}</span>
       </div>
       <div className="flex min-w-0 items-start gap-2 pl-7">
-        <p data-ask-question className={cn("min-w-0 flex-1 text-ui", selected ? "line-clamp-4 text-foreground" : "line-clamp-1 text-muted-foreground")}>
+        <p data-ask-question className={cn("min-w-0 flex-1 text-ui break-words", selected ? "line-clamp-4 text-foreground" : "line-clamp-1 text-muted-foreground")}>
           {questionOf(item)}
         </p>
         {hint ? <span className="shrink-0 pt-px text-label text-faint">{hint}</span> : null}
@@ -165,7 +165,7 @@ export const AskRow = memo(function AskRow({ item, selected, onSelect }: { item:
           <ProposalAsk item={item} sending={sending} setSending={setSending} />
         ) : item.kind === "agent-ask" && item.ask.want.kind === "variables" ? (
           <div data-ask-answers className="flex min-w-0 flex-col gap-1.5 pt-1 pl-7">
-            <VariablesAsk said={[item.ask.want.why]} provide={item.ask.want} allow="Provide" keep="Not now" onAnswer={(allow) => answerAgentAsk(item.conversation, item.ask, allow)} />
+            <VariablesAsk key={item.key} said={[item.ask.want.why]} provide={item.ask.want} allow="Provide" keep="Not now" onAnswer={(allow) => answerAgentAsk(item.conversation, item.ask, allow)} />
           </div>
         ) : item.kind === "cause" ? (
           <CauseAsk item={item} />
@@ -173,7 +173,7 @@ export const AskRow = memo(function AskRow({ item, selected, onSelect }: { item:
           <FinProposalAsk item={item} review={item.ask.ask.review} sending={sending} send={(answer) => settle(answerFin(item.apex.conversation, item.ask, answer))} />
         ) : item.kind === "fin" && item.ask.ask.provide ? (
           <div data-ask-answers className="flex min-w-0 flex-col pt-1 pl-7">
-            <VariablesAsk provide={item.ask.ask.provide} allow="Provide" keep="Not now" onAnswer={(allow) => answerFin(item.apex.conversation, item.ask, { allow })} />
+            <VariablesAsk key={item.key} provide={item.ask.ask.provide} allow="Provide" keep="Not now" onAnswer={(allow) => answerFin(item.apex.conversation, item.ask, { allow })} />
           </div>
         ) : (
           <div data-ask-answers className="flex min-w-0 flex-wrap items-center gap-1.5 pt-1 pl-7">
@@ -207,7 +207,7 @@ function CauseAsk({ item }: { item: CauseInboxItem }) {
   const provide = first.kind === "agent-ask" ? (first.ask.want.kind === "variables" ? first.ask.want : undefined) : first.ask.ask.provide
   return (
     <div data-ask-answers data-inbox-cause={item.cause} className="flex min-w-0 flex-col gap-1.5 pt-1 pl-7">
-      {provide ? <VariablesAsk provide={provide} allow={`Provide to ${item.members.length}`} keep="Not now" onAnswer={(allow) => answerCause(item, allow)} /> : null}
+      {provide ? <VariablesAsk key={JSON.stringify(item.members.map((member) => member.key))} provide={provide} allow={`Provide to ${item.members.length}`} keep="Not now" onAnswer={(allow) => answerCause(item, allow)} /> : null}
     </div>
   )
 }

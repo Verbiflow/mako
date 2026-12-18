@@ -1,3 +1,4 @@
+import { cloudHold, holdCloud } from "./cloud-recovery"
 import { useEffect } from "react"
 import { createHook, createStore } from "@/state/store"
 import { store as sessionStore, useSession } from "@/state/session"
@@ -8,6 +9,7 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import type { MergeMethod } from "@mako/host/contracts/git-actions"
 import type { AttachmentInput } from "@/lib/attachments"
 import { pullRequestContext } from "@/lib/pull-request-context"
+import { isGitHubRateLimitWords } from "@mako/host/contracts/git-actions"
 import { GITHUB_PERSON_SETTINGS, MAKO_GITHUB_APP, personTokenWords, readPersonTokenProblem } from "@mako/host/contracts/github-person"
 import { openSettings } from "@/lib/open-settings"
 
@@ -18,7 +20,11 @@ import { openSettings } from "@/lib/open-settings"
  * but polling GitHub every few seconds for a repo nobody is looking at is the
  * kind of background cost that shows up as a fan spinning — so it refreshes
  * when the panel appears, when the branch changes, and when you ask. A timed
- * refusal gets one retry at its deadline so an idle panel can recover too.
+ * refusal gets one retry at its deadline so an idle panel can recover too; a
+ * rate limit is asked about once a minute before then, since the host lifts it
+ * as soon as GitHub has. While it holds, nothing asks for the pull request: a
+ * desk that did, on every ref event, sent the host 100 refused calls a minute
+ * (2026-12-11).
  */
 
 export interface GitHubState {
@@ -36,6 +42,7 @@ export interface GitHubState {
 export const githubStore = createStore<GitHubState>({ loading: false })
 export const useGitHub = createHook(githubStore)
 
+let ownerGeneration = 0
 let statusGeneration = 0
 let pullGeneration = 0
 let statusLoad: Promise<void> | null = null
@@ -49,24 +56,32 @@ function clearStatusRetry() {
   statusRetry = undefined
 }
 
+/** How often the desk asks the host whether a rate limit still holds; the host's own check of GitHub is free. */
+const LIMIT_RECHECK_MS = 60_000
+
 /** One shared deadline, never a timer per card or a poll of GitHub. */
 function retryStatus(status: GitHubStatus, generation: number, root?: string) {
-  const until = Math.max(status.limited?.until ?? 0, status.repoLookup?.until ?? 0)
-  const delay = until - Date.now()
+  const until = Math.max(status.limited?.until ?? 0, status.locked?.until ?? 0, status.repoLookup?.until ?? 0)
+  const delay = Math.min(until - Date.now(), status.limited ? LIMIT_RECHECK_MS : Infinity)
   if (!Number.isFinite(delay) || delay <= 0) return
   statusRetry = setTimeout(() => {
     statusRetry = undefined
     if (generation !== statusGeneration || githubStore.get().status !== status) return
     const git = sessionStore.get().git
     if (root !== undefined && root !== git?.root) return
-    if (git?.root) void github.refresh(git.root, git.branch)
-    else void github.ensureStatus(root)
+    void github.ensureStatus(root, true).then(() => {
+      if (git?.root && !githubStore.get().status?.limited) void github.refresh(git.root, git.branch)
+    })
   }, delay)
 }
 
 async function readPull(root: string, branch?: string) {
   if (!hasBridge()) return
+  const owner = ownerGeneration
+  const conversation = sessionStore.get().elsewhere
+  if (conversation && cloudHold(conversation)) return
   await github.ensureStatus(root)
+  if (owner !== ownerGeneration || (conversation && cloudHold(conversation))) return
   const status = githubStore.get()
   if (status.root !== root || status.statusRoot !== root) return
   if (status.status?.limited || !status.status?.authenticated || !status.status.repo) {
@@ -75,9 +90,18 @@ async function readPull(root: string, branch?: string) {
   }
   const mine = ++pullGeneration
   githubStore.set({ loading: true })
-  const pull = await getMako().pullRequest().catch(() => null)
+  let limited = false
+  const pull = await getMako().pullRequest().catch((error: Error) => {
+    if (owner === ownerGeneration && conversation && holdCloud(conversation, { error })) return null
+    limited = isGitHubRateLimitWords(error.message)
+    return null
+  })
   if (mine !== pullGeneration || githubStore.get().root !== root) return
+  if (conversation && cloudHold(conversation)) { githubStore.set({ loading: false }); return }
   githubStore.set({ pull, loading: false, branch, root })
+  // Refused for a limit the status didn't know of yet: read the status again, which now says it, so the next ref
+  // event waits for the deadline instead of asking again.
+  if (limited) await github.ensureStatus(root, true)
 }
 
 /**
@@ -99,18 +123,34 @@ export function toastPersonToken(error: Error, again: () => void): boolean {
 }
 
 export const github = {
-  async ensureStatus(root?: string) {
+  /** Identical paths and branch names on two machines do not identify the same checkout or GitHub account. */
+  changedOwner() {
+    ownerGeneration++
+    statusGeneration++
+    pullGeneration++
+    statusLoad = null
+    refreshing.clear()
+    clearStatusRetry()
+    githubStore.set({ root: undefined, statusRoot: undefined, status: undefined, userAvatar: undefined, pull: undefined, branch: undefined, loading: false })
+  },
+
+  /** `force`: ask the host again even though the status held is still good, as for a limit GitHub may have lifted. */
+  async ensureStatus(root?: string, force = false) {
     if (!hasBridge()) return
     const current = githubStore.get()
     if (
+      !force &&
       current.status &&
       (root === undefined || current.statusRoot === root) &&
       (!current.status.limited || current.status.limited.until > Date.now()) &&
+      (!current.status.locked || current.status.locked.until > Date.now()) &&
       (!current.status.repoLookup || current.status.repoLookup.until > Date.now())
     )
       return
     if (statusLoad && (root === undefined || statusLoadRoot === root))
       return statusLoad
+    const conversation = sessionStore.get().elsewhere
+    if (conversation && cloudHold(conversation)) return
     const mine = ++statusGeneration
     clearStatusRetry()
     if (root !== undefined) {
@@ -139,8 +179,10 @@ export const github = {
         retryStatus(status, mine, root)
         void github.ensureUserAvatar()
       })
-      .catch(() => {
-        if (mine === statusGeneration) githubStore.set({ loading: false })
+      .catch(error => {
+        if (mine !== statusGeneration) return
+        if (conversation) holdCloud(conversation, { error })
+        githubStore.set({ loading: false })
       })
       .finally(() => {
         if (mine !== statusGeneration) return
@@ -164,14 +206,16 @@ export const github = {
     const { status, userAvatar } = githubStore.get()
     if (userAvatar || !status?.authenticated || status.limited) return
     const avatar = await getMako().userAvatar().catch(() => undefined)
-    if (avatar) githubStore.set({ userAvatar: avatar })
+    if (avatar && status === githubStore.get().status) githubStore.set({ userAvatar: avatar })
   },
 
   refresh(root: string, branch?: string): Promise<void> {
     const key = JSON.stringify([root, branch ?? null])
     const running = refreshing.get(key)
     if (running) return running
-    const next = readPull(root, branch).finally(() => refreshing.delete(key))
+    const next = readPull(root, branch).finally(() => {
+      if (refreshing.get(key) === next) refreshing.delete(key)
+    })
     refreshing.set(key, next)
     return next
   },
@@ -182,15 +226,17 @@ export const github = {
 
   async create(options: { title: string; body: string; base?: string; draft?: boolean; as?: "app" }) {
     const root = githubStore.get().root
+    const owner = ownerGeneration
     const pull = await getMako().createPull(options)
-    if (githubStore.get().root === root) githubStore.set({ pull })
+    if (owner === ownerGeneration && githubStore.get().root === root) githubStore.set({ pull })
     return pull
   },
 
   async merge(strategy: MergeMethod, as?: "app") {
     const root = githubStore.get().root
+    const owner = ownerGeneration
     const pull = await getMako().mergePull(strategy, as)
-    if (githubStore.get().root === root) githubStore.set({ pull })
+    if (owner === ownerGeneration && githubStore.get().root === root) githubStore.set({ pull })
     return pull
   },
 

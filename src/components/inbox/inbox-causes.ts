@@ -1,5 +1,6 @@
 import { askCause, causeWords, variablesCause } from "@mako/host/contracts/ask-causes"
 import { answerAgentAsk } from "@/state/agent-ask-cards"
+import { projectVariablesStore } from "@/state/project-variables"
 import { answerFin } from "@/state/fin-asks"
 import type { AgentAskInboxItem, FinInboxItem, InboxAsk } from "@/state/inbox"
 
@@ -62,7 +63,10 @@ function causeItem(cause: string, members: ReadonlyArray<AgentAskInboxItem | Fin
  */
 export async function answerCause(item: CauseInboxItem, allow: boolean): Promise<boolean> {
   let landed = true
-  for (const member of item.members)
+  const { session } = projectVariablesStore.get()
+  for (const member of item.members) {
+    if (session !== projectVariablesStore.get().session) return false
     landed = (member.kind === "agent-ask" ? await answerAgentAsk(member.conversation, member.ask, allow) : await answerFin(member.apex.conversation, member.ask, { allow })) && landed
+  }
   return landed
 }

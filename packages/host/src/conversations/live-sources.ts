@@ -10,10 +10,10 @@ import { currentRecordPath } from "@mako/sessions/record-files"
 import type { BaseSource, BaseSpan, LiveSnapshot, LiveRequest } from "../contracts/live-conversations.js"
 import type { LiveSessionState } from "../contracts/providers-acp.js"
 import { capturedThread } from "./live-context.js"
-import { copiedBaseBytesSteps, journalIds, LiveJournal } from "./live-journal.js"
+import { copiedBaseBytesSteps, journalIds, LiveJournal, type ColdJournal } from "./live-journal.js"
 import { activeBinding, bindingPath, conversationControl, noteCarriedFolders, residentOf, type Dependencies, type LiveAccess, type Resident } from "./live-runtime.js"
-import { captureNativeHistory, withSeed } from "./native-history.js"
-import { baseKeptBecause, baseKeptOnceHeld, baseUnread, samePlace, sourceOfPage, spanIds, spanOf } from "./base-source.js"
+import { captureNativeHistory, nativeHistoryRevision, withSeed } from "./native-history.js"
+import { baseKeptBecause, baseKeptOnceHeld, baseUnread, samePlace, sourceOfPage, spanIds, spanOf, storedBase } from "./base-source.js"
 import { cutOffRequests, firstLiveStartSteps, mergedBaseSteps } from "./stream-merging.js"
 import { sameEntries, samePage, sharedEntries } from "./shared-entries.js"
 import { forkHistory } from "./live-forks.js"
@@ -71,7 +71,7 @@ export interface SettledBases {
 type SourcesAccess = Pick<LiveAccess,
   "dependencies" | "admission" | "load" | "loadSliced" | "require" | "resident" | "residents" | "add" | "actor" | "register" |
   "stamp" | "snapshot" | "summaries" | "sameSession" | "flush" | "pending" | "reconcileQuestions" | "scheduleHibernation" |
-  "release" | "hasActiveWork" | "isWorking">
+  "release" | "hasActiveWork" | "isWorking" | "restoreBase">
 
 /**
  * Where each conversation's history comes from and where its native session
@@ -381,10 +381,19 @@ export class LiveSources {
           return
         }
         this.pagesRead.delete(resident)
+        // A memory sweep drops this page. Restoring it advances the window's revision.
+        // Review still verifies the underlying native record and the journal independently.
+        const inheritedChanged = recordStart !== undefined && snapshot.baseSupplied !== merged.supplied
+        if (!stale && !inheritedChanged && baseUnread(now) && !now.historyFailure && !source.span &&
+          now.control?.bindings.length === 1 && page.ref.path === source.path && !page.unread?.length &&
+          page.entries.length === page.total && baseKeptBecause({ ...now, base: merged.base }) === null) {
+          this.access.restoreBase(resident, merged.base)
+          break
+        }
         resident.snapshot = {
           ...now, base: merged.base, historyFailure: undefined,
           // Read again, the inherited turns hold what the parent's history gives them now, or nothing when it gives none.
-          ...recordStart !== undefined && snapshot.baseSupplied !== merged.supplied && {
+          ...inheritedChanged && {
             baseLiveStart: merged.liveStart ?? recordStart, baseSupplied: merged.supplied ?? (snapshot.baseSupplied === undefined ? undefined : 0),
           },
         }
@@ -513,6 +522,50 @@ export class LiveSources {
     const blocks = await readBack(snapshot.blocks.slice(0, snapshot.baseCoveredBlocks ?? 0))
     const rebuilt = await inSlices(mergedBaseSteps({ ...read, entries, total: base.total, hasEarlier: false }, blocks, snapshot.baseCoveredBlocks ?? 0, recordLiveStart(snapshot), { cutOff: cutOffRequests(snapshot.requests) }))
     return await inSlices(sameTurns(rebuilt.base.entries, base.entries)) ? { span } : keep("its session, read again, holds other turns than the history it keeps")
+  }
+
+  /**
+   * A passive look at a record that covers the whole stream. Merge a consistent reading with the same cut-offs
+   * as a resident. A repeat still asks the current decoder for the newest page before trusting that merge.
+   */
+  async passiveBase(snapshot: LiveSnapshot, journal: ColdJournal, prior?: ThreadPage): Promise<ThreadPage | null> {
+    const source = snapshot.baseSource
+    if (!source) return null
+    if (snapshot.baseLiveStart === undefined) {
+      // A record-only view keeps paging backwards independently. Revalidate the original newest page alone.
+      const newest = await this.newestBase(source)
+      if (!newest || !prior) return newest
+      const entries = await sharedEntries(prior.entries, newest.entries)
+      return samePage(prior, { ...newest, entries }) ? prior : null
+    }
+    try {
+      const path = this.located(source)
+      const read = (before?: number) => this.historyPage(path, before, this.access.dependencies.history, false)
+      const latest = await read()
+      if (!latest || latest.preview || latest.unread?.length || latest.ref.path !== path ||
+          latest.ref.harness !== source.harness || latest.ref.nativeId !== source.nativeId) return null
+      if (prior) {
+        if (latest.translator !== prior.translator || nativeHistoryRevision(latest) !== nativeHistoryRevision(prior)) return null
+        if (latest.checkpoint !== undefined) return prior
+      }
+      const page = await captureNativeHistory(path, async (_, before) => {
+        if (before === undefined) return latest
+        const earlier = await read(before)
+        return earlier && earlier.ref.harness === source.harness && earlier.translator === latest.translator &&
+          !earlier.preview && !earlier.unread?.length ? earlier : null
+      })
+      if (!page || page.start !== 0 || page.entries.length !== page.total || !journal.current()) return null
+      const stopping = () => this.access.admission.closed
+      const blocks = await inSlices(journal.stream(), undefined, stopping)
+      const merged = await inSlices(mergedBaseSteps(page, blocks, journal.length, snapshot.baseLiveStart,
+        { cutOff: cutOffRequests(snapshot.requests) }), undefined, stopping)
+      if (!prior) return merged.base
+      const entries = await sharedEntries(prior.entries, merged.base.entries)
+      return samePage(prior, { ...merged.base, entries }) ? prior : null
+    } catch {
+      // A missing or changing history goes through the resident's refresh and recovery checks.
+      return null
+    }
   }
 
   /** Where `source`'s session is now, by its identity; its harness may have moved it, as Codex compresses an idle rollout in place. */
@@ -955,15 +1008,22 @@ export class LiveSources {
         // What the history said before keeps its objects, so the journal writes, the weights measure and the views
         // hold only the turns it gained, and nothing below compares it whole on one stretch of the loop.
         const refreshed = merged && (base ? { ...merged.base, entries: await sharedEntries(base.entries, merged.base.entries) } : merged.base)
-        if (refreshed && this.access.resident(id) === resident &&
-            resident.snapshot === before && resident.generation === generation &&
-            (completing || (!resident.opening && !resident.transferring)) && !this.access.admission.closed &&
+        const current = () => this.access.resident(id) === resident && resident.snapshot === before &&
+          resident.generation === generation && (completing || (!resident.opening && !resident.transferring)) && !this.access.admission.closed
+        if (refreshed && current() &&
             ((before.baseCoveredBlocks ?? 0) !== covered || before.baseSupplied !== baseSupplied || !base || !samePage(base, refreshed))) {
           // The journal keeps a new reading until the record store holds what
           // it adds (`holdBase`); the same history, moved or decoded by
           // another build, is still the one it holds.
           const sameHistory = base !== null && (before.baseCoveredBlocks ?? 0) === covered && sameEntries(base.entries, refreshed.entries)
-          resident.snapshot = { ...before, base: refreshed, baseCoveredBlocks: covered, baseLiveStart, baseSupplied, baseSource: sameHistory ? before.baseSource : undefined }
+          const next = { ...before, base: refreshed, baseCoveredBlocks: covered, baseLiveStart, baseSupplied, baseSource: sameHistory ? before.baseSource : undefined }
+          // An idle read no longer stages the history. A changed record can be the first work that needs
+          // a copy, so give it the same sliced write as a turn and check ownership again after yielding.
+          if (before.baseSource && storedBase(next)) {
+            await resident.journal.writeAhead(refreshed)
+            if (!current()) return this.access.stamp(resident.snapshot)
+          }
+          resident.snapshot = next
           this.access.flush(resident)
           if (completing) { completion?.applied(); if (recovering) recovery?.applied() }
           // A block the record held before was compared then; the record standing alone is one finding.

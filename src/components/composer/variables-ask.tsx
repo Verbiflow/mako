@@ -1,47 +1,25 @@
-import { useEffect, useRef, useState, type FormEvent } from "react"
+import { useState } from "react"
 import { KeyRoundIcon } from "lucide-react"
 import type { VariablesProvide } from "@mako/host/contracts/agent-asks"
 import { VARIABLE_VALUE_MAX } from "@mako/host/contracts/project-variables"
 import { serverSecretsDetail, serverSignInDetail, variablesDetail } from "@mako/host/contracts/variables-ask-words"
 import { AskChoice, AskSend } from "@/components/composer/ask-stepper"
 import { Field } from "@/components/ui/kit"
-import { answerSignIn, answerVariables, readProjectVariables, useProjectVariables, variablesReady } from "@/state/project-variables"
-import { localWords } from "@mako/protocol/computer-words"
+import { answerSignIn } from "@/state/project-variables"
+import { VariableForm, type VariableCard, type VariableFields } from "@/components/composer/variable-form"
 
 /**
  * The answers to an agent's `variables` ask, wherever it's drawn (over the composer, in the Inbox, a Fin's ask under its
  * Apex): one secure field per name, then Provide, which writes each value as Settings › Projects & Git › Environment does and
  * only then answers the ask, or Not now. A value lives in this card until Provide sends it, and is cleared as it goes.
  */
-export function VariablesAsk({ provide, allow, keep, onAnswer, said = [] }: { provide: VariablesProvide; allow: string; keep: string; onAnswer: (allow: boolean) => Promise<boolean>; said?: readonly (string | undefined)[] }) {
-  const [values, setValues] = useState<Record<string, string>>({})
-  const [busy, setBusy] = useState(false)
-  // ⌘↩ reaches the field and the Inbox's own chord alike: one answer goes.
-  const sending = useRef(false)
-  // A server's values aren't the project's, and a cloud machine's folder isn't this Mac's: nothing of its variables to read.
-  const local = !provide.server && !provide.machine
-  const here = useProjectVariables((state) => (local ? state.byFolder[provide.cwd]?.here : undefined))
-  useEffect(() => {
-    if (local) void readProjectVariables(provide.cwd)
-  }, [provide.cwd, local])
+export function VariablesAsk(card: VariableCard) {
+  const { provide, keep, onAnswer, said = [] } = card
   if (provide.signIn && provide.server) return <SignInAsk provide={provide} keep={keep} onAnswer={onAnswer} said={said} />
-  const ready = variablesReady(provide.names, values)
-  const answer = async (allowed: boolean) => {
-    if (sending.current) return
-    sending.current = true
-    setBusy(true)
-    const typed = values
-    setValues({})
-    const landed = await answerVariables(provide, typed, allowed, onAnswer)
-    if (!landed) {
-      sending.current = false
-      setBusy(false)
-    }
-  }
-  const submit = (event?: FormEvent) => {
-    event?.preventDefault()
-    if (ready) void answer(true)
-  }
+  return <VariableForm {...card} fields={DesktopFields} />
+}
+
+function DesktopFields({ provide, allow, keep, said = [], values, busy, ready, change, decline, submit }: VariableFields) {
   return (
     <form data-variables-ask={provide.names.join(",")} aria-busy={busy || undefined} className="flex w-full min-w-0 flex-col gap-1.5" onSubmit={submit} onClick={(event) => event.stopPropagation()}>
       {[...said, provide.server ? serverSecretsDetail(provide.server, provide.names) : variablesDetail(provide.names)].filter(Boolean).map((words) => (
@@ -63,17 +41,17 @@ export function VariablesAsk({ provide, allow, keep, onAnswer, said = [] }: { pr
             disabled={busy}
             className="min-w-0 flex-1 font-mono"
             value={values[name] ?? ""}
-            onChange={(event) => setValues((typed) => ({ ...typed, [name]: event.target.value }))}
+            onChange={(event) => change(name, event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) submit()
             }}
           />
         </label>
       ))}
-      {here === false ? <p className="max-w-prose text-label text-muted-foreground">{localWords("This Mac's Threads of the project get its variables from then on, as its switch in Settings › Projects & Git › Environment does.")}</p> : null}
+      {!provide.server && !provide.machine ? <p className="max-w-prose text-label text-muted-foreground">Saving keeps device access unchanged. To allow a device, open Settings › Projects &amp; Git › Environment there.</p> : null}
       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
         <AskSend label={allow} ready={ready} busy={busy} onSend={submit} />
-        <AskChoice n={2} data-agent-answer="keep" disabled={busy} onClick={() => void answer(false)}>
+        <AskChoice n={2} data-agent-answer="keep" disabled={busy} onClick={decline}>
           {keep}
         </AskChoice>
       </div>

@@ -195,6 +195,105 @@ assert.equal(stripTabTitle(lone, true, "Greeter"), "Greeter", "a lone tab reads 
 assert.equal(stripTabTitle(lone, false, "Greeter"), sessionTabTitle(lone), "one of several keeps its Session's title")
 assert.equal(stripTabTitle(lone, true, undefined), sessionTabTitle(lone), "a Thread with no name of its own: its Session's title")
 
+/* A second computer only has the owner's listing. Its Session title can be quite different. */
+{
+  const { catalogItems } = await import("../src/components/palette/palette-sources")
+  const { copySnapshot } = await import("@mako/host/contracts/copy-history")
+  const { applyThreadTitles, threadTitle } = await import("../src/state/thread-titles")
+  const { prefsStore, setPref } = await import("../src/state/prefs")
+  const { notificationName } = await import("../src/state/notification-title")
+  const { listLive, unlistLive, hydrateLiveSummaries, applyLiveSnapshot } = await import("../src/state/live-recovery")
+  const { acpStore, listedThreadTitles } = await import("../src/state/acp-state")
+  const { selectAcpPresence } = await import("../src/state/acp-presence")
+  const remote = randomUUID()
+  const id = randomUUID()
+  const summary = {
+    threadId: remote, sessionId: first, elsewhere: "Other computer", revision: 0, createdAt: 1,
+    session: { id, harness: "codex", cwd: "/repo", status: "ready" as const, connection: "hibernated" as const, modes: [], currentMode: null, configOptions: [], title: "Native label" },
+    threadTitle: "First prompt prefix",
+  }
+  const strip = () => {
+    const tabs = threadSessionTabs({ thread: remote, refs: [], presences: selectAcpPresence(acpStore.get()), threadOf: {} })
+    return renderToStaticMarkup(<TooltipProvider><SessionTabList tabs={tabs} here={{ thread: remote, session: first }} paneId="main" agentActive /></TooltipProvider>)
+  }
+  const palette = () => catalogItems([], new Set(), threadTitle, selectAcpPresence(acpStore.get()))
+  listLive([summary])
+  assert.equal(palette()[0]?.title, summary.threadTitle)
+  const names = listedThreadTitles(acpStore.get())
+  applyLiveSnapshot({ ...summary, threadTitle: undefined, revision: 1, base: null, blocks: [], permissions: [], requests: [] })
+  assert.equal(listedThreadTitles(acpStore.get()), names, "opening the Session keeps the index and the published title")
+  assert.match(strip(), />First prompt prefix</, "a lone tab uses the owner's generated Thread name")
+  listLive([{ ...summary, threadTitle: "Explicit rename" }])
+  assert.match(strip(), />Explicit rename</, "a rename needs no Session revision")
+  assert.equal(palette()[0]?.title, "Explicit rename")
+  assert.equal(notificationName({ harness: "codex", liveKey: id, threadId: remote, title: summary.session.title }).title, "Explicit rename")
+  const offline = { ...summary, quietSince: 2, threadTitle: "Offline label" }
+  hydrateLiveSummaries([offline], true)
+  const copy = copySnapshot({ listed: offline, conversationId: id, harness: "codex", createdAt: 1, waiting: [], waitingChanges: 0 }, {
+    ref: { path: "/copy", harness: "codex", nativeId: id, title: "Older copy" }, entries: [], start: 0, total: 0, hasEarlier: false,
+  })
+  applyLiveSnapshot(copy, undefined, undefined, true)
+  assert.ok(acpStore.get().conversations[id]?.copy)
+  assert.match(strip(), />Offline label</)
+  unlistLive([id])
+  assert.equal(threadTitle(remote), undefined, "a remote name is never imported into this computer's store")
+  hydrateLiveSummaries([summary], true)
+  assert.match(strip(), />First prompt prefix</)
+  // The first row of a partial update can leave every name unchanged. A later one
+  // in the same batch can rename, replace or remove a Thread without a new revision.
+  const neighbor = { ...summary, session: { ...summary.session, id: randomUUID() }, threadId: randomUUID(), sessionId: randomUUID(), threadTitle: "Other project" }
+  listLive([neighbor])
+  assert.equal(threadTitle(neighbor.threadId), neighbor.threadTitle)
+  const renamed = { ...summary, threadTitle: "Review upload retries" }
+  listLive([neighbor, renamed])
+  assert.equal(threadTitle(remote), renamed.threadTitle, "a later rename in one listing reaches the rail")
+  assert.match(strip(), />Review upload retries</)
+  const replacement = { ...renamed, threadId: randomUUID(), sessionId: randomUUID() }
+  listLive([neighbor, replacement])
+  assert.equal(threadTitle(remote), undefined, "a change of identity retires the old index entry even if the words match")
+  assert.equal(threadTitle(replacement.threadId), renamed.threadTitle)
+  listLive([neighbor, { ...replacement, threadTitle: undefined }])
+  assert.equal(threadTitle(replacement.threadId), undefined)
+  unlistLive([id, neighbor.session.id])
+  listLive([summary])
+  assert.equal(threadTitle(remote), summary.threadTitle)
+  const other = { ...summary, sessionId: second, session: { ...summary.session, id: randomUUID(), title: "Separate session" } }
+  listLive([other])
+  assert.equal(palette().length, 1)
+  assert.match(strip(), />Native label</)
+  assert.match(strip(), />Separate session</)
+  const fin = { ...summary, threadId: randomUUID(), sessionId: randomUUID(), session: { ...summary.session, id: randomUUID() }, threadTitle: "Independent Fin", parent: { thread: remote, session: first } }
+  listLive([fin])
+  assert.equal(palette().find((item) => item.group === "fins")?.title, "Independent Fin")
+  unlistLive([other.session.id, fin.session.id])
+  listLive([{ ...summary, session: { ...summary.session, harness: "cursor", title: "Continued session" } }])
+  assert.match(strip(), />First prompt prefix</, "a continuation keeps the published Thread name")
+  listLive([{ ...summary, threadTitle: undefined }])
+  assert.match(strip(), />Native label</)
+  const retitled = { ...summary, revision: 2, threadTitle: undefined, session: { ...summary.session, title: "Updated session name" } }
+  listLive([retitled])
+  assert.equal(acpStore.get().conversations[id]?.title, retitled.session.title, "a new Session label replaces the old preview")
+  assert.equal(palette()[0]?.title, retitled.session.title)
+  assert.match(strip(), />Updated session name</)
+  unlistLive([id])
+
+  const overrides = prefsStore.get().titleOverrides
+  setPref("titleOverrides", { [parent.path]: "Earlier window name" })
+  applyThreadTitles([{ thread, title: "Generated", source: "auto" }])
+  assert.equal(threadTitle(thread, parent.path), "Earlier window name")
+  const refs = [parent, ...Array.from({ length: 4_999 }, (_, i) => ({ ...parent, path: "/test/" + i, threadId: randomUUID() }))]
+  const before = catalogItems(refs, new Set())
+  applyThreadTitles([{ thread, title: "Chosen name", source: "user" }])
+  const start = performance.now()
+  const after = catalogItems(refs, new Set())
+  console.log("Thread name change across 5,000 palette entries took", (performance.now() - start).toFixed(2), "ms")
+  assert.equal(after[0]?.title, "Chosen name")
+  assert.equal(after.filter((item, i) => item !== before[i]).length, 1, "one rename rebuilds one palette item")
+  assert.equal(threadTitle(thread, parent.path), "Chosen name")
+  setPref("titleOverrides", overrides)
+  applyThreadTitles([{ thread, title: null }])
+}
+
 /* New tab lifecycle ------------------------------------------------------- */
 
 putSessionDraft(draft, true)

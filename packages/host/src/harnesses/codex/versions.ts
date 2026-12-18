@@ -10,7 +10,7 @@ import type { HarnessVersions } from "../../contracts/harness-versions.js"
  */
 export const CODEX_VERSIONS: HarnessVersions = {
   oldest: "0.142.0",
-  tested: "0.176.0",
+  tested: "0.178.0",
   interchangeable: {
     from: "0.165.0",
     through: "0.174.0",
@@ -18,7 +18,7 @@ export const CODEX_VERSIONS: HarnessVersions = {
   },
   feed: { npm: "@openai/codex" },
   checked: {
-    on: "2026-12-10",
-    how: "0.176.0: 28 live/store flows against the scripted model (recorded on Linux, verified sealed on macOS), 23 native tools across 33 model/plan/Apex configurations (request_user_input and the goal tools deferred to namespaces a model finds through exec or tool_search, list_agent_models added), self-report and 85 officially generated input types (thread/fork's useSearchMcp added, not read by Mako). Oldest retained from sealed --native checks: 0.142.0 through 0.145.0 run all 21 scenarios with the known differences (0.142.0's kept as pairs), and every called method is in 0.142.0's protocol; 0.141.0 and older keep no item ids in rollouts, so a streamed reply has no record to join and draws twice live",
+    on: "2026-12-16",
+    how: "0.178.0 ran 28 scripted live and store flows on Linux and macOS. Its self-report, generated inputs and 23 tools across 36 configurations agree with the recorded vocabulary. 0.177.4 reopened the shared home after 0.178.0. 0.177.4: 28 live/store flows against the scripted model (recorded on Linux), 23 native tools across 36 model/plan/Apex configurations, 85 officially generated input types and every rollout record shape the pairs write, each the same as 0.177.3's; 0.177.3 still reads a home 0.177.4 ran in (scripts/measure-shared-home.ts on macOS), and both builds' binaries carry the same store migrations. 0.177.3: 28 live/store flows against the scripted model (recorded on Linux, verified sealed on macOS), 85 officially generated input types and every rollout record shape the pairs write, each the same as 0.177.1's, and 23 native tools across 36 model/plan/Apex configurations: the 33 of 0.177.1 unchanged, and gpt-6.3-astra's three with gpt-6.2-astra's tools. 0.177.1: 28 live/store flows against the scripted model (recorded on Linux, verified sealed on macOS), 23 native tools across 33 model/plan/Apex configurations, 85 officially generated input types and every rollout record shape the pairs write, each the same as 0.177.0's. 0.177.0: 28 live/store flows against the scripted model (recorded on Linux, verified sealed on macOS), 23 native tools across 33 model/plan/Apex configurations and 85 officially generated input types, each the same as 0.176.0's. 0.176.0: 23 native tools (request_user_input and the goal tools deferred to namespaces a model finds through exec or tool_search, list_agent_models added), self-report and 85 officially generated input types (thread/fork's useSearchMcp added, not read by Mako). Oldest retained from sealed --native checks: 0.142.0 through 0.145.0 run all 21 scenarios with the known differences (0.142.0's kept as pairs), and every called method is in 0.142.0's protocol; 0.141.0 and older keep no item ids in rollouts, so a streamed reply has no record to join and draws twice live",
   },
 }

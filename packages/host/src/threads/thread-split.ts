@@ -203,6 +203,7 @@ export function splitThreads(db: DatabaseSync, options: SplitOptions): SplitCoun
       if (!prior) insertThread.run(next, thread.owner_id, member.created_at, actor)
       else if (MergedSchema.parse(prior).merged_into !== null) unmerge.run(next)
       move.run(next, member.session_id)
+      moveAccount(db, member.session_id, id, next)
       record.run(next, id, member.session_id, member.position, thread.title, options.now)
       place.run(next, id, options.now)
       made.set(member.session_id, next)
@@ -250,6 +251,13 @@ export function splitThreads(db: DatabaseSync, options: SplitOptions): SplitCoun
  */
 export interface Statements {
   prepare(text: string): StatementSync
+}
+
+// Only an exact existing receipt follows a membership. A split cannot supply an owner.
+function moveAccount(db: Statements, session: string, from: string, to: string): void {
+  db.prepare(`UPDATE journal_accounts SET thread=? WHERE session=? AND thread=? AND conversation IN
+    (SELECT conversation_id FROM journals WHERE session_id=?)`).run(to, session, from, session)
+  db.prepare("UPDATE session_reservations SET thread=? WHERE session=? AND thread=?").run(to, session, from)
 }
 
 const ApexRowSchema = z.lazy(() => z.object({ found: z.number() }))
@@ -306,6 +314,7 @@ export function splitApex(db: Statements, thread: string, now: number): string[]
     if (!prior) db.prepare("INSERT INTO threads (id, owner_id, created_at, created_by) VALUES (?, ?, ?, ?)").run(next, source.owner_id, member.created_at, actor)
     else if (MergedSchema.parse(prior).merged_into !== null) db.prepare("UPDATE threads SET merged_into = NULL, revision = revision + 1 WHERE id = ?").run(next)
     db.prepare("UPDATE memberships SET thread_id = ?, position = 0 WHERE session_id = ?").run(next, member.session_id)
+    moveAccount(db, member.session_id, thread, next)
     db.prepare(`INSERT INTO thread_splits (thread_id, from_thread, session_id, position, from_title, split_at) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT (thread_id) DO UPDATE SET from_thread = excluded.from_thread, session_id = excluded.session_id, position = excluded.position,
         from_title = excluded.from_title, split_at = excluded.split_at`).run(next, thread, member.session_id, member.position, source.title, now)
@@ -464,6 +473,7 @@ export function undoThreadSplits(db: DatabaseSync): UndoCounts {
     db.exec("SAVEPOINT rejoin")
     try {
       move.run(row.from_thread, row.position, row.session_id)
+      moveAccount(db, row.session_id, row.thread_id, row.from_thread)
       unbeside.run(row.thread_id, row.from_thread)
       reparent.run(row.from_thread, row.from_thread, row.thread_id)
       rechild.run(row.from_thread, row.from_thread, row.thread_id)

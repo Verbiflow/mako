@@ -1,8 +1,12 @@
 # Developing Mako
 
-This page holds lint, disk space, and running and checking the UI. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
+This page holds lint, disk space, checks that hold on a loaded runner, and running and checking the UI. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
 
 ## Zero lint debt
+
+Locally, `npm run lint` runs ESLint in one process and checks the repository
+rules in sequence. This keeps separate checkouts from each starting a
+worker per core. GitHub Actions runs the checks in parallel.
 
 Every source change must leave both ESLint and Oxlint clean. Run `npm run lint`
 before handoff; `npm run lint:anti-slop` must report zero warnings and zero
@@ -32,7 +36,43 @@ builds and `update:local` refuse to start when the disk lacks room
 (`ensureBuildSpace`). A new script that writes a build or a copy removes it on
 every exit path.
 
+## Timing a cost
+
+A check that holds code to a time budget, such as a keystroke's search over 5,000 Threads inside a 16 ms frame
+(`test-palette-rank.ts`), measures the code, not the runner. Run the work once untimed so it's compiled, then time each
+case several times and keep its fastest run: another process on the core, a garbage collection left by an earlier
+test or the first round's compiling only ever add time, so the fastest run is the code's own cost. A percentile over
+single runs measures the runner. The palette's p95 over 45 single runs, the first of them cold, read 17.6 ms on a
+2-vCPU Linux runner where its median was 5.5 ms, and failed 7 times in two days with nothing else in its shard. Keep
+the budget where the product needs it. When a case comes close, look at what it spends its time on: the palette's typo
+pass spent half of each keystroke building a fresh distance table for each word it tried.
+
+## Timing-safe checks outside the page
+
+A CI runner shares its CPUs with the other checks the gate runs at once, so anything a check sends can take far longer
+to arrive than it does here, and two processes' doings come in either order. The rules:
+
+- **Wait for the receiver to say it has something before reading what it has.** `test-gate-write-hold` read what the
+  conversation server's gate heard 200 ms after posting to it; a cold `fetch` reached it in about 50 ms here and in up
+  to 275 ms with three busy loops per core, so the gate had sometimes heard nothing yet. It now waits for the gate's own
+  call, then checks the post is still held.
+- **Two processes' events aren't ordered: wait for the end state.** The watcher can hear its new child is ready while
+  the old one, sent SIGTERM, is still exiting, so `test-watch-backend` reading the children once could see the old one
+  still there. It now waits until only the new child runs.
+- **Read a moment where it happens, not after other waits.** What a timed-out drain left must be read as the drain
+  rejects. `test-native-shutdown` read it only after waiting for every child's `stopping` file, while the process
+  runner's own stop sends SIGKILL 100 ms after SIGTERM, so on a starved gate the children were dead and their claims
+  rightly released by then. It now reads the counts in the drain's rejection, with a drain timeout shorter than any
+  step of the runner's stop. It also checks the property itself at every release: no claim is released while its
+  child still runs.
+- **Never raise a timeout or retry to make a check pass.** Run a changed check 30 times in a row with a busy loop per
+  core before calling it fixed.
+
 ## Working on the UI
+
+For a Mac desktop preview with hot updates, see [Desktop iteration](desktop-iteration.md).
+Its explicit `--shared` mode requires an already running host and leaves its
+lifecycle to the installed desk.
 
 `npm run dev` (or `npm run web`) attaches a local web UI to the `dev` profile's
 persistent host, starting it if absent; `npm run desktop` attaches a desktop
@@ -65,6 +105,32 @@ commits stay visible; SQLite always opens `-wal` read-write but this
 connection never writes it. With no writer it is read `immutable` and
 reopened once the file changes. A plain `--sandbox`
 or `dev` desk changes real conversations and settings.
+
+### Trace a request across computers
+
+Find the same `correlationId` across the calling host, any relay and the host that
+answered. Use the UUID from the affected operation. A conversation ID can span
+many requests. The host keeps a caller's non-UUID correlation value on the wire
+but omits it from structured log fields, including live log subscriptions.
+
+Run this locally with the logs you have permission to inspect. Supply each
+desktop's current or rotated log and any available newline-delimited JSON
+records as separate files, in any order.
+
+```sh
+node scripts/trace-request.mjs "$request_id" viewer.log owner.log relay.jsonl
+```
+
+The command reads files without contacting a service. It numbers inputs from
+one, selects exact IDs and prints known diagnostic codes and counters only.
+It leaves out messages, file names, request bodies and unrecognized values.
+The first 1,000 matches in input order are sorted by reported time. JSON
+records with no `at` or `timestamp` appear last. Use ISO timestamps or epoch
+milliseconds. Clocks can disagree. Use attempt numbers and local durations to
+interpret the sequence. Exit code 1 means no match and 2 means invalid arguments
+or an unreadable input. Rotation, sampling, older versions and a direct connection
+can all leave gaps. Never repeat an uncertain action based on a missing line.
+Test with `node --test scripts/test-trace-request.mjs`.
 
 The host keeps its own log at `<data root>/logs/host.log` (`packages/host/src/base/host-log.ts`,
 rotated to `.1` at 4 MiB) because it is spawned detached with its stdio ignored.
@@ -163,6 +229,13 @@ host streamed on, because the host, its event loop held past its five-second
 keep-alive, closed a pooled connection a read had just been written to, and
 the reset read as the host leaving. `test-host-liveness.ts` covers these.
 
+Switching back to a Thread while a snapshot is in flight shares the read.
+If it times out or disconnects and the Thread is still on screen, the new
+open gets one read of its own. A second failure leaves Try again with the
+transcript. An in-order batch that brings the transcript current also retires
+the retry. Batches waiting on a gap still need the snapshot. These are reads
+only (`test-live-refresh.ts`).
+
 Every `live-batch` and `LiveSummary` carries the host's `epoch`, minted per
 `LiveConversations` instance: its start on its data root (`g<generation>.<root>.…`,
 `takeHostStart`, one past the last, kept on disk before it's used), or, from a
@@ -187,6 +260,13 @@ an action's answer) and a history page. What its host says unasked goes on the
 record of every read of it out (`moved`, `heard`), so no answer of a read
 speaks for what came after it was asked. A reconnect's summary carries no
 permission, so a Session of this host keeps the one it had and is read again.
+A reconnect or a new listing supersedes a snapshot still in flight. Its
+callers share one fresh read after it settles, even if the old connection
+answered that the cached view was unchanged. This includes a remote Thread
+on screen that the local host’s boot list omits. Removing the conversation
+cancels that follow-up. If the same ID returns under a new owner and the
+person opens it before the retired read fails, the visible row gets its own
+snapshot. Callers of the retired read still receive no answer they can act on.
 `test-ask-notices.ts` generates host restarts, late and stray replies, and
 batches and listings while reads are out (300 runs, in `test:notifications`);
 `test-live-door.ts` drives each way in under a watch of the store that fails on
@@ -203,8 +283,10 @@ doesn't hold is refused, and host.log says why under `history`. The window then
 takes a current view and reads once more (`withLiveView` in
 `live-recovery.ts`); a snapshot its stream overtook still gives its view when
 every batch since merged in order (`takeView`), and rereads that bring nothing
-newer back off to 8 s. A client making the same call about the same thing 40
-times in 10 s is named in host.log under `rpc` (`RepeatedCalls`), and a
+newer back off, then stop after five retries. This also covers reopening a
+listed Thread whose owner keeps answering behind the listing, even when
+there is no buffered batch. Leaving it cancels that listing’s next retry.
+A client making the same call about the same thing 40 times in 10 s is named in host.log under `rpc` (`RepeatedCalls`), and a
 window's console warnings and errors land in desktop.log under `renderer`.
 `test-live-view-recovery.ts`, `test-live-history-paging.ts` and
 `test-repeated-calls.ts` cover them.
@@ -257,11 +339,41 @@ catches were mostly such layout shifts under a click and races on a slow runner,
 between reads of a condition is a poll. A check waits on what it means: a DOM state (`until`), an event, the page's
 own frames (`frames`), the page having run what it queued (`pageIdle`, for something that must not happen), or the
 page saying it settled (the transcript pane's `data-input-settling` while the reader's input is due to end). The files
-that still sleep are listed in the check by name, as they leave pull requests. Eight core flows of the UI suites kept
-on pull requests are the smoke set (`ci-suites.mjs --smoke`, each suite reading `MAKO_UI_SMOKE=1` to run its flow
-alone), which a pull request that reaches the UI runs once on one Mac with every
-page's CPU slowed four times (`suites-slow`, `MAKO_UI_CPU_THROTTLE=4`, applied by `navigate`). Set
-`MAKO_UI_CPU_THROTTLE` to run any check slowed on this Mac.
+that still sleep are listed in the check by name. Run the eight core flows locally with
+`MAKO_UI_CPU_THROTTLE=4 node scripts/ci-suites.mjs --pr --smoke 1 1`. The smoke set uses `MAKO_UI_SMOKE=1` to select each
+flow. Set `MAKO_UI_CPU_THROTTLE` to slow any check on this Mac.
+
+### Timing-safe UI checks
+
+A CI Mac hands a page its input late: a trackpad pinch's wheels, made 8 ms apart, reached the page 0.4 to 1.2 s after
+they were made and up to half a second apart (`test:image-zoom-ui`, December 2026), where this Mac hands them over in
+about 25 ms. A check that passes here and fails there almost always assumed input arrives when it's sent. The rules,
+and what replaced each wall-clock wait:
+
+- **Stamp input as the hardware does.** Send CDP input with its own `timestamp`: a pinch's wheels 8 ms apart, a
+  gesture's touches 16 ms apart, a double tap's two taps inside the double-tap window. Without one, Chromium stamps
+  each when it dispatches it, so a slow runner stretches a double tap past its window or a pinch into two pinches.
+- **The product reads stamps, not arrival.** What tells gestures apart (one pinch or two, a tap or a press, a flick's
+  speed) compares the events' own `timeStamp`s, never `performance.now()` at handling or a timer's firing. A timer may
+  end a gesture that went quiet, but an event that its stamps say belongs to the gesture carries it on (`ZoomPan.wheel`,
+  `PinchOpen`). A real pinch on a loaded Mac arrives late too, so this is the product's fix, not the test's.
+- **Wait for the page to have handled what was sent**, not for a number of frames after sending it. `test-image-zoom-ui`
+  keeps a record in the page (`INPUT_SEEN`, capturing listeners on the window): every wheel's size added up, so
+  coalesced wheels still count; every finger down and up, which Chromium never coalesces; and the fingers the last touch
+  had down. Its `wheel` and `gesture` return once the record shows all of it. Then read the state.
+- **Wait on the state that means done**, not on a moment: the picture at rest (`will-change` cleared and its fit
+  attribute set), the dialog gone, the row present. `until` polls it on the page's own frames.
+- **Compare motion in CSS pixels on both sides.** In `test:follow-ui`, “Jump to latest” reverses while paused halfway
+  through its entrance. Chromium on a 2× display reported the exit's first keyframe as 0.309 px while the element
+  stayed at 0.154 px. Read the computed transform as the exit starts. The emulated pixel ratio can differ from the
+  display scale, so dividing a raw keyframe value by it won't recover the position.
+- **Where the input's effect removes its own target**, as a release that closes a viewer does, the page never sees that
+  event's end: wait on the effect (the viewer closed) instead.
+- **Something must not happen?** First wait until the page handled the input that could have caused it, then let the
+  page draw (`frames`) or run what it queued (`pageIdle`), then check.
+- **Never raise a timeout or retry to make a check pass.** A longer wait only hides an assumption about timing; find it.
+  Run a changed check 30 times in a row with the CPU busy (`MAKO_UI_CPU_THROTTLE=4` and a busy loop per core) before
+  calling it fixed.
 
 `npm run test:workspace-ui` exercises production components with isolated fixtures
 and trusted CDP input, retaining screenshots in its printed temporary directory.

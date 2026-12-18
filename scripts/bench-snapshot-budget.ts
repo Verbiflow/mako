@@ -19,8 +19,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { parseArgs } from "node:util"
-import { foldersOverlap } from "@mako/host/workspaces/snapshots"
-import { SnapshotBudget } from "@mako/host/workspaces/snapshot-budget"
+import { overlapsScopes, SnapshotBudget } from "@mako/host/workspaces/snapshot-budget"
 import { SnapshotCatalog } from "@mako/host/workspaces/snapshot-catalog"
 import { SnapshotSettlementReader } from "@mako/host/conversations/live-journal"
 import type { SnapshotSettlement } from "@mako/host/contracts/snapshot-budget"
@@ -43,11 +42,19 @@ mkdirSync(root)
 let budget: SnapshotBudget | undefined
 let db: DatabaseSync | undefined
 
-async function cpu<T>(work: () => T | Promise<T>): Promise<{ ms: number; wallMs: number; value: T }> {
+async function cpu<T>(work: () => T | Promise<T>): Promise<{ ms: number; wallMs: number; lagMs: number; peakRss: number; value: T }> {
   const start = process.cpuUsage(), wall = performance.now()
-  const value = await work()
+  let last = wall, lag = 0
+  const sample = () => {
+    const now = performance.now()
+    lag = Math.max(lag, now - last - 2)
+    last = now
+  }
+  const timer = setInterval(sample, 2)
+  const value = await Promise.resolve().then(work).finally(() => clearInterval(timer))
+  sample()
   const used = process.cpuUsage(start)
-  return { ms: Math.round((used.user + used.system) / 1000), wallMs: Math.round(performance.now() - wall), value }
+  return { ms: Math.round((used.user + used.system) / 1000), wallMs: Math.round(performance.now() - wall), lagMs: Math.round(lag), peakRss: process.resourceUsage().maxRSS * 1024, value }
 }
 
 try {
@@ -85,7 +92,7 @@ try {
   db = new DatabaseSync(copy)
   const catalog = new SnapshotCatalog(db)
   let attempts = 0
-  const protectedIds = () => catalog.held((scope) => busiest.some((active) => foldersOverlap(active, scope)), [])
+  const protectedIds = () => catalog.held(overlapsScopes(busiest), [])
   budget = new SnapshotBudget({
     root,
     records: () => catalog.records(),
@@ -107,14 +114,14 @@ try {
 
   const within = await cpu(() => budget!.withinTarget(512 * 1024 ** 2, randomUUID()))
   console.log(`withinTarget: ${within.ms} ms CPU (${within.value ? "within" : "over"} budget)`)
-  const results: { name: string; ms: number; wallMs: number; attempts: number }[] = []
+  const results: { name: string; ms: number; wallMs: number; lagMs: number; peakRss: number; attempts: number }[] = []
   for (let pass = 0; pass < Number(values.passes); pass++) {
     const before = attempts
     const name = pass === 0 ? "prepareCapture" : `pass ${pass + 1}`
     const run = await cpu(() => pass === 0 ? budget!.prepareCapture(512 * 1024 ** 2) : budget!.run().then(() => undefined))
-    results.push({ name, ms: run.ms, wallMs: run.wallMs, attempts: attempts - before })
+    results.push({ name, ...run, attempts: attempts - before })
   }
-  for (const row of results) console.log(`${row.name}: ${row.ms} ms CPU, ${row.wallMs} ms wall, ${row.attempts} evictions attempted`)
+  for (const row of results) console.log(`${row.name}: ${row.ms} ms CPU, ${row.wallMs} ms wall, ${row.lagMs} ms max lag, ${row.peakRss} bytes peak RSS, ${row.attempts} evictions attempted`)
 } finally {
   budget?.close()
   db?.close()

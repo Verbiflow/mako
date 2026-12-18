@@ -2,10 +2,13 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { rm, writeFile } from "node:fs/promises"
+import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { renderToStaticMarkup } from "react-dom/server"
 import { Git } from "@mako/git"
+import { Updates } from "@mako/host/application/updates"
+import { resolveHostEnvironment } from "@mako/host/base/host-environment"
+import { store } from "../src/state/session"
 import { buildUncommitted, readUncommitted } from "../packages/host/src/application/local-update-source"
 import { buildMetadataAt } from "../packages/host/src/base/build-identity"
 import type { BuildIdentity, CheckoutStanding, RevisionChanges, UncommittedChanges, UpdateInstallation, UpdateSource, UpdateSourcePlan } from "../packages/host/src/contracts/app-lifecycle"
@@ -188,7 +191,10 @@ assert.match(unreadable, /Mako can't read the checkout/)
 assert.deepEqual(buttons(unreadable), ["Change…", "Check again"])
 
 // Building names where from and the revision it builds.
-const building = draw({ checkout: reading({ head: UPSTREAM, behind: 0, plan: plan("upstream", "level") }), local: { kind: "building", phase: "checking", from: "upstream", revision: UPSTREAM } })
+const building = draw({ checkout: reading({ head: UPSTREAM, behind: 0, plan: plan("upstream", "level") }), local: { kind: "building", phase: "packaging", from: "upstream", revision: UPSTREAM } })
+const progress = building.match(/<ol[^>]*aria-label="Build progress"[^>]*>(.*?)<\/ol>/)?.[1] ?? ""
+assert.equal(progress.replace(/<[^>]*>/g, ""), "PrepareBuildPackageVerify")
+assert.match(progress, /<li aria-current="step"[^>]*><div[^>]*><\/div><span[^>]*>Package<\/span><\/li>/)
 assert.match(building, /Building origin\/main 079f9b31/)
 assert.match(building, /Building in a clean copy of Mako's own; your checkout isn't touched\./)
 assert.deepEqual(buttons(building), ["Change…", "Building…"])
@@ -265,6 +271,62 @@ assert.match(installed, /aria-label="Changes in this build"/)
 const scratch = testScratch("mako-updates-metadata-")
 const git = new Git()
 try {
+  // Running the compiled desk from source is still a checkout, even without a Vite server.
+  const previous = store.get()
+  store.set({ platform: "win32", machine: { fileManager: "file-manager", chooseFolder: true } })
+  await writeFile(join(scratch, "package.json"), JSON.stringify({ name: "mako", version: "0.0.1" }))
+  const host = (env: NodeJS.ProcessEnv, appRoot = scratch) => new Updates({
+    git, environment: resolveHostEnvironment({ env, platform: "win32", home: scratch, appRoot }), emit: () => {},
+    desktop: { state: () => undefined, check: async () => assert.fail("no public feed"), install: async () => assert.fail("no installer") },
+  })
+  const updater = host({ MAKO_PROD: "1" })
+  const checkout = updater.installation()
+  assert.equal(checkout.distribution, "development")
+  assert.equal(checkout.source, scratch)
+  assert.equal(checkout.defaultCheckout, true)
+  assert.throws(() => updater.assertReady(), /Prepare and verify/)
+  const source = decode(draw(checkout))
+  assert.match(source, /git clone --branch main --single-branch https:\/\/github.com\/Verbiflow\/mako.git mako-next/)
+  assert.match(source, /npm\.cmd ci --ignore-scripts/)
+  assert.match(source, /npm\.cmd run build/)
+  assert.ok(source.includes(String.raw`.\node_modules\.bin\electron.cmd . --mako-prod`))
+  assert.match(source, /reopen the original checkout/)
+  assert.doesNotMatch(source, /git pull|git reset|public update feed|Preparing an update|Install update/)
+  assert.deepEqual(buttons(source), ["Review and build", "Open checkout", "View commits", "Copy rebuild steps", "Quit when idle"])
+  applicationStore.set({ lifecycle: { revision: "waiting", work: [], operation: { kind: "waiting", action: "quit" } } })
+  assert.ok(buttons(renderToStaticMarkup(<UpdatesSection />)).includes("Cancel quit"))
+  for (const env of [{}, { MAKO_PROD: "1", MAKO_PROFILE: "test" }, { MAKO_PROD: "1", MAKO_DATA_ROOT: join(scratch, "custom") }]) {
+    const custom = draw(host(env).installation())
+    assert.doesNotMatch(custom, /--mako-prod|Review and build|Switch when idle/)
+    assert.match(custom, /same profile and environment/)
+  }
+  store.set({ machine: { fileManager: null, chooseFolder: false } })
+  assert.ok(!buttons(draw(checkout)).includes("Open checkout"), "no folder action without a file manager")
+  const bundle = join(scratch, "resources", "app")
+  await mkdir(bundle, { recursive: true })
+  const packaged = async (makoDistribution: "signed" | "unsigned") => {
+    await writeFile(join(bundle, "package.json"), JSON.stringify({ name: "mako", version: "0.0.1", makoDistribution }))
+    const install = host({}, bundle).installation()
+    assert.equal(install.source, null)
+    assert.equal(install.defaultCheckout, undefined)
+    return install
+  }
+  const unsigned = await packaged("unsigned")
+  const installer = draw(unsigned)
+  assert.match(installer, /Mako-Setup-x64.exe/)
+  assert.match(installer, /SHA256SUMS-windows.txt/)
+  assert.deepEqual(buttons(installer), ["Windows builds"])
+  assert.doesNotMatch(installer, /git clone|public update feed|Install update/)
+  const release = await packaged("signed")
+  assert.deepEqual(buttons(draw(release)), ["Check for updates"])
+  updatesStore.set({ version: "0.0.1", status: "ready", available: "0.0.2" })
+  assert.deepEqual(buttons(draw(release)), ["Install update", "Check for updates"])
+  for (const other of [checkout, unsigned]) assert.ok(!buttons(draw(other)).includes("Install update"), "a stale release state gives no install action")
+  updatesStore.set({ version: "0.0.1", status: "unsupported" })
+  store.set({ platform: "darwin" })
+  assert.deepEqual(buttons(draw(unsigned)), [])
+  store.set({ platform: previous.platform, machine: previous.machine })
+
   const repo = join(scratch, "checkout")
   const gitIn = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "F", GIT_AUTHOR_EMAIL: "f@example.invalid", GIT_COMMITTER_NAME: "F", GIT_COMMITTER_EMAIL: "f@example.invalid" } })
   execFileSync("git", ["init", "-q", "-b", "main", repo])

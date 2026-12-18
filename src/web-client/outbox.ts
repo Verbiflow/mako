@@ -1,8 +1,9 @@
+import { cloudHold } from "@/state/cloud-recovery"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { acpStore } from "@/state/acp-state"
-import { stagePrompt } from "@/state/acp-pending"
-import { replayUnconfirmedPrompts, sendTo, steerTo } from "@/state/acp-queue"
-import { commandId, durableAttachments, pendingMessages, settleMessage } from "@/state/message-outbox"
+import { removePendingPrompt, stagePrompt } from "@/state/acp-pending"
+import { recoverPendingPrompts, sendTo, resumeMessage } from "@/state/acp-queue"
+import { commandId, durableAttachments, hasMessageReceipt, pendingMessages } from "@/state/message-outbox"
 import { createHook, createStore } from "@/state/store"
 import { whileBusy } from "./busy"
 import { resumeReviewNotes } from "./review-notes"
@@ -14,8 +15,7 @@ import { wakeThread, wakingNow } from "./wake"
  * carries: the composer mints it and its draft keeps the words under it until they are confirmed (`drafts.ts`), the renderer's outbox
  * (`message-outbox.ts`) keeps the message under it across a reload, and the host settles it by it (`LiveConversations.submit`
  * answers a repeated ID with its first acceptance and refuses one whose words differ). So a message whose answer was
- * lost on the way is never sent twice: asked again, after 1, 2, 4, 8, then every 16 seconds, it is the same request,
- * which the host already holds or takes now, and until it answers the message says "Not confirmed".
+ * lost on the way checks its receipt. Only a message known not to have been delivered goes again.
  *
  * A message to a cloud Thread whose machine is waking waits for it, drawn at once in the transcript ("Waking…"); a
  * message the host refused before taking it is said under the composer with Retry, unless the field was empty, where
@@ -51,7 +51,7 @@ export interface SendTarget {
 
 /**
  * Sends one message under `id`, and says whether it went: true once the host took it, or once it may have (its answer
- * lost, the message kept as "Not confirmed" and asked again under the same ID); false when the host refused it.
+ * lost, the message kept as "Not confirmed" until a receipt arrives); false when the host refused it.
  */
 export function sendMessage(target: SendTarget, id: string, text: string, attachments: PromptAttachment[]): Promise<boolean> {
   // A quiet update's reload waits for it, a machine's wake included (`busy.ts`).
@@ -68,6 +68,10 @@ async function deliver(target: SendTarget, id: string, text: string, attachments
     if (target.cloudThread) {
       if (wakingNow(target.cloudThread)) mark(id, "waking")
       await wakeThread(target.cloudThread, target.conversation)
+    }
+    if (cloudHold(target.conversation)) {
+      removePendingPrompt(target.conversation, id)
+      return false
     }
     mark(id, "sending")
     return await sendTo(target.conversation, text, attachments, id, bindingId)
@@ -95,7 +99,7 @@ export function dropUnsent(id: string): void {
 
 /** Asks the host again now for a conversation's unconfirmed messages, each under its own ID, instead of at the next backoff. */
 export function retryUnconfirmed(conversation: string): Promise<void> {
-  return replayUnconfirmedPrompts([conversation])
+  return recoverPendingPrompts([conversation])
 }
 
 /** Whether the renderer's outbox still holds a message by this ID: it will be asked again under it, not put back. */
@@ -105,29 +109,16 @@ export function outboxHolds(id: string): boolean {
 
 /**
  * After a conversation opens and its requests are read: the messages this browser left on their way to it (a reload,
- * the page killed mid-send) are drawn again as not confirmed and asked again under their IDs. One the host already
+ * the page killed mid-send) are drawn again as not confirmed and checked by their IDs. One the host already
  * holds is only let go.
  */
 export function resumeOutbox(conversation: string): void {
   const live = acpStore.get().conversations[conversation]
   if (live?.kind !== "live") return
   // Comments a message carried when the page went: gone with it, still on their way with it, or back in the draft.
-  const taken = (request: string) =>
-    live.requests?.some((each) => each.id === request) === true || live.control?.actions?.some((each) => each.input.id === request && each.state.kind !== "not-accepted") === true
-  resumeReviewNotes(conversation, taken, outboxHolds)
+  resumeReviewNotes(conversation, request => hasMessageReceipt(live, request), outboxHolds)
   for (const command of pendingMessages()) {
     if ((command.kind !== "prompt" && command.kind !== "steer") || command.conversationId !== conversation) continue
-    if (live.requests?.some((request) => request.id === command.requestId)) {
-      settleMessage(command.requestId)
-      continue
-    }
-    if (command.kind === "steer") {
-      // A steer the host has is settled by its answer; one it refused, or never heard, goes again (`steerTo`).
-      const action = live.control?.actions?.find((each) => each.input.id === command.requestId)
-      if (!action || action.state.kind === "not-accepted") void steerTo(conversation, command.text, command.attachments, command.requestId)
-      continue
-    }
-    stagePrompt(conversation, { id: command.requestId, text: command.text, attachments: command.attachments, ...(command.bindingId && { bindingId: command.bindingId }), delivery: { tuning: command.tuning }, unconfirmed: true })
-    void sendTo(conversation, command.text, command.attachments, command.requestId, command.bindingId)
+    void resumeMessage(command)
   }
 }

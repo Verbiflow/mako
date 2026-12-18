@@ -15,6 +15,7 @@ import {
   type AutomationDefinition,
   type AutomationDefinitionInput,
   type AutomationDraft,
+  type AutomationElsewhere,
   type AutomationHook,
   type AutomationRunOf,
   type AutomationLocal,
@@ -237,7 +238,16 @@ function seedRuns() {
     return at.getTime()
   }
   const t = RUN_THREADS
+  const support = { account: crypto.randomUUID(), service: "slack" as const, installation: "workspace", scope: "support", actor: "U132", owner: crypto.randomUUID() }
   return {
+    [`${site}\u0000slack-questions`]: [
+      run(site, "slack-questions", { occurrence: "support-1", cause: { kind: "event", source: "slack", event: "message", id: "1", summary: "How can I reconnect a project?" }, at: NOW - HOUR, status: "completed",
+        external: { seq: 7, request: { ...support, id: crypto.randomUUID(), destination: "101", work: "finished", reply: { state: "owed" } } } }),
+      run(site, "slack-questions", { occurrence: "support-2", cause: { kind: "event", source: "slack", event: "message", id: "2", summary: "Where are my archived Threads?" }, at: NOW - DAY, status: "completed",
+        external: { seq: 6, request: { ...support, id: crypto.randomUUID(), destination: "102", work: "finished", reply: { state: "uncertain", attempt: crypto.randomUUID() } } } }),
+      run(site, "slack-questions", { occurrence: "support-3", cause: { kind: "event", source: "slack", event: "message", id: "3", summary: "How do I change the default branch?" }, at: NOW - 2 * DAY, status: "completed",
+        external: { seq: 5, request: { ...support, id: crypto.randomUUID(), destination: "103", work: "finished", reply: { state: "confirmed", attempt: crypto.randomUUID(), post: "104" } } } }),
+    ],
     [`${mako}\u0000nightly-ci-triage`]: [
       run(mako, "nightly-ci-triage", { cause: { kind: "schedule", at: NOW - 22 * MINUTE }, status: "fired", at: NOW - 22 * MINUTE, startedAt: NOW - 21 * MINUTE, gate: { key: "11873,11871", context: { failures: 2, runs: [11873, 11871] } }, thread: { conversation: t.triageRunning.conversation, request: "r1", branch: "auto/nightly-ci-triage/2026-11-19" } }),
       // The account keeps this one waiting for Studio; the last three ran here or in the cloud while it was away, or missed.
@@ -379,6 +389,7 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
     }
   const runs = seedRuns()
   const proposals = proposalsSeed()
+  let elsewhere: AutomationElsewhere[] = [{ key: "device:studio/4f1c", id: "photo-backup", name: "Check the photo backup", on: true, home: "Studio" }]
   const hooks = new Map<string, { provider: AutomationHook["provider"]; url: string }>()
   const key = (project: string, id: string) => `${project}\u0000${id}`
 
@@ -448,7 +459,12 @@ export function mockAutomations(emit: (event: HostEvent) => void) {
       if (proposal) decide(proposal.id, allow)
     },
     bridge: {
-      automations: async (project?: string): Promise<AutomationsReading> => ({ projects: Object.keys(definitions).filter((each) => !project || each === project).map(reading) }),
+      automations: async (project?: string): Promise<AutomationsReading> => ({ projects: Object.keys(definitions).filter((each) => !project || each === project).map(reading), ...(!project && { elsewhere }) }),
+      setAutomationElsewhere: async (key: string, id: string, enabled: boolean): Promise<AutomationElsewhere[]> => {
+        elsewhere = elsewhere.map((each) => (each.key === key && each.id === id ? { key, id, name: each.name, on: enabled, ...(each.home && { home: each.home }) } : each))
+        emit({ type: "automations-elsewhere", elsewhere })
+        return elsewhere
+      },
       automationRuns: async (project: string, id?: string, limit = 50): Promise<AutomationRun[]> =>
         (id ? (runs[key(project, id)] ?? []) : Object.entries(runs).filter(([each]) => each.startsWith(`${project}\u0000`)).flatMap(([, list]) => list)).slice(0, limit),
       saveAutomation: async (project: string, input: JsonValue, replaces?: string, approve?: string): Promise<AutomationProjectReading> => {

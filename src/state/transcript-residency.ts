@@ -1,5 +1,6 @@
 import type { Exchange } from "@/lib/exchanges"
 import { promptLabel } from "@/lib/exchanges"
+import { personPromptLabel, type PromptAuthors } from "@/state/person-prompts"
 import type { Entry } from "@mako/sessions/entries"
 
 
@@ -8,6 +9,7 @@ import type { Entry } from "@mako/sessions/entries"
 export interface ReleasedTurn {
   id: string
   label: string
+  prompt?: string
   blocks: { start: number; end: number }
   base: { start: number; end: number }
 }
@@ -22,16 +24,16 @@ export function releasedExchanges(exchanges: Exchange[], released: readonly Rele
     if (!turn) return exchange
     const old = held.get(exchange.id)
     // Made again each time, every placeholder row of a long conversation drew again whenever it was projected whole.
-    return old && old.unloaded === turn.label && old.prompt === exchange.prompt && old.opener === exchange.opener &&
+    return old && old.unloaded === turn.label && old.unloadedPrompt === turn.prompt && old.prompt === exchange.prompt && old.opener === exchange.opener &&
       old.direct === exchange.direct && old.timestamp === exchange.timestamp && old.refused === exchange.refused
-      ? old : { ...exchange, response: [], system: [], unloaded: turn.label }
+      ? old : { ...exchange, response: [], system: [], unloaded: turn.label, unloadedPrompt: turn.prompt }
   })
 }
 
 /** Complete turns only. The leading partial answer and the newest turn can
  * cross the loaded/source boundary; neither is a disposable page. */
 export function historyTurns(exchanges: readonly Exchange[], blocks: readonly Entry[], blockStart: number,
-  base: readonly Entry[], baseStart: number): ReleasedTurn[] {
+  base: readonly Entry[], baseStart: number, authors?: PromptAuthors): ReleasedTurn[] {
   const byRequest = new Map<string, number>()
   for (const [index, block] of blocks.entries())
     if (block.type === "user" && block.requestId && !block.steeringFor) byRequest.set(block.requestId, blockStart + index)
@@ -50,7 +52,7 @@ export function historyTurns(exchanges: readonly Exchange[], blocks: readonly En
     if (exchange.unloaded !== undefined) continue
     const start = at(exchange), end = at(exchanges[index + 1]!)
     if (!start || !end || (start.kind === "live" && end.kind === "base")) continue
-    result.push({ id: exchange.id, label: promptLabel(exchange),
+    result.push({ id: exchange.id, label: promptLabel(exchange), prompt: personPromptLabel(exchange, authors),
       blocks: { start: start.kind === "live" ? start.index : blockStart,
         end: end.kind === "live" ? end.index : blockStart },
       base: { start: start.kind === "base" ? start.index : baseStart + base.length,

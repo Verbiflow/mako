@@ -44,7 +44,16 @@ const list = new McpList(join(root, "mcp-servers.json"), secrets)
 const checkout = join(root, "checkout")
 await mkdir(checkout)
 const conversation = "11111111-1111-4111-8111-111111111111"
-const proxy = new McpProxy({ list, cwd: (id) => (id === conversation ? checkout : undefined) })
+let forwarded = 0
+const proxy = new McpProxy({
+  list,
+  cwd: (id) => (id === conversation ? checkout : undefined),
+  fetch: (url, init) => {
+    forwarded++
+    assert.equal(url, `http://127.0.0.1:${port}/mcp`)
+    return fetch(url, init)
+  },
+})
 const endpoint = await startConversationMcp({ authorizeAgent: () => {} }, async () => null, [], undefined, undefined, undefined, proxy)
 const client = async (url: string, token: string) => {
   const connected = new Client({ name: "test", version: "1.0.0" })
@@ -93,6 +102,26 @@ try {
   assert.ok(!JSON.stringify(leased).includes(HEADER_VALUE) && !JSON.stringify(leased).includes(STDIO_VALUE), "a lease never holds a value")
   console.log("ok  each value reaches the Thread under a lease of the device's grant, recorded by name")
 
+  // Revoke while the host is still preparing a request, after the endpoint checked the grant.
+  const retiring = endpoint.mint("retiring", conversation)
+  const values = list.values.bind(list)
+  list.values = async (server, lease) => {
+    const result = await values(server, lease)
+    if (server.name === "remote") endpoint.revoke("retiring", conversation)
+    return result
+  }
+  const before = forwarded
+  const stopped = await fetch(`${base}/servers/remote`, { method: "POST", headers: { Authorization: `Bearer ${retiring.token}`, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "keyed" } }) })
+  list.values = values
+  assert.equal(stopped.status, 502)
+  assert.equal(forwarded, before, "a revoked grant cannot finish forwarding a pending call")
+  console.log("ok  revoking a grant while preparing a call prevents the upstream request")
+
+  list.bind("next")
+  await list.change({ action: "put", server: { name: "remote", enabled: true, secrets: ["X-Api-Key"], transport: "http", url: "https://example.com/mcp" } })
+  const previous = await fetch(`${base}/servers/remote`, { method: "POST", headers: { Authorization: `Bearer ${grant.token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) })
+  assert.equal(previous.status, 404, "a grant from before the switch cannot reach the new account's server of the same name")
+  list.bind(undefined)
   endpoint.revoke("binding", conversation)
   const revoked = await fetch(grant.servers![0]!.url, { method: "POST", headers: { Authorization: `Bearer ${grant.token}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) })
   assert.equal(revoked.status, 401, "a revoked grant reaches nothing")

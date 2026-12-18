@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
+import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 
 // Settings › Integrations › API keys from `scripts/api-keys-check.html` (src/dev/api-keys-check.tsx): the account's
 // keys, empty, signed out and unreadable; making one with its options open; the key shown once; Revoke asked (read,
@@ -41,6 +42,7 @@ try {
         "--force-prefers-reduced-motion",
         "--allow-file-access-from-files",
         `--user-data-dir=${join(work, "profile")}`,
+        ...ownProfileChromiumFlags(),
         `--window-size=${width},${height}`,
         "--virtual-time-budget=10000",
         ...flags,

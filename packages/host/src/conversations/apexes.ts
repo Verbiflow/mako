@@ -1,14 +1,14 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import type { ListedApex } from "@mako/protocol/thread-listing"
 import { basename, isAbsolute, join } from "node:path"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { z } from "zod"
 import type { AccountMemory, ProjectRules } from "@mako/protocol/account-rules"
 import { hostLog } from "../base/host-log.js"
 import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { boundTreeOf } from "./api-runs.js"
 import { publishFileSync, publisherFile } from "../base/published-files.js"
-import { sameFolder } from "../base/real-folders.js"
+import { realPath, sameFolder } from "../base/real-folders.js"
 import { sessionAccessTier, type AccessTier } from "../contracts/access.js"
 import { ACCESS_LADDER, APEX_WORD, FIN_WORD, type AgentCaller, type ThreadParent } from "../contracts/agents.js"
 import type { RoleRules } from "../contracts/fin-tuning.js"
@@ -85,12 +85,15 @@ import {
   type KeptNotes,
   type MemorySaveInput,
   type MemorySaveResult,
+  type MemoryRecallInput,
+  type MemoryRecallResult,
   type LessonSaveResult,
   type RuleLayer,
   type RuleReading,
   type Remembered,
 } from "../contracts/apexes.js"
-import { MEMORY_KEPT, MEMORY_QUOTE_CHARS, MemorySchema, lessonsForTurn, memoryProvenance, type Memory, type MemoryKind, type MemoryScope } from "../contracts/memory.js"
+import { MEMORY_KEPT, MEMORY_QUOTE_CHARS, MemorySchema, lessonsForTurn, liveMemory, memoryProvenance, type Memory, type MemoryKind, type MemoryScope } from "../contracts/memory.js"
+import type { ProseReads } from "../contracts/prose-guard.js"
 import { ApexMailHeldSchema, ApexMailSchema } from "@mako/protocol/apex-mail"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { LiveStartOptions, LiveSummary } from "../contracts/live-conversations.js"
@@ -100,10 +103,12 @@ import type { NativeAgent } from "../contracts/native-agents.js"
 import { threadHandle } from "../contracts/thread-handles.js"
 import { placeWords, sentBackMail, type AccountApex } from "./apex-mail.js"
 import { SessionIdSchema, ThreadIdSchema, type Actor } from "../contracts/thread-identity.js"
-import { projectFolder } from "../contracts/worktree-paths.js"
+import { projectFolder, projectFolderOf, worktreeIn } from "../contracts/worktree-paths.js"
 import { APEX_DECIDE, PROOF_OF_DONE } from "../contracts/children.js"
 import type { PlaceDevice } from "./agent-places.js"
 import type { RuleProposals } from "./rule-proposals.js"
+import { currentLesson } from "./memory-topic.js"
+import type { MemoryMerges } from "./memory-merges.js"
 import type { ThreadStore } from "../threads/index.js"
 import type { CarriedNotes } from "../workspaces/index.js"
 import { namedUuid } from "./cloud-moves.js"
@@ -143,6 +148,8 @@ export interface ApexesDeps {
   archived?(conversation: string): boolean
   /** The person's data: each Apex's files are in `apexes/<thread>`, the layered rules in `rule-layers.json`. */
   userRoot: string
+  /** Resolved at each read or save because a host can change accounts. */
+  rulesRoot?(): string
   emit(event: HostEvent): void
   /** The title a conversation's harness gave its session, as its row shows it; none where the catalog has none. */
   sessionTitle?(conversation: string): string | undefined
@@ -163,6 +170,8 @@ export interface ApexesDeps {
   pausedAutomations?(apex: Pick<ApexEntry, "thread" | "handle" | "name">): readonly { name: string; why: string }[]
   /** An agent's change to a rule layer (`memory_save` with `layer`): applied or proposed as the person's switch says. */
   rules?(): RuleProposals | undefined
+  /** An agent's merge of lessons (`memory_save` with `merges`): always proposed for the person. */
+  merges?(): MemoryMerges | undefined
   now?(): number
 }
 
@@ -202,6 +211,8 @@ const RuleLayersFileSchema = z.lazy(() => z.looseObject({
     sharedAt: z.number().optional().catch(undefined),
   })).catch({}),
   memories: z.array(z.unknown()).catch([]),
+  detached: z.array(z.object({ folder: z.string(), project: z.string().nullable(), layers: z.unknown().optional(), memories: z.array(z.unknown()) })).optional(),
+  trusted: z.array(z.string()).optional(),
 }))
 type RuleLayersFile = z.infer<typeof RuleLayersFileSchema>
 /** `rule-layers.json` as the account follow reads and changes it (`tools/rules-account.ts`). */
@@ -1177,7 +1188,7 @@ export class Apexes {
    * is never written over (`unreadable`), so nothing the person wrote is lost to this build.
    */
   private layers(): RuleLayersFile & { unreadable?: true } {
-    const path = join(this.deps.userRoot, "rule-layers.json")
+    const path = join(this.deps.rulesRoot?.() ?? this.deps.userRoot, "rule-layers.json")
     if (!existsSync(path)) return { version: 1, folders: {}, memories: [] }
     try {
       const parsed = RuleLayersFileSchema.safeParse(JSON.parse(readFileSync(path, "utf8")))
@@ -1191,8 +1202,7 @@ export class Apexes {
 
   private saveLayers(file: RuleLayersFile & { unreadable?: true }): void {
     if (file.unreadable) throw new Error("Mako can't read your saved rules file (rule-layers.json), so it won't write over it. A newer Mako may have written it: update Mako.")
-    mkdirSync(this.deps.userRoot, { recursive: true })
-    publishFileSync(join(this.deps.userRoot, "rule-layers.json"), `${JSON.stringify(file, null, 2)}\n`)
+    publishFileSync(join(this.deps.rulesRoot?.() ?? this.deps.userRoot, "rule-layers.json"), `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
   }
 
   private memories(file: RuleLayersFile, folder: string | undefined): Memory[] {
@@ -1247,7 +1257,7 @@ export class Apexes {
     let parts = ruleParts(reading)
     // Past the budget, the turn's words choose its lessons (`lessonsForTurn`) before any layer is cut.
     const excess = parts.reduce((sum, part) => sum + part.chars, 0) - RULES_BUDGET_CHARS
-    if (words !== undefined && excess > 0) parts = ruleParts({ ...reading, memories: lessonsForTurn(reading.memories, words, excess) })
+    if (words !== undefined && excess > 0) parts = ruleParts({ ...reading, unread: lessonsForTurn(reading.memories, words, excess) })
     const lines: ApexStandingLines = ruleLayerLines(parts, read)
     const keeper = reading.as === "apex" ? this.keeperOf(this.threadOf(conversation)!) : undefined
     if (keeper?.led) {
@@ -1405,7 +1415,7 @@ export class Apexes {
   }
 
   /** A lesson an agent keeps for the person; the same topic in the same scope replaces the last and is confirmed today. */
-  saveMemory(input: { scope: MemoryScope; topic: string; lesson: string; folder?: string; by?: string; kind?: MemoryKind; quote?: string; replaces?: string }): { id: string; replaced: boolean; superseded?: string } | ApexRefused {
+  saveMemory(input: { scope: MemoryScope; topic: string; lesson: string; folder?: string; by?: string; kind?: MemoryKind; quote?: string; replaces?: string; merges?: readonly string[] }): { id: string; replaced: boolean; superseded?: string } | ApexRefused {
     const topic = input.topic.trim()
     const lesson = input.lesson.trim()
     const quote = input.quote?.trim() || undefined
@@ -1415,19 +1425,27 @@ export class Apexes {
     if (input.scope !== "you" && !input.folder) return { refused: "invalid", why: "This Thread has no folder to keep it in: save it to scope you." }
     const file = this.layers()
     const now = this.now()
-    const same = (memory: Memory) => memory.scope === input.scope && (memory.folder === input.folder || sameFolder(memory.folder, input.folder)) && memory.topic.toLowerCase() === topic.toLowerCase()
     const memories = file.memories.flatMap((raw) => MemorySchema.safeParse(raw).data ?? [])
-    const before = memories.find(same)
-    const id = before?.id ?? namedUuid(`memory:${input.scope}:${input.folder ?? ""}:${topic.toLowerCase()}`)
+    const before = currentLesson(memories, input)
+    // A merge can reuse an older topic. Keep that lesson under its own id so Forget can restore it.
+    const folder = input.scope === "you" ? undefined : input.folder
+    const original = namedUuid(`memory:${input.scope}:${folder ?? ""}:${topic.toLowerCase()}`)
+    const reusable = input.merges ? undefined : before
+    // The same topic at a reused path must never overwrite the other project's account lesson.
+    const reusedPath = folder && file.detached?.some((entry) => entry.folder === folder)
+    const id = reusable?.id ?? (reusedPath || memories.some((memory) => memory.id === original) ? randomUUID() : original)
     // The older one it replaces, in the same scope and folder, by its topic.
     const replaces = input.replaces?.trim().toLowerCase()
-    const older = replaces ? memories.find((memory) => memory.id !== id && !memory.supersededBy && memory.scope === input.scope && (memory.folder === input.folder || sameFolder(memory.folder, input.folder)) && memory.topic.toLowerCase() === replaces) : undefined
-    if (replaces && !older) return { refused: "invalid", why: `No lesson on "${input.replaces!.trim()}" in scope ${input.scope} to replace: memory_save it without replaces, or name a topic Settings › Rules & skills lists.` }
+    const older = replaces ? currentLesson(memories, { scope: input.scope, folder, topic: replaces }) : undefined
+    if (replaces && (!older || older.id === id)) return { refused: "invalid", why: `No lesson on "${input.replaces!.trim()}" in scope ${input.scope} to replace: memory_save it without replaces, or name a topic Settings › Rules & skills lists.` }
     // Saved again in the same words with nothing new said of it: where it came from stays.
     const provenance = before && before.lesson === lesson && !quote && input.kind === undefined ? memoryProvenance(before) : said
-    const next: Memory = { id, scope: input.scope, ...(input.folder && input.scope !== "you" && { folder: input.folder }), topic, lesson, savedAt: before?.savedAt ?? now, confirmedAt: now, ...(input.by && { by: input.by }), ...provenance }
-    let kept = [...memories.filter((memory) => !same(memory)).map((memory) => (memory === older ? { ...memory, supersededBy: id } : memory)), next]
-    const scoped = kept.filter((memory) => memory.scope === next.scope && (memory.folder === next.folder || sameFolder(memory.folder, next.folder))).sort((a, b) => a.confirmedAt - b.confirmedAt)
+    const next: Memory = { id, scope: input.scope, ...(folder && { folder }), topic, lesson, savedAt: reusable?.savedAt ?? now, confirmedAt: now, ...(input.by && { by: input.by }), ...provenance }
+    // An approved merge (`merges`) marks the lessons it folds in, in the same write, so the cap counts them replaced.
+    const merged = new Set(input.merges)
+    let kept = [...memories.filter((memory) => memory !== reusable).map((memory) => (memory === older || merged.has(memory.id) ? { ...memory, supersededBy: id } : memory)), next]
+    // A lesson another replaced isn't counted, and is never the one dropped: it says where the newer came from.
+    const scoped = kept.filter((memory) => liveMemory(memory) && memory.scope === next.scope && (memory.folder === next.folder || sameFolder(memory.folder, next.folder))).sort((a, b) => a.confirmedAt - b.confirmedAt)
     if (scoped.length > MEMORY_KEPT) kept = kept.filter((memory) => memory !== scoped[0])
     file.memories = kept
     this.saveLayers(file)
@@ -1435,16 +1453,46 @@ export class Apexes {
     return { id, replaced: before !== undefined, ...(older && { superseded: older.topic }) }
   }
 
-  /** Forgets a lesson; one it had replaced is read again. */
+  /** Every lesson kept on this device, replaced ones too: what a merge proposal checks its lessons against. */
+  /**
+   * What a conversation reads that the prose guard weighs (`ProseGuard`): the person's own rules, which are theirs to
+   * set, and the live lessons kept for it, which anyone's agent may have written.
+   */
+  proseOf(conversation: string): ProseReads {
+    const { reading } = this.reading(conversation)
+    return {
+      rules: [reading.you, reading.youFolder].filter((rules): rules is string => Boolean(rules?.trim())),
+      memories: reading.memories.filter(liveMemory).map((memory) => `${memory.topic}: ${memory.lesson}${memory.quote ? `\n${memory.quote}` : ""}`),
+    }
+  }
+
+  keptMemories(): Memory[] {
+    return this.layers().memories.flatMap((raw) => MemorySchema.safeParse(raw).data ?? [])
+  }
+
+  /** Forget one level of a merge. Another save may have claimed an original topic in the meantime. */
   forgetMemory(id: string): boolean {
     const file = this.layers()
-    const before = file.memories.length
-    file.memories = file.memories.filter((raw) => MemorySchema.safeParse(raw).data?.id !== id).map((raw) => {
-      const memory = MemorySchema.safeParse(raw).data
-      // Read again: the file is written as JSON, which leaves the cleared field out.
-      return memory?.supersededBy === id ? { ...memory, supersededBy: undefined } : raw
-    })
-    if (file.memories.length === before) return false
+    const entries = file.memories.map((raw) => ({ raw, memory: MemorySchema.safeParse(raw).data }))
+    const forgotten = entries.find(({ memory }) => memory?.id === id)?.memory
+    if (!forgotten) return false
+    const remaining = entries.filter(({ memory }) => memory?.id !== id)
+    const memories = remaining.flatMap(({ memory }) => memory ?? [])
+    for (const older of memories.filter((memory) => memory.supersededBy === id).reverse()) {
+      // Removing an intermediate merge leaves its originals under the outer merge.
+      if (forgotten.supersededBy) {
+        older.supersededBy = forgotten.supersededBy
+        continue
+      }
+      // Two merges can release versions of one topic in either order. Keep the last confirmed one live.
+      const current = currentLesson(memories, older)
+      if (current && current.confirmedAt >= older.confirmedAt) older.supersededBy = current.id
+      else {
+        older.supersededBy = undefined
+        if (current) current.supersededBy = older.id
+      }
+    }
+    file.memories = remaining.map(({ raw, memory }) => memory ?? raw)
     this.saveLayers(file)
     this.deps.emit({ type: "apex-rules" })
     return true
@@ -1460,8 +1508,9 @@ export class Apexes {
     const { folder, ...rest } = parsed.data
     const next: Memory = rest.scope === "you" ? rest : { ...rest, folder }
     const file = this.layers()
-    const clash = (kept: Memory) => kept.id !== next.id && kept.scope === next.scope && sameFolder(kept.folder, next.folder) && kept.topic.toLowerCase() === next.topic.toLowerCase()
-    const memories = file.memories.flatMap((raw) => MemorySchema.safeParse(raw).data ?? []).filter((kept) => !clash(kept))
+    const memories = file.memories.flatMap((raw) => MemorySchema.safeParse(raw).data ?? [])
+    const displaced = liveMemory(next) && currentLesson(memories, next)
+    if (displaced && displaced.id !== next.id) displaced.supersededBy = next.id
     const at = memories.findIndex((kept) => kept.id === next.id)
     if (at === -1) memories.push(next)
     else memories[at] = next
@@ -1562,12 +1611,27 @@ export class Apexes {
       const folder = MemorySchema.safeParse(raw).data?.folder
       if (folder) folders.add(folder)
     }
+    // Keep every spelling the file names. Many Sessions can share a project, so resolve each additional spelling
+    // just once in this pass. The account's next check must see any worktree or symlink that moved meanwhile.
     const worktrees = this.store()?.worktrees()
+    const candidates = new Set<string>()
     for (const summary of this.deps.live.listed()) {
-      const folder = summary.elsewhere ? undefined : projectFolder(worktrees, summary.session.cwd) ?? summary.session.cwd
-      if (folder && ![...folders].some((known) => sameFolder(known, folder))) folders.add(folder)
+      if (summary.elsewhere) continue
+      const cwd = summary.session.cwd
+      const found = worktreeIn(worktrees, cwd)
+      const folder = found ? projectFolderOf(found, cwd, worktrees) : cwd
+      if (folder && !folders.has(folder)) candidates.add(folder)
     }
-    return [...folders]
+    const result = [...folders]
+    if (!candidates.size) return result
+    const known = new Set(result.map(realPath))
+    for (const folder of candidates) {
+      const path = realPath(folder)
+      if (known.has(path)) continue
+      known.add(path)
+      result.push(folder)
+    }
+    return result
   }
 
   /** The person's own layers for a folder, as Settings edits them. */
@@ -1779,6 +1843,25 @@ export class Apexes {
     if (input.scope === "you") return { refused: "invalid", why: "folder goes with scope folder or you-folder: scope you is everywhere already." }
     if (!isAbsolute(input.folder) || !existsSync(input.folder) || !statSync(input.folder).isDirectory()) return { refused: "invalid", why: `folder must be an absolute path of an existing folder: ${input.folder} isn't.` }
     return rules.act(own.conversation, input.folder, input, { propose: true })
+  }
+
+  /** `memory_save` with `merges`: one lesson in place of older ones, proposed for the person (`MemoryProposals`). */
+  async mergeAct(caller: AgentCaller, input: MemorySaveInput): Promise<MemorySaveResult> {
+    const own = this.callerThread(caller, input.conversation)
+    if ("refused" in own) return own
+    const merges = await this.deps.merges?.()?.load()
+    if (!merges) return { refused: "unavailable", why: "This host keeps no lessons for agents to merge." }
+    const { reading, folder } = this.reading(own.conversation)
+    return merges.act(own.conversation, { thread: own.thread, ...(folder && { folder }), reads: (other) => (other === undefined ? reading.memories : this.memories(this.layers(), other)) }, input)
+  }
+
+  /** `memory_recall`: what this Thread reads, best answer first, each with where it came from (`recallAnswer`). */
+  async recall(caller: AgentCaller, input: MemoryRecallInput): Promise<MemoryRecallResult> {
+    const own = this.callerThread(caller, input.conversation)
+    if ("refused" in own) return own
+    // Recall loads at its first call, not as the host starts.
+    const { recallAnswer } = await import("../contracts/memory-recall.js")
+    return recallAnswer(this.reading(own.conversation).reading.memories, input, (id) => this.titleOf(id))
   }
 
   memoryAct(caller: AgentCaller, input: MemorySaveInput): LessonSaveResult {

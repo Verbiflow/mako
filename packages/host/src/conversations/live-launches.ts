@@ -1,8 +1,10 @@
+import { ChildStartSchema, type ThreadParent } from "../contracts/agents.js"
+import { namedUuid } from "./cloud-moves.js"
 import { failureEvidenceOf } from "../contracts/provider-failure.js"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import type { AdmittedLiveDriver } from "../harnesses/index.js"
+import { MissingWorkingDirectoryError, type AdmittedLiveDriver } from "../harnesses/index.js"
 import { retriesBegun } from "../contracts/delivery-retry.js"
 import { folderHeld } from "../contracts/folder-hold.js"
 import { startNamesThread, type LiveSnapshot, type LiveStartOptions } from "../contracts/live-conversations.js"
@@ -10,6 +12,7 @@ import type { LiveSessionState } from "../contracts/providers-acp.js"
 import type { Actor } from "../contracts/thread-identity.js"
 import type { StartPurpose } from "../contracts/thread-purposes.js"
 import type { SessionSettings } from "@mako/sessions/settings"
+import { bindAttachments } from "./prompt-chips.js"
 import { promptFingerprint } from "./live-assets.js"
 import { LiveJournal, LiveRequestSchema } from "./live-journal.js"
 import { releaseHold } from "./live-ledger.js"
@@ -20,7 +23,7 @@ import { updateBinding } from "./live-sources.js"
 import { captureNativeHistory } from "./native-history.js"
 
 type LaunchAccess = Pick<LiveAccess,
-  "dependencies" | "admission" | "load" | "add" | "bindingOwners" | "startingSession" | "register" | "markPurpose" | "markTitle" | "markParent" | "markApex" | "markApiRun" |
+  "dependencies" | "admission" | "load" | "add" | "bindingOwners" | "startingSession" | "register" | "markPurpose" | "markTitle" | "markApex" | "markApiRun" |
   "actor" | "retainAttachments" | "holdAttachments" | "moves" | "flush" | "noteWork" | "drain" | "scheduleHibernation" | "failedStart" | "driverEvents" | "remakeWorktree">
 
 /** New conversations, from their journal's first write to their provider's first native session. */
@@ -85,8 +88,9 @@ export class LiveLaunches {
    * the project folder the worktree was made from; a resume does only when
    * its harness resumes a session in another folder.
    */
-  folder(provider: string, cwd: string, options: Pick<LiveStartOptions, "conversationId" | "resume" | "session">): string {
+  folder(provider: string, cwd: string, options: Pick<LiveStartOptions, "conversationId" | "resume" | "session" | "webSource">): string {
     const { dependencies } = this.access
+    if (options.webSource) return cwd
     const driver = dependencies.driver(provider)
     const moves = options.resume ? driver?.resume.kind === "native" && Boolean(driver.resume.elsewhere) : options.session !== undefined
     const home = moves ? dependencies.projectFolderOfRemoved?.(cwd) : undefined
@@ -104,6 +108,8 @@ export class LiveLaunches {
     hibernated = false
   ): Promise<LiveSessionState> {
     const { dependencies } = this.access
+    // Capture the account before any asynchronous preparation. A native resume already has a history.
+    const creator = !options.resume && !options.threadPath ? dependencies.publicationOwner?.() : undefined
     const driver = startableDriver(dependencies, provider)
     if (!driver)
       throw new Error(`${provider} has no available interactive transport`)
@@ -111,7 +117,7 @@ export class LiveLaunches {
       throw new Error("Only a located native session with no message of its own starts hibernated.")
     // A Thread's worktree that's gone is made again where it was before anything decides where this starts: a new tab
     // goes on in it, on its branch, rather than in the project's checkout (`folder`).
-    await dependencies.restoreWorktree?.(options.conversationId, asked)
+    if (!options.webSource) await dependencies.restoreWorktree?.(options.conversationId, asked)
     const cwd = this.folder(provider, asked, options)
     // The tier a reopened session last ran under travels into the launch: a
     // launch-enforced tier (OpenCode's Ask, every Grok tier) is read from the
@@ -137,7 +143,7 @@ export class LiveLaunches {
     if (options.initialRequest?.attachments.length)
       await this.access.holdAttachments(options.initialRequest.id, options.initialRequest.attachments)
     const id = options.conversationId
-    const session = options.session === undefined ? undefined : this.access.startingSession(options.session)
+    const session = options.session === undefined || options.webSource ? options.session : this.access.startingSession(options.session)
     const snapshot: LiveSnapshot = {
       control: {
         merges: [],
@@ -182,6 +188,7 @@ export class LiveLaunches {
             LiveRequestSchema.parse({
               createdAt: Date.now(),
               ...options.initialRequest,
+              nativeDelivery: undefined,
               actor: this.access.actor(actor),
               targetBindingId: options.resume ? id : undefined,
               displayText: options.displayPrompt,
@@ -200,14 +207,25 @@ export class LiveLaunches {
           ]
         : [],
     }
+    if (snapshot.requests[0]) bindAttachments(snapshot.requests[0], options.initialRequest?.attachments)
     // Checked with no wait before the journal exists, so a move released
     // during the history read above is seen here.
-    this.access.moves.assertOpens(snapshotFacts(snapshot))
+    const source = options.webSource
+    if (source) {
+      if (!dependencies.checkWebStart || !dependencies.threads) throw new Error("Reconnect to the Thread’s owner before starting a conversation.")
+      await dependencies.checkWebStart(source, cwd, session !== undefined)
+      if (dependencies.folderMissing?.(cwd)) throw new Error("Restore the selected folder before starting a conversation.")
+      if (creator !== dependencies.publicationOwner?.()) throw new Error("The account changed. Reopen the Thread.")
+    }
+    const facts = snapshotFacts(snapshot)
+    if (!source || !session) this.access.moves.assertOpens(facts)
     const resident = residentOf(snapshot, new LiveJournal(dependencies.root, id), hibernated ? {} : {
       driver,
       opening: true,
-      displayPrompt: options.displayPrompt,
+      displayPrompt: snapshot.requests[0]?.displayText ?? options.displayPrompt,
     })
+    let registeredThread: string | undefined
+    let edge: ThreadParent | undefined
     let held = false
     try {
       // The ledger hold is taken after every fallible history read but before
@@ -221,7 +239,15 @@ export class LiveLaunches {
         )
         held = true
       }
-      resident.journal.commit(snapshot)
+      if (source && session) registeredThread = dependencies.threads!.startBeside(source, facts, creator, () => resident.journal.commit(snapshot))
+      else if (options.parent && !options.resume) {
+        const store = dependencies.threads
+        if (!store?.writable) throw new Error("A child Thread needs the Thread store, which can't be written.")
+        const parent = ChildStartSchema.parse(options.parent)
+        const owner = creator && creator === dependencies.publicationOwner?.() && id === namedUuid(parent.op) ? creator : undefined
+        edge = store.startFin(facts, actor ?? store.person(), parent, owner, () => resident.journal.commit(snapshot))
+        registeredThread = edge.child
+      } else resident.journal.commit(snapshot)
     } catch (error) {
       resident.journal.close()
       if (held && options.resume)
@@ -231,8 +257,12 @@ export class LiveLaunches {
     if (options.initialRequest && liveStages.heard) liveStages.publish({ stage: "admitted", conversation: id, request: options.initialRequest.id })
     this.access.add(resident)
     this.access.bindingOwners.set(id, id)
-    this.access.register(snapshot, this.access.actor(actor))
-    if (options.parent && !options.resume) this.access.markParent(id, options.parent)
+    const owner = !registeredThread && creator && creator === dependencies.publicationOwner?.() ? creator : undefined
+    this.access.register(snapshot, this.access.actor(actor), owner, registeredThread)
+    if (edge) {
+      hostLog("agents", "edge written", { op: edge.op, child: edge.child, parent: edge.parent, name: edge.name })
+      dependencies.agents?.()?.edgeWritten?.(edge.op)
+    }
     if (options.apex && !options.resume && !options.parent) this.access.markApex(id, options.apex)
     if (options.apiRun && !options.resume && options.session === undefined) this.access.markApiRun(id, options.apiRun)
     if (purpose) this.access.markPurpose(id, purpose, options)
@@ -296,6 +326,8 @@ export class LiveLaunches {
       .then(async () => {
         // A Thread's worktree gone since the last start (a relaunch's, a first start's) is made again first.
         await this.access.remakeWorktree(resident, cwd)
+        // Check before tools or a provider can substitute the home folder for a missing checkout.
+        if (dependencies.folderMissing?.(cwd)) throw new MissingWorkingDirectoryError(cwd)
         const conversationTools = await dependencies.tools?.(id, conversation)
         const threadEnvironment = await dependencies.threadEnvironment?.(conversation, options.title, cwd)
         noteStartedWith(resident, id, cwd, options.title, threadEnvironment)
@@ -360,6 +392,8 @@ export class LiveLaunches {
         if (modeId && modeId !== session.currentMode && (offered || options.modeId)) {
           if (!offered)
             throw new Error("The saved agent mode is no longer available. Choose a mode before sending.")
+          // A report can run while the mode changes. Register the admitted binding first.
+          if (connected.nativeId) this.access.flush(resident)
           await driver.setMode(id, modeId)
           if (resident.generation !== generation) return
           resident.snapshot = { ...resident.snapshot, session: { ...resident.snapshot.session, currentMode: modeId } }

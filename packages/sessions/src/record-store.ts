@@ -1,22 +1,26 @@
 import { createHash } from "node:crypto"
 import { createReadStream, existsSync, mkdirSync } from "node:fs"
 import { mkdir, open, rename, rm, stat, writeFile } from "node:fs/promises"
-import { setTimeout as delay } from "node:timers/promises"
-import { dirname, isAbsolute, join, relative, sep } from "node:path"
+import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises"
+import { dirname, isAbsolute, join, relative } from "node:path"
 import { DatabaseSync as DatabaseSyncConstructor, type DatabaseSync, type StatementSync } from "node:sqlite"
+import { stageFile } from "@mako/lazy/atomic-file"
 import { z } from "zod"
+import { ColdManifest } from "./cold-recovery.js"
 import { checkStoredChunk, Chunker, chunkHash, HASH_BYTES, Packs, type StoredChunk } from "./record-chunks.js"
 import { currentVersions, planRecordImport, recordChunks as versionChunks, versionChunks as orderedChunks, type HeldUnit, type RecordBundle, type RecordHoldings, type RecordUnit, type RecordVersion } from "@mako/protocol/records"
 import { plainRecordPath, recordChunks, recordFilePath, statRecord } from "./record-files.js"
 import type { ForkFile, ForkIds, ForkRow, RecordDatabase, RecordFork, RecordLines, RecordRoot, RecordRow, RecordTable, RecordValue, SessionRecords } from "./harness-records.js"
 import { forkIds, forkLines } from "./record-fork.js"
-import { checkRoots, placeIn, qualify, RootPlaces, rootFolders } from "./record-roots.js"
+import { checkRoots, placeIn, qualify, rebaseRoot, RootPlaces, rootFolders, splitQualified } from "./record-roots.js"
 import {
   decodeRow, encodeRow, forkIdentity, type ForkIdentity, rowIdentity, KEY_DIGESTS, type KeyDigests, KeyDigestsSchema, keyColumns, keyLiteralSql, lookupSql, lookupStatement, positionColumns, type RowKey, quoted, registerKeyDigests, rowKeyOf, rowUnitKey,
   SqlValueSchema, tagged,
 } from "./record-rows.js"
-import { openReadOnly, type NativeStores } from "./read-only-sqlite.js"
+import { openReadOnly, NativeStores } from "./read-only-sqlite.js"
 import { declareStoreFormat, guardStoreWrites, inspectStoreFormat, NewerStoreError, readStoreFormat, storeAccess, writeStoreFormat, type StoreStanding } from "./store-format.js"
+import { onWindows } from "./platform.js"
+import { isCarriedRoot, noteCarriedFolders } from "./record-carried.js"
 import { STREAMS_ROOT } from "./record-streams.js"
 import { DROPPED, repackStore, VERSIONS_ADDED, type RepackOptions, type RepackReport } from "./record-repack.js"
 import { IntentOwner } from "./record-intents.js"
@@ -25,7 +29,7 @@ import { EVIDENCE_RULES, givenVersion, mergeWriters, outdatedOf, restoreGate, ST
 import type { RecordRef } from "./entries.js"
 import { namesBuild } from "./runtime-version.js"
 import { SqliteBusy } from "./providers/sqlite-busy.js"
-import { atOnce, type Steps } from "./slices.js"
+import { atOnce, inSlices, SLICE_MS as TURN_MS, type Steps } from "./slices.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { HeldPrints, type HeldRedaction } from "./held-redaction.js"
 
@@ -83,11 +87,15 @@ const READS_VERSION = 2
 /** The first format Mako released: a store from before it is moved aside. */
 const RELEASED_SCHEMA = 2
 /** Every table of the store, each guarded against an older build's writes once the format is raised (`guardStoreWrites`). */
-const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units", "session_paths", "child_paths", "marks", "captures", "orphans", "intents", "intent_claims", "unnamed", "remote_units", "remote_sessions", "remote_session_units", "remote_pushed", "cold", "session_changes", "remote_whole", "session_unit_changes", "meta"] as const
+const RECORD_TABLES = ["chunks", "units", "versions", "sessions", "session_units", "session_paths", "child_paths", "marks", "captures", "orphans", "intents", "intent_claims", "unnamed", "remote_units", "remote_sessions", "remote_session_units", "remote_pushed", "cold", "retired", "retired_paths", "retired_cleanup", "session_changes", "remote_whole", "session_unit_changes", "meta"] as const
 /** Additive changes this build made to the format, each a name in `meta.additions`; a build that doesn't know one ignores what it added. */
-const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold", "remote-whole", "unit-changes"]
+const ADDITIONS = ["writers", "children", "intents", "remotes", "remote-sessions", "remote-pushed", "remote-shifts", "cold", "retired", "remote-whole", "unit-changes", "retired-cleanup"]
 /** Captures a store reads through to find a session's while they aren't indexed (`capturesFound`): a few milliseconds. */
 const UNINDEXED_CAPTURES = 20_000
+const CAPTURE_PAGE = 8_192
+const CopyHeadSchema = z.lazy(() => z.object({ session: z.number(), capture: z.number() }))
+const CopySessionSchema = z.lazy(() => z.object({ id: z.number(), harness: z.string(), nativeId: z.string() }))
+const CaptureIdsSchema = z.lazy(() => z.object({ ids: z.string() }))
 const LastCaptureSchema = z.lazy(() => z.object({ last: z.number().nullable() }))
 /** A session's change count and the count a remote was found holding it whole at (`RecordStore.pushState`). */
 const PushStateSchema = z.lazy(() => z.object({ changes: z.number().nullable(), whole: z.number().nullable() }).optional())
@@ -125,6 +133,7 @@ const UnitShiftsSchema = z.lazy(() => z.object({ key: z.string(), shift: z.numbe
 const UnitShiftSchema = z.lazy(() => z.object({ shift: z.number() }).optional())
 /** One side of a version where two copies part: what a conflict names. */
 const VersionSideSchema = z.lazy(() => z.object({ seq: z.number(), kind: z.string(), size: z.number(), chunks: z.instanceof(Uint8Array) }).optional())
+const ColdVersionSchema = ExportUnitSchema.omit({ held: true }).extend(EXPORT_VERSION_COLUMNS)
 const ExportRowSchema = ExportUnitSchema.extend({ ...EXPORT_VERSION_COLUMNS, shift: z.number(), held: z.number() })
 /** A unit's current version as `RecordStore.heldContentSteps` reads it, its head in the remote's numbers. */
 const HeldContentRowSchema = z.lazy(() => z.object({ id: z.number(), key: z.string(), head: z.number(), kind: z.enum(["append", "replace", "delete"]), chunks: z.instanceof(Uint8Array) }))
@@ -133,14 +142,27 @@ type DroppedSession = { units: number; versions: number }
 /** A cold mark's row (`RecordStore.evictCold`). */
 const ColdRowSchema = z.lazy(() => z.object({ harness: z.string(), nativeId: z.string(), capture: z.number(), fingerprint: z.string(), paths: z.string(), children: z.string(), bytes: z.number(), at: z.number() }))
 const PathListSchema = z.lazy(() => z.array(z.string()))
-const CaptureHeadSchema = z.lazy(() => z.object({ capture: z.number(), bytes: z.number() }))
+const PushedCaptureSchema = z.lazy(() => z.object({ capture: z.number().int().positive() }).optional())
+const CaptureHeadSchema = z.lazy(() => z.object({ capture: z.number(), bytes: z.number(), at: z.number() }))
 const VersionCountSchema = z.lazy(() => z.object({ versions: z.number() }))
 /**
- * A session whose records went from the store once the account held them whole (`RecordStore.evictCold`): the
- * capture they stood at, the stamp of its harness's files then, where it was read and its children were, and the bytes
- * its captures stored.
+ * Detached session ids stay reserved until maintenance has removed every reference.
  */
-export type ColdMark = { harness: string; nativeId: string; capture: number; fingerprint: string; paths: string[]; children: string[]; bytes: number; at: number }
+const CleanupSchema = z.lazy(() => z.object({ id: z.number(), mark: z.string(), replaced: z.number() }).optional())
+const DestinationSchema = z.lazy(() => z.object({ remote: z.string().nullable() }))
+const WritesSchema = z.lazy(() => z.object({ writes: z.number() }))
+// No other reader may see half a unit. Defer an individually oversized unit before touching the provider.
+const UNIT_VERSIONS = 4096
+const UNIT_HASHES = 2048
+const CLEANUP_ROWS = 128
+const RetiredRowSchema = z.lazy(() => z.object({ mark: z.string() }).optional())
+const RetiredSchema = z.lazy(() => z.object({
+  harness: z.string(), nativeId: z.string(), capture: z.number(), fingerprint: z.string(), paths: PathListSchema,
+  children: PathListSchema, bytes: z.number(), at: z.number(),
+  stub: z.object({ listing: z.string(), owner: z.string(), digest: z.string(), writers: SessionWritersSchema.nullable(), native: z.boolean() }),
+}))
+export type RetiredSession = z.infer<typeof RetiredSchema>
+export type ColdMark = Omit<RetiredSession, "stub"> & Partial<Pick<RetiredSession, "stub">>
 const coldMarkOf = (row: z.infer<typeof ColdRowSchema>): ColdMark => ({ ...row, paths: PathListSchema.parse(JSON.parse(row.paths)), children: PathListSchema.parse(JSON.parse(row.children)) })
 /** A capture's stored bytes and its session (`RecordStore.capturedBytes`). */
 const CapturedBytesRowSchema = z.lazy(() => z.object({ id: z.number(), harness: z.string(), nativeId: z.string(), bytes: z.number() }))
@@ -181,6 +203,8 @@ const FILES_AT_ONCE = 8
 const ROWS_READ_AT_ONCE = 16
 /** The most of those rows' bytes a plan keeps for its write, which reads the rest again. */
 const ROW_BYTES_KEPT = 64 * 1024 * 1024
+/** Bound the synchronous SQLite commit on a private, unpublished restore. */
+const STAGED_BYTES = 4 * 1024 * 1024
 /**
  * How long a write waits for another process to release the store's write lock: a backfill pass's capture keeps it
  * until its next commit, and a repack while it drops chunks.
@@ -324,9 +348,11 @@ export interface RestoreInput {
   nativeId: string
   /** The destination's home. */
   home: string
-  /** Where the destination keeps each root, by name. A root it doesn't name goes where it was under the source's home; one the source kept outside its home can't go anywhere unnamed. */
+  /** The destination's private records folder for Mako files whose original location is unknown. */
+  recordsPath?: string
+  /** Where the destination keeps each root, by name. Explicit placements take precedence over the provider's. */
   roots?: RecordRoot[]
-  /** The destination's own records for the session, when it has them: a file or row Mako never saw there means the session went on without it. Its roots count when `roots` isn't given. */
+  /** The destination's own records for the session, when it has them: a file or row Mako never saw there means the session went on without it. Its roots supply the default placements. */
   destination?: SessionRecords
   /** True while something on the machine holds the session open; a restore then writes nothing. */
   held?: () => boolean | Promise<boolean>
@@ -346,7 +372,7 @@ export interface RestoreInput {
    * sessions back only into its private homes restores into a harness's own
    * store, for the harness to resume a session it deleted, with the host's.
    */
-  stores?: NativeStores
+  stores?: Pick<NativeStores, "openForWriting">
   /**
    * The version of the harness installed where the session goes. Records go
    * only into the same version or a newer one (`restoreGate`): when this is
@@ -655,6 +681,7 @@ const ChunkPlaceSchema = z.object({ pack: z.number(), offset: z.number(), stored
 const ChunkEntrySchema = ChunkPlaceSchema.extend({ hash: Blob })
 const CountSchema = z.lazy(() => z.object({ n: z.number() }))
 const IdSchema = z.lazy(() => z.object({ id: z.number() }))
+const PriorContentSchema = z.lazy(() => z.object({ seq: z.number(), size: z.number() }).optional())
 const NewestSeqSchema = z.lazy(() => z.object({ seq: z.number().nullable() }))
 const DataVersionSchema = z.lazy(() => z.object({ data_version: z.number() }))
 const MetaValueSchema = z.lazy(() => z.object({ value: z.string() }))
@@ -1050,6 +1077,7 @@ export class RecordStore {
    */
   private committed: { db: DatabaseSync; statements: Map<string, StatementSync> } | null = null
   private readonly turns = new Turns()
+  private readonly preparedRetirements = new WeakMap<RetiredSession, string>()
   /** Each session's capture in progress, so its next capture or a restore of it waits for it. */
   private readonly capturing = new Map<string, Promise<unknown>>()
   /** When the store's current write transaction began. */
@@ -1079,7 +1107,7 @@ export class RecordStore {
   private restoring: HeldRedaction | null = null
 
   /** How the restore running opens its destination's databases (`RestoreInput.stores`). */
-  private writer: NativeStores
+  private writer: Pick<NativeStores, "openForWriting">
   /**
    * `read` for a store a newer Mako's format holds that this build can read
    * but not write (`SCHEMA_VERSION`): it lists and restores what it holds,
@@ -1188,9 +1216,25 @@ export class RecordStore {
       SELECT u.id, u.key, u.role, u.seen_path, u.seen_identity, u.seen_mtime, u.seen_bytes, u.places, p.seq AS head, v.kind, v.size
       FROM (SELECT su.unit AS unit, max(v.seq) AS seq FROM session_units su JOIN versions v ON v.unit = su.unit WHERE su.session = ? AND v.captured_at <= ? GROUP BY su.unit) p
       JOIN units u ON u.id = p.unit JOIN versions v ON v.unit = p.unit AND v.seq = p.seq ORDER BY u.key`).all(found.id, input.asOf))
+    // Check every destination before writing the first file in this home.
+    for (const unit of pinned) {
+      if (unit.role !== "file") {
+        prepareNative(places, unit.key)
+        continue
+      }
+      await prepareFile(places, unit)
+      if (unit.kind === "delete" && carriedFile(unit.key)) {
+        const content = PriorContentSchema.parse(this.prepared(
+          "SELECT seq, size FROM versions WHERE unit = ? AND seq < ? AND kind != 'delete' ORDER BY seq DESC LIMIT 1",
+        ).get(unit.id, unit.head))
+        if (!content) throw new Error(`No saved content remains for ${unit.key}`)
+        unit.head = content.seq
+        unit.size = content.size
+      }
+    }
     const databases = new Map<string, DatabasePlan & { bytes: number }>()
     for (const unit of pinned) {
-      if (unit.kind === "delete") continue
+      if (unit.kind === "delete" && !carriedFile(unit.key)) continue
       if (unit.role === "file") {
         if (!unit.seen_path) continue
         const target = places.place(plainRecordPath(unit.seen_path))
@@ -1369,7 +1413,11 @@ export class RecordStore {
 
   /** Every session's kept row (`CaptureInput.listing`), in one read: what the catalog lists once a harness deletes a session. */
   listings(): string[] {
-    return FingerprintSchema.array().parse(this.prepared("SELECT fingerprint FROM marks WHERE name = ?").all(LISTING)).map((row) => row.fingerprint)
+    const rows = FingerprintSchema.array().parse(this.prepared(this.access === "read" ? "SELECT fingerprint FROM marks WHERE name = ?" :
+      `SELECT m.fingerprint FROM marks m JOIN sessions s ON s.id = m.session WHERE m.name = ?
+       AND NOT EXISTS (SELECT 1 FROM retired r WHERE r.harness = s.harness AND r.native_id = s.native_id AND r.state = 'cold')
+       UNION ALL SELECT json_extract(mark, '$.stub.listing') AS fingerprint FROM retired WHERE state = 'cold'`).all(LISTING))
+    return rows.map((row) => row.fingerprint)
   }
 
   /**
@@ -1445,13 +1493,7 @@ export class RecordStore {
     const found = z.object({ layout: z.string().nullable() }).optional().parse(this.prepared("SELECT layout FROM sessions WHERE id = ?").get(session))
     if (!found?.layout) return layout
     const before = SessionLayoutSchema.parse(JSON.parse(found.layout))
-    const named = new Set(this.unitRoots(session))
-    for (const [name, path] of Object.entries(before.roots)) {
-      if (name in layout.roots || !named.has(name)) continue
-      const below = relative(before.home, path)
-      const underHome = below !== "" && below !== ".." && !below.startsWith(`..${sep}`) && !isAbsolute(below)
-      layout.roots[name] = underHome ? join(home, below) : path
-    }
+    extendLayout(layout, before, new Set(this.unitRoots(session)))
     return layout
   }
 
@@ -1471,10 +1513,17 @@ export class RecordStore {
     await this.capturing.get(`${harness}\n${nativeId}`)?.catch(() => undefined)
     return this.serially(async () => {
       const session = this.sessionId(harness, nativeId, false)
-      if (session === null) return { units: 0, versions: 0 }
+      // Find the copy's diagnostic rows before taking the writer. If another
+      // process changed the store during the walk, discard the entire plan.
+      const scan = this.newestOnly && session !== null && !this.capturesFound()
+      const stamp = scan ? this.writerStamp() : undefined
+      const ids = scan ? await inSlices(this.copyCaptureIds(session)) : undefined
       await beginWriting(this.db, STORE_WRITE_WAIT_MS)
       try {
-        const dropped = this.dropSession(session)
+        if (stamp !== undefined && (stamp !== this.writerStamp() || this.sessionId(harness, nativeId, false) !== session))
+          throw new Error("The copy store changed during cleanup.")
+        this.clearCold(harness, nativeId)
+        const dropped = session === null ? { units: 0, versions: 0 } : this.dropSession(session, ids)
         this.db.exec("COMMIT")
         return dropped
       } catch (error) {
@@ -1488,7 +1537,7 @@ export class RecordStore {
    * In the write transaction under way: the session's units no other session shares, with every version, and every
    * row that names it, its chunks left to the repack (`forget`).
    */
-  private dropSession(session: number): DroppedSession {
+  private dropSession(session: number, captureIds?: readonly string[]): DroppedSession {
     // Each of the session's units that no other session names, found by the unit index, not by listing every other session's units.
     const own = "SELECT su.unit FROM session_units su WHERE su.session = ?1 AND NOT EXISTS (SELECT 1 FROM session_units o WHERE o.unit = su.unit AND o.session != ?1)"
     // What the dropped versions named is a candidate for the repack to drop, once it finds no other version names it.
@@ -1500,65 +1549,241 @@ export class RecordStore {
     const versions = Number(this.prepared(`DELETE FROM versions WHERE unit IN (${own})`).run(session).changes)
     const units = Number(this.prepared(`DELETE FROM units WHERE id IN (${own})`).run(session).changes)
     // What remotes are known to hold of it goes too: a session made later may be given its number again.
-    for (const table of ["session_units", "session_paths", "child_paths", "marks", "captures", "remote_pushed", "remote_session_units", "remote_sessions", "remote_whole", "session_changes", "session_unit_changes"]) this.prepared(`DELETE FROM ${table} WHERE session = ?`).run(session)
+    if (captureIds) {
+      const remove = this.prepared("DELETE FROM captures WHERE session = ? AND id IN (SELECT value FROM json_each(?))")
+      for (const page of captureIds) remove.run(session, page)
+    } else this.prepared("DELETE FROM captures WHERE session = ?").run(session)
+    for (const table of ["session_units", "session_paths", "child_paths", "marks", "remote_pushed", "remote_session_units", "remote_sessions", "remote_whole", "session_changes", "session_unit_changes"]) this.prepared(`DELETE FROM ${table} WHERE session = ?`).run(session)
     this.prepared("DELETE FROM sessions WHERE id = ?").run(session)
-    // A capture that found one of these chunks held before they became candidates, and hasn't named it yet, starts over.
-    this.prepared(`INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`).run(DROPPED)
+    this.raiseDropGeneration()
     return { units, versions }
   }
 
-  /**
-   * The session's records go from this store, the account holding them whole (`SessionCatalog.evictCold`): its cold
-   * mark kept in the same transaction, with the capture they stood at, the stamp of its harness's files then
-   * (`fingerprint`, the held stamp), the paths it was read at, its children's, and the bytes its captures stored, so a
-   * pull brings it back as it was (`restoredCold`). Only while nothing moved since the caller looked: false, with
-   * nothing changed, once a capture landed or the stamp differs. The chunks go at the next repack.
-   */
-  async evictCold(input: { harness: string; nativeId: string; capture: number; fingerprint: string; at: number }): Promise<boolean> {
-    this.writable()
-    const { harness, nativeId } = input
-    await this.capturing.get(`${harness}\n${nativeId}`)?.catch(() => undefined)
-    return this.serially(async () => {
-      const session = this.sessionId(harness, nativeId, false)
-      if (session === null) return false
-      await beginWriting(this.db, STORE_WRITE_WAIT_MS)
-      try {
-        const head = CaptureHeadSchema.parse(this.prepared("SELECT coalesce(max(id), 0) AS capture, coalesce(sum(stored_bytes), 0) AS bytes FROM captures WHERE session = ?").get(session))
-        if (head.capture !== input.capture || this.mark(session, HELD_STAMP) !== input.fingerprint) {
-          this.rollback()
-          return false
+  /** Only the selected copy's IDs cross into the write transaction. Keep
+   * each list encoded for SQLite to look up by primary key at deletion. */
+  private *copyCaptureIds(session: number): Steps<string[]> {
+    const through = LastCaptureSchema.parse(this.prepared("SELECT max(id) AS last FROM captures").get()).last ?? 0
+    const pages: string[] = []
+    const find = this.prepared("SELECT json_group_array(id) AS ids FROM captures WHERE id BETWEEN ? AND ? AND session = ?")
+    for (const [first, last] of capturePages(this.db, through)) {
+      const { ids } = CaptureIdsSchema.parse(find.get(first, last, session))
+      if (ids !== "[]") pages.push(ids)
+      yield
+    }
+    return pages
+  }
+
+  /** A capture that saw a chunk held before it became a candidate must start over. */
+  private raiseDropGeneration(): void {
+    this.prepared(`INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`).run(DROPPED)
+  }
+
+  /** Only this session's units, in one committed snapshot. A gap cannot be replayed by a fresh store. */
+  *coldDigest(harness: string, nativeId: string, retiring = false): Steps<string> {
+    // An export may still have a snapshot open on the usual committed reader. A
+    // verification must observe every commit made before the writer fence was taken.
+    const snapshot = new DatabaseSyncConstructor(join(this.folder, "records.sqlite"), { readOnly: true })
+    const manifest = new ColdManifest()
+    try {
+      snapshot.exec("BEGIN")
+      const found = SessionRowSchema.optional().parse(snapshot.prepare("SELECT id, layout FROM sessions WHERE harness = ? AND native_id = ?").get(harness, nativeId))
+      if (!found?.layout) throw new Error("There is no session layout.")
+      const head = { harness, nativeId, layout: SessionLayoutSchema.parse(JSON.parse(found.layout)) }
+      const rows = snapshot.prepare(`SELECT u.id, u.key, u.role, u.head, u.seen_path, u.places,
+        v.seq, v.kind, v.at, v.size, v.digest, v.tail, v.chunks, v.detail, v.writer, v.writer_source
+        FROM session_units su CROSS JOIN units u ON u.id = su.unit LEFT JOIN versions v ON v.unit = u.id
+        WHERE su.session = ? ORDER BY su.unit, v.seq`)
+      const databases = new Set<string>()
+      const complete = snapshot.prepare("SELECT 1 FROM marks WHERE session = ? AND name = ? AND fingerprint != ''")
+      let previous = 0
+      let next = 0
+      let end = 0
+      let count = 0
+      let hashes = 0
+      for (const raw of rows.iterate(found.id)) {
+        const row = ColdVersionSchema.parse(raw)
+        if (row.id !== previous) {
+          if (next !== end) throw new Error("A unit is incomplete.")
+          if (row.role === "row" || row.role === "schema") {
+            const name = row.key.split("\t", 1)[0]!
+            if (!databases.has(name) && !complete.get(found.id, name)) throw new Error("An incomplete database cannot be restored.")
+            databases.add(name)
+          }
+          previous = row.id
+          hashes = 0
+          next = 0
+          end = row.head + 1
         }
-        const paths = PathRowSchema.array().parse(this.prepared("SELECT path FROM session_paths WHERE session = ? ORDER BY path").all(session)).map((row) => row.path)
-        const children = PathRowSchema.array().parse(this.prepared("SELECT path FROM child_paths WHERE session = ? ORDER BY path").all(session)).map((row) => row.path)
-        this.prepared(`INSERT INTO cold (harness, native_id, capture, fingerprint, paths, children, bytes, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT (harness, native_id) DO UPDATE SET capture = excluded.capture, fingerprint = excluded.fingerprint, paths = excluded.paths, children = excluded.children, bytes = excluded.bytes, at = excluded.at`)
-          .run(harness, nativeId, input.capture, input.fingerprint, JSON.stringify(paths), JSON.stringify(children), head.bytes, input.at)
-        this.dropSession(session)
-        this.db.exec("COMMIT")
-        return true
-      } catch (error) {
-        this.rollback()
-        throw error
+        hashes += row.chunks.length / HASH_BYTES
+        if (retiring && (end > UNIT_VERSIONS || hashes > UNIT_HASHES)) throw new Error("A single unit is too large to retire safely.")
+        if (row.seq !== next++) throw new Error("A version is missing.")
+        manifest.add({ key: row.key, role: row.role, path: row.seen_path, places: row.places }, exportedVersion(row))
+        if (++count % 128 === 0) yield
       }
-    })
+      if (next !== end) throw new Error("A unit is incomplete.")
+      return yield* manifest.digest(head)
+    } finally {
+      snapshot.close()
+      manifest.close()
+    }
   }
 
-  /** The session's cold mark (`evictCold`), or null: one whose records are here (an older build captured it since) isn't cold. */
+  /** SQLite counts commits on other connections separately from this one's own writes. */
+  private writerStamp(): string {
+    const other = DataVersionSchema.parse(this.prepared("PRAGMA data_version").get()).data_version
+    const local = WritesSchema.parse(this.prepared("SELECT total_changes() AS writes").get()).writes
+    return `${other}:${local}`
+  }
+
+  /** Commit the pending mark before touching native files. Repeat the local comparison after
+   * the network reads, then fence every write through the provider's last check and detachment.
+   * Even a shared unit losing a version need not change the session's newest capture. */
+  async prepareCold(mark: RetiredSession, current: () => boolean): Promise<boolean> {
+    this.writable()
+    const { harness, nativeId, stub } = mark
+    if (this.db.isTransaction || !current() || mark.paths.length + mark.children.length > CLEANUP_ROWS) return false
+    const stamp = this.writerStamp()
+    if (await inSlices(this.coldDigest(harness, nativeId, true), TURN_MS, () => !current()) !== stub.digest) return false
+    return this.serially(() => this.written(() => {
+      if (this.writerStamp() !== stamp || !current() || this.pendingCold(harness, nativeId) || this.restoringCold(harness, nativeId)) return false
+      const owns = (session: { harness: string; nativeId: string } | null) => session?.harness === harness && session.nativeId === nativeId
+      if (!mark.paths.every(path => owns(this.sessionAt(path))) || !mark.children.every(path => owns(this.parentAt(path))) ||
+          this.listing(harness, nativeId) !== stub.listing) return false
+      this.clearCold(harness, nativeId)
+      this.prepared("INSERT INTO retired VALUES (?, ?, ?, 'pending')").run(harness, nativeId, JSON.stringify(RetiredSchema.parse(mark)))
+      const add = this.prepared("INSERT INTO retired_paths VALUES (?, ?, ?)")
+      for (const path of new Set([...mark.paths, ...mark.children])) add.run(path, harness, nativeId)
+      this.preparedRetirements.set(mark, this.writerStamp())
+      return true
+    }))
+  }
+
+  /** A partial provider transfer may leave a file without the index needed to resume it. */
+  interruptedPaths(): Set<string> {
+    const paths = new Set<string>()
+    for (const row of this.prepared(`SELECT p.path FROM retired r JOIN retired_paths p ON p.harness = r.harness AND p.native_id = r.native_id
+      WHERE r.state IN ('pending', 'warming') AND json_extract(r.mark, '$.stub.native')`).iterate())
+      paths.add(PathRowSchema.parse(row).path)
+    return paths
+  }
+
+  pendingCold(harness: string, nativeId: string): boolean {
+    return !!this.prepared("SELECT 1 FROM retired WHERE harness = ? AND native_id = ? AND state = 'pending'").get(harness, nativeId)
+  }
+
+  restoringCold(harness: string, nativeId: string): boolean {
+    return !!this.prepared("SELECT 1 FROM retired WHERE harness = ? AND native_id = ? AND state = 'warming'").get(harness, nativeId)
+  }
+
+  /** Read back after commit, and inside the transaction which lets the capture go. */
+  preparedCold(mark: RetiredSession): boolean {
+    return !this.capturing.has(`${mark.harness}\n${mark.nativeId}`) && this.preparedRetirements.get(mark) === this.writerStamp() && this.pendingMatches(mark)
+  }
+
+  private pendingMatches(mark: RetiredSession): boolean {
+    const { harness, nativeId } = mark
+    const row = this.prepared("SELECT mark FROM retired WHERE harness = ? AND native_id = ? AND state = 'pending'").get(harness, nativeId)
+    if (row?.mark !== JSON.stringify(RetiredSchema.parse(mark))) return false
+    return this.pathsReady(mark)
+  }
+
+  private pathsReady(mark: RetiredSession): boolean {
+    const { harness, nativeId } = mark
+    const expected = new Set([...mark.paths, ...mark.children])
+    for (const row of this.prepared("SELECT path FROM retired_paths WHERE harness = ? AND native_id = ?").iterate(harness, nativeId))
+      if (!expected.delete(PathRowSchema.parse(row).path)) return false
+    return expected.size === 0
+  }
+
+  /** A definite refusal can be tried later. Unknown outcomes keep their pending mark and local records. */
+  cancelCold(mark: RetiredSession, previous: RetiredSession | null): Promise<void> {
+    this.writable()
+    return this.serially(() => this.written(() => {
+      if (!this.pendingMatches(mark)) return
+      if (previous) this.prepared("UPDATE retired SET state = 'read', mark = ? WHERE harness = ? AND native_id = ?")
+        .run(JSON.stringify(previous), mark.harness, mark.nativeId)
+      else this.clearCold(mark.harness, mark.nativeId)
+    }))
+  }
+
+  /** The committed stub and its lookup paths must survive in the very transaction that drops the records. */
+  async evictCold(mark: RetiredSession, current: () => boolean): Promise<boolean> {
+    this.writable()
+    const { harness, nativeId } = mark
+    await this.capturing.get(`${harness}\n${nativeId}`)?.catch(() => undefined)
+    return this.serially(() => this.written(() => {
+      const session = this.sessionId(harness, nativeId, false)
+      if (session === null || !this.preparedCold(mark) || !current()) return false
+      this.prepared("UPDATE retired SET state = 'cold' WHERE harness = ? AND native_id = ?").run(harness, nativeId)
+      // Commit the visibility change and the work it leaves in one short transaction. All
+      // dependent rows keep their old owner number until repack reclaims them in batches.
+      const saved = JSON.stringify(RetiredSchema.parse(mark))
+      this.prepared("INSERT INTO retired_cleanup (id, mark) VALUES (?, ?)").run(session, saved)
+      for (const path of mark.paths) this.prepared("DELETE FROM session_paths WHERE path = ? AND session = ?").run(path, session)
+      for (const path of mark.children) this.prepared("DELETE FROM child_paths WHERE path = ? AND session = ?").run(path, session)
+      this.prepared("DELETE FROM sessions WHERE id = ?").run(session)
+      this.raiseDropGeneration()
+      if (JSON.stringify(this.coldMark(harness, nativeId)) !== saved || !this.pathsReady(mark)) throw new Error("The recovery mark could not be saved.")
+      return true
+    }))
+  }
+
+  private clearCold(harness: string, nativeId: string): void {
+    // A new local capture or an explicit deletion supersedes a verified stub. Its detached
+    // predecessor still needs collecting, including after the new capture claimed some units.
+    this.prepared(`UPDATE retired_cleanup SET replaced = 1 WHERE mark =
+      (SELECT mark FROM retired WHERE harness = ? AND native_id = ?)`).run(harness, nativeId)
+    this.prepared("DELETE FROM cold WHERE harness = ? AND native_id = ?").run(harness, nativeId)
+    this.prepared("DELETE FROM retired_paths WHERE harness = ? AND native_id = ?").run(harness, nativeId)
+    this.prepared("DELETE FROM retired WHERE harness = ? AND native_id = ?").run(harness, nativeId)
+  }
+
+  /** Read only the small index, never the version or capture tables, while building a sync scope. */
+  retiredKeys(): Set<string> {
+    const keys = new Set<string>()
+    for (const raw of this.prepared("SELECT harness, native_id AS nativeId FROM retired").iterate()) {
+      const { harness, nativeId } = SessionAtSchema.parse(raw)
+      keys.add(`${harness}\n${nativeId}`)
+    }
+    return keys
+  }
+
   coldMark(harness: string, nativeId: string): ColdMark | null {
+    const stub = this.prepared("SELECT mark FROM retired WHERE harness = ? AND native_id = ? AND state = 'cold'").get(harness, nativeId)
+    const saved = RetiredRowSchema.parse(stub)
+    if (saved) return RetiredSchema.parse(JSON.parse(saved.mark))
     const row = ColdRowSchema.optional().parse(this.prepared("SELECT harness, native_id AS nativeId, capture, fingerprint, paths, children, bytes, at FROM cold WHERE harness = ? AND native_id = ?").get(harness, nativeId))
-    if (!row || this.captured(harness, nativeId)) return null
-    return coldMarkOf(row)
+    return row && !this.captured(harness, nativeId) ? coldMarkOf(row) : null
   }
 
-  /** Every cold mark, but those of sessions whose records are here again. */
-  coldMarks(): ColdMark[] {
+  /** The recovery owner is still checked between a history read and a later launch. */
+  retiredAt(path: string): RetiredSession | null {
+    const row = this.prepared(`SELECT r.mark FROM retired_paths p JOIN retired r ON r.harness = p.harness AND r.native_id = p.native_id
+      WHERE p.path = ?`).get(path)
+    const saved = RetiredRowSchema.parse(row)
+    return saved ? RetiredSchema.parse(JSON.parse(saved.mark)) : null
+  }
+
+  /** Persist the attempt before touching a provider index. Only a known refusal can reset it. */
+  warming(mark: RetiredSession, start: boolean, pending: boolean): Promise<boolean> {
+    this.writable()
+    return this.serially(() => this.written(() => {
+      const previous = pending ? "pending" : "read"
+      const result = this.prepared("UPDATE retired SET state = ? WHERE harness = ? AND native_id = ? AND mark = ? AND state = ?")
+        .run(start ? "warming" : previous, mark.harness, mark.nativeId, JSON.stringify(mark), start ? previous : "warming")
+      return result.changes === 1
+    }))
+  }
+
+  /** Only legacy marks lack path indexes and need automatic recovery after native pruning. */
+  legacyCold(): ColdMark[] {
     const rows = ColdRowSchema.array().parse(this.prepared("SELECT c.harness, c.native_id AS nativeId, c.capture, c.fingerprint, c.paths, c.children, c.bytes, c.at FROM cold c WHERE NOT EXISTS (SELECT 1 FROM sessions s JOIN captures k ON k.session = s.id WHERE s.harness = c.harness AND s.native_id = c.native_id)").all())
     return rows.map(coldMarkOf)
   }
 
   /** The session's newest capture that took something (`captureHeads`), and the bytes all its captures stored; zeros for one the store doesn't hold. */
-  captureHead(harness: string, nativeId: string): { capture: number; bytes: number } {
-    return CaptureHeadSchema.parse(this.prepared("SELECT coalesce(max(c.id), 0) AS capture, coalesce(sum(c.stored_bytes), 0) AS bytes FROM captures c JOIN sessions s ON s.id = c.session WHERE s.harness = ? AND s.native_id = ?").get(harness, nativeId))
+  captureHead(harness: string, nativeId: string): { capture: number; bytes: number; at: number } {
+    return CaptureHeadSchema.parse(this.prepared("SELECT coalesce(max(c.id), 0) AS capture, coalesce(sum(c.stored_bytes), 0) AS bytes, coalesce(max(c.at), 0) AS at FROM captures c JOIN sessions s ON s.id = c.session WHERE s.harness = ? AND s.native_id = ?").get(harness, nativeId))
   }
 
   /**
@@ -1566,27 +1791,26 @@ export class RecordStore {
    * found at the paths and children it was read at, and listed as its records keep it, its mark gone in the same
    * transaction. False, the mark kept, when the store holds none of it.
    */
-  restoredCold(harness: string, nativeId: string, at: number): Promise<boolean> {
+  restoredCold(mark: ColdMark, current: () => boolean): Promise<boolean> {
     this.writable()
-    return this.serially(async () => {
+    const { harness, nativeId, paths, children, bytes, stub } = mark
+    return this.serially(() => this.written(() => {
       const session = this.sessionId(harness, nativeId, false)
-      const mark = ColdRowSchema.optional().parse(this.prepared("SELECT harness, native_id AS nativeId, capture, fingerprint, paths, children, bytes, at FROM cold WHERE harness = ? AND native_id = ?").get(harness, nativeId))
-      if (session === null || !mark) return false
-      const { paths, children, bytes } = coldMarkOf(mark)
-      await beginWriting(this.db, STORE_WRITE_WAIT_MS)
-      try {
-        const versions = VersionCountSchema.parse(this.prepared("SELECT count(*) AS versions FROM session_units su JOIN versions v ON v.unit = su.unit WHERE su.session = ?").get(session)).versions
-        this.prepared("INSERT INTO captures (session, at, versions, new_bytes, stored_bytes, ms, waited_ms, reads, longest_read_ms, rows_read, rows_matched) VALUES (?, ?, ?, 0, ?, 0, 0, 0, 0, 0, 0)").run(session, at, versions, bytes)
-        for (const path of paths) this.prepared("INSERT INTO session_paths (path, session) VALUES (?, ?) ON CONFLICT (path) DO UPDATE SET session = excluded.session").run(path, session)
-        for (const path of children) this.prepared("INSERT INTO child_paths (path, session) VALUES (?, ?) ON CONFLICT (path) DO NOTHING").run(path, session)
-        this.prepared("DELETE FROM cold WHERE harness = ? AND native_id = ?").run(harness, nativeId)
-        this.db.exec("COMMIT")
-        return true
-      } catch (error) {
-        this.rollback()
-        throw error
-      }
-    })
+      if (session === null || !current() || this.captured(harness, nativeId) ||
+          JSON.stringify(this.coldMark(harness, nativeId)) !== JSON.stringify(mark)) return false
+      const versions = VersionCountSchema.parse(this.prepared("SELECT count(*) AS versions FROM session_units su JOIN versions v ON v.unit = su.unit WHERE su.session = ?").get(session)).versions
+      if (!versions) return false
+      this.prepared("INSERT INTO captures (session, at, versions, new_bytes, stored_bytes, ms, waited_ms, reads, longest_read_ms, rows_read, rows_matched) VALUES (?, ?, ?, 0, ?, 0, 0, 0, 0, 0, 0)").run(session, Date.now(), versions, bytes)
+      for (const path of paths) this.prepared("INSERT INTO session_paths (path, session) VALUES (?, ?)").run(path, session)
+      for (const path of children) this.prepared("INSERT INTO child_paths (path, session) VALUES (?, ?)").run(path, session)
+      if (stub) {
+        this.setMark(session, LISTING, stub.listing)
+        this.setMark(session, HELD_STAMP, mark.fingerprint)
+        if (stub.writers) this.setMark(session, WRITERS, JSON.stringify(stub.writers))
+        this.prepared("UPDATE retired SET state = 'read' WHERE harness = ? AND native_id = ?").run(harness, nativeId)
+      } else this.clearCold(harness, nativeId)
+      return true
+    }))
   }
 
   /** The session the catalog last read at `path`, by a capture that named it. */
@@ -1920,6 +2144,29 @@ export class RecordStore {
         paths TEXT NOT NULL, children TEXT NOT NULL, bytes INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (harness, native_id)
       ) WITHOUT ROWID;
     `)
+    // A separate index keeps new recoveries independent of the old cold table. Older builds
+    // would eagerly pull a mark there. A pending retirement still has all its local records.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS retired (
+        harness TEXT NOT NULL, native_id TEXT NOT NULL, mark TEXT NOT NULL, state TEXT NOT NULL,
+        PRIMARY KEY (harness, native_id)
+      ) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS retired_paths (
+        path TEXT PRIMARY KEY, harness TEXT NOT NULL, native_id TEXT NOT NULL
+      ) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS interrupted_retirements ON retired (state) WHERE state IN ('pending', 'warming');
+      CREATE INDEX IF NOT EXISTS retired_by_session ON retired_paths (harness, native_id);
+      CREATE TABLE IF NOT EXISTS retired_cleanup (id INTEGER PRIMARY KEY, mark TEXT NOT NULL, replaced INTEGER NOT NULL DEFAULT 0, destination TEXT);
+      CREATE INDEX IF NOT EXISTS cleanup_by_mark ON retired_cleanup (mark);
+      -- SQLite may recycle the highest rowid immediately. Even an older writer must leave
+      -- a detached session's number alone. Writers resolve the id by name after insertion.
+      CREATE TRIGGER IF NOT EXISTS reserve_retired_session AFTER INSERT ON sessions
+        WHEN EXISTS (SELECT 1 FROM retired_cleanup WHERE id = NEW.id)
+        BEGIN
+          UPDATE sessions SET id = 1 + max((SELECT max(id) FROM sessions), (SELECT max(id) FROM retired_cleanup))
+            WHERE id = NEW.id;
+        END;
+    `)
     if (!TableColumnsSchema.parse(this.db.prepare("PRAGMA table_info(chunks)").all()).some((column) => column.name === "intent"))
       this.db.exec("ALTER TABLE chunks ADD COLUMN intent INTEGER")
     // Addition: how a remote only this store writes numbers a unit's versions past `head` (`rebased`): this store's
@@ -1936,6 +2183,13 @@ export class RecordStore {
       CREATE TABLE IF NOT EXISTS session_changes (session INTEGER PRIMARY KEY, changes INTEGER NOT NULL) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS remote_whole (remote TEXT NOT NULL, session INTEGER NOT NULL, changes INTEGER NOT NULL, PRIMARY KEY (remote, session)) WITHOUT ROWID;
     `)
+    // A peer can have resolved a session number before it waited for our transaction.
+    // Never let its late acknowledgements or path bindings follow a detached number.
+    for (const table of ["session_units", "session_paths", "child_paths", "marks", "captures", "remote_pushed", "remote_sessions", "remote_whole", "remote_session_units"]) {
+      this.db.exec(`CREATE TRIGGER IF NOT EXISTS fence_retired_${table} BEFORE INSERT ON ${table}
+        WHEN EXISTS (SELECT 1 FROM retired_cleanup WHERE id = NEW.session)
+        BEGIN SELECT RAISE(ABORT, 'The session was retired during a write.'); END`)
+    }
     this.logUnitChanges()
     const additions = new Set((meta("additions") ?? "").split(" ").filter(Boolean))
     if (ADDITIONS.some((name) => !additions.has(name)))
@@ -2050,7 +2304,8 @@ export class RecordStore {
   async durable(): Promise<void> {
     let handle: Awaited<ReturnType<typeof open>>
     try {
-      handle = await open(join(this.folder, "records.sqlite-wal"), "r")
+      // Windows needs write access to flush the log. Open only an existing log, without writing or truncating it.
+      handle = await open(join(this.folder, "records.sqlite-wal"), onWindows() ? "r+" : "r")
     } catch (error) {
       // No log: every commit is in the database file, synced by the checkpoint that emptied it.
       if (error instanceof Error && "code" in error && error.code === "ENOENT") return
@@ -2189,13 +2444,96 @@ export class RecordStore {
   }
 
   /**
+   * Detached rows are invisible to readers but continue to protect their chunks. Resume
+   * here, before a repack, never on startup. Every commit is a restart point. The job
+   * leaves only after all references to the old session number are gone.
+   */
+  private async reclaimRetired(): Promise<void> {
+    let after = 0
+    while (!this.closed && !this.capturing.size) {
+      const job = CleanupSchema.parse(this.prepared("SELECT id, mark, replaced FROM retired_cleanup WHERE id > ? ORDER BY id LIMIT 1").get(after))
+      if (!job) return
+      const more = await this.serially(() => this.written(() => {
+        this.writable()
+        const { id, mark, replaced } = job
+        if (!this.prepared("SELECT 1 FROM retired_cleanup WHERE id = ? AND mark = ? AND replaced = ?").get(id, mark, replaced) ||
+            this.prepared("SELECT 1 FROM sessions WHERE id = ?").get(id)) return false
+        if (!replaced) {
+          const saved = RetiredSchema.parse(JSON.parse(mark))
+          if (!this.prepared("SELECT 1 FROM retired WHERE harness = ? AND native_id = ? AND mark = ?").get(saved.harness, saved.nativeId, mark) ||
+              !this.pathsReady(saved)) return false
+        }
+        return this.reclaimBatch(id)
+      }))
+      if (!more) after = job.id
+      await nextTurn()
+    }
+  }
+
+  /** Remote indexes start with the destination. A seek to the next one costs the
+   * same however many other sessions have acknowledgements in this store. */
+  private reclaimBatch(id: number): boolean {
+    const destinations = ["remote_session_units", "remote_sessions", "remote_pushed", "remote_whole"]
+    const cursor = this.prepared("SELECT destination FROM retired_cleanup WHERE id = ?").get(id)
+    const after = DestinationSchema.parse({ remote: cursor?.destination }).remote
+    const seek = destinations.map(table => `SELECT (SELECT remote FROM ${table} ${after === null ? "" : "WHERE remote > ?1"} ORDER BY remote LIMIT 1) AS remote`)
+    const next = this.prepared(`SELECT min(remote) AS remote FROM (${seek.join(" UNION ALL ")})`)
+    const { remote } = DestinationSchema.parse(after === null ? next.get() : next.get(after))
+    if (remote !== null) {
+      const removed = this.prepared(`DELETE FROM remote_session_units WHERE remote = ?1 AND session = ?2 AND unit IN
+        (SELECT unit FROM remote_session_units WHERE remote = ?1 AND session = ?2 LIMIT ${CLEANUP_ROWS})`).run(remote, id)
+      if (removed.changes === CLEANUP_ROWS) return true
+      for (const table of destinations.slice(1)) this.prepared(`DELETE FROM ${table} WHERE remote = ? AND session = ?`).run(remote, id)
+      this.prepared("UPDATE retired_cleanup SET destination = ? WHERE id = ?").run(remote, id)
+      return true
+    }
+
+    const batch = ChangedUnitsSchema.parse(this.prepared(`SELECT unit FROM session_units WHERE session = ? ORDER BY unit LIMIT ${CLEANUP_ROWS}`).all(id))
+    if (batch.length) {
+      const started = performance.now()
+      let versions = 0
+      let hashes = 0
+      for (const { unit } of batch) {
+        // A capture or pull may have claimed this key since the previous commit.
+        this.prepared("DELETE FROM session_units WHERE session = ? AND unit = ?").run(id, unit)
+        if (!this.prepared("SELECT 1 FROM session_units WHERE unit = ? LIMIT 1").get(unit)) {
+          const before = hashes
+          let count = 0
+          for (const row of this.prepared("SELECT chunks FROM versions WHERE unit = ?").iterate(unit)) {
+            const chunks = Blob.parse(row.chunks)
+            hashes += chunks.length / HASH_BYTES
+            if (++count > UNIT_VERSIONS || hashes - before > UNIT_HASHES) throw new Error("A detached unit grew during cleanup.")
+            for (let at = 0; at < chunks.length; at += HASH_BYTES)
+              this.prepared("INSERT OR IGNORE INTO orphans (hash) VALUES (?)").run(chunks.subarray(at, at + HASH_BYTES))
+          }
+          versions += count
+          this.prepared("DELETE FROM versions WHERE unit = ?").run(unit)
+          this.prepared("DELETE FROM units WHERE id = ?").run(unit)
+        }
+        if (versions >= CLEANUP_ROWS || hashes >= CLEANUP_ROWS || performance.now() - started >= TURN_MS) break
+      }
+      if (versions) this.raiseDropGeneration()
+      return true
+    }
+    for (const [table, key] of [["marks", "name"], ["captures", "id"], ["session_unit_changes", "unit"]]) {
+      const removed = this.prepared(`DELETE FROM ${table} WHERE session = ?1 AND ${key} IN
+        (SELECT ${key} FROM ${table} WHERE session = ?1 LIMIT ${CLEANUP_ROWS})`).run(id)
+      if (removed.changes === CLEANUP_ROWS) return true
+    }
+    this.prepared("DELETE FROM session_changes WHERE session = ?").run(id)
+    this.prepared("DELETE FROM retired_cleanup WHERE id = ?").run(id)
+    return false
+  }
+
+  /**
    * Drops the chunks no version names, of those `forget` left as candidates,
    * and lays each quiet session's chunks out together in packs of their own
    * (`record-repack.ts`). It reads and copies between turns, and takes the
    * store's turn only to switch the index over.
    */
-  repack(options: RepackOptions = {}): Promise<RepackReport> {
+  async repack(options: RepackOptions = {}): Promise<RepackReport> {
     this.writable()
+    await this.reclaimRetired()
     return repackStore({ folder: this.folder, packs: this.packs, turn: (work) => this.serially(work), format: SCHEMA_VERSION }, options)
   }
 
@@ -2436,6 +2774,58 @@ export class RecordStore {
   }
 
   /**
+   * Large display stores can predate indexing. Read one committed snapshot
+   * on its own connection so no writer or export waits for the next turn.
+   * Once every session has a head, earlier pages cannot change the answer.
+   */
+  *initialCopyHeads(): Steps<CaptureHeads> {
+    const read = new DatabaseSyncConstructor(join(this.folder, "records.sqlite"), { readOnly: true })
+    try {
+      read.exec("BEGIN")
+      const through = LastCaptureSchema.parse(read.prepare("SELECT max(id) AS last FROM captures").get()).last ?? 0
+      const heads = new Map<string, number>()
+      const pending = new Map<number, string>()
+      for (const row of read.prepare("SELECT id, harness, native_id AS nativeId FROM sessions WHERE layout IS NOT NULL ORDER BY id").iterate()) {
+        const { id, harness, nativeId } = CopySessionSchema.parse(row)
+        const key = `${harness}\n${nativeId}`
+        heads.set(key, 0)
+        pending.set(id, key)
+        if (!(heads.size % 256)) yield
+      }
+      const page = read.prepare("SELECT session, max(id) AS capture FROM captures WHERE id BETWEEN ? AND ? GROUP BY session")
+      for (const [first, last] of capturePages(read, through)) {
+        let count = 0
+        for (const row of page.iterate(first, last)) {
+          if (++count % 256 === 0) yield
+          const { session, capture } = CopyHeadSchema.parse(row)
+          const key = pending.get(session)
+          if (key === undefined) continue
+          heads.set(key, capture)
+          pending.delete(session)
+        }
+        if (!pending.size) break
+        yield
+      }
+      return { heads, through }
+    } finally {
+      read.close()
+    }
+  }
+
+  private initialHeads(through: number) {
+    // The originals backfill builds this index. Look up just the last row of each Session.
+    // A reading-copy store can lack it. Group that store once to avoid a scan per Session.
+    if (this.committedRead("SELECT 1 FROM sqlite_master WHERE type='index' AND name='captures_by_session'").get()) {
+      return this.committedRead(`SELECT s.harness, s.native_id AS nativeId,
+        coalesce((SELECT max(id) FROM captures WHERE session = s.id AND id <= ?), 0) AS capture
+        FROM sessions s WHERE s.layout IS NOT NULL ORDER BY s.id`).all(through)
+    }
+    return this.committedRead(`SELECT s.harness, s.native_id AS nativeId, coalesce(h.latest, 0) AS capture
+      FROM sessions s LEFT JOIN (SELECT session, max(id) AS latest FROM captures WHERE id <= ? GROUP BY session) h
+      ON h.session = s.id WHERE s.layout IS NOT NULL ORDER BY s.id`).all(through)
+  }
+
+  /**
    * Each session's newest capture that took something, by `<harness>\n<native id>`, past capture `after` only: a
    * session the store holds with no such capture (pulled, not captured) reads 0 when `after` is 0. With the newest
    * capture's number, which the next call passes as `after` to read only what landed since, from any process.
@@ -2450,15 +2840,28 @@ export class RecordStore {
     const read = this.committedConnection().db
     read.exec("BEGIN")
     try {
-      const through = z.object({ id: z.number().nullable() }).parse(this.committedRead("SELECT max(id) AS id FROM captures").get()).id ?? 0
+      const through = this.captureThrough()
       const found = after > 0
         ? this.committedRead("SELECT s.harness, s.native_id AS nativeId, max(c.id) AS capture FROM captures c JOIN sessions s ON s.id = c.session WHERE c.id > ? AND c.id <= ? GROUP BY c.session").all(after, through)
-        : this.committedRead("SELECT s.harness, s.native_id AS nativeId, coalesce(max(c.id), 0) AS capture FROM sessions s LEFT JOIN captures c ON c.session = s.id AND c.id <= ? WHERE s.layout IS NOT NULL GROUP BY s.id").all(through)
+        : this.initialHeads(through)
       for (const row of rows.parse(found)) heads.set(`${row.harness}\n${row.nativeId}`, row.capture)
       return { heads, through }
     } finally {
       read.exec("COMMIT")
     }
+  }
+
+  /** The largest committed row number can fall when the newest copy goes cold. */
+  captureThrough(): number {
+    return LastCaptureSchema.parse(this.committedRead("SELECT max(id) AS last FROM captures").get()).last ?? 0
+  }
+
+  /** Cleanup looks at a handful of Sessions. Only read their own receipts. */
+  pushedCapture(remote: string, harness: string, nativeId: string): number | undefined {
+    const row = this.prepared(`
+      SELECT p.capture FROM sessions s JOIN remote_pushed p ON p.session = s.id
+      WHERE s.harness = ? AND s.native_id = ? AND p.remote = ?`).get(harness, nativeId, remote)
+    return PushedCaptureSchema.parse(row)?.capture
   }
 
   /** What `remote` holds whole of each session, by the capture its last whole push took (`notePushed`), and when. */
@@ -2886,8 +3289,13 @@ export class RecordStore {
       imported.held = already
       // SAFETY: created just above when it didn't exist.
       const session = this.sessionId(bundle.harness, bundle.nativeId, true)!
-      // This store's own layout stands where it captured the session itself; a restore moves paths from whichever it kept.
-      this.prepared("UPDATE sessions SET layout = ? WHERE id = ? AND layout IS NULL").run(JSON.stringify(bundle.layout), session)
+      // Later pages and captures can introduce roots and database path columns
+      // after the first layout. Keep local placements authoritative.
+      const saved = SessionRowSchema.parse(this.prepared("SELECT id, layout FROM sessions WHERE id = ?").get(session))
+      const layout = saved.layout ? SessionLayoutSchema.parse(JSON.parse(saved.layout)) : bundle.layout
+      if (saved.layout) extendLayout(layout, bundle.layout)
+      const merged = JSON.stringify(layout)
+      if (merged !== saved.layout) this.prepared("UPDATE sessions SET layout = ? WHERE id = ?").run(merged, session)
       // Each version names the builds that wrote it: what the session's writers become with them, whatever the bundle's
       // own mark says, since a mark is only taken where this store has none.
       const wrote = { record: new Array<string>(), observed: new Array<string>() }
@@ -2991,7 +3399,7 @@ export class RecordStore {
       if (row !== null) this.setMark(session, LISTING, row)
       if (records.children) this.setMark(session, CHILDREN_LINKED, "1")
       // Captured whole from its harness's files: the session is this store's again, no longer cold.
-      this.prepared("DELETE FROM cold WHERE harness = ? AND native_id = ?").run(harness, nativeId)
+      this.clearCold(harness, nativeId)
       // Every chunk it stored is named now, with the stamp: the intent goes in the same transaction.
       if (intent.id !== null) this.prepared("DELETE FROM intents WHERE id = ?").run(intent.id)
       if (this.step) await this.step("stamped")
@@ -3081,7 +3489,7 @@ export class RecordStore {
   private async captureGoneFiles(session: number, folders: ReadonlyMap<string, string>, seen: Set<number>, report: CaptureReport): Promise<void> {
     const units = UnitRowSchema.array().parse(this.prepared(`SELECT u.* FROM session_units su JOIN units u ON u.id = su.unit WHERE su.session = ? AND u.role = 'file'`).all(session))
     for (const unit of units) {
-      if (seen.has(unit.id) || unit.head < 0 || !unit.seen_path || unit.seen_path.startsWith(`${STREAMS_ROOT}:`)) continue
+      if (seen.has(unit.id) || unit.head < 0 || !unit.seen_path || makoFile(unit.seen_path)) continue
       const head = this.head(unit)
       if (!head || head.kind === "delete") continue
       const present = await Promise.all(placements(unit.seen_path, unit.places).map((place) => {
@@ -3700,7 +4108,11 @@ export class RecordStore {
     if (!found?.layout) throw new Error(`Mako holds no records of ${harness} session ${nativeId}`)
     const session = found.id
     const layout = SessionLayoutSchema.parse(JSON.parse(found.layout))
-    const places = new RootPlaces({ home: layout.home, roots: new Map(Object.entries(layout.roots)) }, { home: input.home, roots: input.roots ?? input.destination?.roots })
+    const roots = input.roots ?? []
+    const provider = input.destination?.roots.filter(({ name }) => !roots.some(root => root.name === name)) ?? []
+    const places = new RootPlaces({ home: layout.home, roots: new Map(Object.entries(layout.roots)) }, {
+      home: input.home, recordsPath: input.recordsPath, roots: [...roots, ...provider],
+    })
     const report: RestoreReport = { actions: [], rows: [], diverged: places.missing.map(({ root, reason }) => ({ unit: `${root}:`, reason })), kept: [], movedPaths: 0, written: false }
     // Records go only into the version of their harness that wrote them, or a newer one: asked first, so the answer never depends on where they'd go.
     const outdated = input.installed === undefined ? null : outdatedOf(restoreGate(this.writers(harness, nativeId), input.installed))
@@ -3737,6 +4149,8 @@ export class RecordStore {
       report.outdated = { installed: givenVersion(input.installed), lacks }
       return report
     }
+    const indexRecords = places.privateCarried.size && !input.files && !report.kept.length && !report.fork ? input.recordsPath : undefined
+    if (indexRecords) await places.prepareCarriedIndex(harness, nativeId)
     if (report.diverged.length || report.fork?.diverged.length || input.dryRun) return report
     if (await input.held?.()) {
       report.diverged.push({ unit: nativeId, reason: "Something on this machine holds the session open" })
@@ -3756,8 +4170,28 @@ export class RecordStore {
     for (const linePlan of plan.linePlans) await this.applyLines(linePlan)
     for (const [name, rowPlan] of plan.rowPlans) await this.applyDatabase(places, name, rowPlan)
     if (forkPlan && report.fork) await this.applyFork(owners!, places, forkPlan, report.fork)
+    // Publish the private folder index only after all of its files landed.
+    // Read-back homes, deferred reads and unconfirmed copies never register.
+    if (indexRecords) await noteCarriedFolders(indexRecords, harness, nativeId, places.privateCarried)
     report.written = wrote(report) || Boolean(report.fork?.written)
     return report
+  }
+
+  /** One paced membership walk. Three SQL sorts filtering all the session's units
+   * held the loop even when a large database had just one schema and no files. */
+  private *restoreInventory(session: number): Steps<{ files: number[]; lines: number[]; databases: string[] }> {
+    const files: number[] = []
+    const lines: number[] = []
+    const databases = new Set<string>()
+    let count = 0
+    for (const row of this.prepared(`SELECT u.id, u.role, substr(u.key, 1, instr(u.key, char(9)) - 1) AS name
+        FROM session_units su CROSS JOIN units u ON u.id = su.unit WHERE su.session = ?`).iterate(session)) {
+      if (row.role === "file") files.push(IdSchema.parse(row).id)
+      else if (row.role === "lines") lines.push(IdSchema.parse(row).id)
+      else databases.add(TableNameSchema.parse(row).name)
+      if (++count % 256 === 0) yield
+    }
+    return { files, lines, databases: [...databases].sort() }
   }
 
   /**
@@ -3769,9 +4203,15 @@ export class RecordStore {
    */
   private async planRestore(input: RestoreInput, session: number, layout: SessionLayout, places: RootPlaces, report: RestoreReport, own: ForkOwners | null): Promise<RestorePlan> {
     const plan: RestorePlan = { files: [], filePlans: new Map(), linePlans: [], rowPlans: new Map(), incomplete: false, own: { files: [], lines: [], rows: [] }, destinationRows: new Map(), deferred: [] }
-    plan.files = UnitRowSchema.array().parse(this.prepared("SELECT u.* FROM session_units su JOIN units u ON u.id = su.unit WHERE su.session = ? AND u.role = 'file' ORDER BY u.key").all(session))
+    const inventory = await inSlices(this.restoreInventory(session))
+    plan.files = UnitRowSchema.array().parse(this.prepared("SELECT u.* FROM units u JOIN session_units su ON su.unit = u.id WHERE su.session = ? AND u.id IN (SELECT value FROM json_each(?)) ORDER BY u.key").all(session, JSON.stringify(inventory.files)))
     for (const unit of plan.files) {
-      if (!unit.seen_path || this.lastContentSeq(unit.id) < 0) continue
+      await prepareFile(places, unit)
+      if (!unit.seen_path) continue
+      if (this.lastContentSeq(unit.id) < 0) {
+        if (carriedFile(unit.key)) throw new Error(`No saved content remains for ${unit.key}`)
+        continue
+      }
       const rule = own?.file(unit.seen_path)
       if (rule === null) {
         report.diverged.push({ unit: unit.key, reason: UNKNOWN_TO_FORK })
@@ -3781,8 +4221,8 @@ export class RecordStore {
         plan.own.files.push({ unit, rule })
         continue
       }
-      // A file its harness deleted is planned as one: nothing is written for it, deferred or not.
-      const target = input.files && this.head(unit)?.kind !== "delete" && places.place(plainRecordPath(unit.seen_path))
+      // A file its harness deleted is planned as one, deferred or not.
+      const target = input.files && (carriedFile(unit.key) || this.head(unit)?.kind !== "delete") && places.place(plainRecordPath(unit.seen_path))
       if (target && !input.files?.(target)) {
         (report.deferred ??= []).push(target)
         plan.deferred.push({ unit, target })
@@ -3792,9 +4232,10 @@ export class RecordStore {
       if (filePlan) plan.filePlans.set(unit.id, filePlan)
     }
     const lines = UnitHeadSchema.array().parse(this.prepared(`
-      SELECT u.id, u.key, u.role, u.head, v.kind, v.size, v.digest FROM session_units su JOIN units u ON u.id = su.unit JOIN versions v ON v.unit = u.id AND v.seq = u.head
-      WHERE su.session = ? AND u.role = 'lines' ORDER BY u.key`).all(session))
+      SELECT u.id, u.key, u.role, u.head, v.kind, v.size, v.digest FROM units u JOIN session_units su ON su.unit = u.id JOIN versions v ON v.unit = u.id AND v.seq = u.head
+      WHERE su.session = ? AND u.id IN (SELECT value FROM json_each(?)) ORDER BY u.key`).all(session, JSON.stringify(inventory.lines)))
     for (const unit of lines) {
+      prepareNative(places, unit.key)
       if (own?.linesOwn(unit.key)) {
         plan.own.lines.push(unit)
         continue
@@ -3802,10 +4243,8 @@ export class RecordStore {
       const linePlan = await this.planLines(places, unit, report)
       if (linePlan) plan.linePlans.push(linePlan)
     }
-    const databases = TableNameSchema.array().parse(this.prepared(`
-      SELECT DISTINCT substr(u.key, 1, instr(u.key, char(9)) - 1) AS name FROM session_units su JOIN units u ON u.id = su.unit
-      WHERE su.session = ? AND u.role IN ('row', 'schema') ORDER BY name`).all(session)).map((row) => row.name)
-    for (const name of databases) {
+    for (const name of inventory.databases) {
+      prepareNative(places, name)
       if (!this.mark(session, name)) {
         plan.incomplete = true
         report.diverged.push({ unit: name, reason: "Mako's first capture of this database never finished, so it holds only part of the session's rows" })
@@ -3870,9 +4309,8 @@ export class RecordStore {
     }
     return {
       fork, ids, database, rowOf,
-      // A launch's stream is Mako's record of what its driver received, a file of its own per launch, not the harness's:
-      // no fork rule names it, and the fork never takes it. It's written where the destination lacks it, as any shared unit.
-      file: (path) => (path.startsWith(`${STREAMS_ROOT}:`) ? "shared" : fork.file(plainRecordPath(path), ids)),
+      // Mako keeps streams and carried transcripts independently of the harness. A fork shares them.
+      file: (path) => (makoFile(path) ? "shared" : fork.file(plainRecordPath(path), ids)),
       linesOwn: (key) => {
         const [, , encoded = "{}"] = key.split("\t")
         return Object.values(LinesKeySchema.parse(JSON.parse(encoded))).includes(nativeId)
@@ -4209,7 +4647,10 @@ export class RecordStore {
       }
     }
     const record = (action: RestoreActionKind, bytes: number) => report.actions.push({ unit: unit.key, action, path: plainRecordPath(path), bytes })
-    const dropped = this.head(unit)?.kind === "delete"
+    // Before carried folders were protected from captureGoneFiles, a
+    // recapture on another host could record a spurious deletion. Recover
+    // the last content without changing the saved version chain.
+    const dropped = !carriedFile(path) && this.head(unit)?.kind === "delete"
     if (!existing || !info) {
       if (dropped) {
         record("skip", 0)
@@ -4333,15 +4774,20 @@ export class RecordStore {
       return
     }
     await mkdir(dirname(plan.target), { recursive: true })
-    const temporary = `${plan.target}.mako-restore-${process.pid}`
-    const handle = await open(temporary, "w")
+    const staged = await stageFile(plan.target, "")
     try {
-      for await (const chunk of this.unitContent(unit.id, seq)) await handle.write(chunk)
-      await handle.sync()
-    } finally {
-      await handle.close()
+      const handle = await open(staged.temporary, "r+")
+      try {
+        for await (const chunk of this.unitContent(unit.id, seq)) await handle.writeFile(chunk)
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
+      await staged.commit()
+    } catch (error) {
+      await staged.discard()
+      throw error
     }
-    await rename(temporary, plan.target)
     if (plan.existing && plan.existing !== plan.target) await rm(plan.existing, { force: true })
   }
 
@@ -4393,6 +4839,11 @@ export class RecordStore {
     harness: string, session: number, places: RootPlaces, name: string, paths: Record<string, string[]>, report: RestoreReport,
     forking: { owns: (unit: z.infer<typeof UnitHeadSchema>, table: string) => Promise<"own" | "shared" | "unknown"> } | null = null
   ): Promise<DatabasePlan> {
+    let until = performance.now() + TURN_MS
+    const yieldPlan = async () => {
+      await nextTurn()
+      until = performance.now() + TURN_MS
+    }
     const path = places.place(name)
     const db = existsSync(path) ? openReadOnly(path, { timeout: 5_000 }).database : null
     const moving = places.moving && Object.keys(paths).length > 0
@@ -4468,6 +4919,7 @@ export class RecordStore {
       for (const row of this.prepared(`
         SELECT u.id, u.key, u.role, u.head, v.kind, v.size, v.digest, v.captured_at FROM session_units su JOIN units u ON u.id = su.unit JOIN versions v ON v.unit = u.id AND v.seq = u.head
         WHERE su.session = ? AND u.harness = ? AND u.key >= ? AND u.key < ? ORDER BY u.key`).iterate(session, harness, `${name}\t`, `${name}\n`)) {
+        if (performance.now() >= until) await yieldPlan()
         const unit = UnitHeadSchema.parse(row)
         if (unit.role === "schema") {
           plan.schema = { id: unit.id, head: unit.head }
@@ -4479,6 +4931,7 @@ export class RecordStore {
       }
       const standing = new Map<string, { unit: z.infer<typeof UnitHeadSchema>; key: RowKey; found: RowKey; capturedAt: number }>()
       for (const { unit, key, capturedAt } of numbered) {
+        if (performance.now() >= until) await yieldPlan()
         const spec = identity.of(key.table)!
         let found = key
         if (!sameColumns(key.columns, spec.columns)) {
@@ -4492,6 +4945,7 @@ export class RecordStore {
         if (!held || held.capturedAt < capturedAt) standing.set(named, { unit, key, found, capturedAt })
       }
       for (const [named, { unit, key, found }] of standing) {
+        if (performance.now() >= until) await yieldPlan()
         plan.resolved.add(named)
         await consider(unit, key, found)
       }
@@ -4571,12 +5025,29 @@ export class RecordStore {
     if (!plan.rows.length) return
     const target = places.place(name)
     await mkdir(dirname(target), { recursive: true })
+    // Only a new database in a private restore home can be written in parts. Its
+    // final name stays absent through the last commit and close. A racing creator wins.
+    const own = this.writer instanceof NativeStores && this.writer.strict && this.writer.ownFolder
+    const below = own && relative(own, target)
+    if (below && !below.startsWith("..") && !isAbsolute(below) && !existsSync(target)) {
+      const staged = await stageFile(target, "", { durable: true })
+      try {
+        await this.writeDatabase(places, staged.temporary, plan, true)
+      } catch (error) {
+        await staged.discard()
+        throw error
+      }
+      await staged.commit({ exclusive: true })
+    } else await this.writeDatabase(places, target, plan, false)
+  }
+
+  private async writeDatabase(places: RootPlaces, target: string, plan: DatabasePlan, staged: boolean): Promise<void> {
     const db = this.writer.openForWriting(target)
-    // Rows arrive table by table, children before parents, and replacing a parent row must not cascade into rows already restored.
-    db.exec("PRAGMA foreign_keys = OFF")
-    // The harness may be running and writing the same database; its write lock is waited for, then held for the whole restore.
-    await beginWriting(db, WRITE_BUSY_TIMEOUT_MS)
     try {
+      // Children can arrive before parents. A replacement must not cascade into rows already restored.
+      db.exec("PRAGMA foreign_keys = OFF")
+      // Keep a native database's lock through the whole restore, including while yielding.
+      await beginWriting(db, WRITE_BUSY_TIMEOUT_MS)
       if (plan.schema) applySchema(db, SchemaSnapshotSchema.parse(JSON.parse((await this.versionBytes(plan.schema.id, plan.schema.head)).toString("utf8"))))
       // One statement per table and set of columns, however many rows use it.
       const statements = new Map<string, StatementSync>()
@@ -4595,8 +5066,23 @@ export class RecordStore {
         return found
       }
       const where = (columns: readonly string[]) => columns.map((column) => `${quoted(column)} IS ?`).join(" AND ")
-      const numbered = new Map<string, { values: RecordRow; at: bigint }[]>()
+      const numbered = new Map<string, { values: RecordRow; at: bigint; size: number }[]>()
+      let until = performance.now() + TURN_MS
+      let pending = 0
+      let written = 0
+      const full = () => staged && (pending >= STAGED_BYTES || written >= 512)
+      const yieldWrite = async () => {
+        if (full()) {
+          db.exec("COMMIT; BEGIN IMMEDIATE")
+          pending = 0
+          written = 0
+        }
+        await nextTurn()
+        until = performance.now() + TURN_MS
+      }
+      const due = () => performance.now() >= until || full()
       for (const row of plan.rows) {
+        if (due()) await yieldWrite()
         const key = rowKeyOf(KeySchema.parse(this.prepared("SELECT key FROM units WHERE id = ?").get(row.id)).key)
         const moves = movesOf(plan, key.table)
         const { columns, alias } = identityOf(key.table)
@@ -4606,8 +5092,13 @@ export class RecordStore {
           if (found) statement(`DELETE FROM ${quoted(key.table)} WHERE ${where(found.columns)}`).run(...movedKey(places, found, moves))
           continue
         }
-        const decoded = decodeRow(row.bytes ?? await this.versionBytes(row.id, row.head))
+        const bytes = row.bytes ?? await this.versionBytes(row.id, row.head)
+        const decoded = decodeRow(bytes)
         const values = withoutAbsent(db, key.table, moves ? moveRow(places, decoded, moves) : decoded)
+        if (!alias || row.replace) {
+          pending += bytes.length
+          written++
+        }
         if (!alias) {
           const names = Object.keys(values)
           statement(`INSERT OR REPLACE INTO ${quoted(key.table)} (${names.map(quoted).join(", ")}) VALUES (${names.map(() => "?").join(", ")})`)
@@ -4622,13 +5113,16 @@ export class RecordStore {
           continue
         }
         const list = numbered.get(key.table) ?? []
-        list.push({ values: rest, at: BigIntSchema.catch(0n).parse(at) })
+        list.push({ values: rest, at: BigIntSchema.catch(0n).parse(at), size: bytes.length })
         numbered.set(key.table, list)
       }
       for (const [table, rows] of numbered) {
         const { alias } = identityOf(table)
         rows.sort((left, right) => (left.at < right.at ? -1 : left.at > right.at ? 1 : 0))
-        for (const { values, at } of rows) {
+        for (const { values, at, size } of rows) {
+          if (due()) await yieldWrite()
+          pending += size
+          written++
           const taken = statement(`SELECT 1 FROM ${quoted(table)} WHERE ${quoted(alias!)} = ?`).get(at)
           const row = taken ? values : { [alias!]: at, ...values }
           const names = Object.keys(row)
@@ -4799,12 +5293,54 @@ async function sameBytes(left: AsyncIterable<Buffer>, right: AsyncIterable<{ byt
   }
 }
 
+/** Bound each query by primary key and seek past holes left by older cleanups. */
+function* capturePages(db: DatabaseSync, through: number): Generator<[number, number]> {
+  const previous = db.prepare("SELECT max(id) AS last FROM captures WHERE id < ?")
+  while (through > 0) {
+    const first = Math.max(1, through - CAPTURE_PAGE + 1)
+    yield [first, through]
+    through = LastCaptureSchema.parse(previous.get(first)).last ?? 0
+  }
+}
+
 // Keys
 
 /** A file's unit key: the one its harness gives it wherever it files it, else its plain path as the store names it. */
 export function fileUnitKey(records: Pick<SessionRecords, "place" | "roots">, path: string): string {
   const plain = plainRecordPath(qualify(records.roots, path))
   return records.place?.(plain)?.key ?? plain
+}
+
+function carriedFile(path: string): boolean {
+  const colon = path.indexOf(":")
+  return colon > 0 && isCarriedRoot(path.slice(0, colon))
+}
+
+function makoFile(path: string): boolean {
+  return path.startsWith(`${STREAMS_ROOT}:`) || carriedFile(path)
+}
+
+function prepareNative(places: RootPlaces, key: string): void {
+  const [path = ""] = key.split("\t")
+  if (path.startsWith("mako-carried:") || path.startsWith("mako-streams@")) throw new Error(`Invalid Mako record root in ${key}`)
+  if (makoFile(path)) throw new Error(`Only file units may use the Mako record folder in ${key}`)
+  places.place(path)
+}
+
+async function prepareFile(places: RootPlaces, unit: Pick<UnitRow, "key" | "seen_path" | "places" | "head">): Promise<void> {
+  const path = unit.seen_path
+  if (!path && unit.head < 0) return
+  if (!path) throw new Error(`No file path is known for ${unit.key}`)
+  if (makoFile(unit.key) || makoFile(path)) {
+    const { below } = splitQualified(path)
+    if (plainRecordPath(path) !== unit.key || unit.places !== null || !below.includes("/") || below.includes("\0") || /[\\:]/.test(below))
+      throw new Error(`Invalid Mako record file ${unit.key}`)
+    await places.prepareMakoFile(unit.key)
+  } else {
+    if (unit.key !== path && unit.key.includes(":")) prepareNative(places, unit.key)
+    prepareNative(places, path)
+    if (unit.places) for (const other of PlacesSchema.parse(JSON.parse(unit.places))) prepareNative(places, other)
+  }
 }
 
 /** Where a file unit may be now, in every encoding: where it was last seen, then every place its harness files it. */
@@ -4815,6 +5351,21 @@ function placements(seenPath: string, places: string | null): string[] {
 
 function linesUnitKey(name: string, lines: Pick<RecordLines, "field" | "value">): string {
   return `${name}\tlines\t${JSON.stringify({ [lines.field]: lines.value })}`
+}
+
+/** A later page may add a root or path declaration. It cannot move one
+ * already in use. A recapture only carries forward roots still in use. */
+function extendLayout(layout: SessionLayout, other: SessionLayout, used?: ReadonlySet<string>): void {
+  for (const [name, path] of Object.entries(other.roots)) {
+    if (name in layout.roots || (used && !used.has(name))) continue
+    layout.roots[name] = rebaseRoot(other.home, path, layout.home)
+  }
+  for (const [database, tables] of Object.entries(other.paths)) {
+    const { root } = splitQualified(database)
+    if (used && !used.has(root)) continue
+    const paths = layout.paths[database] ??= {}
+    for (const [table, columns] of Object.entries(tables)) if (!(table in paths)) paths[table] = columns
+  }
 }
 
 function layoutOf(home: string, records: SessionRecords): SessionLayout {

@@ -7,6 +7,7 @@ import { appDataFolder, runtimeDataRoot } from "@mako/host/transport/service"
 import { readCorrections, readFriction, type CorrectionsReading, type FrictionReading } from "@mako/host/workspaces/agent-friction"
 import { looseEndsText, printedLooseEnds, readLooseEnds, type PrintedLooseEnds } from "@mako/host/workspaces/loose-ends"
 import { ghLooseEndsGitHub } from "@mako/host/workspaces/loose-ends-github"
+import { readMemoryTidy, type MemoryTidyReading } from "@mako/host/workspaces/memory-tidy"
 
 export const DIAGNOSTICS_HELP = `  mako diagnostics refusals [--since <n>h|<n>d] [--json]
                     The mako tool calls agents had refused or failed (the mako server's and this command's), by tool
@@ -24,7 +25,10 @@ export const DIAGNOSTICS_HELP = `  mako diagnostics refusals [--since <n>h|<n>d]
                     turn starting no, don't, I said, again or wrong. --since defaults to 7d.
   mako diagnostics friction [--since <n>h|<n>d] [--json]
                     Refusals and corrections together; exits 1 below 5 refusals and 3 corrections. --since defaults
-                    to 7d.`
+                    to 7d.
+  mako diagnostics memories [--json]
+                    The lessons agents kept for you on this device that look alike: groups that may say the same
+                    thing, or where one may replace another. Read only; exits 1 when there are none.`
 
 /** `--since`'s span in ms: `36h`, `2d`, or hours as a bare number. */
 export function sinceSpan(said: string | undefined, fallback = 24 * 3_600_000): number {
@@ -44,7 +48,7 @@ export async function diagnosticsMain(argv: string[]): Promise<void> {
   const until = Date.now()
   const appData = appDataFolder()
   const dataRoot = runtimeDataRoot(appData, process.env)
-  const print = (json: ReturnType<typeof tallyToolRefusals> | PrintedLooseEnds | CorrectionsReading | FrictionReading, text: string): void => void process.stdout.write(`${values.json ? JSON.stringify(json) : text}\n`)
+  const print = (json: ReturnType<typeof tallyToolRefusals> | PrintedLooseEnds | CorrectionsReading | FrictionReading | MemoryTidyReading, text: string): void => void process.stdout.write(`${values.json ? JSON.stringify(json) : text}\n`)
   switch (read) {
     case "refusals": {
       const since = until - sinceSpan(values.since)
@@ -66,6 +70,12 @@ export async function diagnosticsMain(argv: string[]): Promise<void> {
       const reading = await readFriction(dataRoot, until - sinceSpan(values.since, WEEK), until)
       print(reading, `${reading.refused} refused calls and ${reading.corrections} corrections since ${reading.since}: ${reading.enough ? "worth a look" : "below the bar"}`)
       if (!reading.enough) process.exitCode = 1
+      return
+    }
+    case "memories": {
+      const reading = await readMemoryTidy(userRootFor({ dataRoot, appData, home: homedir() }))
+      print(reading, `${reading.kept} lesson${reading.kept === 1 ? "" : "s"} kept; ${reading.groups.length ? `${reading.groups.length} group${reading.groups.length === 1 ? "" : "s"} look alike:\n${reading.groups.map((group) => group.lessons.map((each) => `  ${each.topic}: ${each.lesson}`).join("\n")).join("\n\n")}` : "none look alike"}`)
+      if (!reading.groups.length) process.exitCode = 1
       return
     }
     default:

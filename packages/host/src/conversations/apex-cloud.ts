@@ -1,3 +1,4 @@
+import { CloudFinLocationSchema, machineCloudFinsPath } from "@mako/protocol/cloud-fins"
 import { AccountApexesAnswerSchema, ApexCloudFinCallSchema, ApexFinCallAnswerSchema, ApexFinCallSchema, apexFinCallDigest, machineApexesPath, machineCloudFinCallPath, machineFinCallPath, machineTreeEdgesPath, type ApexFinCallAnswer } from "@mako/protocol/apex-cloud"
 import { LandLeaseAnswerSchema, machineLandLeasePath } from "@mako/protocol/land-lease"
 import type { LandAccount } from "../git/index.js"
@@ -196,7 +197,12 @@ export function machineTree(link: () => NoticeLink | null, fetching: typeof fetc
   const notices = accountNotices(link, fetching)
   return {
     open: () => link() !== null,
+    carries: () => link() !== null,
     post: (body) => notices.post(body),
+    location: async (route) => {
+      const result = await callAccount(link, machine => machineCloudFinsPath(machine) + "/location", "POST", JSON.stringify(route), fetching)
+      return "status" in result && result.status === 200 ? readAnswer(CloudFinLocationSchema, result.text) ?? "pending" : "pending"
+    },
     edge: async (ask): Promise<TreeEdgeAnswer | "unserved"> => {
       const called = await callAccount(link, machineTreeEdgesPath, "POST", JSON.stringify(ask), fetching)
       if ("failed" in called) throw new Error(called.failed)

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises"
-import { createConnection } from "node:net"
+import { mock } from "node:test"
+import { once } from "node:events"
+import { createConnection, createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { MessageChannel, Worker } from "node:worker_threads"
@@ -13,6 +15,7 @@ import {
   serveCatalog,
   serveCatalogOnPort,
 } from "../dist/daemon.js"
+import { drawFamilyPipe, publishFamilyPipe, requireProof } from "../dist/private-pipe.js"
 import { LineAssembler, parseDaemonRequest } from "../dist/daemon-wire.js"
 import { CatalogSyncStatusSchema, TierCountSchema } from "../dist/scoped-uploads.js"
 
@@ -97,12 +100,17 @@ const catalog = {
   onEvent: () => () => {},
   stop: () => {},
   foreignWrites: async (path) => (path === thread.ref.path ? { after: 1_796_115_602_000, last: 1_796_119_200_000, evidence: { source: "log", versions: ["1.0.110"], why: "its log", at: 1_796_119_300_000 } } : null),
+  evictCold: async (sessions, evict) => {
+    cleanup = { sessions, evict }
+    return sessions.map(({ harness, nativeId }) => ({ harness, nativeId, state: "kept", bytes: 0 }))
+  },
   scopeSync: (scope) => {
     syncScoped = scope
   },
   syncStatus: async () => ({ paused: false, tiers: { now: tierCount(1), day: tierCount(2), week: tierCount(3) }, stale: 0, copies: null, originals: null }),
 }
 let syncScoped
+let cleanup
 const tierCount = (sessions) => ({ sessions, threads: sessions, readable: sessions, held: sessions, whole: sessions, inCloud: sessions, threadsInCloud: sessions })
 
 await writeFile(`${socketPath}.lock`, "99999999")
@@ -112,6 +120,27 @@ await assert.rejects(
   serveCatalog(catalog, socketPath),
   /already (?:running|starting)/
 )
+// The shared reader is probed quickly. During an ordinary burst its reply can arrive after the probe deadline.
+{
+  const shared = await connectDaemon(socketPath, undefined, { probeMs: 500 })
+  const given = []
+  catalog.syncCopies = () => given.push("copies")
+  catalog.syncOriginals = () => given.push("originals")
+  mock.timers.enable({ apis: ["setTimeout"] })
+  try {
+    const requests = Promise.all([shared.syncStatus(), shared.syncCopies(null), shared.syncOriginals(null)])
+    mock.timers.tick(501)
+    const [status] = await requests
+    assert.equal(status.stale, 0)
+    assert.deepEqual(given, ["copies", "originals"])
+    const silent = assert.rejects(shared.syncStatus(), /timed out/)
+    mock.timers.tick(3000)
+    await silent
+  } finally {
+    mock.timers.reset()
+    shared.close()
+  }
+}
 const client = await connectDaemon(socketPath, 100)
 const refreshed = await client.refresh()
 assert.equal(refreshed.pid, process.pid)
@@ -229,7 +258,12 @@ assert.deepEqual(parseDaemonRequest(JSON.stringify({ id: 3, op: "follow", path: 
     }
   }
   const session = (tier) => ({ harness: "codex", nativeId: `n-${tier}`, path: `/s/${tier}`, thread: `t-${tier}`, busy: false, tier })
-  await client.scopeSync({ sessions: [session("now"), session("week")], paused: false })
+  const inventory = { enrollment: "fixture", originals: "originals", copies: "copies", history: "on", keys: ["codex\nn-week"] }
+  await client.scopeSync({ sessions: [session("now"), session("week")], paused: false, inventory })
+  assert.deepEqual(syncScoped.inventory, inventory)
+  const check = { harness: "codex", nativeId: "n-week", beforeMs: Date.now() - 7 * 86_400_000, installed: { version: "1.0.0" }, background: true }
+  assert.equal((await client.evictCold([check], true))[0].state, "kept")
+  assert.deepEqual(cleanup, { sessions: [check], evict: true }, "the reader sees the cleanup cutoff, runtime evidence and scheduling priority")
   assert.deepEqual(syncScoped.sessions.map((each) => each.tier), ["now", "week"], "this build's scope reaches the catalog")
   assert.deepEqual(await ask({ id: 90, op: "sync-scope", scope: { sessions: [session("day"), session("month")], paused: true } }), { id: 90, ok: true, result: null })
   assert.deepEqual(syncScoped.sessions.map((each) => each.tier), ["day", "week"], "an earlier build's month is read as the week, the oldest tier this one keeps")
@@ -289,6 +323,68 @@ await retired
 // A retired reader's claim is free for the next (the lock file stays; the kernel dropped its lock).
 const reclaimed = await serveCatalog(catalog, racePath)
 await new Promise((resolve, reject) => reclaimed.close((error) => (error ? reject(error) : resolve())))
+// A client that never asks for a list must not keep a failed reader alive or its successor out.
+{
+  const discovery = Promise.withResolvers()
+  const failed = await serveCatalog(catalog, socketPath, undefined, { discovery: discovery.promise })
+  const idle = await connectDaemon(socketPath, 500)
+  const left = new Promise((resolve) => idle.onClose(resolve))
+  const closed = once(failed, "close", { signal: AbortSignal.timeout(5_000) })
+  try {
+    discovery.reject(new Error("discovery failed"))
+    await closed
+    await left
+    await assert.rejects(idle.refresh(), /went away/, "a dead link rejects even a request made after close")
+  } finally {
+    idle.close()
+    if (failed.listening) failed.close()
+  }
+  const successor = await serveCatalog(catalog, socketPath)
+  const stopped = once(successor, "close")
+  successor.close()
+  await stopped
+}
+
+// Let the real Windows proof finish after the daemon client's deadline. On Unix the random pipe name is a
+// relative socket path in this fixture, and only the initial choice of transport sees a Windows platform.
+{
+  const cwd = process.cwd()
+  const local = process.env.LOCALAPPDATA
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")
+  const family = String.raw`\\.\pipe\mako-test-reader`
+  const drawn = drawFamilyPipe(family)
+  const listener = createServer({ pauseOnConnect: true })
+  let socket
+  try {
+    process.chdir(root)
+    process.env.LOCALAPPDATA = root
+    publishFamilyPipe(family, drawn)
+    listener.listen(drawn.pipe)
+    await once(listener, "listening")
+    const incoming = once(listener, "connection", { signal: AbortSignal.timeout(5_000) })
+    Object.defineProperty(process, "platform", { value: "win32" })
+    const refused = assert.rejects(connectDaemon(family, 50), /did not answer/)
+    Object.defineProperty(process, "platform", platform)
+    const [accepted] = await incoming
+    socket = accepted
+    await refused
+    const closed = once(socket, "close", { signal: AbortSignal.timeout(5_000) })
+    const proof = createServer()
+    requireProof(proof, () => drawn.proof)
+    const proved = once(proof, "connection", { signal: AbortSignal.timeout(5_000) })
+    proof.emit("connection", socket)
+    await proved
+    socket.resume()
+    await closed
+  } finally {
+    Object.defineProperty(process, "platform", platform)
+    if (local === undefined) delete process.env.LOCALAPPDATA
+    else process.env.LOCALAPPDATA = local
+    socket?.destroy()
+    listener.close()
+    process.chdir(cwd)
+  }
+}
 await rm(root, { recursive: true, force: true })
 
 // The same protocol over a MessageChannel: what a host uses to reach the
@@ -332,6 +428,7 @@ let portMs
   over.close()
   await Promise.all([serverClosed, clientClosed])
   assert.equal(deliverEntries, undefined, "closing the port unfollows")
+  await assert.rejects(over.refresh(), /went away/, "a closed port rejects new requests too")
 
   // A port that crosses into a real worker thread: retire from the client
   // side stops the service and closes the port.

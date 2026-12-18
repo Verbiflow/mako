@@ -112,7 +112,7 @@ export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo, sideb
             <div className="flex flex-col gap-2">
               <div>
                 <div className="text-label text-foreground">Background</div>
-                <p className="text-label text-muted-foreground">{sidebarShown ? "Behind an empty Thread, and through the sidebars and title bar when they're glass" : "Behind an empty Thread"}</p>
+                <p className="text-label text-muted-foreground">{sidebarShown ? "Fills new Threads and shows through Glass" : "Behind an empty Thread"}</p>
               </div>
               <BackgroundPicker appearance={appearance} onChoose={onChoose} />
             </div>
@@ -121,7 +121,7 @@ export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo, sideb
                 <div className="min-w-0">
                   <div className="text-label text-foreground">Sidebars and title bar</div>
                   <p className="text-label text-muted-foreground">
-                    {glassHere ? "Glass shows the background through them; solid is one flat colour" : `Solid: ${current}’s text wouldn’t read on glass`}
+                    {glassHere ? "Glass also shows a dimmer background behind messages" : `Solid keeps ${current}’s text readable`}
                   </p>
                 </div>
                 <Segmented<SidebarLook>

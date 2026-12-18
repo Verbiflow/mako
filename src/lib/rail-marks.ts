@@ -1,5 +1,5 @@
 import type { ThreadPurposeKind } from "@mako/host/contracts/thread-purposes"
-import { workspaceName } from "@/lib/format"
+import { formatDay, formatTime, workspaceName } from "@/lib/format"
 import type { AppMark } from "@/state/thread-app"
 import { WORK_STATUS_WORDS, type WorkStatus } from "@mako/host/contracts/thread-marks"
 import type { RailGrouping } from "@/state/prefs"
@@ -15,14 +15,14 @@ export function appMarkLabel(state: AppMark["state"], port: number | undefined):
 
 /**
  * A row's title tone: the open one full and medium; one that needs the person, or holds an answer not yet read or a
- * Mark as unread, full; a Done one faded; the rest quieter. The title fades at its trailing edge (`rail-fade`) instead
+ * Mark as unread, full; a Done one muted; the rest quieter. The title fades at its trailing edge (`rail-fade`) instead
  * of ending on an ellipsis.
  */
 export function titleTone(lit: boolean, status: ThreadStatus, marks: { work?: WorkStatus | null; unread?: boolean } = {}): string {
   if (lit) return "font-medium text-foreground"
   if (status.kind === "needs-permission" || (status.kind === "review" && status.unread) || marks.unread) return "text-foreground"
-  if (marks.work === "done") return "text-foreground/45"
-  return "text-foreground/72"
+  if (marks.work === "done") return "text-muted-foreground"
+  return "text-foreground/80"
 }
 
 /** What Mako started a Thread for, in its row's tip: the host's record names the project. */
@@ -54,6 +54,7 @@ export function railIssueCount(lines: number, servers: number): number {
 
 /** What a Thread row's tip says, top to bottom: each line the row has, those it hasn't left out. */
 export interface ThreadRowTip {
+  age?: string
   title: string
   /** Where the Thread came from, as its header's crumb says it ("Split from …"). */
   origin?: string
@@ -88,6 +89,7 @@ export function threadRowTip(tip: ThreadRowTip): string {
   return [
     tip.title,
     tip.origin,
+    tip.age,
     tip.mark.fins === "dot" ? tip.mark.label : tip.quiet ? (tip.markedUnread ? "Marked unread" : undefined) : tip.statusLabel,
     tip.project,
     tip.work ? WORK_STATUS_WORDS[tip.work] : undefined,
@@ -113,4 +115,42 @@ export function threadRowTip(tip: ThreadRowTip): string {
 /** The words an Apex's own dot says while one of its Fins asks the person. */
 export function finNeedsYou(ask: string): string {
   return `A Fin needs you: ${ask}`
+}
+
+/** A label only. The folder's existing tip still has its path. Never show a home, drive or network share here. */
+export function projectHints(folders: readonly { name: string; key: string; remote?: string }[]): Map<string, string> {
+  const groups = new Map<string, string[]>()
+  const owners = new Map<string, string>()
+  for (const { name, key, remote } of folders) {
+    if (remote) owners.set(key, remote)
+    const label = name.toLowerCase()
+    const group = groups.get(label)
+    if (group) group.push(key)
+    else groups.set(label, [key])
+  }
+  const hints = new Map<string, string>()
+  for (const group of groups.values()) {
+    if (group.length < 2) continue
+    group.sort()
+    if (group.some(key => owners.has(key))) {
+      // The owner disambiguates most groups. Never expose a remote parent folder as a hint.
+      const devices = group.map(key => owners.get(key) ?? "Local")
+      const unique = new Set(devices).size === group.length
+      group.forEach((key, i) => hints.set(key, unique ? devices[i]! : devices[i] + " · #" + (i + 1)))
+      continue
+    }
+    const parents = group.map((path) => {
+      const parent = path.slice(0, path.lastIndexOf("/"))
+      if (/^(?:\/\/|(?:[a-z]:)?\/(?:users|home)\/[^/]+$)/i.test(parent)) return ""
+      return parent.slice(parent.lastIndexOf("/") + 1)
+    })
+    const clear = parents.every((part) => /^[\p{L}\p{N}_-]{1,20}$/u.test(part)) && new Set(parents).size === group.length
+    group.forEach((key, i) => hints.set(key, clear ? parents[i]! : "#" + (i + 1)))
+  }
+  return hints
+}
+
+/** The exact date behind the short age, separate from a device's last contact. */
+export function railAge(source: string, at: number | string | undefined): string | undefined {
+  return at === undefined ? undefined : `${source} · ${formatDay(at)}, ${formatTime(at)}`
 }

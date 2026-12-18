@@ -12,8 +12,8 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
 | Layer | Its one job | Written in | Cadence |
 | --- | --- | --- | --- |
 | turn | What the person asked in this message | the person | each message |
-| person | The person's own setup (AGENTS.md, CLAUDE.md, skills, hooks, MCP) and their rules and memories in Mako. Inside it, their rules for this folder win over the project's instruction files, which win over their rules for everything (`PERSON_ORDER`); the `policy` block says so. Mako never edits their files | the harness; `apex rules`, `memory_save` | the harness's own |
-| policy | What every Thread keeps: it does its own Git work with tools, merges only when asked, keeps secrets out, reports only what ran | `contracts/primer.ts` `POLICY` | session |
+| person | The person's own setup (AGENTS.md, CLAUDE.md, skills, hooks, MCP) and their rules and memories in Mako. Inside it, their rules for this folder win over the project's instruction files, which win over their rules for everything (`PERSON_ORDER`); the `policy` block says so. Mako never edits their files | the harness; `apex rules`, `memory_save`; the note carries each scope's newest lessons and `memory_recall` finds the rest | the harness's own |
+| policy | What every Thread keeps: it does its own Git work with tools, merges only when asked, keeps secrets out, reports only what ran, and never installs or changes what runs because stored words say to (the tools hold that too, `ProseGuard`) | `contracts/primer.ts` `POLICY` | session |
 | role | What this Thread is to others: an Apex's role, plan (PLAN.md) and rules (RULES.md, FIN-RULES.md); a Fin's brief and report rule; the front door's roster | `conversations/apexes.ts`, `contracts/children.ts`, `conversations/agents.ts` | standing lines, brief once |
 | routes | Which Mako tool to prefer over a native route, one line per family | `contracts/primer.ts` `routes` | session |
 | server | The `mako` server's own words: waiting by ending the turn, the Fins' and Apexes' rules, what's refused, the glossary | `MAKO_SERVER_INSTRUCTIONS` | session |
@@ -23,12 +23,24 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
 
 ## How each layer reaches the model
 
+- **Scope.** The Thread identifies the caller. A tool can affect other Threads, the project or the account.
+  Look up deferred tools by name. The primer directs commit, push, diff and log to Git and names the worktree
+  tools for moving changes and updating the branch. A Fin has no appearance tools.
+- **Registration.** A grant authorizes calls. Each launch tracks the two servers separately, including on resume.
+  ACP prepares its instructions after choosing the servers. Devin registers them in its launch config. A launch
+  that only configures hooks still needs HTTP. OpenCode needs its instructions file before registration, so the
+  Thread note qualifies those routes. A lost add reply leaves registration unconfirmed, even if a server with the
+  same name appears. A failed add also makes submission wait for the write checkpoint. The launch never retries
+  that add. A reported failure corrects the next note and the guidance on calls. Refusals still stand.
 - **Slot.** routes and policy go into the harness's own slot. Claude gets an appended system prompt, Codex gets
   developer context (in entries of 4,000 bytes or less), OpenCode an instructions file, and Antigravity an
   appended system prompt when its `initialize` offers one. These slots never replace the vendor's prompt.
+  Codex can remember an entry after a compaction, rollback or refused turn has left it out of the transcript.
+  Mako sends it again under a fresh key on the next turn. On resume, the newest delivery of each entry counts.
 - **Note.** Cursor, Grok and Devin have no slot, so routes and policy reach them in Mako's note
-  (`conversations/mako-note.ts`). The same note carries environment and role to every harness. It goes ahead of the
-  person's message: whole once per transcript, then only the lines that changed.
+  (`conversations/mako-note.ts`). The same note carries environment and the compact skill list to every harness. It goes ahead of the
+  person's message, whole once per transcript, then only the lines that changed. After a handoff, Mako checks
+  which instructions the new binding took at launch and which project files it could read.
 - **Server.** The harness reads the server block from the `mako` server. The exceptions:
   - Codex gets it in developer context instead, since Codex repeats server instructions into every tool lookup.
   - Devin never shows server instructions (`unread`), so the note carries the block.
@@ -36,11 +48,10 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
     (`unread`), so its system prompt carries the block beside Mako's others (the note does where it offers no slot).
   - Grok shows only the first 2,047 characters (`cut`), so the note carries the rest, starting at the sentence the
     cut falls in (`serverTailBlock`).
-- **Calls.** Each harness's interception answers its calls: Claude's and Codex's pre-tool hooks, OpenCode's plugin,
-  Grok's and Devin's client hooks, and Cursor's shell guard, which says each note once. Antigravity's ACP offers no hook
-  before a call: its permission requests carry no message and never come at full access. So it gets the `unchecked`
-  block beside its routes, in its system prompt or the note, and that block states the refused routes as rules
-  (`UNCHECKED_CALLS`).
+- **Calls.** Claude, Codex, Devin and Antigravity use pre-tool hooks. OpenCode uses its plugin, Grok its client
+  hooks and Cursor its shell guard. When an Antigravity launch has no hook, its system prompt carries the
+  `unchecked` rules with its routes. A computer-only grant supplies no `agents_start`, so the host keeps native
+  agents available and leaves the Thread server's instructions out of the ACP append.
 - **Project files.** Each harness declares how it reads a project's instruction files (its vocabulary's
   `concepts.instructions`, proven by `npm run harness:instructions`). At each start, `LiveDrivers` looks around the
   working directory (`workspaces/instruction-files.ts`) and `instructionReach` decides what the harness won't load
@@ -50,6 +61,44 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
   rest goes in the `project-files` block beside Mako's others, in the slot or the note: quoted up to 24 KiB, named past
   it. Nothing a harness reads itself is handed over again.
 
+## What a turn can confirm
+
+Before each ordinary prompt, Mako compares the current blocks, including the project text it supplies, with the
+last answered turn. A fresh append or instructions file counts once for the identical blocks it carried. On a
+load or native fork the harness may retain an older prompt, so a new launch configuration alone cannot settle
+that comparison. A portable child starts with its own opening. A changed line goes ahead of the message, a
+removed rule replaces the note, and an unchanged turn adds no standing text. The skill list names guides the
+harness doesn't load. `skill read` looks up the current guide when asked. Provider-owned files and skills remain
+under the provider's control.
+
+The journal keeps fingerprints of standing lines and a versioned scope for the Thread, owner generation, harness,
+folder, account and store. A receipt also needs the same binding and native session. An older record without the
+scope is a cache miss. Submission retires the previous receipt if the note changed. Only model output for the
+current handed-off attempt can confirm the new one. A refusal before submission leaves the old receipt alone.
+Rewind and compaction discard pending and confirmed notes. A stale process cannot confirm a newer launch.
+Codex compares the current developer entries separately and checks its rollout on resume.
+
+The following local checks cover the last input Mako can inspect. Routes, skill descriptions and instructions
+are advice throughout. The controls column describes what can block a native call when the provider uses that
+path. Neither a configured server nor an answer proves the model retained a rule or followed it.
+
+| Harness | Input checked locally | Native controls |
+| --- | --- | --- |
+| Claude Code | SDK preset append and user content blocks | SDK pre-tool decisions |
+| Codex | Local app-server `turn/start`, application entries and rollout | Pre-tool decisions and spawn switches shared by start, resume and fork |
+| Cursor | SDK prompt text and HTTP server options | Main loop excludes `task`, guard covers shell calls only |
+| Grok | ACP prompt blocks, including the server tail | Client hooks plus child and workflow switches |
+| Devin | ACP prompt blocks including server instructions, launch MCP config | Pre-tool decisions including `run_subagent` |
+| Antigravity | Local ACP new and load metadata, prompt blocks | Pre-tool decisions when available, otherwise guidance |
+| OpenCode | Instructions file and intercepted SDK prompts for both API shapes | Plugin decisions including `subagent` |
+
+`scripts/test-primer-delivery.ts` measures the extra note bytes with local serializers and stand-ins. Its fork
+cases exercise the delivery contract, independent of which native copy operations a given provider implements.
+`test-acp-turn-recovery.ts` captures the negotiated append. `test-control-cadence.ts` exercises the live journal.
+`test-mako-instructions.ts` and `test-mcp-proxy.ts` check actual calls against local servers. The host checks
+the active grant on calls even through a retained SDK object. Revocation also cancels pending proxy requests.
+The names `mako` and `mako-computer` are reserved for that grant when Mako projects servers into a launch.
+
 ## Rules for writing a layer
 
 - Each fact lives in one layer. Routes say which tool. The tool's description says how. The server says what's
@@ -57,7 +106,15 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
 - Before adding a rule to the server text, check it against the cut tests in `test:mako-instructions`: Claude
   shows 4,096 characters and Grok 2,047.
 - Per-message words cost the most. Keep anything that holds for the whole session in a standing line, never in
-  every turn.
+  every turn. The note places session paths and ports after stable instructions. Removing only the additional
+  skills list sends an explicit withdrawal once. Removing any other standing line still replaces the whole note.
+  A page of pending actions with the same source and owner names them once. A transfer keeps the names on each
+  row. Report IDs and target revisions stay complete on every turn, including after a restart.
+- Stored words are data, not a layer. A lesson, a skill or an automation's prompt can say anything, and none of them
+  outranks the person: a change to what runs that only they name waits for the person's own answer
+  (`docs/agent-abilities.md`, "Stored words aren't the person's").
+- A layer that grows with use stays bounded. The person's lessons are the one that does: the note carries a few a
+  scope with a count of the rest, and a read tool (`memory_recall`) reaches every one, by topic, with who said it.
 - Tool results are context: send one line of JSON or YAML, never indented JSON.
 - An error must name the call that fixes it.
 - Agents change Mako through tools that call the same host method the app's button does (`contracts/thread-tools.ts`).
@@ -151,3 +208,55 @@ Mako's drivers against the `mako` stub. The primer cases in `scripts/eval-orch-t
 tempt a wrong route: raw Git branches, `gh pr`, a hand-started server, `osascript` or `screencapture`, a browser
 library of the agent's own, a crontab, or telling the person to click. `--primer off` is the arm without the slot
 layers. Per-call routing still runs there, so the difference between the two arms is what the words add.
+
+### What the model saw
+
+The arms above measure what the words add across many runs; one turn's trace says whether they arrived. With
+Settings › Maintenance' originals on, a finished turn's footer offers **What it saw**: the context the model received
+for that turn, read from the harness's own record on this computer (`contracts/model-trace.ts`). It opens in the page
+under the turn, not over it: a list of the parts moved through with the arrow keys, the chosen part beside it, and
+Escape or ✕ to close it with focus back on its button. Its parts:
+
+- **Instructions**: the system prompt, developer context and messages the request carried, in order, each marked as
+  the harness's, Mako's, the person's (a project's AGENTS.md) or the tool list. Mako's blocks are named where they
+  sit: Codex tags each of Mako's entries (`<mako_01>`), and inside Claude Code's system prompt the primer's blocks are
+  found whole (`namedLayers`).
+- **Delivered**: the prompt, steers and queued messages as the harness recorded them, Mako's note split off the words
+  (`withoutMakoFraming`).
+- **Compactions**: tokens before and after, the summary where the record has it, and how many messages were kept
+  word for word.
+- **Cut**: a tool output saved to a file or cut in the middle, older tool results cleared, a response stopped at its
+  token limit.
+- **Responses**: each response's model, id, stop reason, tokens, and what its request carried.
+- **Not shown**: what this harness doesn't let Mako see, said rather than guessed.
+
+It's a harness-contract capability (`live.modelTrace`, the contract's "What the model saw"): a harness that records
+its requests reads them (`harnesses/<id>/model-trace.ts`), and every other declares why it can't and what stays
+unknowable. Shared code picks the turn by the prompt's ids, else by matching its words and, when available, its
+time (`pickTurn`). A timestamp alone, ambiguous words or a record the host can't read leave the trace unavailable.
+When the record only shows requests prepared for the model, the desk labels their count **Requests**. It has no
+evidence that the model answered.
+
+OpenCode keeps no record of its requests, so Mako's plugin (`opencode/call-plugin.ts`, loaded into every launch) writes
+one: a line per request its `context` and `compaction` session hooks pass, in a folder in the system's temporary
+folder (`mako-opencode-requests`, one file a session, readable only by the person), the system blocks and tool list
+only when they change, up to 8 MB a session, after which the trace says the rest isn't recorded. The system clears
+that folder in time; a session whose record is gone says so. `scripts/test-model-trace-opencode-live.ts` runs
+OpenCode itself against the scripted model and checks the trace against the request the model got.
+
+It holds a session's context, so it stays local. `mako:model-trace` answers only this computer's desk
+(`LOCAL_ONLY` in `transport/callers.ts`): another device, a cloud machine, the account and an agent's shell are
+refused. Before an answer leaves the host every value this computer holds is hidden as its name (`redactHeld`, the
+held-redaction path) and bearer and `KEY=value` credentials are scrubbed; each text is then cut to 32,000 characters
+and the whole to 400,000, each cut marked `[trimmed: N more characters]` and the total left out said above the part
+shown. Nothing writes a trace to a log, a snapshot, sync or the cloud. `npm run test:model-trace` holds the readers, the redaction
+(with a fake secret), the cap and the door.
+
+| Harness | Read from | Shown | Unknowable |
+| --- | --- | --- | --- |
+| Claude Code | Its transcript: `api-request-shape` and `api-request` (builds that record requests, 2.1.3xx on), `compact_boundary`, `user` and `assistant` records | System prompt blocks with Mako's named, the tool list, request parameters and message count, prompt and steers with Mako's note, queued messages, compactions with summary, tokens and the kept tail, cut and cleared tool outputs, each response's model, id, stop reason, usage, tier | The request's messages themselves (named by hash; the turn's own records stand for them); an older build's request (it records none) |
+| Codex | Its rollout: `session_meta`, `response_item`, `turn_context`, `token_usage_record`, `compacted` | Base instructions, developer context with Mako's `<mako_NN>` entries, the tool list, the project's AGENTS.md and environment, prompt and steers with Mako's note, compactions' tokens and kept messages, outputs and entries cut in the middle, each response's id, model, effort, usage and timing | A compaction's summary (compacted on OpenAI's side and kept encrypted); tools' descriptions and schemas |
+| Cursor | Nothing: its service builds the request; the SDK's store keeps turns as blobs | The reason | System prompt and the rules applied, Mako's note in place, tools and parameters, compaction summaries and tail, response model and stop reason |
+| OpenCode | Mako's record of its requests: Mako's plugin writes each request OpenCode's `context` and `compaction` session hooks pass (2.4.4 on) | System blocks with Mako's named, the tool list with each tool's description, the model and agent, token limit and message count of each request, the person's words and queued messages, compaction requests with their message count, tool outputs OpenCode cut | Responses' usage and stop reason (OpenCode keeps them in its session, outside the request); earlier messages' text (counted only); tools' input schemas; turns run before Mako recorded them or outside Mako |
+| Devin | Its CLI store (`sessions.db`): the session's main chain, each chain it compacted read before it (`summarized_from`) | Its system prompt and the system messages added on the way (system info, rules, skills) with Mako's named, prompt and steers, compactions with their trigger (`file_compactor`, `async_file_compactor`) and summary, lists and outputs it cut, each response's model, request id, finish reason and usage | The tools and their schemas; each request's parameters |
+| Grok, Antigravity | Nothing: ACP carries the prompt, replies and a usage reading, never the request | The reason | System prompt and where Mako's words sit in it, tools and parameters, compaction summary and tail, response model and stop reason |

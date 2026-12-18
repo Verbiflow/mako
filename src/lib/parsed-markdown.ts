@@ -34,9 +34,14 @@ export function remarkClosedFences(): Transformer<MarkdownRoot> {
       // The first and last lines without the quote or list marks around them: the fences, if it has both.
       const opening = /^[\s>]*(`{3,}|~{3,})/.exec(lines[0] ?? "")?.[1]
       const closing = lines.length > 1 ? /^[\s>]*(`{3,}|~{3,})\s*$/.exec(lines.at(-1) ?? "")?.[1] : undefined
-      if (!opening || !closing || closing[0] !== opening[0] || closing.length < opening.length) return
-      node.data ??= {}
-      node.data.hProperties = { ...node.data.hProperties, "data-fence": "closed" }
+      if (opening && closing && closing[0] === opening[0] && closing.length >= opening.length) {
+        node.data ??= {}
+        node.data.hProperties = { ...node.data.hProperties, "data-fence": "closed" }
+      } else if (end === text.length && !text.endsWith("\n")) {
+        // Rehype adds a newline even when the last line is still being written.
+        node.data ??= {}
+        node.data.hProperties = { ...node.data.hProperties, "data-partial-line": "true" }
+      }
     })
   }
 }

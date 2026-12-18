@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { toHtml } from "hast-util-to-html"
-import { streamPieces, streamingMarkdown } from "../src/lib/streaming-markdown"
+import { growingFence, streamPieces, streamingMarkdown } from "../src/lib/streaming-markdown"
 import { parseProse } from "../src/lib/parsed-markdown"
 import { LIVE_AHEAD_MS, LIVE_FRAME_MS } from "@mako/host/contracts/live-conversations"
 import { STREAM_FRAME_MAX_MS, STREAM_FRAME_MIN_MS, STREAM_FRAME_MS, StreamFrames, streamFrameMs, type StreamClock } from "../src/lib/stream-frames"
@@ -122,6 +122,33 @@ if (process.env.MAKO_STREAM_CORPUS) {
     }
   }
   console.log(`streaming pieces: ${checked} cut prefixes of ${turns.length} real answers draw as the whole does`)
+}
+
+// A growing fence is literal text. Its visible tree agrees with remark even before a newline arrives.
+{
+  for (const opening of ["~~~ts", "````", "```c++"]) {
+    const body = "\nexport const label = `résumé ✨\n\n\t| a | b |\n  value`\n\n"
+    for (let i = 0; i <= body.length; i++) {
+      const text = opening + "\n" + body.slice(0, i)
+      const tree = growingFence(text)
+      assert.ok(tree)
+      assert.equal(toHtml(tree), toHtml(parseProse(text)))
+    }
+    const source = opening + "\nconst value = 42\n"
+    const close = opening.match(/^[`~]+/)![0]
+    for (let i = 1; i < close.length; i++) {
+      const prefix = source + close.slice(0, i)
+      assert.equal(streamingMarkdown(prefix), source)
+      assert.equal(streamingMarkdown(prefix + "x"), prefix + "x")
+    }
+    assert.equal(growingFence(source + close), undefined)
+    assert.equal(growingFence(source + close + "\n\nAfter"), undefined)
+  }
+  for (const text of ["~", "~~~ts", "  ~~~ts\nfoo", "~~~ts title\nfoo", "~~~ts\nfoo\r\n", "~~~ts\n\0", "> ~~~ts\n> foo"])
+    assert.equal(growingFence(text), undefined)
+  assert.match(toHtml(parseProse("Intro\n~~~ts\nconst x")), /data-partial-line/)
+  assert.doesNotMatch(toHtml(parseProse("Intro\n~~~ts\nconst x\n")), /data-partial-line/)
+  assert.doesNotMatch(toHtml(parseProse("Intro\n~~~ts\nconst x\n~~~")), /data-partial-line/)
 }
 
 // How a streaming answer repaints: the first token of a burst at once, then at most once a frame, the latest text each

@@ -1,5 +1,6 @@
+import { mapLimit } from "@mako/protocol/map-limit"
 import { hostWarn } from "../base/host-log.js"
-import { SnapshotBudget } from "./snapshot-budget.js"
+import { overlapsScopes, SnapshotBudget } from "./snapshot-budget.js"
 import { SnapshotCatalog, SnapshotGroupSchema as GroupSchema, type SnapshotGroup as GroupRecord } from "./snapshot-catalog.js"
 import { SnapshotCatalogWriter } from "./snapshot-catalog-writer.js"
 import type { SnapshotSettlement } from "../contracts/snapshot-budget.js"
@@ -90,12 +91,40 @@ const RULE_FILES = new Set([".gitignore", ".gitattributes", ".gitmodules"])
  * A capture from the last checkpoint: its record and the paths the watcher says changed since,
  * relative to the workspace.
  */
-type Increment = { prev: SnapshotRecord; paths: string[] }
+type Increment = { prev: SnapshotRecord; there: string[]; gone: string[]; bytes: number }
 
-async function changedBytes(scope: string, paths: readonly string[]): Promise<number> {
-  let bytes = 0
-  for (const path of paths) bytes += (await lstat(join(scope, path)).catch(() => null))?.size ?? 0
-  return bytes
+/** Each changed file and each distinct parent marker is read once, in bounded groups. Uncertain
+ * paths require the full Git walk, including directory events that can stand for many files. */
+async function incrementalFiles(scope: string, paths: Set<string>, prev: SnapshotRecord): Promise<Increment | undefined> {
+  const markers = new Set<string>()
+  for (const path of paths) {
+    if (!path || RULE_FILES.has(path.split("/").at(-1)!)) return undefined
+    let parent = dirname(path)
+    while (parent !== ".") {
+      const marker = join(parent, ".git")
+      if (markers.has(marker)) break
+      markers.add(marker)
+      if (markers.size > MAX_INCREMENT) return undefined
+      parent = dirname(parent)
+    }
+  }
+  const change: Increment = { prev, there: [], gone: [], bytes: 0 }
+  const files = [...paths, ...markers]
+  for (let offset = 0; offset < files.length; offset += 64) {
+    const batch = files.slice(offset, offset + 64)
+    const stats = await Promise.all(batch.map((path) => lstat(join(scope, path)).catch((error: NodeJS.ErrnoException) =>
+      error.code === "ENOENT" || error.code === "ENOTDIR" ? null : undefined)))
+    for (const [i, info] of stats.entries()) {
+      if (info === undefined || info?.isDirectory()) return undefined
+      if (offset + i >= paths.size) {
+        if (info) return undefined
+      } else if (info) {
+        change.there.push(batch[i]!)
+        change.bytes += info.size
+      } else change.gone.push(batch[i]!)
+    }
+  }
+  return change
 }
 /** A staging index kept with each checkpoint, at most. */
 const MAX_INDEX_BYTES = 64 * 1024 ** 2
@@ -206,7 +235,7 @@ export function protectedBudgetSnapshots(db: DatabaseSync, activeScopes: readonl
   return heldSnapshots(new SnapshotCatalog(db), db, activeScopes)
 }
 function heldSnapshots(catalog: SnapshotCatalog, db: DatabaseSync, activeScopes: readonly string[]): Set<string> {
-  return catalog.held((scope) => activeScopes.some((active) => foldersOverlap(active, scope)), restoreHolds(db))
+  return catalog.held(overlapsScopes(activeScopes), restoreHolds(db))
 }
 export function budgetSnapshotRecords(db: DatabaseSync): SnapshotRecord[] {
   return [...new SnapshotCatalog(db).records()]
@@ -462,7 +491,9 @@ export class WorkspaceSnapshots {
       if (workspace.repositories.length === 1 && workspace.repositories[0] === workspace.scope) return await this.captureRepository(workspace.scope, shared, unshared, frozen, lease, follows)
       // Each repository is its own lock: they're taken side by side, and the workspace is held once all of them are.
       let held = 0
-      const each = workspace.repositories.map((repository) => {
+      // mapLimit waits for all started parts on failure, so no sibling still reads or publishes
+      // when the workspace hold and the group's leases are released.
+      const captured = await mapLimit(workspace.repositories, workspace.repositories.length, (repository) => {
         let once = false
         return this.captureRepository(repository, undefined, unshared, () => {
           if (once) return
@@ -470,7 +501,6 @@ export class WorkspaceSnapshots {
           if (++held === workspace.repositories.length) frozen?.()
         }, lease, follows)
       })
-      const captured = await Promise.all(each)
       const parts: GroupRecord["parts"] = []
       let files = 0
       for (const [index, repository] of workspace.repositories.entries()) {
@@ -513,7 +543,11 @@ export class WorkspaceSnapshots {
       }
       frozen?.()
     }
-    await this.budget.prepareCapture(this.retention.maxSnapshotBytes)
+    // A live run already protects its workspace. Start the same reservation, but never make a
+    // turn or a handoff wait for unrelated journals and their evictions. Standalone captures
+    // still make room first. Publication checks both budgets against the current catalog.
+    const maintenance = this.budget.prepareCapture(this.retention.maxSnapshotBytes)
+    if (!follows) await maintenance
     try {
       return await this.capturing(scope, async (gitDir, copied, fixed, finished) => {
         this.assertNoPending(scope)
@@ -528,12 +562,12 @@ export class WorkspaceSnapshots {
           : undefined
         // Reused whole only when it names no other run: one that does is followed on from with nothing to add, so the
         // new checkpoint names this turn's runs alone.
-        if (last?.kind === "same" && reuse && !last.record.shared?.length) {
+        if (last && !last.there.length && !last.gone.length && reuse && !last.prev.shared?.length) {
           await rm(taken.directory, { recursive: true, force: true })
-          if (owned && !owned.released) this.pin(owned.checkpoints, last.record.id)
-          return this.summary(last.record)
+          if (owned && !owned.released) this.pin(owned.checkpoints, last.prev.id)
+          return this.summary(last.prev)
         }
-        const increment = last && frozen ? { prev: last.record, paths: last.kind === "changed" ? last.paths : [] } : undefined
+        const increment = frozen ? last : undefined
         const record = await this.captureLocked(scope, gitDir, pins, "retained", shared, increment, {
           copied,
           fixed,
@@ -620,7 +654,7 @@ export class WorkspaceSnapshots {
     if (BigInt(mark.id) < BigInt(batch.mark.id)) batch.mark = mark
     batch.roots.add(scope)
     return batch.read.then((read) => read && {
-      paths: read.paths.filter((path) => path === scope || path.startsWith(`${scope}/`)),
+      paths: read.paths.filter((path) => path === scope || path.startsWith(scope + sep)),
       lost: read.lost.filter((root) => root === scope),
       ignored: [],
     })
@@ -633,7 +667,7 @@ export class WorkspaceSnapshots {
    * working tree did; undefined, for a whole capture, when anything is unread or uncertain. A refresh of the index's
    * stat cache (any `git status`) changes none of these.
    */
-  private async sinceLast(scope: string, pins: Set<string>, now: Taken): Promise<{ kind: "same"; record: SnapshotRecord } | { kind: "changed"; record: SnapshotRecord; paths: string[] } | undefined> {
+  private async sinceLast(scope: string, pins: Set<string>, now: Taken): Promise<Increment | undefined> {
     const last = this.lastTaken.get(scope), history = this.history
     if (!last || !history) return undefined
     this.lastTaken.delete(scope)
@@ -659,18 +693,19 @@ export class WorkspaceSnapshots {
     if (!read || read.lost.length || now.head !== last.head || staged !== last.staged || now.excludes !== last.excludes) return undefined
     if (!read.paths.length) {
       this.lastTaken.set(scope, last)
-      return { kind: "same", record }
+      return { prev: record, there: [], gone: [], bytes: 0 }
     }
     // Only paths that are the working tree's own: a repository inside it, a rule that changes what every other path
     // is, more than a capture would read anyway, or a store this one can't read is a whole capture.
-    const paths = [...new Set(read.paths.map((path) => relative(scope, path)))].filter((path) => path && !path.startsWith(".."))
-    if (record.storage?.kind !== "private" || paths.length > MAX_INCREMENT) return undefined
-    for (const path of paths) {
-      const parts = path.split("/")
-      if (RULE_FILES.has(parts.at(-1)!)) return undefined
-      for (let depth = 1; depth <= parts.length; depth++) if (existsSync(join(scope, ...parts.slice(0, depth), ".git"))) return undefined
+    if (record.storage?.kind !== "private") return undefined
+    const paths = new Set<string>()
+    for (const absolute of read.paths) {
+      const path = relative(scope, absolute)
+      if (!path || path === ".." || path.startsWith(".." + sep) || isAbsolute(path)) return undefined
+      paths.add(path.split(sep).join("/"))
+      if (paths.size > MAX_INCREMENT) return undefined
     }
-    return { kind: "changed", record, paths }
+    return incrementalFiles(scope, paths, record)
   }
 
   /**
@@ -678,10 +713,7 @@ export class WorkspaceSnapshots {
    * capture's `add -A` would take them: one there now is added unless an ignore rule leaves it out and it isn't
    * tracked; one gone is dropped, with whatever was under it.
    */
-  private async takeChanged(scope: string, paths: readonly string[], index: string, objects: SnapshotObjects, unreadable?: string[]): Promise<void> {
-    const there: string[] = []
-    const gone: string[] = []
-    for (const path of paths) ((await lstat(join(scope, path)).then(() => true, () => false)) ? there : gone).push(path)
+  private async takeChanged(scope: string, { there, gone }: Increment, index: string, objects: SnapshotObjects, unreadable?: string[]): Promise<void> {
     if (gone.length)
       await this.snapshotGit(scope, ["--literal-pathspecs", "rm", "--cached", "-r", "-q", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"], index, `${gone.join("\0")}\0`, objects)
     if (!there.length) return
@@ -1544,7 +1576,7 @@ export class WorkspaceSnapshots {
       let embedded: string[] = []
       let bytes = 0
       // From the last checkpoint, only the paths that changed since are read: what the full listing finds, the last one did.
-      if (since) bytes = await changedBytes(scope, since.paths)
+      if (since) bytes = since.bytes
       else {
       const listed = (await this.listing(scope, taken)).split("\0")
       taken.listed = undefined
@@ -1614,7 +1646,7 @@ export class WorkspaceSnapshots {
         // The last checkpoint's working tree, with what changed since read from disk now: the turn's files as it starts.
         objects.read = [...(objects.read ?? []), join(this.root, since.prev.id, "git", "objects")]
         await captureGit(["read-tree", since.prev.tree], workingIndex)
-        await this.takeChanged(scope, since.paths, workingIndex, objects, unreadable)
+        await this.takeChanged(scope, since, workingIndex, objects, unreadable)
         // Fixed: the agent may write from here on, and nothing the checkpoint still does reads the working tree.
         read?.fixed()
       }
@@ -1652,6 +1684,7 @@ export class WorkspaceSnapshots {
       read?.fixed()
       if (since) entries = (await captureGit(["ls-files", "-z"], workingIndex)).split("\0").filter(Boolean).length
       const files = entries + untracked.length
+      if (files > MAX_FILES) throw new Error(`This workspace has more than ${MAX_FILES.toLocaleString("en-US")} files, past what a checkpoint holds`)
       const plain = !sparse && !flagged.length && !embedded.length
       flagged.length = 0
       untracked = []

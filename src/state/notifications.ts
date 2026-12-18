@@ -4,8 +4,10 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import type { NotificationDelivery, NotificationPermission } from "@/lib/types"
 import { excerpt, notificationHeadline, type NotificationKind } from "@/lib/notification-text"
 import { ATTENTION_SUMMARY_FROM, asks, attentionLine, attentionSummary } from "@mako/host/contracts/notifications"
+import type { NoticeRoute } from "@mako/host/contracts/notice-route"
 import { workspaceName } from "@/lib/format"
 import { finsWord } from "@mako/host/contracts/agents"
+import { notificationTitle, type NotificationName } from "@/state/notification-title"
 import { playFeedback } from "@/state/feedback"
 import { prefsStore, type Prefs } from "@/state/prefs"
 import { createHook, createStore } from "@/state/store"
@@ -44,6 +46,7 @@ export interface NotificationSubject {
   id: string
   target: NotificationTarget
   title: string
+  name?: NotificationName
   /** The provider's display name. */
   agent: string
   workspace?: string
@@ -85,6 +88,8 @@ export interface NotificationsState {
   /** Newest first, bounded. */
   items: NotificationItem[]
   permission: NotificationPermission
+  /** Where an ask goes from this Mac now, and why (`mako:notice-route`); null where the host never says. */
+  route: NoticeRoute | null
   /** This window has keyboard focus and is visible. */
   focused: boolean
 }
@@ -119,6 +124,7 @@ export function subjectId(target: NotificationTarget): string {
 export const notificationsStore = createStore<NotificationsState>({
   items: [],
   permission: "default",
+  route: null,
   focused: true,
 })
 export const useNotifications = createHook(notificationsStore)
@@ -278,15 +284,15 @@ export function noteOutcome(outcome: AttentionOutcome): NotificationItem | null 
   })
   const body = attentionLine(outcome.kind, outcome.detail ? excerpt(outcome.detail) : undefined)
   const siblings = env?.siblings?.(outcome.subject.target)
-  const item: NotificationItem = {
+  const item = namedItem({
     id,
     kind: outcome.kind,
     subject: outcome.subject,
     body,
     at: env?.now() ?? Date.now(),
     seen: decision.seen,
-  }
-  if (siblings) item.thread = siblings.thread
+    ...(siblings && { thread: siblings.thread }),
+  })
   if (siblings?.working.length) item.alongside = siblings.working
   // One item per thread and kind on the unseen list; an older unseen item of
   // the same kind is superseded, not stacked. Not an ask: each one open is its
@@ -318,10 +324,15 @@ function queueBanner(item: NotificationItem) {
   cancelBurst = env.schedule(flushBanners, BURST_SETTLE_MS)
 }
 
+function namedItem(item: NotificationItem): NotificationItem {
+  const title = notificationTitle(item.subject, item.thread)
+  return title === item.subject.title ? item : { ...item, subject: { ...item.subject, title } }
+}
+
 function flushBanners() {
   const env = environment
   cancelBurst = null
-  const pending = burst
+  const pending = burst.map(({ item }) => ({ item: namedItem(item) }))
   burst = []
   if (!env || pending.length === 0) return
   if (pending.length >= BURST_SUMMARY_FROM) {
@@ -337,7 +348,7 @@ function flushBanners() {
         body: summary.body,
       })
       .then((delivered) => {
-        if (!delivered) for (const { item } of pending) env.toast(item, () => openItem(item))
+        if (!delivered) for (const { item } of pending) env.toast(namedItem(item), () => openItem(item))
       })
     return
   }
@@ -353,7 +364,7 @@ function flushBanners() {
         body: item.body,
       })
       .then((delivered) => {
-        if (!delivered && item.kind !== "failed") env.toast(item, () => openItem(item))
+        if (!delivered && item.kind !== "failed") env.toast(namedItem(item), () => openItem(item))
       })
   }
 }
@@ -605,6 +616,13 @@ export async function refreshNotificationPermission(): Promise<NotificationPermi
     .catch((): NotificationPermission => "unsupported")
   notificationsStore.set({ permission })
   return permission
+}
+
+/** Re-read where an ask goes from this Mac; a host that can't say (a fixture desk, a browser's) leaves it unsaid. */
+export async function refreshNoticeRoute(): Promise<NoticeRoute | null> {
+  const route = hasBridge() ? await getMako().noticeRoute().catch(() => null) : null
+  notificationsStore.set({ route })
+  return route
 }
 
 export async function requestNotificationPermission(): Promise<NotificationPermission> {

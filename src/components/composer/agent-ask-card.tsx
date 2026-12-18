@@ -53,7 +53,7 @@ export function AgentAsks() {
       }
     >
       {ask.want.kind === "variables" ? (
-        <VariablesAskSlot key={ask.id} said={[card.description]} provide={ask.want} allow="Provide" keep="Not now" onAnswer={(allow) => answerAgentAsk(key, ask, allow)} />
+        <VariablesAskSlot key={JSON.stringify([key, ask.id])} said={[card.description]} provide={ask.want} allow="Provide" keep="Not now" onAnswer={(allow) => answerAgentAsk(key, ask, allow)} />
       ) : (
         <AgentAskBody key={ask.id} card={card} />
       )}

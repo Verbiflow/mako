@@ -1,3 +1,4 @@
+import { ScratchCopy, ScratchEstimate, ScratchList, ScratchPage } from "./scratch.js"
 import { ControlFault, controlInput } from "./fault.js"
 import {
   RecordingHandle,
@@ -18,7 +19,7 @@ import {
   type ControlReadScope,
   type NameMatch,
 } from "./scope.js"
-import { PRESENT, presented } from "./present.js"
+import { PRESENT, presented, PresentationSchema } from "./present.js"
 import { appsValue, browsersValue, tabsValue, windowsValue } from "./discovery.js"
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
@@ -50,11 +51,12 @@ import type {
 } from "../browser/protocol.js"
 import type { JsonObject, JsonValue } from "../json.js"
 import { SAY_CHARS, StepSaySchema } from "../program/steps.js"
+import type { BatchReport, BatchStep } from "./batch.js"
 
-export type ControlCall = (
+export type ControlCall = ((
   action: string,
   args: JsonObject
-) => Promise<JsonValue>
+) => Promise<JsonValue>) & { readonly device?: string }
 export const ControlObservationSchema = z.object({
   target: ControlTargetSchema,
   observation: z.string(),
@@ -85,7 +87,7 @@ export const ControlObservationSchema = z.object({
   matched: z.number().int().optional(),
 })
 export type ControlObservationData = z.infer<typeof ControlObservationSchema>
-const selectorSchema = ControlSelectorSchema.extend({
+export const selectorSchema = ControlSelectorSchema.extend({
   // oxlint-disable-next-line anti-slop/no-shape-in-symbol-names -- Zod schema composition API.
   within: ControlReadScopeSchema.shape.within.optional(),
 })
@@ -97,8 +99,8 @@ export type ElementSelector = z.infer<typeof selectorSchema>
 
 // Program values may come from another realm: Zod's checks hold across
 // realms, and a RegExp is detected by its tag.
-const ProgramObjectSchema = z.lazy(() => z.looseObject({}))
-const ProgramListSchema = z.lazy(() => z.array(z.unknown()))
+export const ProgramObjectSchema = z.lazy(() => z.looseObject({}))
+export const ProgramListSchema = z.lazy(() => z.array(z.unknown()))
 const RegExpNameSchema = z
   .custom<RegExp>((value) => Object.prototype.toString.call(value) === "[object RegExp]")
   .transform((pattern) => {
@@ -121,7 +123,7 @@ export function regexNames<T>(value: T): T {
   return converted as T
 }
 /** Text a name pattern can search by, or undefined for a regular expression. */
-function nameText(name: NameMatch): string | undefined {
+export function nameText(name: NameMatch): string | undefined {
   if (isExactName(name)) return name
   if ("prefix" in name) return name.prefix
   if ("contains" in name) return name.contains
@@ -156,7 +158,7 @@ export function controlSelector(value: JsonValue | ElementSelector): ElementSele
   )
 }
 /** Without a name, a role alone says one exists (or, with `absent`, none does); a value or states need exactly one. */
-const expectationSchema = selectorSchema
+export const expectationSchema = selectorSchema
   .extend({
     name: NameMatchSchema.optional(),
     value: z.string().optional(),
@@ -178,7 +180,7 @@ const expectationSchema = selectorSchema
   )
 export type ElementExpectation = z.input<typeof expectationSchema>
 /** What a tab can wait for without naming an element. */
-const pageConditionSchema = z.lazy(() => z
+export const pageConditionSchema = z.lazy(() => z
   .object({
     text: z.string().optional(),
     selector: z.string().optional(),
@@ -494,20 +496,30 @@ export const ExecutionReceiptSchema = z.lazy(() => z.object({
   route: z.string(),
   delivery: z.enum(["background", "foreground", "none"]),
   verification: z.literal("not-requested"),
+  actor: z.literal("agent").optional(),
+  device: z.string().optional(),
   settling: NativeSettlingSchema.optional(),
   focus_change: NativeFocusChangeSchema.optional(),
   guard: z.record(z.string(), z.json()),
   result: z.json().optional(),
-}))
+}).transform((receipt) => ({
+  ...receipt,
+  ...(receipt.focus_change || receipt.guard.status === "unavailable") && {
+    recovery: { dispatch: "sent" as const, next: "observe" as const },
+  },
+})))
 export type ExecutionReceipt = z.infer<typeof ExecutionReceiptSchema>
 
 /** What was sent and how; the rest of the receipt prints only when unusual. */
 function receiptText(operation: z.input<typeof ControlOperationSchema>, receipt: ExecutionReceipt): string {
   const parts = [`dispatched ${operationLabel(operation)} · ${receipt.route} · ${receipt.delivery}`]
+  if (receipt.device && receipt.device !== "here") parts.push("on " + JSON.stringify(receipt.device))
   if (JSON.stringify(receipt.guard) !== '{"status":"settled"}') parts.push(`guard ${JSON.stringify(receipt.guard)}`)
   if (receipt.settling) parts.push(`settling ${receipt.settling.status} after ${receipt.settling.elapsed_ms} ms`)
   if (receipt.focus_change)
     parts.push(`focus moved from pid ${receipt.focus_change.previous_pid} to ${receipt.focus_change.current_pid ?? "none"}${receipt.focus_change.restoration_attempted ? ", restore attempted" : ""}`)
+  if (receipt.recovery)
+    parts.push("Input was sent. Observe the target before continuing. Do not repeat the action.")
   if (receipt.result !== undefined && receipt.result !== null) parts.push(`result ${JSON.stringify(receipt.result)}`)
   return parts.join(" · ")
 }
@@ -568,7 +580,7 @@ export type ObserveOptions = ControlReadScope & {
   max?: number
 }
 export type NativeObserveOptions = ObserveOptions & { maxDepth?: number }
-const pointSchema = z.lazy(() => z
+export const pointSchema = z.lazy(() => z
   .object({
     x: z.number().finite(),
     y: z.number().finite(),
@@ -576,7 +588,7 @@ const pointSchema = z.lazy(() => z
   })
   .strict())
 const clickOptionsSchema = pointerOperationSchema.omit({ kind: true, at: true })
-const SaySchema = StepSaySchema.optional()
+export const SaySchema = StepSaySchema.optional()
 /**
  * What an action says it does, in a few words the person reads: over their live view of the tab or app while it runs,
  * and as that action's line in the transcript ("Open the billing page"). Never required.
@@ -636,9 +648,12 @@ export class ControlHandle {
     )
   }
   async observe(options: ObserveOptions = {}) {
-    return new ControlObservation(
+    const view = new ControlObservation(
       await this.call("observe", { ...regexNames(options), target: this.target })
     )
+    if (JSON.stringify(view.target) !== JSON.stringify(this.target))
+      throw new ControlFault("stale-target", "The read belongs to a different target. Observe this handle again.", "not-dispatched")
+    return view
   }
   async record(options: RecordingOptions = {}) {
     controlInput(
@@ -687,6 +702,8 @@ export class ControlHandle {
         ),
       })
     )
+    receipt.actor = "agent"
+    receipt.device = this.call.device ?? "here"
     return presented(receipt, () => receiptText(operation, receipt))
   }
   setValue(ref: string, value: string, said: Said = {}) {
@@ -740,6 +757,11 @@ export class ControlHandle {
   }
   selectOption(ref: string, option: { value: string } | { label: string }, said: Said = {}) {
     return this.perform({ kind: "select-option", ref, ...option }, said)
+  }
+  /** Several inputs in one call, each checked against the change it expects: `batch.ts`, loaded at first use. */
+  async steps(steps: BatchStep[], options: { allowDestructive?: boolean } = {}): Promise<BatchReport> {
+    const { runBatch } = await import("./batch.js")
+    return runBatch(this, steps, options)
   }
   events(options: { after?: number; limit?: number } = {}) {
     return this.call("events", { target: this.target, ...options })
@@ -833,8 +855,34 @@ export class ControlHandle {
   }
 }
 
-/** Keeps semantic intent, never an expiring reference. Each action reads once,
- * resolves strictly and dispatches once; failures are never retried. */
+type LocatorAction = Said & { effects?: boolean }
+type ElementEffect =
+  | { status: "unavailable" | "route-changed" | "document-changed" }
+  | { status: "changed" | "unchanged"; role: string; changes: string[] }
+
+/** Only compare the requested element. Do not echo text, values, URLs or
+ * reusable refs. A difference is an observation, never proof of who caused it. */
+function elementEffect(before: ControlObservation, node: PageObservationNode, after: ControlObservation, selector: ElementSelector): ElementEffect {
+  if (before.page && after.page && before.page.url !== after.page.url) return { status: "route-changed" }
+  if (!before.data.lineage || !after.data.lineage || !after.coverage.complete || !after.coverage.textComplete)
+    return { status: "unavailable" }
+  if (before.data.lineage !== after.data.lineage)
+    return { status: before.target.kind === "page" ? "document-changed" : "unavailable" }
+  const current = after.get({ role: selector.role, name: selector.name })
+  if (!current.ref || node.name !== current.name || (before.target.kind === "page" && current.ref !== node.ref))
+    return { status: "unavailable" }
+  const changes: string[] = []
+  for (const key of ["checked", "selected", "pressed", "expanded", "disabled", "invalid"]) {
+    if (node[key] !== current[key]) changes.push((current[key] === true || current[key] === false) ? key + "=" + current[key] : key)
+  }
+  if (node.valueExact === false || current.valueExact === false) {
+    if (!changes.length) return { status: "unavailable" }
+  } else if (node.value !== current.value) changes.push("value")
+  return { status: changes.length ? "changed" : "unchanged", role: selector.role.slice(0, 64), changes }
+}
+
+/** Each action resolves the selector afresh and dispatches once. Optional
+ * evidence adds a read after dispatch. Failures are never retried. */
 export class ControlLocator {
   constructor(
     private readonly handle: ControlHandle,
@@ -860,12 +908,15 @@ export class ControlLocator {
       ],
     })
   }
-  private async resolve() {
-    const view = await this.handle.observe({
+  private matched(max: number) {
+    return this.handle.observe({
       within: this.selector.within,
       match: { role: this.selector.role, name: this.selector.name },
-      max: 6,
+      max,
     })
+  }
+  private async locate() {
+    const view = await this.matched(6)
     if (!view.coverage.complete || !view.coverage.textComplete)
       throw new ControlFault(
         "incomplete-observation",
@@ -892,21 +943,46 @@ export class ControlLocator {
         "The matched element has no actionable reference; observe an interactive control instead. Nothing was dispatched.",
         "not-dispatched"
       )
-    return node.ref
+    return { view, node, ref: node.ref }
   }
-  async click(
-    options: { button?: "left" | "right" | "middle"; count?: number } & Said = {}
-  ) {
-    return this.handle.click(await this.resolve(), options)
+  private async resolve() {
+    return (await this.locate()).ref
   }
-  async setValue(value: string, said: Said = {}) {
-    return this.handle.setValue(await this.resolve(), value, said)
+  private async act(effects: boolean | undefined, send: (ref: string) => Promise<ExecutionReceipt>): Promise<ExecutionReceipt & { effect?: ElementEffect }> {
+    const before = await this.locate()
+    const receipt = await send(before.ref)
+    if (effects !== true) return receipt
+    let effect: ElementEffect = { status: "unavailable" }
+    // Keep the dispatched receipt on a failed read. A focus interruption or
+    // lost guard must remain visible until the caller explicitly reconciles it.
+    if (!receipt.recovery) {
+      try {
+        const after = await this.matched(2)
+        effect = elementEffect(before.view, before.node, after, this.selector)
+      } catch {
+        // A withheld read supplies no evidence, including no evidence of a no-op.
+      }
+    }
+    const summary = PresentationSchema.parse(receipt)
+    return presented({ ...receipt, effect }, () => summary + " · observed " + JSON.stringify(effect))
   }
-  async pressKey(key: string, options: { modifiers?: string[] } & Said = {}) {
-    return this.handle.pressKey(key, { ...options, ref: await this.resolve() })
+  click(options: { button?: "left" | "right" | "middle"; count?: number } & LocatorAction = {}) {
+    const { effects, ...click } = options
+    return this.act(effects, (ref) => this.handle.click(ref, click))
   }
-  async selectOption(option: { value: string } | { label: string }, said: Said = {}) {
-    return this.handle.selectOption(await this.resolve(), option, said)
+  setValue(value: string, options: LocatorAction = {}) {
+    return this.act(options.effects, (ref) => this.handle.setValue(ref, value, options))
+  }
+  pressKey(key: string, options: { modifiers?: string[] } & LocatorAction = {}) {
+    const { effects, ...press } = options
+    return this.act(effects, (ref) => this.handle.pressKey(key, { ...press, ref }))
+  }
+  selectOption(option: { value: string } | { label: string }, options: LocatorAction = {}) {
+    return this.act(options.effects, (ref) => this.handle.selectOption(ref, option, options))
+  }
+  async scroll(delta: { deltaX?: number; deltaY?: number } & Said = {}) {
+    const ref = await this.resolve()
+    return this.handle.scroll({ ...delta, at: { ref } })
   }
   async screenshot(
     options: {
@@ -942,6 +1018,8 @@ export class ControlLocator {
   async dragTo(target: ControlLocator | string | Point, options: { steps?: number; modifiers?: string[] } & Said = {}) {
     const tab = this.tab("dragTo")
     if (!(target instanceof ControlLocator)) return tab.drag(await this.resolve(), target, options)
+    if (target.handle !== tab)
+      throw new ControlFault("stale-target", "Both drag locators must belong to the same tab handle. Nothing was dispatched.", "not-dispatched")
     const view = await tab.observe({ max: 1000 })
     const ref = (locator: ControlLocator) => {
       const node = view.get(locator.selector)
@@ -1221,9 +1299,10 @@ export class TabNavigationError extends Error {
     this.name = "TabNavigationError"
   }
 }
-const DeviceListSchema = z.lazy(() => z.array(z.object({ name: z.string(), kind: z.string(), online: z.boolean(), you: z.literal(true).optional(), lastSeen: z.string().optional() })))
+const DeviceListSchema = z.lazy(() => z.array(z.object({ name: z.string(), kind: z.string(), online: z.boolean(), operations: z.boolean().optional(), wakeable: z.boolean().optional(), you: z.literal(true).optional(), lastSeen: z.string().optional() })))
 const FileMovedSchema = z.lazy(() => z.object({ path: z.string(), bytes: z.number() }))
 
+const DeviceCommandSchema = z.string().min(1)
 const JobReadSchema = z.lazy(() => z.object({
   job: z.string(),
   from: z.number(),
@@ -1236,8 +1315,9 @@ const JobReadSchema = z.lazy(() => z.object({
   ms: z.number(),
 }))
 type JobRead = z.infer<typeof JobReadSchema>
-const TransferResultSchema = z.lazy(() => z.object({ path: z.string(), files: z.number(), bytes: z.number(), sent: z.number(), reused: z.number(), written: z.number(), removed: z.number(), ms: z.number(), mbps: z.number(), wireMbps: z.number() }))
-const TransferRunningSchema = z.lazy(() => z.object({ running: z.literal(true), transfer: z.string(), what: z.string(), bytes: z.number(), sent: z.number(), ms: z.number() }))
+const StoppingSchema = z.lazy(() => z.object({ stopping: z.boolean() }))
+const TransferResultSchema = z.lazy(() => z.object({ scratch: ScratchEstimate.optional(), path: z.string(), files: z.number(), bytes: z.number(), sent: z.number(), reused: z.number(), written: z.number(), removed: z.number(), ms: z.number(), mbps: z.number(), wireMbps: z.number() }))
+const TransferRunningSchema = z.lazy(() => z.object({ running: z.literal(true), completed: z.number().optional(), verified: z.number().optional(), transfer: z.string(), what: z.string(), bytes: z.number(), sent: z.number(), ms: z.number() }))
 const TransferAnswerSchema = z.lazy(() => z.union([TransferResultSchema, TransferRunningSchema]))
 const ForwardResultSchema = z.lazy(() => z.object({ local: z.string(), port: z.number(), to: z.string() }))
 const ClosedSchema = z.lazy(() => z.object({ closed: z.boolean() }))
@@ -1260,7 +1340,18 @@ export type CopySummary = z.infer<typeof CopySummarySchema>
 const ForwardListSchema = z.lazy(() => z.array(z.object({ local: z.string(), to: z.string(), connections: z.number(), up: z.number(), down: z.number() })))
 
 /** A command on another device: its shell line, folder (`~` is that device's home), extra environment and input. */
-export interface RunOptions {
+export interface DeviceCallOptions {
+  /** Wait up to this many milliseconds for this device. The calling program can cancel sooner. */
+  waitFor?: number
+  /** Use the same non-secret name for the same side effect only. */
+  key?: string
+}
+
+function deviceOptions(options: DeviceCallOptions): JsonObject {
+  return { ...(options.waitFor !== undefined && { waitFor: options.waitFor }), ...(options.key !== undefined && { key: options.key }) }
+}
+
+export interface RunOptions extends DeviceCallOptions {
   cmd: string
   cwd?: string
   env?: Record<string, string>
@@ -1275,7 +1366,7 @@ export interface RunOptions {
   reason?: string
 }
 export type RunResult = { exitCode: number | null; signal: string | null; output: string; skipped: number; ms: number }
-export type TransferOptions = { exclude?: string[]; replace?: boolean; reason?: string }
+export type TransferOptions = DeviceCallOptions & { exclude?: string[]; replace?: boolean; reason?: string }
 export type TransferResult = z.infer<typeof TransferResultSchema>
 /** A transfer still under way when its call answered: wait on it with `transfer(id)` in a later cell. */
 export type TransferRunning = z.infer<typeof TransferRunningSchema>
@@ -1292,11 +1383,17 @@ export interface DeviceJob {
   wait(options?: { onOutput?: (text: string) => void; keep?: number }): Promise<RunResult>
 }
 
-const transferArgs = (options: TransferOptions): JsonObject => ({ ...(options.exclude && { exclude: options.exclude }), ...(options.replace && { replace: true }), ...(options.reason && { reason: options.reason }) })
+const transferArgs = (options: TransferOptions): JsonObject => ({ ...deviceOptions(options), ...(options.exclude && { exclude: options.exclude }), ...(options.replace && { replace: true }), ...(options.reason && { reason: options.reason }) })
 
 async function startJob(call: ControlCall, options: Omit<RunOptions, "onOutput" | "keep">): Promise<DeviceJob> {
+  const cmd = controlInput(
+    DeviceCommandSchema.safeParse(options?.cmd),
+    "device command",
+    "Pass an object with cmd, reason and a unique non-secret key to d.run or d.start."
+  )
   const first = JobReadSchema.parse(await call("exec", {
-    cmd: options.cmd,
+    ...deviceOptions(options),
+    cmd,
     ...(options.cwd && { cwd: options.cwd }),
     ...(options.env && { env: options.env }),
     ...(options.stdin !== undefined && { stdin: options.stdin }),
@@ -1334,13 +1431,49 @@ async function startJob(call: ControlCall, options: Omit<RunOptions, "onOutput" 
   return job
 }
 
+export const CONTROL_HELP_TOPICS = [
+  "discovery",
+  "devices",
+  "command",
+  "connection",
+  "handles",
+  "actions",
+  "observations",
+  "assertions",
+  "recording",
+  "page",
+  "native",
+  "output",
+  "examples",
+] as const
+
 /** One of the person's devices as `control.devices()` lists it. */
 export interface ControlDevice {
   name: string
   kind: string
   online: boolean
+  operations?: boolean
+  wakeable?: boolean
   you?: true
   lastSeen?: string
+}
+
+/** Each read ends its own session before returning. Never expose a target for later input. */
+function deviceObserver(call: ControlCall) {
+  const read: ControlCall = (action, args) => call("device-call", { observer: { ...args, action } })
+  return Object.freeze({
+    status: () => read("status", {}),
+    apps: async (options: { all?: boolean } = {}) => appsValue(await read("targets", { kind: "apps", ...options })),
+    windows: async (pid: number) => windowsValue(await read("targets", { kind: "windows", pid })),
+    window: (target: { pid: number; window_id: number }) => {
+      const handle = new WindowHandle(read, WindowControlTargetSchema.parse({ kind: "window", ...target }))
+      return Object.freeze({
+        observe: (options?: NativeObserveOptions) => handle.observe(options),
+        screenshot: (options?: Omit<NativeScreenshotOptions, "screenshot_out_file">) => handle.screenshot(options),
+        appshot: () => handle.appshot(),
+      })
+    },
+  })
 }
 
 /**
@@ -1349,9 +1482,12 @@ export interface ControlDevice {
  */
 export function controlClient(call: ControlCall, device?: { name: string; local: ControlCall }) {
   const local = device?.local ?? call
-  const remote = (name: string): ControlCall => (action, args) => local("device", { device: name, command: { ...args, action } })
+  const remote = (name: string): ControlCall => {
+    const send: ControlCall = (action, args) => local("device", { device: name, command: { ...args, action } })
+    return Object.freeze(Object.assign(send, { device: name }))
+  }
   const onlyDevice = (verb: string): ControlCall => {
-    if (!device) throw new Error(`control.${verb} is for another device: control.device(name).${verb}. Here, do it directly.`)
+    if (!device) throw new Error(`control.${verb} is for another device: use await control.devices() to find its name, then control.device(name).${verb}. Here, use the local CLI or file tools.`)
     return call
   }
   const bindPage = (value: JsonValue) => {
@@ -1367,7 +1503,9 @@ export function controlClient(call: ControlCall, device?: { name: string; local:
   }
   return Object.freeze({
     status: () => call("status", {}),
-    help: (options: { topic?: "discovery" | "connection" | "handles" | "actions" | "observations" | "assertions" | "recording" | "page" | "native" | "output" | "examples"; tool?: string; domain?: string; method?: string } = {}) => call("help", { ...options }),
+    /** Passive checks on another device, with no session left open between reads. */
+    observer: () => deviceObserver(onlyDevice("observer")),
+    help: (options: { topic?: (typeof CONTROL_HELP_TOPICS)[number]; tool?: string; domain?: string; method?: string } = {}) => call("help", { ...options }),
     app: (target: { pid: number }) => new AppHandle(call, target.pid),
     window: (target: { pid: number; window_id: number }) =>
       new WindowHandle(
@@ -1413,7 +1551,10 @@ export function controlClient(call: ControlCall, device?: { name: string; local:
     }) => {
       const args: JsonObject = { browser: options.browser, tab: options.tab }
       if (options.takeover !== undefined) args.takeover = options.takeover
-      return bindPage(await call("page", { name: "select", args }))
+      const claimed = bindPage(await call("page", { name: "select", args }))
+      if (claimed.target.kind !== "page" || claimed.target.browser !== args.browser || claimed.target.tab !== args.tab)
+        throw new ControlFault("stale-target", "The claim returned a different tab. List the tabs again before acting.", "unknown")
+      return claimed
     },
     apps: async (options: { all?: boolean } = {}) => appsValue(await call("targets", { kind: "apps", ...options })),
     windows: async (pid: number) => windowsValue(await call("targets", { kind: "windows", pid })),
@@ -1444,14 +1585,10 @@ export function controlClient(call: ControlCall, device?: { name: string; local:
       ),
     /** Files on another device: `get` brings one into this Thread's data folder, `put` writes one there from here. */
     files: Object.freeze({
-      get: async (path: string) => {
-        if (!device) throw new Error("control.files is for another device: control.device(name).files. On this one, read the file directly.")
-        return FileMovedSchema.parse(await call("files", { op: "get", path }))
-      },
-      put: async (local: string, path: string) => {
-        if (!device) throw new Error("control.files is for another device: control.device(name).files. On this one, write the file directly.")
-        return FileMovedSchema.parse(await call("files", { op: "put", local, path }))
-      },
+      get: async (path: string) =>
+        FileMovedSchema.parse(await onlyDevice("files")("files", { op: "get", path })),
+      put: async (local: string, path: string, options: DeviceCallOptions = {}) =>
+        FileMovedSchema.parse(await onlyDevice("files")("files", { op: "put", local, path, ...deviceOptions(options) })),
     }),
     /**
      * A command on another device, its output streamed: answers once it ended, with its exit code and output (at most
@@ -1461,14 +1598,25 @@ export function controlClient(call: ControlCall, device?: { name: string; local:
       const job = await startJob(onlyDevice("run"), options)
       return job.wait({ ...(options.onOutput && { onOutput: options.onOutput }), ...(options.keep !== undefined && { keep: options.keep }) })
     },
+    /** One opted-in tool, with that device's sign-in. Only its text comes back. */
+    mcp: async (options: { server: string; tool: string; args: Record<string, string | number | boolean>; reason: string; key: string }): Promise<string> =>
+      StringSchema.parse(await onlyDevice("mcp")("mcp-call", { ...options })),
     /** A command on another device, left running: read its output as it comes, write to it, stop it. */
     start: (options: Omit<RunOptions, "onOutput" | "keep">): Promise<DeviceJob> => startJob(onlyDevice("start"), options),
     /** A file or folder on another device into `local` here (this Thread's data folder when relative), by content. */
-    pull: async (path: string, local?: string, options: TransferOptions = {}): Promise<TransferResult | TransferRunning> =>
+    pull: async (path: string, local?: string, options: Omit<TransferOptions, "key"> = {}): Promise<TransferResult | TransferRunning> =>
       TransferAnswerSchema.parse(await onlyDevice("pull")("pull", { path, ...(local && { local }), ...transferArgs(options) })),
     /** A file or folder here (this Thread's data folder when relative) to `path` on another device, by content. */
     push: async (local: string, path: string, options: TransferOptions = {}): Promise<TransferResult | TransferRunning> =>
       TransferAnswerSchema.parse(await onlyDevice("push")("push", { local, path, ...transferArgs(options) })),
+    /** List a source folder without reading its file contents. For a push, path is here. */
+    scratchList: async (options: z.input<typeof ScratchList>) =>
+      ScratchPage.parse(await onlyDevice("scratchList")("scratch-list", ScratchList.parse(options))),
+    /** Copy only the selected relative paths. Preview estimates the additional room without writing. */
+    scratch: async (options: z.input<typeof ScratchCopy>): Promise<TransferResult | TransferRunning> =>
+      TransferAnswerSchema.parse(await onlyDevice("scratch")("scratch", ScratchCopy.parse(options))),
+    cancelTransfer: async (id: string) =>
+      StoppingSchema.parse(await onlyDevice("cancelTransfer")("transfer", { transfer: id, cancel: true })),
     /** A pull or push that answered `running`, waited on again: its result once it's done, or where it stands. */
     transfer: async (id: string): Promise<TransferResult | TransferRunning> =>
       TransferAnswerSchema.parse(await onlyDevice("transfer")("transfer", { transfer: id })),

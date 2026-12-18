@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { hostLog } from "../../base/host-log.js"
+import { deliveredRoute } from "../tool-delivery.js"
 import { routeShellCall } from "../../contracts/native-calls.js"
 import type { JsonObject } from "../../contracts/json.js"
 import { readOnlyCommand } from "../../attribution/index.js"
@@ -50,7 +51,7 @@ export const GROK_CALL_HOOKS: AcpCallHooks = {
     const run = HookRun.safeParse(params)
     const command = run.data?.toolInput?.command
     if (!run.success || run.data.toolName !== GROK_SHELL || !command) return {}
-    const route = routeShellCall(thread, { command, ...run.data.cwd && { cwd: run.data.cwd } })
+    const route = deliveredRoute(thread, routeShellCall(thread, { command, ...run.data.cwd && { cwd: run.data.cwd } }))
     const pre = run.data.hookEventName === "pre_tool_use"
     if (route.kind === "deny" && pre) {
       hostLog("routing", "native call denied", { harness: "grok", tool: GROK_SHELL, family: route.family, rule: route.rule, session: run.data.sessionId })

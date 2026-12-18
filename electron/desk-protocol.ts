@@ -1,9 +1,8 @@
 import { net, protocol } from "electron"
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { DESK_SCHEME, PAGE_SCHEME } from "@mako/host/contracts/desk-url"
-import { deskFile } from "./desk-scheme.js"
-import { deskPreviewFile } from "@mako/host/contracts/desk-url"
+import { DESK_SCHEME, PAGE_SCHEME, deskPreviewFile } from "@mako/host/contracts/desk-url"
+import { deskFile, isDeskDocument } from "./desk-scheme.js"
 
 /**
  * The request handler for `mako-app://desk/<path>`: the file at `<path>`
@@ -24,7 +23,11 @@ export function deskFileHandler(dist: string, preview?: (request: Request) => Pr
     const file = deskFile(root, request.url)
     if (!file) return new Response("Not found", { status: 404 })
     try {
-      return await net.fetch(pathToFileURL(file).href)
+      const response = await net.fetch(pathToFileURL(file).href)
+      if (!response.ok || !isDeskDocument(request.url)) return response
+      const headers = new Headers(response.headers)
+      headers.set("Document-Policy", "include-js-call-stacks-in-crash-reports")
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
     } catch {
       return new Response("Not found", { status: 404 })
     }

@@ -19,6 +19,7 @@ export interface PreviewVideoSender {
 interface Viewer {
   box: VideoBox | undefined
   sender: PreviewVideoSender
+  pinned: boolean
   /** Bytes sent, and the most the viewer said it took: their difference is what's still on the way. */
   sent: number
   acked: number
@@ -41,7 +42,7 @@ const VIEWERS = 8
 const PAUSE_CHECK_MS = 1_000
 
 /**
- * A preview's remote viewers and the one encode they share. Viewers outlive the tab they watch: when the agent moves to
+ * A preview's remote viewers and the one encode they share. Legacy viewers outlive the tab they watch: when the agent moves to
  * another tab they're moved to its video, so a viewer's stream ends only when the turn pauses, the preview ends, or the
  * video fails. Nothing here touches the preview's local frames or the activity windows hear.
  */
@@ -63,7 +64,7 @@ export class PreviewVideo {
   }
 
   /** A viewer watches, or watches again: with a new box, and for a fresh picture, since it may have lost its own. */
-  watch(stream: string, box: VideoBox | undefined, sender: PreviewVideoSender): void {
+  watch(stream: string, box: VideoBox | undefined, sender: PreviewVideoSender, pinned = false): void {
     const known = this.#viewers.get(stream)
     if (known) {
       known.box = box
@@ -75,7 +76,7 @@ export class PreviewVideo {
     }
     if (this.#viewers.size >= VIEWERS) return sender.end({ kind: "failed", reason: `A preview has at most ${VIEWERS} remote viewers` })
     if (this.#paused()) return sender.end({ kind: "paused", reason: "No turn is driving this tab" })
-    const viewer: Viewer = { box, sender, sent: 0, acked: 0 }
+    const viewer: Viewer = { box, sender, pinned, sent: 0, acked: 0 }
     this.#viewers.set(stream, viewer)
     this.#checkPause()
     if (this.#tab) this.#join(stream, viewer)
@@ -102,6 +103,16 @@ export class PreviewVideo {
     if (tab) for (const [stream, viewer] of this.#viewers) this.#join(stream, viewer)
   }
 
+  /** A pinned watch can carry only one source, even when the next one shares the same display. */
+  retire(): void {
+    this.show(undefined)
+    for (const [stream, viewer] of this.#viewers) {
+      if (!viewer.pinned) continue
+      this.unwatched(stream)
+      viewer.sender.end({ kind: "gone", reason: "The preview changed source" })
+    }
+  }
+
   /** Every viewer's stream ends with `why`. */
   end(why: PreviewVideoEnd): void {
     const viewers = [...this.#viewers.values()]
@@ -121,6 +132,7 @@ export class PreviewVideo {
       size: () => viewer.box,
       backlog: () => viewer.sent - viewer.acked,
       send: (packet) => {
+        if (viewer.joined !== joined || this.#viewers.get(stream) !== viewer) return
         if (!viewer.sender.send(packet)) throw new Error("This viewer's stream ended")
         viewer.sent += packet.byteLength
       },

@@ -3,6 +3,9 @@ import { createHook, createStore } from "@/state/store"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { anchorLine } from "@/lib/file-citations"
 import { causeText } from "@/lib/mend"
+import { OFFLINE_FILE, withheldFile } from "@mako/host/contracts/git-workspace-search"
+import { PEER_FILES_DENIED, PEER_WORKSPACE_CHANGED } from "@mako/host/contracts/host-connection"
+import { peerFile, transcriptOwner } from "./transcript-owner"
 import { acpStore } from "@/state/acp-state"
 import type { ProposedPlan } from "@mako/sessions/content"
 import type { FileContents, GitDiff } from "@/lib/types"
@@ -57,6 +60,7 @@ export interface ViewerDocument {
   kind: "file" | "diff" | "transcript" | "plan"
   path: string
   liveId?: string
+  fileOwner?: number
   threadPath?: string
   title: string
   file?: FileContents
@@ -298,7 +302,8 @@ async function watchActiveFile() {
     state.focusedPaneId
   )
   if (mine !== watchGeneration) return
-  if (active?.kind !== "file" || active.threadPath) {
+  // A path on another device must never install a local filesystem watch.
+  if (active?.kind !== "file" || active.threadPath || (active.liveId && transcriptOwner(active.liveId).remote)) {
     await getMako().unwatchFile()
     return
   }
@@ -329,19 +334,18 @@ export const viewer = {
     query?: string
   ) {
     if (!hasBridge()) return
+    const fileOwner = liveId ? transcriptOwner(liveId).generation : undefined
     const document = placeDocument(
       (id, previous) => ({
         id,
         kind: "file",
+        fileOwner,
         path,
         threadPath,
         liveId,
         title: path.split("/").at(-1) ?? path,
-        file: previous?.kind === "file" ? previous.file : undefined,
-        loading:
-          previous?.kind === "file" && previous.file !== undefined
-            ? false
-            : true,
+        file: previous?.fileOwner === fileOwner ? previous?.file : undefined,
+        loading: !previous?.file || previous.fileOwner !== fileOwner,
         error: undefined,
         line,
         ...(query && { query }),
@@ -378,13 +382,19 @@ export const viewer = {
       // file the host found. Take its path, or the tab's header, its refresh,
       // its `@` mention and Open in your editor would all keep naming
       // something that is not on disk.
-      if (file.path !== document.path) {
+      if (file.path !== document.path && !peerFile(liveId)) {
         patch.path = file.path
         patch.title = file.path.split("/").at(-1) ?? file.path
       }
       updateDocument(document.id, patch)
     } catch (error) {
       if (!requestIsCurrent(document.id, mine)) return
+      // Show only known owner messages. A prior successful read must not hide a later refusal.
+      const reason = liveId && [PEER_FILES_DENIED, OFFLINE_FILE, PEER_WORKSPACE_CHANGED].find(words => causeText(error).endsWith(words))
+      if (reason) {
+        updateDocument(document.id, { file: withheldFile(path, reason), loading: false })
+        return
+      }
       // A tab that already shows the file keeps it: a read that fails mid-write resolves on the next one.
       updateDocument(document.id, unread(document.file !== undefined, `${document.title} wasn't read`, error))
     }
@@ -416,12 +426,13 @@ export const viewer = {
       path ?? (active?.kind === "file" ? active.path : undefined)
     if (!targetPath) return
     const targets = Object.values(state.documents).filter(
-      (document) => document.kind === "file" && document.path === targetPath
+      (document) => document.kind === "file" && document.path === targetPath && !peerFile(document.liveId)
     )
     if (targets.length === 0) return
     await Promise.all(
       targets.map(async (target) => {
         const token = beginRequest(target.id)
+        const fileOwner = target.liveId ? transcriptOwner(target.liveId).generation : undefined
         try {
           const file = target.liveId
             ? await getMako().readLiveFile(target.liveId, targetPath)
@@ -429,7 +440,7 @@ export const viewer = {
               ? await getMako().readThreadFile(target.threadPath, targetPath)
               : await getMako().readFile(targetPath)
           if (requestIsCurrent(target.id, token))
-            updateDocument(target.id, { file, error: undefined })
+            updateDocument(target.id, { file, fileOwner, error: undefined })
         } catch {
           // A transient read failure mid-write resolves on the next event.
         }

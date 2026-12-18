@@ -4,7 +4,45 @@ export const ControlFaultSchema = z.lazy(() => z.object({
   outcome: z.enum(["not-dispatched", "rejected", "unknown"]),
 }))
 export type ControlFaultData = z.infer<typeof ControlFaultSchema>
+/** Evidence about the failing call alone. Earlier effects belong to the cell's report. */
+export type ControlRecovery = {
+  dispatch: "not-sent" | "sent" | "unknown"
+  next: "stop" | "observe" | "screenshot" | "correct-request" | "ask-user" | "use-different-tool"
+}
+
+/** Derive the same advice after a worker or socket hop from the two fields every build preserves. */
+export function controlRecovery({ code, outcome }: ControlFaultData): ControlRecovery {
+  if (code === "person-paused" || code === "person-stopped")
+    return { dispatch: outcome === "not-dispatched" ? "not-sent" : "unknown", next: "stop" }
+  if (outcome !== "not-dispatched") {
+    // A rejection alone doesn't say whether input reached the target.
+    const sent = code === "step-unmet" || code === "step-interrupted"
+    return { dispatch: sent ? "sent" : "unknown", next: "observe" }
+  }
+  switch (code) {
+    case "window-changed":
+    case "stale-view":
+      return { dispatch: "not-sent", next: "screenshot" }
+    case "destructive-step":
+      return { dispatch: "not-sent", next: "ask-user" }
+    case "page-input-required":
+    case "foreground-unavailable":
+    case "desktop-unavailable":
+    case "driver-unavailable":
+      return { dispatch: "not-sent", next: "use-different-tool" }
+    case "invalid-request":
+    case "syntax-error":
+      return { dispatch: "not-sent", next: "correct-request" }
+    default:
+      return { dispatch: "not-sent", next: "observe" }
+  }
+}
+
 export class ControlFault extends Error {
+  get recovery(): ControlRecovery {
+    return controlRecovery(this)
+  }
+
   constructor(
     readonly code: string,
     message: string,

@@ -10,6 +10,8 @@ import { promisify } from "node:util"
 import { parseGitConfig } from "@mako/git"
 import { HostJobs } from "@mako/host/base/host-jobs"
 import { CheckoutRepositories, folderRepository, ListedRepositories } from "@mako/host/conversations/index"
+import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
+import { LISTED_PER_OWNER, type ReportedSession } from "@mako/protocol/thread-listing"
 
 /**
  * A Thread worktree's branch on GitHub, as its row says it (`ListedRepositories`): one tracked after the row was made
@@ -19,6 +21,52 @@ import { CheckoutRepositories, folderRepository, ListedRepositories } from "@mak
  */
 
 const run = promisify(execFile)
+test("recent checkout hints follow the enrolled desktop's current listing and expire without another report", t => {
+  const now = Date.parse("2026-11-20T00:00:00Z")
+  t.mock.timers.enable({ apis: ["Date"], now })
+  const row = (i: number, at: number): ReportedSession => ({
+    session: String(i), thread: String(i), conversation: String(i), generation: 1, harness: "fixture", state: "idle",
+    activityAt: new Date(at).toISOString(), createdAt: new Date(at).toISOString(),
+    project: { folder: "/project/" + i, head: { kind: "branch", name: "main" } },
+  })
+  const lastWeek = now - SYNC_WINDOW_MS
+  const busy = { ...row(0, lastWeek - 1), state: "working" } satisfies ReportedSession
+  // An incremental report can leave the hottest rows at the end.
+  let rows: ReportedSession[] | undefined = Array.from({ length: LISTED_PER_OWNER - 1 }, (_, i) => row(i + 1, lastWeek + i))
+  rows.push(busy)
+  const listed = new CheckoutRepositories({ listed: () => rows, ask: async () => assert.fail("preparation must never ask Git") })
+  listed.prepare()
+  listed.prepare()
+  assert.equal(rows.filter(entry => listed.hasCheckout(entry.project!.folder)).length, 1_024)
+  assert.equal(listed.hasCheckout("/project/0"), true)
+  assert.equal(listed.hasCheckout("/project/1"), false)
+  assert.equal(listed.hasCheckout("/project/" + (LISTED_PER_OWNER - 1)), true)
+  rows = undefined
+  assert.equal(listed.hasCheckout("/project/0"), false, "a changed enrollment immediately hides the previous report")
+  listed.prepare()
+  rows = [
+    { ...row(1, lastWeek), folder: "D:\\work", repository: { url: "https://github.com/example/app" } },
+    row(2, lastWeek - 1),
+    { ...row(3, now), project: { folder: "/plain" } },
+    { ...row(4, lastWeek - 1), thread: "3" },
+  ]
+  listed.prepare()
+  assert.equal(listed.hasCheckout("/project/1"), true)
+  assert.equal(listed.hasCheckout("D:\\work"), true)
+  assert.equal(listed.hasCheckout("/project/2"), false)
+  assert.equal(listed.hasCheckout("/plain"), false)
+  assert.equal(listed.hasCheckout("/project/4"), true, "the whole recently active Thread qualifies")
+  t.mock.timers.tick(1)
+  assert.equal(listed.hasCheckout("/project/1"), false)
+  t.mock.timers.tick(SYNC_WINDOW_MS)
+  assert.equal(listed.hasCheckout("/project/4"), false)
+  rows = [busy]
+  listed.prepare()
+  assert.equal(listed.hasCheckout("/project/0"), true)
+  rows = []
+  assert.equal(listed.hasCheckout("/project/0"), false, "withdrawal takes effect before the next pass")
+})
+
 const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-listed-repositories-")))
 after(() => rmSync(root, { recursive: true, force: true }))
 // The person's Git configuration for this test is a scratch file: what both Git and the file read take for it.

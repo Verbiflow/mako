@@ -10,3 +10,14 @@ export function fileDiffOf(diff: GitDiff): FileDiffMetadata | null {
   if (diff.binary || diff.preview || (!diff.oldFile && !diff.newFile)) return null
   return parseDiffFromFile(diff.oldFile, diff.newFile)
 }
+
+const revisions = new WeakMap<FileDiffMetadata, string>()
+
+/** Keep exactly what the person saw, independent of highlighting, writer notes and the lifetime of a parsed diff. */
+export function draftRevision(diff: FileDiffMetadata): string {
+  const known = revisions.get(diff)
+  if (known) return known
+  const revision = JSON.stringify([diff.isPartial ? diff.hunks.map((hunk) => hunk.hunkSpecs) : null, diff.deletionLines.join(""), diff.additionLines.join("")])
+  revisions.set(diff, revision)
+  return revision
+}

@@ -309,6 +309,9 @@ assert.equal(watcher.self.ended, "Recording target detached")
   const card = viewer({ width: 576, height: 324 })
   const leaveCard = await rateVideo.join(card.handle)
   assert.deepEqual(opened, [30], "a card's box gets 30 frames a second")
+  // Half a second puts the once-a-second bitrate tick that started with the card half a second off the dwell's end,
+  // so a change that waited for that tick would come after the check below rather than by chance before it.
+  await wait(500)
   const close = viewer({ width: 1280, height: 720 })
   const leaveClose = await rateVideo.join(close.handle)
   await settle()

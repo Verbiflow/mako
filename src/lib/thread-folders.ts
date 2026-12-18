@@ -1,6 +1,8 @@
+import { looksLikePersonalRuns } from "@mako/host/contracts/chat-folders"
+import { isHomePath } from "@mako/host/contracts/synced-project"
 import { workspaceName } from "@/lib/format"
 import type { ThreadRef } from "@/lib/types"
-import { projectFolder } from "@mako/host/contracts/worktree-paths"
+import { projectFolder, projectPathKey, worktreePathKey } from "@mako/host/contracts/worktree-paths"
 import { nativeStartedAt, workedAt } from "@mako/host/contracts/worked-at"
 import type { RailSortBy } from "@/state/prefs"
 import type { AcpPresence, SessionOwner } from "@/state/acp-presence"
@@ -15,11 +17,26 @@ export interface ThreadFolderActivity {
   observed?: boolean
 }
 
+export type ProjectRow = ThreadRef | AcpPresence
+
+export interface RailTime {
+  at: number
+  source: "Last message" | "Fin started" | "Listed activity" | "File updated" | "Started"
+}
+
+export type RailTimes = ReadonlyMap<string, RailTime>
+
+export function projectRowKey(row: ProjectRow): string {
+  return "path" in row ? row.path : row.key
+}
+
 export interface ThreadFolder {
   key: string
   name: string
   cwd: string | null
-  refs: ThreadRef[]
+  /** Listed only by other devices. Its folder is not a local checkout. */
+  remote?: string
+  rows: ProjectRow[]
   current: boolean
   pinned: boolean
   /** Position among pinned folders; -1 when not pinned. */
@@ -111,12 +128,14 @@ export function listedThreadFolders(folders: readonly ThreadFolder[], rest: Fold
 }
 
 function normalizedPath(path: string | undefined): string {
-  const normalized = (path ?? "").replaceAll("\\", "/").replace(/\/+$/, "")
-  return /^[A-Za-z]:\//.test(normalized) ? normalized.toLowerCase() : normalized
+  return worktreePathKey(path ?? "").replace(/\/+$/, "")
 }
 
 /** The project folder a Thread worktree's folder stands for, when it is one. */
-export type FolderMap = (path: string) => string | undefined
+export type FolderMap = ((path: string) => string | undefined) & {
+  /** Verified display aliases by conversation. Never rewrite the workspace the row runs in. */
+  linked?: ReadonlyMap<string, string>
+}
 
 const NO_FOLDERS: FolderMap = () => undefined
 
@@ -148,19 +167,12 @@ function folderPath(path: string | undefined, folderMap: FolderMap = currentFold
 }
 
 function filedUnder(path: string, folderMap: FolderMap): string {
-  const normalized = normalizedPath(folderMap(path) ?? path)
+  const normalized = projectPathKey(folderMap(path) ?? path).replace(/\/+$/, "")
   if (!normalized) return ""
   if (/^\/(?:private\/)?tmp(?:\/|$)/.test(normalized)) return ""
   if (/^\/(?:private\/)?var\/folders(?:\/|$)/.test(normalized)) return ""
   if (/^[a-z]:\/users\/[^/]+\/appdata\/local\/temp(?:\/|$)/.test(normalized)) return ""
   return normalized
-}
-
-function isHomePath(path: string): boolean {
-  return (
-    /^\/(?:Users|home)\/[^/]+$/.test(path) ||
-    /^[a-z]:\/users\/[^/]+$/.test(path)
-  )
 }
 
 export function threadBelongsToWorkspace(
@@ -175,8 +187,14 @@ export function threadBelongsToWorkspace(
   })
 }
 
+/** The other computer owns the path. A listing can supply just a Thread, without any folder. */
+export function remoteProjectName(row: AcpPresence): string | undefined {
+  const path = threadFolderKey(row)
+  return path ? (isHomePath(path) ? "Home" : workspaceName(row.workspace ?? row.cwd)) : undefined
+}
+
 /** A session in a linked worktree files under the project it belongs to, as its host found. */
-export function threadFolderKey(ref: Pick<ThreadRef, "cwd" | "workspace" | "worktrees">, folderMap: FolderMap = currentFolderMap()): string {
+export function threadFolderKey(ref: Pick<ThreadRef, "cwd" | "workspace" | "worktrees"> & Pick<AcpPresence, "elsewhere"> & { key?: string }, folderMap: FolderMap = currentFolderMap()): string {
   // A row is one object while it stands, and the rail asks for every row's folder each time it groups them.
   let held = folderKeys.get(folderMap)
   if (!held) {
@@ -186,7 +204,9 @@ export function threadFolderKey(ref: Pick<ThreadRef, "cwd" | "workspace" | "work
   let key = held.get(ref)
   if (key === undefined) {
     const folder = ref.workspace ?? ref.cwd
-    key = folderPath(projectFolder(ref.worktrees, folder) ?? folder, folderMap)
+    // Another computer owns this path. The local checkout at the same spelling may belong to a different project.
+    const linked = ref.elsewhere && ref.key ? folderMap.linked?.get(ref.key) : undefined
+    key = linked ?? (ref.elsewhere && folder ? filedUnder(folder, NO_FOLDERS) : folderPath(projectFolder(ref.worktrees, folder) ?? folder, folderMap))
     held.set(ref, key)
   }
   return key
@@ -411,8 +431,14 @@ export function heldFolderRanks(held: FolderRanks, ranks: FolderRanks): FolderRa
   return next ?? held
 }
 
+/** A listing without a project can hold the newest Thread, even alongside local scratch work. */
+export function localScratchOnly(folder: ThreadFolder): boolean {
+  return folder.cwd === null && !folder.remote && !folder.rows.some((row) => "key" in row && row.elsewhere)
+}
+
 function compareFolders(a: ThreadFolder, b: ThreadFolder, sortBy: RailSortBy): number {
-  if (a.cwd === null || b.cwd === null) return a.cwd === null ? 1 : -1
+  if (localScratchOnly(a)) return 1
+  if (localScratchOnly(b)) return -1
   if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
   if (a.pinned && b.pinned) return a.pinRank - b.pinRank
   if (sortBy === "name") return a.name.localeCompare(b.name)
@@ -448,23 +474,32 @@ export function groupThreadFolders({
   refs,
   live = [],
   currentCwd,
+  listedProject,
   pinnedThreads,
   pinnedFolders,
   priorities = {},
   activity = {},
   ranks = {},
+  rowTitle,
+  times,
+  started,
   sortBy,
   folderMap = currentFolderMap(),
 }: {
   refs: ThreadRef[]
   live?: AcpPresence[]
   currentCwd?: string
+  /** The focused conversation's project on its owner, separate from the folder its tools work in. */
+  listedProject?: string
   pinnedThreads: string[]
   pinnedFolders: string[]
   priorities?: Record<string, number>
   activity?: Record<string, ThreadFolderActivity>
   /** Held recency from `stableThreadRanks`; a thread without one uses its updatedAt. */
   ranks?: RailRanks
+  times?: RailTimes
+  rowTitle?: (row: ProjectRow) => string
+  started?: (row: ProjectRow) => number
   sortBy: RailSortBy
   /** Worktree folders to the project folders they stand for. */
   folderMap?: FolderMap
@@ -491,7 +526,7 @@ export function groupThreadFolders({
     if (present) present.push(presence)
     else liveByCwd.set(key, [presence])
   }
-  const normalizedCurrent = folderPath(currentCwd, folderMap)
+  const normalizedCurrent = listedProject ? filedUnder(listedProject, NO_FOLDERS) : folderPath(currentCwd, folderMap)
   const currentKey =
     [...byCwd.keys()]
       .filter(
@@ -501,29 +536,42 @@ export function groupThreadFolders({
       )
       .sort((left, right) => right.length - left.length)[0] ?? normalizedCurrent
   if (currentKey && !byCwd.has(currentKey)) byCwd.set(currentKey, [])
-  const byOrder = (a: ThreadRef, b: ThreadRef): number => {
-    if (sortBy === "name") return (a.title ?? "").localeCompare(b.title ?? "")
-    if (sortBy === "created")
-      return (b.startedAt ?? "").localeCompare(a.startedAt ?? "")
-    return recency(b).localeCompare(recency(a))
+  // A listing, a local file and a conversation can all represent the same
+  // Thread on different devices. Sort the displayed rows before paging them.
+  const rowTime = (row: ProjectRow) => {
+    if (sortBy === "name") return 0
+    const time = sortBy === "created"
+      ? started?.(row) ?? ("path" in row ? Date.parse(row.startedAt ?? "") : row.createdAt)
+      : times?.get(projectRowKey(row))?.at ?? ("path" in row ? Date.parse(recency(row)) : row.movedAt ?? row.createdAt)
+    return Number.isFinite(time) && time !== Number.MAX_SAFE_INTEGER ? time : -Infinity
   }
   const normalizedPinnedFolders = pinnedFolders.map((path) => folderPath(path, folderMap))
   const pinned = new Set(normalizedPinnedFolders)
   const result: ThreadFolder[] = [...byCwd.entries()].map(([key, entries]) => {
-    entries.sort(byOrder)
     const allEntries = allByCwd.get(key) ?? entries
-    const present = liveByCwd.get(key) ?? []
-    const liveLatest = present.reduce((latest, presence) => Math.max(latest, presence.movedAt ?? presence.createdAt), 0)
+    const listed = liveByCwd.get(key) ?? []
+    // Pinning the last row leaves its heading behind. Its folder still belongs to the same device.
+    const remote = !allEntries.length && listed.length && listed.every((row) => row.elsewhere && !folderMap.linked?.has(row.key))
+      ? listed.every((row) => row.elsewhere === listed[0]!.elsewhere) ? listed[0]!.elsewhere : "Other devices"
+      : undefined
+    const present = held.size ? listed.filter((row) => !held.has(row.key)) : listed
+    const rows = [...entries, ...present].map((row) => ({
+      row,
+      time: rowTime(row),
+      name: sortBy === "name" ? rowTitle?.(row) ?? row.title ?? "" : "",
+      id: row.threadId ?? row.sessionId ?? "",
+    })).sort((a, b) => b.time - a.time || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+    const liveLatest = present.reduce((latest, presence) => Math.max(latest, presence.movedAt ?? presence.createdAt, times?.get(presence.key)?.at ?? 0), 0)
     const latest = allEntries.reduce(
       (top, ref) => ((ref.updatedAt ?? "") > top ? ref.updatedAt! : top),
       liveLatest ? new Date(liveLatest).toISOString() : ""
     )
+    const newest = sortBy === "created" ? present.reduce((top, row) => Math.max(top, row.createdAt), 0) : 0
     const order =
       sortBy === "created"
         ? allEntries.reduce(
-            (top, ref) =>
-              (ref.startedAt ?? "") > top ? ref.startedAt! : top,
-            ""
+            (top, ref) => (ref.startedAt ?? "") > top ? ref.startedAt! : top,
+            newest ? new Date(newest).toISOString() : ""
           )
         : allEntries.reduce(
             (top, ref) => (recency(ref) > top ? recency(ref) : top),
@@ -546,9 +594,10 @@ export function groupThreadFolders({
     }
     return {
       key: key || "~",
-      name: key ? (isHomePath(key) ? "Home" : workspaceName(key)) : "Other sessions",
+      name: !key ? "Other sessions" : isHomePath(key) ? "Home" : looksLikePersonalRuns(key) ? "Automations" : workspaceName(key),
       cwd: key || null,
-      refs: entries,
+      ...(remote && { remote }),
+      rows: rows.map(({ row }) => row),
       current: Boolean(currentKey) && key === currentKey,
       pinned:
         Boolean(key) &&
@@ -574,7 +623,7 @@ export function groupThreadFolders({
       ? normalizedPinnedFolders.indexOf(folder.cwd)
       : -1
     if (direct >= 0) return direct
-    const entries = allByCwd.get(folder.cwd ?? "") ?? folder.refs
+    const entries = allByCwd.get(folder.cwd ?? "") ?? []
     return normalizedPinnedFolders.findIndex((path) =>
       entries.some((ref) =>
         [ref.cwd, ref.workspace].some(

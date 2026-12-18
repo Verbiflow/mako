@@ -28,7 +28,7 @@ export function FinOfApexNote({ conversation }: { conversation: string }) {
           <LiveMark kind="fin" state="idle" size={16} cut="var(--raised)" className="live-mark-still">
             <WebHarnessIcon harness={addressee.provider} />
           </LiveMark>
-          <span className="min-w-0 truncate">To {addressee.title}</span>
+          <span className="min-w-0 truncate">Note to {addressee.title}</span>
           <button type="button" aria-label={`Write to ${title ?? STARTED_IT} instead`} onClick={() => unaddress(conversation)} className="pressable flex size-6 shrink-0 items-center justify-center text-faint">
             <XIcon className="size-3" />
           </button>

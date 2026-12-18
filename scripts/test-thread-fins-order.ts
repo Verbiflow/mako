@@ -86,8 +86,8 @@ for (const order of [[olderConversation, newestConversation], [newestConversatio
 const atWork = childEntry(edge, { source: "live", working: true, updatedAt: now, step: "building" }, {})
 const ended = childEntry(edge, { source: "live" }, {})
 const held = (key: string, session: string, agent: typeof atWork) =>
-  // SAFETY: the fields `conversationWork` reads of a held conversation: its Thread, its Session, its state and its roster.
-  ({ kind: "live", key, threadId: thread, sessionId: session, session: { id: key, status: "ready", connection: "connected" }, nativeAgents: { agents: [agent], limited: false } }) as never
+  // SAFETY: Notifications also need the harness to name the Thread when no title was saved.
+  ({ kind: "live", key, harness: "claude", threadId: thread, sessionId: session, session: { id: key, harness: "claude", status: "ready", connection: "connected" }, nativeAgents: { agents: [agent], limited: false } }) as never
 for (const [olderSaw, newestSays] of [[atWork, ended], [ended, atWork]] as const) {
   const conversations = { [olderConversation]: held(olderConversation, older, olderSaw), [newestConversation]: held(newestConversation, newest, newestSays) }
   const state = { activeKey: null, conversations, threadSessions: acpStore.get().threadSessions }

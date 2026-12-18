@@ -2,8 +2,7 @@ name: Host for Linux, the rolling release
 
 # Mako's host for Linux x64 and arm64, built from main on each push that changes it and published as the rolling
 # `host-linux` prerelease, never `latest` (scripts/linux-host/release.mjs). A machine joined by hand and the device
-# container update themselves from it once no turn runs (docs/linux-device.md, "How it stays current"). A pull request
-# that changes how it's built builds it, and publishes nothing.
+# container update themselves from it once no turn runs (docs/linux-device.md, "How it stays current").
 on:
   workflow_dispatch:
   push:
@@ -20,21 +19,14 @@ on:
       - package.json
       - package-lock.json
       - tsconfig*.json
-  pull_request:
-    paths:
-      - .github/workflows/host-linux-release.yml
-      - runtime/host/Dockerfile
-      - runtime/host/install-linux.sh
-      - scripts/linux-host/release.mjs
-      - scripts/linux-host/prepare.mjs
 
 permissions:
   contents: read
 
 # One publish at a time, in order; a newer push's run replaces one still waiting.
 concurrency:
-  group: host-linux-release-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: host-linux-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -77,7 +69,6 @@ jobs:
 
   publish:
     needs: build
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

@@ -172,6 +172,49 @@ try {
   await rm(root, { recursive: true, force: true })
 }
 
+// A cold stub must never become a new session just because the harness accepts an ID.
+for (const provider of registeredHarnessIds()) {
+  const ref: ThreadRef = { harness: provider, nativeId: "cold", path: "/fixture/cold", archived: true, cold: true }
+  const binding = { id: "saved", provider, nativeId: ref.nativeId, path: ref.path, coveredBlocks: 0, includesBase: false }
+  let calls = 0
+  let outcome: KeptRestore = { kind: "refused", reason: "Cloud unavailable" }
+  let verdict: ResumeVerdict = { kind: "resumable", record: "unknown" }
+  let current = ref
+  let changeDuringRestore = false
+  const resume = restoringResume({
+    assess: async () => verdict, ref: () => current, heldElsewhere: () => null,
+    installed: () => ({ version: "1.0.0", offer: { kind: "manual" } }),
+    restore: async () => {
+      calls++
+      if (changeDuringRestore) current = { ...ref, nativeId: "replacement" }
+      return outcome
+    },
+    writers: () => null, foreign: async () => null, label: harness => harness,
+  })
+  const plan = (installed = true) => createContinuationPlanner({
+    ref: async () => ref, live: () => null, nativeInstalled: () => installed, running: () => false,
+    external: () => null, assessResume: () => resume(binding),
+  }).resolve(ref.path)
+  assert.equal((await plan()).transport, "unavailable", provider + " waits for Cloud restore")
+  assert.equal(calls, 1)
+  assert.equal((await plan(false)).transport, "unavailable")
+  verdict = { kind: "held", by: "another app" }
+  assert.equal((await plan()).transport, "refused")
+  verdict = { kind: "unavailable", retry: true, reason: "Owner unknown" }
+  assert.equal((await plan()).transport, "unavailable")
+  assert.equal(calls, 1, "no restore under a hold or uncertain ownership")
+  outcome = { kind: "restored", path: ref.path, files: 1, rows: 2, ms: 1 }
+  verdict = { kind: "closed", reason: "Closed" }
+  assert.deepEqual(await resume(binding), { kind: "unavailable", reason: "Closed" })
+  verdict = { kind: "unavailable", lost: true, reason: "Missing" }
+  assert.deepEqual(await resume(binding), { kind: "unavailable", reason: "Missing" })
+  verdict = { kind: "resumable", record: "same" }
+  assert.equal((await plan()).transport, "native")
+  changeDuringRestore = true
+  assert.equal((await plan()).transport, "unavailable", "a replacement during recovery cannot take the prompt")
+  assert.equal((await plan()).transport, "unavailable", "a stale binding cannot resume the replacement")
+}
+
 // The rule on every registered harness: records resume natively after a restore, Mako's copy goes on from its transcript, a failed restore says why.
 for (const provider of registeredHarnessIds()) {
   const ref: ThreadRef = { harness: provider, nativeId: `${provider}-1`, path: `/home/${provider}/session`, archived: true }

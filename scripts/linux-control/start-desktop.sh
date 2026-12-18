@@ -7,7 +7,7 @@ export DISPLAY=:91
 export XDG_SESSION_TYPE=x11
 export NODE_PATH=/opt/mako-test/node_modules
 # Mako's video helper, compiled here from the payload against the image's libraries: recordings encode with it.
-gcc -O2 -o /tmp/mako-video /repo/native/video-linux/mako-video.c \
+gcc -O2 -o /tmp/mako-video /repo/native/video-linux/mako-video.c /repo/native/video-composite/*.c -I/repo/native/video-composite \
   $(pkg-config --cflags --libs x11 xext xdamage xfixes xcomposite openh264 libturbojpeg) -lyuv -lm
 export MAKO_VIDEO_HELPER=/tmp/mako-video
 # Native image dependencies are installed at image build time. Desktop tests

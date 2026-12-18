@@ -1,11 +1,9 @@
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { harnessLabel, useHarnessIdentity } from "@/lib/harness-label"
 import { installPlanText, justInstalled, missingHarness } from "@/lib/harness-install"
-import { activeAcp, useAcp } from "@/state/acp"
+import { useLocalHarness } from "./use-local-harness"
 import { installHarness, signInToHarness, useSignInNeeded } from "@/state/harness-install"
 import { providers, useProviders } from "@/state/providers"
-import { useThreads } from "@/state/threads"
-import { useRunPlace } from "@/state/run-place"
 import type { ComposerNotice } from "@/extend/notices"
 
 /**
@@ -20,12 +18,7 @@ import type { ComposerNotice } from "@/extend/notices"
  */
 export function useHarnessInstallNotice(): ComposerNotice | null {
   useHarnessIdentity()
-  const liveHarness = useAcp((state) => activeAcp(state)?.harness ?? null)
-  const routedHarness = useThreads((state) => state.opening?.ref.harness ?? state.viewing?.ref.harness ?? null)
-  const newHarness = useThreads((state) => state.composerHarness)
-  // A new Thread to start on another device runs that device's harness: whether it's there is the place's line to say.
-  const onDevice = useRunPlace((state) => state.device !== undefined)
-  const harness = liveHarness ?? routedHarness ?? (onDevice ? null : newHarness)
+  const harness = useLocalHarness()
   const updates = useProviders((state) => state.runtimeUpdates)
   const signIn = useSignInNeeded(harness)
   if (!harness) return null

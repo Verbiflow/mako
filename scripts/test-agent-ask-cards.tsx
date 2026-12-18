@@ -1,5 +1,7 @@
 /** @jsxRuntime automatic */
 import assert from "node:assert/strict"
+import { apexSnapshot } from "@/dev/mock-apex-thread"
+import { applyLiveSnapshot } from "@/state/live-recovery"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { AgentAsk, AgentAskWant, VariablesProvide } from "@mako/host/contracts/agent-asks"
 import type { FinAsk, NativeAgent } from "@mako/host/contracts/native-agents"
@@ -7,6 +9,7 @@ import { approvalWords, REVIEW_ON_MAC, REVIEW_THE_CHANGE } from "@mako/host/cont
 import { PROPOSAL_KINDS, ProposalChangeSchema } from "@mako/host/contracts/config-proposals"
 import { LiveAsks } from "../packages/host/src/conversations/live-asks"
 import { serverSecretsDetail, serverSignInDetail, variablesDetail } from "@mako/host/contracts/variables-ask-words"
+import type { ProjectVariableOwner, ProjectVariableTarget } from "@mako/host/contracts/project-variables"
 import type { FinInboxItem } from "../src/state/inbox"
 
 /**
@@ -30,6 +33,8 @@ const responds: Array<{ apex: string; fin: string; option?: number; allow?: bool
 let refuseNext = false
 let here = false
 const asks = new Map<string, AgentAsk>()
+const owner = { account: "first", device: "computer" }
+const repository = "https://github.com/acme/mako"
 const bridge = {
   answerAgentAsk: async (conversation: string, ask: string, allow: boolean) => {
     if (refuseNext) {
@@ -45,8 +50,9 @@ const bridge = {
     responds.push({ apex, fin: input.fin, ...(input.option !== undefined && { option: input.option }), ...(input.allow !== undefined && { allow: input.allow }) })
     return { ok: true }
   },
-  projectVariables: async (folder: string) => ({ folder, variables: [], here }),
-  projectVariablesWrite: async (folder: string, write: { name: string; scope: string }) => {
+  projectVariables: async (folder: string) => ({ folder, state: "ready", repository, variables: [], here }),
+  projectVariablesWrite: async (folder: string, write: { name: string; scope: string }, target: ProjectVariableTarget) => {
+    assert.deepEqual(target, { ...owner, repository })
     log.push(`write ${write.scope}:${write.name}`)
     return { folder, variables: [], here }
   },
@@ -55,7 +61,8 @@ const bridge = {
     here = on
     return { folder, variables: [], here }
   },
-  variablesPut: async (put: { name: string; scope: string; repository?: string }) => {
+  variablesPut: async (put: { name: string; scope: string; repository?: string }, expected: ProjectVariableOwner) => {
+    assert.deepEqual(expected, owner)
     log.push(`put ${put.scope}:${put.repository}:${put.name}`)
   },
   provideMcpSecret: async (server: string, name: string) => {
@@ -70,7 +77,7 @@ Object.defineProperty(globalThis, "window", { value: { mako: bridge }, configura
 Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => setTimeout(run, 16), cancelAnimationFrame: clearTimeout })
 const { agentAskCard } = await import("../src/state/agent-ask-cards")
 const { runChoice, wantLine } = await import("../src/lib/ask-card")
-const { answerVariables, answerSignIn, projectVariablesStore, setVariablesWriter } = await import("../src/state/project-variables")
+const { answerVariables, answerSignIn, canProvideHere, setVariablesWriter } = await import("../src/state/project-variables")
 const { answerFin, personAsks } = await import("../src/state/fin-asks")
 const { byCause, answerCause } = await import("../src/components/inbox/inbox-causes")
 const { VariablesAsk } = await import("../src/components/composer/variables-ask")
@@ -135,6 +142,16 @@ const text = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/\s+/g,
   assert.deepEqual(pressed, [CONVERSATION], "allowed, it's the surface's Bring it back")
 }
 
+const { cloudAccountStore } = await import("../src/state/cloud-account")
+function signIn(id: string, device = "computer") {
+  cloudAccountStore.set({ account: { cloud: "example.com", state: {
+    status: "signed-in", kept: "fixture", connection: "connected",
+    account: { id, name: "Example", email: "test@example.com", image: null, entitlements: ["devices"] },
+    device: { id: device, name: "Computer", kind: "desktop", platform: "linux", appVersion: null, enrolledBy: "browser", createdAt: "", lastSeenAt: "" },
+  } } })
+}
+signIn("first")
+
 // 4. Values for the project: the card's words, a secure field each, Provide waiting for every value.
 const STRIPE: VariablesProvide & { kind: "variables"; why: string } = { kind: "variables", names: ["STRIPE_KEY", "STRIPE_WEBHOOK_SECRET"], why: "Charges in the checkout tests", scope: "project", cwd: "/Users/you/mako" }
 {
@@ -144,13 +161,11 @@ const STRIPE: VariablesProvide & { kind: "variables"; why: string } = { kind: "v
   assert.equal(card.description, "Charges in the checkout tests")
   assert.deepEqual(card.choices.map((each) => each.label), ["Provide", "Not now"])
   assert.match(variablesDetail(STRIPE.names), /The agent hears only that they were provided\.$/)
-  // SAFETY: the card reads only whether the project is on here and its values' names of the folder's reading.
-  projectVariablesStore.set({ byFolder: { [STRIPE.cwd]: { folder: STRIPE.cwd, variables: [], here: false } as never } })
   const markup = html(<VariablesAsk said={[card.description]} provide={STRIPE} allow="Provide" keep="Not now" onAnswer={async () => true} />)
   assert.equal([...markup.matchAll(/<input[^>]*type="password"/g)].length, 2, "a secure field each")
   assert.deepEqual([...markup.matchAll(/data-variable="(\w+)"/g)].map((match) => match[1]), ["STRIPE_KEY", "STRIPE_WEBHOOK_SECRET"])
   assert.match(text(markup), /Charges in the checkout tests .*hears only/)
-  assert.match(markup, /from then on/, "a project not on here says its Threads here get its variables once provided")
+  assert.match(markup, /device access unchanged/, "the card explains that device access is separate")
   assert.match(markup, /<button[^>]*data-ask-send="true"[^>]*disabled=""[^>]*>Provide<\/button>/, "Provide waits for every value")
   const { variablesReady } = await import("../src/state/project-variables")
   assert.equal(variablesReady(STRIPE.names, {}), false)
@@ -158,7 +173,7 @@ const STRIPE: VariablesProvide & { kind: "variables"; why: string } = { kind: "v
   assert.equal(variablesReady(STRIPE.names, { STRIPE_KEY: "sk_test_mock_value_1", STRIPE_WEBHOOK_SECRET: "whsec_mock_value_2" }), true)
   assert.equal(variablesReady(["A"], { A: "two\nlines" }), false, "a value Settings would refuse isn't ready")
 
-  // Provide writes each value as Settings does, turns the project on here, and only then allows.
+  // Provide writes each value as Settings does and only then allows.
   log.length = 0
   const landed = await answerVariables(STRIPE, { STRIPE_KEY: "sk_test_mock_value_1", STRIPE_WEBHOOK_SECRET: "whsec_mock_value_2" }, true, async (allow) => {
     log.push(`allow ${allow}`)
@@ -166,7 +181,7 @@ const STRIPE: VariablesProvide & { kind: "variables"; why: string } = { kind: "v
     return choice(card, allow ? "allow" : "keep").choose() as Promise<boolean>
   })
   assert.equal(landed, true)
-  assert.deepEqual(log, ["write project:STRIPE_KEY", "write project:STRIPE_WEBHOOK_SECRET", "here true", "allow true"], "each value written, the project on here, then the allow")
+  assert.deepEqual(log, ["write project:STRIPE_KEY", "write project:STRIPE_WEBHOOK_SECRET", "allow true"], "no device access is granted by answering here")
   assert.deepEqual(answers.at(-1), { conversation: CONVERSATION, ask: variables.id, allow: true })
   // Not now declines and writes nothing.
   log.length = 0
@@ -175,19 +190,73 @@ const STRIPE: VariablesProvide & { kind: "variables"; why: string } = { kind: "v
   // A value missing writes nothing and allows nothing.
   log.length = 0
   assert.equal(await answerVariables(STRIPE, { STRIPE_KEY: "only one" }, true, async (allow) => (log.push(`allow ${allow}`), true)), false)
-  assert.ok(!log.includes("allow true"), "no allow without every value")
+  assert.equal(log.length, 0, "no partial write or allow without every value")
 
   // An ask that names its repository goes to the account by it; the phone writes through its own sign-in.
   log.length = 0
   here = true
-  const repository = { ...STRIPE, repository: "https://github.com/acme/mako" }
-  assert.equal(await answerVariables(repository, { STRIPE_KEY: "a", STRIPE_WEBHOOK_SECRET: "b" }, true, async () => true), true)
+  const request = { ...STRIPE, repository }
+  assert.equal(await answerVariables(request, { STRIPE_KEY: "a", STRIPE_WEBHOOK_SECRET: "b" }, true, async () => true), true)
   assert.deepEqual(log, ["put project:https://github.com/acme/mako:STRIPE_KEY", "put project:https://github.com/acme/mako:STRIPE_WEBHOOK_SECRET"], "each value goes to the account by the ask's repository")
   const phone: string[] = []
   setVariablesWriter(async (put) => void phone.push(`${put.scope}:${put.repository}:${put.name}`))
-  assert.equal(await answerVariables(repository, { STRIPE_KEY: "sk_test_mock_value_6", STRIPE_WEBHOOK_SECRET: "whsec_mock_value_7" }, true, async () => true), true)
+  assert.equal(await answerVariables(request, { STRIPE_KEY: "sk_test_mock_value_6", STRIPE_WEBHOOK_SECRET: "whsec_mock_value_7" }, true, async () => true), true)
   assert.deepEqual(phone, ["project:https://github.com/acme/mako:STRIPE_KEY", "project:https://github.com/acme/mako:STRIPE_WEBHOOK_SECRET"], "the phone writes each value to the account by the ask's repository")
   setVariablesWriter(undefined)
+}
+
+// Losing the card or its sign-in stops a batch, even if the account comes back before the reply.
+{
+  const direct = { ...STRIPE, repository }
+  const fields = { STRIPE_KEY: "one", STRIPE_WEBHOOK_SECRET: "two" }
+  const allow = async () => { log.push("allowed"); return true }
+  log.length = 0
+  assert.equal(await answerVariables(direct, fields, true, allow, () => false), false)
+  const stale = answerVariables(direct, fields, true, allow)
+  signIn("second")
+  assert.equal(await stale, false)
+  assert.equal(log.length, 0, "a change before dispatch writes nothing")
+
+  for (const route of ["desktop", "folder", "browser"]) {
+    for (const stopAt of [1, 2]) {
+      signIn("first")
+      const waiting = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const original = bridge.variablesPut
+      const write = bridge.projectVariablesWrite
+      log.length = 0
+      const sent = async () => {
+        log.push("sent")
+        if (log.length === stopAt) {
+          waiting.resolve()
+          await release.promise
+        }
+      }
+      bridge.variablesPut = sent
+      bridge.projectVariablesWrite = async (folder) => { await sent(); return { folder, variables: [], here } }
+      const stop = setVariablesWriter(route === "browser" ? sent : undefined)
+      const saving = answerVariables(route === "folder" ? STRIPE : direct, fields, true, allow)
+      await waiting.promise
+      if (route === "browser") {
+        if (stopAt === 1) setVariablesWriter(async () => { log.push("replacement") })
+        stop()
+        assert.equal(canProvideHere(direct), stopAt === 1, "only the current browser can write")
+      } else if (stopAt === 2) cloudAccountStore.set(route === "folder" ? { account: undefined } : { busy: "sign-out" })
+      else if (route === "folder") signIn("first", "other")
+      else {
+        signIn("second")
+        signIn("first")
+      }
+      release.resolve()
+      assert.equal(await saving, false)
+      assert.deepEqual(log, Array(stopAt).fill("sent"), `${route}: no further write, retry or allow`)
+      cloudAccountStore.set({ busy: undefined })
+      bridge.variablesPut = original
+      bridge.projectVariablesWrite = write
+      setVariablesWriter(undefined)
+    }
+  }
+  signIn("first")
 }
 
 // 5. An MCP server's values: the same card, kept for that server alone; one that signs in has one button and no field.
@@ -219,6 +288,10 @@ const STRIPE: VariablesProvide & { kind: "variables"; why: string } = { kind: "v
 // SAFETY: a Fin as its Apex's roster lists it, its ask in the shape `FinAsk` holds; the rows read nothing else.
 const fin = (thread: string, title: string, finAsk: Pick<FinAsk, "kind" | "id" | "options"> & Partial<FinAsk>, question: string): NativeAgent =>
   ({ nativeId: `n-${thread}`, bindingId: "b", provider: "codex", title, observedAt: 0, child: { thread, state: { kind: "blocked", on: "person", question, ask: finAsk } } }) as never
+function showAsks(...items: FinInboxItem[]) {
+  const owner = apexSnapshot()
+  applyLiveSnapshot({ ...owner, session: { ...owner.session, id: CONVERSATION }, threadId: "apex", nativeAgents: { agents: items.map(item => item.agent), limited: false } })
+}
 const inboxItem = (agent: NativeAgent): FinInboxItem => {
   const [asked] = personAsks([agent])
   assert.ok(asked, `${agent.title} asks the person`)
@@ -229,6 +302,7 @@ const inboxItem = (agent: NativeAgent): FinInboxItem => {
   assert.deepEqual(approvalWords(named), { allow: "Move to the cloud", refuse: "Keep here" }, "a Fin's ask through Mako's tools answers in its own words")
   assert.deepEqual(approvalWords({ options: [{ label: "Yes" }, { label: "No" }] }), { allow: "Allow once", refuse: "Refuse" }, "a command's approval says Allow once")
   const item = inboxItem(fin("f-dictation", "Dictation fallback", named, "Wants to move this Thread to the cloud"))
+  showAsks(item)
   const row = html(<AskRow item={item} selected onSelect={() => {}} />)
   assert.deepEqual(answersOf(row, "data-inbox-answer"), [["allow", "Move to the cloud"], ["refuse", "Keep here"]], "the Inbox answers in the ask's words")
   assert.doesNotMatch(row, /Allow once|waits on this command/, "and not as a command's approval")
@@ -308,6 +382,7 @@ const inboxItem = (agent: NativeAgent): FinInboxItem => {
   const speech: VariablesProvide = { names: ["SPEECH_API_KEY"], scope: "project", cwd: "/Users/you/mako" }
   const first = inboxItem(fin("f-1", "Dictation fallback", { kind: "approval", id: "v-1", named: true, provide: speech, options: [{ label: "Provide" }, { label: "Not now" }] }, "Wants SPEECH_API_KEY for this project"))
   const second = inboxItem(fin("f-2", "Voice notes", { kind: "approval", id: "v-2", named: true, provide: speech, options: [{ label: "Provide" }, { label: "Not now" }] }, "Wants SPEECH_API_KEY for this project"))
+  showAsks(first, second)
   const rows = byCause([first, second])
   assert.equal(rows.length, 1, "one row for the two Fins' value")
   const cause = rows[0]!

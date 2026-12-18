@@ -7,13 +7,74 @@ import { join } from "node:path"
 import { Git } from "@mako/git"
 import { FileIndexCore } from "@mako/host/contracts/file-index"
 import { FolderIndex } from "@mako/host/workspaces/file-index"
-import { FileTreeModel } from "@/state/file-tree"
+import { FileTreeModel, FileTreeModels, workspaceFiles } from "@/state/file-tree"
 
 /*
  * The Files view's index: the tree a folder at a time (folded chains, counts, Git's marks, a folder's limit), names
  * found as they're typed (ranking, narrowing, every word of a query), and the host's index of a real repository kept
  * current path by path (added, deleted, ignored, a new folder), with its text search stopping at its limit.
  */
+
+// Identical path strings on different owners never share folders or late replies.
+for (const path of ["/projects/shop", "C:\\Projects\\shop"]) {
+  const models = new FileTreeModels()
+  const held = new FileIndexCore(["before.ts"])
+  const first = workspaceFiles(path, "live:one:1")
+  let refused = false
+  first.folders = async paths => {
+    if (refused) throw new Error("Access withdrawn")
+    return held.folders(paths)
+  }
+  const model = models.of(first)
+  assert.notEqual(model, models.of(workspaceFiles(path, "live:two:1")))
+  assert.notEqual(model, models.of(workspaceFiles(path, "live:one:2")))
+  assert.notEqual(model, models.of(workspaceFiles(path)))
+  const refresh = () => new Promise<void>(done => {
+    const stop = model.subscribe(() => { stop(); done() })
+    model.refresh()
+  })
+  await refresh()
+  assert.equal(model.rows(new Set())[0]?.kind, "file")
+  refused = true
+  await refresh()
+  assert.equal(model.state.status, "failed")
+  assert.equal(model.rows(new Set()).some(row => row.kind === "file"), false)
+}
+
+// A remote model's reads go through the currently selected tab. Never let an
+// unmounted model issue a queued refresh through the next tab, even at the same path.
+{
+  const models = new FileTreeModels()
+  const source = workspaceFiles("/same", "live:one:1")
+  const model = models.of(source)
+  let calls = 0
+  const hold = Promise.withResolvers<void>()
+  source.folders = async paths => {
+    calls++
+    await hold.promise
+    return new FileIndexCore(["private.ts"]).folders(paths)
+  }
+  const close = model.subscribe(() => {})
+  model.refresh()
+  model.refresh()
+  close()
+  hold.resolve()
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(calls, 1, "no queued read in a different workspace")
+  const next = models.of(source)
+  assert.notEqual(next, model, "another visit cannot draw the preceding visit's folders")
+  source.folders = async () => {
+    calls++
+    throw new Error("This conversation is no longer shared by this device.")
+  }
+  const stop = next.subscribe(() => {})
+  next.refresh()
+  next.refresh()
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(next.state.status, "failed")
+  assert.equal(calls, 2, "a refusal retires queued refreshes")
+  stop()
+}
 
 const core = new FileIndexCore([
   "README.md",

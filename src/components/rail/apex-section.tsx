@@ -25,7 +25,7 @@ export interface ApexSlotRow {
   created: number
   /** An Apex the person made; a Thread filed in a folder before it is only its row, never a tile. */
   made: boolean
-  /** Its catalog row, for a pinned Apex's tile; a conversation's row has none and isn't pinned. */
+  /** Its catalog row, for a pinned Apex's tile; a live row without one takes a full line. */
   tileRef: ThreadRef | undefined
 }
 
@@ -36,12 +36,12 @@ const SORT_WORDS = { manual: "Manual", updated: "Updated", created: "Created" } 
  * top, then the person's folders, then the Apexes in none, each list in the sort chosen in the header's `⋯`. A pinned
  * Apex leaves its list for the grid and goes back to it, in its folder, once unpinned.
  */
-export function ApexSection<Row extends ApexSlotRow>({ rows, fold, row }: {
+export function ApexSection<Row extends ApexSlotRow>({ rows, fold, row, pinned }: {
+  pinned: readonly string[]
   rows: readonly Row[]
   fold: { byLead: ReadonlyMap<string, FoldedThread> }
   row: (row: Row) => ReactNode
 }) {
-  const pinned = usePrefs((prefs) => prefs.pinnedThreads)
   const places = usePrefs((prefs) => prefs.railApexes)
   const { tiles, arranged } = useMemo(() => {
     const { tiles, listed } = apexTiles(rows, pinned)
@@ -55,7 +55,9 @@ export function ApexSection<Row extends ApexSlotRow>({ rows, fold, row }: {
     <div data-apex-places>
       {tiles.length ? (
         <div data-apex-tiles className="grid grid-cols-[repeat(auto-fill,minmax(76px,1fr))] pb-1">
-          {tiles.map((each) => <ApexTile key={each.key} threadRef={each.tileRef!} folded={fold.byLead.get(each.key)} />)}
+          {tiles.map((each) => each.tileRef
+            ? <ApexTile key={each.key} threadRef={each.tileRef} folded={fold.byLead.get(each.key)} />
+            : <div key={each.key} className="col-span-full">{row(each)}</div>)}
         </div>
       ) : null}
       {arranged.folders.map(({ folder, rows: inside }, index) => (
@@ -99,7 +101,6 @@ export function ApexesMenu() {
 
 /** The folder's glyph, which gives way to the fold's chevron under the pointer, as a project's avatar does. */
 const MARK_HIDES = "transition-opacity duration-100 group-hover/folder:opacity-0 group-focus-visible/folder:opacity-0 [.rail-folder:has(:focus-visible)_&]:opacity-0"
-const ACTIONS = "pointer-events-none absolute inset-y-0 right-0 flex items-center pl-4 pr-0.5 opacity-0 transition-opacity duration-100 group-hover/folder:pointer-events-auto group-hover/folder:opacity-100 [.rail-folder:has(:focus-visible)_&]:pointer-events-auto [.rail-folder:has(:focus-visible)_&]:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100"
 
 /**
  * One of the person's folders of Apexes, in a project folder's row language: a 28 px header, its name in medium, its
@@ -200,7 +201,7 @@ function ApexFolderSection({ folder, threads, first, last, children }: { folder:
         </button>
       )}
       {editing ? null : (
-        <span data-tip-quiet className={cn("rail-row-actions", ACTIONS)}>
+        <span data-tip-quiet className="rail-row-actions absolute inset-y-0 right-0 flex items-center pl-4 pr-0.5 transition-opacity duration-100">
           <MenuOnDemand
             trigger={
               <button type="button" aria-label={`Actions for ${folder.name}`} className="pressable flex size-6 shrink-0 items-center justify-center text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-foreground data-[state=open]:bg-fill-hover data-[state=open]:text-foreground">

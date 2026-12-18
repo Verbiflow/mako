@@ -1,5 +1,5 @@
 import { z } from "zod"
-import type { AccountUsage, ResetCreditOutcome, UsageBalance, UsageResetCredits, UsageWindow } from "../../contracts/accounts.js"
+import type { AccountUsage, ResetCreditOption, ResetCreditOutcome, UsageBalance, UsageResetCredits, UsageWindow } from "../../contracts/accounts.js"
 import type { JsonValue } from "../../contracts/json.js"
 import { orderWindows } from "../../contracts/account-usage.js"
 
@@ -36,8 +36,12 @@ const ReadSchema = z.lazy(() => z.object({
   rateLimitResetCredits: z.object({
     availableCount: z.number(),
     credits: z.array(z.object({
+      id: z.string().nullish(),
+      resetType: z.string().nullish(),
       status: z.string(),
       expiresAt: z.number().nullish(),
+      title: z.string().nullish(),
+      description: z.string().nullish(),
     })).nullish(),
   }).nullish(),
 }))
@@ -72,16 +76,38 @@ function credits(snapshot: Snapshot): UsageBalance | null {
   if (!credit?.hasCredits || credit.unlimited) return null
   const remaining = Number(credit.balance)
   return Number.isFinite(remaining) && remaining > 0
-    ? { label: "Credits", remaining, unit: "credits" }
+    ? { label: "Credits", remaining, unit: "credits", prepaid: true }
     : null
 }
 
+/**
+ * Codex's resets as kinds: each `resetType` is one, spent by its credit expiring soonest. Every type Codex grants today
+ * (`codexRateLimits`, "Full reset") empties every window, so a type Mako doesn't know is read as one too.
+ */
 function resetCredits(value: z.infer<typeof ReadSchema>["rateLimitResetCredits"]): UsageResetCredits | undefined {
-  if (!value || value.availableCount <= 0) return undefined
-  const expiries = (value.credits ?? [])
-    .filter((credit) => credit.status === "available" && credit.expiresAt)
-    .map((credit) => (credit.expiresAt ?? 0) * 1000)
-  return { available: value.availableCount, expiresAt: expiries.length ? Math.min(...expiries) : null }
+  if (!value) return undefined
+  // None left is said, so the reading that spent the last one never keeps an earlier reading's.
+  if (value.availableCount <= 0) return { available: 0, expiresAt: null }
+  const available = (value.credits ?? []).filter((credit) => credit.status === "available")
+  const expiries = available.filter((credit) => credit.expiresAt).map((credit) => (credit.expiresAt ?? 0) * 1000)
+  const byType = new Map<string, typeof available>()
+  for (const credit of available) if (credit.id) byType.set(credit.resetType ?? "", [...byType.get(credit.resetType ?? "") ?? [], credit])
+  const options = [...byType.values()].map((credits): ResetCreditOption => {
+    const soonest = [...credits].sort((a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity))[0]!
+    return {
+      id: soonest.id!,
+      kind: "full",
+      label: soonest.title?.trim() || "Full reset",
+      ...soonest.description?.trim() && { description: soonest.description.trim() },
+      available: credits.length,
+      expiresAt: soonest.expiresAt ? soonest.expiresAt * 1000 : null,
+    }
+  })
+  return {
+    available: value.availableCount,
+    expiresAt: expiries.length ? Math.min(...expiries) : null,
+    ...options.length > 0 && { options },
+  }
 }
 
 /** `account/rateLimits/read`'s result as the account's whole reading. */

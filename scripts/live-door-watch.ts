@@ -9,7 +9,7 @@ import type { MakoBridge } from "@mako/host/contracts/renderer-bridge"
  * through the door (`receiveLive`).
  */
 export const WINDOW_OWN = new Set<string>([
-  "draftKey", "sending", "canceling", "failureSeen", "pendingPrompts", "queued", "hiddenUserPrompt", "replyBindingId",
+  "draftKey", "sending", "canceling", "stop", "failureSeen", "pendingPrompts", "queued", "hiddenUserPrompt", "replyBindingId",
   "threadPath", "title", "updatedAt", "hydrated", "projection", "behind", "blocks", "history", "base", "baseCoveredBlocks",
   "releasedTurns",
 ])

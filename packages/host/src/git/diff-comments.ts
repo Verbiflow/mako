@@ -12,6 +12,7 @@ import {
   DIFF_COMMENT_REPLIES,
   DIFF_COMMENTS_KEPT,
   DiffCommentAnchorSchema,
+  afterDelivery,
   diffCommentOrder,
   DiffCommentOwnerSchema,
   DiffCommentSchema,
@@ -67,8 +68,13 @@ export class DiffComments {
       return this.list(owner)
     }
     if (change.op === "add") await this.add(owner, change.anchor, change.body, PERSON, change.id)
-    else if (change.op === "edit") await this.#edit(owner, change.id, (comment) => ({ ...comment, body: body(change.body) }))
-    else if (change.op === "remove") {
+    else if (change.op === "edit") await this.#edit(owner, change.id, (comment) => ({ ...comment, body: body(change.body), editId: change.editId ?? randomUUID() }))
+    else if (change.op === "delivered") {
+      await this.#change(owner, (comments) => {
+        const kept = afterDelivery(comments, change.notes)
+        return kept.length === comments.length ? undefined : kept
+      })
+    } else if (change.op === "remove") {
       const ids = new Set(change.ids)
       await this.#change(owner, (comments) => (comments.some((comment) => ids.has(comment.id)) ? comments.filter((comment) => !ids.has(comment.id)) : undefined))
     } else if (change.op === "resolve") await this.resolve(owner, change.id, PERSON, change.reply)

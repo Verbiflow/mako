@@ -1,3 +1,4 @@
+import { shellCommand } from "@mako/host/base/shell-command"
 /**
  * How the host finds and starts programs and ends their trees, on every platform it runs on, with Windows' own cases
  * where the runner is Windows: PATHEXT and any-case `Path` (`base/executable.ts`), npm `.cmd` shims run as Node on
@@ -8,6 +9,8 @@
  */
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
+import { once } from "node:events"
+import { createInterface } from "node:readline"
 import { realpathSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -19,6 +22,7 @@ import { hostSpawn, hostSpawnTree, ranInJob } from "@mako/host/base/host-command
 import { isLaunchedProgram } from "@mako/host/base/process-liveness"
 import { windowsHelper } from "@mako/host/base/windows-helper"
 import { processTreeAlive, signalProcessTree } from "@mako/host/base/process-tree"
+import { windowsHelper } from "@mako/host/base/windows-helper"
 import { BatchLaunchError, cmdArgument, npmShimScript, windowsLaunch } from "@mako/host/base/windows-launch"
 
 const windows = process.platform === "win32"
@@ -60,13 +64,36 @@ try {
   assert.throws(() => windowsLaunch("grok.cmd", [], {}, "node"), BatchLaunchError, "a bare batch file is refused")
   for (const word of ["two\nlines", "carriage\rreturn", "nul\0byte"])
     assert.throws(() => windowsLaunch("C:\\tools\\grok.cmd", ["fine", word], { ComSpec: "C:\\Windows\\System32\\cmd.exe" }, "node"), BatchLaunchError, `${JSON.stringify(word)} is refused`)
+  const command = '"C:\\Program Files\\tool.exe" "one & two!"'
+  const shell = shellCommand(command, true)
+  assert.equal(shell.windowsVerbatimArguments, true)
+  assert.deepEqual(shell.args, ["/d", "/v:off", "/s", "/c", `"${command}"`])
   const batch = windowsLaunch("C:\\tools\\grok.cmd", ["a"], { ComSpec: "cmd.exe" }, "node")
   assert.deepEqual(batch.args.slice(0, 4), ["/d", "/v:off", "/s", "/c"])
   assert.match(batch.file, /^[A-Za-z]:\\.*cmd\.exe$/i, "a relative ComSpec is never run: the system's cmd.exe by its whole path")
   console.log("ok   command names, npm shims and cmd.exe quoting")
 
   if (windows) {
-    const bin = join(scratch, "bin")
+    // Only a successful registration prints ready. No interface or route needs to change for this check.
+    const helper = windowsHelper()
+    assert.ok(helper, "the Windows helper was built")
+    const monitor = hostSpawn(helper, ["watch-network"], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true })
+    const lines = createInterface({ input: monitor.stdout })
+    const ready = Promise.withResolvers<void>()
+    lines.on("line", (line) => { if (line === "ready") ready.resolve() })
+    const closed = once(monitor, "close", { signal: AbortSignal.timeout(10_000) })
+    try {
+      await Promise.race([ready.promise, closed.then(() => assert.fail("network listener exited before registration"))])
+      assert.equal(await Promise.race([closed, delay(250, "listening")]), "listening", "the listener stays alive with stdin open")
+      monitor.stdin.end()
+      assert.deepEqual(await closed, [0, null], "the listener unregisters and exits successfully on EOF")
+      console.log("ok   the network listener stays until its host closes stdin")
+    } finally {
+      lines.close()
+      if (monitor.exitCode === null && monitor.signalCode === null) monitor.kill()
+    }
+
+    const bin = join(scratch, "program files")
     await mkdir(join(bin, "node_modules", "echo"), { recursive: true })
     // A script that prints the words it was given, as JSON: what each launch below must hand it unchanged.
     const echo = join(bin, "node_modules", "echo", "echo.mjs")

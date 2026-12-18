@@ -31,7 +31,8 @@ import type { NativeRoutingCapability, RoutedThread } from "../contracts/native-
 import type { CallThread } from "../contracts/native-calls.js"
 import type { ModelRouteAdapter } from "./model-routes.js"
 import type { AccountContinuation } from "../contracts/several-accounts.js"
-import { MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER } from "../contracts/mcp-reach.js"
+import type { ToolDelivery } from "./tool-delivery.js"
+import { conversationServer, MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER } from "../contracts/mcp-reach.js"
 import { LaunchEnvironmentCapabilitySchema, NativeIdentityCapabilitySchema, NativeExclusionCapabilitySchema, type LaunchEnvironmentCapability, type NativeIdentityCapability, type NativeExclusionCapability } from "../contracts/execution-context.js"
 import { NativePromptIdentityCapabilitySchema, type NativePromptIdentityCapability } from "../contracts/native-prompt-identity.js"
 
@@ -239,6 +240,16 @@ export type ContextBreakdownCapability =
   | DriverAbsent
 
 /**
+ * What the model saw in a turn (`contracts/model-trace.ts`), read from the harness's own record of a session:
+ * `recorded` reads the file at a session's path into its turns; `unknowable` says what the record never holds, each
+ * a sentence. An absent one says why there's nothing to read. `harnesses/model-trace.ts` picks the turn and hides,
+ * scrubs and cuts what it found.
+ */
+export type ModelTraceCapability =
+  | { kind: "recorded"; via: string; unknowable: readonly string[]; read(path: string): Promise<import("./model-trace.js").RecordedTurns> }
+  | (DriverAbsent & { unknowable: readonly string[] })
+
+/**
  * A goal command as a driver receives it. `replacing`: an unfinished goal is
  * set already. `from`: the status a resumed goal stands at, with the objective
  * for a harness that has to be told it again.
@@ -354,7 +365,7 @@ export function conversationServers(tools: ConversationTools): Array<{ name: str
   const servers = [{ name: MAKO_COMPUTER_SERVER, url: tools.computerUrl }]
   if (tools.makoUrl) servers.push({ name: MAKO_THREAD_SERVER, url: tools.makoUrl })
   // The servers on Mako's list that name secrets: every adapter hands them over as it hands Mako's own.
-  if (tools.servers) servers.push(...tools.servers)
+  if (tools.servers) servers.push(...tools.servers.filter(server => !conversationServer(server.name)))
   return servers
 }
 
@@ -439,15 +450,15 @@ type LaunchWording = Pick<ProviderStartOptions, "conversationTools" | "primer" |
  * The layer's instruction blocks for one launch. The `routes` and `policy`
  * blocks when the primer is on. Only how media is shown when it's off.
  */
-export function launchBlocks(options: LaunchWording): InstructionBlock[] {
-  if (!options.conversationTools?.makoUrl) return []
+export function launchBlocks(options: LaunchWording, delivery?: ToolDelivery): InstructionBlock[] {
+  if (!options.conversationTools?.makoUrl || (delivery && delivery.thread !== "offered")) return []
   if (options.primer === false) return [{ id: "show-media", text: SHOW_MEDIA_LINE }]
   const recipe = options.threadEnvironment?.recipe ?? options.nativeCalls?.().recipe
   return primerBlocks({
     role: options.nativeRouting?.().role ?? "thread",
     // A committed recipe waiting for approval isn't "no recipe": the guide would only set up another in its place.
     noRecipe: recipe?.kind === "none" && !("unapproved" in recipe && recipe.unapproved),
-    computer: true,
+    computer: !delivery || delivery.computer === "offered",
   })
 }
 
@@ -580,6 +591,8 @@ export interface ProviderLiveDriver extends ProviderCapability {
    */
   accountContinuation: AccountContinuation
   contextBreakdown: ContextBreakdownCapability
+  /** What the model saw in a turn, read from the session's record, or why it can't be. */
+  modelTrace: ModelTraceCapability
   /** How a prompt's images and files reach the agent. */
   attachments: AttachmentCapability
   compaction: ProviderCompaction
@@ -769,6 +782,8 @@ function declaredTexts(driver: ProviderLiveDriver): [string, string][] {
     ["side questions", text(sideQuestions)], ["prompt suggestions", text(promptSuggestions)], ["review", text(review)], ["mode switching", text(modeSwitching)],
   ]
   if (resume.kind === "native") texts.push(["idle wake", resume.wake])
+  // A trace says what its harness keeps from Mako, readable or not: an empty list would read as "nothing hidden".
+  if (driver.modelTrace) texts.push(["model trace", text(driver.modelTrace)], ["model trace's unknowns", driver.modelTrace.unknowable.join(" ")])
   if (steering.kind === "supported") texts.push(["steering's hearing", steering.hears])
   const continuation = driver.accountContinuation
   texts.push(["account continuation", continuation ? continuation.kind === "resumes" ? continuation.via : continuation.reason : ""])

@@ -17,6 +17,7 @@ import type { DeskApp } from "@mako/host/workspaces/environment-tools"
 import type { ThreadAppView } from "@mako/host/contracts/thread-app"
 import { REMOTE_APP_LEASE_MS, RemoteAppDemandSchema } from "@mako/host/contracts/remote-app"
 import { ViewRefetch, type RefetchClock } from "../src/lib/view-refetch"
+import { cloudHold, releaseCloud } from "../src/state/cloud-recovery"
 import { RemoteAppViews } from "../src/web-client/app-views"
 import { Gateway } from "../src/web-client/gateway"
 import { WebConversations } from "../src/web-client/conversations"
@@ -82,11 +83,13 @@ let lastView = ""
 let oldOwner = false
 let lose = 0
 let asleep = false
+let recovery = false
 let calls = 0
 mock.method(webGateway.session, "call", (operation: Operation) => {
   calls++
   assert.equal(operation.passive, true, "snapshots and demand controls neither wake a cloud owner nor count as person activity")
   if (lose > 0) { lose--; return Promise.resolve({ v: operation.v, id: operation.id, ok: false, problem: problem("unavailable", "A lost reply", operation.correlationId, "unknown") }) }
+  if (recovery) return Promise.resolve({ v: operation.v, id: operation.id, ok: false, problem: problem("owner-unavailable", "Recovery", operation.correlationId, "not-applied", { status: 409 }) })
   if (asleep) return Promise.resolve({ v: operation.v, id: operation.id, ok: false, problem: problem("owner-unavailable", "Its machine is asleep", operation.correlationId, "not-applied") })
   const call = fromHostOperation(operation)
   if (call.kind === "call" && call.channel === "mako:conversation-app-demand") {
@@ -209,6 +212,19 @@ const stopSleeping = sleeping.watch(conversation, cloud, "/fixture/app")
 await clock.tick(0)
 assert.equal(appsStore.get().apps.get(appKey(cloud, "/fixture/app"))?.asleep, true, "a confirmed sleeping owner retains the existing passive preview state")
 stopSleeping(); sleeping.close(); sleepingReads.dispose(); await settle(); asleep = false
+
+recovery = true
+const heldReads = new ViewRefetch(clock)
+const heldViews = new RemoteAppViews(client, heldReads, clock)
+const beforeHold = calls
+const stopHeld = heldViews.watch(conversation, cloud, "/fixture/held")
+await clock.tick(120_000)
+assert.equal(cloudHold(conversation), "held")
+assert.equal(calls, beforeHold + 1, "a passive recovery hold ends polling and renewal, even before unmount")
+assert.equal(appsStore.get().apps.has(appKey(cloud, "/fixture/held")), false, "recovery is never shown as asleep")
+stopHeld(); heldViews.close(); heldReads.dispose(); await settle()
+releaseCloud(conversation)
+recovery = false
 
 const closingReads = new ViewRefetch(clock)
 const closingViews = new RemoteAppViews(client, closingReads, clock)

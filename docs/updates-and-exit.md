@@ -13,6 +13,10 @@ client (on a Mac, to the menu bar); explicit Stop closes managed agents and hold
 Do not close a window with failed draft persistence or interpret a missing
 acknowledgement as consent.
 
+Before waiting for host calls to finish, shutdown cancels worktree storage scans.
+A scan stops during the directory walk or between repository reads. A partial
+report can never authorize cleanup or hold the installer open for the remaining checkouts.
+
 Restart Mako sits in the app menu (Mako › Restart Mako, the `app.restart` app command), the menu bar item and the
 command palette. It restarts the host with the windows (`mako:relaunch`, the lifecycle's `restart`), waiting for
 agents as Install once agents finish does. Before 2026-12-10 the palette was the only way to restart it.
@@ -47,9 +51,10 @@ steering and device follow whenever the app is closed):
 - **The Dock icon** goes with the last window and comes back with the next. A Dock icon with no window reads as an
   app still open, which is just what Quit said it wasn't; menu bar apps hide theirs the same way, and the menu bar
   item is where Mako went. Launching Mako again, or Open Mako, brings a window and the Dock icon back.
-- **Leaving with no window**: when the host stops answering while only the menu bar is open (an automatic install,
-  a quit or restart asked from elsewhere), the desktop leaves too, relaunching for a restart, so an install never
-  waits on it; a system quit (logging out) quits without asking.
+- **Leaving with no window**. The menu bar follows an orderly host shutdown, relaunching for a restart. The last
+  lifecycle reply includes cancellations. A missed read while the desktop connection is still open leaves the
+  desktop running. If the connection breaks and the lifecycle read fails, the menu bar can bring back the
+  default host. A pending quit, restart or install takes precedence. A system quit (logging out) quits without asking.
 
 `scripts/prove-menu-bar.ts` runs it on a packaged scratch app: two turns at work, Quit to the menu bar, Quit Mako
 Completely, and the next start continuing both. `MAKO_MENU_BAR_PROOF` names a file whose `open` or `open-alt` opens
@@ -58,6 +63,93 @@ the pointer.
 
 Windows keeps its own behaviour: closing the last window closes the client and the host stays. A desktop started
 with `--background` (the packaged tests, `test-packaged-startup.mjs`) has no menu bar item, and Quit ends it as before.
+
+### Recovering the desktop host
+
+On Windows the installed app starts hidden at sign-in unless disabled in Startup apps (see [Windows](windows.md)).
+On macOS the desktop can open through the person's Login Items. Mako does not register the desktop there.
+A running desktop can recover its host. After the desktop itself exits, the next launch attaches to the existing
+host or starts one if absent. The independent sync service does not provide a desktop connection.
+
+Windows on the same desktop share an overlapping host launch and key exchange. Each window then opens its own
+event stream. The first attempt follows a drop by 500 ms. Repeated failed starts and hosts that answer and then
+immediately die back off from 2 seconds to 30 seconds. After 30 seconds connected, the next drop again gets the
+fast first attempt. **Try now** joins a pending launch or starts the next attempt immediately. The menu bar uses
+the same retry policy with no windows open. Development and named profiles can stop when idle. The separate
+agent views app never starts a host.
+
+`npm run test:window-boot` includes an eight-window crash benchmark with a simulated clock. The desktop channel
+test exercises interrupted and orderly closes over a socket. Neither test changes system login settings.
+
+### Choosing an update on Windows
+
+A **Development checkout** can serve compiled files through Electron with `MAKO_PROD=1`. It has no
+installer feed. For the default profile on Windows, open Settings > Maintenance > Updates. Use **View commits**
+to choose a revision you trust, then **Review and build**. Compare the full commit ID in the Windows dialog
+with the one you reviewed. Cancel if it differs. This runs unsigned source. Git, Node.js 24 with npm,
+network access and room for a separate checkout and its dependencies are required.
+
+The desktop reads main from the public HTTPS URL, with redirects off. It shows the current revision and a
+sample of the paths that will stay in your checkout. After approval it clones into a new private folder under
+`%LOCALAPPDATA%`. It compares the commit before checkout and refuses a moved branch. It installs the locked
+dependencies with install scripts off, builds, checks the Electron entry point in Node mode and records a
+digest of the executable and key output files. The build environment excludes the launcher's credentials,
+Git configuration and npm settings. A failed build never switches the app.
+
+**Open build** shows the new checkout. **Switch when idle** asks again, then requests a normal restart.
+Save terminal work first. **Cancel restart** withdraws a waiting restart. The host waits for work and draft
+acknowledgements. The desktop checks the revision, clean tree and digest again before relaunching the new
+Electron executable with the default profile and current launch environment. If that check fails, the original
+checkout reopens. This checks startup files, not the health of a running replacement. If it fails to start,
+reopen the old launcher yourself. No pin or login item changes. A `launch.json` beside the new checkout records
+both executable paths, arguments, the profile name and the revision. It contains no environment values. The
+desktop never reads launch instructions back from a file. Keep the build folder for as long as you use it.
+
+The optional `defaultCheckout` host hint requires a compiled checkout using the default profile and data root.
+Older clients ignore the hint. The new `mako:checkout-update` call stays inside one desktop build and only
+accepts state, build or switch. The host, gateway and remote update actions cannot request the build. The
+existing restart protocol handles the handoff, so no cross-build protocol changes.
+
+#### Manual rebuild and rollback
+
+On a development server or a custom profile, or if the automatic steps are unavailable, expand
+**Manual rebuild and rollback**. **Open checkout** shows the current source. **Copy rebuild steps** keeps the
+instructions available through quit. Run one command at a time in PowerShell and stop at any failure.
+
+1. Save the current launcher's command, environment and folder. Check `git status` in the old checkout.
+   Back up local work, including staged and untracked files. Leave this checkout and its build intact.
+2. In a new empty folder outside the old checkout, run
+   `git clone --branch main --single-branch https://github.com/Verbiflow/mako.git mako-next`.
+   In `mako-next`, match `git rev-parse HEAD` to the revision you trust in
+   [the project's history](https://github.com/Verbiflow/mako/commits/main/). If it differs, stop.
+   Review any local edits you want to carry over and reconcile them in the new folder only.
+3. With Node.js 24, run `npm.cmd ci --ignore-scripts` in the new folder, then `npm.cmd run build`.
+   Run `node -p "require('electron')"` there and verify the Electron path before quitting the old app.
+   A failed build leaves the old app running.
+4. Save terminal work. In Settings use **Quit when idle**. This asks the lifecycle to wait for work and
+   save drafts before ending the host and its windows. **Cancel quit** withdraws a waiting request.
+   Closing a window alone can leave the Windows host running. If quit fails, resolve it before continuing.
+5. After exit, use the original launch environment from `mako-next`. A compiled default-profile checkout
+   can start with `.\node_modules\.bin\electron.cmd . --mako-prod`. A named profile, custom data root
+   or dev server needs its original launcher pointed at the new folder. In particular, `npm run desktop`
+   normally uses the separate `dev` profile. Keep any custom service configuration in your launcher.
+6. Confirm the expected Threads and checkout path before updating shortcuts. If the new build fails,
+   quit it completely if running, then use the original launcher in the old folder. This rolls back the
+   application files only. It does not undo changes the newer build made to profile data.
+
+#### Installers
+
+An **Unsigned installation** needs a newer installer from the same trusted source. For the project's
+[Windows x64 builds](https://github.com/Verbiflow/mako/actions/workflows/windows-release.yml?query=branch%3Amain),
+sign in to GitHub and select a successful main run for the desired commit. Download and extract its
+`Mako-Windows-x64-…` artifact. Check `Get-FileHash .\Mako-Setup-x64.exe -Algorithm SHA256` against
+`SHA256SUMS-windows.txt` before running the installer. A matching checksum checks the download. The artifact
+is still unsigned and expires. A successful build does not publish a release.
+
+Only a signed **Release installation** uses the public desktop updater. A Mac release alone supplies no Windows
+installer or `latest.yml`. A locally signed Mac has its own checkout builder.
+
+### Local builds
 
 Settings > Updates and the command palette share the same state actions.
 Local builds use an explicitly selected trusted checkout and a private copy with
@@ -71,32 +163,14 @@ fixture; pass the checkout path to verify real dependencies, or `-- --app <app>`
 to check signed-bundle staging. `npm run test:settings-build -- <checkout>` runs
 the complete Settings build service against a private profile without installing
 (`-- --from upstream|checkout` picks the source; it prints each step's time).
-They preserve npm security configuration, run the update's checks, and verify
-the existing signing identity. The checks are `UPDATE_CHECKS`
-(`application/local-update-checks.ts`): `build` alone, then `test:application`
-and `test:renderer-assets` together, then `test:update-performance` alone,
-only what protects the install; lint, typecheck and the whole performance
-suite gate every change in CI instead. They run through `runUpdateChecks`, in
-the environment `updateEnvironment` builds from the few variables
-`updaterInherited` lets through, and CI's `update-checks` job (macOS,
-`scripts/ci-update-checks.ts`) runs that same function in that same
-environment: an update once failed three times on a test that broke only
-under the updater's verdict variable, which nothing at review set. Add a
-variable the updater sets there, never in a check alone. So a commit whose push
-to the default branch passed whole, `update-checks` among it, has passed all of
-this already, and an update of it (`from` upstream, clean by construction) runs
-the compile and `test:update-machine` alone (`application/local-update-ci.ts`):
-a real host and this Mac's Electron, every step of it among `checks`, about 10 s
-against 4 to 9 minutes. The performance check took 80 to 88% of `checking`, at
-load 26 once. It found two real problems: drift over a baseline (Devin's saved
-open), which `update-checks` now trips at the commit that causes it, on a quiet
-runner; and a hotspot (`startsWith` over resent output) behind a failure that
-hung on process-to-process timing, so a reading that was partly luck. The newest
-run of the commit's push decides, and GitHub says which branch is the default,
-as a local `origin/HEAD` can be stale. No answer runs every check: a run still
-going, a reading that disagrees with itself, no `gh`, a remote that isn't GitHub,
-a commit from before `test:update-machine`. A build of the checkout never asks.
-`test:settings-build -- --ci-passed` rehearses a commit CI passed. A failed build says
+Manual and automatic builds from either source follow four steps in Settings.
+Prepare makes the private copy and installs missing dependencies, preserving npm
+security configuration. Build runs `npm run build`. Package makes the app and
+Verify checks the bundle and its signing identity. Local updates never query CI
+or run test suites or benchmarks. Developers can run the suites separately
+with `scripts/ci-update-checks.ts`.
+
+A failed build says
 whose it is (`local-update-failures.ts`: the code, the Mac, or the checkout),
 what to do next, and the failing command's last lines apart; each step's time
 is logged (`build ready`, `build failed`) and carried on the ready build. Public
@@ -193,6 +267,10 @@ names each and fails when one arrives or leaves.
 
 ### Building and installing by itself
 
+Shutdown stops both the lifecycle timer and automatic update checks before the
+work store closes. A late idle reading cannot start an install. The menu bar can
+close while recovering from a lost host, so its last refresh leaves the tray alone.
+
 A locally signed install keeps itself current with no step of the person's (approved 2026-12-09:
 "auto build + install when idle"). `application/local-auto-updates.ts` drives Settings' own builder
 (`LocalUpdates`) and the lifecycle; Settings › Maintenance shows it under "Builds and installs itself when
@@ -210,18 +288,24 @@ agents are quiet", with its switch (on unless the person turns it off, kept in `
   build of the person's own commits on top of main isn't replaced until main moves past it. It doesn't build
   while the Mac's memory is under pressure (it looks again in 15 minutes), while a build runs, while the
   person's own ready build waits for them, or while an install, quit or restart they asked for is pending.
+- **A newer upstream first.** A build of its own that waits to install keeps looking about hourly. When the upstream
+  has a commit it lacks (`LocalUpdates.readyHas`), the look builds the newest upstream in its place, the same clean way,
+  so a change merged while the build waited, a harness bump above all, arrives in one install instead of two. On
+  2026-12-11 a build of main from just before the Codex 0.177.1 bump waited for quiet; the bump would have come only
+  with the build after it installed, an hour or two later, and the person built it by hand. It never replaces a build
+  while it installs or an install, quit or restart is pending (read again just before it starts), never starts while a
+  build runs (that one finishes, and the next look starts from the newest), and never touches a build the person made.
+  The replacement waits for quiet as any does, but its safe point counts from when the first of them began waiting, so
+  a main that moves every hour can't keep a busy Mac from installing. A replacement that fails leaves no build waiting:
+  the running app is unchanged, and the failure is retried as any is.
 - **How heavy.** One build at a time, as every local build. Its steps run at niceness 10
-  (`AUTOMATIC_BUILD_NICENESS`, `GroupRunOptions.niceness`, inherited by everything a step starts), except the
-  performance check, which times code and runs at the host's own priority. A commit CI passed on GitHub runs
-  only the compile and `test:update-machine` (above). On 2026-12-09, a proof's automatic build of main on an
-  M-series Mac took about two minutes with its checks stubbed out (copy 22 s, compile 19 s, package 80 s); the
-  compile's largest process peaked at about 2 GB resident, packaging's at about 1 GB. A real build adds its
-  checks' time.
+  (`AUTOMATIC_BUILD_NICENESS`, `GroupRunOptions.niceness`, inherited by everything a step starts). That is niceness 10, not 10 nicer than
+  Mako (`niceIncrement`): a Mako started at a negative niceness, as CI's macOS runner starts its jobs at -10, would
+  otherwise build ahead of the person's own apps. A Mako already nicer than 10 builds at its own niceness.
 - **When it installs.** Once built, it waits for quiet and reads it every 30 seconds: no work the lifecycle
   counts (turns, queued replies, native runs, a build) for 10 minutes, nobody at the Mac for 2 minutes (its
   HID idle time, `macIdleSeconds`, the same reading that keeps a notice from buzzing the phone beside the
-  Mac), the next release's harness builds in place (`fetchNextBuilds`, below), and the performance check
-  settled. A turn, during the build or after it, restarts the 10 minutes, counted from the first reading that
+  Mac), and the next release's harness builds in place (`fetchNextBuilds`, below). A turn, during the build or after it, restarts the 10 minutes, counted from the first reading that
   finds it ended (never from the last that saw it, a whole reading earlier); the build itself doesn't count.
   Then it asks the lifecycle to install once work ends
   (`wait`, `install`), the same path as Install once agents finish, so it never stops a turn; the windows save
@@ -265,7 +349,7 @@ stages beside it, replaces it and starts it directly with the installer's enviro
 skips the TCC grant reset the person's app shares by bundle id; `MAKO_AUTO_UPDATE_TIMING` (JSON of
 `AutoUpdateTiming` fields) shortens the waits. `scripts/test-local-auto-updates.ts` (in `test:update-source`)
 covers the schedule, each wait, the backoff and the switch, and builds a dirty checkout's upstream end to end
-with Settings' builder: the checks run in the clean copy, nice, the dirty files absent. It also has one Mac's
+with Settings' builder: only the compile runs before packaging, at low priority in the clean copy. It also has one Mac's
 `DeviceFollow` ask another's automatic update through `placeUpdate` and `placeUpdateState`: built now, Updating…
 while it builds and waits, installed only once quiet, current after it reopens on the new build.
 `scripts/prove-local-auto-update.ts` drives the scratch app end to end. It strips what the launching shell

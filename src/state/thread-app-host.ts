@@ -1,3 +1,5 @@
+import { cloudHold, holdCloud } from "./cloud-recovery"
+import { store as session } from "./session"
 import { appOutputReader } from "./thread-app-output"
 import { toast } from "sonner"
 import { getMako } from "@/lib/bridge"
@@ -34,6 +36,7 @@ export function installHostThreadApp(): void {
   let markWatchers = 0
   let roomWatchers = 0
   let marks: RefetchLease | undefined
+  const ownerOf = (cwd: string) => session.get().meta?.cwd === cwd ? session.get().elsewhere : undefined
   const aim = (cwd: string) => targetOf(threadAppStore.get(), cwd)
   const refresh = (cwd: string) => watched.get(cwd)?.lease?.refresh({ immediate: true, invalidate: true })
 
@@ -51,10 +54,16 @@ export function installHostThreadApp(): void {
         return busy(view) ? owner.appFollowing() ? 2_000 : BUSY_MS : SETTLED_MS
       },
       read: async (current) => {
+        const conversation = ownerOf(cwd)
+        if (conversation && cloudHold(conversation)) return
         let view: ThreadAppView
         try { view = await mako.threadApp(cwd, target) }
-        catch (error) { if (current()) putThreadApp(cwd, undefined); throw error }
-        if (!current() || target !== aim(cwd)) return
+        catch (error) {
+          if (!current() || conversation !== ownerOf(cwd) || (conversation && holdCloud(conversation, { error }))) return
+          putThreadApp(cwd, undefined)
+          throw error
+        }
+        if (!current() || target !== aim(cwd) || conversation !== ownerOf(cwd)) return
         const expected = entry.expected
         if (expected && view.kind === "ready") {
           if (Date.now() < expected.until && expected.from.includes(view.phase)) view = { ...view, phase: expected.to }

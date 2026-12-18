@@ -256,6 +256,82 @@ Several Threads now work in one place: a split Thread's siblings, a fork, a `+` 
 - **Moves** are per Thread, as now. The place chip offers them; no control moves a Session.
 - **Fins** are Threads with a parent edge, as now. Opening one opens a tab with its crumb ("Apex › Fin").
 
+## Thread names on another computer
+
+The owner publishes the Thread name in `threadTitle` on each Session in the account list. It can be a person's
+rename, a name given at creation, an automatically generated title or the first Session's fallback. The Session's
+own `title` stays separate. A rename changes the listing even if no Session revision changes. Clearing a name
+publishes the fallback again.
+
+For a Session with a journal, the owner's rail takes the fallback from that journal, including after the
+Session closes. The catalog can have a longer preview of the prompt or an older title from before a harness
+switch. Both the Thread and Session IDs must match for the journal to name a catalog row. A late catalog
+refresh or a partial list of native files then leaves the name the same on both computers.
+
+The receiving desk indexes those names by Thread ID alongside the live list. Opening a reading copy keeps the
+listed name. Reconnecting refreshes it, and removing the listing drops it. There is no second copy in the local
+Thread store and no name request per row. The rail, its filter, a lone tab, the palette and notifications read
+the same name. A local window's older path rename can stand in for a generated name until imported. A stored
+explicit name takes precedence over that override.
+
+A harness switch keeps the Thread ID. Tabs for several Sessions of one Apex keep their individual labels.
+A Fin keeps its own name and a fork has its own ID. The palette opens a listed conversation by its identity,
+so equal titles on unrelated Threads stay distinct.
+
+### Finding a transcript after a rename
+
+Press Enter or move out of the rename field to save. Escape cancels. In a new draft, type `@` followed by the
+name, including spaces. The picker searches the same name as the rail and keeps each Session's own title
+searchable. A pick inserts the Session's full reference token. Two Sessions with the same Thread name can
+therefore attach different transcripts. An already open picker and draft chips follow renames.
+
+Existing drafts keep their tokens and recover their labels as soon as the catalog and names load. A saved
+window rename still wins over a generated name. A newer explicit Thread name takes precedence. Search needs no
+transcript scan or migration. A pending edit stays visible across a reload and earlier host replies.
+If the host refuses the edits, the last confirmed name returns. A generated title that arrives during
+an edit leaves each Session’s saved window name on its original path.
+
+Search reads the current names alongside the desk's existing transcript catalog. The picker folds a changed name
+on demand and ranks the cached keys before drawing the results. It never reads a transcript to find a name.
+For local copies the picker omits rows that share a token or transcript path. Sending resolves against the
+current catalog again. A removed or ambiguous reference stays unavailable.
+
+When two Sessions use the same journal ID, each has its own window address. The project picker and
+`@` search match that address against the full listing before showing an option. A move or withdrawal
+invalidates the old choice. Neither picker opens the journal or grants access.
+
+An `@` search also finds Sessions listed by another desktop in the connected account. The result shows the
+device and worktree branch. A refused Session stays visible with the reason the owner gave, even in a new
+window or after restart. Only selectable rows show “Requires device access”. A verified answer restores the
+exact row without opening it in an inactive window. A device the account says went quiet is named Offline
+and can still be picked, since linking reads nothing. A saved copy alone says nothing about the device,
+which may only be slow to answer. The chip
+identifies the exact account, device, Thread, Session, conversation, generation and harness. A rename keeps
+the chip. A move requires a new pick. Neither listing, linking a project nor inserting the chip reads history.
+
+After the person sends the reference, `thread_history` can request the owner's latest page of message text.
+The caller needs the exact reference in its messages, the same project and current paired device access
+for its Thread or Apex. The host checks access and placement again after the owner answers. A refusal
+never falls back to a parent, sibling or backup. Tool payloads and exports stay unavailable through the chip.
+
+### Spaces in the composer picker
+
+A single space can start or continue an `@` search or a leading slash command. After a space, each word must
+start a word in the result, in order. For example, `@ Payment retr` finds “Payment retry policy”,
+`@session rail` finds `session-rail.tsx` and `/ code rev` finds `/code-review`. Skills in a sentence start
+with the slash against the first word, as in `use /code rev`. A spaced slash in “yes / no” stays prose.
+Two spaces, a line break or sentence punctuation end the query. A separate `#` searches issues and pull
+requests unless it continues a matching transcript name such as `@Build #42`. Selecting a file or folder
+with spaces quotes the entire path, as in `@"reports/Q4 plan.md"`. The draft and prompt keep the same
+workspace reference. The transcript preserves the quotes and escapes when you copy a chip.
+This does not upload the file or read its contents.
+
+Space never picks a row. In a spaced search, use Tab or click a row, or use the arrows then Enter. Enter
+without arrow navigation dismisses the suggestions and leaves the message unsent. Escape keeps the menu
+closed while you keep typing in that phrase. With no results the composer keeps its usual keys.
+A row you select with the arrows stays selected when a rename moves it. If it leaves the list,
+Enter or Tab dismisses the remaining suggestions until you choose again.
+
 ## The tab model
 
 A tab is something open in this window, across Threads:

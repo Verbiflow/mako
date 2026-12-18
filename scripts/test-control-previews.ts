@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
-import { setTimeout as delay } from "node:timers/promises"
+import { setImmediate as settle, setTimeout as delay } from "node:timers/promises"
 import { mock } from "node:test"
 import sharp from "sharp"
-import { BrowserService } from "@mako/control-runtime/browser"
+import { BrowserService, type BrowserFrame } from "@mako/control-runtime/browser"
 import {
   BrowserCommandSchema,
   BrowserTargetSchema,
@@ -10,6 +10,8 @@ import {
   type ControlPreview,
 } from "@mako/control-runtime/contracts"
 import { ControlPreviews, previewThumbnail } from "@mako/host/control/previews"
+import { ComputerObservationClient } from "../packages/control-runtime/src/computer-observation-client.js"
+import { startControlService } from "@mako/host/control/service"
 import { browserFixture } from "./browser-control-fixture.js"
 
 const fixture = await browserFixture()
@@ -166,11 +168,7 @@ try {
     kind: "computer",
     target: "different-window",
   })
-  assert.equal(
-    previews.read("task", false)?.frame?.id,
-    shown,
-    "A new target keeps the old picture until its own first frame, so the card never blanks"
-  )
+  assert.equal(previews.read("task", false)?.frame, null, "A window never inherits a tab's picture")
   let authorized = true
   previews.computerTarget("task", { pid: 42, windowId: 70 }, () => {
     if (!authorized) throw new Error("Binding closed")
@@ -181,6 +179,11 @@ try {
     null,
     "Native sources are task scoped"
   )
+  previews.observe({ ...activity, kind: "computer", target: "different-window" }, { mimeType: "image/png", data: png })
+  await settle()
+  const nativeShown = previews.read("task", true)?.frame
+  assert.ok(nativeShown)
+  assert.notEqual(nativeShown.id, shown)
   const now = Date.now()
   const clock = mock.method(Date, "now", () => now + 6_000)
   assert.equal(
@@ -192,7 +195,7 @@ try {
   authorized = false
   assert.throws(() => previews.nativeWindow("task"), /Binding closed/)
   const idle = previews.read("task", true)
-  assert.deepEqual([idle?.paused, idle?.window, idle?.frame?.id], [true, undefined, shown],
+  assert.deepEqual([idle?.paused, idle?.window, idle?.frame?.id], [true, undefined, nativeShown.id],
     "Between turns a native preview keeps its picture and releases live video")
   const ends = events
   previews.revoked("task", "binding")
@@ -213,6 +216,128 @@ try {
   closing.revoked("task", "binding-a")
   assert.equal(closing.read("task", false), null, "The grant of the binding it shows ends the card")
   closing.close()
+
+  // Two sources with the same label and dimensions. Hold A's last thumbnail until B is bound.
+  const solid = (background: string) => sharp({ create: { width: 160, height: 100, channels: 3, background } }).jpeg().toBuffer()
+  const red = await solid("#ef1820"), blue = await solid("#1840ef")
+  const jpegImage = (bytes: Buffer): ControlImage => ({ mimeType: "image/jpeg", data: bytes.toString("base64") })
+  for (const [change, nextTarget, owner] of [
+    ["tab", { ...target, tab: "other" }, "task"],
+    ["browser", { ...target, browser: "other" }, "task"],
+    ["connection", { ...target, generation: "other" }, "task"],
+    ["lease", { ...target, lease: "other" }, "task"],
+    ["owner", target, "other"],
+  ] as const) {
+    const streams: Array<(frame: BrowserFrame) => void> = []
+    const late = Promise.withResolvers<ControlImage>()
+    const tabs = new ControlPreviews({
+      previewStream: async (_owner, _target, _authorize, frame) => {
+        streams.push(frame)
+        return async () => {}
+      },
+      previewResized: async () => {},
+      previewPoster: async () => { throw new Error("no poster") },
+    }, () => late.promise, () => {})
+    const card = () => tabs.read("task", true, "card", "local", undefined, true)
+    const frame = (bytes: BrowserFrame["bytes"]): BrowserFrame => ({
+      bytes, width: 160, height: 100, viewportWidth: 160, viewportHeight: 100, pageScaleFactor: 1, offsetTop: 0, capturedAt: Date.now(),
+    })
+    mock.timers.enable({ apis: ["setTimeout"] })
+    tabs.observe(activity)
+    tabs.browserTarget("task", target, () => {})
+    card()
+    await settle()
+    streams[0](frame(red))
+    tabs.observe(activity, jpegImage(red))
+    const lifetime = card()?.activity.sourceId
+    assert.ok(lifetime)
+    const source = card()?.pickSource
+    assert.ok(source)
+    const pick = tabs.browserTab("task", source)
+    assert.ok(pick)
+    const first = card()?.frame
+    assert.ok(first)
+    assert.deepEqual(first.image.bytes, red)
+    const waiting = tabs.next("task", "card", first.id).then(card)
+    tabs.browserTarget("task", nextTarget, () => {}, owner)
+    assert.equal(pick.signal.aborted, true, `A pick ends on a new ${change}`)
+    assert.equal(tabs.browserTab("task", source), null)
+    assert.notEqual(card()?.pickSource, source)
+    assert.notEqual(card()?.activity.sourceId, lifetime)
+    const answer = await Promise.race([waiting, settle()])
+    assert.ok(answer, "The switch must wake a held reader")
+    assert.equal(answer.frame, null, `A held read cannot carry A across a new ${change}`)
+    streams[0](frame(red))
+    late.resolve(jpegImage(red))
+    await settle()
+    const fresh = tabs.look("task", true, "fresh")
+    mock.timers.tick(500)
+    assert.equal((await fresh)?.frame, null, `No fallback to A or its late snapshot on a new ${change}`)
+    const next = tabs.look("task", true, "fresh")
+    streams[1](frame(blue))
+    mock.timers.tick(17)
+    assert.deepEqual((await next)?.frame?.image.bytes, blue, `The new ${change} supplies its own frame`)
+    const middle = card()?.activity.sourceId
+    tabs.browserTarget("task", target, () => {})
+    const returned = card()?.activity.sourceId
+    assert.ok(returned && returned !== lifetime && returned !== middle, "A second visit has a distinct lifetime")
+    streams[0](frame(red))
+    streams[1](frame(blue))
+    mock.timers.tick(17)
+    assert.equal(card()?.frame, null, "Reused handles cannot revive either retired stream")
+    tabs.closed("task", { ...target, lease: "retired" })
+    assert.ok(tabs.isCurrent("task", returned))
+    tabs.close()
+    mock.timers.reset()
+  }
+
+  // The window server can reuse both handles. A new grant to the same binding starts from no pixels.
+  const delayed = Promise.withResolvers<ControlImage>()
+  const grants = new ControlPreviews(browser, () => delayed.promise, () => {})
+  const handle = { pid: 42, windowId: 70 }
+  const showWindow = (session: symbol, image?: ControlImage) => {
+    const id = grants.observe({ ...activity, kind: "computer" }, image, { window: handle, owner: "task", session })
+    grants.computerTarget("task", handle, () => {}, "task", session)
+    return id
+  }
+  const grant = Symbol()
+  const original = showWindow(grant, jpegImage(red))
+  assert.equal(showWindow(grant), original)
+  const renamed = grants.observe({ ...activity, kind: "computer", target: "Renamed" }, undefined, {
+    window: handle, owner: "task", session: grant,
+  })
+  assert.equal(renamed, original, "A title change leaves the same lifetime in place")
+  const replacement = showWindow(Symbol())
+  assert.notEqual(original, replacement)
+  delayed.resolve(jpegImage(red))
+  await settle()
+  assert.equal(grants.read("task", true)?.frame, null)
+  assert.equal(grants.isCurrent("other", replacement), false)
+  grants.revoked("task", "task")
+  assert.notEqual(showWindow(grant), original)
+  grants.close()
+
+  // Hold the event loop across three submissions so only the first and last reach the host.
+  const visits = new ControlPreviews(browser, async image => image, () => {})
+  const service = await startControlService(new BrowserService([]), () => {}, visits)
+  const access = service.mint("visit", "task")
+  const client = new ComputerObservationClient({ MAKO_CONTROL_URL: access.url, MAKO_CONTROL_TOKEN: access.token })
+  try {
+    const a = { operation: "observe", target: "Window", status: "running" as const, window: handle }
+    const original = client.submit(a)
+    assert.ok(original)
+    client.submit({ ...a, window: { ...handle, windowId: 71 } })
+    const again = client.submit(a)
+    assert.ok(again && again !== original)
+    assert.equal(client.submit({ ...a, image: jpegImage(red) }, original), undefined)
+    assert.equal(client.submit({ ...a, image: jpegImage(blue) }, again), again)
+    for (let i = 0; i < 100 && !visits.read("visit", false)?.frame; i++) await delay(10)
+    assert.deepEqual(visits.read("visit", false)?.frame?.image.bytes, blue)
+    assert.notEqual(visits.sourceId("visit"), again, "The host only exposes its own opaque id")
+  } finally {
+    client.close()
+    service.close()
+  }
 
   // A held read: the viewer names the frame it has and the host answers with the next, with no event per frame.
   let heldEvents = 0
@@ -334,10 +459,32 @@ try {
   }
   assert.equal(casting.read("cast", true, "card", "local", { width: 288, height: 162 }, true)?.frames?.stream, "stream-cast")
   assert.deepEqual(castBox?.(), { width: 288, height: 162 }, "The cast starts at its viewers' box")
+  // This side's own screencast of the tab, as last started.
+  const ownScreencast = () => {
+    const params = fixture.calls.filter((c) => c.method === "Page.startScreencast").at(-1)?.params
+    return params && [params.maxWidth, params.maxHeight]
+  }
+  assert.deepEqual(ownScreencast(), [288, 162], "This side's own screencast never takes more than the viewers' box")
   casting.read("cast", true, "card", "local", { width: 576, height: 324 }, true)
   for (let i = 0; i < 40 && !resized.length; i++) await delay(10)
   assert.deepEqual(resized, [{ width: 576, height: 324 }], "and follows them")
+  for (let i = 0; i < 40 && ownScreencast()?.[0] !== 320; i++) await delay(10)
+  assert.deepEqual(ownScreencast(), [320, 320], "while this side's own screencast, which no window paints, stays a thumbnail")
+  casting.read("cast", true, "full")
+  for (let i = 0; i < 60 && ownScreencast()?.[0] !== 1920; i++) await delay(10)
+  assert.deepEqual(ownScreencast(), [1920, 1080], "A boxless read still gets the full capture from the host")
+  assert.deepEqual(castBox?.(), { width: 576, height: 324 }, "That read never expands the independent cast")
+  casting.read("cast", true, "card", "local", { width: 640, height: 400 }, true)
+  for (let i = 0; i < 60 && resized.at(-1)?.width !== 640; i++) await delay(10)
+  assert.deepEqual(resized.at(-1), { width: 640, height: 400 }, "The card can resize during a full read")
+  casting.read("cast", true, "second", "local", undefined, true)
+  assert.equal(castBox?.(), undefined, "A window that has yet to measure still gets full pixels")
+  casting.read("cast", false, "second")
+  casting.read("cast", false, "full")
+  casting.read("cast", true, "card", "local", { width: 576, height: 324 }, true)
   loseCast()
+  for (let i = 0; i < 40 && ownScreencast()?.[0] !== 576; i++) await delay(10)
+  assert.deepEqual(ownScreencast(), [576, 324], "A lost cast brings this side's screencast back to the viewers' box")
   assert.deepEqual(castsClosed, ["stream-cast"], "A lost cast ends its stream")
   const after = casting.read("cast", true, "card", "local", { width: 576, height: 324 }, true)
   assert.equal(after?.frames, undefined, "and reads stop naming it")
@@ -523,14 +670,44 @@ try {
   thumbnails[1]?.(image("newer"))
   thumbnails[0]?.(image("older"))
   const kept = await snapshotFrame(ordered)
-  await delay(20)
+  await settle()
   assert.equal(Buffer.from(kept?.image.bytes ?? []).toString(), "newer", "An older snapshot finishing late never replaces a newer one")
   ordered.observe({ ...computer, target: "app:2" }, image("first window"))
   ordered.observe({ ...computer, target: "app:3" })
   thumbnails[2]?.(image("first window"))
-  await delay(20)
-  assert.equal(Buffer.from(ordered.read("native", false)?.frame?.image.bytes ?? []).toString(), "newer", "A snapshot of a target the task has left is dropped")
+  await settle()
+  assert.equal(ordered.read("native", false)?.frame, null, "Neither a retained nor a late picture follows a changed label")
   ordered.close()
+
+  for (const window of [{ pid: 42, windowId: 8 }, { pid: 43, windowId: 7 }]) {
+    const a = { pid: 42, windowId: 7 }
+    const late = Promise.withResolvers<ControlImage>()
+    const pending = jpegImage(red)
+    const windows = new ControlPreviews(browser, (value) => value === pending ? late.promise : Promise.resolve(value), () => {})
+    windows.observe(computer, jpegImage(red), { window: a })
+    windows.computerTarget("native", a, () => {})
+    await settle()
+    const first = windows.read("native", true)
+    assert.ok(first?.frame)
+    assert.deepEqual(first.frame.image.bytes, red)
+    windows.observe(computer, pending)
+    windows.computerTarget("native", { ...a }, () => {})
+    assert.equal(windows.read("native", true)?.frame?.id, first.frame.id)
+    const waiting = windows.next("native", "panel", first.frame.id).then(() => windows.read("native", true))
+    windows.computerTarget("native", window, () => {})
+    const answer = await Promise.race([waiting, settle()])
+    assert.ok(answer, "The new window wakes a held reader")
+    assert.equal(answer.frame, null, "Changing either PID or window clears the held picture")
+    late.resolve(pending)
+    await settle()
+    const fresh = await windows.look("native", true, "new")
+    assert.deepEqual([fresh?.window, fresh?.frame], [window, null], "A late thumbnail cannot fill the new window")
+    windows.observe(computer, jpegImage(blue), { window: a })
+    windows.computerTarget("native", a, () => {})
+    await settle()
+    assert.deepEqual(windows.read("native", true)?.frame?.image.bytes, blue, "The first observation on a switch may carry its own image")
+    windows.close()
+  }
   console.log(
     "Control previews: hidden capture suppression, one shared stream, task isolation, viewer ownership, event coalescing, target invalidation, bounded retention, viewer-sized frames, held reads, frame server taps and casts, desk pages painted locally, fresh first frames after a still page changed and native snapshot thumbnails passed"
   )

@@ -1,0 +1,619 @@
+diff --git a/libs/cua-driver/rust/Cargo.lock b/libs/cua-driver/rust/Cargo.lock
+index 7679fc8..33ba064 100644
+--- a/libs/cua-driver/rust/Cargo.lock
++++ b/libs/cua-driver/rust/Cargo.lock
+@@ -1151,7 +1151,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "cua-driver"
+-version = "0.28.2+mako.32"
++version = "0.28.2+mako.33"
+ dependencies = [
+  "anyhow",
+  "async-trait",
+@@ -1190,7 +1190,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "cua-driver-bindgen"
+-version = "0.28.2+mako.32"
++version = "0.28.2+mako.33"
+ dependencies = [
+  "cbindgen",
+  "uniffi",
+@@ -1198,7 +1198,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "cua-driver-contract"
+-version = "0.28.2+mako.32"
++version = "0.28.2+mako.33"
+ dependencies = [
+  "schemars",
+  "serde",
+@@ -1208,7 +1208,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "cua-driver-core"
+-version = "0.28.2+mako.32"
++version = "0.28.2+mako.33"
+ dependencies = [
+  "anyhow",
+  "async-trait",
+@@ -1246,7 +1246,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "cua-driver-sdk"
+-version = "0.28.2+mako.32"
++version = "0.28.2+mako.33"
+ dependencies = [
+  "async-trait",
+  "core-foundation",
+@@ -1269,7 +1269,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "cua-driver-testkit"
+-version = "0.28.2+mako.32"
++version = "0.28.2+mako.33"
+ dependencies = [
+  "core-foundation",
+  "image",
+@@ -1284,7 +1284,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "cua-driver-uia"
+-version = "0.28.2+mako.32"
++version = "0.28.2+mako.33"
+ dependencies = [
+  "anyhow",
+  "cua-driver-core",
+@@ -1299,7 +1299,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "cursor-overlay"
+-version = "0.28.2+mako.32"
++version = "0.28.2+mako.33"
+ dependencies = [
+  "anyhow",
+  "cua-driver-contract",
+@@ -1316,7 +1316,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "cursor-theme-cli"
+-version = "0.28.2+mako.32"
++version = "0.28.2+mako.33"
+ dependencies = [
+  "anyhow",
+  "cursor-overlay",
+@@ -3240,7 +3240,7 @@ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+ 
+ [[package]]
+ name = "pip-preview"
+-version = "0.28.2+mako.32"
++version = "0.28.2+mako.33"
+ dependencies = [
+  "serde_json",
+ ]
+@@ -3298,7 +3298,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
+ 
+ [[package]]
+ name = "platform-linux"
+-version = "0.28.2+mako.32"
++version = "0.28.2+mako.33"
+ dependencies = [
+  "anyhow",
+  "ashpd",
+@@ -3352,7 +3352,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "platform-macos"
+-version = "0.28.2+mako.32"
++version = "0.28.2+mako.33"
+ dependencies = [
+  "anyhow",
+  "async-trait",
+@@ -3392,7 +3392,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "platform-windows"
+-version = "0.28.2+mako.32"
++version = "0.28.2+mako.33"
+ dependencies = [
+  "anyhow",
+  "async-trait",
+diff --git a/libs/cua-driver/rust/Cargo.toml b/libs/cua-driver/rust/Cargo.toml
+index 0c587d4..0c3c682 100644
+--- a/libs/cua-driver/rust/Cargo.toml
++++ b/libs/cua-driver/rust/Cargo.toml
+@@ -17,7 +17,7 @@ members = [
+ ]
+ 
+ [workspace.package]
+-version = "0.28.2+mako.32"
++version = "0.28.2+mako.33"
+ edition = "2021"
+ authors = ["trycua"]
+ license = "MIT"
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/capture.rs b/libs/cua-driver/rust/crates/platform-macos/src/capture.rs
+index b0eea64..b350361 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/capture.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/capture.rs
+@@ -4,7 +4,7 @@
+ //!
+ //! Single-frame window capture prefers native ScreenCaptureKit via
+ //! `SCScreenshotManager::capture_image` with a desktop-independent window
+-//! filter, then encodes PNG in memory. No subprocess, temp file, or base64
++//! filter and delivers RGBA for validation before encoding. No subprocess, temp file, or base64
+ //! on the native success path.
+ //!
+ //! A process-local bounded warm cache (TTL 2s, capacity 32) reuses
+@@ -25,6 +25,8 @@
+ //! `screencapture -x <file>` still captures the full main display (unchanged
+ //! in this slice).
+ 
++mod reduce;
++
+ use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+ use std::collections::HashMap;
+ use std::hash::Hash;
+@@ -195,37 +197,68 @@ impl Drop for SecureCapturePath {
+     }
+ }
+ 
+-/// Prefer `native`; on native error or empty bytes, call `fallback`.
+-///
+-/// On non-empty native success, returns those bytes without invoking
+-/// fallback. When both paths fail, the error message preserves both
+-/// contexts. Closures are not required to be `Send`/`Sync`.
++/// Keep the verified backing pixels until the caller knows the delivery size.
++/// The shell already returns PNG, so its bytes stay intact for a full-size shot.
++#[derive(Debug)]
++pub(crate) enum WindowFrame {
++    Native(image::RgbaImage),
++    Shell(Vec<u8>),
++}
++
++impl WindowFrame {
++    pub(crate) fn dimensions(&self) -> anyhow::Result<(u32, u32)> {
++        match self {
++            Self::Native(image) => Ok(image.dimensions()),
++            Self::Shell(bytes) => png_dimensions(bytes),
++        }
++    }
++
++    pub(crate) fn into_png(self, max_dim: u32) -> anyhow::Result<Vec<u8>> {
++        let frame = match self {
++            Self::Native(frame) => frame,
++            Self::Shell(bytes) => {
++                use image::ImageDecoder;
++                let (w, h) = png_dimensions(&bytes)?;
++                if max_dim == 0 || w.max(h) <= max_dim {
++                    return Ok(bytes);
++                }
++                let decoder = image::codecs::png::PngDecoder::new(std::io::Cursor::new(&bytes))?;
++                if decoder.color_type() != image::ColorType::Rgba8 {
++                    return resize_png_if_needed(&bytes, max_dim);
++                }
++                let mut pixels = image::RgbaImage::new(w, h);
++                decoder.read_image(&mut pixels)?;
++                pixels
++            }
++        };
++        let image = image::DynamicImage::ImageRgba8(reduce::reduce(frame, max_dim));
++        let mut out = std::io::Cursor::new(Vec::new());
++        image.write_to(&mut out, image::ImageFormat::Png)?;
++        Ok(out.into_inner())
++    }
++}
++
+ fn capture_window_with_backends<N, F>(
+     window_id: u32,
+     native: N,
+     fallback: F,
+-) -> anyhow::Result<Vec<u8>>
++) -> anyhow::Result<WindowFrame>
+ where
+-    N: FnOnce(u32) -> anyhow::Result<Vec<u8>>,
++    N: FnOnce(u32) -> anyhow::Result<image::RgbaImage>,
+     F: FnOnce(u32) -> anyhow::Result<Vec<u8>>,
+ {
+-    match native(window_id) {
+-        Ok(bytes) if !bytes.is_empty() => Ok(bytes),
+-        Ok(_) => match fallback(window_id) {
+-            Ok(bytes) => Ok(bytes),
+-            Err(fallback_err) => Err(anyhow::anyhow!(
+-                "window {window_id} capture failed: native produced empty bytes; \
+-                 shell fallback: {fallback_err:#}"
+-            )),
+-        },
+-        Err(native_err) => match fallback(window_id) {
+-            Ok(bytes) => Ok(bytes),
+-            Err(fallback_err) => Err(anyhow::anyhow!(
+-                "window {window_id} capture failed: native: {native_err:#}; \
+-                 shell fallback: {fallback_err:#}"
+-            )),
+-        },
+-    }
++    let reason = match native(window_id) {
++        Ok(frame) if !frame.is_empty() => return Ok(WindowFrame::Native(frame)),
++        Ok(_) => "native produced empty bytes".to_owned(),
++        Err(error) => format!("native: {error:#}"),
++    };
++    fallback(window_id)
++        .map(WindowFrame::Shell)
++        .map_err(|error| {
++            anyhow::anyhow!(
++                "window {window_id} capture failed: {reason}; shell fallback: {error:#}"
++            )
++        })
+ }
+ 
+ /// Shell compatibility path: `screencapture -l <id> -x -o <tmp.png>`.
+@@ -517,10 +550,13 @@ fn build_window_capture_plan(
+     }))
+ }
+ 
+-/// Single-frame capture + RGBA/PNG encode from an existing plan.
++/// Single-frame capture + RGBA readback from an existing plan.
+ ///
+ /// https://developer.apple.com/documentation/screencapturekit/scscreenshotmanager
+-fn capture_window_from_plan(window_id: u32, plan: &WindowCapturePlan) -> anyhow::Result<Vec<u8>> {
++fn capture_window_from_plan(
++    window_id: u32,
++    plan: &WindowCapturePlan,
++) -> anyhow::Result<image::RgbaImage> {
+     use screencapturekit::screenshot_manager::{CGImageExt, SCScreenshotManager};
+ 
+     let image = SCScreenshotManager::capture_image(&plan.filter, &plan.config).map_err(|e| {
+@@ -545,11 +581,12 @@ fn capture_window_from_plan(window_id: u32, plan: &WindowCapturePlan) -> anyhow:
+         );
+     }
+ 
+-    cua_driver_core::image_utils::encode_rgba_to_png(&rgba, w, h)
++    image::RgbaImage::from_raw(w, h, rgba)
++        .ok_or_else(|| anyhow::anyhow!("invalid RGBA frame for window {window_id}"))
+ }
+ 
+ enum CaptureIdentityValidation {
+-    Matched(Vec<u8>),
++    Matched(image::RgbaImage),
+     Changed(WindowCaptureIdentity),
+ }
+ 
+@@ -562,7 +599,7 @@ fn capture_then_validate_identity<C, I>(
+     current_identity: I,
+ ) -> anyhow::Result<CaptureIdentityValidation>
+ where
+-    C: FnOnce() -> anyhow::Result<Vec<u8>>,
++    C: FnOnce() -> anyhow::Result<image::RgbaImage>,
+     I: FnOnce() -> anyhow::Result<WindowCaptureIdentity>,
+ {
+     let bytes = capture()?;
+@@ -597,7 +634,7 @@ fn retry_after_identity_change(
+     window_id: u32,
+     stale_plan: &std::sync::Arc<WindowCapturePlan>,
+     actual_identity: WindowCaptureIdentity,
+-) -> anyhow::Result<Vec<u8>> {
++) -> anyhow::Result<image::RgbaImage> {
+     evict_window_capture_plan(window_id, stale_plan);
+     let rebuilt = build_window_capture_plan(window_id, actual_identity)?;
+     {
+@@ -620,12 +657,12 @@ fn retry_after_identity_change(
+     }
+ }
+ 
+-/// Native ScreenCaptureKit single-frame window capture (in-process PNG).
++/// Native ScreenCaptureKit single-frame window capture.
+ ///
+ /// Uses a desktop-independent window filter and `SCScreenshotManager` —
+ /// see module docs for Apple + crate source URLs. No subprocess/temp/base64.
+ /// Warm hits reuse a bounded two-second filter/config plan cache.
+-fn screenshot_window_bytes_sck_inner(window_id: u32) -> anyhow::Result<Vec<u8>> {
++fn screenshot_window_rgba_sck_inner(window_id: u32) -> anyhow::Result<image::RgbaImage> {
+     let identity = current_window_capture_identity(window_id)?;
+     let cached = {
+         let mut cache = lock_window_plan_cache();
+@@ -706,11 +743,11 @@ fn screenshot_window_bytes_sck_inner(window_id: u32) -> anyhow::Result<Vec<u8>>
+ /// Bound the dependency's synchronous callback wrappers without permitting an
+ /// unbounded number of detached workers. Ownership of the gate permit and all
+ /// ScreenCaptureKit/CF objects stays on the worker until it really returns.
+-fn screenshot_window_bytes_sck(window_id: u32) -> anyhow::Result<Vec<u8>> {
++fn screenshot_window_rgba_sck(window_id: u32) -> anyhow::Result<image::RgbaImage> {
+     run_native_capture_worker(
+         native_capture_gate(),
+         WINDOW_CAPTURE_NATIVE_TIMEOUT,
+-        move || screenshot_window_bytes_sck_inner(window_id),
++        move || screenshot_window_rgba_sck_inner(window_id),
+     )
+     .map_err(|error| {
+         anyhow::anyhow!(
+@@ -726,9 +763,13 @@ fn screenshot_window_bytes_sck(window_id: u32) -> anyhow::Result<Vec<u8>> {
+ /// Tries ScreenCaptureKit first; falls back to the `screencapture` CLI on
+ /// native error or empty output.
+ pub fn screenshot_window_bytes(window_id: u32) -> anyhow::Result<Vec<u8>> {
++    screenshot_window_frame(window_id)?.into_png(0)
++}
++
++pub(crate) fn screenshot_window_frame(window_id: u32) -> anyhow::Result<WindowFrame> {
+     capture_window_with_backends(
+         window_id,
+-        screenshot_window_bytes_sck,
++        screenshot_window_rgba_sck,
+         screenshot_window_bytes_shell,
+     )
+ }
+@@ -839,7 +880,7 @@ mod tests {
+ 
+         let native_calls_n = Rc::clone(&native_calls);
+         let native_window_id_n = Rc::clone(&native_window_id);
+-        let png_n = png.clone();
++        let frame = image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255]));
+         let fallback_calls_f = Rc::clone(&fallback_calls);
+ 
+         let got = capture_window_with_backends(
+@@ -847,7 +888,7 @@ mod tests {
+             move |window_id| {
+                 native_calls_n.set(native_calls_n.get() + 1);
+                 native_window_id_n.set(Some(window_id));
+-                Ok(png_n)
++                Ok(frame)
+             },
+             move |_window_id| {
+                 fallback_calls_f.set(fallback_calls_f.get() + 1);
+@@ -863,19 +904,37 @@ mod tests {
+             "native backend receives window id 42"
+         );
+         assert_eq!(fallback_calls.get(), 0, "shell fallback must not run");
+-        assert_eq!(got, png, "helper returns native PNG bytes verbatim");
++        assert_eq!(got.into_png(0).unwrap(), png);
++    }
++
++    #[test]
++    fn both_backends_keep_the_backing_size_and_deliver_the_same_png() {
++        let pixels = image::RgbaImage::from_fn(517, 323, |x, y| {
++            image::Rgba([x as u8, y as u8, (x ^ y) as u8, (x + y) as u8])
++        });
++        let png = cua_driver_core::image_utils::encode_rgba_to_png(&pixels, 517, 323).unwrap();
++        for cap in [0, 256, 517, 1024] {
++            let expected = resize_png_if_needed(&png, cap).unwrap();
++            for frame in [
++                WindowFrame::Native(pixels.clone()),
++                WindowFrame::Shell(png.clone()),
++            ] {
++                assert_eq!(frame.dimensions().unwrap(), (517, 323));
++                assert!(frame.into_png(cap).unwrap() == expected, "cap {cap}");
++            }
++        }
+     }
+ 
+     #[test]
+     fn empty_native_capture_uses_shell_fallback() {
+         let got = capture_window_with_backends(
+             42,
+-            |_| Ok(Vec::new()),
++            |_| Ok(image::RgbaImage::default()),
+             |window_id| Ok(format!("fallback-{window_id}").into_bytes()),
+         )
+         .expect("empty native capture should fall back");
+ 
+-        assert_eq!(got, b"fallback-42");
++        assert!(matches!(got, WindowFrame::Shell(bytes) if bytes == b"fallback-42"));
+     }
+ 
+     #[test]
+@@ -979,8 +1038,12 @@ mod tests {
+         let before = WindowCaptureIdentity::new(10, 0, 1.0, 2.0, 800.0, 600.0);
+         let after = WindowCaptureIdentity::new(10, 0, 5.0, 2.0, 800.0, 600.0);
+ 
+-        let outcome = capture_then_validate_identity(before, || Ok(vec![1, 2, 3]), || Ok(after))
+-            .expect("capture and identity read succeed");
++        let outcome = capture_then_validate_identity(
++            before,
++            || Ok(image::RgbaImage::new(1, 1)),
++            || Ok(after),
++        )
++        .expect("capture and identity read succeed");
+ 
+         assert!(matches!(
+             outcome,
+@@ -994,15 +1057,23 @@ mod tests {
+         let second = WindowCaptureIdentity::new(10, 0, 5.0, 2.0, 800.0, 600.0);
+         let third = WindowCaptureIdentity::new(10, 0, 5.0, 2.0, 900.0, 600.0);
+ 
+-        let first_attempt = capture_then_validate_identity(first, || Ok(vec![1]), || Ok(second))
+-            .expect("first attempt completes");
++        let first_attempt = capture_then_validate_identity(
++            first,
++            || Ok(image::RgbaImage::new(1, 1)),
++            || Ok(second),
++        )
++        .expect("first attempt completes");
+         assert!(matches!(
+             first_attempt,
+             CaptureIdentityValidation::Changed(identity) if identity == second
+         ));
+ 
+-        let retry = capture_then_validate_identity(second, || Ok(vec![2]), || Ok(third))
+-            .expect("retry completes");
++        let retry = capture_then_validate_identity(
++            second,
++            || Ok(image::RgbaImage::new(1, 1)),
++            || Ok(third),
++        )
++        .expect("retry completes");
+         assert!(matches!(
+             retry,
+             CaptureIdentityValidation::Changed(identity) if identity == third
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/capture/reduce.rs b/libs/cua-driver/rust/crates/platform-macos/src/capture/reduce.rs
+new file mode 100644
+index 0000000..5782463
+--- /dev/null
++++ b/libs/cua-driver/rust/crates/platform-macos/src/capture/reduce.rs
+@@ -0,0 +1,117 @@
++//! Match image 0.25's Lanczos3 resize on RGBA8, including its f32 rounding.
++//! The horizontal pass reads one hot row instead of walking a float image
++//! column by column. The vertical pass adds contiguous bytes in each row.
++
++use image::RgbaImage;
++
++struct Span {
++    first: usize,
++    weights: Vec<f32>,
++}
++
++fn sinc(x: f32) -> f32 {
++    if x == 0.0 {
++        return 1.0;
++    }
++    let radians = x * std::f32::consts::PI;
++    radians.sin() / radians
++}
++
++fn spans(input: u32, output: u32) -> impl Iterator<Item = Span> {
++    let ratio = input as f32 / output as f32;
++    let radius = 3.0 * ratio;
++    (0..output).map(move |i| {
++        let center = (i as f32 + 0.5) * ratio;
++        let first = (center - radius).floor() as usize;
++        let end = ((center + radius).ceil() as usize).min(input as usize);
++        let mut weights: Vec<f32> = (first..end)
++            .map(|source| {
++                let x = (source as f32 - (center - 0.5)) / ratio;
++                if x.abs() < 3.0 {
++                    sinc(x) * sinc(x / 3.0)
++                } else {
++                    0.0
++                }
++            })
++            .collect();
++        let sum = weights.iter().copied().fold(0.0, |a, b| a + b);
++        for value in &mut weights {
++            *value /= sum;
++        }
++        Span { first, weights }
++    })
++}
++
++/// Match both the rounded box and the fit inside it used by resize_png_if_needed.
++pub(super) fn reduce(frame: RgbaImage, limit: u32) -> RgbaImage {
++    let (w, h) = frame.dimensions();
++    if limit == 0 || w.max(h) <= limit {
++        return frame;
++    }
++    let scale = f64::from(limit) / f64::from(w.max(h));
++    let fit = |n| (f64::from(n) * scale).round() / f64::from(n);
++    let ratio = fit(w).min(fit(h));
++    let size = |n| ((f64::from(n) * ratio).round() as u32).max(1);
++    let (width, height) = (size(w), size(h));
++    let mut out = RgbaImage::new(width, height);
++    let stride = w as usize * 4;
++    let columns: Vec<_> = spans(w, width).collect();
++    let mut row = vec![0.0_f32; stride];
++    for (dest, span) in out.rows_mut().zip(spans(h, height)) {
++        row.fill(0.0);
++        let start = span.first * stride;
++        for (src, weight) in frame.as_raw()[start..]
++            .chunks_exact(stride)
++            .zip(span.weights)
++        {
++            for (component, &byte) in row.iter_mut().zip(src) {
++                *component += f32::from(byte) * weight;
++            }
++        }
++        for (pixel, column) in dest.zip(&columns) {
++            let mut sum = [0.0_f32; 4];
++            let source = row[column.first * 4..].chunks_exact(4);
++            for (rgba, weight) in source.zip(&column.weights) {
++                for c in 0..4 {
++                    sum[c] += rgba[c] * weight;
++                }
++            }
++            pixel.0 = sum.map(|v| v.round() as u8);
++        }
++    }
++    out
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn same_pixels_as_full_frame_lanczos() {
++        for (w, h, cap) in [
++            (1, 129, 1),
++            (27, 73, 32),
++            (117, 40, 53),
++            (530, 331, 256),
++            (2560, 1600, 1568),
++        ] {
++            let mut state = 1u32;
++            let frame = RgbaImage::from_fn(w, h, |_, _| {
++                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
++                image::Rgba(state.to_le_bytes())
++            });
++            let scale = f64::from(cap) / f64::from(w.max(h));
++            let expected = image::DynamicImage::ImageRgba8(frame.clone()).resize(
++                (f64::from(w) * scale).round() as u32,
++                (f64::from(h) * scale).round() as u32,
++                image::imageops::FilterType::Lanczos3,
++            );
++            let actual = reduce(frame, cap);
++            assert_eq!(
++                actual.dimensions(),
++                expected.as_rgba8().unwrap().dimensions()
++            );
++            assert!(actual.as_raw() == expected.as_bytes(), "{w}x{h} at {cap}");
++        }
++    }
++}
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+index 8fe5378..7e9ffb9 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs
+@@ -379,13 +379,13 @@ impl Tool for GetWindowStateTool {
+                 let bounds = crate::windows::window_bounds_by_id(window_id)
+                     .filter(|b| b.width > 0.0 && b.height > 0.0)
+                     .ok_or(super::px_frame::PxFrameError::WindowNotFound { window_id })?;
+-                let raw = crate::capture::screenshot_window_bytes(window_id).map_err(|e| {
++                let raw = crate::capture::screenshot_window_frame(window_id).map_err(|e| {
+                     super::px_frame::PxFrameError::CaptureUnavailable {
+                         window_id,
+                         reason: e.to_string(),
+                     }
+                 })?;
+-                let (orig_w, orig_h) = crate::capture::png_dimensions(&raw).map_err(|e| {
++                let (orig_w, orig_h) = raw.dimensions().map_err(|e| {
+                     super::px_frame::PxFrameError::CaptureUnavailable {
+                         window_id,
+                         reason: e.to_string(),
+@@ -393,7 +393,7 @@ impl Tool for GetWindowStateTool {
+                 })?;
+                 let scale =
+                     super::px_frame::validate_capture_frame(window_id, &bounds, orig_w, orig_h)?;
+-                let png = crate::capture::resize_png_if_needed(&raw, max_dim).map_err(|e| {
++                let png = raw.into_png(max_dim).map_err(|e| {
+                     super::px_frame::PxFrameError::CaptureUnavailable {
+                         window_id,
+                         reason: e.to_string(),
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/tools/px_frame.rs b/libs/cua-driver/rust/crates/platform-macos/src/tools/px_frame.rs
+index 19d54df..998156c 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/tools/px_frame.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/tools/px_frame.rs
+@@ -110,14 +110,15 @@ pub fn resolve_window_px_frame(window_id: u32) -> Result<WindowPxFrame, PxFrameE
+         .ok_or(PxFrameError::WindowNotFound { window_id })?;
+     // A window-local point is meaningful only when the current capture proves
+     // the same frame and scale. Never guess 1× on capture failure.
+-    let png = crate::capture::screenshot_window_bytes(window_id).map_err(|e| {
++    let frame = crate::capture::screenshot_window_frame(window_id).map_err(|e| {
+         PxFrameError::CaptureUnavailable {
+             window_id,
+             reason: e.to_string(),
+         }
+     })?;
+-    let (pw, ph) =
+-        crate::capture::png_dimensions(&png).map_err(|e| PxFrameError::CaptureUnavailable {
++    let (pw, ph) = frame
++        .dimensions()
++        .map_err(|e| PxFrameError::CaptureUnavailable {
+             window_id,
+             reason: e.to_string(),
+         })?;

@@ -33,8 +33,8 @@ assert.equal(titleTone(true, { kind: "needs-permission", since: 0 }), "font-medi
 assert.equal(titleTone(false, { kind: "needs-permission", since: 0 }), "text-foreground")
 assert.equal(titleTone(false, { kind: "review", at: 1, unread: true }), "text-foreground")
 assert.equal(titleTone(false, { kind: "idle" }, { unread: true }), "text-foreground", "Mark as unread reads as news")
-assert.equal(titleTone(false, { kind: "idle" }, { work: "done" }), "text-foreground/45")
-assert.equal(titleTone(false, { kind: "idle" }, { work: "in-review" }), "text-foreground/72")
+assert.equal(titleTone(false, { kind: "idle" }, { work: "done" }), "text-muted-foreground")
+assert.equal(titleTone(false, { kind: "idle" }, { work: "in-review" }), "text-foreground/80")
 
 // Only a GitHub login leaves the Mac, and only the owner of `owner/name`.
 assert.equal(githubOwner("acme/api"), "acme")
@@ -212,14 +212,14 @@ toggleApexOpen("apex-1")
 assert.deepEqual(prefsStore.get().openApexes, [], "← folds it again")
 assert.equal(finNeedsYou("Which group gets the build?"), "A Fin needs you: Which group gets the build?")
 
-// The order a project is dragged to follows the account.
+// A folder without a stable Session stays local.
 const sent: Array<[string, readonly string[]]> = []
 // The desktop bridge reduced to the one call a drop makes, with the order it sends.
 Object.assign(globalThis, { window: { mako: { setPreference: async (name: string, value: readonly string[]) => { sent.push([name, value]) } } } })
 try {
   projectOrderStore.set({ order: [] })
-  const order = placeProject("b", "a", ["a", "b", "c"])
-  assert.deepEqual(sent, [["rail.projectOrder", order]], "the drop's order goes to the account")
+  placeProject("b", "a", ["a", "b", "c"])
+  assert.deepEqual(sent, [], "a local folder name stays on the desktop")
 } finally {
   Reflect.deleteProperty(globalThis, "window")
   projectOrderStore.set({ order: [] })

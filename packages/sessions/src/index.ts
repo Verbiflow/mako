@@ -53,8 +53,9 @@ export { isOpenCodeInstruction, openCodeNoticeLabel, openCodeNoticeTurn, openCod
 export { OPENCODE_PLAN_AGENT, openCodePlan } from "./providers/opencode-plan.js"
 export { OpenCodeEditInput, openCodeFailedExit, openCodeFileName, openCodeToolDetails } from "./providers/opencode-tools.js"
 export { DEVIN_PLAN_APPROVE, DevinExitPlanMetaSchema, DevinPlanCallSchema, DevinPlanTracker, DevinPlanUpdates, type DevinPlanCall, type DevinProposedPlan } from "./providers/devin-plans.js"
-export { SessionCatalog, type CatalogEvent } from "./catalog.js"
+export { SessionCatalog, nativeFileOf, type CatalogEvent } from "./catalog.js"
 export { translatorBuild, translatorBuilds, translatorOf, translatorScope } from "./translator.js"
+export { savedNativeRows } from "./catalog-cache.js"
 export { onDemandCatalogPaths } from "./catalog-identity.js"
 export { SessionArchive, archiveMigrationStatus, archiveStanding, type ArchiveMigrationCounts, type ArchiveReclaim } from "./archive.js"
 export { ArchiveMigration, type ArchiveMigrationReport, type ArchiveMigrationSource } from "./archive-migration.js"
@@ -257,7 +258,7 @@ export { childCompleteness, formatChildCompleteness, type ChildCompleteness, typ
 
 export { attachmentFiles } from "./attachment-files.js"
 
-export type { RecordLines, RecordPlace, RecordRoot, SessionRecords } from "./harness-records.js"
+export type { ColdProof, WarmProof, RecordLines, RecordPlace, RecordRoot, SessionRecords } from "./harness-records.js"
 export { extraRoot } from "./record-roots.js"
 export { EntryOriginalSchema, readOriginal, readStreamOriginal, type EntryOriginal, type OriginalPart, type OriginalValue } from "./record-original.js"
 export {

@@ -1,14 +1,16 @@
 import { createReadStream, existsSync } from "node:fs"
 import { mkdir, mkdtemp, rm, statfs } from "node:fs/promises"
 import { join } from "node:path"
-import { fetch as fetchWith } from "undici"
+import { heavy } from "../base/heavy-packages.js"
 import type { ActivityMark } from "@mako/protocol"
-import { MACHINE_SAVE_EVERY_MS, MachineSaveSchema, diskLevel, type Disk, type MachineSave, type SaveProblem, type SavedConversation } from "@mako/protocol/saves"
+import type { ApiRunBound } from "@mako/protocol/device-runs"
+import { MACHINE_SAVE_EVERY_MS, MACHINE_SAVE_MAX_BYTES, MachineSaveSchema, diskLevel, type Disk, type MachineSave, type SaveProblem, type SavedConversation } from "@mako/protocol/saves"
 import type { MoveCarryRef, MoveCheckpoint } from "@mako/protocol/moves"
 import type { Git } from "@mako/git"
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import { errorMessage } from "../base/error-message.js"
 import type { HostJobs, JobDemand } from "../base/host-jobs.js"
+import type { ThreadParent } from "../contracts/agents.js"
 import type { Handoff } from "../contracts/thread-execution.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { captureMoveCheckpoint, MoveCheckpointError } from "../workspaces/index.js"
@@ -40,6 +42,10 @@ export type MachineSaveLink = {
   save: { url: string; authorization: string }
 }
 
+/** Only the machine's own save can restore an incoming edge. Ordinary moves still read a plain Handoff. */
+export type SavedFin = { edge: ThreadParent; bound?: ApiRunBound }
+type SavedHandoff = Handoff & { fin?: SavedFin }
+
 export type MachineSavesDeps = {
   git: Git
   link(): MachineSaveLink | undefined
@@ -51,7 +57,7 @@ export type MachineSavesDeps = {
    */
   conversations(turns: ReadonlyMap<string, string | undefined>): SavedConversation[]
   /** The machine store's Thread, as a release would hand it over, without releasing it. */
-  handoff(): Handoff | undefined
+  handoff(): SavedHandoff | undefined
   /** Each conversation's native records, sent through to their newest: at a turn's end, so the save's records are up. */
   flushRecords?(): Promise<void>
   /**
@@ -236,15 +242,25 @@ export class MachineSaves {
       }
       if (this.#carry) save.carry = this.#carry
       const handoff = this.#deps.handoff()
-      if (handoff) save.handoff = handoffJson(handoff)
       if (disk) save.disk = disk
       if (problem) save.problem = problem
       if (this.#restored) save.restored = this.#restored
+      const identity = handoff && handoffJson(handoff)
+      if (identity) {
+        save.handoff = identity
+        // A long brief already travels in the conversation. Keep its opening here if the second copy would
+        // crowd the start and its access limits out of the save.
+        if (identity.fin && Buffer.byteLength(JSON.stringify(save)) > MACHINE_SAVE_MAX_BYTES) {
+          const { edge } = identity.fin
+          const brief = { objective: edge.asked.brief.objective.slice(0, 2_000) }
+          identity.fin = { ...identity.fin, edge: { ...edge, asked: { ...edge.asked, brief } } }
+        }
+      }
       MachineSaveSchema.parse(save)
       this.#state.saves += 1
       // The same as last said (its checkout, conversations, handoff, problem and the disk's level): nothing to send, but
       // at a turn's end, which the Thread hears as this save coming after the turn's work, whatever it says.
-      const says = JSON.stringify({ ...save, at: 0, handoff: handoff && unstamped(handoff), disk: disk && diskLevel(disk), problem: problem?.message })
+      const says = JSON.stringify({ ...save, at: 0, handoff: identity && { ...identity, releasedAt: 0 }, disk: disk && diskLevel(disk), problem: problem?.message })
       const send = says !== this.#sentSays || captured.sent || flush
       if (send) {
         await this.#put(link, save)
@@ -297,6 +313,7 @@ export class MachineSaves {
   }
 
   async #put(link: MachineSaveLink, save: MachineSave): Promise<void> {
+    const { fetch: fetchWith } = await heavy.undici.load("a Thread handoff or checkpoint")
     const response = await fetchWith(link.save.url, {
       method: "PUT",
       headers: { authorization: link.save.authorization, "content-type": "application/json" },
@@ -319,6 +336,7 @@ export class MachineSaves {
 /** The checkpoint sent beside the Thread's records, unless the account has it already. */
 export async function sendCheckpoint(records: RecordsLink, checkpoint: MoveCheckpoint, file: string): Promise<void> {
   const url = `${records.base}/checkpoints/${checkpoint.sha256}`
+  const { fetch: fetchWith } = await heavy.undici.load("a Thread handoff or checkpoint")
   const kept = await fetchWith(url, { method: "HEAD", headers: { authorization: records.authorization }, signal: AbortSignal.timeout(30_000) })
   if (kept.ok) return
   if (kept.status !== 404) throw new Error(`the cloud couldn't say whether it has the checkout: it answered ${kept.status}`)
@@ -346,7 +364,7 @@ export async function diskOf(path: string): Promise<Disk | undefined> {
  * A handoff as JSON carries it: a store's Thread names its title and the like even when it has none (the key there,
  * undefined), which JSON drops, and a save, read as JSON, refuses. Only what's there is kept.
  */
-function handoffJson(handoff: Handoff): Handoff {
+function handoffJson(handoff: SavedHandoff): SavedHandoff {
   const thread: Handoff["thread"] = { id: handoff.thread.id, owner: handoff.thread.owner }
   if (handoff.thread.title !== undefined) thread.title = handoff.thread.title
   if (handoff.thread.titleSource !== undefined) thread.titleSource = handoff.thread.titleSource
@@ -356,10 +374,5 @@ function handoffJson(handoff: Handoff): Handoff {
     if (session.parent !== undefined) kept.parent = session.parent
     return kept
   })
-  return { move: handoff.move, source: handoff.source, target: handoff.target, releasedAt: handoff.releasedAt, thread, sessions }
-}
-
-/** A handoff as it says who's who, without the moment it was read: what makes two saves' handoffs the same. */
-function unstamped(handoff: Handoff): Omit<Handoff, "releasedAt"> {
-  return { move: handoff.move, source: handoff.source, target: handoff.target, thread: handoff.thread, sessions: handoff.sessions }
+  return { ...handoff, thread, sessions }
 }

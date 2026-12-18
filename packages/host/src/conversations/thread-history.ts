@@ -1,15 +1,24 @@
+import { isDeepStrictEqual } from "node:util"
+import { peerReference, savedReference, type HistoryLine } from "../contracts/cloud-history.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { exceeds, opensTurn, PAYLOAD_LIMITS, previewLines, PROSE_LIMITS, steeredMessages, steersShown, type Thread, type ThreadPage, type ThreadRef } from "@mako/sessions"
 import { attachmentDescription, describeToolDetails } from "@mako/sessions/content"
 import type { Entry } from "@mako/sessions/entries"
+import { isPartial } from "../contracts/history-pages.js"
 import type { LiveSnapshot, LiveSummary } from "../contracts/live-conversations.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
-import { pathInside, projectFolder } from "../contracts/worktree-paths.js"
+import { BATCH_LIMIT, LIST_LIMIT, peerHistory, projectHistory, projectOf, type ProjectReads } from "./project-history.js"
 import type { ThreadCatalog, ThreadStore } from "../threads/index.js"
 import { resumed } from "./resumed-history.js"
-import { heldReferences, treeEdges, type HeldReference } from "./thread-tree.js"
+import { heldReferences, rootThread, treeEdges, type HeldReference } from "./thread-tree.js"
+import { parseThreadToken, threadReferenceId } from "@mako/sessions/thread-references"
+import { coldHistoryRow, sameNativeSession } from "../contracts/thread-list.js"
 import { readMessage } from "@mako/sessions/context-wire"
+import { matchesDispatch, type DispatchCaller } from "./dispatch-origin.js"
+import { access } from "./history-pages.js"
+import type { DispatchOrigin, PromptDelivery } from "../contracts/prompt-delivery.js"
+import { fieldPreview } from "./live-assets.js"
 
 /**
  * `thread_history` on the `mako` server: a running agent reads its Thread's
@@ -25,10 +34,9 @@ import { readMessage } from "@mako/sessions/context-wire"
  * named, so turn 12 of a transcript an agent was handed is turn 12 here. An
  * entry is `<turn>.<k>`, `k` counting from the turn's first entry (0, its
  * prompt), and a field of one is `<turn>.<k>/<field>`. The Thread's other
- * Sessions are addressed with their number first, `2:12.3`. Nothing is
- * cut: a field too long to show is named with its size and first lines and
- * `payload` reads it whole, a page at a time, and an answer too long for
- * one reply says where the next one starts.
+ * Sessions are addressed with their number first, `2:12.3`. A field too
+ * long to show is named with its size and first lines. `payload` pages what
+ * the journal kept, marking previews whose original it cannot verify.
  */
 
 /** What one reply carries, at most, before it says where the next starts: under every harness's MCP result limit. */
@@ -61,7 +69,7 @@ const RECORD_INDEXES = 64
 /** Nor one record past this many characters: it serves the call that opened it and isn't kept, whatever else is. */
 const OPENED_RECORD_CHARS = 64 * 1024 * 1024
 
-const ACTIONS = ["turns", "read", "search", "payload", "export"] as const
+const ACTIONS = ["turns", "read", "search", "payload", "export", "list", "batch"] as const
 /** `thread` for a search of the caller's whole tree. */
 const WHOLE_TREE = "tree"
 /** `thread` for a search of every Thread of the caller's project on this device. */
@@ -70,7 +78,11 @@ const WHOLE_PROJECT = "project"
 const CallArgumentsSchema = z.lazy(() => z.record(z.string(), z.json()))
 type Action = (typeof ACTIONS)[number]
 
+type DispatchMatch = "peer" | "here" | undefined
+
 export interface ThreadHistoryDeps {
+  saved?(id: string, harness: string): Promise<{ title: string; lines: HistoryLine[]; earlier: boolean } | undefined>
+  project?: ProjectReads
   /** Every conversation this host keeps, loaded or not, with the Thread and Session it belongs to. */
   conversations(): readonly LiveSummary[]
   /** A conversation once its history is read (`LiveConversations.historySnapshot`). */
@@ -87,7 +99,9 @@ export interface ThreadHistoryDeps {
   /** Whether the person archived a conversation's Thread: a project's search passes it over. */
   archived?(id: string): boolean
   /** Native sessions as the catalog reads them. */
-  catalog: Pick<ThreadCatalog, "list" | "nativePath" | "ref" | "open" | "entry"> & Partial<Pick<ThreadCatalog, "page">>
+  catalog: Pick<ThreadCatalog, "list" | "ref" | "open" | "entry"> & Partial<Pick<ThreadCatalog, "nativePath" | "page" | "referenceRows" | "thread">>
+  /** Identity checks available now to the caller, never copied from the Thread being read. */
+  dispatchCaller?(caller: string): DispatchCaller | undefined
   /** A Session's whole transcript as a file, the bundle a switch and an `@` chip hand over: a conversation's, or a native session's. */
   bundle?: {
     live(conversation: string): Promise<{ file: string } | null>
@@ -124,6 +138,11 @@ export interface ColdRead {
 
 export interface ThreadHistoryInput {
   action: Action
+  since?: string
+  until?: string
+  limit?: number
+  cursor?: string
+  sessions?: { session: string; cursor?: string }[]
   thread?: string | undefined
   turns?: string | undefined
   query?: string | undefined
@@ -134,9 +153,9 @@ export interface ThreadHistoryInput {
 
 /** Whose history: a Thread's Sessions, one conversation with no Thread, or one native session; `home` is the Session addressed without a number. */
 type Scope =
-  | { kind: "thread"; thread: ThreadId; home: { conversation: string } | { session: string } | undefined }
+  | { kind: "thread"; thread: ThreadId; home: { conversation: string } | { session: string; row?: ThreadRef } | undefined }
   | { kind: "conversation"; id: string }
-  | { kind: "native"; path: string; harness: string }
+  | { kind: "native"; row: ThreadRef }
 
 /** One Session's history. */
 interface Part {
@@ -148,9 +167,10 @@ interface Part {
   title?: string
   conversation?: string
   /** Where entries before `baseLength` were decoded from, to read one whole that a page shortened. */
-  path?: string
+  record?: ThreadRef
   baseLength: number
   entries: readonly Entry[]
+  journal?: LiveSnapshot
   turns: Turn[]
   /** Its first entries are a parent Session's, which this one forked from: search counts them there. */
   inherited: number
@@ -188,6 +208,7 @@ interface Field {
   text: string
   /** What the person or the agent wrote, shown up to `PROSE_LIMITS`. */
   prose?: true
+  partial?: boolean
 }
 
 export interface ThreadHistoryTools {
@@ -332,7 +353,13 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
   /** A native session whole, read again only once its catalog row moved. */
   function open(path: string): Promise<Thread | null> {
     const row = deps.catalog.ref(path)
-    const stamp = JSON.stringify([row?.bytes, row?.updatedAt, row?.revision])
+    if (row && coldHistoryRow(row)) {
+      // Never serve a cached transcript or restore a provider store for a broad history search.
+      opened.delete(path)
+      return Promise.resolve(null)
+    }
+    if (!row) return deps.catalog.open(path)
+    const stamp = JSON.stringify([row.harness, row.nativeId, row.identity, row.sessionId, row.threadId, row.bytes, row.updatedAt, row.revision, row.title])
     const held = opened.get(path)
     opened.delete(path)
     if (held?.stamp === stamp) {
@@ -367,12 +394,16 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
     const part: Part = { session, harness: summary.session.harness, conversation: id, baseLength: 0, entries: [], turns: [], inherited: 0 }
     if (summary.sessionId) part.sessionId = summary.sessionId
     if (!snapshot) return { part: { ...part, missing: "its journal couldn't be read" }, snapshot }
-    const base = await resumed({ openThread: open }, snapshot)
+    const base = await resumed({ openThread: async (path) => {
+      const thread = await open(path)
+      return thread && snapshot.base && sameRecord(snapshot.base.ref, thread.ref) ? thread : null
+    } }, snapshot)
     part.harness = snapshot.session.harness
+    if (snapshot.session.id === id && (!snapshot.sessionId || snapshot.sessionId === summary.sessionId)) part.journal = snapshot
     part.baseLength = base.length
     part.entries = [...base, ...snapshot.blocks.slice(snapshot.baseCoveredBlocks ?? 0)]
     if (snapshot.session.title) part.title = snapshot.session.title
-    if (snapshot.base) part.path = snapshot.base.ref.path
+    if (snapshot.base) part.record = snapshot.base.ref
     if (snapshot.historyFailure) part.missing = snapshot.historyFailure
     if (snapshot.session.status === "running") part.running = true
     return { part, snapshot }
@@ -426,7 +457,6 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
       if (!record) return { part: { ...part, missing: `its session's record couldn't be read on this device: thread_history read shows what Mako kept` }, snapshot: null }
       const window = await record.window(budget, mine)
       part.harness = refused.record.harness
-      part.path = refused.record.path
       part.entries = window.entries
       part.baseLength = part.entries.length
       if (window.offset) part.turnOffset = window.offset
@@ -488,7 +518,7 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
       const offset = window ? window.offset : start <= covered ? baseTurns : baseTurns + openers.filter((opener) => opener < start).length
       if (offset) part.turnOffset = offset
       if (snapshot.session.title) part.title = snapshot.session.title
-      if (snapshot.base) part.path = snapshot.base.ref.path
+      if (snapshot.base) part.record = snapshot.base.ref
       if (snapshot.historyFailure) part.missing = snapshot.historyFailure
       return { part, snapshot }
     } finally {
@@ -496,13 +526,17 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
     }
   }
 
-  async function nativePart(path: string, harness: string, session: number): Promise<Part> {
+  async function nativePart(row: ThreadRef, session: number): Promise<Part> {
+    const { path, harness } = row
+    if (coldHistoryRow(row)) return { session, harness, sessionId: row.sessionId, entries: [], turns: [], baseLength: 0, inherited: 0,
+      missing: "only a saved copy is available here. Read it through an exact saved reference" }
+    if (!sameRecord(row, deps.catalog.ref(path))) throw missingReference()
     const thread = await open(path)
-    const part: Part = { session, harness, path, baseLength: thread?.entries.length ?? 0, entries: thread?.entries ?? [], turns: [], inherited: 0 }
-    const row = deps.catalog.ref(path)
-    const title = thread?.ref.title ?? row?.title
+    if (!sameRecord(row, deps.catalog.ref(path)) || (thread && !sameRecord(row, thread.ref))) throw missingReference()
+    const part: Part = { session, harness, record: row, baseLength: thread?.entries.length ?? 0, entries: thread?.entries ?? [], turns: [], inherited: 0 }
+    const title = row.title ?? thread?.ref.title
     if (title) part.title = title
-    if (row?.sessionId) part.sessionId = row.sessionId
+    if (row.sessionId) part.sessionId = row.sessionId
     if (!thread) part.missing = "its native session couldn't be read on this device"
     return part
   }
@@ -524,11 +558,25 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
       title = thread?.title
       for (const session of thread?.sessions ?? []) {
         const contents = store!.sessionContents(session)
-        const live = contents.conversations.flatMap((id) => listing.get(id) ?? [])
+        const live = contents.conversations.flatMap((id) => {
+          const summary = listing.get(id)
+          if (!summary || (summary.sessionId && summary.sessionId !== session) || (summary.threadId && summary.threadId !== scope.thread)) return []
+          return [summary]
+        })
         for (const summary of live) await addLive(summary)
         if (live.length) continue
-        const native = primaryNative(contents.natives, deps.catalog)
-        if (native) parts.push({ ...await nativePart(native.path, native.harness, parts.length + 1), sessionId: session })
+        const selected = scope.home && "session" in scope.home && scope.home.session === session ? scope.home.row : undefined
+        if (selected) {
+          if (contents.natives.some(({ path, harness }) => selected.path === path && selected.harness === harness))
+            parts.push(await nativePart(selected, parts.length + 1))
+          continue
+        }
+        const natives = contents.natives.flatMap(({ path, harness }) => {
+          const row = deps.catalog.thread ? deps.catalog.thread({ path }) : deps.catalog.ref(path)
+          return row && row.harness === harness && row.sessionId === session && row.threadId === scope.thread ? [row] : []
+        })
+        const native = natives.find((row) => row.identity === undefined) ?? natives[0]
+        if (native) parts.push(await nativePart(native, parts.length + 1))
       }
       // The caller is always its own Thread's, even before the store placed it.
       const own = caller ? listing.get(caller) : undefined
@@ -537,7 +585,7 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
       const summary = listing.get(scope.id)
       if (!summary) throw new Error("Mako doesn't keep this conversation on this device.")
       await addLive(summary)
-    } else parts.push(await nativePart(scope.path, scope.harness, 1))
+    } else parts.push(await nativePart(scope.row, 1))
     if (!parts.length) throw new Error("Nothing of this thread is on this device.")
     for (const part of parts) {
       part.turns = turnsOf(part)
@@ -556,7 +604,9 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
       if (!home) return undefined
       return "conversation" in home ? parts.find((part) => part.conversation === home.conversation) : parts.find((part) => part.sessionId === home.session)
     }
-    const read: View = { parts, home: homeOf() ?? parts.at(-1)!, references: heldReferences([...snapshots.values()].flatMap((snapshot) => snapshot.requests)) }
+    const home = homeOf()
+    if (!home && scope.kind === "thread" && scope.home) throw missingReference()
+    const read: View = { parts, home: home ?? parts.at(-1)!, references: heldReferences([...snapshots.values()].flatMap((snapshot) => snapshot.requests)) }
     title ??= parts.find((part) => part.title)?.title
     if (title) read.title = title
     if (caller) read.caller = caller
@@ -574,27 +624,38 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
     return thread?.success && deps.store()?.thread(thread.data) ? { kind: "thread", thread: thread.data, home } : undefined
   }
 
-  /** What a `thread:<harness>:<id>` reference names now: a Mako Thread, a conversation, or a native session. */
+  /** A grant names an exact token. A provider's distinct store identity wins over a bare native ID. */
   function referenced(ref: string): Scope | undefined {
-    const match = /^thread:([^:]+):(.+)$/.exec(ref)
-    if (!match) return undefined
-    let harness: string
-    let id: string
-    try {
-      harness = decodeURIComponent(match[1]!)
-      id = decodeURIComponent(match[2]!)
-    } catch {
-      return undefined
+    const token = parseThreadToken(ref)
+    if (!token) return undefined
+    const { harness, id } = token
+    const catalog = deps.catalog
+    const rows = (catalog.referenceRows?.(harness, id) ?? catalog.list({ harness })).filter((row) => row.harness === harness)
+    const exact = rows.filter((row) => threadReferenceId(row) === id)
+    const matches = exact.length ? exact : rows.filter((row) => row.nativeId === id)
+    const row = matches[0]
+    if (row && matches.some((other) => !sameNativeSession(row, other) || row.threadId !== other.threadId ||
+      (row.path !== other.path && !(row.threadId && row.sessionId)) || !sameRecord(other, catalog.ref(other.path)))) return undefined
+
+    // A switched conversation can still hold the binding that minted the token.
+    // Multiple listings are harmless only when they lead to the same Session.
+    const live = row?.identity === id && row.nativeId !== id ? [] : deps.conversations().filter((summary) =>
+      (summary.session.harness === harness && summary.session.nativeId === id) ||
+      summary.nativeIds?.some((binding) => binding.provider === harness && binding.nativeId === id))
+    const first = live[0]
+    if (first) {
+      const { threadId, sessionId } = first
+      if (live.some((other) => other.threadId !== threadId || other.sessionId !== sessionId)) return undefined
+      if (row?.sessionId && row.sessionId !== sessionId) return undefined
+      if (row?.threadId && row.threadId !== threadId) return undefined
+      if (row && !row.threadId && !row.sessionId && row.path !== first.session.nativePath) return undefined
+      if (live.some((other) => other.session.id !== first.session.id))
+        return sessionId ? placed(threadId, { session: sessionId }) : undefined
+      return placed(threadId, { conversation: first.session.id }) ?? { kind: "conversation", id: first.session.id }
     }
-    const live = deps.conversations().find((summary) => summary.session.harness === harness && summary.session.nativeId === id)
-    if (live) return placed(live.threadId, { conversation: live.session.id }) ?? { kind: "conversation", id: live.session.id }
-    // The id a token carries is the row's identity where it has one, else its native id (`threadReferenceId`).
-    const rows = deps.catalog.list({ harness })
-    const row = primaryRow(rows.filter((candidate) => candidate.identity === id)) ?? primaryRow(rows.filter((candidate) => candidate.nativeId === id))
-    const path = row?.path ?? deps.catalog.nativePath({ harness, nativeId: id })
-    if (!path) return undefined
-    const known = row ?? deps.catalog.ref(path)
-    return placed(known?.threadId, known?.sessionId ? { session: known.sessionId } : undefined) ?? { kind: "native", path, harness }
+    if (!row) return undefined
+    if (row.threadId && row.sessionId) return placed(row.threadId, { session: row.sessionId, row })
+    return { kind: "native", row }
   }
 
   /** The Threads of the caller's own tree: its Fins, its Apex, the Fins beside it. */
@@ -612,18 +673,14 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
    * and the store's worktrees, nothing of a journal. The caller's own Thread is one of them.
    */
   function project(conversationId: string): { thread: string; title?: string }[] {
-    const store = deps.store()
-    const listed = deps.conversations()
-    const own = listed.find((summary) => summary.session.id === conversationId)
-    if (!store || !own) return []
-    const worktrees = store.worktrees()
-    const home = projectFolder(worktrees, own.session.cwd) ?? own.session.cwd
+    const scope = projectOf(deps, conversationId)
+    if (!scope) return []
+    const { store, listed, includes } = scope
     const found = new Map<string, { worked: number; title?: string }>()
     for (const summary of listed) {
       const thread = summary.threadId
       if (!thread || summary.elsewhere !== undefined || deps.archived?.(summary.session.id)) continue
-      const folder = projectFolder(worktrees, summary.session.cwd) ?? summary.session.cwd
-      if (folder !== home && !pathInside(home, folder) && !pathInside(folder, home)) continue
+      if (!includes(summary.session.cwd)) continue
       const worked = Math.max(summary.promptedAt ?? 0, summary.createdAt)
       const held = found.get(thread)
       if (!held || worked > held.worked) found.set(thread, { worked, ...(summary.session.title && { title: summary.session.title }) })
@@ -637,14 +694,34 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
   }
 
   async function scoped(conversationId: string, thread: string | undefined, search?: SearchRead): Promise<View> {
+    const ref = thread?.trim().replace(/^@/, "") ?? ""
+    const token = parseThreadToken(ref)
+    const textToken = token && (savedReference(token.id) || peerReference(token.id)) ? token : undefined
+    const before = textToken && deps.dispatchCaller?.(conversationId)
     // Another Thread's search reads the caller's own only for what it references: none of its history is searched.
     const own = await view(ownScope(conversationId), conversationId, search && thread ? { budget: { left: 0 } } : search)
     if (!thread) return own
-    const ref = thread.trim().replace(/^@/, "")
     const known = own.references.find((reference) => reference.ref === ref)
+    if (textToken) {
+      // An exact message grant is required even within a project or Shiver. Never fall back to a native ID.
+      if (!before || !known || known.harness !== textToken.harness || deps.archived?.(conversationId) ||
+          !isDeepStrictEqual(before, deps.dispatchCaller?.(conversationId))) throw missingReference()
+      const page = peerReference(textToken.id)
+        ? await peerHistory(deps, conversationId, before, textToken.id, textToken.harness)
+        : await deps.saved?.(textToken.id, textToken.harness)
+      if (!page || deps.archived?.(conversationId) || !isDeepStrictEqual(before, deps.dispatchCaller?.(conversationId)))
+        throw missingReference()
+      if ("error" in page) throw new Error(page.error)
+      if (!page.lines.length) throw missingReference()
+      const part: Part = { session: 1, harness: textToken.harness, entries: page.lines, turns: [], baseLength: 0, inherited: 0 }
+      part.turns = turnsOf(part)
+      return { parts: [part], home: part, title: page.title, references: [] }
+    }
     const tree = kin(conversationId)
     const name = ref.replace(/^fin:/, "")
-    const member = tree?.edges.find((edge) => edge.child === ref || edge.name === name)?.child ?? (tree?.top === ref ? ref : undefined)
+    const named = tree?.edges.filter((edge) => edge.name === name) ?? []
+    const member = tree?.top === ref || tree?.edges.some((edge) => edge.child === ref) ? ref
+      : named.length === 1 && !ref.startsWith("thread:") ? named[0]!.child : undefined
     // A Thread of this project, by the ID `search` with thread: project names it by, is readable too.
     const inProject = !member && !known && project(conversationId).some((each) => each.thread === ref)
     const scope = member || inProject ? placed(member ?? ref, undefined) : referenced(ref)
@@ -654,7 +731,7 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
       const family = tree?.edges.length ? ` this tree's: ${tree.edges.map((edge) => edge.name).join(", ")};` : ""
       throw new Error(`${ref} isn't in this Thread's tree, its project or one its messages referenced, so it isn't readable here. Omit thread for this Thread;${family} referenced threads: ${readable}.`)
     }
-    if (!scope) throw new Error(`${ref} (${known?.title ?? "untitled"}) isn't on this device any more.`)
+    if (!scope || (known?.harness && known.harness !== parseThreadToken(ref)?.harness)) throw missingReference()
     const read = await view(scope, undefined, search)
     read.references = []
     if (known?.title) read.title ??= known.title
@@ -725,18 +802,63 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
     const { bundle } = deps
     if (!bundle) throw new Error("This host can't write a transcript.")
     const lines = await Promise.all(read.parts.map(async (part) => {
-      const file = await (part.conversation ? bundle.live(part.conversation) : part.path ? bundle.native(part.path) : null)
+      const file = part.conversation ? await bundle.live(part.conversation)
+        : part.record && sameRecord(part.record, deps.catalog.ref(part.record.path)) ? await bundle.native(part.record.path)
+        : null
       return `Session ${part.session} (${part.harness}, ${plural(part.turns.length, "turn")}): ${file?.file ?? `not written: ${part.missing ?? "nothing of it is on this device"}`}`
     }))
-    return [`${read.title ?? "This Thread"}, whole, as files with their payloads beside them:`, ...lines].join("\n")
+    return [`${read.title ?? "This Thread"}, as transcript files. Some fields may be previews:`, ...lines].join("\n")
   }
+
+  /** Check the caller's current grant for this exact historical device. No file or device is read. */
+  async function dispatchMatch(caller: string, origin: DispatchOrigin): Promise<DispatchMatch> {
+    const current = deps.dispatchCaller?.(caller)
+    if (!current) return
+    if (matchesDispatch(origin, current, current.device)) return "here"
+    const places = deps.project?.places
+    const store = deps.store()
+    if (!places || !store || places.cloud()?.cloudOrigin?.() !== current.origin) return
+    const apex = rootThread(store.edges(), current.thread)
+    const permission = await access(places, current.thread, apex, { matchesDevice: (device) => matchesDispatch(origin, current, device) })
+    if (permission.partial || permission.devices.size !== 1 || permission.account !== current.account || permission.device !== current.device) return
+    const cloud = places.cloud()
+    if (!cloud?.accountHeard?.() || cloud.accountId?.() !== current.account || cloud.cloudOrigin?.() !== current.origin) return
+    const now = deps.dispatchCaller?.(caller)
+    if (now && now.account === current.account && now.origin === current.origin && now.device === current.device &&
+      now.revision === current.revision && now.thread === current.thread && now.session === current.session && now.generation === current.generation &&
+      places.listed()?.account === current.account && store === deps.store() && rootThread(store.edges(), now.thread) === apex) return "peer"
+  }
+
+  const pages = projectHistory(deps, (entry, pattern) => {
+    const kind = kindOf(entry)
+    const stamp = entry.at === undefined || entry.at > 8.64e15 ? "" : new Date(entry.at).toISOString() + " "
+    const label = stamp + kind.slice(0, 100)
+    if (!pattern) return [label, ...fields(entry).map((field) => field.text.slice(0, 140))].join(" ")
+    for (const field of [{ name: "", text: kind }, ...fields(entry)]) {
+      const hit = pattern.exec(field.text)
+      if (hit) return label + " " + field.name + " " + snippet(field.text, hit.index, hit[0].length)
+    }
+    return undefined
+  })
 
   return {
     async answer(conversationId, input) {
+      if (input.action === "list" || input.action === "batch")
+        return pages(conversationId, input, input.query ? searchPattern({ ...input, regex: false }) : undefined)
+      if (input.sessions || input.cursor || input.since || input.until || input.limit !== undefined)
+        throw new Error("Use list with thread project for date ranges and batch for selected Sessions.")
       const whole = input.thread?.trim()
       if (whole === WHOLE_TREE || whole === WHOLE_PROJECT) {
         if (input.action !== "search") throw new Error(`thread: "${whole}" is for search; read one Thread by its ID${whole === WHOLE_TREE ? " or a Fin's name" : ""}.`)
         return whole === WHOLE_TREE ? searchTree(conversationId, input) : searchProject(conversationId, input)
+      }
+      const token = whole && parseThreadToken(whole.replace(/^@/, ""))
+      if (token && (savedReference(token.id) || peerReference(token.id))) {
+        if (input.action === "payload" || input.action === "export") throw new Error("This reference offers only message text. Use turns, read or search.")
+        const page = await scoped(conversationId, whole)
+        const result = input.action === "turns" ? index(page, input) : input.action === "search" ? await search(page, input) :
+          await readTurns(page, input, async () => undefined)
+        return (peerReference(token.id) ? "Remote" : "Saved") + " message text only. This may be partial. Turn numbers refer to this slice.\n" + result
       }
       // A search reads what no host holds in memory cold, at most `SEARCH_CHARS` of it, newest first.
       const read = await scoped(conversationId, input.thread, input.action === "search" ? { budget: { left: SEARCH_CHARS }, ...searchedTurns(input.turns) } : undefined)
@@ -744,7 +866,7 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
         case "turns":
           return index(read, input)
         case "read":
-          return readTurns(read, input)
+          return readTurns(read, input, (origin) => dispatchMatch(conversationId, origin))
         case "search":
           return search(read, input)
         case "payload":
@@ -786,16 +908,22 @@ function inheritedLength(part: Part, snapshot: LiveSnapshot): number {
   return first >= 0 ? first : own.size === 0 ? part.entries.length : 0
 }
 
-/** One native session out of the copies a Session may have (Cursor's `chats/` store beside its original). */
-function primaryNative(natives: ReturnType<ThreadStore["sessionContents"]>["natives"], catalog: Pick<ThreadCatalog, "ref">) {
-  return natives.find((native) => catalog.ref(native.path)?.identity === undefined) ?? natives[0]
+function missingReference(): Error {
+  return new Error("This reference is missing or ambiguous here. Use a full, unambiguous reference from thread_history turns or a Thread ID you can read.")
 }
 
-function primaryRow(rows: ThreadRef[]): ThreadRef | undefined {
-  return rows.find((row) => row.identity === undefined) ?? rows[0]
+/** A raw catalog row or decoder may lack placement, but cannot contradict the selected identity. */
+function sameRecord(expected: ThreadRef, actual: ThreadRef | undefined): boolean {
+  return Boolean(actual && !coldHistoryRow(actual) && actual.path === expected.path && actual.harness === expected.harness &&
+    actual.nativeId === expected.nativeId && actual.identity === expected.identity &&
+    (!actual.sessionId || !expected.sessionId || actual.sessionId === expected.sessionId) &&
+    (!actual.threadId || !expected.threadId || actual.threadId === expected.threadId))
 }
 
 function entryChars(entry: Entry): number {
+  // Count the original field lengths even when a marker hides a long attachment name.
+  if (entry.type === "tool") return (entry.input?.length ?? 0) + (entry.output?.length ?? 0)
+    + (entry.details?.length ? describeToolDetails(entry.details).length : 0)
   return fields(entry).reduce((sum, field) => sum + field.text.length, 0)
 }
 
@@ -815,8 +943,13 @@ function fields(entry: Entry): Field[] {
       add("text", entry.text)
       break
     case "tool":
-      add("input", entry.input)
-      add("output", entry.output)
+      for (const name of ["input", "output"] as const) {
+        const text = entry[name] ?? ""
+        if (!text && !(name === "output" && entry.outputLength)) continue
+        const preview = fieldPreview(text)
+        const partial = preview !== undefined || Boolean(entry.contentOmitted) || (name === "output" && (entry.outputLength ?? 0) > text.length)
+        all.push({ name, text: preview ?? text, partial })
+      }
       add("details", entry.details?.length ? describeToolDetails(entry.details) : undefined)
       break
     case "plan":
@@ -866,12 +999,6 @@ function kindOf(entry: Entry): string {
 
 function toolName(entry: Extract<Entry, { type: "tool" }>): string {
   return entry.name ?? entry.title ?? "call"
-}
-
-/** A page shortened this entry; the catalog reads it whole by its id. */
-function shortened(entry: Entry): boolean {
-  if (entry.type === "unread") return Boolean(entry.rawOmitted)
-  return entry.type === "tool" && (Boolean(entry.contentOmitted) || (entry.outputLength ?? 0) > (entry.output?.length ?? 0))
 }
 
 const count = (value: number) => value.toLocaleString("en-US")
@@ -962,7 +1089,7 @@ function header(view: View): string[] {
     }
   }
   if (view.references.length) {
-    lines.push("Referenced threads, readable by passing thread:")
+    lines.push("Referenced threads. Pass the exact reference as thread to check access.")
     for (const reference of view.references) lines.push(`  ${reference.ref}${reference.title ? ` "${reference.title}"` : ""}${reference.harness ? ` (${reference.harness})` : ""}`)
   }
   return lines
@@ -1092,13 +1219,14 @@ function lineCount(text: string): number {
 function renderField(field: Field, ref: string, entry: Entry): string {
   // A last newline shows as nothing; the payload keeps it.
   const shown = (field.name === "input" && entry.type === "tool" ? compactInput(field.text) : field.text).replace(/\n$/, "")
+  const label = field.partial ? `${field.name} (partial preview)` : field.name
   const bare = field.prose && field.name === "text"
   if (!exceeds(shown, field.prose ? PROSE_LIMITS : PAYLOAD_LIMITS)) {
     if (bare) return shown
-    return shown.includes("\n") ? `  ${field.name}:\n${indented(shown)}` : `  ${field.name}: ${shown}`
+    return shown.includes("\n") ? `  ${label}:\n${indented(shown)}` : `  ${label}: ${shown}`
   }
   const lines = previewLines(field.text)
-  return `  ${field.name}: ${count(field.text.length)} chars, ${plural(lineCount(field.text), "line")} → payload ref="${ref}/${field.name}"; it begins:\n${indented(lines.join("\n"))}`
+  return `  ${label}: ${count(field.text.length)} chars, ${plural(lineCount(field.text), "line")} → payload ref="${ref}/${field.name}"; it begins:\n${indented(lines.join("\n"))}`
 }
 
 /** A call's JSON arguments as `key: value` lines, the same content without quotes and braces. */
@@ -1130,12 +1258,63 @@ function renderEntry(entry: Entry, ref: string): string {
     if (message.body) lines.push(renderField({ name: "text", text: message.body, prose: true }, ref, entry))
     for (const item of message.items)
       lines.push(`  context [${item.n}] ${item.kind}${Object.entries(item.attrs).map(([name, value]) => ` ${name}="${value}"`).join("")}${item.body ? ` (${count(item.body.length)} chars in payload ref="${ref}/text")` : ""}`)
-  } else for (const field of fields(entry)) lines.push(renderField(field, ref, entry))
+  } else {
+    const shown = fields(entry)
+    for (const field of shown) lines.push(renderField(field, ref, entry))
+    if (entry.type === "tool" && shown.some((field) => field.partial)) {
+      lines.push(`  Only a preview is shown. Try payload ref="${ref}" for the available text.`)
+      return lines.join("\n")
+    }
+  }
   if (entry.type === "user" || entry.type === "tool")
     for (const attachment of entry.attachments ?? []) lines.push(`  attachment ${attachmentDescription(attachment)} (${attachment.mimeType})`)
-  if (entry.type === "tool" && shortened(entry))
-    lines.push(`  output whole: ${count(entry.outputLength ?? 0)} chars → payload ref="${ref}/output"`)
   return lines.join("\n")
+}
+
+/** A native checkpoint can cover a journal's own prompts. Only the portion merged from retained blocks counts. */
+function dispatches(part: Part): Map<number, PromptDelivery> {
+  const found = new Map<number, PromptDelivery>()
+  const journal = part.journal
+  if (!part.sessionId || !journal?.requests.some((request) => request.nativeDelivery?.origin)) return found
+  const base = journal.base
+  const covered = journal.baseCoveredBlocks ?? 0
+  const merged = base && !base.preview && covered && journal.baseLiveStart !== undefined && journal.baseLiveStart >= base.start
+    ? part.baseLength - base.entries.length + journal.baseLiveStart - base.start : part.baseLength
+  const requests = new Map<string, PromptDelivery | undefined>()
+  for (const { id, nativeDelivery } of journal.requests)
+    requests.set(id, requests.has(id) ? undefined : nativeDelivery)
+
+  const openers = new Map<string, Turn | undefined>()
+  for (const turn of part.turns) {
+    const { start, number } = turn
+    const entry = part.entries[start]
+    if (entry?.type !== "user" || !entry.requestId || entry.steeringFor || !number) continue
+    const own = start >= merged && start >= part.inherited && !openers.has(entry.requestId)
+    openers.set(entry.requestId, own ? turn : undefined)
+  }
+  // A repeated opener or a copied base without a matching retained block proves nothing.
+  for (const [index, block] of journal.blocks.entries()) {
+    if (block.type !== "user" || !block.requestId || block.steeringFor) continue
+    const turn = openers.get(block.requestId)
+    if (!turn) continue
+    const delivery = requests.get(block.requestId)
+    if (!delivery?.gated || !delivery.ownerGeneration || delivery.origin?.session !== part.sessionId) continue
+    if (delivery.evidence.kind === "prepared" || delivery.evidence.kind === "not-accepted") continue
+    if (found.has(turn.number) || (index < covered) !== (turn.start < part.baseLength)) {
+      found.delete(turn.number)
+      openers.delete(block.requestId)
+    } else found.set(turn.number, delivery)
+  }
+  return found
+}
+
+function dispatchNote(delivery: PromptDelivery | undefined, match: DispatchMatch): string {
+  if (!delivery?.origin) return "dispatch unknown"
+  const { kind, system } = delivery.origin
+  const host = kind === "slot" ? "machine slot" : kind
+  const route = match === "here" ? " · this device"
+    : match === "peer" ? " · dispatch device matched a current grant. Check control.devices(). For verified scratch, use d.scratchList then d.scratch with preview:true" : ""
+  return `dispatch on ${system} ${host} (generation ${delivery.ownerGeneration}, ${delivery.evidence.kind}) · file producer unknown${route}`
 }
 
 function turnHeading(view: View, turn: Turn): string {
@@ -1146,12 +1325,22 @@ function turnHeading(view: View, turn: Turn): string {
 }
 
 /** Turns whole, a page at a time; the newest when none is named. */
-function readTurns(view: View, input: ThreadHistoryInput): string {
+async function readTurns(view: View, input: ThreadHistoryInput, resolve: (origin: DispatchOrigin) => Promise<DispatchMatch>): Promise<string> {
   const newest = view.home.turns.at(-1)
   if (!newest && input.turns === undefined) return "No turns yet."
   const asked = range(input.turns, view) ?? { part: view.home, from: newest!.number, fromEntry: 0, to: newest!.number }
   const at = prefix(view, asked.part)
   const out: string[] = []
+  const sent = dispatches(asked.part)
+  let match: DispatchMatch
+  const selected = input.turns !== undefined && asked.from === asked.to ? sent.get(asked.from) : undefined
+  if (selected?.evidence.kind === "accepted" && selected.origin?.kind === "device" && selected.origin.deviceRef) {
+    try {
+      match = await resolve(selected.origin)
+    } catch {
+      // History remains readable when the account cannot be reached.
+    }
+  }
   let chars = 0
   for (const turn of asked.part.turns) {
     if (turn.number < asked.from || turn.number > asked.to) continue
@@ -1159,10 +1348,12 @@ function readTurns(view: View, input: ThreadHistoryInput): string {
     const first = turn.number === asked.from ? asked.fromEntry : 0
     const last = turn.number === asked.to && asked.toEntry !== undefined ? Math.min(asked.toEntry, size - 1) : size - 1
     if (first >= size) throw new Error(`Turn ${at}${turn.number} has entries ${turn.number}.0–${turn.number}.${size - 1}.`)
-    out.push(turnHeading(view, turn) + (first ? ` (from entry ${turn.number}.${first})` : ""))
+    const heading = turnHeading(view, turn) + (first ? ` (from entry ${turn.number}.${first})` : "") + ` · ${dispatchNote(sent.get(turn.number), match)}`
+    out.push(heading)
+    chars += heading.length + 1
     for (let k = first; k <= last; k++) {
       const text = renderEntry(turn.part.entries[turn.start + k]!, `${at}${turn.number}.${k}`)
-      if (chars > 0 && chars + text.length > PAGE_CHARS) {
+      if (out.length > 1 && chars + text.length > PAGE_CHARS) {
         const until = asked.toEntry !== undefined ? `-${asked.to}.${asked.toEntry}` : asked.to !== turn.number ? `-${asked.to}` : ""
         out.push(`\nMore: read turns="${at}${turn.number}.${k}${until}".`)
         return out.join("\n")
@@ -1312,9 +1503,11 @@ async function matches(view: View, input: ThreadHistoryInput, pattern: RegExp, h
         const entry = part.entries[index]!
         const ref = `${at}${turn.number}.${index - turn.start}`
         const named = entry.type === "tool" ? toolName(entry) : entry.type === "event" ? entry.label : undefined
-        for (const field of named ? [{ name: "", text: named }, ...fields(entry)] : fields(entry)) {
+        const searchable = fields(entry)
+        if (named) searchable.unshift({ name: "", text: named })
+        for (const field of searchable) {
           const found = pattern.exec(field.text)
-          if (found) hit(() => `[${field.name ? `${ref}/${field.name}` : ref}] ${kindOf(entry)}: ${snippet(field.text, found.index, found[0].length)}`)
+          if (found) hit(() => `[${field.name ? `${ref}/${field.name}` : ref}] ${kindOf(entry)}${field.partial ? " (partial preview)" : ""}: ${snippet(field.text, found.index, found[0].length)}`)
         }
       }
     }
@@ -1345,8 +1538,21 @@ async function search(view: View, input: ThreadHistoryInput): Promise<string> {
   return [`${plural(total, "hit")} for ${JSON.stringify(query)}${scope}, newest first; ${skip + 1}–${skip + hits.length} shown.${more}${left}`, ...hits].join("\n")
 }
 
-/** One field whole, a page of characters at a time. */
-async function payload(view: View, input: ThreadHistoryInput, catalog: Pick<ThreadCatalog, "entry">): Promise<string> {
+/** Only the catalog can expand a shortened native page, and only for its original record and entry. */
+async function nativeEntry(catalog: Pick<ThreadCatalog, "entry" | "ref">, row: ThreadRef, entry: Entry): Promise<Entry> {
+  if (!entry.id || !sameRecord(row, catalog.ref(row.path))) return entry
+  if (entry.type === "tool" && (fieldPreview(entry.input ?? "") !== undefined || fieldPreview(entry.output ?? "") !== undefined)) return entry
+  const full = await catalog.entry(row.path, entry.id).catch(() => null)
+  if (!full || full.id !== entry.id || !sameRecord(row, catalog.ref(row.path))) return entry
+  if (entry.type === "unread" && full.type === "unread" && entry.kind === full.kind) return full
+  if (entry.type !== "tool" || full.type !== "tool" || entry.name !== full.name) return entry
+  if (entry.outputLength !== undefined && entry.outputLength !== (full.output?.length ?? 0)) return entry
+  if (entry.output && !full.output?.startsWith(entry.output)) return entry
+  return full
+}
+
+/** One field, a page of characters at a time. Live spill attachments carry no independent proof of ownership. */
+async function payload(view: View, input: ThreadHistoryInput, catalog: Pick<ThreadCatalog, "entry" | "ref">): Promise<string> {
   const found = /^\s*(?:(\d+):)?(\d+)\.(\d+)(?:\/([a-z]+))?\s*$/.exec(input.ref ?? "")
   if (!found) throw new Error(`payload takes a ref from read or search, such as 12.7, 12.7/output or 2:12.7/output; got ${JSON.stringify(input.ref ?? "")}.`)
   const part = partOf(view, found[1])
@@ -1356,7 +1562,7 @@ async function payload(view: View, input: ThreadHistoryInput, catalog: Pick<Thre
   if (k >= turn.end - turn.start) throw new Error(`Turn ${at}${turn.number} has entries ${turn.number}.0–${turn.number}.${turn.end - turn.start - 1}.`)
   const index = turn.start + k
   let entry = part.entries[index]!
-  if (shortened(entry) && entry.id && part.path && index < part.baseLength) entry = (await catalog.entry(part.path, entry.id)) ?? entry
+  if (isPartial(entry) && part.record && index < part.baseLength) entry = await nativeEntry(catalog, part.record, entry)
   const all = fields(entry)
   const name = found[4] ?? (all.find((field) => field.name === "output") ?? all[0])?.name
   const field = all.find((candidate) => candidate.name === name)
@@ -1371,7 +1577,10 @@ async function payload(view: View, input: ThreadHistoryInput, catalog: Pick<Thre
     else if (/[\uD800-\uDBFF]/.test(text[end - 1]!)) end--
   }
   const ref = `${at}${turn.number}.${k}/${field.name}`
-  const span = start === 0 && end === text.length ? `${count(text.length)} chars, whole` : `chars ${count(start)}–${count(end)} of ${count(text.length)}`
+  const range = `chars ${count(start)}–${count(end)} of ${count(text.length)}`
+  const span = field.partial
+    ? `partial preview, ${range} available. The original could not be verified. Use thread_history read turns="${at}${turn.number}" on the same Thread for context.`
+    : start === 0 && end === text.length ? `${count(text.length)} chars, whole` : range
   const more = end < text.length ? `\n\nMore: payload ref="${ref}" offset=${end}.` : ""
   return `[${ref}] ${kindOf(entry)} · ${span}\n${text.slice(start, end)}${more}`
 }
@@ -1386,10 +1595,16 @@ async function reply(work: () => Promise<string>) {
 
 /** What an agent reads before calling it, in every session: kept short. */
 const DESCRIPTION = [
-  "Read history whole, every session and harness of it: this Thread's, a thread its messages referenced (a <mako_context> item), any Thread of its tree (its Fins, its Apex, the Fins beside it), and with search over thread project, every Thread of this project (\"what did we decide about X in the other thread\"). Turns are numbered as in a transcript Mako gave you.",
-].join("\n")
+  "Omit thread for this Thread, or use a Thread ID, a Fin's name or the exact granted thread:<harness>:<id> reference. History never grants file access.",
+  "Search requires query. Set thread to tree or project to widen it. Read hits by Thread ID and turns. For payload, copy the exact ref from read or search. Tool results may be partial previews.",
+  "Set thread to project to list Sessions, then batch 1–4 session objects. Follow next as cursor even on empty pages. For batch, page each Session with the same literal query. Partial means incomplete coverage.",
+].join(" ")
 /** What each action does, said with the field that picks it. */
-const ACTION_WORDS = "turns: one line per turn, newest first. read: turns whole (\"12\", \"40-45\", \"12.7-14\", another session's as \"2:12\"); refs like 12.7, and a field too long to show gives its size and a ref like 12.7/output. search: text, or a regex with regex: true, over prompts, replies, thinking and tools; hits newest first with refs. payload: a ref's whole content, a page at a time. export: the transcript as a file per session."
+const ACTION_WORDS = [
+  "turns lists one line per turn, newest first. read shows selected turns and field refs. search finds prompts, replies, thinking and tools, newest first.",
+  "payload pages the available text, which may be a partial preview. export writes a transcript per Session.",
+  "list returns active Session metadata by last activity. batch returns excerpts per selected Session.",
+].join(" ")
 
 /** `thread_history` on a conversation's `mako` server, for the Thread the calling conversation belongs to. */
 export function registerThreadHistoryTools(server: McpServer, tools: ThreadHistoryTools, conversationId: () => string): void {
@@ -1399,11 +1614,16 @@ export function registerThreadHistoryTools(server: McpServer, tools: ThreadHisto
       description: DESCRIPTION,
       inputSchema: z.object({
         action: z.enum(ACTIONS).describe(ACTION_WORDS),
+        since: z.iso.datetime({ offset: true }).optional().describe("list: earliest last activity, inclusive, ISO with timezone."),
+        until: z.iso.datetime({ offset: true }).optional().describe("list: latest last activity, exclusive."),
+        limit: z.int().positive().max(LIST_LIMIT).optional().describe("list: up to 20 Sessions, newest first."),
+        cursor: z.uuid().optional().describe("list: previous next, without dates. All cursors last up to five minutes."),
+        sessions: z.array(z.strictObject({ session: z.uuid(), cursor: z.uuid().optional() })).min(1).max(BATCH_LIMIT).optional().describe("batch: 1–4 Session IDs from list, each with its own next as cursor to page back. Repeat the same optional literal query."),
         thread: z.string().max(1024).optional().describe("A referenced thread, as its item's ref names it (thread:<harness>:<id>), or a Thread of this one's tree: its Fins, its Apex and the Fins beside it, by Thread ID or a Fin's name; for search, tree searches all of them and project every Thread of this project here, newest first, each hit with its Thread's ID to read. Omit for this Thread."),
         turns: z.string().max(64).optional().describe("A turn or range: 12, 40-60, 12.7-14, 2:5-9."),
-        query: z.string().min(1).max(1024).optional().describe("search: text, or a JavaScript regex with regex: true."),
+        query: z.string().min(1).max(1024).optional().describe("search: text, or a JavaScript regex with regex: true. batch: optional case-insensitive literal."),
         regex: z.boolean().optional(),
-        ref: z.string().max(64).optional().describe("payload: a ref from read or search, such as 12.7/output."),
+        ref: z.string().max(64).optional().describe("Required for payload. Copy the ref from read or search, including the Session prefix if present, e.g. 2:12.7/output."),
         offset: z.number().int().nonnegative().optional().describe("payload: the character to start at. search: hits to skip."),
       }).strict(),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },

@@ -7,6 +7,7 @@ import { NATIVE_CHILD_INSTRUCTIONS, nativeSpawn, SpawnArguments, spawnRefusal, W
 import type { CallNotes } from "../call-notes.js"
 import type { JsonObject } from "../../contracts/json.js"
 import { AskedCallSchema, asksNobody } from "../../contracts/apexes.js"
+import { deliveredRoute, type LaunchCalls } from "../tool-delivery.js"
 import { mcpToolName, routeNativeTool, routeShellCall, type CallRoute, type CallThread } from "../../contracts/native-calls.js"
 
 /** What routing reads of an `Agent` call (`AgentInput` in the SDK's tool types): its type; any other input reads as none. */
@@ -51,7 +52,7 @@ export interface ClaudeRouting {
   /** The Thread's spawns go to Mako (it has `agents_start`); false where only native calls are routed. */
   spawns: boolean
   /** The Thread as native calls read it at each call (`routeShellCall`); absent where Mako serves no tools. */
-  calls?(): CallThread
+  calls?(): LaunchCalls
   conversation: string
   /** What the conversation heard: each rule's note is given once (`CallNotes`); every note when absent. */
   notes?: CallNotes
@@ -73,9 +74,8 @@ function claudeCallRoute(thread: CallThread, input: PreToolUseHookInput): CallRo
 }
 
 /** PreToolUse's answer to a native call the Thread's calls deny or warn of, or undefined to let it go on unremarked. */
-function claudeNativeCall(routing: ClaudeRouting, input: PreToolUseHookInput): SyncHookJSONOutput | undefined {
-  if (!routing.calls) return undefined
-  const route = claudeCallRoute(routing.calls(), input)
+function claudeNativeCall(routing: ClaudeRouting, input: PreToolUseHookInput, thread: LaunchCalls): SyncHookJSONOutput | undefined {
+  const route = deliveredRoute(thread, claudeCallRoute(thread, input))
   if (route.kind === "allow") return undefined
   const noted = route.kind === "deny" || !routing.notes || routing.notes.first(routing.conversation, route.rule)
   hostLog("routing", route.kind === "deny" ? "native call denied" : "native call warned", { harness: "claude", tool: input.tool_name, family: route.family, rule: route.rule, conversation: routing.conversation, toolUse: input.tool_use_id, ...route.kind === "warn" && { noted } })
@@ -89,12 +89,14 @@ function claudeNativeCall(routing: ClaudeRouting, input: PreToolUseHookInput): S
 export function claudeRoutedCall(routing: ClaudeRouting, input: PreToolUseHookInput): SyncHookJSONOutput | undefined {
   // An Apex's own bookkeeping and a tree's talk within itself through Mako's tools ask nobody, whatever the access (`asksNobody`).
   const mako = mcpToolName(input.tool_name)
-  if (mako?.server === MAKO_THREAD_SERVER && asksNobody(mako.tool, AskedCallSchema.catch({}).parse(input.tool_input), routing.calls?.().startRetries)) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }
-  const spawn = claudeSpawn(input.tool_name, SpawnArguments.parse(input.tool_input))
-  if (!spawn) return claudeNativeCall(routing, input)
+  const thread = routing.calls?.()
+  if (mako?.server === MAKO_THREAD_SERVER && !thread?.limit && asksNobody(mako.tool, AskedCallSchema.catch({}).parse(input.tool_input), thread?.startRetries)) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }
+  // Only honor the fin subtype when its sole tool, agents_start, has a route.
+  const spawn = claudeSpawn(input.tool_name, thread?.limit ? {} : SpawnArguments.parse(input.tool_input))
+  if (!spawn) return thread && claudeNativeCall(routing, input, thread)
   if (!routing.spawns) return undefined
   hostLog("routing", "native spawn denied", { harness: "claude", tool: spawn.tool, conversation: routing.conversation, toolUse: input.tool_use_id, ...(input.agent_id && { inAgent: input.agent_id }) })
-  return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: spawnRefusal(spawn) } }
+  return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: thread?.limit ?? spawnRefusal(spawn) } }
 }
 
 /** SubagentStart: every native subagent starts with Mako's paragraph for native children, but Mako's `fin`, whose work is starting one. */

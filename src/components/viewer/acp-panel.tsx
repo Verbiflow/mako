@@ -1,8 +1,12 @@
+import { useCloudHold } from "@/state/cloud-recovery"
+import { CloudRecoveryLine } from "./cloud-recovery-line"
 import { COMPOSER_COLUMN } from "@/components/composer/composer-frame"
+import { useMoveInFlight } from "@/state/cloud-moves"
 import { useHarnessIdentity, useHarnessLabels } from "@/lib/harness-label"
 import { everyWhileShown } from "@/lib/window-shown"
 import { quietly } from "@/lib/quiet-retry"
 import { latestPendingQuestion } from "@mako/host/contracts/live-questions"
+import { promptAuthors } from "@/state/person-prompts"
 import { carriedHistories, promptDelivery, recoveriesByPlace, makoPrompts, turnStops } from "@/state/prompt-delivery"
 import { FailureRow } from "@/components/transcript/failure-row"
 import { FailedRequestsContext } from "@/components/transcript/failed-requests"
@@ -13,9 +17,12 @@ import { ActivityMark } from "@/components/ui/activity-mark"
 import { useLasting } from "@/components/ui/use-lasting"
 import { Shimmer } from "@/components/ui/shimmer"
 import { durationText } from "@mako/sessions/events"
-import { loadEarlierLive } from "@/state/live-recovery"
+import { useHostConnection } from "@/state/host-connection"
+import { MendLine } from "@/components/ui/kit"
+import { copyRefusals } from "@mako/host/contracts/copy-history"
+import { hydrateLive, loadEarlierLive, retryLiveRead, useLiveFailures } from "@/state/live-recovery"
 import { continueTurn, turnUnderWay } from "@/state/acp-queue"
-import { skipWorktree } from "@/state/acp-start"
+import { checkStart, skipWorktree } from "@/state/acp-start"
 import { WorktreeOpening } from "@/components/viewer/worktree-opening"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useStartedWorktree } from "@/state/worktrees"
@@ -27,7 +34,8 @@ import { useEffect, useMemo, useState } from "react"
 import { ConversationTimeline } from "@/components/transcript/conversation-timeline"
 import { useKeptEntries } from "@/components/transcript/use-kept-entries"
 import { usePacedProjection } from "./paced-projection"
-import { acp, activeLiveAcp, useAcp } from "@/state/acp"
+import { acp, acpStore, activeLiveAcp, useAcp } from "@/state/acp"
+import { awaitingPeerHistory } from "@/state/acp-state"
 import { scopedAcp, scopedLiveAcp, useConversationScope } from "@/state/conversation-scope"
 import { useThreads } from "@/state/threads"
 import { asksInSession, descriptorFor } from "@/state/descriptors"
@@ -107,6 +115,8 @@ export function AcpPanel({ asks = true, compact = false }: { asks?: boolean; com
       {/* What the agent asks sits over the composer in its column, edge to edge with its box, not across the pane. */}
       <div className={COMPOSER_COLUMN}>
         <div className="mx-3">
+          <CloudRecoveryLine key={session.id} id={session.id} />
+          <RefreshConversation id={session.id} />
           {scope ? (
             <PaneWaiting />
           ) : !asks ? null : (
@@ -121,6 +131,39 @@ export function AcpPanel({ asks = true, compact = false }: { asks?: boolean; com
       </div>
     </div>
   )
+}
+
+function RefreshConversation({ id }: { id: string }) {
+  const failed = useLiveFailures((state) => state.byId.get(id))
+  const device = useAcp((state) => {
+    const conversation = state.conversations[id]
+    return conversation?.parent && conversation.elsewhere
+  })
+  const reading = useAcp(state => awaitingPeerHistory(state.conversations[id]))
+  const connected = useHostConnection((state) => state.kind === "connected")
+  const held = useCloudHold(id)
+  if (held || !connected) return null
+  if (!failed) return reading ? (
+    <p role="status" className="py-2 text-center text-label text-faint">Loading history from {reading}…</p>
+  ) : null
+  if (device && failed.description.includes(copyRefusals.none(device)))
+    return <MendLine className="justify-center py-2" mend={{
+      line: `${device} is off. This Fin will load when it reconnects.`,
+      label: "Try again",
+      run: () => { void hydrateLive(id) },
+    }} />
+  if (reading && !failed.transient)
+    return <MendLine className="justify-center py-2" mend={{
+      line: `Couldn’t load history from ${reading}.`,
+      label: "Try again",
+      run: () => { void hydrateLive(id) },
+    }} />
+  if (!failed.transient) return null
+  return <MendLine className="justify-center py-2" mend={{
+    line: "Couldn’t refresh this conversation.",
+    label: "Try again",
+    run: () => retryLiveRead(id),
+  }} />
 }
 
 function useContinuedInPlace(): boolean {
@@ -217,7 +260,8 @@ function Blocks({ starting = false, continued = false, compact = false }: { star
     session?.status === "running"
   // Each of these is made again whenever the requests change (a turn starting, ending, settling its changes), and
   // kept as the objects they were for the turns they say the same of: a new object drew that turn again.
-  const interruptedRequests = useKeptEntries(useMemo(() => turnStops(requests, running), [requests, running]))
+  const moving = useMoveInFlight(sessionId)
+  const interruptedRequests = useKeptEntries(useMemo(() => turnStops(requests, running, moving), [requests, running, moving]))
   const earlierRequests = useAcp((state) => scopedLiveAcp(state, scope)?.history?.earlierRequests)
   // Only a conversation with a message to recover reads its turns for where each was said, and only it follows them:
   // the blocks change with every batch the host sends.
@@ -227,6 +271,7 @@ function Blocks({ starting = false, continued = false, compact = false }: { star
     () => recovering ? recoveriesByPlace({ blocks, history: earlierRequests ? { earlierRequests } : undefined, requests, copy }) : NO_RECOVERIES,
     [recovering, blocks, earlierRequests, requests, copy]
   )
+  const authors = useKeptEntries(useMemo(() => promptAuthors(requests), [requests]), Object.is)
   const madeByMako = useKeptEntries(useMemo(() => makoPrompts(requests), [requests]))
   const carried = useKeptEntries(useMemo(() => carriedHistories(requests), [requests]))
   const askedAt = useKeptEntries(useMemo(() => new Map(requests.flatMap((request) => (request.createdAt === undefined ? [] : [[request.id, request.createdAt] as const]))), [requests]), Object.is)
@@ -267,6 +312,7 @@ function Blocks({ starting = false, continued = false, compact = false }: { star
       streamingId={running ? lastExchangeId : undefined}
       interruptedRequests={interruptedRequests}
       makoPrompts={madeByMako}
+      promptAuthors={authors}
       carriedHistories={carried}
       askedAt={askedAt}
       sentId={sentId}
@@ -278,7 +324,7 @@ function Blocks({ starting = false, continued = false, compact = false }: { star
         <div className="mx-auto flex w-full max-w-content flex-col gap-4 px-6 py-6">
           {historyNote}
           <p className="pt-8 text-center text-ui leading-relaxed text-faint">
-            {session?.status === "failed"
+            {copy ? "No conversation history is available in this copy." : session?.status === "failed"
               ? requests.some((request) => request.status === "failed" || request.status === "uncertain")
                 ? "Saved conversation"
                 : session.error || "The provider could not open this session."
@@ -387,12 +433,25 @@ function AcpActivity({
     const switchingAccount = Boolean(live?.requests?.some((request) => request.status === "queued" && request.accountSwitch))
     return agentActivity({ blocks: live?.blocks ?? EMPTY_QUEUE, waiting: Boolean(live?.permission), connecting: starting, starting: startingAs, switching, makingWorktree, worktreeStep, preparing, checkingOwner, switchingAccount, quietForMs, native: live?.nativeActivity, harness: live?.session.harness })
   }, shallowEqual)
-  const waiting = running && activity.kind === "connecting"
+  const uncertain = useAcp(state => {
+    const current = scopedAcp(state, scope)
+    return current?.kind === "starting" && current.unconfirmedStart ? current.key : undefined
+  })
+  const held = useCloudHold(conversationKey)
+  const waiting = running && activity.kind === "connecting" && !uncertain && !held
   // The wait ended (it started, or the send went): the next one is timed afresh.
   useEffect(() => {
     if (!waiting && conversationKey) waitsBegan.delete(conversationKey)
   }, [waiting, conversationKey])
-  return running && activity.kind !== "responding" && activity.kind !== "idle" && (!hosted || activity.kind === "connecting") ? (
+  if (uncertain) return (
+    <div role="status" className="flex min-h-8 items-center gap-2 text-ui text-muted-foreground">
+      {held ? "This cloud Thread needs recovery. Its start wasn’t confirmed." : "Waiting for confirmation that the Thread started"}
+      <button type="button" className="pressable px-2 py-1 text-label text-foreground hover:bg-fill-hover" onClick={() => checkStart(uncertain)}>
+        Check status
+      </button>
+    </div>
+  )
+  return !held && running && activity.kind !== "responding" && activity.kind !== "idle" && (!hosted || activity.kind === "connecting") ? (
     <div role="status" data-agent-activity={activity.kind} className="flex min-h-8 min-w-0 items-center gap-2 py-1 text-ui text-muted-foreground">
       <ActivityMark state={activity.kind} size={20} />
       {activity.since === undefined ? (
@@ -530,11 +589,13 @@ export function GonePermission({ permission }: { permission: LivePermissionReque
     const live = activeLiveAcp(state)
     return live ? turnUnderWay(live) : false
   })
+  const moving = useMoveInFlight(key)
   const [continuing, setContinuing] = useState(false)
   const provider = harness ? harnessLabel(harness) : "The agent"
   const tool = identifyTool({ acpKind: permission.kind, title: permission.title })
   const makoTool = tool.server === "mako" && tool.kind === "mcp" ? tool.label : undefined
   const exit = useExit<HTMLDivElement>(`permission-gone:${permission.id}`, { transcript: true })
+  if (moving) return null
   return (
     <div ref={exit} data-permission-gone={permission.id} className="animate-enter shrink-0 bg-surface/60 px-4 py-2.5">
       <p className="flex items-center gap-1.5 text-ui text-foreground/90">
@@ -572,8 +633,11 @@ export function GonePermission({ permission }: { permission: LivePermissionReque
 }
 
 function PermissionInput({ permission }: { permission: LivePermissionRequest }) {
+  const answer = (option: string | null, answers?: Record<string, string[]>) => {
+    if (activeLiveAcp(acpStore.get())?.permission === permission) acp.answerPermission(option, answers)
+  }
   if (permission.questions)
-    return <QuestionFormSlot permission={permission} />
+    return <QuestionFormSlot permission={permission} onAnswer={answers => answer(null, answers ?? undefined)} />
   // Devin and Codex ask to run `mako: app_start`; the row names Mako's own tools in words.
   const tool = identifyTool({ acpKind: permission.kind, title: permission.title })
   const makoTool = tool.server === "mako" && tool.kind === "mcp" ? tool.label : undefined
@@ -595,7 +659,7 @@ function PermissionInput({ permission }: { permission: LivePermissionRequest }) 
       }
       footer={
         permission.kind === "authentication" ? (
-          <AskQuiet onClick={() => acp.answerPermission(null)}>Cancel sign-in</AskQuiet>
+          <AskQuiet onClick={() => answer(null)}>Cancel sign-in</AskQuiet>
         ) : null
       }
     >
@@ -617,7 +681,7 @@ function PermissionInput({ permission }: { permission: LivePermissionRequest }) 
               n={index + 1}
               tone={allow && !always ? "primary" : always ? "quiet" : "refuse"}
               data-permission-option={option.kind ?? "other"}
-              onClick={() => acp.answerPermission(option.optionId)}
+              onClick={() => answer(option.optionId)}
             >
               {always ? <CheckCheckIcon className="size-3" /> : allow ? <CheckIcon className="size-3" /> : <XIcon className="size-3" />}
               {option.name}

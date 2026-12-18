@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import { channel, type ChannelListener } from "node:diagnostics_channel"
+import { ScreencastOrder } from "../packages/control-runtime/src/screencast-order.js"
 import sharp from "sharp"
 import { z } from "zod"
 import {
@@ -36,7 +38,8 @@ const connection: CaptureConnection = {
   },
 }
 let eventSequence = 0
-const emit = (data = jpeg) => {
+const emit = (data = jpeg, timestamp?: number, deviceWidth = 1600) => {
+  const metadata = { deviceWidth, deviceHeight: 1000, pageScaleFactor: 1, offsetTop: 0 }
   for (const listener of listeners)
     listener({
       cursor: ++eventSequence,
@@ -45,12 +48,7 @@ const emit = (data = jpeg) => {
       params: {
         sessionId: 1,
         data,
-        metadata: {
-          deviceWidth: 1600,
-          deviceHeight: 1000,
-          pageScaleFactor: 1,
-          offsetTop: 0,
-        },
+        metadata: timestamp === undefined ? metadata : { ...metadata, timestamp },
       },
     })
 }
@@ -124,6 +122,59 @@ await assert.rejects(
   /ended/
 )
 assert.equal(listeners.size, 0)
+// The last JPEG to arrive can belong to an earlier picture. It still gets an ACK, but neither a recording
+// nor a preview joining later should see it, even through the cached viewport.
+{
+  failStop = false
+  calls.length = 0
+  const ordered = new BrowserCapture(connection, "session")
+  const frames: BrowserFrame[] = []
+  const stop = await ordered.subscribe({ frame: (f) => frames.push(f), ended: assert.fail })
+  const notices: unknown[] = []
+  const notice: ChannelListener = (value) => notices.push(value)
+  const diagnostics = channel("mako:screencast-order")
+  diagnostics.subscribe(notice)
+  try {
+    for (const stamp of [10, 12, 11, 11.5]) emit(jpeg, stamp, stamp * 100)
+    assert.deepEqual(ordered.viewport(), { width: 1200, height: 1000 })
+    const joining: BrowserFrame[] = []
+    const leave = await ordered.subscribe({ frame: (f) => joining.push(f), ended: assert.fail })
+    assert.deepEqual(joining, [frames[1]])
+    await leave()
+    emit(jpeg, 12)
+    const beforeUntimed = Date.now()
+    emit()
+    const afterUntimed = Date.now()
+    emit(jpeg, 11)
+    emit(jpeg, 13)
+    const untimed = frames[3]!.capturedAt
+    assert.deepEqual(frames.map((f) => f.capturedAt), [10_000, 12_000, 12_000, untimed, 13_000])
+    assert.ok(untimed >= beforeUntimed && untimed <= afterUntimed, "An untimed picture uses receipt time without changing the browser clock")
+    assert.deepEqual(notices, [11_000, 11_500, 11_000].map((capturedAt) => ({ capturedAt, newest: 12_000, reset: false })))
+    await ordered.screenshot(async () => emit(jpeg, 100))
+    emit(jpeg, 1)
+    assert.equal(frames.at(-1)?.capturedAt, 1000, "A new screencast starts fresh")
+    assert.equal(calls.filter((method) => method === "Page.screencastFrameAck").length, 10)
+  } finally {
+    diagnostics.unsubscribe(notice)
+    await stop()
+    ordered.end("done")
+  }
+}
+{
+  const order = new ScreencastOrder()
+  assert.equal(order.accept(8_000, 8_050), true)
+  assert.equal(order.accept(3_000, 3_050), true, "A local wall clock correction takes effect immediately")
+  assert.equal(order.accept(2_950, 3_060), false)
+  assert.equal(order.accept(3_010, 3_070), true)
+  assert.deepEqual([100, 120, 140, 130, 160].map((stamp) => order.accept(stamp, 3_100)),
+    [false, false, true, false, true], "A browser clock can reset independently and ordering resumes on its new clock")
+  assert.deepEqual([150, 140, 130, 120].map((stamp) => order.accept(stamp, 3_200)),
+    [false, false, false, false], "A burst in reverse order does not reset the clock")
+  assert.equal(order.accept(170, 3_300), true)
+  assert.deepEqual([20, 10, 40, 30, 60, 50, 80].map((stamp) => order.accept(stamp, 3_400)),
+    [false, false, false, false, true, false, true], "Reordering on the new clock cannot block recovery")
+}
 // Chrome encodes exactly the pixels the largest consumer shows: previews give
 // their viewer's size, a recording takes full size, and the screencast restarts
 // only when that changes.

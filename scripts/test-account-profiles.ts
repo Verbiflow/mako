@@ -28,6 +28,7 @@ import { CursorAccountKeys, CursorCredentialStore, type StoredCursorCredential }
 import { memorySecrets } from "@mako/host/base/secrets"
 import { codexModelProvider, managedCodexConfig, readCodexCredentials } from "@mako/host/harnesses/codex/credentials"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
+import { failureEvidenceOf } from "@mako/host/contracts/provider-failure"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 
 const nativeStores = new NativeStores(false)
@@ -72,7 +73,7 @@ const file = ${JSON.stringify(storePath)}, stores = JSON.parse(fs.readFileSync(f
 const get = key => args[args.indexOf(key)+1];
 fs.appendFileSync(file + '.calls', args[0] + '\\n');
 const id = get('-s') === 'Codex Auth' ? get('-s')+'|'+get('-a') : get('-s');
-if (process.env.MAKO_FIXTURE_KEYCHAIN_DENIED === '1') { process.stderr.write(security.report('fixture-credential-must-stay-private')); process.exit(36); }
+if (process.env.MAKO_FIXTURE_KEYCHAIN_LOCKED === '1') { process.stderr.write(security.report('fixture-credential-must-stay-private')); process.exit(36); }
 if (args[0] === 'find-generic-password') { if (!stores[id]) process.exit(44); if (args.includes('-g')) process.stderr.write(security.report(stores[id])); }
 else if (args[0] === 'add-generic-password') { stores[id] = security.value(args); fs.writeFileSync(file, JSON.stringify(stores)); }
 else if (args[0] === 'delete-generic-password') { delete stores[id]; fs.writeFileSync(file, JSON.stringify(stores)); }
@@ -672,16 +673,17 @@ setInterval(() => {}, 1000);
     readsBefore = await reads()
     for (let ask = 0; ask < 6; ask++) assert.equal(await codex.credentialRevision("default", process.env, hold), unheldRevision, "held, the revision is the same")
     assert.equal(await reads() - readsBefore, 1, "held, six prompts inside the hold run security once")
-    process.env.MAKO_FIXTURE_KEYCHAIN_DENIED = "1"
+    process.env.MAKO_FIXTURE_KEYCHAIN_LOCKED = "1"
     await assert.rejects(readCodexCredentials(nativeCodex), error => {
       assert.ok(error instanceof Error)
-      assert.match(error.message, /Could not read macOS Keychain/)
+      assert.match(error.message, /keychain didn't answer for this login/)
+      assert.deepEqual(failureEvidenceOf({ error }), { kind: "keychain-locked", source: "host" }, "a locked keychain is waited out, not failed")
       assert.match(JSON.stringify(error.cause), /security exited 36/)
       assert.doesNotMatch(JSON.stringify(error, Object.getOwnPropertyNames(error)), /fixture-credential-must-stay-private/)
       return true
     }, "a denied authoritative store cannot fall back to stale file credentials or retain secret native output")
-    await assert.rejects(claude.credentialRevision("personal", process.env), /Could not read macOS Keychain/, "permission failure is not a signed-out or plaintext fallback state")
-    delete process.env.MAKO_FIXTURE_KEYCHAIN_DENIED
+    await assert.rejects(claude.credentialRevision("personal", process.env), /keychain didn't answer for this login/, "an unreadable keychain is not a signed-out or plaintext fallback state")
+    delete process.env.MAKO_FIXTURE_KEYCHAIN_LOCKED
     await accounts.capture("codex", "secure")
     const config = parse(await readFile(join(accountDir("codex", "secure"), "config.toml"), "utf8"))
     assert.equal(config.cli_auth_credentials_store, "file")

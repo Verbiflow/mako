@@ -3,11 +3,13 @@ import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { createServer } from "node:http"
-import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from "node:fs"
+import { existsSync, rmSync, mkdirSync, writeFileSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { testScratch } from "./lib/test-scratch.mjs"
 import { z } from "zod"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { SessionMemory } from "@mako/host/threads/session-memory"
+import { withHostClient } from "@mako/host/base/host-client"
 import { SharedConversations } from "@mako/host/conversations/shared-conversations"
 import { startWebHost } from "@mako/host/transport/server"
 import { invokeRuntime, subscribeRuntime, probeRuntime } from "@mako/host/transport/connection"
@@ -25,7 +27,8 @@ import type { LiveDriverEvent } from "@mako/host/contracts/live-conversations"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
 import { fixtureResume, noCapabilities } from "./fixtures/driver-capabilities.ts"
 
-const root = mkdtempSync("/tmp/mako-peers-")
+const root = testScratch("mako-peers-")
+const directory = testScratch("mako-discovery-bound-")
 // A hold is repaired by scanning the temporary folder's hosts, the first 128 of them: on a Mac whose other hosts fill it, this one's may be past them.
 process.env.TMPDIR = root
 const ownerSocket = join(root, "owner.sock")
@@ -103,6 +106,7 @@ async function ownerCall(channel: string, args: unknown[]) {
     case "mako:live-prompt": { const [id, requestId, text, attachments, tuning] = hostCallSchema(channel).parse(args); value = owner.submit(id, requestId, text, attachments, tuning); break }
     case "mako:live-steer-queued": { const [id, input] = hostCallSchema(channel).parse(args); value = await owner.act(id, input); break }
     case "mako:live-permission": { const [id, requestId, response] = hostCallSchema(channel).parse(args); value = await owner.permission(id, requestId, response); break }
+    case "mako:live-cancel-request": { const [id, request] = hostCallSchema(channel).parse(args); value = await owner.cancelCurrent(id, request); break }
     case "mako:live-cancel": { const [id] = hostCallSchema(channel).parse(args); value = await owner.cancel(id); break }
     case "mako:live-close": { const [id] = hostCallSchema(channel).parse(args); value = await owner.close(id); break }
     case "mako:live-fork": { const [id, input] = hostCallSchema(channel).parse(args); value = owner.fork(id, input); break }
@@ -142,6 +146,8 @@ try {
     await until(() => owner.snapshot(id)?.session.connection === "connected", `${provider} connects`)
     assert.equal(owner.connectedSession(provider, `${provider}-native`), id)
     assert.equal((await router.resolve(provider, `${provider}-native`)).kind, "attached")
+    assert.deepEqual(await withHostClient("gateway:web:phone", () => router.route("mako:read-live-file", [id, "notes.md"])),
+      { handled: false }, "a remote request cannot reach the owner as a local socket read")
     const [a, b] = await Promise.all([attach(router, provider, `${provider}-native`), attach(router, provider, `${provider}-native`)])
     assert.equal(wireSnapshot.parse(a).session.id, id)
     assert.equal(wireSnapshot.parse(b).session.id, id, "two windows attach to the same conversation")
@@ -181,12 +187,27 @@ try {
     assert.notEqual(approvalId, "approval")
     await invokeRuntime(desktopSocket, client, "mako:live-permission", [id, approvalId, { kind: "choice", optionId: "allow" }])
     assert.equal(owner.snapshot(id)?.permissions.length, 0)
-    await invokeRuntime(desktopSocket, client, "mako:live-cancel", [id])
-    assert.ok(cancellations.includes(binding))
+    const stop = (target: string | null) => invokeRuntime(desktopSocket, client, "mako:live-cancel-request", [id, target])
+    const mark = owner.stopMark(id)
+    const beforeStop = owner.snapshot(id)
+    for (const stale of [null, "", queuedId]) assert.equal(await stop(stale), false)
+    assert.deepEqual(owner.snapshot(id)?.requests, beforeStop?.requests, "a stale Stop cannot hold queued messages")
+    assert.deepEqual(owner.snapshot(id)?.control?.actions, beforeStop?.control?.actions, "a stale Stop cannot retire an action")
+    assert.equal(owner.stopMark(id), mark)
+    assert.equal(await stop(requestId), true)
+    assert.equal(cancellations.filter(key => key === binding).length, 1)
     await until(() => owner.snapshot(id)?.session.status !== "running", "stop reaches owner")
     assert.ok(received.some((event) => JSON.stringify(event).includes(requestId)), "request updates reach the desktop client")
     assert.equal(desktopMemory.heldBy(provider, `${provider}-native`)?.hostLabel, "Mako's dev3 host", "desktop never steals the lease")
     owner.clearQueue(id)
+    const nextId = randomUUID()
+    await invokeRuntime(desktopSocket, client, "mako:live-prompt", [id, nextId, `${provider} replacement`])
+    await until(() => prompts.includes(`${provider} replacement`), "same owner, same link, next request")
+    assert.equal(await stop(requestId), false, "a late repeat cannot follow the active turn")
+    assert.equal(owner.activeRequest(id), nextId)
+    assert.equal(cancellations.filter(key => key === binding).length, 1)
+    assert.equal(await stop(nextId), true)
+    await until(() => owner.snapshot(id)?.session.status !== "running", "replacement stopped on request")
     assert.equal(owner.hibernateIfIdle(id), true)
     await until(() => owner.snapshot(id)?.session.connection === "hibernated", "owner hibernates")
     assert.equal(desktopMemory.heldBy(provider, `${provider}-native`), null)
@@ -379,7 +400,7 @@ await import(${JSON.stringify(import.meta.resolve("./fixtures/shared-conversatio
   ownerHost = await startWebHost(ownerSocket, ownerCall, absentFile, undefined, info(101))
   await until(() => events.some((event) => JSON.stringify(event).includes('"connected":true')), "peer reconnect reported")
   assert.equal(prompts.length, before, "a reconnect itself never resends prompts")
-  console.log("Shared conversations: six providers, same owner, concurrent attach, duplicate sends, queued replies, approvals, stop, close, hibernation, old-host discovery, installer-reserved wake refusal, real-process host wake, event forwarding and reconnect")
+  console.log(`Shared conversations: ${providers.length} providers, same owner, concurrent attach, duplicate sends, queued replies, approvals, stop, close, hibernation, old-host discovery, installer-reserved wake refusal, real-process host wake, event forwarding and reconnect`)
 } finally {
   closeClient?.()
   router.dispose()
@@ -393,7 +414,6 @@ await import(${JSON.stringify(import.meta.resolve("./fixtures/shared-conversatio
 
 // Accumulated unresponsive registrations must not make discovery wait per host forever.
 {
-  const directory = mkdtempSync("/tmp/mako-discovery-bound-")
   const memory = new SessionMemory(join(directory, "memory.sqlite"), { pid: process.pid, startedAt: 1, label: "fixture", socket: join(directory, "self.sock") })
   const servers: ReturnType<typeof createServer>[] = []
   const sockets: string[] = []

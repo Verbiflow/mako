@@ -1,10 +1,13 @@
+import { placedView } from "@mako/host/contracts/placed-view"
+import { cloudHold, holdCloud } from "./cloud-recovery"
+import { CloudRecoveryError } from "@mako/host/contracts/host-connection"
 import { getMako } from "@/lib/bridge"
 import { acpStore, replaceAcpConversation } from "@/state/acp-state"
 import { receiveLive, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut } from "@/state/live-door"
 import { projectAcp, projectLive } from "@/state/live-projection"
 import { responseText, type Exchange } from "@/lib/exchanges"
 import type { LiveSnapshot } from "@/lib/types"
-import { HISTORY_PARTS_IN_FLIGHT, LIVE_HISTORY_CHUNK_CHARS, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryRead, type LiveHistoryAddress, type LiveHistoryPage, type LiveHistorySnapshot } from "@mako/host/contracts/live-history"
+import { readHistoryParts, type LiveHistoryCursor, type LiveHistoryRead, type LiveHistoryAddress, type LiveHistoryPage, type LiveHistorySnapshot } from "@mako/host/contracts/live-history"
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
 import type { ReleasedTurn } from "@/state/transcript-residency"
 import { EntrySchema, type Entry } from "@mako/sessions/entries"
@@ -14,51 +17,11 @@ import { originalReading, type OriginalReading } from "@/state/thread-viewing"
 
 /** Reassemble one explicitly requested value, validating part identity/order.
  * JSON is produced by the same typed host contract as the ordinary bridge. */
-export async function readLiveValue<T>(id: string, input: LiveHistoryRead): Promise<T> {
+export async function readLiveValue<T>(id: string, input: LiveHistoryRead, check = false): Promise<T> {
+  if (!check && cloudHold(id)) throw new CloudRecoveryError(false, id)
   const bridge = getMako()
-  let chunk = await bridge.liveRead(id, input)
-  const record = chunk.record
-  let offset = 0
-  const pieces: string[] = []
-  // The parts after the first are asked for `HISTORY_PARTS_IN_FLIGHT` at a time, each where a whole part ends, and
-  // taken in order; an ask past the end gets an empty last part, and one still on its way when the end comes is dropped.
-  const asked = new Map<number, Promise<LiveHistoryChunk>>()
-  let ahead = 0
-  const ask = () => {
-    while (asked.size < HISTORY_PARTS_IN_FLIGHT) {
-      const at = ahead
-      const part = bridge.liveRead(id, { kind: "part", record, offset: at })
-      // An ask past the end may fail on a host from before it answered one; only a part this read takes can fail it.
-      part.catch(() => {})
-      asked.set(at, part)
-      ahead += LIVE_HISTORY_CHUNK_CHARS
-    }
-  }
-  for (;;) {
-    if (chunk.record !== record || chunk.offset !== offset || !chunk.data.length)
-      throw new Error("The history response changed while it was loading. Try opening the conversation again.")
-    pieces.push(chunk.data)
-    offset += chunk.data.length
-    if (chunk.next === null) {
-      if (chunk.total !== offset) throw new Error("The history response ended before it was complete.")
-      break
-    }
-    if (chunk.next !== offset) throw new Error("The history response skipped a part.")
-    // A host from before it served parts ahead is read a part at a time, as it was.
-    if (!chunk.ahead && !asked.size) {
-      chunk = await bridge.liveRead(id, { kind: "part", record, offset })
-      continue
-    }
-    if (!ahead) ahead = offset
-    ask()
-    const next = asked.get(offset)
-    asked.delete(offset)
-    if (!next) throw new Error("The history response skipped a part.")
-    chunk = await next
-  }
-  // SAFETY: same trusted producer/consumer boundary as createMakoBridge; the framing
-  // above proves complete delivery, and JSON.parse rejects malformed content.
-  return JSON.parse(pieces.join("")) as T
+  try { return await readHistoryParts<T>(input, (part) => bridge.liveRead(id, part)) }
+  catch (error) { throw holdCloud(id, { error }) ?? error }
 }
 
 /**
@@ -67,24 +30,58 @@ export async function readLiveValue<T>(id: string, input: LiveHistoryRead): Prom
  * range before it painted anything. The place is read once its newest page is on screen (`loadEarlierLive`, which a
  * transcript restoring a place asks), with `from` saying how far back.
  */
-export function readLiveSnapshot(id: string): Promise<LiveSnapshot | null>
-export function readLiveSnapshot(id: string, conditional: true): Promise<LiveHistorySnapshot>
+export function readLiveSnapshot(id: string, conditional?: false | "check"): Promise<LiveSnapshot | null>
+export function readLiveSnapshot(id: string, conditional: true, from?: undefined, preview?: (page: LiveSnapshot) => boolean): Promise<LiveHistorySnapshot>
 export function readLiveSnapshot(id: string, conditional: false, from: LiveHistoryCursor): Promise<LiveSnapshot | null>
-export async function readLiveSnapshot(id: string, conditional = false, from?: LiveHistoryCursor): Promise<LiveHistorySnapshot> {
+export async function readLiveSnapshot(id: string, conditional: boolean | "check" = false, from?: LiveHistoryCursor, preview?: (page: LiveSnapshot) => boolean): Promise<LiveHistorySnapshot> {
   const bridge = getMako()
+  const held = acpStore.get().conversations[id]
+  // An older owner can name a Fin's first Session even when a different Session owns its journal.
+  // The parent Thread must agree. Its snapshot names the Session that started it, while live-fin
+  // names the Session whose roster we opened. Another tab of the same parent can own that roster.
+  const selected = (snapshot: LiveHistorySnapshot) => {
+    const view = placedView(id)
+    if (view && snapshot && !("kind" in snapshot)) {
+      if (!held?.elsewhere || held.sessionId !== view.session || snapshot.sessionId !== view.session ||
+          snapshot.threadId !== held.threadId || snapshot.session.harness !== held.harness ||
+          (snapshot.session.id !== view.conversation && snapshot.session.id !== id))
+        throw new Error("This Session has changed. Open it again from its Thread.")
+      return { ...snapshot, session: { ...snapshot.session, id } }
+    }
+    if (!held?.elsewhere || !held.parent || held.accountListed || (snapshot && "kind" in snapshot)) return snapshot
+    if (!snapshot || snapshot.session.id !== id || snapshot.threadId !== held.threadId || snapshot.sessionId !== held.sessionId ||
+        (snapshot.parent && snapshot.parent.thread !== held.parent.thread))
+      throw new Error("This Fin’s Session changed. Open it again from its Thread.")
+    return snapshot
+  }
   if (Object.hasOwn(bridge, "liveRead")) {
-    const held = acpStore.get().conversations[id]
-    try { return await readLiveValue<LiveHistorySnapshot>(id, { kind: "snapshot", epoch: held?.epoch,
-      ifCurrent: conditional && !from && held?.hydrated && held.history && held.revision !== undefined
-        ? { token: held.history.token, revision: held.revision } : undefined,
-      from: from ?? (held?.history ? { blocks: held.history.blockStart, base: held.base?.start ?? 0 } : undefined) }) }
+    const opening = preview && held?.kind === "live" && held.elsewhere && !held.copy && !held.readRefusal && held.quietSince === undefined
+    try {
+      // An unloaded transcript keeps the owner's epoch for ordering status events.
+      // Without a view to resume, open at the head so the desk can show a saved page.
+      const epoch = opening && !held.hydrated && !held.history && !from ? undefined : held?.epoch
+      const page = selected(await readLiveValue<LiveHistorySnapshot>(id, { kind: "snapshot", epoch,
+        ...opening && { opening: true },
+        ifCurrent: conditional === true && !from && held?.hydrated && held.history && held.revision !== undefined
+          ? { token: held.history.token, revision: held.revision } : undefined,
+        from: from ?? (held?.history ? { blocks: held.history.blockStart, base: held.base?.start ?? 0 } : undefined),
+      }, conditional === "check"))
+      if (!opening || !page || "kind" in page || !page.copy?.preview) return page
+      if (!page.copy.recovering || page.session.id !== id || page.threadId !== held.threadId ||
+          page.sessionId !== held.sessionId || page.session.harness !== held.harness)
+        throw new Error("This Session has changed. Open it again from its Thread.")
+      if (!preview(page)) return null
+      return selected(await readLiveValue<LiveHistorySnapshot>(id, { kind: "snapshot" }))
+    }
     catch (error) {
       // Existing hosts keep their old read API. A data/transport failure is
       // never a reason to silently retry an unbounded read.
       if (!(error instanceof Error) || !/Unknown Mako host method|requires a newer shared host/.test(error.message)) throw error
     }
   }
-  return bridge.liveSnapshot(id)
+  if (conditional !== "check" && cloudHold(id)) throw new CloudRecoveryError(false, id)
+  try { return selected(await bridge.liveSnapshot(id)) }
+  catch (error) { throw holdCloud(id, { error }) ?? error }
 }
 
 const loading = new Map<string, Promise<void>>()

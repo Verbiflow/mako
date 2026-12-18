@@ -1,7 +1,10 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { withHostClient } from "@mako/host/base/host-client"
+import { AdmissionRefusedError } from "@mako/host/contracts/host-connection"
+import { promptArgs, waitingOperations } from "@mako/host/conversations/move-messages"
 import { LiveAssets, wholeField } from "@mako/host/conversations/live-assets"
 
 /**
@@ -39,6 +42,64 @@ try {
 const store = mkdtempSync(join(tmpdir(), "mako-live-assets-"))
 try {
   const assets = new LiveAssets(join(store, "assets"))
+  const input = { name: "keep.txt", mimeType: "text/plain", path: join(store, "keep.txt") }
+  writeFileSync(input.path, "original")
+  await assets.hold("queue", [input])
+  const [retained] = assets.retainPrompt([input], "queue")
+  assert.ok(retained?.path)
+  const prompt = { id: "queue", text: "message", attachments: [retained], assets }
+  await assert.rejects(promptArgs("c", { ...prompt, assets: undefined }), /unavailable/, "a snapshot alone grants no read")
+  await assert.rejects(promptArgs("c", { ...prompt, attachments: [input] }), /unavailable/, "a stale file outside the store")
+  await withHostClient("gateway:client:desktop", async () => {
+    await assert.rejects(assets.hold("remote", [input]), AdmissionRefusedError)
+    assert.throws(() => assets.retainPrompt([input]), AdmissionRefusedError)
+    const data = Buffer.from("supplied").toString("base64")
+    const [inline] = assets.retainPrompt([{ ...input, data }])
+    assert.ok(inline?.path)
+    assert.equal(inline.data, undefined)
+    const [image] = assets.retainPrompt([{ name: "tiny.png", mimeType: "image/png", data }])
+    assert.ok(image?.inlineImage && image.path && !image.data)
+    assert.equal((await assets.forDriver([image]))[0]?.data, data)
+    assert.equal(image.data, undefined, "only the harness call has bytes")
+    writeFileSync(image.path, "tampered")
+    await assert.rejects(assets.forDriver([image]), /unavailable or changed/)
+    await assert.rejects(assets.forDriver([{ ...image, path: input.path }]), /unavailable or changed/)
+    const old = { ...input, data }
+    assert.deepEqual(await assets.forDriver([old]), [old], "legacy inline rows need no file read")
+    assert.equal(readFileSync(inline.path, "utf8"), "supplied")
+  })
+  const other = new LiveAssets(join(store, "other"))
+  await assert.rejects(promptArgs("c", { ...prompt, assets: other }), /unavailable/, "another owner's retained path grants no access")
+  const link = { ...input, path: join(store, "link.txt") }
+  symlinkSync(input.path, link.path)
+  await assets.hold("linked", [link])
+  assert.throws(() => assets.retainPrompt([link], "linked"), AdmissionRefusedError)
+  const [legacy] = assets.retainPrompt([input])
+  assert.ok(legacy)
+  await assert.rejects(promptArgs("c", { ...prompt, attachments: [legacy] }), /unavailable/, "a legacy path has no digest")
+  writeFileSync(retained.path, "modified")
+  await assert.rejects(promptArgs("c", prompt), /unavailable/, "a same-size replacement cannot change the admitted bytes")
+  rmSync(retained.path)
+  symlinkSync(input.path, retained.path)
+  await assert.rejects(promptArgs("c", prompt), /unavailable/, "even a link to identical bytes is refused")
+  const data = Buffer.alloc(900).toString("base64")
+  const inline = { ...input, data, size: 1 }
+  await promptArgs("c", { ...prompt, attachments: [inline] }, { budget: 2300 })
+  await assert.rejects(promptArgs("c", { ...prompt, attachments: [inline, inline] }, { budget: 2300 }), /too large/, "base64 and metadata count together")
+  const large = { ...input, data: Buffer.alloc(800 * 1024).toString("base64") }
+  const narrow = { ...prompt, attachments: [large] }
+  await promptArgs("c", narrow)
+  await assert.rejects(promptArgs("c", { ...narrow, text: "🌊" }), /too large/, "the whole stored string can be wide")
+  const pair = { ...narrow, attachments: [large, large] }
+  await assert.rejects(promptArgs("c", pair), /too large/, "one cloud operation must fit")
+  await promptArgs("c", pair, { device: true })
+  const queued = { ...prompt, text: 'a "quote" and a wave 🌊', attachments: [inline] }
+  const waiting = [{ conversationId: "c", prompts: [queued, { ...queued, id: "next" }] }]
+  const encode = (id: string, args: unknown[]) => JSON.stringify({ id, args })
+  const packed = await waitingOperations(waiting, encode, 4096)
+  assert.equal(packed.operations.length, 2)
+  assert.equal(packed.bytes, Buffer.byteLength(JSON.stringify(packed.operations)) - 1, "includes separators and escaping")
+  await assert.rejects(waitingOperations(waiting, encode, packed.bytes - 1), /too large/, "two legal prompts exceed the shared budget")
   const image = join(store, "tide-report.png")
   writeFileSync(image, "png")
   const viewed = (path: string) => assets.prepare({ kind: "tool", id: "view-1", title: "View tide-report.png", status: "completed", output: "",

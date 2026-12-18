@@ -6,34 +6,50 @@ import { DatabaseSync } from "node:sqlite"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { LiveRecords } from "@mako/host/conversations/live-records"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
+import { syncMemory } from "@mako/host/conversations/live-ledger"
+import { SessionMemory } from "@mako/host/threads/session-memory"
+import { finAdmissionFailure } from "./lib/fin-admission-failure.ts"
 import { AgentsWorld } from "./lib/agents-world.ts"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, truncateSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { Git } from "@mako/git"
 import { decodeOperation, ThreadFileHistorySchema } from "@mako/protocol"
-import { MoveCarrySchema, type MoveAnswer, type MoveCheckpoint, type MoveHandOverRequest } from "@mako/protocol/moves"
+import type { CloudFinStart, CloudFinStatus } from "@mako/protocol/cloud-fins"
+import { localWords } from "@mako/protocol/computer-words"
+import type { MoveAnswer, MoveCheckpoint, MoveHandOverRequest } from "@mako/protocol/moves"
+import { CloudRecoveryError } from "@mako/host/contracts/host-connection"
 import { fromHostOperation } from "@mako/host/contracts/host-operations"
-import { CloudMoves, cloudRuntimeOf, namedUuid, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
+import { CloudMoves, MovePlanSchema, cloudRuntimeOf, namedUuid, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
+import { DeviceCheckpointSchema, type DeviceCheckpoint } from "@mako/protocol/device-checkpoints"
+import { checkpointThreads, CloudCheckpoints, type CheckpointAccount } from "@mako/host/conversations/cloud-checkpoints"
+import { folderRepository } from "@mako/host/conversations/cloud-conversations"
+import { PROJECT_CHECKOUT_FILE, projectCheckoutText } from "@mako/host/contracts/thread-worktrees"
+import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
+import { applyArrivalCheckout, readyForMove } from "@mako/host/conversations/move-arrival"
+import { memberPath, projectMembers } from "@mako/host/conversations/placed-checkouts"
 import type { TakenReady } from "@mako/host/conversations/cloud-readiness"
 import { HarnessSkewLog, skewText } from "@mako/host/conversations/harness-skew"
 import { captureMoveCheckpoint } from "@mako/host/workspaces/move-checkpoint"
 import { MoveNotQuietError } from "@mako/host/conversations/live-moves"
 import type { ThreadMoveStep } from "@mako/host/contracts/cloud-threads"
+import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { encodeRuntimeValue, type EncodedValue } from "@mako/host/contracts/runtime-value"
+import type { ThreadId } from "@mako/host/contracts/thread-identity"
 import { MoveIdSchema, type MoveId } from "@mako/host/contracts/thread-execution"
 import { ThreadStore, type JournalFacts } from "@mako/host/threads/store"
-import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
+import { LiveAssets } from "@mako/host/conversations/live-assets"
+import type { WaitingPrompt } from "@mako/host/conversations/move-messages"
 
 /** A conversation's own work in these tests: a turn running (its request), messages waiting, and what a handoff did with them. */
 type Work = {
   running?: string
   /** Work the agent left running in the background after the turn `left`: what a handoff stops and names. */
   background?: { left: string; stopped: string[] }
-  waiting: Array<{ id: string; text: string; attachments: PromptAttachment[] }>
+  waiting: WaitingPrompt[]
   paused: string[]
   continuedHere: Array<{ conversationId: string; continues: string; requestId: string; stopped?: string[]; stayed?: true }>
   carried: string[]
@@ -48,7 +64,8 @@ type Work = {
  * back), a claim this Mac never heard (found and gone on with), an answer it can't hear (unsettled, then settled by
  * the next host), and a Thread outside a worktree.
  */
-const root = mkdtempSync(join(tmpdir(), "mako-cloud-moves-"))
+// Project registration resolves symlinks, including those in the system temporary directory.
+const root = realpathSync(mkdtempSync(join(tmpdir(), "thread-moves-")))
 const git = new Git()
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
 let clock = 1_000
@@ -75,7 +92,7 @@ class Gateway {
   readonly handOvers = new Map<string, Promise<void>>()
   unreachable = 0
   /** What the machine answers when it's ready: one that takes a carry says so (`{ folder, carry: true }`). */
-  readyAnswer: { folder: string; carry: true; promptActor?: true; account?: true } | undefined
+  readyAnswer: { folder: string; carry: true; tree?: true; promptActor?: true; promptHold?: true; account?: true; missingSignIns?: string[] } | undefined
   answered(move: string, answer: MoveAnswer): MoveAnswer {
     const first = this.answers.get(move) ?? answer
     this.answers.set(move, first)
@@ -92,7 +109,7 @@ class Gateway {
 type Setup = { moves: CloudMoves; fresh(): CloudMoves; gateway: Gateway; threads: ThreadStore; steps: ThreadMoveStep[]; conversation: string; thread: string; session: string; checkout: string; busy: { reasons: string[]; late: string[] }; folder: string; started: string[]; work: Work }
 
 /** `make`: the move's options as a case changes them, from the setup's own. */
-function setup(name: string, options: { worktree?: boolean; ready?: TakenReady; make?: (base: CloudMovesOptions) => CloudMovesOptions } = {}): Setup {
+function setup(name: string, options: { threads?: ThreadStore; worktree?: boolean; ready?: TakenReady; make?: (base: CloudMovesOptions) => CloudMovesOptions } = {}): Setup {
   const folder = join(root, name)
   const remote = join(folder, "remote.git")
   const checkout = join(folder, "Users", "ada", "worktrees", "fix")
@@ -104,7 +121,7 @@ function setup(name: string, options: { worktree?: boolean; ready?: TakenReady; 
   sh(checkout, "push", "--quiet", "origin", "main")
   sh(checkout, "checkout", "--quiet", "-b", "mako/fix")
   writeFileSync(join(checkout, "a.txt"), "one, changed by the Thread\n")
-  const threads = new ThreadStore(join(folder, "threads.sqlite"), { now: () => clock++, realPath: (path) => path })
+  const threads = options.threads ?? new ThreadStore(join(folder, "threads.sqlite"), { now: () => clock++, realPath: (path) => path })
   const conversation = randomUUID()
   const facts: JournalFacts = { conversationId: conversation, createdAt: clock++, harness: "codex", bindings: [{ provider: "codex", nativeId: "n-1", path: "/codex/n-1.jsonl" }] }
   const placed = threads.registerJournal(facts, threads.person())
@@ -245,7 +262,7 @@ function setup(name: string, options: { worktree?: boolean; ready?: TakenReady; 
         work.waiting = work.waiting.filter((prompt) => !requestIds.includes(prompt.id))
       },
     },
-    remembered: () => ({ modeId: "access:full", settings: { model: "gpt-5.5" } }),
+    remembered: () => ({ settings: { model: "gpt-5.5" } }),
     step: (_conversationId, _move, step) => steps.push(step),
     newCloudThread: () => `t-${name.padEnd(16, "0").slice(0, 16).replace(/[^0-9a-f]/g, "a")}`,
     ...options.ready && { ready: { take: async () => options.ready } },
@@ -256,13 +273,629 @@ function setup(name: string, options: { worktree?: boolean; ready?: TakenReady; 
 const move = (): MoveId => MoveIdSchema.parse(randomUUID())
 const ArgsSchema = z.array(z.unknown())
 const state = (s: Setup) => s.threads.execution(s.threads.journalPlacement(s.conversation)!.session)
-const PlanSchema = z.object({ phase: z.string(), checkpoint: z.object({ sha256: z.string() }).loose().optional(), carry: z.object({ ref: z.object({ sha256: z.string() }) }).loose().optional() }).loose()
-const plan = (s: Setup, id: string) => PlanSchema.parse(JSON.parse(readFileSync(join(s.folder, "moves", `${id}.json`), "utf8")))
+const plan = (s: Setup, id: string) => MovePlanSchema.parse(JSON.parse(readFileSync(join(s.folder, "moves", `${id}.json`), "utf8")))
 /** A move's arrival as it names its carry, if it does. */
 const CarryArrivalSchema = z.object({ carry: z.object({ sha256: z.string() }).loose().optional() }).loose()
-const CarryPlanSchema = z.object({ carry: z.object({ ref: z.object({ sha256: z.string() }).loose(), manifest: MoveCarrySchema }).optional() }).loose()
+
+const ReadyFolderSchema = z.object({ folder: z.string() })
+const StagedCheckpointSchema = z.object({ checkpoint: z.object({ sha256: z.string() }) })
+
+const GroupLaunchSchema = z.object({ conversationId: z.string(), account: z.string() })
+const GroupArrivalSchema = z.object({ sessions: z.tuple([z.object({ open: GroupLaunchSchema })]) })
+
+// The parent and one selected Fin, including the explicit default that a live binding records.
+const groupBindings = {
+  default: ["default", "default"],
+  "missing-default": ["work", "default"],
+  named: ["work", "work"],
+  mixed: ["default", "work"],
+  "missing-name": ["default", "work"],
+  "wrong-name": ["work", "other"],
+  "wrong-harness": ["work", "work"],
+  expired: ["default", "work"],
+  changed: ["default", "default"],
+} as const
+
+const admissionFailures = ["reserve-disconnect", "start-disconnect", "reserve-timeout", "start-timeout", "reserve-truncated", "start-truncated"] as const
+
+async function cloudGroup(world: AgentsWorld, scenario: keyof typeof groupBindings | typeof admissionFailures[number] | "all" | "four" | "old" | "limit" | "partial" | "lost" | "race" | "price" | "version" | "sign-in" | "stage-failed" | "slow-stage") {
+  const device = randomUUID()
+  const fins: Array<{ conversation: string; child: ThreadId; name: string; op: string; cwd: string }> = []
+  const paused: string[] = []
+  const cancelled: string[] = []
+  const placed: string[] = []
+  const requested: string[] = []
+  const reserveFailure = scenario.startsWith("reserve-")
+  const startFailure = scenario.startsWith("start-")
+  let inFlight = 0
+  let cancelledEarly = false
+  let interrupted: string | undefined
+  const staged = new Set<string>()
+  const wave = Promise.withResolvers<void>()
+  let firstWave = 0
+  let parentCheckpoint: string | undefined
+  const limits: CloudFinStatus = { moves: true, at: clock, day: "2026-01-01", runningSandboxes: 0, reservedTodayCents: 0, planSandboxes: 6, sandboxCentsPerHour: 4, dailySpendCents: 500, spentTodayCents: 0 }
+  const held = (start: CloudFinStart, phase: "reserved" | "running" | "cancelled") => ({
+    ...start, by: device, phase, cancel: phase === "cancelled", at: clock, generation: 1, planRevision: 1, leaseUntil: clock + 1000, retireUntil: 0, reservedCents: 1,
+  })
+  let lost = scenario === "lost"
+  let listings = 0
+  const bindings = new Map<string, string>()
+  const failure = scenario.endsWith("-timeout") ? "timeout" : scenario.endsWith("-disconnect") ? "disconnect" : "truncated"
+  let admission: Awaited<ReturnType<typeof finAdmissionFailure>> | undefined
+  const attempt = async <T extends { ok: boolean }>(thread: string, call: Promise<T>) => {
+    assert.ok(admission)
+    interrupted ??= JSON.stringify(plan(s, id))
+    inFlight++
+    try {
+      return await admission.race(thread, call)
+    } finally {
+      inFlight--
+    }
+  }
+  const s = setup("group-" + scenario, { threads: world.store, make: base => {
+    const account = base.account()!
+    return {
+      ...base,
+      account: () => ({
+        ...account, accountId: () => "fixture", deviceId: async () => device, cloudFinLimits: async () => limits,
+        moveAccounts: async () => {
+          listings++
+          if (scenario === "missing-name") return []
+          return [{ harness: scenario === "wrong-harness" ? "opencode" : "codex", account: "work", mine: true, label: null,
+            savedAt: new Date(0).toISOString(), expiresAt: scenario === "expired" ? new Date(1).toISOString() : null }]
+        },
+        reserveCloudFin: async start => {
+          requested.push(start.thread)
+          if (reserveFailure && admission && requested.length <= 2) return attempt(start.thread, admission.cloud.reserveCloudFin(start))
+          return scenario === "limit" && requested.length === 2
+            ? { ok: false, reason: "slots", limits } : { ok: true, reservation: held(start, "reserved"), limits }
+        },
+        startCloudFin: async start => {
+          placed.push(start.thread)
+          if (startFailure && admission && placed.length <= 2) return attempt(start.thread, admission.cloud.startCloudFin(start))
+          if (scenario === "stage-failed") {
+            inFlight++
+            await new Promise(resolve => setImmediate(resolve))
+            inFlight--
+          }
+          // Dropping an explicit default would let a launch follow a later account selection.
+          if (scenario === "changed") bindings.delete(fins[0]!.conversation)
+          return { ok: true, reservation: held(start, "running"), thread: start.thread, machine: "m-0000000000000001", folder: start.folder! }
+        },
+        cancelCloudFin: async start => {
+          if (inFlight) cancelledEarly = true
+          cancelled.push(start.thread)
+          return { ok: true, reservation: held(start, "cancelled"), limits }
+        },
+        moveAnswer: async (thread, id, wait) => {
+          const answer = await account.moveAnswer(thread, id, wait)
+          if (lost && answer && thread === placed[0]) throw new CloudRecoveryError(true)
+          return answer
+        },
+      }),
+      session: id => {
+        const fin = fins.find(each => each.conversation === id)
+        return fin ? { harness: "codex", nativeId: fin.name, nativePath: "/codex/" + fin.name + ".jsonl", cwd: fin.cwd, currentMode: "access:auto" } : base.session(id)
+      },
+      remembered: () => ({ modeId: "access:auto" }),
+      checkout: id => {
+        const fin = fins.find(each => each.conversation === id)
+        return fin ? { path: fin.cwd, worktrees: [{ path: fin.cwd }] } : base.checkout(id)
+      },
+      sendRecords: async (link, paths) => (await base.sendRecords(link, paths)).map((record, i) => ({ ...record, nativeId: paths[i]!.split("/").at(-1)!.split(".")[0]! })),
+      cloud: { ...base.cloud, callThread: async (thread, channel, args, id, options) => {
+        if (channel === "mako:move-stage") {
+          if (thread === s.gateway.made[0]?.threadId) {
+            // Only work started alongside this call can have reached the gateway by the next turn.
+            await new Promise(resolve => setImmediate(resolve))
+            firstWave = placed.length
+            if (scenario === "slow-stage") {
+              assert.equal(firstWave, 1)
+              await wave.promise
+              await new Promise(resolve => setImmediate(resolve))
+            }
+            if (scenario === "stage-failed" || scenario === "slow-stage") throw new Error("Parent staging failed.")
+            if (scenario === "all") {
+              parentCheckpoint = StagedCheckpointSchema.parse(args[0]).checkpoint.sha256
+              writeFileSync(join(s.checkout, "a.txt"), "An edit during staging\n")
+            }
+          }
+          staged.add(thread)
+          if (staged.size === 1) wave.resolve()
+        }
+        if (channel !== "mako:move-ready") return base.cloud.callThread(thread, channel, args, id, options)
+        const { folder } = ReadyFolderSchema.parse(args[0])
+        return encodeRuntimeValue({ folder, tree: true, carry: true, promptActor: true, promptHold: true, account: true,
+          ...(scenario === "sign-in" || scenario === "missing-default" || scenario === "named") && { missingSignIns: ["codex"] }, ...scenario !== "old" && { nativeGroup: { codex: scenario === "version" ? "2" : "1" } } })
+      } },
+      live: { ...base.live, pinnedAccount: id => bindings.get(id), handOff: async id => {
+        assert.equal(staged.size, fins.length + 1, "every machine must finish staging before the first pause")
+        paused.push(id)
+        return { requestId: randomUUID(), stopped: [] }
+      } },
+      nativeVersion: () => "1",
+      movableFins: () => fins,
+      finEdge: child => s.threads.edges().of(child),
+      checkMovingFins: (_parent, selected, _target, following) => {
+        if ((scenario === "partial" && following && selected[0]?.child === fins[1]!.child) || (scenario === "race" && placed.length)) throw new Error("A message arrived.")
+      },
+      tree: (thread, planning) => thread === s.thread ? { fins: planning ? [] : fins.map(() => ({ state: { kind: "working" } })) } : { apex: {} },
+      prepareTree: async (_thread, destination) => () => fins.map(({ child, op }) => ({ child, op, remote: { account: true, device: destination, access: "ask", source: { account: "fixture", device, name: "Source" } } })),
+      carriesTree: () => true,
+      // Use the released edges as the host projects them, before JSON encoding can drop absent fields.
+      carriedTree: thread => world.agents.carriedTree(thread),
+    }
+  } })
+  const parent = s.threads.journalPlacement(s.conversation)!
+  const pins = Object.entries(groupBindings).find(([name]) => name === scenario)?.[1]
+  if (pins) bindings.set(s.conversation, pins[0])
+  // Leave a batch queued behind the disconnect races to catch any later dispatch.
+  const four = ["stage-failed", "slow-stage", "four", "reserve-disconnect"].includes(scenario)
+  const count = pins ? 1 : four ? 4 : scenario === "start-disconnect" ? 5 : reserveFailure || startFailure ? 2 : 3
+  for (const name of ["one", "two", "three", "four", "five"].slice(0, count)) {
+    const conversation = randomUUID()
+    const { thread: child } = s.threads.registerJournal({ conversationId: conversation, createdAt: clock++, harness: "codex", bindings: [{ provider: "codex", nativeId: name, path: "/codex/" + name + ".jsonl" }] }, s.threads.person())
+    const cwd = join(s.folder, name)
+    sh(s.checkout, "worktree", "add", "--quiet", "-b", "mako/" + name, cwd, "main")
+    const op = "start:" + parent.session + ":" + name
+    s.threads.keepEdge({ parent: parent.thread, parentSession: parent.session, child, op, name, role: "worker", origin: "started", asked: { brief: { objective: name } }, createdAt: clock++, startedBy: { kind: "agent", session: parent.session } })
+    if (pins) bindings.set(conversation, pins[1])
+    fins.push({ conversation, child, op, name, cwd })
+  }
+  const id = move()
+  if (reserveFailure || startFailure) admission = await finAdmissionFailure(device, limits, failure)
+  const before = performance.now()
+  const cpu = process.cpuUsage()
+  const result = await s.moves.move(s.conversation, id, { why: "asked" }, { to: { cloud: true, withFins: fins.map(fin => fin.child), centsPerHour: scenario === "price" ? 3 : 4 } }).finally(() => admission?.close(reserveFailure))
+  const usage = process.cpuUsage(cpu)
+  console.log("group", scenario, Math.round(performance.now() - before), "ms", Math.round((usage.user + usage.system) / 1000), "ms CPU")
+  if (admission) {
+    assert.ok(result.kind === "kept-here" && /recover this move/.test(result.reason), JSON.stringify(result))
+    assert.equal(plan(s, id).cleanupPending, undefined)
+    const fresh = s.fresh()
+    await fresh.settle()
+    assert.deepEqual(await fresh.move(s.conversation, id), result)
+    assert.equal(cancelledEarly, false)
+    assert.deepEqual(cancelled, reserveFailure ? requested.slice(1) : requested, "cancel each outstanding intent exactly once")
+    assert.deepEqual(paused, [])
+    assert.equal(s.gateway.answers.size, 0, "a lost answer precludes an automatic refusal")
+    assert.equal(s.gateway.handOvers.size, 0)
+    // Independently reopen the last durable plan as if the host stopped before either reply arrived.
+    assert.ok(interrupted)
+    writeFileSync(join(s.folder, "moves", id + ".json"), interrupted)
+    cancelled.length = 0
+    const restarted = s.fresh()
+    await restarted.settle()
+    assert.deepEqual(await restarted.move(s.conversation, id), result)
+    assert.deepEqual(cancelled, requested)
+    assert.equal(s.gateway.answers.size, 0)
+    assert.equal(s.gateway.handOvers.size, 0)
+    assert.equal(requested.length, reserveFailure ? Math.min(3, count) : count)
+    assert.deepEqual(placed, reserveFailure ? [] : requested.slice(0, 2))
+    assert.equal(state(s)?.state, "here")
+    for (const fin of fins) {
+      const session = s.threads.journalPlacement(fin.conversation)!.session
+      assert.equal(s.threads.execution(session)?.state, "here")
+    }
+    return
+  }
+  if (scenario === "stage-failed" || scenario === "slow-stage") {
+    assert.ok(result.kind === "kept-here" && /Parent staging failed/.test(result.reason), JSON.stringify(result))
+    assert.equal(placed.length, 1, "a failed stage stops the next wave of starts")
+    assert.equal(cancelledEarly, false)
+    assert.equal(cancelled.length, 4)
+    assert.deepEqual(paused, [])
+    assert.equal(s.gateway.handOvers.size, 0)
+    return
+  }
+  if (pins) {
+    if (["missing-name", "wrong-name", "wrong-harness", "expired", "missing-default", "changed"].includes(scenario)) {
+      assert.equal(result.kind, "kept-here", JSON.stringify(result))
+      assert.deepEqual(paused, [])
+      assert.equal(s.gateway.handOvers.size, 0)
+      if (scenario === "missing-default") assert.match(result.reason, /no sign-in/)
+      else if (scenario === "changed") assert.match(result.reason, /permissions changed/)
+      else {
+        assert.match(result.reason, /Reconnect the selected/)
+        assert.equal(requested.length, 0)
+        assert.equal(s.gateway.made.length, 0)
+        assert.equal(placed.length, 0)
+      }
+    } else {
+      assert.equal(result.kind, "moved", JSON.stringify(result))
+      assert.equal(firstWave, 1)
+      assert.equal(result.fins?.[0]?.at, "destination")
+      for (const channel of ["mako:move-arrive", "mako:live-start"]) {
+        const opened = s.gateway.calls.filter(call => call.channel === channel).map(call => {
+          const args = ArgsSchema.parse(call.args)
+          return channel === "mako:live-start" ? GroupLaunchSchema.parse(args[2]) : GroupArrivalSchema.parse(args[0]).sessions[0].open
+        })
+        assert.deepEqual(opened, [...bindings].map(([conversationId, account]) => ({ conversationId, account })), channel)
+      }
+    }
+    assert.equal(listings, pins.some(name => name !== "default") ? 1 : 0)
+    return
+  }
+  if (["limit", "old", "race", "price", "version", "sign-in"].includes(scenario)) {
+    assert.equal(result.kind, "kept-here", JSON.stringify(result))
+    assert.deepEqual(paused, [])
+    assert.equal(cancelled.length, scenario === "price" ? 0 : scenario === "limit" ? 2 : 3, JSON.stringify(result))
+    if (scenario === "price" || scenario === "limit") assert.equal(s.gateway.made.length, 0)
+    if (scenario !== "race") assert.deepEqual(placed, [])
+    return
+  }
+  assert.ok(result.kind === "moved", JSON.stringify(result))
+  assert.equal(new Set(placed).size, count)
+  if (scenario === "four") assert.equal(firstWave, 1)
+  assert.equal(s.gateway.made.length, 1, "only the parent needs a separate create")
+  assert.deepEqual(result.fins?.map(fin => fin.at), scenario === "lost" ? ["unconfirmed", "source", "source"] :
+    scenario === "partial" ? ["destination", "source", "destination"] : fins.map(() => "destination"), JSON.stringify(result))
+  assert.equal(cancelled.length, scenario === "lost" ? 2 : scenario === "partial" ? 1 : 0)
+  if (scenario === "all") {
+    assert.equal(firstWave, 3)
+    assert.ok(parentCheckpoint)
+    const final = await captureMoveCheckpoint(git, s.checkout, mkdtempSync(join(root, "final-")))
+    assert.notEqual(final.checkpoint.sha256, parentCheckpoint)
+    const arrival = s.gateway.calls.find(call => call.channel === "mako:move-arrive")
+    assert.equal(StagedCheckpointSchema.parse(arrival?.args[0]).checkpoint.sha256, final.checkpoint.sha256, "the handover includes the edit made during staging")
+    const departed = plan(s, id).handoff!
+    const back = { ...departed, move: move(), source: departed.target, target: departed.source,
+      sessions: departed.sessions.map(session => ({ ...session, generation: session.generation + 2 })) }
+    s.threads.claim({ handoff: back, actor: s.threads.person(), operationId: randomUUID(), adopt: () => {
+      for (const fin of fins) {
+        const edge = s.threads.edges().of(fin.child)!
+        const child = plan(s, namedUuid("mako fin move\0" + id + "\0" + fin.child))
+        assert.throws(() => s.threads.keepReturningFin({ ...edge, placed: { recorded: true, routed: true, target: { kind: "cloud", thread: result.cloudThread } } }, cloudRuntimeOf), /confirm/)
+        s.threads.keepReturningFin({ ...edge, placed: { recorded: true, routed: true, target: { kind: "cloud", thread: child.cloudThread } } }, cloudRuntimeOf)
+      }
+    } })
+    assert.equal(s.threads.edges().of(fins[0]!.child)?.placed?.target.kind, "cloud")
+  }
+  if (lost) {
+    lost = false
+    const fresh = s.fresh()
+    await fresh.settle()
+    const recovered = await fresh.move(s.conversation, id)
+    assert.ok(recovered.kind === "moved" && recovered.fins?.[0]?.at === "destination", JSON.stringify(recovered))
+    assert.equal(s.gateway.handOvers.size, 2)
+  }
+}
+
+/** Use the same selector as the desktop. Only the second linked checkout has work the remote lacks. */
+async function checkpointProject() {
+  for (const [base, api, web] of [
+    ["/work/repo", "/work/repo/packages/api", "/work/repo/packages/web"],
+    ["D:\\work\\repo", "d:/work/repo/packages/api", "D:\\work\\repo\\packages\\web"],
+  ] as const) {
+    const slots = (second: string) => projectMembers(base, [{ path: api, url: "a" }, { path: second, url: "b" }])
+    assert.deepEqual(slots(web).map(row => row.path), [join("packages", "api"), join("packages", "web")])
+    assert.throws(() => slots(api + "/nested"))
+    assert.throws(() => slots(api.replace("api", "API")))
+    assert.throws(() => slots(base + "/../elsewhere"))
+  }
+  // The quiet-project wire takes absolute POSIX paths.
+  if (process.platform === "win32") return
+  const project = join(root, "linked")
+  const source = join(root, "sources")
+  const members = ["api", "web"].map(name => ({
+    path: join(project, "packages", name), repoRoot: join(source, "packages", name), url: "https://github.com/example/" + name,
+  }))
+  const [api, web] = members
+  assert.ok(api && web)
+  let service: ThreadWorktreeService
+  const s = setup("checkpoint-project", { make: base => ({
+    ...base,
+    checkout: id => service.threadCheckout(id),
+    session: id => {
+      const session = base.session(id)
+      return session && { ...session, cwd: web.path }
+    },
+    repositoryOf: path => folderRepository(git, path),
+    repositoryIsPublic: async () => true,
+  }) })
+  const remote = join(s.folder, "remote.git")
+  for (const member of members) {
+    sh(root, "clone", "-q", remote, member.repoRoot)
+    sh(member.repoRoot, "remote", "set-url", "origin", member.url)
+    sh(member.repoRoot, "worktree", "add", "-q", "-b", "topic", member.path)
+  }
+  service = new ThreadWorktreeService(git, join(s.folder, "worktrees"), s.threads)
+  const thread = s.threads.journalPlacement(s.conversation)!.thread
+  const base = sh(api.path, "rev-parse", "HEAD")
+  s.threads.attachWorktree({ thread, path: project, repoRoot: source, project: source, base, branch: "topic" },
+    [...members].reverse().map(({ path, repoRoot }) => ({ path, repoRoot, base })))
+  writeFileSync(join(web.path, "a.txt"), "staged")
+  sh(web.path, "add", "a.txt")
+  writeFileSync(join(web.path, "a.txt"), "working")
+  writeFileSync(join(web.path, "new.txt"), "untracked")
+  writeFileSync(join(web.path, ".env.local"), "excluded")
+  let excluded: string | undefined = web.repoRoot
+  const records: DeviceCheckpoint[] = []
+  const sent: string[] = []
+  let now = Date.now(), generation = 1
+  let withdraw = true
+  const account: CheckpointAccount = {
+    sendCloudCheckpointBundle: async ({ sha256 }, file) => {
+      sent.push(sha256)
+      if (withdraw) excluded = api.repoRoot
+      copyFileSync(file, join(s.folder, sha256))
+      return { sent: true }
+    },
+    keepCloudCheckpoint: async record => {
+      records.push(DeviceCheckpointSchema.parse(record))
+      return { kept: true }
+    },
+    dropCloudCheckpoint: async () => undefined,
+  }
+  const uploader = (hourlyBytes?: number) => new CloudCheckpoints({
+    git, hourlyBytes, now: () => now, account: () => account, off: async () => undefined, file: join(s.folder, "saved.json"), scratch: join(s.folder, "scratch"),
+    optedOut: folder => folder === excluded,
+    threads: () => checkpointThreads([{
+      thread, conversation: s.conversation, session: s.session, generation, harness: "codex", nativeId: "n-1", state: "idle",
+      project: { folder: source }, folder: web.path, repository: { url: web.url },
+      createdAt: new Date().toISOString(), activityAt: new Date().toISOString(),
+    }], () => null),
+    threadOf: () => s.thread, plan: id => s.moves.readyPlan(id),
+  })
+  const checkpoints = uploader()
+  const plan = await s.moves.readyPlan(s.conversation)
+  assert.equal(plan.folder, api.path)
+  await assert.rejects(s.moves.goAway(s.conversation, randomUUID(), { why: "sleep" }), /all its worktrees/)
+  await checkpoints.sweep()
+  assert.deepEqual(sent, [], "a sibling opted out")
+  excluded = undefined
+  const alternate = join(root, "alternate")
+  sh(web.repoRoot, "worktree", "add", "-q", "-b", "other", alternate)
+  const saved = join(root, "saved")
+  renameSync(web.path, saved)
+  renameSync(alternate, web.path)
+  writeFileSync(join(web.path, "wrong.txt"), "another worktree")
+  await checkpoints.sweep()
+  assert.deepEqual(sent, [], "a sibling from another linked checkout cannot stand in")
+  renameSync(web.path, alternate)
+  renameSync(saved, web.path)
+  sh(web.repoRoot, "remote", "remove", "origin")
+  await checkpoints.sweep()
+  assert.deepEqual(sent, [], "a sibling has no origin")
+  sh(web.repoRoot, "remote", "add", "origin", web.url)
+  sh(web.repoRoot, "update-ref", "refs/remotes/origin/main", base)
+  await checkpoints.sweep()
+  assert.equal(sent.length, 1, "an opt-out between uploads stops the second")
+  assert.equal(records.length, 0, "the first bundle alone cannot be published")
+  withdraw = false
+  excluded = undefined
+  sent.length = 0
+  await checkpoints.sweep()
+  const record = records[0]
+  assert.ok(record, "the second repository alone needs a checkpoint")
+  assert.deepEqual(sent, [record.checkpoint.sha256, record.others?.[0]?.checkpoint.sha256])
+  assert.equal(record.changed, 2)
+  assert.ok(record.left?.some(row => row.path === join(web.path, ".env.local")))
+  assert.equal(record.project, project)
+  assert.equal(record.projectFrom, project)
+  assert.deepEqual(record.others?.map(row => [row.path, row.url]), [[web.path, web.url]])
+  const here = (path: string) => join(s.folder, "machine", memberPath(project, path))
+  const folder = here(api.path)
+  const target = here(web.path)
+  const clone = async ({ path, url }: { path: string; url: string }) => {
+    sh(root, "clone", "-q", remote, path)
+    sh(path, "remote", "set-url", "origin", url)
+  }
+  await clone({ path: folder, url: api.url })
+  const deps = {
+    git, scratch: join(s.folder, "restore"), bundle: (hash: string) => join(s.folder, hash),
+    workspaceSettled: async () => ({ path: folder }), warm: async () => {}, clone,
+  }
+  const others = record.others!.map(row => ({ ...row, path: here(row.path) }))
+  const input = { move: move(), folder, checkpoint: record.checkpoint, others }
+  const restore = (rows = others) => applyArrivalCheckout(deps, { ...input, others: rows }, { id: "fixture", base: "https://example.com", authorization: "fixture" })
+  await assert.rejects(restore(), /prepared project/)
+  await readyForMove(deps, { folder, repositories: others.map(({ path, url, branch }) => ({ path, url, branch })) })
+  await assert.rejects(restore([]), /prepared project/)
+  await assert.rejects(restore([...others, ...others]), /prepared project/)
+  const broken = others.map(row => ({ ...row, checkpoint: { ...row.checkpoint, sha256: "0".repeat(64) } }))
+  await assert.rejects(restore(broken), /couldn't be prepared/)
+  sh(target, "remote", "set-url", "origin", api.url)
+  await assert.rejects(restore(), /original worktree/)
+  sh(target, "remote", "set-url", "origin", web.url)
+  writeFileSync(join(target, "a.txt"), "local")
+  await assert.rejects(restore(), /local changes/)
+  assert.equal(readFileSync(join(target, "a.txt"), "utf8"), "local")
+  assert.equal(sh(folder, "branch", "--show-current"), "main", "an incomplete project changes no branch")
+  writeFileSync(join(target, "a.txt"), "one\n")
+  await restore()
+  await assert.rejects(restore(broken), /different checkout/)
+  assert.equal((await restore()).checkout, "arrived")
+  assert.equal(sh(folder, "branch", "--show-current"), "topic")
+  assert.equal(sh(target, "show", ":a.txt"), "staged")
+  assert.equal(readFileSync(join(target, "a.txt"), "utf8"), "working")
+  assert.equal(readFileSync(join(target, "new.txt"), "utf8"), "untracked")
+  assert.equal(sh(target, "branch", "--show-current"), "topic")
+  assert.equal(existsSync(join(target, ".env.local")), false)
+  assert.equal(sh(web.path, "show", ":a.txt"), "staged")
+  assert.equal(readFileSync(join(web.repoRoot, "a.txt"), "utf8"), "one\n")
+
+  const run = git.run.bind(git)
+  let packs = 0
+  let intervene: (() => void) | undefined
+  const packing = mock.method(git, "run", async (input: Parameters<Git["run"]>[0]) => {
+    const result = await run(input)
+    if (input.args.includes("bundle") && input.args.includes("create")) {
+      packs++
+      const change = intervene
+      intervene = undefined
+      change?.()
+    }
+    return result
+  })
+  const sweep = async (using = checkpoints) => {
+    now += 3_600_000
+    sent.length = 0
+    packs = 0
+    await using.sweep()
+    assert.equal(intervene, undefined)
+  }
+  try {
+    const first = join(api.path, "a.txt"), second = join(web.path, "a.txt")
+    const restarted = uploader()
+    await sweep(restarted)
+    assert.equal(sent.length, 0)
+    await sweep(restarted)
+    assert.equal(packs, 0, "a byte-identical capture recovers the cache after a restart")
+    writeFileSync(first, "prior")
+    writeFileSync(second, "prior")
+    await sweep(uploader(record.checkpoint.bytes))
+    assert.equal(sent.length, 0, "reserve the whole group before sending its first bundle")
+    assert.equal(records.length, 1)
+    intervene = () => {
+      writeFileSync(first, "later")
+      writeFileSync(second, "later")
+    }
+    await sweep()
+    assert.equal(records.length, 1, "the old first file and the new second file never existed together")
+    assert.equal(sent.length, 0)
+    assert.ok(await checkpoints.anyKept())
+    await sweep()
+    assert.equal(records.length, 2, "the next quiet capture succeeds")
+    await sweep()
+    assert.equal(packs, 0, "neither unchanged slot is repacked")
+    assert.equal(sent.length, 0)
+    writeFileSync(second, "third")
+    intervene = () => sh(api.path, "add", "a.txt")
+    await sweep()
+    assert.equal(records.length, 2, "a staged change in the first member stops the second")
+    assert.equal(sh(api.path, "show", ":a.txt"), "later")
+    await sweep()
+    assert.equal(records.length, 3)
+    writeFileSync(second, "final")
+    await sweep()
+    assert.equal(packs, 1)
+    assert.equal(sent.length, 1)
+    assert.equal(records[3]?.checkpoint.sha256, records[2]?.checkpoint.sha256)
+    assert.notEqual(records[3]?.others?.[0]?.checkpoint.sha256, records[2]?.others?.[0]?.checkpoint.sha256)
+    writeFileSync(second, "again")
+    intervene = () => writeFileSync(join(api.path, "late.txt"), "concurrent")
+    await sweep()
+    assert.equal(records.length, 4, "a new untracked file invalidates a previously captured member")
+    assert.equal(readFileSync(join(api.path, "late.txt"), "utf8"), "concurrent")
+    intervene = () => { generation++ }
+    await sweep()
+    assert.equal(sent.length, 0, "a moved Session cannot publish a stale group")
+    assert.equal(records.length, 4)
+  } finally {
+    packing.mock.restore()
+  }
+}
+
+/** A Fin's parent is itself a linked project. Neither marker alone proves which repositories it belongs to. */
+async function nestedCheckpointProject(inside: string) {
+  if (process.platform === "win32") return
+  let service: ThreadWorktreeService
+  const s = setup("nested-checkpoints-" + inside, { make: base => ({
+    ...base, checkout: id => service.threadCheckout(id),
+    session: id => {
+      const session = base.session(id)
+      return session && { ...session, cwd: service.threadCheckout(id)!.worktrees[0]!.path }
+    },
+    repositoryOf: path => folderRepository(git, path),
+    repositoryIsPublic: async () => true,
+  }) })
+  const source = join(s.folder, "source")
+  for (const name of ["api", "web"]) {
+    const path = join(source, inside, name)
+    sh(root, "clone", "-q", join(s.folder, "remote.git"), path)
+    sh(path, "remote", "set-url", "origin", "https://github.com/example/" + name)
+  }
+  service = new ThreadWorktreeService(git, join(s.folder, "trees"), s.threads)
+  const create = async (id: string, from: string, branch: string) => {
+    await service.prepare(id, from, branch, { kind: "branch", branch, make: { from: "origin/main" } })
+    await service.attach(id)
+    await service.settled()
+    return service.threadCheckout(id)!
+  }
+  const parentId = randomUUID()
+  s.threads.registerJournal({ conversationId: parentId, createdAt: clock++, harness: "codex", bindings: [] }, s.threads.person())
+  const parent = await create(parentId, source, "parent")
+  const child = await create(s.conversation, parent.path, "child")
+  assert.equal(child.project, parent.path)
+  assert.equal(readFileSync(join(child.path, PROJECT_CHECKOUT_FILE), "utf8"), projectCheckoutText(inside ? parent.path : source))
+  const api = join(child.path, inside, "api"), web = join(child.path, inside, "web")
+  writeFileSync(join(web, "a.txt"), "new")
+  const records: DeviceCheckpoint[] = []
+  const sent: string[] = []
+  const dropped: string[] = []
+  const account: CheckpointAccount = {
+    sendCloudCheckpointBundle: async bundle => { sent.push(bundle.sha256); return { sent: true } },
+    keepCloudCheckpoint: async record => { records.push(DeviceCheckpointSchema.parse(record)); return { kept: true } },
+    dropCloudCheckpoint: async thread => { dropped.push(thread) },
+  }
+  let excluded: string | undefined
+  const checkpoints = new CloudCheckpoints({
+    git, account: () => account, off: async () => undefined, file: join(s.folder, "saved.json"), scratch: join(s.folder, "scratch"),
+    optedOut: folder => folder === excluded,
+    threads: () => [{ thread: s.thread, conversation: s.conversation, sessions: [{ session: s.session, generation: 1 }],
+      running: [], project: child.path, activityAt: Date.now() }],
+    threadOf: () => s.thread, plan: id => s.moves.readyPlan(id),
+  })
+  const plan = await s.moves.readyPlan(s.conversation)
+  assert.equal(plan.folder, api)
+  for (excluded of [source, join(source, inside, "web"), parent.path, join(parent.path, inside, "api")]) await checkpoints.sweep()
+  assert.equal(sent.length, 0)
+  excluded = undefined
+  const marker = join(parent.path, PROJECT_CHECKOUT_FILE)
+  const saved = readFileSync(marker)
+  writeFileSync(marker, projectCheckoutText(child.path))
+  await checkpoints.sweep()
+  assert.equal(sent.length, 0)
+  writeFileSync(marker, saved)
+  const backlink = join(sh(join(parent.path, inside, "web"), "rev-parse", "--absolute-git-dir"), "gitdir")
+  const original = readFileSync(backlink)
+  writeFileSync(backlink, join(web, ".git"))
+  await checkpoints.sweep()
+  assert.equal(sent.length, 0, "a valid child cannot stand in for its parent's backlink")
+  writeFileSync(backlink, original)
+  const rows = s.threads.worktrees()
+  const duplicate = rows.find(row => row.path === join(parent.path, inside, "web"))!
+  const ambiguous = mock.method(s.threads, "worktrees", () => [...rows, duplicate])
+  try {
+    await checkpoints.sweep()
+    assert.equal(sent.length, 0)
+  } finally {
+    ambiguous.mock.restore()
+  }
+  await checkpoints.sweep()
+  assert.equal(records.length, 1, "the nested linked project has a checkpoint")
+  assert.equal(records[0]?.project, child.path)
+  assert.equal(records[0]?.checkpoint.branch, "child")
+  assert.equal(records[0]?.others?.[0]?.path, web)
+  excluded = join(source, inside, "web")
+  checkpoints.started(s.conversation)
+  await checkpoints.sweep()
+  assert.deepEqual(dropped, [s.thread])
+}
 
 try {
+  await nestedCheckpointProject("")
+  await nestedCheckpointProject("packages")
+  await checkpointProject()
+  for (const scenario of [...admissionFailures, "default", "missing-default", "named", "mixed", "missing-name", "wrong-name", "wrong-harness", "expired", "changed",
+    "all", "four", "old", "limit", "partial", "lost", "race", "price", "version", "sign-in", "stage-failed", "slow-stage"] as const) {
+    const world = new AgentsWorld({ root: join(root, "group-world-" + scenario), noRoomWatch: true, script: () => "Done." })
+    try {
+      await cloudGroup(world, scenario)
+    } finally {
+      await world.close()
+    }
+  }
+  {
+    const s = setup("group-selection")
+    s.work.running = "active"
+    const outcome = await s.moves.move(s.conversation, move(), { why: "asked" }, { to: { cloud: true, withFins: [randomUUID()], centsPerHour: 4 } })
+    assert.ok(outcome.kind === "kept-here" && /selection/.test(outcome.reason), JSON.stringify(outcome))
+    assert.equal(s.work.running, "active")
+    assert.equal(s.gateway.made.length, 0)
+  }
   // The real live index supplies both resident and recovered session metadata without journal reads or commits.
   {
     const world = new AgentsWorld({ root: join(root, "metadata-world"), script: () => "Done." })
@@ -270,51 +903,170 @@ try {
     world.say(conversation, "seed the native session")
     await world.settle()
     let live = world.live
-    const s = setup("metadata-plan", { make: (base) => ({ ...base, session: () => {
-      const found = live.session(conversation)
-      return found && { ...found, cwd: base.checkout(conversation)!.path }
-    } }) })
-    let cold: LiveConversations | undefined
-    const planWithoutJournals = async () => {
+    const s = setup("metadata-plan", { make: (base) => ({
+      ...base,
+      session: (id) => {
+        if (id !== conversation) return base.session(id)
+        const found = live.session(id)
+        return found && { ...found, cwd: base.checkout(id)!.path }
+      },
+      live: { ...base.live, pinnedAccount: (id, harness) => id === conversation ? live.pinnedAccount(id, harness, "move") : undefined },
+      devices: { call: async () => { throw new Error("unexpected destination call") }, adopt: async () => {} },
+    }) })
+    const planWithoutJournals = async (path: string, named = false) => {
       const noLoad = mock.method(LiveRecords.prototype, "load", () => { throw new Error("readiness loaded a conversation journal") })
+      const noRead = mock.method(LiveJournal.prototype, "read")
+      const noSliced = mock.method(LiveJournal.prototype, "readSliced")
       const noCommit = mock.method(LiveJournal.prototype, "commit", () => { throw new Error("readiness committed a conversation journal") })
-      try { return await s.moves.readyPlan(s.conversation) }
-      finally { noLoad.mock.restore(); noCommit.mock.restore() }
+      try {
+        assert.deepEqual((await s.moves.readyPlan(s.conversation)).paths, ["/codex/n-1.jsonl", path])
+        if (named) {
+          const check = await s.moves.check(s.conversation, { device: randomUUID() })
+          assert.ok(check.kind === "kept" && /named account/.test(check.reason), JSON.stringify(check))
+        }
+        assert.equal(noRead.mock.callCount() + noSliced.mock.callCount() + noLoad.mock.callCount(), 0)
+      } finally {
+        noLoad.mock.restore()
+        noRead.mock.restore()
+        noSliced.mock.restore()
+        noCommit.mock.restore()
+      }
     }
     try {
       const warm = live.session(conversation)
       assert.ok(warm?.nativeId && warm.nativePath, "the harness started and its native path is indexed")
-      assert.deepEqual((await planWithoutJournals()).paths, [warm.nativePath])
+      s.threads.registerJournal({ conversationId: conversation, createdAt: clock++, harness: warm.harness, bindings: [{ provider: warm.harness, nativeId: warm.nativeId, path: warm.nativePath }], ancestry: { parentId: s.conversation, placement: "parent-thread" } }, s.threads.person())
+      await planWithoutJournals(warm.nativePath)
       await world.close()
-      // A retired binding may name the same native session at its old path. Only the active binding is current.
-      const db = new DatabaseSync(join(world.root, "journals", `${conversation}.sqlite`))
-      try {
-        const row = z.object({ value: z.string() }).parse(db.prepare("SELECT value FROM metadata WHERE id=1").get())
-        const metadata = z.object({ control: z.object({ activeBindingId: z.string(), bindings: z.array(z.object({ id: z.string() }).loose()) }).loose() }).loose().parse(JSON.parse(row.value))
-        const binding = metadata.control.bindings.find((binding) => binding.id === metadata.control.activeBindingId)
-        assert.ok(binding)
-        metadata.control.bindings.unshift({ ...binding, id: randomUUID(), path: "/retired-binding/path" })
-        db.prepare("UPDATE metadata SET value=? WHERE id=1").run(JSON.stringify(metadata))
-      } finally { db.close() }
-      cold = new LiveConversations({ root: join(world.root, "journals"), appPath: world.root, driver: () => undefined, history: async () => null, emit: () => {} })
-      live = cold
-      assert.equal(live.held(conversation), undefined, "the journal is cold after reopening")
-      assert.deepEqual((await planWithoutJournals()).paths, [warm.nativePath], "the recovered listing still validates and carries the tab")
-      assert.equal(live.held(conversation), undefined, "planning left it cold")
+      const journals = join(world.root, "journals")
+      for (const account of ["work", "default", undefined, "invalid"] as const) {
+        const db = new DatabaseSync(join(journals, `${conversation}.sqlite`))
+        try {
+          const row = z.object({ value: z.string() }).parse(db.prepare("SELECT value FROM metadata WHERE id=1").get())
+          const metadata = z.object({ control: z.object({ activeBindingId: z.string(), bindings: z.array(z.object({ id: z.string() }).loose()) }).loose() }).loose().parse(JSON.parse(row.value))
+          const control = metadata.control
+          const binding = control.bindings.find((binding) => binding.id === control.activeBindingId)
+          assert.ok(binding)
+          control.bindings = [{ ...binding, id: randomUUID(), path: "/retired-binding/path", account: "obsolete" }, { ...binding, account }]
+          if (account === "invalid") control.activeBindingId = randomUUID()
+          db.prepare("UPDATE metadata SET value=? WHERE id=1").run(JSON.stringify(metadata))
+        } finally { db.close() }
+        live = new LiveConversations({ root: journals, appPath: world.root, driver: () => undefined, history: async () => null, emit: () => {} })
+        try {
+          assert.equal(live.held(conversation), undefined, "the secondary journal is cold after reopening")
+          if (account === "invalid") {
+            await assert.rejects(s.moves.readyPlan(s.conversation), /verify/)
+          } else {
+            assert.equal(live.pinnedAccount(conversation, warm.harness), account)
+            assert.doesNotMatch(JSON.stringify(live.listed()), /obsolete|nativeBindings|"pin":/)
+            await planWithoutJournals(warm.nativePath, account === "work")
+            assert.equal(live.held(conversation), undefined, "planning left it cold")
+            assert.ok(live.snapshot(conversation))
+            assert.equal(live.pinnedAccount(conversation, warm.harness), account)
+            assert.ok(live.letGo(conversation))
+            assert.equal(live.pinnedAccount(conversation, warm.harness), account, "eviction kept the active pin")
+          }
+        } finally { await live.stop() }
+      }
     } finally {
-      if (cold) await cold.stop()
-      else await world.close()
+      if (live === world.live) await world.close()
+      s.threads.close()
+    }
+  }
+  for (const change of ["account", "model", "effort"] as const) {
+    const settings = { model: change === "effort" ? undefined : "running", options: { effort: "high" } }
+    let pin: string | undefined = "default"
+    const s = setup("late-" + change, { make: (base) => ({
+      ...base,
+      session: (id) => {
+        const session = base.session(id)
+        return session && { ...session, settings }
+      },
+      live: { ...base.live, pinnedAccount: () => pin },
+      moves: { ...base.moves, release: async (input) => {
+        if (change === "account") pin = undefined
+        else if (change === "model") settings.model = "other"
+        else settings.options.effort = "low"
+        return base.moves.release(input)
+      } },
+    }) })
+    s.gateway.readyAnswer = { folder: s.checkout, carry: true, account: true }
+    const result = await s.moves.move(s.conversation, move())
+    assert.ok(result.kind === "kept-here" && /tuning/.test(result.reason), JSON.stringify(result))
+    assert.deepEqual(state(s), { state: "here", owner: s.threads.self, generation: 1 })
+    assert.equal(s.gateway.handOvers.size, 0)
+    s.threads.close()
+  }
+  // Losing the ledger write must never let a remembered grant override a restriction, whether
+  // it happened before planning, during preparation or while recovering a saved plan.
+  for (const when of ["before", "release", "restart"] as const) {
+    const ledger = new SessionMemory(join(root, `mode-${when}.sqlite`), { pid: process.pid, startedAt: Date.now(), label: "move fixture" })
+    ledger.remember("codex", "n-1", { modeId: "access:full" })
+    const failed = mock.method(ledger, "remember", () => { throw new Error("ledger write failed") })
+    const id = move()
+    let saved: string | undefined
+    let currentMode = "access:full"
+    const restrict = () => {
+      const before: LiveSnapshot["session"] = {
+        id: s.conversation, harness: "codex", nativeId: "n-1", cwd: s.checkout, connection: "connected",
+        status: "ready", modes: [], configOptions: [], currentMode,
+      }
+      currentMode = "access:ask"
+      syncMemory(ledger, before, { ...before, currentMode })
+    }
+    const s: Setup = setup("mode-" + when, { make: (base) => ({
+      ...base,
+      remembered: (harness, nativeId) => ledger.recall(harness, nativeId),
+      session: (key) => {
+        const session = base.session(key)
+        return session && { ...session, currentMode }
+      },
+      step: (conversation, moveId, step) => {
+        if (when === "restart" && step.kind === "packing" && !saved) {
+          saved = readFileSync(join(s.folder, "moves", id + ".json"), "utf8")
+          throw new Error("Stopped before preparation")
+        }
+        base.step(conversation, moveId, step)
+      },
+      moves: { ...base.moves, release: async (input) => {
+        if (when === "release") restrict()
+        return base.moves.release(input)
+      } },
+    }) })
+    try {
+      if (when === "before") restrict()
+      const first = await s.moves.move(s.conversation, id)
+      if (when === "restart") {
+        assert.ok(saved && first.kind === "kept-here" && /Stopped before preparation/.test(first.reason))
+        assert.equal(s.gateway.made.length, 0)
+        assert.equal(MovePlanSchema.parse(JSON.parse(saved)).sessions[0]?.currentMode, currentMode)
+        writeFileSync(join(s.folder, "moves", id + ".json"), saved)
+        restrict()
+        await s.fresh().settle()
+      }
+      assert.equal(failed.mock.callCount(), 1)
+      assert.equal(ledger.recall("codex", "n-1")?.modeId, "access:full")
+      if (when === "before") {
+        assert.ok(first.kind === "kept-here" && /choose its access level/.test(first.reason), JSON.stringify(first))
+        assert.equal(s.gateway.made.length, 0)
+      } else assert.match(plan(s, id).reason ?? "", /permissions changed/)
+      assert.deepEqual(state(s), { state: "here", owner: s.threads.self, generation: 1 })
+      assert.equal(s.gateway.handOvers.size, 0)
+    } finally {
+      ledger.close()
       s.threads.close()
     }
   }
   // The whole way: ahead, released, arrived with what was sent after, claimed, confirmed, resumed under its own id.
   {
-    const s = setup("moved")
+    let synced = false
+    const s = setup("moved", { make: (base) => ({ ...base, syncMcp: async () => { synced = true } }) })
     const id = move()
     const moving = s.moves.move(s.conversation, id)
     while (!s.steps.length) await new Promise((resolve) => setTimeout(resolve, 2))
     assert.ok(s.moves.leaving(s.thread), "while it moves, the Thread is leaving: nothing keeps it ready meanwhile")
     const outcome = await moving
+    assert.ok(synced, "the source follows the account before handing over")
     assert.ok(!s.moves.leaving(s.thread), "moved, it isn't leaving any more")
     assert.equal(outcome.kind, "moved", JSON.stringify(outcome))
     assert.deepEqual(s.steps.map((step) => step.kind), ["packing", "handing-over", "resuming", "moved"])
@@ -324,9 +1076,9 @@ try {
     const sent = plan(s, id)
     assert.equal(sent.phase, "started")
     // As the wire carries it: JSON, where an unset field is absent.
-    assert.deepEqual(z.json().parse(JSON.parse(JSON.stringify(arrive?.args))), z.json().parse(JSON.parse(JSON.stringify([{ move: id, folder: s.checkout, checkpoint: plan(s, id).checkpoint, sessions: [{ harness: "codex", nativeId: "n-1", holdings: { "codex:sessions/n-1.jsonl": 2 }, open: { conversationId: s.conversation, modeId: "access:full", tuning: { model: "gpt-5.5" } } }], handoff: plan(s, id).handoff }]))), "the machine is told what the last send held, to hold at least that, to file the Thread under this Mac's IDs, and to open the session as it ran here before the claim")
+    assert.deepEqual(z.json().parse(JSON.parse(JSON.stringify(arrive?.args))), z.json().parse(JSON.parse(JSON.stringify([{ move: id, folder: s.checkout, checkpoint: plan(s, id).checkpoint, sessions: [{ harness: "codex", nativeId: "n-1", holdings: { "codex:sessions/n-1.jsonl": 2 }, open: { conversationId: s.conversation, modeId: "access:auto", tuning: { model: "gpt-5.5" } } }], handoff: plan(s, id).handoff }]))), "the machine is told what the last send held, to hold at least that, to file the Thread under this Mac's IDs, and to open the session as it ran here before the claim")
     const start = s.gateway.calls.find((call) => call.channel === "mako:live-start")
-    assert.deepEqual(start?.args, ["codex", s.checkout, { conversationId: s.conversation, resume: "n-1", modeId: "access:full", tuning: { model: "gpt-5.5" } }], "resumed natively, with the settings it ran with")
+    assert.deepEqual(start?.args, ["codex", s.checkout, { conversationId: s.conversation, resume: "n-1", modeId: "access:auto", tuning: { model: "gpt-5.5" } }], "resumed natively, with the settings it ran with")
     assert.ok(s.gateway.calls.findIndex((call) => call.channel === "mako:move-arrive") < s.gateway.calls.findIndex((call) => call.channel === "mako:live-start"), "nothing starts before the arrival")
     assert.deepEqual(s.gateway.calls.find((call) => call.channel === "mako:move-ready")?.args, [{ folder: s.checkout, harnesses: ["codex"], launches: [{ harness: "codex", tuning: { model: "gpt-5.5" } }] }], "each session's launch settings read ahead, with the settings it runs with")
     assert.deepEqual(s.gateway.calls.find((call) => call.channel === "mako:move-ready")?.options, { refuseUnstarted: true }, "never queued: a cloud that can't start it says so at once")
@@ -340,7 +1092,7 @@ try {
     assert.equal(execution?.generation, 3, "released (2), claimed (3)")
     assert.deepEqual(await s.moves.move(s.conversation, id), outcome, "asked again, the same answer, nothing done twice")
     const made = s.gateway.made.length
-    assert.deepEqual(await s.moves.move(s.conversation, move()), { kind: "kept-here", reason: "This Thread runs in the cloud already. Bring it back to this Mac first to move it again." }, "a new move of a Thread in the cloud says where it is")
+    assert.deepEqual(await s.moves.move(s.conversation, move()), { kind: "kept-here", reason: localWords("This Thread runs in the cloud already. Bring it back to this Mac first to move it again.") }, "a new move of a Thread in the cloud says where it is")
     assert.equal(s.gateway.made.length, made, "and makes nothing")
     assert.equal(s.gateway.calls.filter((call) => call.channel === "mako:live-start").length, 1)
   }
@@ -457,7 +1209,7 @@ try {
   // and what clears it, before anything is made, and a handoff (a quit, a sleep) is refused the same, at once, rather
   // than after a machine was made and its pause waited out. An Apex whose Fins all ended moves as any Thread.
   {
-    const fin = 'This Thread is one of "Ship the importer"\'s Fins. It reports to the Thread that started it on this Mac, so it stays where that Thread is.'
+    const fin = localWords('This Thread is one of "Ship the importer"\'s Fins. It reports to the Thread that started it on this Mac, so it stays where that Thread is.')
     const led = setup("tree-fin", { make: (base) => ({ ...base, tree: () => ({ apex: { title: "Ship the importer" } }) }) })
     assert.deepEqual(await led.moves.move(led.conversation, move()), { kind: "kept-here", reason: fin, tree: "fin" }, "marked as its tree's refusal, which no retry changes")
     assert.deepEqual(led.steps, [{ kind: "kept-here", reason: fin, tree: "fin" }])
@@ -468,9 +1220,9 @@ try {
     assert.deepEqual(state(led), { state: "here", owner: led.threads.self, generation: 1 }, "nothing begun")
     assert.deepEqual([led.gateway.made.length, led.gateway.sentRecords.length, led.gateway.checkpoints.size], [0, 0, 0], "no cloud Thread made, nothing sent")
     const away = setup("tree-fin-away", { make: (base) => ({ ...base, tree: () => ({ apex: { away: true } }) }) })
-    assert.deepEqual(await away.moves.move(away.conversation, move()), { kind: "kept-here", reason: "This Thread is a Fin of a Thread on another device. Its reports reach that Thread from this Mac, so it stays here.", tree: "fin" })
+    assert.deepEqual(await away.moves.move(away.conversation, move()), { kind: "kept-here", reason: localWords("This Thread is a Fin of a Thread on another device. Its reports reach that Thread from this Mac, so it stays here."), tree: "fin" })
 
-    const open = "This Thread leads 2 Fins that haven't ended, and their reports reach it only on this Mac. It can move once they finish or are stopped."
+    const open = localWords("This Thread leads 2 Fins that haven't ended, and their reports reach it only on this Mac. It can move once they finish or are stopped.")
     const fins = [{ state: { kind: "idle" } }, { state: { kind: "working" } }, { state: { kind: "ended" } }]
     const apex = setup("tree-apex", { make: (base) => ({ ...base, tree: () => ({ fins }) }) })
     assert.deepEqual(await apex.moves.move(apex.conversation, move()), { kind: "kept-here", reason: open, tree: "open-fins" }, "how many are open, and what clears it")
@@ -482,7 +1234,8 @@ try {
     assert.deepEqual(apex.work.continuedHere, [])
     assert.deepEqual([apex.gateway.made.length, apex.gateway.sentRecords.length, apex.gateway.checkpoints.size], [0, 0, 0], "and no machine was made for it")
     const one = setup("tree-apex-one", { make: (base) => ({ ...base, tree: () => ({ fins: [{ state: { kind: "queued" } }] }) }) })
-    assert.deepEqual(await one.moves.move(one.conversation, move()), { kind: "kept-here", reason: "This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac. It can move once that Fin finishes or is stopped.", tree: "open-fins" })
+    const oneOpen = localWords("This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac. It can move once that Fin finishes or is stopped.")
+    assert.deepEqual(await one.moves.move(one.conversation, move()), { kind: "kept-here", reason: oneOpen, tree: "open-fins" })
     // A Fin started after the plan asked holds the release: kept in the plan's own words, marked the same, and the
     // cloud Thread made ahead is refused so its machine ends.
     const made: { length: number }[] = []
@@ -490,10 +1243,42 @@ try {
     made.push(late.gateway.made)
     late.busy.late.push('"Lead" leads Fins that haven\'t ended, which a move would leave behind')
     const lateMove = move()
-    assert.deepEqual(await late.moves.move(late.conversation, lateMove), { kind: "kept-here", reason: "This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac. It can move once that Fin finishes or is stopped.", tree: "open-fins" })
+    assert.deepEqual(await late.moves.move(late.conversation, lateMove), { kind: "kept-here", reason: oneOpen, tree: "open-fins" })
     assert.equal(late.gateway.made.length, 1, "its cloud Thread was made ahead, before the Fin started")
     assert.equal(late.gateway.answers.get(lateMove)?.kind, "refused")
     assert.deepEqual(state(late), { state: "here", owner: late.threads.self, generation: 1 })
+
+    // A move with local Fins must prove both ends of its route before pausing a running turn.
+    for (const route of ["old", "unsupported", "ready"] as const) {
+      let asks = 0
+      let released = false
+      const moving = setup(`local-fins-${route}`, { make: (base) => ({
+        ...base,
+        tree: (_thread, planning) => planning ? {} : { fins },
+        carriesTree: () => true,
+        carriedTree: () => released ? { fins: [{ child: "confirmed" }] } : undefined,
+        prepareTree: async () => {
+          asks++
+          if (route === "unsupported") throw new Error("No route")
+          return () => { released = true; return [] }
+        },
+      }) })
+      moving.work.running = "running"
+      moving.gateway.readyAnswer = { folder: moving.checkout, carry: true, promptActor: true, ...(route !== "old" && { tree: true }) }
+      assert.deepEqual(await moving.moves.harnessCheck(moving.conversation), { kind: "moves", fins: 2 })
+      assert.equal(asks, 0, "a preview does not register any routes")
+      const id = move()
+      const result = await moving.moves.move(moving.conversation, id, { why: "asked" })
+      assert.equal(asks, route === "old" ? 0 : 1)
+      if (route === "ready") {
+        assert.equal(result.kind, "moved")
+        assert.equal(plan(moving, id).carry?.manifest.tree, true, "the final capture includes the newly registered routes")
+      } else {
+        assert.equal(result.kind, "kept-here")
+        assert.equal(moving.work.running, "running")
+        assert.equal(released, false)
+      }
+    }
 
     // With its tree (link 36): an Apex whose open Fins all report through the account moves with them, its carry
     // taking their records; one on this Mac still keeps it, said with how many would go; and a cloud that can't take a
@@ -505,7 +1290,7 @@ try {
     assert.equal((await carried.moves.move(carried.conversation, move())).kind, "moved", "it moves with them")
     assert.ok(asked.length >= 1, "its carry took their records")
     const pinned = setup("tree-apex-pinned", { make: (base) => ({ ...base, tree: () => ({ fins: [...elsewhere, { state: { kind: "working" } }] }), carriesTree: () => true }) })
-    assert.deepEqual(await pinned.moves.move(pinned.conversation, move()), { kind: "kept-here", reason: "This Thread leads a Fin that hasn't ended, and its reports reach it only on this Mac. It can move once that Fin finishes or is stopped. Its 2 Fins elsewhere would go with it.", tree: "open-fins" })
+    assert.deepEqual(await pinned.moves.move(pinned.conversation, move()), { kind: "kept-here", reason: `${oneOpen} Its 2 Fins elsewhere would go with it.`, tree: "open-fins" })
     // A Fin just started elsewhere is on record with the account only once the account answered: a move asked in
     // between (0.9 s after the start, in #1929's live proof) waits for that answer (`treeSettled`) and weighs the tree
     // as it stands then, whoever asks: the person's move, the popover's check, an agent's `thread_move`.
@@ -520,7 +1305,7 @@ try {
       assert.equal((await moving.moves.move(moving.conversation, move())).kind, "moved", "the move went")
       answered = 0
       const now = just("tree-apex-just-started")
-      assert.match(now.moves.treeKeeps(now.conversation) ?? "", /reports reach it only on this Mac/, "read from memory before the account answered, the Fin keeps it")
+      assert.equal(now.moves.treeKeeps(now.conversation), oneOpen, "read from memory before the account answered, the Fin keeps it")
       assert.equal(await now.moves.treeKeepsSettled(now.conversation), undefined, "once it answered, it doesn't")
       answered = 0
       const checked = just("tree-apex-just-started-check")
@@ -578,7 +1363,7 @@ try {
       order: () => ["codex", "claude"],
     }
     const s = setup("harness-no-cloud", { make: (base) => ({ ...base, harnessCloud }) })
-    const words = "Codex can't run in the cloud yet, so this Thread stays on this Mac: Not proven on a machine. Switch it to Claude Code to move it."
+    const words = localWords("Codex can't run in the cloud yet, so this Thread stays on this Mac: Not proven on a machine. Switch it to Claude Code to move it.")
     assert.deepEqual(await s.moves.move(s.conversation, move()), { kind: "kept-here", reason: words })
     assert.deepEqual([s.gateway.made.length, s.gateway.sentRecords.length], [0, 0], "no cloud Thread made, nothing sent")
     assert.deepEqual(await s.moves.harnessCheck(s.conversation), { kind: "harness", harness: "codex", refusal: words, instead: "claude" }, "the popover's check says it, with the switch")
@@ -596,6 +1381,70 @@ try {
     assert.equal(s.gateway.made.length, 1, "its cloud Thread was made ahead")
     assert.equal(s.gateway.answers.get(id)?.kind, "refused", "and refused, so the cloud ends its machine")
     assert.ok(!s.gateway.calls.some((call) => call.channel === "mako:move-arrive"))
+  }
+
+  // The source stayed here before release. Recovery can still interrupt retiring the unused destination.
+  for (const unconfirmed of [false, true]) {
+    const answer = Promise.withResolvers<never>()
+    let refusals = 0
+    const s = setup(`cleanup-held-${unconfirmed}`, { make: base => ({
+      ...base,
+      account: () => ({ ...base.account()!, refuseMove: async () => {
+        refusals++
+        return answer.promise
+      } }),
+      moves: { ...base.moves, settledBlockers: async (_thread, wait) => wait?.pauseBy !== undefined ? ["saving"] : [] },
+    }) })
+    const id = move()
+    const turn = randomUUID()
+    s.work.running = turn
+    const outcome = await s.moves.move(s.conversation, id, { why: "quit" })
+    assert.equal(outcome.kind, "kept-here", "cleanup cannot hold up a local continuation")
+    assert.equal(plan(s, id).cleanupPending, true)
+    assert.deepEqual(s.work.continuedHere.map(item => item.continues), [turn])
+    await s.moves.settle()
+    assert.equal(refusals, 1, "settling while cleanup runs cannot start another refusal")
+    answer.reject(new CloudRecoveryError(unconfirmed))
+    const deadline = Date.now() + 5_000
+    while (plan(s, id).cleanupPending && Date.now() < deadline) await new Promise(resolve => setImmediate(resolve))
+    assert.equal(plan(s, id).cleanupPending, undefined, "a recovery answer retires automatic cleanup")
+    assert.equal(plan(s, id).recovery, undefined, "the source never released")
+    const fresh = s.fresh()
+    await fresh.settle()
+    assert.deepEqual(await fresh.move(s.conversation, id), outcome)
+    assert.equal(refusals, 1)
+    assert.equal(state(s)?.state, "here")
+    assert.equal(s.work.continuedHere.length, 1)
+  }
+
+  // A failed pause keeps ownership. Cleanup can be offline even when the host is ready to resume.
+  {
+    let offline = true
+    let attempts = 0
+    const s = setup("offline-cleanup", { make: (base) => ({
+      ...base,
+      account: () => ({ ...base.account()!, refuseMove: async (...args) => {
+        attempts++
+        if (offline) throw new Error("offline")
+        return base.account()!.refuseMove(...args)
+      } }),
+      moves: { ...base.moves, settledBlockers: async (_thread, wait) => wait?.pauseBy !== undefined ? ["still saving"] : [] },
+    }) })
+    const turn = randomUUID()
+    s.work.running = turn
+    const id = move()
+    const outcome = await s.moves.move(s.conversation, id, { why: "quit" })
+    assert.equal(outcome.kind, "kept-here")
+    assert.equal(attempts, 1)
+    assert.equal(state(s)?.state, "here")
+    assert.deepEqual(s.work.continuedHere.map((item) => item.continues), [turn])
+    offline = false
+    await s.fresh().settle()
+    assert.equal(s.gateway.answers.get(id)?.kind, "refused", "a new host retires the unused destination")
+    assert.equal(attempts, 2)
+    assert.deepEqual(await s.moves.move(s.conversation, id), outcome)
+    assert.equal(s.work.continuedHere.length, 1, "cleanup and a replay never run the turn twice")
+    assert.equal(s.gateway.handOvers.size, 0)
   }
 
   // A harness that can't start on the machine: the arrival fails before the claim, so the cloud refuses and this Mac
@@ -623,15 +1472,32 @@ try {
     assert.ok(!s.gateway.calls.some((call) => call.channel === "mako:move-arrive"))
   }
 
+  // A hold before release changes nothing here and does not ask the held destination for a refusal.
+  {
+    const s = setup("held-ready")
+    s.gateway.ready = new CloudRecoveryError(true)
+    const id = move()
+    assert.equal((await s.moves.move(s.conversation, id)).kind, "kept-here")
+    assert.equal(plan(s, id).cleanupPending, undefined)
+    await s.fresh().settle()
+    assert.deepEqual(state(s), { state: "here", owner: s.threads.self, generation: 1 })
+    assert.equal(s.gateway.answers.size, 0)
+    assert.equal(s.gateway.handOvers.size, 0)
+  }
+
   // An arrival that fails: refused at the gateway, taken back here.
   {
     const s = setup("refused")
+    const waiting = { id: randomUUID(), text: "after the move", attachments: [] }
+    s.work.waiting.push(waiting)
     s.gateway.arrival = new Error("the machine's clone isn't there")
     const id = move()
     const outcome = await s.moves.move(s.conversation, id)
     assert.deepEqual(outcome, { kind: "kept-here", reason: "the machine's clone isn't there" })
     assert.equal(s.gateway.answers.get(id)?.kind, "refused")
     assert.deepEqual([state(s)?.state, state(s)?.generation], ["here", 3], "taken back two owner changes on")
+    assert.deepEqual(s.work.waiting, [waiting], "a hand-over refused before claim takes no queued work")
+    assert.deepEqual(s.work.carried, [])
     assert.ok(!s.gateway.calls.some((call) => call.channel === "mako:live-start"))
   }
 
@@ -644,6 +1510,112 @@ try {
     assert.equal(outcome.kind, "moved")
     assert.equal(state(s)?.state, "elsewhere")
     assert.ok(!s.gateway.calls.some((call) => call.channel === "mako:move-arrive"), "a claimed move isn't sent again")
+  }
+
+  // A reply can cross moves on the first read too. Neither a refusal nor a claim for another move
+  // authorizes a change of owner, and a restart cannot turn the mismatch into another handover.
+  for (const kind of ["refused", "claimed"] as const) {
+    const s = setup(`wrong-first-${kind}`)
+    const id = move()
+    s.gateway.answers.set(id, kind === "refused"
+      ? { kind, move: move(), at: 1, reason: "some other move stayed" }
+      : { kind, move: move(), at: 1, sessions: [{ id: s.session, generation: 3 }] })
+    const outcome = await s.moves.move(s.conversation, id)
+    assert.equal(outcome.kind, "unsettled")
+    assert.equal(state(s)?.state, "in-transit")
+    assert.equal(plan(s, id).recovery, "unknown")
+    const fresh = s.fresh()
+    await fresh.settle()
+    assert.deepEqual(await fresh.move(s.conversation, id), outcome)
+    assert.equal(s.gateway.handOvers.size, 0)
+    assert.equal(state(s)?.state, "in-transit")
+    s.gateway.answers.delete(id)
+    s.gateway.answered(id, { kind: "refused", move: id, at: 1, reason: "this move stayed" })
+    assert.equal((await fresh.move(s.conversation, id)).kind, "kept-here")
+    assert.equal(state(s)?.state, "here")
+  }
+
+  // Once the owner asks for recovery, no restart, 404 or failed check can decide ownership for it.
+  for (const at of ["answer", "hand-over", "poll", "refusal"] as const) {
+    const calls: string[] = []
+    const unknown = at === "hand-over" || at === "refusal"
+    const hold = new CloudRecoveryError(unknown)
+    let failure: Error | undefined = hold
+    const s = setup(`held-${at}`, { make: (base) => {
+      const account = base.account()!
+      return { ...base, account: () => ({
+        ...account,
+        moveAnswer: async (thread, id, wait) => {
+          calls.push(wait ? "poll" : "answer")
+          if (failure && (calls.length > 1 || at === "answer")) throw failure
+          return account.moveAnswer(thread, id, wait)
+        },
+        handOverMove: async (_thread, id, request) => {
+          calls.push("hand-over")
+          if (at === "refusal") throw new Error("hand-over failed")
+          if (at === "hand-over") throw hold
+          return { move: id, phase: "arriving", step: 0, of: request.operations.length, since: clock, attempt: 1 }
+        },
+        refuseMove: async () => {
+          calls.push("refusal")
+          throw hold
+        },
+      }) }
+    } })
+    const id = move()
+    const outcome = await s.moves.move(s.conversation, id)
+    assert.equal(outcome.kind, "unsettled")
+    assert.match(outcome.kind === "unsettled" ? outcome.reason : "", /Contact Mako support/)
+    const expected = ["answer"]
+    if (at !== "answer") expected.push("hand-over")
+    if (at === "poll" || at === "refusal") expected.push(at)
+    assert.deepEqual(calls, expected)
+    assert.equal(plan(s, id).recovery, unknown ? "unknown" : "not-applied")
+    const restarted = s.fresh()
+    await restarted.settle()
+    assert.deepEqual(calls, expected)
+    assert.deepEqual(s.steps.at(-1), outcome)
+    assert.deepEqual([...restarted.heldMoves()], [{ move: id, conversationId: s.conversation, step: outcome }])
+    for (const next of [hold, new Error("offline"), undefined]) {
+      failure = next
+      const checks = await Promise.all([restarted.move(s.conversation, id), restarted.move(s.conversation, id)])
+      assert.deepEqual(checks, [outcome, outcome])
+      expected.push("answer")
+      assert.deepEqual(calls, expected)
+      assert.equal(state(s)?.state, "in-transit")
+      assert.equal(state(s)?.generation, 2)
+      await restarted.settle()
+      assert.deepEqual(calls, expected)
+    }
+    s.gateway.answers.set(id, { kind: "refused", move: move(), at: 1, reason: "a different move" })
+    assert.deepEqual(await restarted.move(s.conversation, id), outcome)
+    assert.equal(state(s)?.state, "in-transit")
+    expected.push("answer")
+    s.gateway.answers.delete(id)
+    const refused = at === "refusal"
+    s.gateway.answered(id, refused ? { kind: "refused", move: id, at: 1, reason: "declined" } : { kind: "claimed", move: id, at: 1, sessions: [{ id: s.session, generation: 3 }] })
+    const settled = await restarted.move(s.conversation, id)
+    assert.equal(settled.kind, refused ? "kept-here" : "moved")
+    assert.equal(state(s)?.state, refused ? "here" : "elsewhere")
+    assert.equal(plan(s, id).recovery, undefined)
+    assert.deepEqual([...restarted.heldMoves()], [])
+    await s.fresh().settle()
+    assert.deepEqual(calls, [...expected, "answer"])
+  }
+
+  // An ordinary lost status read keeps waiting on the existing hand-over.
+  {
+    let polls = 0
+    const s = setup("temporary", { make: (base) => ({ ...base, account: () => ({
+      ...base.account()!,
+      moveAnswer: async (thread, id, wait) => {
+        if (wait && ++polls === 1) throw new Error("temporary outage")
+        return base.account()!.moveAnswer(thread, id, wait)
+      },
+    }) }) })
+    assert.equal((await s.moves.move(s.conversation, move())).kind, "moved")
+    assert.equal(polls, 2)
+    assert.equal(s.gateway.handOvers.size, 1)
   }
 
   // An answer this Mac can't hear: the Thread runs nowhere, and the next host settles it as the cloud answered.
@@ -662,19 +1634,53 @@ try {
     assert.equal(state(s)?.state, "elsewhere")
   }
 
-  // A host that stopped after the release: the next one settles the move from its plan.
+  // The database committed the release before the move file caught up. Recover its existing receipt.
   {
-    const s = setup("restart")
+    let first = true
+    const s = setup("release-interrupted", { make: (base) => ({
+      ...base, moves: { ...base.moves, release: async (input) => {
+        const receipt = await base.moves.release(input)
+        if (first) {
+          first = false
+          throw new Error("interrupted after commit")
+        }
+        return receipt
+      } },
+    }) })
+    s.work.running = randomUUID()
+    const id = move()
+    assert.equal((await s.moves.move(s.conversation, id, { why: "asked" })).kind, "unsettled")
+    assert.equal(plan(s, id).phase, "preparing")
+    assert.equal(state(s)?.state, "in-transit")
+    assert.equal(s.work.continuedHere.length, 0)
+    const made = s.gateway.made.length
+    await s.fresh().settle()
+    assert.equal(s.gateway.made.length, made, "no second preparation")
+    assert.equal(s.work.paused.length, 1)
+    assert.equal(state(s)?.state, "elsewhere")
+  }
+
+  // A host that stopped after the release: the next one settles the move from its plan.
+  for (const stale of [false, true]) {
+    const s = setup("restart-" + stale)
     const id = move()
     s.gateway.handOverDown = new Error("the host stopped")
     s.gateway.unreachable = 1
     await s.moves.move(s.conversation, id)
     assert.equal(plan(s, id).phase, "released")
     s.gateway.handOverDown = undefined
-    // A new host: only the plan on disk and the stores it shares with the last one.
+    // An older host could have released under a different saved grant. It has no live observation on disk.
+    if (stale) {
+      const saved = plan(s, id)
+      delete saved.sessions[0]!.currentMode
+      saved.sessions[0]!.modeId = "access:full"
+      writeFileSync(join(s.folder, "moves", id + ".json"), JSON.stringify(saved))
+    }
     await s.fresh().settle()
-    assert.equal(plan(s, id).phase, "started")
-    assert.equal(state(s)?.state, "elsewhere")
+    assert.equal(plan(s, id).phase, stale ? "kept-here" : "started")
+    assert.equal(state(s)?.state, stale ? "here" : "elsewhere")
+    assert.equal(s.gateway.handOvers.size, stale ? 0 : 1)
+    s.threads.close()
   }
 
   // A Thread in the main checkout stays here and says why; so does one this Mac isn't signed in for.
@@ -689,12 +1695,18 @@ try {
   // released and claimed, and in the cloud the turn continued as Mako's and the waiting message sent, carried from here.
   {
     const s = setup("handoff")
+    s.gateway.readyAnswer = { folder: s.checkout, carry: true, promptHold: true }
     const turn = randomUUID()
     s.work.running = turn
     s.busy.reasons.push("a tab is running a turn")
     const pasted = join(s.folder, "pasted.txt")
     writeFileSync(pasted, "a file the waiting message names\n")
-    const waiting = { id: randomUUID(), text: "and then run the tests", attachments: [{ name: "pasted.txt", mimeType: "text/plain", path: pasted }] }
+    const assets = new LiveAssets(join(s.folder, "assets"))
+    const staged = [{ name: "pasted.txt", mimeType: "text/plain", path: pasted }]
+    const request = randomUUID()
+    await assets.hold(request, staged)
+    const waiting = { id: request, text: "and then run the tests", displayText: "run tests", tuning: { model: "selected" }, hold: { at: Date.now() + 90_000, after: turn }, assets, attachments: assets.retainPrompt(staged, request) }
+    writeFileSync(pasted, "new contents after admission")
     s.work.waiting.push(waiting)
     const id = move()
     const outcome = await s.moves.move(s.conversation, id, { why: "asked" })
@@ -709,6 +1721,7 @@ try {
     const [conversation, requestId, text, attachments] = ArgsSchema.parse(sent?.args)
     assert.deepEqual([conversation, requestId, text], [s.conversation, waiting.id, waiting.text], "the waiting message goes under its own id")
     assert.equal(z.array(z.object({ data: z.string() }).loose()).parse(attachments)[0]?.data, Buffer.from("a file the waiting message names\n").toString("base64"), "with the bytes of the file it names")
+    assert.deepEqual(ArgsSchema.parse(sent?.args).slice(4), [waiting.tuning, undefined, { displayText: waiting.displayText, hold: waiting.hold }])
     assert.ok(channels.indexOf("mako:live-continue-turn") < channels.indexOf("mako:live-prompt"), "the turn first, then what waited behind it")
     assert.deepEqual(s.work.carried, [waiting.id], "marked here as gone with the Thread")
     assert.equal(state(s)?.state, "elsewhere")
@@ -717,12 +1730,73 @@ try {
     assert.equal(s.gateway.calls.filter((call) => call.channel === "mako:live-continue-turn").length, 1)
   }
 
+  for (const failure of ["changed", "missing", "oversized"]) {
+    const s = setup("attachment-" + failure)
+    const assets = new LiveAssets(join(s.folder, "assets"))
+    const input = [{ name: "note.txt", mimeType: "text/plain", data: Buffer.from("first").toString("base64") }]
+    const [file] = assets.retainPrompt(input)
+    assert.ok(file?.path)
+    if (failure === "missing") rmSync(file.path)
+    if (failure === "changed") writeFileSync(file.path, "other")
+    if (failure === "oversized") truncateSync(file.path, 256 * 1024 * 1024 + 1)
+    const prompt = { id: randomUUID(), text: "after", assets, attachments: [{ ...file, data: undefined }] }
+    s.work.waiting.push(prompt)
+    const turn = randomUUID()
+    s.work.running = turn
+    s.busy.reasons.push("a tab is running a turn")
+    const before = state(s)?.generation
+    const answer = await s.moves.move(s.conversation, move(), { why: "asked" })
+    assert.equal(answer.kind, "kept-here", failure)
+    assert.equal(s.work.running, turn, "an unavailable attachment never interrupts the turn")
+    assert.equal(state(s)?.generation, before, "never released")
+    assert.deepEqual(s.work.waiting, [prompt])
+    assert.equal(s.gateway.handOvers.size, 0)
+  }
+
+  // Two builds speaking the same link can differ on whether a prompt carries its hold.
+  for (const kind of ["paused", "scheduled", "display", "late", "plain"]) {
+    const turn = randomUUID()
+    const prompt: WaitingPrompt = { id: randomUUID(), text: "later", attachments: [] }
+    if (kind === "paused") prompt.hold = "stop"
+    if (kind === "scheduled") prompt.hold = { at: Date.now() + 90_000, after: turn }
+    if (kind === "display") prompt.displayText = "display"
+    const s = setup("older-" + kind, { make: base => ({ ...base, live: { ...base.live,
+      handOff: async id => {
+        const paused = await base.live.handOff(id)
+        if (kind === "late") prompt.displayText = "edited during pause"
+        if (kind === "plain") prompt.hold = "mako"
+        return paused
+      },
+    } }) })
+    s.gateway.readyAnswer = { folder: s.checkout, carry: true, promptActor: true }
+    s.work.running = turn
+    s.busy.reasons.push("a tab is running a turn")
+    s.work.waiting.push(prompt)
+    const answer = await s.moves.move(s.conversation, move(), { why: "asked" })
+    if (kind === "plain") {
+      assert.equal(answer.kind, "moved")
+      const call = s.gateway.calls.find(call => call.channel === "mako:live-prompt")
+      assert.deepEqual(ArgsSchema.parse(call?.args).slice(0, 4), [s.conversation, prompt.id, prompt.text, []])
+      assert.equal(ArgsSchema.parse(call?.args).length, 5)
+      continue
+    }
+    assert.equal(answer.kind, "kept-here")
+    assert.equal(state(s)?.state, "here")
+    assert.deepEqual(s.work.waiting, [prompt])
+    assert.equal(s.gateway.handOvers.size, 0)
+    if (kind === "late") assert.equal(s.work.continuedHere[0]?.continues, turn)
+    else {
+      assert.equal(s.work.running, turn)
+      assert.deepEqual(s.work.paused, [])
+    }
+  }
+
   // A Thread pinned to one of the harness's accounts goes on that account in the cloud: its start there names it, which
   // is the pin Mako Cloud keeps, and what the machine asks for by name. One that isn't pinned names none.
   {
     const pinning = (base: CloudMovesOptions): CloudMovesOptions => ({ ...base, live: { ...base.live, pinnedAccount: (_conversationId, harness) => (harness === "codex" ? "work" : undefined) } })
     const pinned = setup("pinned-account", { make: pinning })
-    pinned.gateway.readyAnswer = { folder: pinned.checkout, carry: true, promptActor: true, account: true }
+    pinned.gateway.readyAnswer = { folder: pinned.checkout, carry: true, promptActor: true, account: true, missingSignIns: ["codex"] }
     const outcome = await pinned.moves.move(pinned.conversation, move(), { why: "asked" })
     assert.equal(outcome.kind, "moved", JSON.stringify(outcome))
     const start = pinned.gateway.calls.find((call) => call.channel === "mako:live-start")
@@ -733,9 +1807,56 @@ try {
     assert.equal(Arrival.parse(ArgsSchema.parse(arrive?.args)[0]).sessions[0]?.open?.account, "work", "and so does its open there, on a machine that takes one")
     const older = setup("pinned-account-older", { make: pinning })
     older.gateway.readyAnswer = { folder: older.checkout, carry: true, promptActor: true }
-    assert.equal((await older.moves.move(older.conversation, move(), { why: "asked" })).kind, "moved")
-    const olderArrive = older.gateway.calls.find((call) => call.channel === "mako:move-arrive")
-    assert.equal("account" in (Arrival.parse(ArgsSchema.parse(olderArrive?.args)[0]).sessions[0]?.open ?? {}), false, "never to a machine whose open refuses what it doesn't know")
+    older.work.running = randomUUID()
+    assert.equal((await older.moves.move(older.conversation, move(), { why: "asked" })).kind, "kept-here")
+    assert.deepEqual(older.work.paused, [], "no pause for a destination that cannot preserve a pin")
+    assert.ok(!older.gateway.calls.some((call) => call.channel === "mako:move-arrive"))
+    const offline = setup("offline-mcp", { make: (base) => ({ ...base, syncMcp: async () => { throw new Error("offline") } }) })
+    offline.work.running = randomUUID()
+    const stayed = await offline.moves.move(offline.conversation, move(), { why: "asked" })
+    assert.equal(stayed.kind, "kept-here")
+    assert.match(stayed.reason, /MCP/)
+    assert.deepEqual(offline.work.paused, [])
+    for (const main of [false, true]) {
+      const failed = setup(`offline-carry-${main}`, { make: (base) => ({
+        ...base,
+        ...main && { checkout: () => undefined, ownBranch: async (id) => id },
+        carried: async () => { throw new Error("private detail") },
+      }) })
+      failed.work.running = randomUUID()
+      const kept = await failed.moves.move(failed.conversation, move(), { why: "asked" })
+      assert.equal(kept.kind, "kept-here")
+      assert.match(kept.reason, /Projects & Git/)
+      assert.doesNotMatch(kept.reason, /private detail/)
+      assert.deepEqual(failed.work.paused, [])
+      assert.ok(!failed.gateway.calls.some((call) => call.channel === "mako:move-ready"))
+    }
+    // A new Fin can appear while the account checks the approved files, even in the main checkout.
+    let verified = false
+    const duringCarry = setup("fin-during-carry", { make: (base) => ({
+      ...base,
+      checkout: () => undefined,
+      ownBranch: async () => assert.fail("the Fin keeps the parent in its checkout"),
+      carried: async (_folder, _why, url) => {
+        assert.equal(url, "https://github.com/octocat/Hello-World")
+        verified = true
+      },
+      tree: () => verified ? { fins: [{ state: { kind: "starting" } }] } : {},
+    }) })
+    duringCarry.work.running = randomUUID()
+    const stayedWithFin = await duringCarry.moves.move(duringCarry.conversation, move(), { why: "asked" })
+    assert.ok(verified)
+    assert.equal(stayedWithFin.kind, "kept-here")
+    assert.match(stayedWithFin.reason, /running Fins/)
+    assert.deepEqual(duringCarry.work.paused, [])
+    assert.equal(duringCarry.gateway.made.length, 0)
+    const missing = setup("missing-sign-in")
+    missing.gateway.readyAnswer = { folder: missing.checkout, carry: true, account: true, missingSignIns: ["codex"] }
+    missing.work.running = randomUUID()
+    const refusal = await missing.moves.move(missing.conversation, move(), { why: "asked" })
+    assert.equal(refusal.kind, "kept-here")
+    assert.match(refusal.reason, /Devices & sync/)
+    assert.deepEqual(missing.work.paused, [], "a missing default login leaves the running turn alone")
     const plain = setup("unpinned-account")
     assert.equal((await plain.moves.move(plain.conversation, move(), { why: "asked" })).kind, "moved")
     const unpinned = plain.gateway.calls.find((call) => call.channel === "mako:live-start")
@@ -1043,7 +2164,7 @@ try {
     s.gateway.readyAnswer = { folder: s.checkout, carry: true }
     const id = move()
     assert.equal((await s.moves.move(s.conversation, id)).kind, "moved")
-    const carry = CarryPlanSchema.parse(plan(s, id)).carry
+    const carry = plan(s, id).carry
     const arrival = CarryArrivalSchema.parse(ArgsSchema.parse(s.gateway.calls.find((call) => call.channel === "mako:move-arrive")?.args)[0])
     assert.equal(arrival.carry?.sha256, carry?.ref.sha256, "the arrival names the carry")
     assert.deepEqual(carry?.manifest.outside.map((entry) => entry.path), [join(tmp, "notes.md")])
@@ -1084,7 +2205,7 @@ try {
     assert.equal(s.gateway.made[0]?.folder, s.checkout, "made at the first repository's worktree")
     const ready = z.object({ repositories: z.array(z.object({ path: z.string(), url: z.string() })).optional() }).loose().parse(ArgsSchema.parse(s.gateway.calls.find((call) => call.channel === "mako:move-ready")?.args)[0])
     assert.deepEqual(ready.repositories, [{ path: api, url: "https://github.com/octocat/Hello-World" }], "the machine clones the other as it gets ready")
-    const carry = CarryPlanSchema.parse(plan(s, id)).carry
+    const carry = plan(s, id).carry
     assert.deepEqual(carry?.manifest.repositories.map((repository) => repository.path), [s.checkout, api])
     assert.equal(carry?.manifest.folder, project)
     const arrival = z.object({ sessions: z.array(z.object({ open: z.object({ cwd: z.string().optional() }).loose().optional() }).loose()) }).loose().parse(ArgsSchema.parse(s.gateway.calls.find((call) => call.channel === "mako:move-arrive")?.args)[0])

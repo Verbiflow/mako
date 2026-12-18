@@ -56,9 +56,8 @@ await tick(); assert.equal(storeOpen, true)
 reading.resolve(); await read; await drained
 assert.equal(completed, true); assert.equal(storeOpen, false)
 
-// A person's message sent while the host stops is a disconnect to its client, never a refusal: the outbox keeps it and
-// sends it again once the next host answers. One the stopping host refused never ran; one its stop cut may have, and
-// is asked again under its ID. As a plain error, the outbox took it as refused for good and handed it back.
+// A person's message sent while the host stops is a disconnect to its client, never a refusal: the outbox keeps it.
+// One refused before admission can be sent again. An interrupted one needs a receipt.
 {
   const stopping = new HostStopping()
   const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork, stopping })
@@ -85,7 +84,7 @@ assert.equal(completed, true); assert.equal(storeOpen, false)
   assert.deepEqual(await heard(methods.invoke("mako:live-prompt", ["c", "after-close", "sent as Mako quits"])), { unconfirmed: false, outbox: "Waiting for Mako to reconnect" }, "refused as the host stops: it never ran, and waits")
   assert.ok(!ran.includes("after-close"), "it never ran")
   await stopping.stop().catch(() => {})
-  assert.deepEqual(await heard(underWay), { unconfirmed: true, outbox: "Waiting for Mako to reconnect" }, "cut by the stop: asked again under its ID")
+  assert.deepEqual(await heard(underWay), { unconfirmed: true, outbox: "Waiting for Mako to reconnect" }, "cut by the stop: check its receipt")
   await drained
 }
 
@@ -105,16 +104,20 @@ assert.equal(completed, true); assert.equal(storeOpen, false)
   assert.equal(waitsFor(client), undefined, "and shows them: nothing waits to send it again")
 }
 
-// Through the gateway, a stopping host answers nothing for a call it didn't run: the gateway keeps a runtime's answer as
-// the operation's, so a refusal would be every repeat's for the client's whole 29 s of tries. Left to the link's close,
-// the repeat reaches the next host, which runs it.
+// The gateway never heard whether the stopping host admitted the prompt. A fork can safely
+// repeat under its own ID, but only a receipt can settle the prompt.
 {
   const gateway = createFakeGateway()
   let stopping = true
+  const prompt = deferred(), fork = deferred()
   const ran: string[] = []
-  const invoke = async (_channel: string, args: unknown[]) => {
-    if (stopping) throw stoppedCallError(new HostCallRefusedError())
-    ran.push(String(args[1]))
+  const invoke = async (channel: string) => {
+    if (stopping) {
+      if (channel === "mako:live-prompt") prompt.resolve()
+      if (channel === "mako:live-fork") fork.resolve()
+      throw stoppedCallError(new HostCallRefusedError())
+    }
+    ran.push(channel)
     return encodeRuntimeValue("taken")
   }
   const mac = { runtimeId: "mac", build: "shutdown", invoke }
@@ -122,13 +125,18 @@ assert.equal(completed, true); assert.equal(storeOpen, false)
   const phone = gatewayHostCalls(await gateway.connectClient(actor), { runtimeId: "mac", actor, history: false })
   let served = await serveHostThroughGateway(await gateway.connectRuntime(), mac)
   const began = Date.now()
-  const sent = sendWithRepeats("mako:live-prompt", phone.call("mako:live-prompt", ["c", "sent-as-it-stops", "hello"]), { conversationId: "c", runtime: "mac" })
-  await new Promise((done) => setTimeout(done, 50))
+  const how = { conversationId: "c", runtime: "mac" }
+  const sent = sendWithRepeats("mako:live-prompt", phone.call("mako:live-prompt", ["c", "sent-as-it-stops", "hello"]), how)
+  const unknown = assert.rejects(sent, (error) => error instanceof RuntimeDisconnectedError && error.unconfirmed)
+  const branch = { id: randomUUID(), provider: "test", point: { kind: "run", requestId: "original" } }
+  const repeatable = sendWithRepeats("mako:live-fork", phone.call("mako:live-fork", ["c", branch]), how)
+  await Promise.all([prompt.promise, fork.promise])
   served.close()
   stopping = false
   served = await serveHostThroughGateway(await gateway.connectRuntime(), mac)
-  assert.equal(decodeRuntimeValue(await sent), "taken", "the next host takes it")
-  assert.deepEqual(ran, ["sent-as-it-stops"], "once")
+  await unknown
+  assert.equal(decodeRuntimeValue(await repeatable), "taken", "the next host takes the fork")
+  assert.deepEqual(ran, ["mako:live-fork"], "one fork and no prompt replay")
   assert.ok(Date.now() - began < 5_000, `within a repeat or two, not the whole schedule: ${Date.now() - began} ms`)
   served.close()
 }

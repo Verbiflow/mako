@@ -109,11 +109,9 @@ export function appearanceBackground(appearance: { background?: string } | null 
 }
 
 /**
- * How the window's chrome (the title bar, the rail and the right sidebar) sits on the look, the one choice there is:
- * `glass`, the default, where the background shows through the chrome, frosted (`WindowBackdrop`), and `solid`, the
- * chrome one flat colour, the shell, as it was before glass. Glass is worn solid where it can't hold (`sidebarWorn`):
- * the system's Reduce transparency, or a palette whose text wouldn't read on it at the background's brightest
- * (`glassHolds`).
+ * Glass shows the window's background through the title bar and both rails and dims it behind the conversation.
+ * Solid keeps the shell and reading surface opaque. Reduce transparency defaults to Solid. A palette that fails
+ * `glassHolds` always uses Solid.
  *
  * `tinted` was a third choice, the shell washed with a breath of the accent, which read as transparency and wasn't:
  * a value another device still writes reads as glass, which is what the person who chose it was after.
@@ -367,39 +365,39 @@ function modeCss(mode: ThemeMode, dark: boolean): string {
   return tokens.map(([name, value]) => `${name}:${value}`).join(";")
 }
 
-/**
- * What glass chrome is laid on (`WindowBackdrop`, `.window-backdrop` in `index.css`): a still, frosted copy of the
- * background, each part of it a colour laid at most `alpha` over the shell. In the dark mode the haze is the palette's
- * text (or its accent, the lighter) at `haze`, and the glows its accent's hue, deep and saturated (`glow`); in the light
- * mode every part is the accent's hue pale and clear (`ink`), so light glass tints more than it darkens. Colour costs no
- * contrast, only lightness does. `glassHolds` checks the chrome's text against the shell under each.
- */
+/** The inks that can meet in the window, as painted by `.window-backdrop` in index.css. */
 export const GLASS = {
-  dark: { haze: 0.2, glow: { lightness: 0.55, chroma: 0.14, alpha: 0.4 } },
-  light: { ink: { lightness: 0.86, chroma: 0.08, alpha: 0.5 } },
+  dark: { ink: 0.2, lightness: 0.32 },
+  light: { ink: 0.11, lightness: 0.866, faintBoost: 0.11 },
+  sea: 0.066,
+  land: 0.056,
+  reading: 0.66,
+  selected: 0.16,
 } as const
 
-/** The accent's hue at another lightness and chroma, as `oklch(from var(--sea) L C h)` paints it. */
-function accentAt(accent: Lab, { lightness, chroma }: { lightness: number; chroma: number }): Lab {
-  const hue = Math.atan2(accent[2], accent[1])
+/** A palette hue at another lightness and chroma, as CSS relative colours paint it. */
+function tone(source: Lab, lightness: number, chroma: number): Lab {
+  const hue = Math.atan2(source[2], source[1])
   return [lightness, chroma * Math.cos(hue), chroma * Math.sin(hue)]
 }
 
 /**
- * Whether `theme`'s chrome text still reads on glass at its worst: the shell under each part of the backdrop at full
- * strength (`GLASS`). The text and the muted text must hold 4.5:1 there, the faint text 3:1. Every built-in holds; a
- * palette an agent made that doesn't is worn solid.
+ * Check the shell, the strongest stroke of each ink, the reading surface over each and the selected row.
+ * The strokes replace each other where they overlap, so a crossing never adds two lights together.
  */
 export function glassHolds(theme: Theme): boolean {
   return (["dark", "light"] as const).every((name) => {
     const mode = resolved(theme[name])
-    const grounds = name === "dark"
-      ? [
-          mix(luminance(mode.accent) > luminance(mode.text) ? mode.accent : mode.text, GLASS.dark.haze, mode.background),
-          mix(accentAt(mode.accent, GLASS.dark.glow), GLASS.dark.glow.alpha, mode.background),
-        ]
-      : [mix(accentAt(mode.accent, GLASS.light.ink), GLASS.light.ink.alpha, mode.background)]
-    return grounds.every((ground) => contrast(mode.text, ground) >= CONTRAST.text && contrast(mode.muted, ground) >= CONTRAST.muted && contrast(mode.faint, ground) >= CONTRAST.faint)
+    const { ink, lightness } = GLASS[name]
+    const grounds = [
+      mode.background,
+      mix(mode.text, ink, mode.background),
+      tone(mode.accent, lightness, GLASS.sea),
+      tone(mode.background, lightness, GLASS.land),
+    ]
+    const faint = name === "light" ? mix(mode.text, GLASS.light.faintBoost, mode.faint) : mode.faint
+    const reads = (ground: Lab) => contrast(mode.text, ground) >= CONTRAST.text && contrast(mode.muted, ground) >= CONTRAST.muted && contrast(faint, ground) >= CONTRAST.faint
+    return reads(mix(mode.accent, GLASS.selected, mode.surface)) && grounds.every((ground) => reads(ground) && reads(mix(mode.surface, GLASS.reading, ground)))
   })
 }
 

@@ -64,8 +64,13 @@ async function world(name: string, script: Script, options: { reportAsks?: boole
     return listed.children.find((child) => child.name === fin)!
   }
   const reports = (child: string) => w.store.reportsOf(child)
-  const heard = () => w.prompts.filter((prompt) => prompt.conversation === apex.conversation).map((prompt) => prompt.text).join("\n")
-  return { w, apex, start, conversationOf, state, reports, heard }
+  const wakes = () => w.prompts.filter((prompt) => prompt.conversation === apex.conversation)
+  const heard = () => wakes().map((prompt) => prompt.text).join("\n")
+  // An explicit result travels in the card. Its heading can omit the summary.
+  const results = (child: string) => wakes().flatMap(({ text }) => readFinReports(text).reports)
+    .filter(card => card.fin === child && card.status === "done")
+    .map(({ name, harness, line }) => ({ name, harness, line }))
+  return { w, apex, start, conversationOf, state, reports, heard, results }
 }
 
 /** The harness starts a turn of its own (a Monitor's event, a background command settling), as Claude Code does. */
@@ -103,7 +108,7 @@ async function monitorArmed(): Promise<void> {
   await f.w.settle()
   const done = await f.state("queue")
   assert.equal(done.state.kind, "ended", JSON.stringify(done.state))
-  assert.match(f.heard(), /"queue" \(Claude\) done: #783 is green at 1a2b3c4\./, "its Apex hears the result it reported")
+  assert.deepEqual(f.results(child), [{ name: "queue", harness: "claude", line: "#783 is green at 1a2b3c4." }], "its Apex hears the result it reported")
   assert.deepEqual(f.reports(child).map((report) => [report.status, report.implicit ?? false]), [["done", false]], "and nothing Mako wrote for it")
   console.log("monitor: working while it runs, the session kept up, the result from the turn its event started")
   await f.w.close()
@@ -173,7 +178,7 @@ async function lateNotification(): Promise<void> {
     await f.w.agents.report(f.w.caller(conversation), { status: "done", summary: "#783 is green at 1a2b3c4.", clientKey: "green" })
   })
   await f.w.settle()
-  assert.match(f.heard(), /"queue" \(Claude\) done: #783 is green at 1a2b3c4\./, "its Apex hears the result")
+  assert.deepEqual(f.results(child), [{ name: "queue", harness: "claude", line: "#783 is green at 1a2b3c4." }], "its Apex hears the result")
   // An idle Apex hears the end the grace inferred at once, as any first report: the result that came after is heard
   // after it, and is what the Fin stands on.
   const heard = f.heard()
@@ -222,7 +227,7 @@ async function wakeAfterEnd(harness: Harness): Promise<void> {
   await pause(1_600)
   await f.w.settle()
   assert.deepEqual(f.reports(child).map((report) => [report.status, report.implicit ?? false]), [["progress", false], ["done", false]], "its own result, and nothing Mako wrote for it")
-  assert.match(f.heard(), /"need" \([^)]+\) done: Not needed for sequences/, "its Apex hears the result")
+  assert.deepEqual(f.results(child), [{ name: "need", harness, line: "Not needed for sequences; three other features need it." }], "its Apex hears the result")
   assert.doesNotMatch(f.heard(), /ended without waking it/, "and never that it failed")
   console.log(`${harness}: the work's end a moment before its wake turn is no failure`)
   await f.w.close()

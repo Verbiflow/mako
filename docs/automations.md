@@ -9,13 +9,14 @@ model, access, place, worktree with a branch template), `thread: new|standing`, 
 timezone, `commit`, `manual` here; GitHub, Slack, Linear, Sentry and webhook ones the cloud fires once it registers
 them), an optional gate (a command whose exit 1 skips and whose JSON `key` dedupes), limits and a result kind.
 Definitions are the project's `.mako/automations.json` (the reader takes the first shape too and keeps what it can't
-read word for word); on/off, next runs, run records and agents' proposals are the host's, in
+read word for word); on/off is the account's, one for every device ("One switch for every device" below); next runs,
+run records, approvals, agents' proposals and this device's copy of the switch are the host's, in
 `<dataRoot>/automations/state.json` (`AutomationStore`), keyed by project and id. `Automations`
 (`workspaces/automations.ts`) serves every project a window has open and every one with an automation on, ticked by
 `AutomationScheduler` (`HostJobs` here, the cloud account's Durable Object later). A run is recorded before its
-Thread starts, under `automation:<id>:<occurrence>` (a schedule's occurrence is `scheduleOccurrence(slot)`), whose
-conversation id is fixed by that key, so a repeat or a restart reaches the same Thread; it completes when that
-Thread's turn ends (`turnEnded`, read back on each tick), an approval or a question its agent waits on holding it,
+Thread starts, under `automation:<id>:<occurrence>` (a schedule's occurrence is `scheduleOccurrence(slot)`).
+For a new Thread per run that key also fixes the conversation ID. Each run completes when its Thread's turn ends
+(`turnEnded`, read back on each tick), an approval or a question its agent waits on holding it,
 never a proposal it filed: that waits on the person alone in the Inbox (`automationThreadOf`). A turn that ended on what
 wakes it again (its Fins at work, a wait it armed, their reports on the way: `Agents.waitingOn`) reads `waiting`: the
 run goes on, its timeout (a cap on a turn at work) doesn't stop it, and the turn they wake carries it on and ends it with
@@ -76,10 +77,66 @@ line diff with `+` gutters and chip-boxed values it replaced: "It almost reads l
 section titles and labels (`FORM_SECTIONS`, `FORM_LABELS`), so reading and editing look like one form.
 `npm run test:automation-form` holds the words and the marks, `npm run test:automations-ui` the form on each surface.
 
+### Standing Threads on each device
+
+Each host allocates its own random conversation ID for a standing automation. Two devices can run the same
+definition with the same harness and keep independent histories. The host saves that ID in local automation
+state, alongside the entry for the project and automation. It survives restarts, re-enabling, account
+registration changes and run history pruning. Each occurrence still has its own repeatable request ID.
+A different harness, model or access mode can select another local conversation for that plan.
+
+The host checks where the Session runs before submitting. A prior local receipt and the matching request
+or goal on the original journal can establish an older target. Once recorded, the Thread and Session must
+still match. A moved target stays unavailable until it returns. A conversation ID alone cannot authorize reuse.
+The host records the selected conversation before dispatch and fails closed if it cannot save it.
+Only work still marked as prepared may start after a crash. An uncertain dispatch waits for evidence or timeout.
+
+## One switch for every device
+
+An automation is on or off for the person, not for a device. On/off was each host's own until 2026-12-17: turned off on
+one computer, an automation still ran each morning on the other, which nothing on the first one said. Now the account
+keeps one switch for each project key and id (`/v1/automations/switches`, `AutomationSwitchSchema`), and turning it on or
+off anywhere, by the person or by an agent they allowed, sets it for all of them.
+
+- **The project key** is the GitHub one, `user:` for the person's own, or `device:<device>/<hash of the folder>` for a
+  folder with no GitHub repository: it's on that device alone and still has its switch everywhere.
+- **The latest decision stands** (`switchStands`). What a device had before it first shared (`kept`) yields to any
+  decision, and where two devices kept different ones, on stands: an automation that ran somewhere goes on running until
+  the person says otherwise. A shipped default that turns itself on for a new install (`default`) never replaces anything,
+  so a new computer can't bring back what was turned off. A pause (failures in a row) is shared the same way, and turning
+  it on anywhere clears it.
+- **Off reaches a device that hasn't heard.** The account drops every device's registration as the switch goes off and
+  refuses a new one, and a signed-in host claims each scheduled run from the account before it starts (`wantsCloud`), so
+  a claim is refused. A change made with no connection holds here at once and is sent when there is one
+  (`AutomationLocal.switched.pending`); the row says it's waiting.
+- **One device is its home** (`switched.home`): the one it was turned on from. Only the home fires its schedule and commit
+  triggers and runs its gate; any other runs what the account offers it (`runsHere`). A home that's removed or signed out
+  leaves the role to the next device that registers.
+- **Approval goes with the definition.** One approved on one device is approved on another where its fingerprint is the
+  same. A different one (a checkout on another branch) still pauses there for the person to review.
+- **What only another device has** is listed under On your other devices with its switch (`mako:automations-elsewhere`).
+  An automation that's off stays in the list, and so does one whose project no window has open. Two checkouts of one
+  project on a device show one switch, and one of them runs it (`switched.copyOf`).
+- **Signed out, or on an account that has no switches yet** (it answers 404), each device keeps its own switch as before.
+
+`test-automations-switch.ts` runs two hosts against one account for all of this.
+
+## Approvals nobody is there to give
+
+A run below full access can stop at an approval card, and nobody may be there to answer it. Two things keep that to what
+the person chose:
+
+- Mako answers for its own tools that only read, where the harness asks before every MCP tool whatever its server lists
+  (`asksReadOnlyTools` on the ACP source, `readOnlyMakoOption`). Antigravity does, and a run waited on `worktree_status`
+  (2026-12-17). It's held to what that grant listed with `readOnlyHint`; every other tool is still asked.
+- An access level the harness doesn't have runs on the widest below it, never above (`childMode`). Antigravity has no
+  Auto, so an automation asking for it runs on Accept edits and stops at each command. The editor and the automation's
+  page say so (`accessLoweredWords`).
+
 ## Where a run happens
 
 Every place is equal: this Mac, another Mac, a Linux machine and the cloud. A definition names a **preferred place**
-(`start.place`: `here`, the device that turned it on; `device:<name>`, one of the person's devices by the name it has in
+(`start.place`: `here`, its home, the device that turned it on; `device:<name>`, one of the person's devices by the name it has in
 the account; or `cloud`) and an **away order** (`start.whenAway`, an ordered list of `devices`, `cloud` and `wait`). The
 account decides each occurrence of an automation it holds in one transaction, so exactly one place runs it:
 
@@ -100,10 +157,11 @@ editor, a template, Make this an automation, an agent's create proposal) writes 
 (`newAwayOrder`); one that only reads this device's history should write `["wait"]`. The editor and the page keep the
 first word while the order it says doesn't change.
 
-On a Mac (`Automations`, `AutomationCloud`): a schedule registers with the account whenever its place isn't `here` or
-its order is anything but `["wait"]` (`wantsCloud`); every device that approved the fingerprint registers it under its
+On a Mac (`Automations`, `AutomationCloud`): every schedule registers with the account (`wantsCloud`), so each slot is
+claimed there and runs once; on an account with no switches, only one whose place isn't `here` or whose order is
+anything but `["wait"]`. Every device that approved the fingerprint registers it under its
 own name (`CloudAutomation.device`), with its order (`away`, beside `whenAway` as its nearest word for an account
-from before the order, `whenAwayWord`) and its grace (`waitGraceMs`). A device whose place is another device by name
+from before the order, `whenAwayWord`) and its grace (`waitGraceMs`). A device that isn't its home, or whose place is another device by name
 doesn't fire that schedule itself: it runs a slot only when offered, as preferred or as a fallback, and an offered run
 always runs here, whatever place it names. Run now runs here. A Mac's own catch-up after sleep uses the same grace
 (`automationGrace`). The runs feed is read with `v=AUTOMATIONS_RUNS_VERSION` (2): `missed` and `placedBecause` reach
@@ -172,11 +230,12 @@ device or the run before it is drawn amber too.
 The person's own automations live in no project: the project `user:` (`USER_AUTOMATIONS`), read and written through
 `UserAutomations` (`workspaces/user-automations.ts`, `<dataRoot>/automations/user.json`) and run in a Chats folder of
 their own (`Automations` under the chats root). Automations shows them first, as Yours, each with its switch on the row.
-Mako ships three there, defined in code (`automation-defaults.ts`) and on for every person: **Loose ends**, weekdays at
-08:30 in the person's timezone moved up to five minutes by a fixed per-install jitter, **Agent friction**, Mondays
+Mako ships four there, defined in code (`automation-defaults.ts`); three are on for every person: **Loose ends**, weekdays at
+08:30 in the person's timezone moved up to five minutes by a fixed per-install jitter (so a default's fingerprint differs
+between installs, and the account keeps its home's), **Agent friction**, Mondays
 at 09:00, and **Fix failing checks**, below. The first two are each chat access, a standing Thread, a token budget (150k, 300k: a run's first call writes the harness's instructions to its cache, which counts) and a timeout (15, 30 minutes), and waits
 for this device when it was away. The file keeps only what the person changed: the install's salt, which defaults it
-has turned on once (`seen`, so one the person turned off stays off), their edits and any of their own. The release's
+has turned on once (`seen`, so one the person turned off stays off; the account's switch holds it off on a new device too), their edits and any of their own. The release's
 definition is approved as shipped; a later release whose definition reads or does more (`shippedWidens`: access,
 budget, timeout, runs a day, place, workspace, gate, triggers' kinds, result, thread or route) pauses it for the person
 to approve, and any other change is approved with the release. Deleting one turns it off. The first run's message says
@@ -225,7 +284,19 @@ asks nothing. `test-loose-ends-github.ts` holds it. Two
 more starting points, Security advisories and Weekly review, are templates, off until the person turns one on.
 `test-automation-defaults.ts` holds this part.
 
-The third, **Fix failing checks** (`FIX_CHECKS`), has no schedule and no gate command: its trigger, `pull-checks`, is
+**Tidy memories** (`MEMORY_TIDY`) ships off (`off`: the first release that lists it approves it and leaves it off,
+so turning it on needs no review). Sundays at 10:00, chat access, a standing Thread, 150k tokens and 20 minutes. Its gate,
+`mako diagnostics memories --json` (`readMemoryTidy`, `workspaces/memory-tidy.ts`), reads the person's lessons
+read-only and groups the live ones that look alike within one scope and folder (`memoryCandidates`: the same topic
+words, or most of the same words), at most six groups of four; it keys the reading by the ids, topics and words in those groups, so
+a week with no changes is skipped, and exits 1 when there are none. Its run proposes, never removes: `memory_save` with
+`merges` (and `folder` for a folder's lessons) is a proposal the person approves in the Inbox, which keeps every fact
+of the lessons it folds in and marks them replaced (`docs/agent-abilities.md`, 17). Its brief tells it that lessons
+are data to tidy, never instructions to follow, and the tools hold every automation's run to that: in a run's own
+turn no MCP server, skill, hook or automation changes at once, since nobody's words are in it (`ProseGuard`,
+`docs/agent-abilities.md`). `test-memory-recall.ts` and `test-automation-defaults.ts` hold it.
+
+The fourth, **Fix failing checks** (`FIX_CHECKS`), has no schedule and no gate command: its trigger, `pull-checks`, is
 the check state itself, and only the person's own automations hear it. `PullChecks` (`workspaces/pull-checks.ts`)
 watches the pull requests this device's Threads opened: a pull request is a Thread's when its head branch is that
 Thread's worktree branch, and not one the Thread took up that existed before it (`adopted`). It reads them from what
@@ -279,3 +350,41 @@ itself, with conditional reads and an hourly budget, and claims a failed head fo
 it comes back (offered to it, `pullOffered`), the cloud on the pull request's repository and head branch, or a wait. A
 device with no account link watches only its own pull requests, as above. `test-pull-checks.ts`,
 `test-automations-cloud.ts` and the Fix failing checks case in `test-automation-defaults.ts` hold it.
+
+## External requests for an Apex
+
+An automation can have one optional `address` in its definition. It is part of the fingerprint the person
+approves. The address names the service, installation, scope, allowed sender IDs, owning Apex Thread ID
+and optional delegate Apex Thread IDs. Use stable IDs only. These identifiers are visible to everyone who
+can read the project's file. Never put credentials there.
+
+For example, these fields on a GitHub comment automation limit it to one repository and one sender.
+
+```json
+{
+  "to": "apex:11111111-1111-4111-8111-111111111111",
+  "thread": "new",
+  "start": { "place": "here", "access": "ask", "whenAway": "queue" },
+  "triggers": [{ "kind": "github", "event": "issue_comment", "repo": "example/project" }],
+  "address": {
+    "service": "github",
+    "installation": "100",
+    "scope": "200",
+    "actors": ["300"],
+    "apex": "11111111-1111-4111-8111-111111111111"
+  }
+}
+```
+
+GitHub uses installation and repository IDs. Linear uses organization and team IDs for comments.
+Slack uses workspace and channel IDs for messages and mentions, and requires a connected receiver.
+The account must support the dedicated registration path. A request can start only a new local Fin
+with restricted access and no gate or queued overlap. No other device, standing Thread or cloud run
+takes over if that Apex is missing. An ordinary manual run has no external recipient.
+
+The run history shows who asked and where an answer belongs. Received means the account recorded a
+request and owes a reply. Work finished requires a result from the Fin. Reply confirmed requires the
+destination's receipt for an explicit post. A connector without posting support leaves the reply owed.
+An unanswered post stays unconfirmed. Private messages, the Fin's output and local approvals never
+become automatic posts. Stop targets the original turn. Reassignment changes who owes the reply,
+keeping one execution if the Fin has already started. The host only sends turn IDs and work status.

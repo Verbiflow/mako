@@ -233,6 +233,9 @@ const status: GitStatus = {
   files: [...FILES].map(([path, file]) => ({ path, status: file.kind === "create" ? "untracked" : "modified", staged: false, insertions: 4, deletions: 2, binary: false })),
 }
 
+const writersReady = new URLSearchParams(location.search).has("holdWriters")
+  ? new Promise<void>((resolve) => window.addEventListener("release-writers", () => resolve(), { once: true }))
+  : undefined
 const bridge = window.mako!
 window.mako = {
   ...bridge,
@@ -250,6 +253,7 @@ window.mako = {
     return diff
   },
   liveTurnWriters: async (_id, requestId, path) => {
+    await writersReady
     const file = requestId === record.turn ? FILES.get(path) : undefined
     return file ? { path, runs: runsOf(file.lines), body: "checkpoints" } : null
   },

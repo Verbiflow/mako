@@ -17,6 +17,7 @@ export { ColdRecords, type ColdRecordsDeps, type ColdSession } from "./cold-reco
 export { LeftoverFiles, RecordRepacks, UpdateBuildCopies } from "./storage-collectors.js"
 export { declareCloudAccountMethods, type CloudAccount } from "./cloud-account-methods.js"
 export { macIdleSeconds } from "./cloud-attention.js"
+export { readMacBanners } from "./mac-banners.js"
 export { LEND_BEAT_MS, Lending } from "./lending.js"
 export { describeThisDevice } from "./device-description.js"
 export type { CloudThreadMaking } from "./cloud-account.js"
@@ -28,7 +29,8 @@ export { MachineSetups, hostBuildCheckout, machineSetupCache, setUpBuild } from 
 export { declareMachineSetupMethods } from "./machine-setup-methods.js"
 export { DeviceSlots } from "./device-slots.js"
 export { DeviceWake, declareDeviceWakeMethods, systemStirUp, systemTurnOn, WAKE_FACTS_EVERY_MS, wakePortsOf } from "./device-wake.js"
-export { declareDeviceSlotMethods, declareMachineThreadsChoice } from "./device-slot-methods.js"
+export { declareDeviceSlotMethods } from "./device-slot-methods.js"
+export { declareMachineThreadsChoice } from "./device-permissions.js"
 /** `mako-host machine`, loaded only for it. */
 export const loadMachineSetupCommand = () => import("./machine-setup-cli.js")
 /** A cloud machine's runtime, loaded only by a host its machine's agent started. */
@@ -61,7 +63,7 @@ const STORE_SPEND_THROTTLE_MS = 60_000
 /** The usage ledger, opened by the first `mako:usage` call. */
 export interface Usage {
   /** This place's summary, from the same reader `mako:usage` answers from. */
-  read(): Promise<UsageSummary>
+  read(digestSince: number): Promise<UsageSummary>
   close(): Promise<void>
 }
 
@@ -79,7 +81,7 @@ export interface UsageDeps {
 
 export function declareUsageMethods(methods: MethodTable, { dataRoot, userRoot, worker, strictStores, prices }: UsageDeps): Usage {
   let reader: UsageReader | undefined
-  const read = () => {
+  const read = (digestSince?: number) => {
     reader ??= new UsageReader(worker, {
       ledgerPath: join(dataRoot, "usage-ledger.sqlite"),
       strictStores,
@@ -88,9 +90,9 @@ export function declareUsageMethods(methods: MethodTable, { dataRoot, userRoot, 
       conversationsRoot: join(dataRoot, "conversations"),
       helperRuns: helperRunsRoot(dataRoot),
     })
-    return reader.read(prices?.())
+    return reader.read(prices?.(), digestSince)
   }
-  methods.handle("mako:usage", read)
+  methods.handle("mako:usage", () => read())
   return { read, close: async () => reader?.close() }
 }
 
@@ -156,3 +158,5 @@ function planRefused(error: string | undefined, evidence: Parameters<typeof clas
   const kind = classifyProviderFailure(error, undefined, evidence).kind
   return LIMIT_FAILURES.has(kind) && (kind !== "rate-limited" || limitKind(error, Date.now(), undefined, evidence) === "plan")
 }
+export { DesktopHistory } from "./desktop-history.js"
+export { HistoryIndex } from "./history-index.js"

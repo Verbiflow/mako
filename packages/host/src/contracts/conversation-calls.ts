@@ -9,11 +9,14 @@ const liveTarget = z.lazy(() => z.object({ kind: z.literal("live"), id: z.string
 /** A call's first argument that may name its conversation: a move hold's target, a diff comments owner's. */
 const namedConversation = z.lazy(() => z.object({ conversation: z.string().optional() }))
 
+/** A transcript names its live conversation inside the source, alongside the answer time. */
+const referenceSource = z.lazy(() => z.object({ liveId: z.string().optional() }))
+
 export const conversationCalls: ReadonlySet<string> = new Set([
   "mako:live-read",
   "mako:conversation-app-demand", "mako:conversation-app",
   "mako:live-continue", "mako:live-snapshot", "mako:live-state", "mako:live-prompt", "mako:live-permission",
-  "mako:live-mode", "mako:live-cancel", "mako:live-stop-agent", "mako:live-goal", "mako:live-side-question", "mako:live-review", "mako:live-close", "mako:live-prewarm", "mako:live-edit-queued",
+  "mako:live-mode", "mako:live-cancel", "mako:live-cancel-request", "mako:live-stop-agent", "mako:live-goal", "mako:live-side-question", "mako:live-review", "mako:live-close", "mako:live-prewarm", "mako:live-edit-queued",
   "mako:live-clear-queue", "mako:live-hold-until", "mako:live-continue-with-history", "mako:live-sign-in-readiness", "mako:live-sign-in-resume", "mako:live-folder-remake", "mako:live-folder-choose", "mako:live-earlier", "mako:live-bind", "mako:read-live-file", "mako:live-turn-media", "mako:live-prompt-versions",
   "mako:live-files-folders", "mako:live-files-find", "mako:live-files-grep",
   "mako:live-merge-fork",
@@ -41,6 +44,7 @@ export const conversationCalls: ReadonlySet<string> = new Set([
 
 /** The conversation a call is aimed at, when it's one that goes to the host running it. */
 export function conversationCallId(channel: string, args: unknown[]): string | undefined {
+  if (channel === "mako:resolve-file-references") return referenceSource.safeParse(args[0]).data?.liveId
   if (conversationCalls.has(channel)) return z.string().parse(args[0])
   if (channel === "mako:thread-controls" || channel === "mako:thread-stop" || channel === "mako:transcript-document") {
     const target = liveTarget.safeParse(args[0])

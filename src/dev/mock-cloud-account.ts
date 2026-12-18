@@ -1,9 +1,10 @@
+import type { DeviceMcpAct, DeviceMcpRow } from "@mako/host/contracts/device-mcp"
 import type { MachineSetup, MachineSetupCall, MachineSetupInput } from "@mako/host/contracts/machine-setups"
 import type { ShareAudience, ShareListing } from "@mako/protocol/shares"
 import type { DeviceFollowState, PlaceUpdate } from "@mako/host/contracts/place-update"
 import type { DeviceAccessView } from "@mako/host/contracts/device-access"
 import type { DeviceTrustAct, DeviceTrustView } from "@mako/host/contracts/device-trust"
-import type { SyncFailureView, SyncStatus, SyncTier } from "@mako/host/contracts/sync-status"
+import type { ReadingStatus, SyncFailureView, SyncStatus, SyncTier } from "@mako/host/contracts/sync-status"
 import { mockCloudTurnOn } from "./mock-cloud-turn-on"
 import type { CloudAccount, CloudBrowserSession, CloudDevice, CloudKeptSignIn, CloudPerson, CloudSignInRow, CloudSignInsState, HostEvent } from "@/lib/types"
 import { wakeTrouble, type WakeWaited } from "@mako/protocol/wake"
@@ -72,6 +73,10 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
     ...device,
   })
   // What Threads elsewhere did on this Mac, as Settings › Devices lists it: a cloud Thread's command, pull and forward.
+  let tools: DeviceMcpRow[] = [{
+    id: "review", label: "Checkout flow", thread: "t-1", source: "Studio", server: "issues", tool: "lookup",
+    host: "issues.example.com", fields: [{ name: "project", type: "string", value: "shop" }, { name: "id", type: "integer", value: 42 }], variable: [], shared: false,
+  }]
   let access: DeviceAccessView = {
     setting: { elsewhere: true },
     recent: [
@@ -214,12 +219,22 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
   }
   const updateAsks = new Map<string, number>()
   const setups = new Map<string, MachineSetup>()
+  let reading: Pick<ReadingStatus, "on" | "version"> = { on: false, version: null }
   const sync = mockSyncStatus(params.get("sync"))
   const turnOn = mockCloudTurnOn(() => account.state.status === "signed-in" && person.entitlements.includes("cloud"))
   return {
     ...turnOn,
     cloudAccount: async () => account,
     syncStatus: async () => (account.state.status === "signed-in" ? (person.entitlements.includes("cloud") ? sync.status() : { state: "off", reason: "no-cloud" }) : { state: "off", reason: "signed-out" }) satisfies SyncStatus,
+    readingSettings: async (owner: string, device: string, change?: { on: boolean; previous: string | null }) => {
+      if (owner !== person.id || device !== thisMac.id || account.state.status !== "signed-in") return null
+      if (change && change.previous === reading.version) reading = { on: change.on, version: crypto.randomUUID() }
+      return { ...reading, count: 0, full: false }
+    },
+    reviewSessions: async () => account.cloud && account.state.status === "signed-in"
+      ? { account: person.id, device: thisMac.id, email: person.email, cloud: account.cloud, sessions: [] }
+      : null,
+    confirmSessions: async () => false,
     syncReadAgain: async () => {
       await new Promise((resolve) => setTimeout(resolve, 400))
       return sync.readAgain()
@@ -246,6 +261,7 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
       return set({ status: "signing-in", url: "http://127.0.0.1:8787/sign-in?request=mock", startedAt: new Date().toISOString() })
     },
     cloudSignInCancel: async () => (account.state.status === "signing-in" ? signedOut() : account),
+    cloudHistory: async () => ({ kind: "unavailable" } as const),
     cloudDevices: async () => ({ devices: [thisMac, ...others], current: thisMac.id }),
     // Sent from this Mac, Studio answers three seconds later (its link up), or never under `wake=fail`.
     wakeDevice: async (device: string): Promise<WakeWaited> => {
@@ -276,7 +292,7 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
       await new Promise((resolve) => setTimeout(resolve, 400))
     },
     deviceApiRunsSet: async (id: string, accept: boolean) => {
-      const device = others.find((each) => each.id === id)
+      const device = id === thisMac.id ? thisMac : others.find((each) => each.id === id)
       if (device) device.apiRuns = accept
       return { accept }
     },
@@ -285,6 +301,11 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
       if (!machine?.link?.threads) return null
       machine.link = { ...machine.link, threads: on ? "on" : "off" }
       return { on, byDefault: true }
+    },
+    deviceMcp: async (act: DeviceMcpAct) => {
+      if (act.kind === "share") tools = tools.map((row) => row.id === act.id ? { ...row, shared: true, variable: act.variable } : row)
+      if (act.kind === "remove") tools = tools.filter((row) => row.id !== act.id)
+      return tools
     },
     deviceAccess: async () => access,
     deviceTrust: async () => trust,

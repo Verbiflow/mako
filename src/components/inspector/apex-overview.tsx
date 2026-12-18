@@ -3,10 +3,10 @@ import { useExit } from "@/components/ui/exit-motion"
 import { Fragment, memo, useCallback, useMemo, useState, type ReactNode, type RefObject } from "react"
 import { DIGEST_HEADINGS, PLAN_NEEDS_HEADING, withoutNew } from "@mako/host/contracts/apexes"
 import { ApexHeader, NewSection, PlanNeeds, PlanSection, BetweenSection, RulesSection } from "@/components/apexes/apex-overview-parts"
-import { openPromoteApex, useApex, useApexNews, usePlanNeedsCount, usePromoteOffered } from "@/state/apexes"
+import { openPromoteApex, useApex, useApexElsewhere, useApexNews, usePlanNeedsCount, usePromoteOffered } from "@/state/apexes"
 import { ChevronRightIcon, GitPullRequestDraftIcon, GitPullRequestIcon, ListTreeIcon } from "lucide-react"
 import { LEAD_ROLE, APEX_WORD, FIN_WORD, finsWord, placeDevice } from "@mako/host/contracts/agents"
-import { childGroup, childStateOf, childWord, finLine, openAsk, rollup, rollupLabel, rollupLine, sameRollup } from "@mako/host/contracts/children"
+import { askWords, childStateOf, childWord, finGroup, finLine, personQuestions, rollup, rollupLabel, rollupLine, sameRollup, type OpenAsk } from "@mako/host/contracts/children"
 import { finTuningLine } from "@mako/host/contracts/fin-tuning"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { WindowedFins } from "@/components/inspector/overview-window"
@@ -24,8 +24,10 @@ import { FinContextMenu } from "@/components/apexes/fin-menu"
 import { waitsOutside } from "@/lib/shiver-rows"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
-import { acp } from "@/state/acp"
-import { railAcpStore, useRailAcp } from "@/state/acp-state"
+import { stopFins } from "@/state/live-stop"
+import { overviewSource } from "@/state/agents-offered"
+import { threadRollup } from "@/state/fin-rollup"
+import { finActionOwner, useRailAcp } from "@/state/acp-state"
 import {
   checksWords,
   foldKey,
@@ -82,24 +84,27 @@ export function ApexOverview({
   open?: string
   onOpen?: (agent: NativeAgent) => void
 }) {
-  const deliberate = useApex(thread)
+  const source = useRailAcp((state) => overviewSource(state, thread, conversation), shallowEqual)
+  // Only a locally held Apex or one explicitly listed with its account plan has notes here.
+  const listed = useApexElsewhere(thread)
+  const notes = !source.remote || listed
+  const deliberate = useApex(notes ? thread : undefined)
   const promotable = usePromoteOffered()
-  const counts = useRailAcp((state) => rollup(overviewChildren(state, thread, conversation)), sameRollup)
+  const counts = useRailAcp((state) => thread ? threadRollup(state, thread) : rollup(overviewChildren(state, thread, conversation)), sameRollup)
   const stoppable = useRailAcp((state) => overviewChildren(state, thread, conversation).filter((agent) => agent.stoppable).length)
   // Whoever keeps a plan: an Apex, or this Thread once it leads Fins.
-  const keeper = notesKeeper(deliberate, thread, counts.total, apexTitle)
+  const keeper = notes ? notesKeeper(deliberate, thread, counts.total, apexTitle) : undefined
   const planNeedsCount = usePlanNeedsCount(keeper)
   const news = useApexNews(deliberate)
   const stopAll = () => {
-    if (!conversation) return
-    for (const agent of overviewChildren(railAcpStore.get(), thread, conversation)) if (agent.stoppable) void acp.stopAgent(conversation, agent.nativeId)
+    if (source.action) stopFins(source.action)
   }
   return (
     <section data-apex-fins={counts.total} data-fin-counts={rollupLabel(counts)} data-deliberate-apex={deliberate ? "" : undefined} aria-label={`${apexTitle}'s ${FIN_WORD}s`} className="mb-1">
       {deliberate ? <ApexHeader apex={deliberate} /> : null}
       <div data-apex-counts className="flex h-7 items-center gap-1.5 px-2 text-label text-faint">
         <span className="tabular min-w-0 shrink truncate">{finsWord(counts.total)} · {rollupLine(counts)}</span>
-        {stoppable && conversation ? (
+        {stoppable && source.action ? (
           <button
             type="button"
             onClick={stopAll}
@@ -110,6 +115,12 @@ export function ApexOverview({
           </button>
         ) : null}
       </div>
+      {source.rows < counts.total || source.capped ? (
+        <p className="px-2 pb-1 text-label text-faint">
+          {!source.rows ? "Only Fin counts are available." : source.rows < counts.total ? `Details available for ${source.rows} of ${counts.total} Fins.` : `The device lists up to ${source.rows} Fins.`}
+          {source.remote && " Open this Thread on its device to see the full roster."}
+        </p>
+      ) : null}
       <OverviewQuiet thread={thread} conversation={conversation} name={deliberate?.name ?? apexTitle} />
       {OVERVIEW_SECTIONS.map((section) => (
         <Fragment key={section}>
@@ -117,6 +128,7 @@ export function ApexOverview({
             section={section}
             thread={thread}
             conversation={conversation}
+            action={source.action}
             apexTitle={apexTitle}
             scroller={scroller}
             open={open}
@@ -129,7 +141,7 @@ export function ApexOverview({
         </Fragment>
       ))}
       <PullsSection thread={thread} conversation={conversation} apexTitle={apexTitle} />
-      {!deliberate && conversation && counts.total > 0 && promotable ? <PromoteLine conversation={conversation} title={apexTitle} /> : null}
+      {!source.remote && !deliberate && conversation && counts.total > 0 && promotable ? <PromoteLine conversation={conversation} title={apexTitle} /> : null}
       {deliberate ? <BetweenSection apex={deliberate} /> : null}
       {/* A Thread that leads Fins keeps a plan and rules too, from its first Fin (`Apexes.keeperOf`). */}
       {keeper ? <PlanSection apex={keeper} /> : null}
@@ -218,6 +230,7 @@ export function OverviewMore({ rest, opened, onToggle }: { rest: number; opened:
 
 const FinSection = memo(function FinSection({
   section,
+  action,
   thread,
   conversation,
   apexTitle,
@@ -228,6 +241,7 @@ const FinSection = memo(function FinSection({
   omit,
 }: {
   section: OverviewSection
+  action: string | undefined
   thread: string | undefined
   conversation: string | undefined
   apexTitle: string
@@ -246,8 +260,8 @@ const FinSection = memo(function FinSection({
   const opened = useOverviewFolds((state) => Boolean(state.opened[key]))
   const shown = useMemo(() => (opened || fins.length <= OVERVIEW_SHOWN ? fins : fins.slice(0, OVERVIEW_SHOWN)), [fins, opened])
   const row = useCallback(
-    (agent: NativeAgent) => <FinRow key={agent.nativeId} agent={agent} conversation={conversation} apexTitle={apexTitle} onOpen={onOpen} lit={agent.child?.thread === open} />,
-    [conversation, apexTitle, onOpen, open]
+    (agent: NativeAgent) => <FinRow key={agent.nativeId} agent={agent} conversation={action} apexTitle={apexTitle} onOpen={onOpen} lit={agent.child?.thread === open} />,
+    [action, apexTitle, onOpen, open]
   )
   if (!fins.length) return null
   return (
@@ -266,8 +280,8 @@ const FinSection = memo(function FinSection({
 })
 
 /**
- * One Fin, two lines: its mark, its name and how long it has stood as it does, then what it's doing, waits on or
- * ended with, in one muted line. One that needs the person says its question there and offers its answers under it.
+ * One Fin: its mark, its name and how long it has stood as it does, then what it's doing, waits on or
+ * ended with, in one muted line. One that needs the person lists each question with its own answers.
  * Opening it is the row; writing to it or stopping it stands inside its fill at its end, over its time, under the
  * pointer or focus. Memoized on its entry,
  * which the roster keeps while it's unchanged.
@@ -289,9 +303,9 @@ const FinRow = memo(function FinRow({
 }) {
   useHarnessIdentity()
   const state = childStateOf(agent)
-  const group = childGroup(state)
-  const ask = openAsk(state)
-  const needs = group === "needs" && ask !== undefined
+  const group = finGroup(agent)
+  const needs = group === "needs"
+  const questions = needs ? personQuestions(agent) : []
   const quiet = state.kind === "working" && state.quiet !== undefined
   // "Waiting on acme/app#371 checks · 12m", "Quiet 18m · …": the same words for a whole minute, so the row draws once a minute.
   const ticking = waitsOutside(state) || quiet
@@ -317,7 +331,7 @@ const FinRow = memo(function FinRow({
           type="button"
           data-child-row={agent.child?.thread}
           data-child-state={state.kind}
-          data-overview-ask={needs ? (ask.ask?.kind ?? "question") : undefined}
+          data-overview-ask={needs ? (questions[0]?.ask?.kind ?? "question") : undefined}
           aria-current={lit || undefined}
           title={tip}
           onClick={() => onOpen?.(agent)}
@@ -332,7 +346,7 @@ const FinRow = memo(function FinRow({
               {where ? <span data-fin-place={where} className="shrink-0 text-label text-faint">{where}</span> : null}
               {ticking ? null : <ShiverElapsed agent={agent} end={!quiet} className="text-label text-faint" />}
             </span>
-            <span className={cn("truncate text-label", needs ? "text-foreground/90" : "text-muted-foreground")}>{line}</span>
+            {needs ? null : <span className={cn("text-label text-muted-foreground", state.kind === "queued" && state.evidence ? "wrap-anywhere" : "truncate")}>{line}</span>}
             <FinMovedLine agent={agent} />
             <FinSharingLine agent={agent} />
             {agent.runsOn?.note ? (
@@ -345,23 +359,30 @@ const FinRow = memo(function FinRow({
       </FinContextMenu>
       <FinRowActions agent={agent} conversation={conversation} always={quiet} />
       </div>
-      {needs && ask.ask && conversation ? <FinAnswers agent={agent} conversation={conversation} apexTitle={apexTitle} /> : null}
-      {agent.role === LEAD_ROLE && agent.child ? <FinsOfFin thread={agent.child.thread} conversation={conversation} apexTitle={apexTitle} onOpen={onOpen} /> : null}
+      {questions.map((question) => (
+        <FinQuestion key={question.ask?.id ?? question.question} agent={agent} question={question} conversation={conversation} apexTitle={apexTitle} />
+      ))}
+      {agent.role === LEAD_ROLE && agent.child ? <FinsOfFin thread={agent.child.thread} apexTitle={apexTitle} onOpen={onOpen} /> : null}
     </div>
   )
 })
 
-/** A needing Fin's answers under its row: the Shiver card's own buttons, so an answer here is the one given there. */
-function FinAnswers({ agent, conversation, apexTitle }: { agent: NativeAgent; conversation: string; apexTitle: string }) {
-  const { sent, send } = useFinAnswer(agent, conversation)
-  const ask = openAsk(childStateOf(agent))?.ask
-  if (!ask) return null
-  return <FinAnswerButtons agent={agent} ask={ask} apexTitle={apexTitle} sent={sent} send={send} typed onReview={reviewProposal} className="pt-0.5 pr-2 pb-2 pl-[2.125rem]" />
+/** Key the field and the pending answer together so neither follows another question when the roster changes. */
+function FinQuestion({ agent, question, conversation, apexTitle }: { agent: NativeAgent; question: OpenAsk; conversation?: string; apexTitle: string }) {
+  const { sent, send } = useFinAnswer(agent, conversation, question)
+  const label = askWords(question)
+  return (
+    <div role="group" aria-label={label} data-overview-question={question.ask?.id} className="space-y-1.5 pr-2 pb-2 pl-[2.125rem]">
+      <p className="wrap-anywhere text-label text-foreground/90">{label}</p>
+      {conversation && question.ask ? <FinAnswerButtons agent={agent} ask={question.ask} apexTitle={apexTitle} sent={sent} send={send} onReview={reviewProposal} /> : null}
+    </div>
+  )
 }
 
 /** A Fin that leads Fins of its own: they fold under it, closed until asked, counted as its badge counts them. */
-function FinsOfFin({ thread, conversation, apexTitle, onOpen }: { thread: string; conversation: string | undefined; apexTitle: string; onOpen?: (agent: NativeAgent) => void }) {
+function FinsOfFin({ thread, apexTitle, onOpen }: { thread: string; apexTitle: string; onOpen?: (agent: NativeAgent) => void }) {
   const children = useOverviewChildren(thread)
+  const conversation = useRailAcp(state => finActionOwner(state, thread))
   const [open, setOpen] = useState(false)
   if (!children.length) return null
   return (

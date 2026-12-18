@@ -15,8 +15,8 @@ export interface KeychainItem {
 export type KeychainRead =
   | { kind: "found"; value: string }
   | { kind: "missing" }
-  /** The keychain answered with an error: locked, refused by the person, or out of reach. Never the value. */
-  | { kind: "failed"; reason: string }
+  /** Refused, or `unavailable` (locked, a dialog open). Never the value. */
+  | { kind: "failed"; reason: string; unavailable?: true }
 
 /**
  * The macOS login keychain, through one of two doors. macOS keeps an access
@@ -89,12 +89,15 @@ const SECURITY = "security"
 /** `errSecItemNotFound`, as `security`'s exit status. */
 const NOT_FOUND = 44
 const ExitSchema = z.lazy(() => z.object({ code: z.number() }))
+/** What a failed `security` said: its status, or that its timeout killed it. Never its output, which can hold the value. */
+export const SecurityFailureSchema = z.lazy(() => z.object({ code: z.number().optional().catch(undefined), killed: z.boolean().optional().catch(undefined) }).catch({}))
+export type SecurityFailure = z.infer<typeof SecurityFailureSchema>
 const run = hostCommand
 /**
  * How long a secret's read may take. `-g` asks the person when the item doesn't trust `security`, and an unanswered
  * ask (or a locked keychain) kept `security` waiting forever: the background read of Claude's limits it was under
  * stayed open, the job never ran again, and every later hold of the host's thread named it. Two minutes is long
- * enough to answer the ask; past it the read fails as any read `security` can't make.
+ * enough to answer the ask; past it the read is unavailable.
  */
 export const SECRET_READ_TIMEOUT_MS = 120_000
 
@@ -148,6 +151,13 @@ function securityStatus(args: string[]): Promise<number> {
   })
 }
 
+/** A failed read: 36 is a locked keychain no dialog may unlock. */
+export function securityReadFailure({ code, killed }: SecurityFailure): KeychainRead {
+  if (code === NOT_FOUND) return { kind: "missing" }
+  const unavailable = code === undefined ? killed === true : code === 36
+  return { kind: "failed", reason: code !== undefined ? `security exited ${code}` : unavailable ? "it timed out" : "security didn't run", ...unavailable && { unavailable } }
+}
+
 /** The keychain asked as `security`, for items a harness made that way. */
 export function securityKeychain(): Keychain {
   const keychain: Keychain = {
@@ -163,10 +173,7 @@ export function securityKeychain(): Keychain {
         const value = securityValue(stderr)
         return value === null ? { kind: "failed", reason: "security's report had no password" } : { kind: "found", value }
       } catch (error) {
-        const exit = ExitSchema.safeParse(error)
-        if (exit.success && exit.data.code === NOT_FOUND) return { kind: "missing" }
-        // The error holds the output, which can hold the value: only the status leaves.
-        return { kind: "failed", reason: exit.success ? `security exited ${exit.data.code}` : "security didn't run" }
+        return securityReadFailure(SecurityFailureSchema.parse(error))
       }
     },
     async write(item, value) {

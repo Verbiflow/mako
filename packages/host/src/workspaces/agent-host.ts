@@ -1,4 +1,5 @@
 import type { Git } from "@mako/git"
+import { PEER_WORKSPACE_CHANGED } from "../contracts/host-connection.js"
 import { hostWarn } from "../base/host-log.js"
 import type { GitRemoteInput, GitRemoteResult, FileContents, GitCommitEntry, GitDiff, GitFile, GitCommitFile, GitStatus, SearchOptions, SearchResults, StagedFile, WorkspaceFile } from "../contracts/git-workspace-search.js"
 import { homedir } from "node:os"
@@ -50,6 +51,30 @@ export interface TabServices {
 /** Another host's `mako:git-status`, from this same contract: checked for the fields a window reads it by. */
 const ElsewhereGitStatusSchema = z.custom<GitStatus>((value) => z.object({ cwd: z.string(), ahead: z.number(), behind: z.number(), files: z.array(z.unknown()) }).loose().safeParse(value).success)
 
+// The window calls the folder directly, while stream activity calls it through pushGit.
+// Both must stop scheduling status on a stale opening. An explicit read or selection
+// still goes to the owner and only the latest answer can change that decision.
+function watchGit(folder: ElsewhereFolder): ElsewhereFolder {
+  let changed = false
+  let version = 0
+  return {
+    ...folder,
+    gitRefused: () => changed || !!folder.gitRefused?.(),
+    async call(channel, args, how) {
+      if (channel !== "mako:git-status" && channel !== "mako:git-select-repository") return folder.call(channel, args, how)
+      const read = ++version
+      try {
+        const answer = await folder.call(channel, args, how)
+        if (read === version) changed = false
+        return answer
+      } catch (error) {
+        if (read === version && error instanceof Error && error.message.endsWith(PEER_WORKSPACE_CHANGED)) changed = true
+        throw error
+      }
+    },
+  }
+}
+
 export class AgentHost implements GitTab {
   readonly id: string
   private readonly git: Git
@@ -69,6 +94,7 @@ export class AgentHost implements GitTab {
   private sessionName: string | undefined
   /** Set while this tab's folder is a conversation's on another host: nothing of it is read or watched here. */
   private elsewhereFolder: ElsewhereFolder | undefined
+  private changedDuring: ReturnType<NonNullable<ElsewhereFolder["gitPending"]>>
 
   constructor(id: string, emit: (event: HostEvent) => void, services: TabServices) {
     const cwd = homedir()
@@ -244,10 +270,12 @@ export class AgentHost implements GitTab {
 
   /** `elsewhere`: the folder is a conversation's on another host, read and changed there. */
   async setCwd(cwd: string, elsewhere?: ElsewhereFolder): Promise<void> {
-    this.elsewhereFolder = elsewhere
+    this.gitPushGeneration += 1
+    this.elsewhereFolder = elsewhere && watchGit(elsewhere)
     await this.setWorkspace(cwd)
     this.pushState()
-    void this.pushGit()
+    // The window reads status when setCwd answers. A second call here would wake the same machine twice.
+    if (!elsewhere) void this.pushGit()
   }
 
   setName(name: string): void {
@@ -332,7 +360,20 @@ export class AgentHost implements GitTab {
 
   /** Its folder elsewhere may have changed (its conversation's agent worked): its Git is read again, there. */
   elsewhereChanged(conversation: string): void {
-    if (this.elsewhereFolder?.conversation === conversation) void this.pushGit()
+    const folder = this.elsewhereFolder
+    if (folder?.conversation !== conversation || !this.foreground || folder.gitRefused?.()) return
+    const pending = folder.gitPending?.()
+    if (!pending) return void this.pushGit()
+    // Coalesce activity behind a slow peer read. Its completion must not refresh
+    // a different tab or resurrect a refused request.
+    if (this.changedDuring === pending) return
+    this.changedDuring = pending
+    const generation = this.gitPushGeneration
+    void pending.then(() => {
+      if (generation === this.gitPushGeneration && this.elsewhereFolder === folder) void this.pushGit()
+    }, () => {}).finally(() => {
+      if (this.changedDuring === pending) this.changedDuring = undefined
+    })
   }
 
   async listFiles(): Promise<WorkspaceFile[]> {
@@ -391,6 +432,10 @@ export class AgentHost implements GitTab {
   /** `confined`: another device's read, through the gateway: only this workspace's folders (`openConfined`). */
   async readWorkspaceFile(path: string, confined = false): Promise<FileContents> {
     return this.workspaceFiles.read(path, confined ? { confined } : undefined)
+  }
+
+  readStaged(path: string): Promise<FileContents> {
+    return this.workspaceFiles.readStaged(this.attachments, path)
   }
 
   async resolvePath(path: string): Promise<string> {
@@ -498,15 +543,15 @@ export class AgentHost implements GitTab {
   }
 
   async pushGit(cause: "index" | "workspace" = "workspace"): Promise<void> {
-    if (!this.foreground) return
+    if (!this.foreground || this.elsewhereFolder?.gitRefused?.()) return
     const generation = ++this.gitPushGeneration
     const workspace = this.workspace
     try {
       const git = await this.gitStatus()
-      if (generation === this.gitPushGeneration && this.workspace === workspace && this.foreground) this.emit({ type: "git", git, cause })
+      if (generation === this.gitPushGeneration && this.workspace === workspace && this.foreground) this.emit({ type: "git", git, cause, elsewhere: this.elsewhereFolder?.conversation })
     } catch (error) {
       if (generation !== this.gitPushGeneration || this.workspace !== workspace || !this.foreground) return
-      // The next change reads Git again; the panel keeps what it last showed.
+      // Transient failures can try again on the next change. A refusal waits for an access check.
       hostWarn("git", "the workspace's status couldn't be read", { error: error instanceof Error ? error.message : String(error) })
     }
   }

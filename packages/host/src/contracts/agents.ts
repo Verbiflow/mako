@@ -105,10 +105,15 @@ export const RemoteParentSchema = z.lazy(() => z.object({
    * device is off, and go to the device itself only when the account says it has no record of the Fin.
    */
   account: z.literal(true).optional(),
+  /** A local Fin whose parent departed. Only the original account may take its reports. */
+  source: z.object({ account: z.string().min(1), device: z.uuid(), name: z.string().min(1).max(200) }).optional(),
   /** The rules its Apex's device sent with the start (`PlacedRules`), read where this device has none of its own. */
   rules: PlacedRulesSchema.optional(),
 }))
 export type RemoteParent = z.infer<typeof RemoteParentSchema>
+
+/** Checked again inside the release transaction, after the last provider closed. */
+export type FinDeparture = () => ReadonlyArray<{ child: string; op: string; remote: RemoteParent }>
 
 /** Where a placed Fin runs, as a call is addressed to it: a device's runtime, or a cloud Thread's machine. */
 export const PlaceTargetSchema = z.lazy(() => z.discriminatedUnion("kind", [
@@ -123,6 +128,8 @@ export type PlaceTarget = z.infer<typeof PlaceTargetSchema>
  */
 export const PlacedSchema = z.lazy(() => z.object({
   target: PlaceTargetSchema,
+  /** Still on the source until the account confirms this particular handoff. */
+  moving: z.object({ thread: z.string().regex(/^t-[0-9a-f]{16}$/), move: z.uuid() }).optional(),
   /** Its Session and conversation where it runs, as its start answered them. */
   session: z.string().min(1).max(160).optional(),
   conversation: z.string().min(1).max(512).optional(),
@@ -137,6 +144,10 @@ export const PlacedSchema = z.lazy(() => z.object({
    * can't end the turn that message started.
    */
   epoch: z.number().int().positive().optional(),
+  /** The owner couldn't confirm this placement at this epoch. Keep that uncertainty across parent restarts. */
+  unconfirmedAt: z.number().int().positive().optional(),
+  /** The account's last machine stamp, independent of the host clock in said. */
+  machine: z.object({ name: z.string(), generation: z.number().int().nonnegative() }).optional(),
   /** Its Apex stopped it while its device couldn't be reached: kept until that device says it stopped, or its Apex sends it on. */
   stop: z.object({ at: z.number(), why: z.string().max(2_000) }).optional(),
   /**
@@ -150,6 +161,8 @@ export const PlacedSchema = z.lazy(() => z.object({
    * place: set once the account answered, and dropped once it answered the record's end.
    */
   recorded: z.literal(true).optional(),
+  /** This Fin stayed behind during a move. Its source supports selecting a report question by ID. */
+  routed: z.literal(true).optional(),
   /**
    * When this device last took a report of it, by this device's own clock: what its closing and its record's idle
    * time count from (`Agents.placedIdle`), never the report's own time, which is its device's clock.
@@ -701,6 +714,8 @@ export const ArtifactSchema = z.lazy(() => z.object({
   kind: z.enum(["branch", "commit", "pull-request", "file", "screenshot", "test-run", "link"]),
   ref: z.string().min(1).max(4096),
   label: z.string().max(200).optional(),
+  /** Digest supplied on this file by the producing Fin. It never authorizes a file read. */
+  sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 }))
 export type Artifact = z.infer<typeof ArtifactSchema>
 export const ReportSchema = z.lazy(() => z.object({
@@ -845,7 +860,7 @@ export interface ChildThread {
   /** Its model, reasoning and fast lane in words, from its harness's catalog. */
   runsOn?: FinTuningWords
   /** The admission queue holds it: for a place, and for the Fins it starts after (`after`, `held`). */
-  queued?: { reason: QueueReason; ahead: number; after?: string[]; held?: string; refused?: string; apexStopped?: true }
+  queued?: { reason: QueueReason; ahead: number; after?: string[]; evidence?: string; held?: string; refused?: string; apexStopped?: true }
   starting?: "placing" | "preparing" | "booting" | "launching"
   /** A turn or its process is at work. */
   working?: boolean
@@ -984,8 +999,8 @@ export function reportPhase(report: Report | undefined): string | undefined {
  */
 export function childState(edge: ThreadParent, thread: ChildThread, journal: ChildJournal): ChildState {
   if (thread.queued) {
-    const { reason, ahead, after, held, refused, apexStopped } = thread.queued
-    return { kind: "queued", reason, ahead, ...(after?.length && { after }), ...(held && { held }), ...(refused && { refused }), ...(apexStopped && { apexStopped }) }
+    const { reason, ahead, after, evidence, held, refused, apexStopped } = thread.queued
+    return { kind: "queued", reason, ahead, ...(after?.length && { after }), ...(evidence && { evidence }), ...(held && { held }), ...(refused && { refused }), ...(apexStopped && { apexStopped }) }
   }
   const latest = journal.latest
   // One Mako closed for having finished reads as it finished: done or failed, by its last report, never as stopped.
@@ -1002,7 +1017,7 @@ export function childState(edge: ThreadParent, thread: ChildThread, journal: Chi
   // A current host-owned wait takes precedence over a progress report from the previous turn.
   const phase = latest?.status === "progress" && !thread.awaiting ? reportPhase(latest) : undefined
   // By identity, never by time: an answer settles the ask it names, and a newer ask is open whatever the clocks say.
-  const answered = journal.answered && latest && journal.answered.ask === reportAsk(latest).id ? { by: journal.answered.by, answer: journal.answered.answer } : undefined
+  const answered = journal.answered && latest && journal.answered.ask === latest.id ? { by: journal.answered.by, answer: journal.answered.answer } : undefined
   // Set aside unanswered (`AskAside`): the Fin went on past it, so it neither blocks it nor leaves a decision open.
   const aside = journal.aside !== undefined && latest !== undefined && journal.aside.ask === latest.id
   if (thread.working && !stopped) return { kind: "working", ...(thread.step && { step: thread.step }), ...(phase && { phase }), ...(answered && answerShown(journal, thread) && { answered }), ...(thread.quiet && { quiet: thread.quiet }) }
@@ -1066,12 +1081,24 @@ export function stuckWords(run: FollowedRun | undefined, name: string): string |
   return run.stopping?.stuck ? `Mako couldn't stop it: its process (${run.process.pid}) is still running, so it keeps its place until it exits.` : undefined
 }
 
+/** Never insert file names, labels, links or arbitrary artifact text into a person's answer. */
+export function reportSubject(report: Report): string | undefined {
+  const targets = report.artifacts?.filter(({ kind }) => kind === "commit" || kind === "pull-request")
+  if (targets?.length !== 1) return undefined
+  const target = targets[0]!
+  if (target.kind === "commit" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(target.ref)) return target.ref
+  if (target.kind === "pull-request" && /^(?:[a-z0-9-]{1,39}\/[a-z0-9_.-]{1,100})?#[1-9]\d{0,12}$/i.test(target.ref)) return target.ref
+  return undefined
+}
+
 /** A report's question as an ask: what it offers, keyed by the report. */
 export function reportAsk(report: Report): FinAsk {
+  const subject = reportSubject(report)
   const recommended = report.recommended !== undefined && report.recommended < (report.options?.length ?? 0) ? report.recommended : undefined
   return {
     kind: "report",
     id: report.id,
+    ...(subject && { subject }),
     ...(report.options?.length && { options: report.options }),
     ...(recommended !== undefined && { recommended }),
     ...(report.action && { action: report.action }),
@@ -1153,6 +1180,7 @@ export function queuedWords(state: Extract<ChildState, { kind: "queued" }>): str
   if (state.refused) return `Not started: ${state.refused.replace(/^It didn't start: /, "")}`
   if (state.held) return `Not started: ${state.held} didn't finish, so ${STARTED_IT} decides`
   if (state.apexStopped) return `Waiting: ${STARTED_IT} was stopped`
+  if (state.evidence) return state.evidence
   if (state.after?.length) return `Starts after ${state.after.join(", ")} ${state.after.length === 1 ? "finishes" : "finish"}`
   if (state.reason === "tree-running") return `Queued: ${state.ahead} ahead, the tree's running budget is in use`
   if (state.reason === "place-full") return `Queued: ${state.ahead} ahead, your limit of Fins at once is in use`
@@ -1328,6 +1356,8 @@ export interface AgentsRedirected {
  * the first delivery and sends nothing again.
  */
 export interface AgentsDirectInput {
+  /** Groups separate deliveries in the sending conversation only. A reply links to a message there. */
+  exchange?: { group: string; replyTo?: string }
   /** The Fin, by name or Thread. */
   to: string
   request: string
@@ -1354,10 +1384,27 @@ export interface AgentsRespondInput {
   fin: string
   /** The ask (`FinAsk.id`). */
   ask: string
+  /** A reviewed answer may take only a still-open report question for the person. */
+  staged?: true
   option?: number
   answer?: string
   allow?: boolean
   request: string
+}
+
+// If an older receiver drops staged or exchange, it must see neither a report key
+// (even in history) nor a valid Fin name or Thread ID.
+const REVIEWED = "reviewed:v1:"
+export function reviewedTarget(id: string): string {
+  return REVIEWED + id
+}
+
+export function unwrapReviewedNote(input: AgentsDirectInput): AgentsDirectInput {
+  return input.exchange && input.to.startsWith(REVIEWED) ? { ...input, to: input.to.slice(REVIEWED.length) } : input
+}
+
+export function unwrapReviewed(input: AgentsRespondInput): AgentsRespondInput {
+  return input.staged && input.ask.startsWith(REVIEWED) ? { ...input, ask: input.ask.slice(REVIEWED.length) } : input
 }
 
 /** Who calls an orchestration operation: the door stamps it, and through the socket it's a label, not a grant. */

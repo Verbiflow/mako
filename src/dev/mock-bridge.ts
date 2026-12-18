@@ -1,4 +1,6 @@
+import type { PinTarget } from "@/lib/frozen-pins"
 import { suggestionTurn, type PromptSuggestion } from "@mako/host/contracts/prompt-suggestions"
+import { mockModelTrace } from "./mock-model-trace"
 import type { ProposalKind } from "@mako/host/contracts/config-proposals"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import { getMako } from "@/lib/bridge"
@@ -17,7 +19,7 @@ import { mockAuthoring } from "./mock-authoring"
 import { encodeControlVideoBatch } from "@mako/control-runtime/contracts"
 import { planContinuation } from "@mako/host/contracts/thread-continuation"
 import { workDefault } from "@mako/host/contracts/harness-defaults"
-import { TREE_BUDGET, type AgentRefused, type AgentsDirected, type AgentsDirectInput, type AgentsRespondInput, type ChildState } from "@mako/host/contracts/agents"
+import { TREE_BUDGET, unwrapReviewed, unwrapReviewedNote, type AgentRefused, type AgentsDirected, type AgentsDirectInput, type AgentsRespondInput, type ChildState } from "@mako/host/contracts/agents"
 import type { AgentsAnswered } from "@mako/host/contracts/agent-tools"
 import { fixtureUsageSummary } from "./usage-fixture"
 import type { CheckoutHead } from "@mako/host/contracts/checkout-heads"
@@ -44,6 +46,7 @@ import { mockApexes, mockBelonging, mockGathers, mockReleases } from "./mock-ape
 import type { ThreadPurpose } from "@mako/host/contracts/thread-purposes"
 import type { ThreadTitleEntry } from "@mako/host/contracts/thread-titles"
 import type { ThreadMarkChange, ThreadMarkEntry } from "@mako/host/contracts/thread-marks"
+import type { GitHubCloudAccount } from "@mako/host/contracts/github-sign-in"
 import type { FileWriters, RewindPreview, WorkspaceSnapshot } from "@mako/host/contracts/workspace-snapshots"
 import type { UtilityModelOption, UtilityTask, UtilityTaskState, UtilityWorkChoices, UtilityWorkSettings } from "@mako/host/contracts/utility-work"
 import type { NativeRequestInput, NativeRequest } from "@mako/host/contracts/native-requests"
@@ -76,7 +79,7 @@ import type { EntryOriginal, OriginalPart } from "@mako/sessions/record-original
 import type { LiveHistoryAddress, LiveHistoryRead } from "@mako/host/contracts/live-history"
 import { ENVIRONMENT_SETUP_PROMPT } from "@mako/host/contracts/thread-environments"
 import { playSetupTurn } from "./mock-setup-turn"
-import { MOCK_GITHUB_USER_ID, mockCloudAccount } from "./mock-cloud-account"
+import { MOCK_GITHUB_USER_ID, MOCK_MACHINES, mockCloudAccount } from "./mock-cloud-account"
 import { mockCarriedFiles, mockGlobalInstructions } from "./mock-carried-files"
 import { mockProjectVariables } from "./mock-project-variables"
 import { mockEnvironmentSetup } from "./mock-environment-setup"
@@ -305,7 +308,7 @@ function mockContinueCheckpoint(since: number): Pick<ContinueOffer & { offer: tr
   return {}
 }
 /** `?move=access`: whether the fixture's GitHub App has been given the private repository yet. */
-let mockGitHubLinked = false
+let mockGitHubLinked: GitHubCloudAccount | null = null
 let mockDeviceAskedAt = 0
 let mockAccessGranted = false
 const MOCK_PROVIDERS: UtilityProviderInfo[] = [
@@ -398,7 +401,14 @@ const MOCK_NOTIFICATION_PERMISSION = MOCK_NOTIFICATIONS === "blocked" ? "denied"
 const mockDeviceStarts: Array<{ device: string; harness: string; cwd: string; worktree: boolean; cloud: boolean; tuning?: unknown; account?: string }> = []
 Object.assign(globalThis, { __mockDeviceStarts: mockDeviceStarts })
 
+async function mockTurnMedia(checks: readonly unknown[]) {
+  return checks.map(() => ({ kind: "dropped" as const, reason: "The browser mock has no filesystem" }))
+}
+
 export function installMockBridge() {
+  const params = new URLSearchParams(globalThis.location?.search)
+  if (params.get("github") === "linked")
+    mockGitHubLinked = { id: "9100224", login: "previous", source: "linked", linkedAt: new Date().toISOString() }
   const pickStarted = new Map<string, number>()
   const listeners = new Set<(event: HostEvent) => void>()
   const terminalListeners = new Set<(event: TerminalEvent) => void>()
@@ -594,6 +604,7 @@ export function installMockBridge() {
   })
 
   // Node tests install the bridge on a bare `window` with no address.
+  const remoteApex = new URLSearchParams(globalThis.location?.search).get("apex") === "remote"
   const scene = "location" in window ? new URLSearchParams(window.location.search).get("app") : null
   const setupScene = scene === "setup" || scene === "setup-here" || scene === "setup-fallback"
   const benchScene = benchApexes(scene === "apex" ? Number(new URLSearchParams(window.location.search).get("apexes") ?? 0) : 0, 20)
@@ -633,11 +644,19 @@ export function installMockBridge() {
     }, 600))
   }
   /** `?app=cloud-thread`: a Thread already in the cloud (`mock-cloud-thread`). */
-  if (cloudThreadScene()) {
+  if (cloudThreadScene() || scene === "synced-project") {
     const snapshot = cloudThreadSnapshot()
+    const summary = cloudThreadSummary()
+    if (scene === "synced-project" && summary.threadId && summary.sessionId) {
+      const source = { account: "u1", device: MOCK_MACHINES.online, generation: 1, conversation: summary.session.id, thread: summary.threadId, session: summary.sessionId }
+      snapshot.session.cwd = summary.session.cwd = "/home/example/worktrees/payments"
+      snapshot.elsewhere = summary.elsewhere = "build-box"
+      const folder = new URLSearchParams(window.location.search).has("shared") ? "/Users/you/api" : "/home/example/store"
+      snapshot.rail = summary.rail = { source, project: { folder }, worktree: { branch: "payments" } }
+    }
     liveSnapshots.set(snapshot.session.id, snapshot)
     acpSessions.set(snapshot.session.id, snapshot.session)
-    boot.live.push(cloudThreadSummary())
+    boot.live.push(summary)
   }
   if (scene === "busy") {
     BUSY_SESSIONS.forEach((entry, index) => liveSnapshots.set(entry.conversation, busySnapshot(index)))
@@ -653,7 +672,10 @@ export function installMockBridge() {
       liveSnapshots.set(snapshot.session.id, snapshot)
       acpSessions.set(snapshot.session.id, snapshot.session)
     }
-    boot.live.push(...apexSummaries(), ...benchScene.summaries)
+    if (remoteApex) {
+      boot.platform = "win32"
+      boot.live.push({ ...apexSummaries().at(-1)!, elsewhere: "Studio Mac", elsewhereKind: "desktop" })
+    } else boot.live.push(...apexSummaries(), ...benchScene.summaries)
     const setChildren = (agents: NativeAgent[]) => {
       const snapshot = liveSnapshots.get(APEX_CONVERSATION)
       if (!snapshot) return
@@ -873,15 +895,21 @@ export function installMockBridge() {
   if (scene === "apex") titles.set(APEX_THREAD, { thread: APEX_THREAD, title: APEX_TITLE, source: "user" })
   /** The rail scene's runs are reported once, as the host would after the catalog. */
   let railRunsSent = false
-  /** One harness at each version standing: Codex below its oldest, OpenCode between oldest and tested, Devin at tested and Grok newer than tested. */
+  /**
+   * One harness at each version standing: Codex below its oldest, OpenCode between oldest and tested, Devin at tested
+   * and Grok newer than tested; and Antigravity as Mako's own copy at tested while its vendor has shipped a newer build.
+   */
   const mockRuntimeReadings = (): HarnessUpdates => ({
     antigravity: {
       provider: "antigravity",
-      binary: "/Users/you/.local/bin/agy",
+      binary: "/Users/you/.mako/harness-builds/antigravity/1.5.15/antigravity",
       installed: "1.5.15",
       latest: "1.5.15",
-      channel: "self",
+      newerRelease: "1.5.16",
+      channel: "managed",
+      managedBy: "Mako",
       checkedAt: Date.now() - 90_000,
+      releaseCheckedAt: Date.now() - 90_000,
       versions: { oldest: "1.5.15", tested: "1.5.15", standing: "tested" },
     },
     codex: {
@@ -1198,6 +1226,41 @@ export function installMockBridge() {
   }
   let mockTelemetry = { usage: true, errors: true }
   const projects = mockProjects(emit)
+  async function cancelLive(id: string) {
+    const session = acpSessions.get(id)
+    if (!session) return
+    const next: LiveSessionState = {
+      ...session,
+      status: "ready",
+      lastStop: "canceled",
+      backgroundTasks: 0,
+    }
+    acpSessions.set(id, next)
+    const snapshot = liveSnapshots.get(id)
+    if (snapshot) {
+      const waiting = snapshot.requests.find((request) => request.status === "queued" && request.accountSwitch)
+      const requests = snapshot.requests.filter(request => request !== waiting)
+        .map(request => request.status === "dispatching" ? { ...request, status: "interrupted" as const } : request)
+      const updated = {
+        ...snapshot,
+        session: next,
+        permissions: [],
+        requests,
+        revision: snapshot.revision + 1,
+      }
+      liveSnapshots.set(id, updated)
+      emit({
+        type: "live-batch",
+        batch: { id, revision: updated.revision, session: next, permissions: [], updates: [], requests },
+      })
+      // Stopping the background work frees the session; the waiting message switches it and sends.
+      if (waiting) {
+        await new Promise((resolve) => setTimeout(resolve, 600))
+        await window.mako!.livePrompt(id, waiting.id, waiting.text, waiting.attachments)
+      }
+    }
+  }
+
   window.mako = {
     ...mockApexes(emit),
     ...mockBelonging(),
@@ -1402,7 +1465,8 @@ export function installMockBridge() {
     threadChanges: async () => null,
     changeUsage: async () => null,
     resolveFileReferences: async () => null,
-    resolveTurnMedia: async (checks) => checks.map(() => ({ kind: "dropped" as const, reason: "The browser mock has no filesystem" })),
+    liveTurnMedia: (_id, checks) => mockTurnMedia(checks),
+    resolveTurnMedia: mockTurnMedia,
     chooseFileReference: async () => undefined,
     lostVersions: async () => [],
     restoreVersion: async () => { throw new Error("The mock bridge keeps no versions") },
@@ -1425,10 +1489,6 @@ export function installMockBridge() {
       if (name === "cloud.dailySpendCents" && finChoices.cloud) finChoices = { ...finChoices, cloud: { ...finChoices.cloud, dailySpendCents: readPreference("cloud.dailySpendCents", value) ?? CLOUD_SPEND_DEFAULT_CENTS } }
       emit({ type: "preferences", values: preferenceValues })
       preferenceWindows?.postMessage(preferenceValues)
-      return preferenceValues
-    },
-    offerPreference: async (name, value) => {
-      if (preferenceValues[name] === undefined) preferenceValues = { ...preferenceValues, [name]: value }
       return preferenceValues
     },
     finDefaults: async () => finChoices,
@@ -1523,7 +1583,7 @@ export function installMockBridge() {
       // A tab opened in a folder is a new Thread there, as the host opens it: nothing said yet.
       return {
         ...tab,
-        session: { meta: { ...meta, cwd, sessionName: undefined }, messages: [], tree: [] },
+        session: { meta: { ...meta, cwd, sessionId: tab.id, sessionFile: undefined, sessionName: undefined, leafId: null }, messages: [], tree: [] },
         git: { ...GIT, cwd, root: cwd },
       }
     },
@@ -1861,6 +1921,7 @@ export function installMockBridge() {
     controlPreviewPage: async () => null,
     ...mockAppshots,
     controlPreview: async () => null,
+    elementPickSource: async () => false,
     controlVideo: async () => encodeControlVideoBatch({ live: false, packets: [] }),
     controlPreviewFrame: async () => "ended" as const,
     // Element picks: a fixture's tabs, and a pick the "person" finishes 1.5 s
@@ -1877,6 +1938,46 @@ export function installMockBridge() {
         { browser: "chrome", tab: "t3", title: "Design tokens – Docs", url: "https://docs.example.com/tokens", inUse: false },
       ],
     }),
+    freezeElementPick: async ({ id }: { id: string }) => {
+      pickStarted.set(id, Date.now())
+      const canvas = document.createElement("canvas")
+      canvas.width = 980
+      canvas.height = 600
+      const ctx = canvas.getContext("2d")
+      if (!ctx) throw new Error("No fixture canvas")
+      const targets: PinTarget[] = [
+        { x: 60, y: 68, width: 530, height: 62, tag: "h1", role: "heading", component: "Pricing", source: { file: "src/Pricing.tsx", line: 12 } },
+      ]
+      const box = (x: number, y: number, width: number, height: number, fill: string) => {
+        ctx.fillStyle = fill
+        ctx.beginPath()
+        ctx.roundRect(x, y, width, height, 12)
+        ctx.fill()
+      }
+      const text = (line: string, x: number, y: number, size: number, color = "#292933") => {
+        ctx.font = `550 ${size}px system-ui`
+        ctx.fillStyle = color
+        ctx.fillText(line, x, y)
+      }
+      box(0, 0, 980, 600, "#f3f2ef")
+      text("Northwind   /   Pricing", 60, 48, 17, "#706b64")
+      text("Find your workspace", 60, 114, 44)
+      for (const [i, name] of ["Starter", "Team", "Studio"].entries()) {
+        const x = 60 + i * 292
+        box(x, 164, 276, 290, "#ffffff")
+        text(name, x + 24, 212, 24)
+        text(["$9", "$24", "$48"][i]!, x + 24, 283, 40)
+        text(["1 project", "12 projects", "Unlimited projects"][i]!, x + 24, 328, 16, "#706b64")
+        box(x + 24, 372, 228, 56, i === 1 ? "#5448ba" : "#292933")
+        text("Start a trial", x + 89, 406, 17, "#ffffff")
+        targets.push({ x: x + 24, y: 182, width: 174, height: 42, tag: "h2" }, { x: x + 24, y: 234, width: 125, height: 60, tag: "p" },
+          { x: x + 24, y: 372, width: 228, height: 56, tag: "button" })
+      }
+      text("Billing email", 60, 532, 17)
+      box(194, 498, 310, 52, "#323232")
+      return { id, width: 980, height: 600, x: 0, y: 0, targets, masks: [{ x: 194, y: 498, width: 310, height: 52 }], png: canvas.toDataURL("image/png").split(",")[1]! }
+    },
+    checkElementFrame: async (id: string) => pickStarted.has(id) ? "same" as const : "gone" as const,
     startElementPick: async (request: { id: string }) => {
       pickStarted.set(request.id, Date.now())
       return { status: "picking" as const, title: "Pricing · Fixture app", url: "http://rail-re-render-audit.thread.localhost:20140/pricing" }
@@ -2025,16 +2126,26 @@ export function installMockBridge() {
     // `?github=cloud-unknown`: an account Mako knows no GitHub account of; Connect GitHub links one through the App's
     // device flow, its code approved a few seconds after it's asked for, and the access is granted from then on.
     githubConnect: async () => ({ connected: false as const, reason: "no-sign-in" as const }),
-    githubAccount: async () => (mockGitHubLinked ? { id: MOCK_GITHUB_USER_ID, login: "you", source: "linked" as const, linkedAt: new Date().toISOString() } : null),
+    githubAccount: async () => {
+      if (params.get("signin") === "github")
+        return { id: MOCK_GITHUB_USER_ID, login: "you", source: "sign-in" as const }
+      return mockGitHubLinked
+    },
+    githubDisconnect: async (expected) => {
+      if (expected.id !== mockGitHubLinked?.id || expected.linkedAt !== mockGitHubLinked.linkedAt) return "changed" as const
+      mockGitHubLinked = null
+      Object.assign(globalThis, { __mockGitHubLinked: false })
+      return "disconnected" as const
+    },
     githubDeviceStart: async () => {
       mockDeviceAskedAt = Date.now()
       return { flow: "6f0c9c46-0d4e-4a43-9d4b-4f1f4f1a2b3c", userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device", expiresAt: Date.now() + 900_000, intervalMs: 5_000 }
     },
     githubDevicePoll: async () => {
       if (Date.now() - mockDeviceAskedAt < 8_000) return { state: "pending" as const, retryInMs: 5_000 }
-      mockGitHubLinked = true
+      mockGitHubLinked = { id: MOCK_GITHUB_USER_ID, login: "you", source: "linked", linkedAt: new Date().toISOString() }
       Object.assign(globalThis, { __mockGitHubLinked: true })
-      return { state: "linked" as const, github: { id: MOCK_GITHUB_USER_ID, login: "you", source: "linked" as const } }
+      return { state: "linked" as const, github: mockGitHubLinked }
     },
     githubDeviceCancel: async () => {},
     githubStatus: async () => {
@@ -2092,7 +2203,7 @@ export function installMockBridge() {
     },
     threads: async () => {
       const fixture = mockThreads()
-      const threads = scene === "rail" ? fixture.threads.map(railRef) : [...keptThreads(), ...(scene === "busy" ? busyRefs() : []), ...(scene === "apex" ? [...apexRefs(), ...benchScene.refs] : []), ...(scene === "automations" ? automationRefs() : []), ...fixture.threads]
+      const threads = scene === "rail" ? fixture.threads.map(railRef) : [...keptThreads(), ...(scene === "busy" ? busyRefs() : []), ...(scene === "apex" && !remoteApex ? [...apexRefs(), ...benchScene.refs] : []), ...(scene === "automations" ? automationRefs() : []), ...fixture.threads]
       if (scene === "rail" && !railRunsSent) {
         railRunsSent = true
         setTimeout(() => {
@@ -2103,7 +2214,8 @@ export function installMockBridge() {
       return { ...fixture, threads: threads.map(withThreadId), activity: {} }
     },
     openThread: async (path: string) => ({
-      ref:
+      // Opening a transcript keeps the placement its listing supplied.
+      ref: withThreadId(
         [...keptThreads(), ...mockThreads().threads.map((ref) => (scene === "rail" ? railRef(ref) : ref))].find((ref) => ref.path === path) ??
         (path.includes("devin")
           ? {
@@ -2140,7 +2252,8 @@ export function installMockBridge() {
                 title: "Trace the flaky webhook retry",
                 model: "gpt-5.2-codex",
                 updatedAt: new Date().toISOString(),
-              }),
+              })
+      ),
       entries: [
         { type: "user", id: "u1", text: "The webhook retry is flaky under load — trace it." },
         { type: "thinking", id: "a1:0", text: "Look at the queue consumer first." },
@@ -2475,11 +2588,14 @@ export function installMockBridge() {
     return {
     useResetCredit: async (harness: string, name: string): Promise<ResetCreditOutcome> => {
       await new Promise((resolve) => setTimeout(resolve, 600))
+      if (harness === "claude" && name === "default") return "busy"
       if (harness !== "codex" || name !== "personal") return "no-credit"
       personalReset = true
       return "reset"
     },
     accountUsagePlaces: async () => mockAccountUsage(Date.now()),
+    // A Mac in use whose banners show: asks stay here.
+    noticeRoute: async () => ({ to: "mac" as const, why: "touched" as const, idleSeconds: 4, banners: { authorization: "authorized" as const, alert: "enabled" as const, alertStyle: "banner" as const, focus: "off" as const } }),
     ...mockCloudMachine(emit),
     accountCooldowns: async (harness: string, name: string) => mockCooldowns.get(`${harness}:${name}`) ?? [],
     usageShown: async () => undefined,
@@ -2501,6 +2617,16 @@ export function installMockBridge() {
             { usedPercent: 81, windowMinutes: 10_080, resetsAt: now + 3 * day, scope: "Opus" },
           ],
           balances: [{ label: "Extra usage", remaining: 37.6, total: 50, unit: "usd" }],
+          // Claude's kinds: a 5-hour reset it takes only at a limit, a model's own, and a weekly one.
+          resetCredits: {
+            available: 4,
+            expiresAt: loadedAt + 9 * day,
+            options: [
+              { id: "session-gift", kind: "session", label: "5-hour reset", description: "Refills the 5-hour limit.", available: 2, expiresAt: loadedAt + 9 * day, atLimitOnly: true },
+              { id: "launch-opus", kind: "model", scope: "Opus", label: "Opus reset", description: "Refills the Opus limit and gives back what it used of the week. It doesn't reset the whole week.", available: 1, expiresAt: loadedAt + 80 * day },
+              { id: "weekly-gift", kind: "weekly", label: "Weekly reset", description: "Refills the weekly limit.", available: 1, expiresAt: null },
+            ],
+          },
         },
         "claude:account-team": {
           status: "ok",
@@ -2524,7 +2650,7 @@ export function installMockBridge() {
           status: "ok",
           plan: "pro",
           windows: [{ usedPercent: 23, windowMinutes: 10_080, resetsAt: now + 4 * day }],
-          balances: [{ label: "Credits", remaining: 62_494, unit: "credits" }],
+          balances: [{ label: "Credits", remaining: 62_494, unit: "credits", prepaid: true }],
         },
         "codex:personal": personalReset
           ? {
@@ -2543,7 +2669,11 @@ export function installMockBridge() {
                 { usedPercent: 34, windowMinutes: 300, resetsAt: loadedAt + 48 * 60_000 },
                 { usedPercent: 92, windowMinutes: 10_080, resetsAt: loadedAt + 1.5 * day },
               ],
-              resetCredits: { available: 2, expiresAt: loadedAt + 22 * day },
+              resetCredits: {
+                available: 2,
+                expiresAt: loadedAt + 22 * day,
+                options: [{ id: "RateLimitResetCredit_mock", kind: "full", label: "Full reset", description: "Thanks for using Codex! You've been granted one free rate limit reset.", available: 2, expiresAt: loadedAt + 22 * day }],
+              },
             },
         "cursor:default": {
           status: "ok",
@@ -2767,7 +2897,7 @@ export function installMockBridge() {
         const device = listed?.devices.find((each) => each.id === options.device)
         if (!device) throw new Error("That device isn't on your account.")
         mockDeviceStarts.push({ device: device.id, harness, cwd, worktree: options.worktree === true, cloud: options.cloud !== undefined, tuning: options.tuning, ...(options.account && { account: options.account }) })
-        const folder = device.kind === "runtime" ? `/home/ada/projects/${cwd.split("/").filter(Boolean).at(-1) ?? "project"}` : cwd
+        const folder = !options.listedProject && device.kind === "runtime" ? `/home/ada/projects/${cwd.split("/").filter(Boolean).at(-1) ?? "project"}` : cwd
         const there: LiveSnapshot = { ...snapshot, session: { ...snapshot.session, cwd: folder }, elsewhere: device.name, elsewhereKind: device.kind }
         acpSessions.set(session.id, there.session)
         liveSnapshots.set(session.id, there)
@@ -3151,6 +3281,10 @@ export function installMockBridge() {
       truncated: false,
     }),
     liveAttach: async () => null,
+    remoteFin: async (parent: string, thread: string) => {
+      const fin = parent === APEX_CONVERSATION && remoteApex && apexSummaries().find((summary) => summary.threadId === thread && summary.parent)
+      return fin ? { ...fin, elsewhere: "Studio Mac", elsewhereKind: "desktop" } : null
+    },
     liveSnapshot: async (id: string) => liveSnapshots.get(id) ?? null,
     // `?prompt-suggestion`: the host's answer to a window asking for a turn's next prompt, said in a batch as it is.
     liveSuggest: async (id: string) => {
@@ -3169,6 +3303,7 @@ export function installMockBridge() {
         ? mockClaudeBreakdown(session.usage.used, session.usage.size)
         : null
     },
+    modelTrace: async (target, turn) => mockModelTrace("live" in target ? liveSnapshots.get(target.live)?.session.harness : undefined, turn.words ?? ""),
     liveRead: async (id: string, input: LiveHistoryRead) => {
       const snapshot = await window.mako!.liveSnapshot(id)
       const value = snapshot && streamsScene ? presentedRead(snapshot, input) : snapshot
@@ -3181,6 +3316,8 @@ export function installMockBridge() {
       if (!snapshot) throw new Error("Mock session is closed")
       return snapshot
     },
+    preparePromptFiles: async (_id, files) => files,
+    cancelPromptFiles: async () => undefined,
     livePrompt: async (
       id: string,
       requestId: string,
@@ -3278,6 +3415,14 @@ export function installMockBridge() {
       const gone = mockFolderGone(text, snapshot.session.cwd)
       if (gone) {
         const waiting: LiveRequest = { id: requestId, text, attachments, status: "held", folder: gone }
+        emitRequests(id, { ...snapshot, session: { ...snapshot.session, status: "ready", connection: "hibernated" }, revision: snapshot.revision + 1, requests: [...snapshot.requests, waiting] })
+        return waiting
+      }
+      // "the keychain is locked": the sign-in's read finds this Mac's keychain locked or held by a dialog, as the host's
+      // does, and the message waits and goes by itself once it reads (`RetryCause` "keychain").
+      if (/the keychain is locked/i.test(text)) {
+        const at = Date.now()
+        const waiting: LiveRequest = { id: requestId, text, attachments, status: "held", retry: { at: at + 60_000, attempt: 3, since: at - 2 * 60_000, cause: "keychain", reason: "This Mac's keychain didn't answer for this login (it timed out): it's locked, or a keychain dialog is open. Mako tries again by itself." } }
         emitRequests(id, { ...snapshot, session: { ...snapshot.session, status: "ready", connection: "hibernated" }, revision: snapshot.revision + 1, requests: [...snapshot.requests, waiting] })
         return waiting
       }
@@ -3545,38 +3690,15 @@ export function installMockBridge() {
       emit({ type: "live-batch", batch: { id, revision: next.revision, updates: [], turnWait: null } })
       return true
     },
-    liveCancel: async (id: string) => {
-      const session = acpSessions.get(id)
-      if (!session) return
-      const next: LiveSessionState = {
-        ...session,
-        status: "ready",
-        lastStop: "canceled",
-        backgroundTasks: 0,
-      }
-      acpSessions.set(id, next)
+    liveCancel: cancelLive,
+    liveCancelRequest: async (id: string, expected: string | null) => {
       const snapshot = liveSnapshots.get(id)
-      if (snapshot) {
-        const waiting = snapshot.requests.find((request) => request.status === "queued" && request.accountSwitch)
-        const requests = snapshot.requests.filter((request) => request !== waiting)
-        const updated = {
-          ...snapshot,
-          session: next,
-          permissions: [],
-          requests,
-          revision: snapshot.revision + 1,
-        }
-        liveSnapshots.set(id, updated)
-        emit({
-          type: "live-batch",
-          batch: { id, revision: updated.revision, session: next, permissions: [], updates: [], requests },
-        })
-        // Stopping the background work frees the session; the waiting message switches it and sends.
-        if (waiting) {
-          await new Promise((resolve) => setTimeout(resolve, 600))
-          await window.mako!.livePrompt(id, waiting.id, waiting.text, waiting.attachments)
-        }
-      }
+      if (!snapshot || !acpSessions.has(id)) return false
+      const running = snapshot.requests.filter(request => request.status === "dispatching")
+      if (expected === null ? running.length > 0 || snapshot.session.status === "running" || snapshot.session.status === "starting"
+        : !expected.trim() || running.length !== 1 || running[0]?.id !== expected) return false
+      await cancelLive(id)
+      return true
     },
     livePrewarm: async () => "unchanged" as const,
     launchPrewarm: async () => {},
@@ -3869,6 +3991,7 @@ export function installMockBridge() {
     }),
     quitClient: async () => {},
     reconnectHost: async () => {},
+    checkoutUpdate: async () => ({ kind: "idle" }),
     restartClient: async () => {},
     acknowledgeShutdown: async () => {},
     installationState: async () => ({
@@ -4027,11 +4150,12 @@ export function installMockBridge() {
     agentsThreadSpend: async (conversation: string) => (conversation === APEX_CONVERSATION ? apexThreadSpend() : null),
     agentsRedirect: async (_conversation: string, input: { to: string }) => ({ to: input.to, withdrawn: true, delivery: "turn" as const }),
     // As the host draws it: an event in the Apex's conversation, and no turn of the Apex's.
-    agentsDirect: async (conversation: string, input: AgentsDirectInput): Promise<AgentsDirected | AgentRefused> => {
+    agentsDirect: async (conversation: string, wire: AgentsDirectInput): Promise<AgentsDirected | AgentRefused> => {
+      const input = unwrapReviewedNote(wire)
       const snapshot = liveSnapshots.get(conversation)
       const agent = snapshot?.nativeAgents?.agents.find((each) => each.child?.thread === input.to)
       if (!snapshot || !agent?.child?.name) return { refused: "unknown-child", why: "That isn't one of this Thread's Fins." }
-      const direct = { to: agent.child.name, fin: agent.child.thread, request: input.request, received: crypto.randomUUID(), delivery: "turn" as const, at: Date.now() }
+      const direct = { exchange: input.exchange, to: agent.child.name, fin: agent.child.thread, request: input.request, received: crypto.randomUUID(), delivery: "turn" as const, at: Date.now() }
       if (!snapshot.blocks.some((block) => block.type === "event" && block.direct?.request === input.request)) {
         const event = { kind: "event" as const, label: `You wrote to ${direct.to} directly`, body: input.text, direct }
         const next = { ...snapshot, revision: snapshot.revision + 1, blocks: [...snapshot.blocks, { type: "event" as const, label: event.label, body: event.body, direct }] }
@@ -4109,7 +4233,8 @@ export function installMockBridge() {
       return true
     },
     // As the host answers it: the Fin goes on, and its entry says so in the Apex's next batch.
-    agentsRespond: async (conversation: string, input: AgentsRespondInput): Promise<AgentsAnswered | AgentRefused> => {
+    agentsRespond: async (conversation: string, wire: AgentsRespondInput): Promise<AgentsAnswered | AgentRefused> => {
+      const input = unwrapReviewed(wire)
       respondCalls.push({ conversation, ...input })
       const snapshot = liveSnapshots.get(conversation)
       const agent = snapshot?.nativeAgents?.agents.find((each) => each.child?.thread === input.fin)
@@ -4125,15 +4250,35 @@ export function installMockBridge() {
         emit({ type: "live-batch", batch: JSON.parse(JSON.stringify({ id: conversation, revision: next.revision, updates: [], nativeAgents })) })
         return { answered: "person", child: agent.child.thread, name: agent.child.name ?? agent.title }
       }
+      if (input.staged && input.ask === "report:swipe:372" && new URLSearchParams(location.search).has("decisionConflict"))
+        return { refused: "conflict", why: "This question was answered on another device." }
+      if (agent.child.questions?.some(q => q.ask.id === input.ask)) {
+        const child = { ...agent.child, questions: agent.child.questions.filter(q => q.ask.id !== input.ask) }
+        const nativeAgents = { ...snapshot.nativeAgents, agents: snapshot.nativeAgents.agents.map(each => each === agent ? { ...agent, child } : each) }
+        const next = { ...snapshot, revision: snapshot.revision + 1, nativeAgents }
+        liveSnapshots.set(conversation, next)
+        emit({ type: "live-batch", batch: { id: conversation, revision: next.revision, updates: [], nativeAgents } })
+        return { answered: "report", child: child.thread, name: child.name ?? agent.title, ask: input.ask, delivery: "turn" }
+      }
       if (!open?.ask || open.ask.id !== input.ask) return { refused: "conflict", why: `${agent.child.name ?? agent.title} no longer waits on that: it was answered.` }
       const picked = input.option === undefined ? input.answer : open.ask.options?.[input.option]?.label
       const going: ChildState = { kind: "working", step: "Read your answer", ...(open.ask.kind === "report" && picked && { answered: { by: "person" as const, answer: picked } }) }
       const moved: NativeAgent = { ...agent, state: { kind: "working" }, child: { ...agent.child, state: going } }
-      const nativeAgents = { ...snapshot.nativeAgents, agents: snapshot.nativeAgents.agents.map((each) => (each === agent ? moved : each)) }
+      // The decisions scene models a host that delivered this exact selection. Typing "Plain" is a different answer.
+      const decidedTone = input.ask === "report:push-wording:tone" && new URLSearchParams(location.search).get("fins") === "decisions"
+      const agents = snapshot.nativeAgents.agents.map((each): NativeAgent => {
+        if (each === agent) return moved
+        if (!decidedTone || each.child?.name !== "haptics" || each.child.state?.kind !== "queued") return each
+        const state: ChildState = input.option === 0
+          ? { kind: "starting", step: "launching" }
+          : { kind: "queued", ahead: 0, reason: "tree-running", refused: "A different choice answered the question. Review the result." }
+        return { ...each, child: { ...each.child, state } }
+      })
+      const nativeAgents = { ...snapshot.nativeAgents, agents }
       const next = { ...snapshot, revision: snapshot.revision + 1, nativeAgents }
       liveSnapshots.set(conversation, next)
       emit({ type: "live-batch", batch: JSON.parse(JSON.stringify({ id: conversation, revision: next.revision, updates: [], nativeAgents })) })
-      return { child: agent.child.thread, name: agent.child.name ?? agent.title, answered: open.ask.kind, ...(open.ask.kind === "report" && { delivery: "turn" as const }) }
+      return { child: agent.child.thread, name: agent.child.name ?? agent.title, answered: open.ask.kind, ...(open.ask.kind === "report" && { delivery: "turn" as const, ask: input.ask }) }
     },
     nativeRouting: async () => [
       { harness: "claude", state: "control", via: "The PreToolUse callback Mako registers denies a routed `Agent` or `Workflow` call with a message naming `agents_start`.", verified: { version: "2.1.314", how: "test:native-routing-live" }, installed: "2.1.314" },
@@ -4149,6 +4294,13 @@ export function installMockBridge() {
       return { ...mockTelemetry }
     },
     // Where the fixture's project moved to, for the way back and for a message waiting on its folder alike.
+    savedWorktree: async () => null,
+    projectSync: async (_scope, enabled) => enabled ?? true,
+    projectHints: async () => [],
+    projectLink: async () => null,
+    projectHere: async (_request, approved) => approved ? { folder: "/Users/someone/store" } : { preview: {
+      device: "d1", github: true, repositories: ["api", "web"].map(path => ({ path, remote: `https://github.com/example/store-${path}` })),
+    } },
     pickFolder: async () => (mockReturnScene.value === "project-gone" || [...liveSnapshots.values()].some((snapshot) => snapshot.requests.some((request) => request.folder)) ? MOCK_MOVED_PROJECT : null),
     ...projects,
     externalEditors: async () => [
@@ -4686,6 +4838,7 @@ const MOCK_FAILURES = new Map<ProviderFailureKind, string>([
   ["missing-folder", "/Users/you/mako-feature no longer exists. Open this in a folder that exists."],
   ["wrong-account", "This agent is signed in as sam@work.dev, not you@mako.dev, the account this session started with."],
   ["session-lost", "Session not found: 3f1c9a2e-5b7d-4e0a-9c11-2d4f6a8b0e13"],
+  ["keychain-denied", "This Mac's keychain refused this login (security exited 51). Send again, and when macOS asks, unlock the keychain or choose Always Allow."],
   ["unknown", "The agent ended the turn without a result."],
 ])
 
@@ -4711,7 +4864,7 @@ function mockFailure(text: string): { kind: ProviderFailureKind | "uncertain" | 
   const named = /^fail as ([a-z-]+)/i.exec(text.trim())?.[1]
   const kind = PROVIDER_FAILURE_KINDS.find((candidate) => candidate === named)
   if (!kind) return undefined
-  return { kind, error: MOCK_FAILURES.get(kind), started: /after it started/i.test(text), unsent: kind === "missing-folder" || kind === "wrong-account" || kind === "launch-failed" }
+  return { kind, error: MOCK_FAILURES.get(kind), started: /after it started/i.test(text), unsent: kind === "missing-folder" || kind === "wrong-account" || kind === "launch-failed" || kind === "keychain-denied" }
 }
 
 /** fseventsd as `?app=fseventsd` and `?app=fseventsd-restarted` read it, and healthy for every other scene. */

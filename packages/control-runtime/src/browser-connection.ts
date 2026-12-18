@@ -3,14 +3,28 @@ import type WebSocket from "ws"
 import { z } from "zod"
 import { BrowserFault } from "./contracts/browser-control.js"
 import { heavy } from "./heavy-packages.js"
-import type { JsonObject } from "./json.js"
+import type { JsonObject, JsonValue } from "./json.js"
 
-const object = z.lazy(() => z.record(z.string(), z.json()))
+// The socket just parsed this JSON. Walking a large accessibility tree through z.json() clones every node
+// before the observation schema reads it. Validate the parsed tree in place, keeping the same finite numbers
+// and omission of prototype keys. Only use this on fresh JSON.parse output owned by this connection.
+function validTree(value: JsonValue): boolean {
+  // JSON.parse accepts overflowing exponents (1e400) as infinities.
+  if (!(value instanceof Object)) return value !== Infinity && value !== -Infinity
+  if (Array.isArray(value)) return value.every(validTree)
+  for (const key of Object.keys(value)) {
+    if (!validTree(value[key]!)) return false
+    if (key === "__proto__") delete value[key]
+  }
+  return true
+}
+const parsed = z.lazy(() => z.custom<JsonValue>((value) => value !== undefined).refine(validTree))
+const object = z.lazy(() => z.record(z.string(), parsed))
 const messageSchema = z.lazy(() => z.object({
   id: z.number().int().optional(),
   sessionId: z.string().optional(),
   method: z.string().optional(),
-  params: z.json().optional(),
+  params: parsed.optional(),
   result: object.optional(),
   error: z.object({ code: z.number(), message: z.string() }).optional(),
 }))
@@ -38,11 +52,25 @@ export type BrowserStall = {
 const StallAnswerSchema = z.lazy(() => z.object({ restarted: z.boolean(), lastEventMsAgo: z.number().nullable(), tabExists: z.boolean().nullable() }))
 const STALL_DIAGNOSIS = "Mako.stallDiagnosis"
 
+/**
+ * Sees a mouse event before it is sent: `type` is the protocol's (`mouseMoved`, `mousePressed`, ...), `buttons` the
+ * buttons held. A promise holds the event until it settles.
+ */
+export type InputGate = (event: { x: number; y: number; type: string; buttons: number }) => Promise<void> | void
+
 /** Exactly one upstream connection. Requests are never retried or retargeted. */
 const mousePointSchema = z.lazy(() => z.object({
   x: z.number().finite(),
   y: z.number().finite(),
+  type: z.string().default(""),
+  buttons: z.number().default(0),
 }))
+
+/** The last authorization check and the point where a command leaves this connection. */
+export interface DispatchGuard {
+  check(): void | Promise<void>
+  sent?(): void
+}
 
 export class BrowserConnection {
   readonly generation = randomUUID()
@@ -81,6 +109,18 @@ export class BrowserConnection {
       this.inputListeners.delete(listener)
     }
   }
+  private readonly inputGates = new Map<string, InputGate>()
+  /**
+   * Has every mouse event for one page session pass `gate` first: what the live view uses to send the pointer ahead
+   * of the input and hold the input until the pointer gets there. One gate a session; a later one replaces it. The
+   * gate's wait never fails the input; a cancel during it leaves the input undispatched.
+   */
+  gateInput(sessionId: string, gate: InputGate): () => void {
+    this.inputGates.set(sessionId, gate)
+    return () => {
+      if (this.inputGates.get(sessionId) === gate) this.inputGates.delete(sessionId)
+    }
+  }
   private readonly socket: WebSocket
   private constructor(socket: WebSocket) {
     this.socket = socket
@@ -117,14 +157,14 @@ export class BrowserConnection {
           value.result ?? {}
         )
       } else if (value.method) {
-        const params = object.safeParse(value.params)
+        const params = value.params
         const event = {
           cursor: ++this.eventSequence,
           sessionId: value.sessionId,
           method: value.method,
-          params: params.success
-            ? params.data
-            : { value: value.params ?? null },
+          params: params instanceof Object && !Array.isArray(params)
+            ? params
+            : { value: params ?? null },
         }
         for (const listener of this.listeners) listener(event)
       }
@@ -232,7 +272,39 @@ export class BrowserConnection {
     method: string,
     params: JsonObject,
     signal: AbortSignal,
-    sessionId?: string
+    sessionId?: string,
+    guard?: DispatchGuard
+  ): Promise<JsonObject> {
+    // A viewer may hold the pointer. Check the actual destination after that wait.
+    const dispatch = () => this.dispatch(method, params, signal, sessionId, guard?.sent)
+    const ready = () => {
+      try {
+        const checking = guard?.check()
+        return checking ? checking.then(dispatch) : dispatch()
+      } catch (error) {
+        return Promise.reject(error)
+      }
+    }
+    const gate = method === "Input.dispatchMouseEvent" && sessionId !== undefined ? this.inputGates.get(sessionId) : undefined
+    const point = gate ? mousePointSchema.safeParse(params) : undefined
+    if (gate && point?.success) {
+      let wait: Promise<void> | void
+      try {
+        wait = gate(point.data)
+      } catch {
+        wait = undefined
+      }
+      if (wait) return wait.catch(() => {}).then(ready)
+    }
+    return ready()
+  }
+
+  private dispatch(
+    method: string,
+    params: JsonObject,
+    signal: AbortSignal,
+    sessionId?: string,
+    sent?: () => void
   ): Promise<JsonObject> {
     if (signal.aborted || this.socket.readyState !== this.socket.OPEN)
       return Promise.reject(
@@ -293,6 +365,7 @@ export class BrowserConnection {
             )
         }
       )
+      sent?.()
       // Cursor events describe dispatched input, not UI completion. A modal
       // may delay the CDP reply until the agent answers it.
       const point =

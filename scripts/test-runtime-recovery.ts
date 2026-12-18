@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import { isHostChannel } from "@mako/host/contracts/host-call-inputs"
-import { HostCallTimeoutError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
+import { CLOUD_RECONNECTING_MESSAGE, CLOUD_CALL_UNCONFIRMED_MESSAGE, HostCallTimeoutError, OwnerUnavailableError, RuntimeDisconnectedError, hostInterruption } from "@mako/host/contracts/host-connection"
 import { invokeWithRecovery, type RecoveryLink } from "@mako/host/contracts/host-call-recovery"
 import { hostCallReplay, readOnlyHostCalls, replayableHostCalls } from "@mako/host/contracts/host-call-policy"
-import { RuntimeCallSchema } from "@mako/host/contracts/runtime"
+import { RuntimeCallSchema, runtimeFailure, runtimeFailureError } from "@mako/host/contracts/runtime"
 import { HOST_CALL_UNCONFIRMED_MESSAGE, HOST_RECONNECTING_MESSAGE, isHostReconnectingError } from "@mako/host/contracts/host-connection"
 import { daemonIsForeign } from "@mako/host/threads/daemon-vintage"
 import { PROTOCOL_VERSION } from "@mako/sessions"
@@ -24,11 +24,11 @@ async function rejection<T>(promise: Promise<T>): Promise<Error> {
 // repeated blindly.
 for (const channel of readOnlyHostCalls) assert.ok(isHostChannel(channel), `${channel} is not a host channel`)
 for (const channel of replayableHostCalls) assert.ok(isHostChannel(channel), `${channel} is not a host channel`)
-for (const mutation of ["mako:git-stage", "mako:git-commit", "mako:git-push", "mako:prompt", "mako:set-cwd", "mako:lifecycle-command", "mako:install-update", "mako:thread-run", "mako:terminal-write"]) {
+for (const mutation of ["mako:preference-set", "mako:preference-offer", "mako:harness-order", "mako:fin-default-choose", "mako:fin-policy-save", "mako:fin-role-rules-save", "mako:fin-ceiling-set", "mako:fin-on-run-out", "mako:git-stage", "mako:git-commit", "mako:git-push", "mako:prompt", "mako:set-cwd", "mako:lifecycle-command", "mako:install-update", "mako:thread-run", "mako:terminal-write", "mako:live-cancel", "mako:live-cancel-request", "mako:live-stop-agent"]) {
   assert.ok(!readOnlyHostCalls.has(mutation), `${mutation} must never be repeated blindly`)
   assert.equal(hostCallReplay(mutation), "never")
 }
-for (const settled of ["mako:live-prompt", "mako:live-start", "mako:live-transfer", "mako:live-fork", "mako:native-submit", "mako:live-cancel", "mako:thread-remember-mode"])
+for (const settled of ["mako:live-prompt", "mako:live-start", "mako:live-transfer", "mako:live-fork", "mako:native-submit", "mako:thread-remember-mode"])
   assert.equal(hostCallReplay(settled), "replay", `${settled} is settled by its id`)
 assert.equal(hostCallReplay("mako:git-status"), "read")
 assert.ok(readOnlyHostCalls.has("mako:git-status"))
@@ -39,7 +39,7 @@ assert.ok(!readOnlyHostCalls.has("mako:live-prompt"))
 {
   const { value, calls } = link(10)
   const attempts: number[] = []
-  const result = await invokeWithRecovery("mako:live-prompt", async (attempt) => {
+  const result = await invokeWithRecovery("mako:live-fork", async (attempt) => {
     attempts.push(attempt)
     if (attempt === 1) throw new RuntimeDisconnectedError(true)
     return { accepted: true }
@@ -80,11 +80,14 @@ function link(reconnectAfterMs: number | null) {
   assert.deepEqual(calls, ["dropped:500"])
 }
 
-// A mutation is never repeated; the caller hears that its outcome is unknown.
-{
+// A lost reply leaves these writes uncertain. Repeating one could reach a different account or owner.
+for (const channel of [
+  "mako:project-variables-write", "mako:variables-put", "mako:project-variables-remove", "mako:project-variables-here",
+  "mako:preference-set", "mako:preference-offer", "mako:live-transfer", "mako:live-edit-queued", "mako:git-commit", "mako:agents-respond", "mako:agents-direct",
+]) {
   const { value, calls } = link(10)
   let attempts = 0
-  const failure = await rejection(invokeWithRecovery("mako:git-commit", async () => {
+  const failure = await rejection(invokeWithRecovery(channel, async () => {
     attempts += 1
     throw new RuntimeDisconnectedError(true)
   }, value, 500))
@@ -165,5 +168,23 @@ console.log("Runtime recovery: reads and id-settled mutations repeat after recon
     throw new Error("Owner lookup failed after reconnect")
   }, value))
   assert.ok(error instanceof RuntimeDisconnectedError && error.unconfirmed,
-    "a generic retry failure preserves the first mutation's unknown outcome")
+    "a lost delivery stays uncertain")
+  assert.equal(attempts, 1)
+}
+
+for (const unconfirmed of [true, false]) {
+  const cloud = new RuntimeDisconnectedError(unconfirmed, "thread", unconfirmed ? CLOUD_CALL_UNCONFIRMED_MESSAGE : CLOUD_RECONNECTING_MESSAGE)
+  const failure = runtimeFailure(cloud)
+  assert.notEqual(failure.code, "owner-unavailable")
+  for (const error of [runtimeFailureError(failure), runtimeFailureError({ ...failure, code: "owner-unavailable" })]) {
+    assert.ok(error instanceof RuntimeDisconnectedError && !(error instanceof OwnerUnavailableError))
+    assert.deepEqual(hostInterruption(error), { interruption: "cloud", unconfirmed })
+    const { value, calls } = link(1)
+    const read = await rejection(invokeWithRecovery("mako:live-read", async () => { throw error }, value))
+    assert.deepEqual(hostInterruption(read), { interruption: "cloud", unconfirmed: false })
+    assert.deepEqual(calls, [])
+  }
+  const owner = runtimeFailureError(runtimeFailure(new OwnerUnavailableError(unconfirmed)))
+  assert.ok(owner instanceof OwnerUnavailableError && owner.unconfirmed === unconfirmed)
+  assert.equal(hostInterruption(new Error("a provider said " + cloud.message)), undefined)
 }

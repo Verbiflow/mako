@@ -13,7 +13,7 @@ import type { RecordWriterRule, WriterEvidence } from "../record-writers.js"
 import type { WriterEvidenceLookups } from "../record-evidence.js"
 import type { Entry, Harness, Thread, ThreadRef, ThreadTail } from "../format.js"
 import type { FollowStart, ResumePoint } from "../jsonl.js"
-import type { RecordFork, RecordRoot, SessionRecords } from "../harness-records.js"
+import type { ColdProof, WarmProof, RecordFork, RecordRoot, SessionRecords } from "../harness-records.js"
 import type { ChildTranscript } from "../children.js"
 
 /**
@@ -107,6 +107,17 @@ export interface SessionProvider {
    * or transcript reads are needed when these files are unchanged. */
   observationPaths?(path: string): string[]
 
+  /** When a standalone file has shared auxiliary files, identify all their
+   * evidence for this record alone. Undefined keeps the full file stamps.
+   * Called before asynchronous reads and again with the observed file at
+   * the final check. Use a fresh indexed lookup independent of reader caches
+   * or open connections. Throw on conflicting evidence. */
+  reviewSidecarRevision?(ref: ThreadRef, file?: NativeFile): string | undefined
+
+  /** The one other spelling of an indexed record after an in-place encoding
+   * change. Review must independently verify the index and the file's absence. */
+  reviewAlternate?(path: string): string | undefined
+
   /**
    * True when `updatedAt` comes from what the provider reads — the newest
    * message's own timestamp — never from the file's mtime. Claude Code appends
@@ -185,6 +196,10 @@ export interface SessionProvider {
    * no session of this store.
    */
   records(path: string): Promise<SessionRecords | null>
+  /** True only once the provider has safely removed the verified records. Throw on an unknown outcome. */
+  retireCold?(proof: ColdProof): Promise<boolean>
+  /** Restore providers that must recreate their own indexes before discovery. */
+  warmCold?(proof: WarmProof): Promise<boolean>
 
   /**
    * Where this reader keeps each root its `records` name, by that name,

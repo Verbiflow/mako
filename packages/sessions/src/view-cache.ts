@@ -1,7 +1,8 @@
-import { constants } from "node:fs"
+import { constants, rmSync } from "node:fs"
 import { createHash, randomUUID } from "node:crypto"
-import { copyFile, mkdir, readdir, rename, rm, stat, utimes } from "node:fs/promises"
+import { copyFile, link, mkdir, readdir, rename, rm, stat, utimes } from "node:fs/promises"
 import { join } from "node:path"
+import { onWindows } from "./platform.js"
 import { makoUserRoot } from "./mako-root.js"
 import { DatabaseSync, type SQLOutputValue, type StatementSync } from "node:sqlite"
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib"
@@ -113,6 +114,8 @@ export interface ViewPage {
 }
 
 export interface SessionView {
+  /** Keep this snapshot open across asynchronous reads. Whole threads need no handle. */
+  retain?(): () => void
   readonly ref: Thread["ref"]
   readonly checkpoint?: number
   readonly unread?: Thread["unread"]
@@ -210,6 +213,10 @@ class WholeView extends ThreadView {
  */
 export class View implements SessionView {
   private statements = new Map<string, StatementSync>()
+  private readers = 0
+  private retired = false
+
+  get closed() { return this.retired }
 
   constructor(readonly meta: ViewMeta, private readonly db: DatabaseSync) {}
 
@@ -294,7 +301,17 @@ export class View implements SessionView {
     return thread
   }
 
+  /** Eviction unlists the snapshot immediately. Only the readers already using it delay closing SQLite. */
+  retain(): () => void {
+    this.readers++
+    return () => {
+      if (--this.readers === 0 && this.retired) this.close()
+    }
+  }
+
   close(): void {
+    this.retired = true
+    if (this.readers) return
     this.statements.clear()
     if (this.db.isOpen) this.db.close()
   }
@@ -385,14 +402,65 @@ function newerView(db: DatabaseSync): boolean {
   }
 }
 
-/** Whether the view file at `file` is a newer Mako's (`newerView`); false when there's none or it can't be read. */
-function newerViewFile(file: string): boolean {
+/**
+ * Windows locks the name SQLite opens against replacement. Each reader opens a private hard link to the finished
+ * database, so a writer can still rename a new view into place and this reader can finish paging the old one.
+ * Views never change in place. A link left by a crash goes with the cache's other temporary files.
+ */
+class ViewReader extends DatabaseSync {
+  private constructor(file: string, private readonly snapshot?: string) {
+    super(snapshot ?? file, { readOnly: true })
+  }
+
+  static async forFile(file: string): Promise<ViewReader> {
+    if (!onWindows()) return new ViewReader(file)
+    const snapshot = `${file}.${randomUUID()}.tmp`
+    try {
+      await link(file, snapshot)
+    } catch (error) {
+      if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "EEXIST")) throw error
+      // Some volumes cannot make hard links. Keep the same private name and copy off the daemon's event loop.
+      await copyFile(file, snapshot, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE)
+    }
+    try {
+      return new ViewReader(file, snapshot)
+    } catch (error) {
+      discardSnapshot(snapshot)
+      throw error
+    }
+  }
+
+  override close(): void {
+    try {
+      super.close()
+    } catch {
+      // A read-only handle has no pending writes. Other readers must still be closed.
+    }
+    if (this.snapshot) discardSnapshot(this.snapshot)
+  }
+}
+
+/** The next sweep can remove a leftover. Cleanup must never replace a read or publication error. */
+function discardSnapshot(path: string): void {
+  try {
+    rmSync(path, { force: true })
+  } catch {
+    // The file can still be locked on Windows.
+  }
+}
+
+async function discardFile(path: string): Promise<boolean> {
+  return rm(path, { force: true }).then(() => true, () => false)
+}
+
+/** Leave a newer build's view alone. Where we can't open a reader to check, keep our decode in memory. */
+async function newerViewFile(file: string): Promise<boolean> {
   let db: DatabaseSync | undefined
   try {
-    db = new DatabaseSync(file, { readOnly: true })
+    db = await ViewReader.forFile(file)
     return newerView(db)
-  } catch {
-    return false
+  } catch (error) {
+    return onWindows() && !(error instanceof Error && "code" in error && error.code === "ENOENT")
   } finally {
     db?.close()
   }
@@ -463,8 +531,8 @@ function memoryBytes(db: DatabaseSync): number {
  */
 export class ViewCache {
   private writes: Promise<void> = Promise.resolve()
-  /** Views open for reading, by session path, with the file each was opened from; newest use last. */
-  private open = new Map<string, { view: View; ino: number }>()
+  /** Readers by path and file identity. A replacement can leave the previous reader in use until it ages out. */
+  private open = new Map<string, View>()
   /** A catalog without a folder keeps its views here, newest use last. */
   private memory = new Map<string, { view: View | WholeView; bytes: number }>()
 
@@ -482,14 +550,11 @@ export class ViewCache {
     const view = await this.opened(path)
     if (!view) return null
     if (!sameStamp(view.meta, stamp) || (current && view.meta.translator !== this.translator(view.meta.ref.harness))) return null
-    const open = this.open.get(path)
-    if (open) {
-      this.open.delete(path)
-      this.open.set(path, open)
-    }
     if (this.folder) {
       const now = new Date()
+      // An unrelated read can evict this view while the access time is being written.
       await utimes(this.file(path), now, now).catch(() => undefined)
+      if (view instanceof View && view.closed) return null
     } else {
       const held = this.memory.get(path)
       if (held) {
@@ -536,12 +601,13 @@ export class ViewCache {
   async continued(path: string, stamp: ViewStamp, read: (from: ResumePoint, after: string | undefined) => Promise<ThreadTail | null>): Promise<View | WholeView | null> {
     if (!this.folder) return null
     await this.writes
+    if (this.memory.has(path)) return null
     const previous = await this.opened(path)
     const from = previous?.meta.resume
     if (!previous || !from || previous.meta.translator !== this.translator(previous.meta.ref.harness) || stamp.bytes < previous.meta.bytes || sameStamp(previous.meta, stamp)) return null
     const started = performance.now()
     const tail = await read(from, from.entry > 0 ? previous.at(from.entry - 1)?.id : undefined)
-    if (!tail || previous.holdsBefore(tail.entries, from.entry)) return null
+    if (!tail || (previous instanceof View && previous.closed) || previous.holdsBefore(tail.entries, from.entry)) return null
     const ms = performance.now() - started
     const meta: Omit<ViewMeta, "total" | "chars"> = {
       format: FORMAT, path, bytes: stamp.bytes, mtimeMs: stamp.mtimeMs, translator: previous.meta.translator, decodeMs: previous.meta.decodeMs, at: Date.now(), ref: tail.ref,
@@ -573,7 +639,7 @@ export class ViewCache {
     for (const file of await this.files()) {
       let db: DatabaseSync | undefined
       try {
-        db = new DatabaseSync(file.path, { readOnly: true })
+        db = await ViewReader.forFile(file.path)
         const meta = readMeta(db)
         if (meta) views.push({ ...meta, file: file.path, size: file.size, usedAt: file.usedAt })
       } catch {
@@ -612,7 +678,7 @@ export class ViewCache {
 
   /** Closes every view held open. */
   close(): void {
-    for (const { view } of this.open.values()) view.close()
+    for (const view of this.open.values()) view.close()
     this.open.clear()
     for (const held of this.memory.values()) held.view.close()
     this.memory.clear()
@@ -624,45 +690,62 @@ export class ViewCache {
     if (held) return held.view
     if (!this.folder) return null
     const file = this.file(path)
-    const info = await stat(file).catch(() => null)
-    const open = this.open.get(path)
-    // A view written again is a new file: the one open is of what was there.
-    if (open && info?.ino === open.ino) return open.view
-    if (open) this.forget(path)
+    const info = await stat(file, { bigint: true }).catch(() => null)
     if (!info) return null
+    const key = `${path}\0${info.ino}`
+    const open = this.open.get(key)
+    if (open) {
+      this.open.delete(key)
+      this.open.set(key, open)
+      return open
+    }
     let db: DatabaseSync
     try {
-      db = new DatabaseSync(file, { readOnly: true })
+      db = await ViewReader.forFile(file)
     } catch {
       return null
+    }
+    // Another request can finish opening this same view while Windows makes the snapshot.
+    const opened = this.open.get(key)
+    if (opened) {
+      db.close()
+      return opened
     }
     const meta = readMeta(db)
     if (!meta || meta.path !== path) {
       const newer = newerView(db)
       db.close()
-      if (!newer) await rm(file, { force: true })
+      if (!newer) await discardFile(file)
       return null
     }
     const view = new View(meta, db)
-    this.open.set(path, { view, ino: info.ino })
+    this.open.set(key, view)
     while (this.open.size > OPEN_VIEWS) {
       const [oldest] = this.open.keys()
       if (oldest === undefined) break
-      this.forget(oldest)
+      this.open.get(oldest)?.close()
+      this.open.delete(oldest)
     }
     return view
   }
 
   private forget(path: string): void {
-    this.open.get(path)?.view.close()
-    this.open.delete(path)
+    for (const [key, view] of this.open) {
+      if (view.meta.path !== path) continue
+      view.close()
+      this.open.delete(key)
+    }
+    this.forgetMemory(path)
+  }
+
+  private forgetMemory(path: string): void {
     this.memory.get(path)?.view.close()
     this.memory.delete(path)
   }
 
   private async writeNow(meta: Omit<ViewMeta, "total" | "chars">, thread: Thread): Promise<void> {
     this.noteUnread(meta, thread.entries)
-    if (!this.folder || newerViewFile(this.file(meta.path))) {
+    if (!this.folder || await newerViewFile(this.file(meta.path))) {
       const chars = thread.entries.reduce((sum, entry) => sum + entryChars(entry), 0)
       if (chars <= WHOLE_VIEW_CHARS) {
         this.forget(meta.path)
@@ -687,45 +770,40 @@ export class ViewCache {
       return
     }
     await mkdir(this.folder, { recursive: true })
-    const file = this.file(meta.path)
+    await this.publish(meta.path, "build", (db) => build(db, meta, thread))
+    await this.evict()
+  }
+
+  /** Only a completed, closed database replaces the published view. */
+  private async publish(path: string, mode: "build" | "extend", write: (db: DatabaseSync) => Steps<ViewMeta>): Promise<void> {
+    const file = this.file(path)
     const temporary = `${file}.${randomUUID()}.tmp`
     try {
+      if (mode === "extend") await copyFile(file, temporary, constants.COPYFILE_FICLONE)
       const db = new DatabaseSync(temporary)
       try {
         db.exec("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF")
-        await inSlices(build(db, meta, thread))
-      } finally {
-        db.close()
+        await inSlices(write(db))
+      } catch (error) {
+        try {
+          db.close()
+        } catch {
+          // Keep the original write error.
+        }
+        throw error
       }
+      db.close()
       await rename(temporary, file)
     } catch (error) {
-      await rm(temporary, { force: true })
+      await discardFile(temporary)
       throw error
     }
-    this.forget(meta.path)
-    await this.evict()
+    this.forgetMemory(path)
   }
 
   /** `continued`'s write: a copy of the view's file with the entries from `from` on replaced, put in its place. */
   private async continueNow(kept: ViewMeta, meta: Omit<ViewMeta, "total" | "chars">, from: number, tail: ThreadTail): Promise<void> {
-    const file = this.file(meta.path)
-    const temporary = `${file}.${randomUUID()}.tmp`
-    try {
-      // A clone where the file system makes one, so the copy costs the pages it changes.
-      await copyFile(file, temporary, constants.COPYFILE_FICLONE)
-      const db = new DatabaseSync(temporary)
-      try {
-        db.exec("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF")
-        await inSlices(extend(db, meta, kept, from, tail))
-      } finally {
-        db.close()
-      }
-      await rename(temporary, file)
-    } catch (error) {
-      await rm(temporary, { force: true })
-      throw error
-    }
-    this.forget(meta.path)
+    await this.publish(meta.path, "extend", (db) => extend(db, meta, kept, from, tail))
     if (this.unread) {
       // The kept part's unread records and the tail's: what the view holds now, read from it.
       const view = await this.opened(meta.path)
@@ -749,8 +827,7 @@ export class ViewCache {
     let total = files.reduce((sum, file) => sum + file.size, 0)
     for (const file of files.sort((a, b) => a.usedAt - b.usedAt)) {
       if (total <= this.budget) return
-      await rm(file.path, { force: true })
-      total -= file.size
+      if (await discardFile(file.path)) total -= file.size
     }
   }
 
@@ -762,13 +839,13 @@ export class ViewCache {
     const files = await Promise.all(names.map(async (name) => {
       const path = join(folder, name)
       if (name.endsWith(LEGACY_EXTENSION)) {
-        await rm(path, { force: true })
+        await discardFile(path)
         return null
       }
       if (name.endsWith(".tmp")) {
-        // A write a crash cut short; one under way is younger than a minute.
+        // An open Windows reader can still lock a link with an old timestamp. A later sweep tries it again.
         const info = await stat(path).catch(() => null)
-        if (info && Date.now() - info.mtimeMs > 60_000) await rm(path, { force: true })
+        if (info && Date.now() - info.mtimeMs > 60_000) await discardFile(path)
         return null
       }
       if (!name.endsWith(EXTENSION)) return null

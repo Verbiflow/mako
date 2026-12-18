@@ -10,6 +10,22 @@ import { NO_NATIVE_EXCLUSION } from "../contracts/execution-context.js"
 import type { AcpEngine } from "./acp.js"
 import { approvalRoot, type HarnessContext, type ProviderHost } from "./host.js"
 
+
+/**
+ * What an ACP harness's model saw, where its source says nothing of its own: ACP carries the prompt, the replies and a
+ * usage reading, never the request the agent built.
+ */
+const ACP_MODEL_TRACE = {
+  kind: "unavailable",
+  reason: "ACP carries the prompt Mako sent, the agent's replies and a usage reading; it never shows the request the agent built for its model.",
+  unknowable: [
+    "The system prompt the agent sent its model, and where Mako's instructions sit in it.",
+    "The tools and parameters of each request.",
+    "A compaction's summary and how much it kept word for word.",
+    "Each response's model id and stop reason, beyond ACP's usage updates.",
+  ],
+} as const satisfies ProviderLiveDriver["modelTrace"]
+
 export const ACP_NATIVE_IDENTITY = {
   kind: "unavailable",
   reason: "ACP initialize/authentication reports methods, not the effective account identity. A verified native extension is required.",
@@ -22,8 +38,9 @@ export const ACP_NATIVE_IDENTITY = {
  */
 export function createAcpLiveDriver(
   source: ProviderAcpSource,
-  host: Pick<ProviderHost, "discovery" | "mcpSources">,
-  context: Pick<HarnessContext, "dataRoot" | "userRoot" | "appRoot" | "streams" | "writeHolds" | "commandGroups" | "projectTrust">
+  host: Pick<ProviderHost, "discovery" | "mcpSources"> & Partial<Pick<ProviderHost, "liveDrivers">>,
+  context: Pick<HarnessContext, "dataRoot" | "userRoot" | "appRoot" | "streams" | "writeHolds" | "commandGroups" | "projectTrust">,
+  serversVia: "session" | "launch" = "session"
 ): ProviderLiveDriver {
   let loading: Promise<AcpEngine> | undefined
   /** The conversations whose session took Mako's blocks into the agent's system prompt (`ProviderAcpSource.systemPrompt`). */
@@ -34,6 +51,8 @@ export function createAcpLiveDriver(
   const renewals = new Map<string, number>()
   const engine = () => (loading ??= import("./acp.js").then(({ createAcpEngine }) => createAcpEngine(source, {
     processes: host.discovery,
+    toolDelivery: host.liveDrivers?.toolDelivery,
+    serversVia,
     servesMcp: () => host.mcpSources.get(source.provider) !== undefined,
     appRoot: context.appRoot,
     approvalRoot: approvalRoot(context),
@@ -96,6 +115,7 @@ export function createAcpLiveDriver(
     questions: source.questions,
     fork: fork.kind === "native" ? { kind: fork.kind, point: fork.point, via: fork.via } : fork,
     contextBreakdown: { kind: "unavailable", reason: "ACP's `usage_update` carries the context used and its size, nothing itemized." },
+    modelTrace: source.modelTrace ?? ACP_MODEL_TRACE,
     resume: resume.kind === "native"
       ? { ...resume, locate: async (binding, cwd, env) => binding.nativeId ? resume.locate({ nativeId: binding.nativeId, cwd, env }) : undefined }
       : resume,
@@ -161,6 +181,7 @@ export function createAcpLiveDriver(
     // Grok's observer has no `stopOne`: its `_x.ai/task/kill` queues a turn that re-runs the stopped command.
     ...(stopsOneBackground && { stopNativeAgent: async (id: string, nativeId: string) => (await engine()).stopBackground(id, nativeId) }),
     close: async (id) => {
+      held.delete(id)
       trustedLate.delete(id)
       return (await engine()).close(id)
     },

@@ -31,7 +31,9 @@ export {
   pageElementLine,
   pageElementLines,
 } from "./projection.js"
+export { webBrowserCandidate } from "./discovery.js"
 export {
+  CONTROL_HELP_TOPICS,
   controlClient,
   controlSelector,
   ControlHandle,
@@ -64,6 +66,8 @@ export {
   ControlFault,
   ControlFaultSchema,
   controlFaultData,
+  controlRecovery,
+  type ControlRecovery,
   controlInput,
   controlInputMessage,
   type ControlFaultData,
@@ -93,3 +97,4 @@ export {
   type RecordingOptions,
   type RecordingReceipt,
 } from "./recording.js"
+export { ScratchCopy, ScratchEstimate, ScratchItem, ScratchList, ScratchPage, ScratchSelection } from "./scratch.js"

@@ -46,9 +46,10 @@ import type {
   AccountRemovalOutcome,
   AccountUsage,
   HarnessAccount,
+  ResetCreditOutcome,
   SelectedAccount,
 } from "../contracts/accounts.js"
-import { accountIdentity, sameLogin } from "../contracts/accounts.js"
+import { accountIdentity, sameLogin, selectionOf } from "../contracts/accounts.js"
 import type { MachineAccounts } from "./machine-accounts.js"
 import { clearLoginPending, loginPending, readOptionalFile, type AccountRoot } from "./accounts-common.js"
 import { childProcessEnv } from "../base/child-environment.js"
@@ -155,11 +156,6 @@ function capabilitySelection(root: AccountRoot, capability: ProviderAccountCapab
   return capability.mode === "selectable" ? root.readSelection(capability.provider) : Promise.resolve(null)
 }
 
-/** An account's name as a selection holds it: the CLI's own login is no selection. */
-function selectionOf(account: string): string | null {
-  return account === "default" ? null : account
-}
-
 function spentPercent(usage: AccountUsage): number | null {
   if (usage.status !== "ok") return null
   return bindingWindow(windowsAt(usage.windows, Date.now()))?.usedPercent ?? 0
@@ -176,6 +172,11 @@ function inUse(capability: ProviderAccountCapability | undefined, accounts: read
   const active = accounts.filter((account) => account.active)
   if (capability?.mode === "observed" && active.length > 1) return undefined
   return active[0] ?? (accounts.length === 1 ? accounts[0] : undefined)
+}
+
+/** An account a run can use now: its credentials are there, it isn't signed out, and it isn't being removed. */
+function usableAccount(account: HarnessAccount): boolean {
+  return !account.missing && !account.signedOut && !account.removing
 }
 
 export class HarnessAccounts {
@@ -229,11 +230,17 @@ export class HarnessAccounts {
     return accounts
   }
 
-  /** Whether `harness` has a sign-in here to run on: an active account that isn't missing, signed out or going. */
+  /** Whether `harness` has a sign-in here to run on: an active account it can use. */
   async signedIn(harness: string): Promise<boolean> {
     const capability = this.capabilities.get(harness)
     if (!capability) return false
-    return (await this.capabilityAccounts(capability)).some((account) => account.active && !account.missing && !account.signedOut && !account.removing)
+    return (await this.capabilityAccounts(capability)).some((account) => account.active && usableAccount(account))
+  }
+
+  /** A move can pin the CLI login even when another account is selected. */
+  async deviceAccountReady(harness: string, name: string): Promise<boolean> {
+    const capability = this.capabilities.get(harness)
+    return capability?.mode === "selectable" && (await this.capabilityAccounts(capability)).some((account) => account.name === name && usableAccount(account))
   }
 
   async catalog(): Promise<AccountCatalog> {
@@ -635,6 +642,7 @@ export class HarnessAccounts {
       const resolved = isApiKeyAccount(name) ? accountEnv : await this.routed(provider, accountEnv)
       const revision = options.trackCredential === false ? undefined : await capability.credentialRevision(store, env, this.revisions.holder(provider))
       if (before !== revision) throw new ExecutionAccountChanged("credentials")
+      if (capability.mode === "selectable") this.machine?.confirm(provider, pinned ?? null, capability.label)
       const launch: AccountLaunch = { env: resolved, account: capability.selectedAccount(selection, resolved), selection: capability.mode === "selectable"
         ? { kind: "selectable" as const, name: selection, ...(pinned !== undefined && { pinned: true as const }) }
         : { kind: "observed" as const }, credential: revision === undefined ? undefined : { name: store, revision } }
@@ -678,7 +686,7 @@ export class HarnessAccounts {
         continue
       }
       if (!await selected()) throw new ExecutionAccountChanged("selection")
-      if (!launch.credential) return
+      if (!launch.credential) break
       if (!capability || await capability.credentialRevision(launch.credential.name, launch.env, this.revisions.holder(provider)) !== launch.credential.revision)
         throw new ExecutionAccountChanged("credentials")
       if (!changing().length) break
@@ -686,6 +694,7 @@ export class HarnessAccounts {
     // Read again last: a switch another Mako on this root made while the revision was read must not let this input
     // out under the account switched away from.
     if (!await selected()) throw new ExecutionAccountChanged("selection")
+    if (capability) this.machine?.confirm(provider, wanted ?? null, capability.label)
   }
 
   /**
@@ -756,6 +765,22 @@ export class HarnessAccounts {
       hostWarn("accounts", "a limit's warning wasn't kept; it may come again", { harness: offer.harness, error: error instanceof Error ? error.message : String(error) })
     }
     return true
+  }
+
+  /** Whether the harness's accounts can spend a reset credit (`useResetCredit`). */
+  spendsResets(harness: string): boolean {
+    return this.capabilities.get(harness)?.useResetCredit !== undefined
+  }
+
+  /**
+   * Spend one of `name`'s reset credits (`AccountUsageReadings.useResetCredit`): `credit`, a reading's option, or the
+   * provider's next. One that reset the account, now or on an earlier try of the same attempt, gives it its room back:
+   * its cooldowns end and what waits on it goes at once (`AccountCooldowns.restored`), not at the limit's own reset.
+   */
+  async useResetCredit(harness: string, name: string, attempt: string, credit?: string): Promise<ResetCreditOutcome> {
+    const outcome = await this.usage.useResetCredit(harness, name, attempt, credit)
+    if (outcome === "reset" || outcome === "already-used") await this.cooldowns.restored(harness, name)
+    return outcome
   }
 
   /**

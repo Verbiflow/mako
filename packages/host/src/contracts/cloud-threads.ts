@@ -75,8 +75,8 @@ export function githubRepositoryUrl(remote: string): string | undefined {
  * nothing here changed yet; `pausing` while a handoff stops its running turn to take it along, the turn continuing
  * where the Thread lands; `handing-over` once this Mac released it and its machine takes it, when nothing runs it
  * anywhere; `resuming` once the cloud claimed it and its sessions resume there; `moved`. `kept-here` says why it
- * didn't move, with everything as it was; `unsettled` says the cloud's answer isn't known yet, and that it's asked
- * again: the Thread runs nowhere until it is.
+ * didn't move, with everything as it was. An `unsettled` move waits for the owner's answer. Its reason says
+ * whether this computer keeps checking or the move needs explicit recovery.
  */
 export type ThreadMoveStep =
   /**
@@ -94,7 +94,7 @@ export type ThreadMoveStep =
   | { kind: "handing-over" }
   | { kind: "resuming"; whileAway?: MoveWhileAway }
   /** Every conversation of the Thread that moved, each the cloud's now under its own id; `continued`: a turn the handoff paused goes on there. */
-  | { kind: "moved"; conversations: string[]; continued?: boolean; carried?: MoveCarried; whileAway?: MoveWhileAway }
+  | { kind: "moved"; conversations: string[]; deviceName?: string; fins?: FinMoveResult[]; continued?: boolean; carried?: MoveCarried; whileAway?: MoveWhileAway }
   /**
    * `continued`: a turn the handoff had paused goes on here. `tree`: its tree of agents keeps it (`treeCut`), which
    * no asking again changes: a window says the reason once, and offers no retry.
@@ -125,9 +125,12 @@ export type ThreadHandOff = { why: "asked" | "quit" | "sleep" | "shutdown"; rele
 /**
  * Where a move the person or an agent asked for goes when it isn't the cloud: another of the account's devices, by its
  * ID (`name` as the account lists it, for what's said). The Thread arrives there as that device's own, in its store and
- * on its sign-ins (docs/device-network.md).
+ * on its sign-ins (docs/device-network.md). A cloud selection names its quoted rate and has no device ID.
  */
-export type MoveTarget = { device: string; name?: string }
+export type MoveTarget = { device: string; name?: string; withFins?: string[] }
+export type CloudGroupTarget = { cloud: true; withFins: string[]; centsPerHour: number }
+export type ThreadMoveTarget = MoveTarget | CloudGroupTarget
+export type FinMoveResult = { name: string; at: "source" | "destination" | "unconfirmed"; reason?: string }
 
 /** Whether a handoff is this Mac going off: asleep or shut down, it can't carry on a turn it paused. */
 export function goesOff(handOff: Pick<ThreadHandOff, "why"> | undefined): boolean {
@@ -200,7 +203,7 @@ export type MovedDevice = { id: string; name?: string }
  * What `mako:thread-move` came to. `conversation`: the conversation that went, when it isn't the one asked (a Thread in
  * the main checkout whose harness forked onto its own branch).
  */
-export type ThreadMoveOutcome = { kind: "moved"; cloudThread: string; conversation?: string; device?: MovedDevice } | { kind: "released"; cloudThread: string; device?: MovedDevice } | { kind: "kept-here"; reason: string; tree?: TreeCut["kind"]; access?: MoveAccess } | { kind: "unsettled"; reason: string }
+export type ThreadMoveOutcome = { kind: "moved"; cloudThread: string; fins?: FinMoveResult[]; conversation?: string; device?: MovedDevice } | { kind: "released"; cloudThread: string; device?: MovedDevice } | { kind: "kept-here"; reason: string; tree?: TreeCut["kind"]; access?: MoveAccess } | { kind: "unsettled"; reason: string }
 
 /**
  * A move kept here because a cloud machine couldn't clone one of its repositories: which (`owner/name`), and the page of

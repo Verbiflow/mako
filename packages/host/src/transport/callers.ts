@@ -61,17 +61,27 @@ export function callerOf(args: readonly unknown[], client: string, socket: Socke
 export function callerWords(caller: Caller, channel: string): string {
   switch (caller.kind) {
     case "desk": return "desk"
-    case "session": return `session ${caller.session} ${caller.verified ? "verified" : "unverified"}`
-    case "apex": return `apex on device ${caller.device}`
-    case "device": return caller.client === "web" ? `web device ${caller.device}` : `${caller.client} ${caller.device}`
+    case "session": return caller.verified ? "session verified" : "session unverified"
+    case "apex": return "apex"
+    case "device": return caller.client === "web" ? "web" : caller.client === "desktop" ? "desktop" : "device"
     case "machine": return "cloud machine"
     // The account relays a public API key's run as its own call (`mako:api-run-*`).
     case "account": return channel.startsWith("mako:api-run-") ? "api key" : "account"
   }
 }
 
+/**
+ * Session context and decisions about the account that owns local work stay on this computer's desk.
+ */
+export const LOCAL_ONLY: ReadonlySet<string> = new Set(["mako:saved-worktree", "mako:project-sync", "mako:project-hints", "mako:project-link", "mako:project-here", "mako:model-trace", "mako:review-sessions", "mako:confirm-sessions", "mako:reading-settings"])
+
 /** Why `caller` may not make this call, or undefined to let it run. */
 export function callerRefusal(channel: string, caller: Caller, client: string): string | undefined {
+  if (LOCAL_ONLY.has(channel) && caller.kind !== "desk") {
+    if (channel === "mako:project-here") return "Only this computer’s desk can open a local copy of a project."
+    if (channel !== "mako:model-trace") return "Only this computer’s desk can review local Sessions."
+    return "What the model saw stays on the computer that runs the session: open this Thread in Mako there to read it."
+  }
   if (caller.kind !== "session" || caller.verified || client.startsWith(GATEWAY_CLIENT) || !LEAD_ONLY.has(channel)) return undefined
   return `This call names Session ${caller.session} (${SESSION_VARIABLE}) without its proof (${SESSION_PROOF_VARIABLE}), so it can't do what only that Session may do. Run it from that Thread's own tools or its shell, which carry both.`
 }

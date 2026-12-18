@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
-import { capturedPage, navigate } from "./lib/test-window.mjs"
+import { capturedPage, navigate, pressPoint } from "./lib/test-window.mjs"
 
 // Comments on picked lines, through the production file viewer, the Changes
 // panel's diff, its Review stream and a commit's diff in the center, with
@@ -20,12 +20,12 @@ if (process.versions.electron) {
     app.exit(1)
   })
 } else {
-  const { createServer } = await import("vite")
+  const { uiVite } = await import("./lib/ui-vite.mjs")
   const { default: electronPath } = await import("electron")
   const root = testScratch("mako-line-comments-")
   const out = process.env.MAKO_LINE_COMMENTS_OUT ?? root
   await mkdir(out, { recursive: true })
-  const server = await createServer({
+  const server = await uiVite({
     cacheDir: join(root, "cache"),
     // Other work in the checkout must not reload the fixture mid-run.
     server: { host: "127.0.0.1", port: 0, watch: null, hmr: false },
@@ -203,14 +203,19 @@ async function check() {
     console.log("Changes diff: new 12 to 15 with shift, and removed line 13 on the old side")
 
     // ---- Notes on the diff: each becomes a chip ------------------------------
-    const note = async (kind, line, body) => {
+    const openNote = async (kind, line) => {
+      await frames()
       const row = await inside(CHANGES, changeRow(kind, line))
       await mouse("mouseMoved", row, { button: "none" })
       await until(`(() => { const b = document.querySelector('[data-changes] button[aria-label="Comment on this line"]'); if (!b) return false; const r = b.getBoundingClientRect(); return Math.abs(r.y + r.height / 2 - ${row.y}) < 8 })()`, "the gutter offers a note on the hovered line")
-      const button = await evaluate("(() => { const r = document.querySelector('[data-changes] button[aria-label=\"Comment on this line\"]').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) } })()")
+      const button = await pressPoint(page, '[data-changes] button[aria-label="Comment on this line"]')
+      assert.ok(Math.abs(button.y - row.y) < 8, "the note button still belongs to the hovered line")
       await press(button)
       await until("Boolean(document.querySelector('[data-changes] textarea[placeholder=\"What is wrong with this line?\"]'))", "the note's field opens")
       assert.equal(await evaluate("document.querySelector('[data-line-comment]')"), null, "pressing the note button does not also pick the line")
+    }
+    const note = async (kind, line, body) => {
+      await openNote(kind, line)
       await type(body)
       await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 4 })
       await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 4 })
@@ -239,12 +244,95 @@ async function check() {
     console.log("Notes: three saved, one added from its own button, two from Add 2 notes to message")
 
     // ---- The Review stream ----------------------------------------------------------
-    await fixture("m.layout('review')")
+    await fixture("m.longReview()")
     await until("Boolean(document.querySelector('[data-review-stream] diffs-container')?.shadowRoot?.querySelector('[data-line-type=\"change-addition\"][data-column-number=\"30\"]'))", "the Review stream renders the diff")
     const STREAM = "[data-review-stream]"
-    await drag(await inside(STREAM, changeRow("change-addition", 29)), await inside(STREAM, changeRow("change-addition", 30)))
+    const editor = "[data-review-stream] textarea"
+    const scroller = "[...document.querySelectorAll('[data-review-stream] *')].find(node => node.scrollHeight > node.clientHeight + 4 && getComputedStyle(node).overflowY !== 'visible')"
+    const trip = async (selector) => {
+      await until(`(() => { const pane = ${scroller}; pane.scrollTop = pane.scrollHeight; return Boolean(document.querySelector('[data-review-file="src/state/row-79.ts"]')) })()`)
+      assert.equal(await evaluate(`Boolean(document.querySelector('${selector}'))`), false, "the source field actually unmounted")
+      await evaluate(`(${scroller}).scrollTop = 0`)
+      await until(`document.querySelector('${selector}')?.offsetHeight > 0`, "the first file and field return")
+      await frames()
+    }
+    await openNote("change-addition", 12)
+    await type("Keep this note")
+    await key("ArrowLeft", "ArrowLeft", 37)
+    await trip(editor)
+    assert.deepEqual(await evaluate(`(() => { const e = document.querySelector('${editor}'); return [e.value, e.selectionStart, e === document.activeElement] })()`), ["Keep this note", 13, true], "virtualization preserves the note, caret and focus")
+    await capture("returned-note.png")
+    await evaluate(`document.querySelector('[aria-label="Commit message"]').focus()`)
+    await trip(editor)
+    assert.equal(await evaluate("document.activeElement?.getAttribute('aria-label')"), "Commit message", "a returning note must not steal focus")
+    await fixture("m.layout('files')")
+    await until(`document.querySelector('[data-changes] textarea[placeholder="What is wrong with this line?"]')?.value === 'Keep this note'`, "the same note in Files")
+    await fixture("m.layout('review')")
+    await until(`document.querySelector('${editor}')?.value === 'Keep this note'`)
+    // Change the body under a draft on the same path, in the same checkout, at the same HEAD.
+    await evaluate(`(async () => {
+      const {store} = await import('/src/state/session.ts')
+      const base = store.get().git
+      const {gitDiff} = window.mako
+      window.changeVersion = (revised) => {
+        window.mako.gitDiff = async (path) => {
+          const file = await gitDiff(path)
+          if (revised && path === 'src/state/review.ts') await new Promise(resolve => { window.releaseBody = resolve })
+          if (revised) file.newFile.contents = file.newFile.contents.replace('value12 = twelve', 'value12 = changed')
+          return file
+        }
+        store.set({ git: { ...base, files: base.files.slice() } })
+      }
+      window.changeVersion(true)
+    })()`)
+    // The last body remains readable while a replacement is pending, but the previous Save must be gone.
+    await until("Boolean(window.releaseBody)", "the replacement read starts")
+    await frames()
+    assert.equal(await evaluate(`Boolean(document.querySelector('${editor}'))`), false, "no editor while the replacement is pending")
+    await evaluate("window.releaseBody()")
+    const line12 = `document.querySelector('[data-review-stream] diffs-container')?.shadowRoot?.querySelector('[data-line-type="change-addition"][data-line="12"]')?.textContent`
+    await until(`${line12} === 'const value12 = changed'`)
+    assert.equal(await evaluate(`Boolean(document.querySelector('${editor}'))`), false, "no draft or Save on a different revision")
+    await evaluate("window.changeVersion(false)")
+    await until(`${line12} === 'const value12 = twelve' && document.querySelector('${editor}')?.value === 'Keep this note'`)
+    await evaluate(`document.querySelector('${editor}').focus()`)
+    await key("Escape", "Escape", 27)
+    await until(`!document.querySelector('${editor}')`)
+    await openNote("change-addition", 12)
+    assert.equal(await evaluate(`document.querySelector('${editor}').value`), "", "Escape discards the note")
+    await type("Submitted after scrolling")
+    await trip(editor)
+    await evaluate(`document.querySelector('${editor}').parentElement.querySelector("button").click()`)
+    await until(`document.querySelector('[data-review-stream] [data-diff-comment] p')?.textContent === 'Submitted after scrolling'`)
+    await evaluate(`document.querySelector('[data-review-stream] [aria-label="Edit"]').click()`)
+    await until(`document.querySelector('${editor}')?.value === 'Submitted after scrolling'`)
+    await type(" and edited")
+    await trip(editor)
+    assert.equal(await evaluate(`document.querySelector('${editor}').value`), "Submitted after scrolling and edited")
+    // Another window removes the note. The edit can still be copied but cannot overwrite it.
+    await fixture("window.beforeRemoval = m.reviewStore.get().comments; m.reviewStore.set({ comments: [] })")
+    await until(`document.querySelector('${editor}')?.parentElement.querySelector('button')?.disabled`, "a stale note cannot be submitted")
+    assert.equal(await evaluate(`document.querySelector('${editor}').value`), "Submitted after scrolling and edited")
+    await fixture("m.reviewStore.set({ comments: window.beforeRemoval })")
+    await key("Escape", "Escape", 27)
+    await until(`!document.querySelector('${editor}')`)
+    await evaluate(`document.querySelector('[data-review-stream] [aria-label="Delete"]').click()`)
+    await until(`!document.querySelector('[data-review-stream] [data-diff-comment]')`)
+    console.log("Review notes: unmount, focus, layout, revision, cancel, submit and edit")
+    // The virtualizer temporarily disables hit testing on rows during scroll and layout changes.
+    const acceptsPress = (first) => until(`(() => {
+      const host = document.querySelector('${STREAM} diffs-container')
+      const row = host?.shadowRoot.querySelector('${first}')
+      if (!row) return false
+      const r = row.getBoundingClientRect()
+      return row.contains(host.shadowRoot.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+    })()`, "the first gutter accepts pointer input")
+    const first = changeRow("change-addition", 29)
+    await acceptsPress(first)
+    await drag(await inside(STREAM, first), await inside(STREAM, changeRow("change-addition", 30)))
     await until(`Boolean(document.querySelector(${JSON.stringify(field("review.ts:29–30"))}))`, "a drag picks a range in the stream")
     await type("Split into two on purpose?")
+    await trip("[data-review-stream] [data-line-comment] input")
     await capture("review-stream-range.png")
     await key("Enter", "Enter", 13, "\r")
     await until("import('/src/dev/line-comments-check.tsx').then(m => m.added.length === 8)")
@@ -270,6 +358,126 @@ async function check() {
       { label: "review.ts:12", detail: { kind: "comment", path: "src/state/review.ts", startLine: 12, endLine: 12, side: "new", source: "diff", base: "bbbbbbb^", code: "const value12 = twelve", comment: "Same change, both sides" } },
     ], "a commit's lines are compared against its parent")
     console.log("Commit diff: old 13 to new 12 across the split added the old line 13 and the new line 12")
+
+    // Cold file navigation loads only the previews along the normal Review path. The first and
+    // last of eighty files never share a mounted window.
+    await fixture("m.matchingReview()")
+    const source = '[data-review-file="src/cart.ts"]'
+    const destination = '[data-review-file="src/totals.ts"]'
+    const link = (selector) => `document.querySelector('${selector} [data-review-match]')`
+    const back = "document.querySelector('[data-review-back]')"
+    await until(`Boolean(document.querySelector('${source}'))`, "the extraction source")
+    const goToTotals = async () => {
+      await evaluate(`(() => {
+        const { gitDiff } = window.mako
+        const hold = new Promise(resolve => { window.showTotals = resolve })
+        window.mako.gitDiff = async (path) => {
+          if (path.includes('output-7') || path.endsWith('/totals.ts')) await hold
+          return gitDiff(path)
+        }
+      })()`)
+      await press(await evaluate(`(() => {
+        const box = document.querySelector('[aria-label="Jump to file"]').getBoundingClientRect()
+        return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) }
+      })()`))
+      await until(`document.activeElement?.getAttribute('role') === 'combobox'`, "picker focus")
+      await type("totals.ts")
+      await until(`document.querySelector('[role="option"]')?.textContent.includes('totals.ts')`)
+      await key("Enter", "Enter", 13, "\r")
+      await until(`Boolean(document.querySelector('${destination}'))`, "the cold destination header")
+      await frames()
+      await frames()
+      await evaluate("window.showTotals()")
+      await until(`Boolean(${link(destination)})`, "the cold destination and exact match")
+      await frames()
+    }
+    const fieldState = () => evaluate(`(() => {
+      const field = document.querySelector('${editor}')
+      return [field?.value, field?.selectionStart, field?.selectionEnd, field?.selectionDirection, field === document.activeElement]
+    })()`)
+    // The highlighter replaces the plain row and clears its hover. Aim at the finished TypeScript line.
+    await until(`document.querySelector('${source}').closest('diffs-container').shadowRoot.querySelector('[data-line="5"] span[style*="--syntax-"]') !== null`, "the source line is highlighted")
+    await acceptsPress(changeRow("change-deletion", 5))
+    await openNote("change-deletion", 5)
+    await type("Check discount handling")
+    await evaluate(`document.querySelector('${editor}').setSelectionRange(6,14,'backward')`)
+    await frames()
+    const before = await fieldState()
+    // The failed read and its replacement must keep the unsaved note available for the trip and Back.
+    await evaluate(`(async () => {
+      const { store, actions } = await import('/src/state/session.ts')
+      const { HostCallTimeoutError } = await import('/packages/host/src/contracts/host-connection.ts')
+      const git = store.get().git
+      const original = window.mako.gitStatus
+      let reads = 0
+      window.restoreStatus = () => {
+        window.mako.gitStatus = original
+        return reads
+      }
+      window.mako.gitStatus = async () => {
+        if (++reads === 1) throw Error(String(new HostCallTimeoutError(false)))
+        return structuredClone(git)
+      }
+      await actions.refreshGit()
+    })()`)
+    const retry = "[data-changes] [data-mend] button"
+    await until(`document.querySelector('${retry}')?.textContent.includes('Refresh changes')`)
+    assert.deepEqual(await fieldState(), before, "the timeout keeps the note, selection and focus")
+    await press(await pressPoint(page, retry))
+    await until(`!document.querySelector('${retry}') && document.querySelector('${editor}')?.value === 'Check discount handling'`)
+    assert.equal(await evaluate("window.restoreStatus()"), 2, "one failed status read and one retry")
+    assert.deepEqual((await fieldState()).slice(0, 4), before.slice(0, 4), "a fresh status keeps the draft and selection")
+    await evaluate(`document.querySelector('${editor}').focus()`)
+    await frames()
+    assert.deepEqual(await fieldState(), before, "the note can still be edited")
+    console.log("The Git retry preserved the unsaved note and its backward selection.")
+    const top = () => evaluate(`document.querySelector('${editor}').getBoundingClientRect().top`)
+    const offset = await top()
+    await goToTotals()
+    assert.equal(await evaluate(`Boolean(document.querySelector('${source}'))`), false)
+    assert.match(await evaluate(`${link(destination)}.getAttribute("aria-label")`), /7 matching lines.*cart.ts.*3–9/)
+    await evaluate(`${back}.click()`)
+    await until(`Boolean(${link(source)})`, "Back to the source")
+    await until(`document.querySelector('${editor}') === document.activeElement`, "Back from the picker restores draft focus")
+    assert.deepEqual(await fieldState(), before, "the cold trip restores the same draft")
+    await evaluate(`${link(source)}.click()`)
+    await until(`Boolean(${link(destination)}) && !document.querySelector('${editor}')`, "the draft unmounts")
+    await capture("matching-lines.png")
+    assert.equal(await evaluate(`document.querySelector('${destination}').closest('diffs-container').shadowRoot.querySelectorAll('[data-line][data-selected-line]').length`), 7, "only the exact block is highlighted")
+    await key("ArrowDown", "ArrowDown", 40)
+    await frames()
+    assert.equal(await evaluate(`document.querySelector('${destination}').closest('diffs-container').shadowRoot.querySelector('[data-line][data-selected-line]')?.getAttribute("data-line")`), "10", "keyboard navigation continues at the matched range")
+    window.setSize(1320, 810)
+    await frames()
+    await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37, modifiers: 1 })
+    await page.debugger.sendCommand("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37, modifiers: 1 })
+    await until(`document.querySelector('${editor}') === document.activeElement`, "Alt+Left restores draft focus")
+    await frames()
+    assert.deepEqual(await fieldState(), before, "Back restores the selected text and caret direction")
+    assert.ok(Math.abs(await top() - offset) <= 1, "Back restores the row's viewport offset")
+    await capture("matching-return.png")
+    await evaluate(`${link(source)}.click()`)
+    await until(`Boolean(${link(destination)})`)
+    await evaluate(`${link(destination)}.click()`)
+    await until(`Boolean(${link(source)})`, "the reverse link goes to the removed range")
+    await fixture('m.matchingReview("revised")')
+    await until(`!${back} && !${link(source)}`, "a new revision retires links and history")
+    await fixture('m.matchingReview("split")')
+    await goToTotals()
+    assert.match(await evaluate(`${link(destination)}.getAttribute("aria-label")`), /2 matching blocks/)
+    await evaluate(`${link(destination)}.focus()`)
+    await key("Enter", "Enter", 13, "\r")
+    await until(`document.querySelectorAll('[role=menuitem]').length === 2`, "both ranges in the menu")
+    await key("End", "End", 35)
+    await until(`document.activeElement?.textContent.includes("11–17")`, "the second matching range")
+    await key("Enter", "Enter", 13, "\r")
+    await until(`Boolean(${link(source)})`, "keyboard jump to the second range")
+    await frames()
+    assert.equal(await evaluate(`document.querySelector('${source}').closest('diffs-container').shadowRoot.querySelector('[data-line][data-selected-line]')?.getAttribute("data-line")`), "11")
+    await evaluate(`${back}.click()`)
+    await until(`document.activeElement === ${link(destination)}`, "Back returns keyboard focus to the matches button")
+    assert.equal((await added()).length, 10, "jumps never add comments")
+    console.log("Matching lines: cold file jump, reverse direction, Back, focus, selection, offset and revision")
 
     assert.equal(await evaluate("window.composed"), 0, "nothing replaced the draft")
     const payloads = await added()

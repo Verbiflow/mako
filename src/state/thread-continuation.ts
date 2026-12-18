@@ -8,7 +8,7 @@ import type {
   PromptAttachment,
   ThreadRef,
 } from "@/lib/types"
-import { revealWorkedProject } from "@/state/prefs"
+import { revealWorkedProject } from "@/state/rail-projects"
 import {
   appendOptimisticReply,
   removeOptimisticReply,

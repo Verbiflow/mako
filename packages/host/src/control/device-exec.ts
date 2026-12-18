@@ -1,3 +1,4 @@
+import { shellCommand } from "../base/shell-command.js"
 import type { ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { homedir } from "node:os"
@@ -19,8 +20,10 @@ import type { JsonObject } from "../contracts/json.js"
 
 /** How much of one job's output is kept for its reader: what it hasn't read past this is dropped, oldest first. */
 export const JOB_OUTPUT_BYTES = 8 * 1024 * 1024
-/** The most of a job's output one read carries back. */
-const READ_BYTES = 1024 * 1024
+/** Leave room in the sealed start receipt. Subsequent reads can fill more of the link. */
+const START_BYTES = 1024 * 1024
+const READ_BYTES = 4 * START_BYTES
+const BLOCK = 64 * 1024
 /** How long `exec` and `exec-read` wait for output or the end before they answer with what there is. */
 const WAIT_MS = 20_000
 /** The longest a command may be given before it's ended: a day. */
@@ -32,7 +35,9 @@ const JOBS_PER_CALLER = 32
 
 /** A path as the person writes it on this device: `~` is its home. */
 export function onDevice(path: string): string {
-  return path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : resolve(path)
+  if (path === "~") return homedir()
+  if (path.startsWith("~/") || (onWindows() && path.startsWith("~\\"))) return join(homedir(), path.slice(2))
+  return resolve(path)
 }
 
 const ExecSchema = z.lazy(() => z.object({
@@ -78,13 +83,72 @@ type Job = {
   child: ChildProcess
   started: number
   /** Output kept, from `base` on: stdout and stderr interleaved as they came. */
-  chunks: Buffer[]
+  blocks: Buffer[]
+  acknowledged: number
+  detached: boolean
+  paused?: NodeJS.Timeout
   base: number
   size: number
   ended?: { code: number | null; signal: string | null; at: number }
   waiters: Set<() => void>
   forget?: NodeJS.Timeout
   timeout?: NodeJS.Timeout
+}
+
+/** Leave an unfinished UTF-8 character for the next chunk, even when the other pipe writes in between. */
+function complete(bytes: Buffer): number {
+  let start = bytes.length - 1
+  while (start >= 0 && bytes.length - start < 4 && (bytes[start]! & 0xc0) === 0x80) start--
+  const lead = bytes[start] ?? 0
+  const width = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1
+  return start + width > bytes.length ? start : bytes.length
+}
+
+function resume(job: Job): void {
+  clearTimeout(job.paused)
+  job.paused = undefined
+  job.child.stdout?.resume()
+  job.child.stderr?.resume()
+}
+
+/** Keep a bounded history for duplicate reads. Only a subsequent offset acknowledges delivery. */
+function append(job: Job, bytes: Buffer): void {
+  for (let offset = 0; offset < bytes.length;) {
+    if (job.size % BLOCK === 0) {
+      if (job.blocks.length === JOB_OUTPUT_BYTES / BLOCK) {
+        job.base += BLOCK
+        job.blocks.push(job.blocks.shift()!)
+      } else job.blocks.push(Buffer.allocUnsafe(BLOCK))
+    }
+    const copied = bytes.copy(job.blocks.at(-1)!, job.size % BLOCK, offset)
+    job.size += copied
+    offset += copied
+  }
+  if (job.paused || job.detached || job.size - job.acknowledged < JOB_OUTPUT_BYTES - 2 * BLOCK) return
+  job.child.stdout?.pause()
+  job.child.stderr?.pause()
+  // A job left running without a reader must still finish. After a full long poll, retain just its tail.
+  job.paused = setTimeout(() => {
+    job.detached = true
+    resume(job)
+  }, WAIT_MS)
+  job.paused.unref()
+}
+
+function output(job: Job, from: number, limit: number) {
+  const bytes = Buffer.allocUnsafe(Math.min(limit, job.size - from))
+  for (let offset = 0; offset < bytes.length;) {
+    const pos = from + offset - job.base
+    offset += job.blocks[Math.floor(pos / BLOCK)]!.copy(bytes, offset, pos % BLOCK)
+  }
+  const end = job.ended && from + bytes.length === job.size ? bytes.length : complete(bytes)
+  const text = bytes.toString("utf8", 0, end)
+  // JSON can expand a control byte to six characters. Keep even that case inside the device envelope.
+  if (end > START_BYTES && /[\p{Cc}�]/u.test(text) && Buffer.byteLength(JSON.stringify(text)) > 10 * START_BYTES) {
+    const cut = complete(bytes.subarray(0, START_BYTES))
+    return { next: from + cut, output: bytes.toString("utf8", 0, cut) }
+  }
+  return { next: from + end, output: text }
 }
 
 export class DeviceJobs {
@@ -99,27 +163,35 @@ export class DeviceJobs {
       if (!oldestEnded) throw new Error(`${JOBS_PER_CALLER} commands of this Thread are running here; stop one (exec-stop) before starting another.`)
       this.#drop(oldestEnded)
     }
-    const shell = onWindows() ? { file: process.env.ComSpec ?? "cmd.exe", args: ["/d", "/s", "/c", asked.cmd] } : { file: "/bin/sh", args: ["-c", asked.cmd] }
+    signal.throwIfAborted()
+    const shell = shellCommand(asked.cmd)
     const child = hostSpawn(shell.file, shell.args, {
       cwd: asked.cwd ? onDevice(asked.cwd) : homedir(),
       env: { ...process.env, ...asked.env },
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
+      windowsVerbatimArguments: shell.windowsVerbatimArguments,
     })
-    const job: Job = { id: randomUUID(), owner, child, started: performance.now(), chunks: [], base: 0, size: 0, waiters: new Set() }
+    const job: Job = { id: randomUUID(), owner, child, started: performance.now(), blocks: [], acknowledged: 0, detached: false, base: 0, size: 0, waiters: new Set() }
     this.#jobs.set(job.id, job)
     const take = (chunk: Buffer) => {
-      job.chunks.push(chunk)
-      job.size += chunk.byteLength
-      // Past what's kept, the oldest goes: the reader hears how much it missed.
-      while (job.size - job.base > JOB_OUTPUT_BYTES && job.chunks.length > 1) job.base += job.chunks.shift()!.byteLength
+      append(job, chunk)
       this.#wake(job)
     }
-    child.stdout?.on("data", take)
-    child.stderr?.on("data", take)
+    for (const stream of [child.stdout, child.stderr]) {
+      let tail: Buffer | undefined
+      stream?.on("data", (chunk: Buffer) => {
+        const bytes = tail ? Buffer.concat([tail, chunk]) : chunk
+        const end = complete(bytes)
+        tail = end < bytes.length ? bytes.subarray(end) : undefined
+        if (end) take(bytes.subarray(0, end))
+      })
+      stream?.once("end", () => { if (tail) take(tail) })
+    }
     const ended = (code: number | null, signalName: string | null) => {
       if (job.ended) return
       job.ended = { code, signal: signalName, at: Date.now() }
+      clearTimeout(job.paused)
       clearTimeout(job.timeout)
       job.forget = setTimeout(() => this.#drop(job), JOB_KEPT_MS)
       job.forget.unref()
@@ -135,7 +207,7 @@ export class DeviceJobs {
       job.timeout.unref()
     }
     if (asked.stdin !== undefined) endChildInput(child, asked.stdin)
-    return this.#read(job, 0, asked.waitMs ?? WAIT_MS, signal)
+    return this.#read(job, 0, asked.waitMs ?? WAIT_MS, signal, START_BYTES)
   }
 
   read(owner: string, command: JsonObject, signal: AbortSignal): Promise<JobRead> {
@@ -156,6 +228,8 @@ export class DeviceJobs {
     const id = ExecStopSchema.parse(command).job
     const job = this.#owned(owner, id)
     if (job.ended) return { job: id, stopped: false }
+    job.detached = true
+    resume(job)
     await closeHostChild(job.child)
     return { job: id, stopped: true }
   }
@@ -170,7 +244,12 @@ export class DeviceJobs {
     for (const wake of job.waiters) wake()
   }
 
-  async #read(job: Job, after: number, waitMs: number, signal: AbortSignal): Promise<JobRead> {
+  async #read(job: Job, after: number, waitMs: number, signal: AbortSignal, limit = READ_BYTES): Promise<JobRead> {
+    signal.throwIfAborted()
+    if (after > job.size) throw new Error("That offset is past the command output.")
+    job.acknowledged = Math.max(job.acknowledged, after)
+    job.detached = false
+    if (job.paused && job.size - job.acknowledged < JOB_OUTPUT_BYTES - 2 * BLOCK) resume(job)
     if (after >= job.size && !job.ended && waitMs > 0) {
       await new Promise<void>((done) => {
         const finish = () => {
@@ -187,15 +266,12 @@ export class DeviceJobs {
       if (!job.ended) await new Promise((done) => setTimeout(done, 15))
     }
     const from = Math.max(after, job.base)
-    const all = Buffer.concat(job.chunks)
-    const slice = all.subarray(from - job.base, Math.min(all.byteLength, from - job.base + READ_BYTES))
-    const next = from + slice.byteLength
-    const ended = job.ended && next >= job.size ? job.ended : undefined
+    const read = output(job, from, limit)
+    const ended = job.ended && read.next >= job.size ? job.ended : undefined
     return {
       job: job.id,
       from,
-      next,
-      output: slice.toString("utf8"),
+      ...read,
       ...(from > after && { skipped: from - after }),
       running: !ended,
       ...(ended && { exitCode: ended.code, signal: ended.signal }),
@@ -204,6 +280,8 @@ export class DeviceJobs {
   }
 
   #drop(job: Job): void {
+    job.detached = true
+    if (job.paused) resume(job)
     clearTimeout(job.forget)
     clearTimeout(job.timeout)
     this.#jobs.delete(job.id)

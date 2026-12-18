@@ -258,6 +258,35 @@ const row = (store: ReclaimStore, name: string, gb: number, kind: ReclaimItem["c
   id: `${store}:/${name}`, store, path: `/${name}`, label: name, bytes: gb * GB, usedAt: Date.now() - usedDaysAgo * DAY, class: kind, reason: kind,
 })
 
+test("persistent disk pressure revisits a failed backup check without repeating the warning", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() })
+  const total = 926 * GB
+  const disk = { free: 2 * GB }
+  const events: HostEvent[] = []
+  const blocked = new Set(["cold:/history"])
+  const store = fakeStore("cold", [
+    row("cold", "history", 5, "now", 20),
+    row("cold", "active", 10, "keep", 30),
+    row("cold", "personal", 10, "approve", 25),
+  ], disk, blocked)
+  const storage = new MakoStorage({
+    roots: ["/user"], collectors: () => [], reclaimers: () => [store], emit: (event) => events.push(event),
+    disk: async () => ({ freeBytes: disk.free, totalBytes: total }),
+  })
+  await storage.watch()
+  assert.deepEqual(store.asked, ["cold:/history"])
+  blocked.clear()
+  t.mock.timers.tick(10 * 60_000)
+  await storage.watch()
+  assert.equal(store.asked.length, 1, "the disk check is cheaper than another full preview")
+  t.mock.timers.tick(50 * 60_000)
+  await storage.watch()
+  assert.deepEqual(store.asked, ["cold:/history", "cold:/history"])
+  assert.equal(disk.free, 7 * GB)
+  assert.equal(storage.report().reclaims[0]?.removed[0]?.label, "history")
+  assert.equal(events.length, 1, "the warning stays quiet while the disk is still low")
+})
+
 test("the disk budget frees what is expendable now, oldest first, until the disk has room, and says so", async () => {
   const total = 926 * GB, low = storageLowBytes(total)
   assert.equal(low, 30 * GB, "5% of the disk, at most 30 GB")

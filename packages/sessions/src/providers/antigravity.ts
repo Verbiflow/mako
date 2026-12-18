@@ -2,7 +2,8 @@ import { BinaryReader, WireType } from "@bufbuild/protobuf"
 import { existsSync, lstatSync, readdirSync } from "node:fs"
 import { readdir, readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { basename, dirname, join } from "node:path"
+import { basename, dirname, join, relative } from "node:path"
+import { onWindows } from "../platform.js"
 import { fileURLToPath } from "node:url"
 import { z } from "zod"
 import { withoutMakoFraming, type Entry, type ThreadRef } from "../format.js"
@@ -57,7 +58,7 @@ export const AGY_RUNS = "mako-antigravity-runs"
 /** The app data dir a launch runs in (`MAKO_AGY_RUN_DIRECTORY`): its account's folder, or one of Mako's beside it. */
 export function agyRunDirectory(env: NodeJS.ProcessEnv): string {
   const account = agyDataDirectory(env)
-  const run = env.MAKO_AGY_RUN_DIRECTORY
+  const run = onWindows() ? env.MAKO_AGY_RUN_DIRECTORY?.replaceAll("\\", "/") : env.MAKO_AGY_RUN_DIRECTORY
   return run && (run === account || isAgyRunOf(account, run)) ? run : account
 }
 /** Whether `directory` is one Mako runs `account`'s launches in beside its own folder. */
@@ -285,6 +286,8 @@ export interface AgyStoredCall {
   ids: string[]
   model: string
   at?: number
+  read?: number
+  write?: number
   tokens: HarnessTokens
 }
 
@@ -313,7 +316,7 @@ export function agyStoredCalls(blob: Uint8Array, row: "step" | "generation"): Ag
   return usages.flatMap((usage) => {
     const tokens = agyStoredTokens(usage)
     if (!tokenSum(tokens)) return []
-    return [{ ids: [11, 12, 7].map((field) => textAt(usage, field)).filter(Boolean), model: agyModelName(names, numbered ?? AGY_MODEL_IDS.get(numberAt(usage, 1))), ...(at && { at }), tokens }]
+    return [{ ids: [11, 12, 7].map((field) => textAt(usage, field)).filter(Boolean), model: agyModelName(names, numbered ?? AGY_MODEL_IDS.get(numberAt(usage, 1))), ...(at && { at }), read: usage.varints.get(5), write: usage.varints.get(4), tokens }]
   })
 }
 
@@ -868,7 +871,7 @@ export class AntigravityProvider implements SessionProvider {
     const directory = dirname(dirname(path))
     const name = basename(directory)
     if (!DATA_DIRECTORIES.includes(name) && !accountProfile(name)) return undefined
-    return join(this.home, name, "conversations") === dirname(path) ? { name: rootName(name), path: directory } : undefined
+    return relative(join(this.home, name, "conversations"), dirname(path)) === "" ? { name: rootName(name), path: directory } : undefined
   }
   watchTarget(path: string) {
     const db = path.replace(/-(?:wal|shm)$/, "")

@@ -1,7 +1,7 @@
 import type { ThreadWorktree, WorktreeBranchPull, WorktreeSummary } from "@mako/host/contracts/thread-worktrees"
 import type { Plan } from "@mako/host/contracts/apexes"
 import { pullKey, pullRef } from "@mako/host/contracts/agents"
-import { childGroup, childStateOf, rosterChildren } from "@mako/host/contracts/children"
+import { childStateOf, finGroup, rosterChildren } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { threadChildren, useRailAcp, type AcpState } from "@/state/acp-state"
 import { createHook, createStore } from "@/state/store"
@@ -13,7 +13,7 @@ import { createHook, createStore } from "@/state/store"
  */
 
 /**
- * The Overview's sections of Fins, in the order they're drawn. Every Fin is in exactly one, by `childGroup`: `waiting`
+ * The Overview's sections of Fins, in the order they're drawn. Every Fin is in exactly one, by `finGroup`: `waiting`
  * holds the idle and the queued, which both wait for something before their next turn.
  */
 export const OVERVIEW_SECTIONS = ["needs", "working", "waiting", "failed", "done"] as const
@@ -66,7 +66,7 @@ function divided(children: readonly NativeAgent[]): Sections {
 
 /** Where a Fin is listed: the queued and the idle both wait. */
 function sectionOf(agent: NativeAgent): OverviewSection {
-  const group = childGroup(childStateOf(agent))
+  const group = finGroup(agent)
   return group === "queued" || group === "idle" ? "waiting" : group
 }
 

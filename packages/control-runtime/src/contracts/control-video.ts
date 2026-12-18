@@ -97,6 +97,8 @@ export const CONTROL_VIDEO_BATCH_LIMIT = 16 * 1024 * 1024
  * come: once `live` is false, nothing comes until the agent acts again. */
 export interface ControlVideoBatch {
   live: boolean
+  /** Only a reader pinning a source opts into this bit. Its previous media watch was lost. */
+  reset?: true
   packets: Uint8Array[]
 }
 
@@ -106,7 +108,7 @@ export function encodeControlVideoBatch(batch: ControlVideoBatch): Uint8Array<Ar
   const bytes = new Uint8Array(length)
   const view = new DataView(bytes.buffer)
   view.setUint32(0, BATCH_MAGIC)
-  view.setUint8(4, batch.live ? 1 : 0)
+  view.setUint8(4, (batch.live ? 1 : 0) | (batch.reset ? 2 : 0))
   view.setUint32(5, batch.packets.length)
   let offset = BATCH_HEADER
   for (const packet of batch.packets) {
@@ -123,7 +125,7 @@ export function decodeControlVideoBatch(bytes: Uint8Array): ControlVideoBatch {
     throw new Error("Invalid live video batch size")
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const flags = view.getUint8(4)
-  if (view.getUint32(0) !== BATCH_MAGIC || flags > 1) throw new Error("Invalid live video batch framing")
+  if (view.getUint32(0) !== BATCH_MAGIC || flags > 3) throw new Error("Invalid live video batch framing")
   const count = view.getUint32(5)
   const packets: Uint8Array[] = []
   let offset = BATCH_HEADER
@@ -135,7 +137,9 @@ export function decodeControlVideoBatch(bytes: Uint8Array): ControlVideoBatch {
     offset += 4 + length
   }
   if (offset !== bytes.byteLength) throw new Error("Invalid live video batch framing")
-  return { live: flags === 1, packets }
+  const batch: ControlVideoBatch = { live: Boolean(flags & 1), packets }
+  if (flags & 2) batch.reset = true
+  return batch
 }
 
 function validSize(value: number) {

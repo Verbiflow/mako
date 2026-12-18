@@ -11,6 +11,7 @@ import { limitTime } from "@/lib/account-health"
 import { useAccounts } from "@/state/accounts"
 import { harnessLabel } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
+import { useResetOffer } from "@/state/reset-offer"
 
 /**
  * A tree's one notice while its Fins wait for a plan's reset (`docs/multiple-accounts.md`): what ran out and until
@@ -33,6 +34,9 @@ export function LimitNoticeRow({ apex, ask, compact }: { apex: string; ask: Pers
   }).sort().join("|"))
   const held = ask.limit?.waiting
   const notice = ask.ask.id
+  // The account's own reset gives every waiting Fin its room back where it is: they go on as the host hears it.
+  const account = useAccounts(state => state.accounts.find(entry => entry.harness === ask.harness && entry.active)?.name)
+  const reset = useResetOffer(held ? ask.harness : undefined, account, harnessLabel(ask.harness))
   // The held work the places are for: places found for other work, or before a press, are never shown.
   const heldKey = `${notice}:${held?.version ?? ""}:${held?.count}:${held?.at}:${held?.resets}:${refresh}`
   const key = `${heldKey}:${accounts}:${room}`
@@ -47,8 +51,8 @@ export function LimitNoticeRow({ apex, ask, compact }: { apex: string; ask: Pers
     return () => { current = false }
   }, [apex, notice, active, key, heldKey])
   if (!held) return null
-  const account = places?.places.find(place => place.why === "account")
-  const first = account ?? places?.places[0]
+  const other = places?.places.find(place => place.why === "account")
+  const first = other ?? places?.places[0]
   const fins = (places?.waits ?? []).filter(wait => !waiting.has(wait.thread))
   const go = async (place: LimitPlace, waits: NonNullable<LimitPlaces["waits"]>, as: string) => {
     if (busy || !waits.length) return
@@ -87,6 +91,13 @@ export function LimitNoticeRow({ apex, ask, compact }: { apex: string; ask: Pers
             {held.resets ? `${one ? "It goes" : "They go"} on by ${one ? "itself" : "themselves"} at the reset.` : `Next try at ${time}, by itself.`}
           </span>
         </p>
+        {reset ? (
+          <button type="button" data-limit-reset={reset.option.kind} disabled={busy !== undefined || reset.busy} onClick={reset.use}
+            title={`${reset.option.label}: ${reset.option.description ?? "refills this account's limits"}`}
+            className={cn(button, first ? "text-muted-foreground hover:bg-fill-hover hover:text-foreground" : "bg-fill-hover text-foreground hover:bg-fill-selected")}>
+            Use a reset
+          </button>
+        ) : null}
         {fins.length ? <WaitMenu label={fins.length > 1 ? "Wait, all" : "Wait"} reset={held.resets ? held.at : undefined} disabled={busy !== undefined} compact={compact} onWait={(until) => void wait(until, fins, "wait-all")} /> : null}
         {first ? (
           <button type="button" data-limit-use={first.harness} data-limit-switch-all={fins.length > 1 || undefined}

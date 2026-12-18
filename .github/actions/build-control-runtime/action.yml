@@ -13,7 +13,7 @@ runs:
     - id: key
       shell: bash
       run: |
-        sources=$(git ls-tree -r HEAD -- package-lock.json scripts/prune-host-output.mjs $(for p in lazy control control-runtime host client sessions git protocol; do echo packages/$p/src packages/$p/tsconfig.json packages/$p/package.json; done) | sha256sum | cut -c1-40)
+        sources=$(git ls-tree -r HEAD -- package-lock.json scripts/prune-host-output.mjs scripts/build-preload.mjs $(for p in lazy control control-runtime host client sessions git protocol; do echo packages/$p/src packages/$p/tsconfig.json packages/$p/package.json; done) | sha256sum | cut -c1-40)
         script=$(node -p 'require("./package.json").scripts["build:control-runtime"]' | sha256sum | cut -c1-12)
         echo "key=control-runtime-${{ runner.os }}-${{ runner.arch }}-node-$(node -p process.versions.node)-${script}-${sources}" >> "$GITHUB_OUTPUT"
         echo "prefix=control-runtime-${{ runner.os }}-${{ runner.arch }}-node-$(node -p process.versions.node)-${script}-" >> "$GITHUB_OUTPUT"
@@ -49,7 +49,7 @@ runs:
     - id: natives-key
       if: runner.os == 'macOS'
       shell: bash
-      run: echo "key=native-helpers-${{ runner.os }}-${{ runner.arch }}-$(git ls-tree -r HEAD -- native/sleep-watch-macos native/device-key-macos native/video-macos scripts/build-sleep-watch.mjs scripts/build-device-key.mjs scripts/build-video-helper.mjs | sha256sum | cut -c1-40)" >> "$GITHUB_OUTPUT"
+      run: echo "key=native-helpers-${{ runner.os }}-${{ runner.arch }}-$(git ls-tree -r HEAD -- native/sleep-watch-macos native/device-key-macos native/video-macos native/video-composite scripts/build-sleep-watch.mjs scripts/build-device-key.mjs scripts/build-video-helper.mjs | sha256sum | cut -c1-40)" >> "$GITHUB_OUTPUT"
     - id: natives
       if: runner.os == 'macOS'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

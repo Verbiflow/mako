@@ -1,3 +1,4 @@
+import { useReferenceLabelKey } from "@/state/reference-names"
 import { ComposerActionButton } from "@/components/composer/composer-action-button"
 import { ComposerAdditions } from "@/components/composer/composer-additions"
 import { ComposerPlace, ComposerRouting } from "@/components/composer/composer-routing"
@@ -12,10 +13,9 @@ import { attachmentReference } from "@/lib/attachment-references"
 import { recordLabel } from "@/lib/context/draft"
 import { readAttachmentDrafts } from "@/lib/draft-persistence"
 import { chipLabel, draftView } from "@/lib/draft-view"
-import { threadLabelKey, threadLabelMap } from "@/lib/thread-references"
+import { threadLabelMap } from "@/lib/thread-references"
 import { useDrafts } from "@/state/drafts"
 import { useSession } from "@/state/session"
-import { useThreads } from "@/state/threads"
 import { useMemo, useRef } from "react"
 
 const noop = () => {}
@@ -44,7 +44,7 @@ export function PaneComposer() {
     draftKey ? (state.drafts.find((entry) => entry.key === draftKey)?.text ?? "") : ""
   )
   // Conversations read as the live composer shows them, not as their tokens.
-  const labelKey = useThreads((state) => threadLabelKey(draft, state.threads, state.loaded))
+  const labelKey = useReferenceLabelKey(draft)
   const records = useMemo(() => (draftKey ? (readAttachmentDrafts()[draftKey] ?? []) : []), [draftKey])
   const shown = useMemo(() => {
     const labels = new Map(threadLabelMap(labelKey))
@@ -88,7 +88,6 @@ export function PaneComposer() {
             <ComposerActionButton
               action={running ? (draft.trim() ? "queue" : "stop") : "send"}
               ready={draft.trim().length > 0}
-              stopping={false}
               onSend={noop}
               onStop={noop}
             />

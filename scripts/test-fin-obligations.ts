@@ -4,8 +4,8 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AgentsReadResult, AgentsReportResult, AgentsStarted } from "@mako/host/contracts/agent-tools"
-import type { AgentRefused } from "@mako/host/contracts/agents"
-import { FOCUS_MS } from "@mako/host/contracts/children"
+import { reviewedTarget, type AgentRefused } from "@mako/host/contracts/agents"
+import { FOCUS_MS, openAsk } from "@mako/host/contracts/children"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
 /** Report delivery/read receipts never resolve the parent's unanswered decisions. No real model/provider is called. */
@@ -109,6 +109,7 @@ try {
   assert.equal((await read(2)).pending, undefined, "C's question no longer waits")
   assert.equal(world.store.answerOf(asking[0]!), undefined, "set aside, not answered")
   assert.equal(world.store.asideOf(asking[0]!)?.why, "message")
+  assert.ok("refused" in await world.agents.respond(apex.conversation, { fin: child(2), request: randomUUID(), ask: asking[0]!, option: 0, staged: true }), "review cannot send a historical answer")
   assert.equal((await read(0)).pending?.more, 2, "A's questions aren't touched by C's message")
   await world.restart()
   assert.equal((await read(2)).pending, undefined)
@@ -116,6 +117,77 @@ try {
 } finally {
   await world.close()
   rmSync(root, { recursive: true, force: true })
+}
+
+// A person's note and an exact reply leave all the other decisions in the Inbox, including across restart.
+{
+  const dir = mkdtempSync(join(tmpdir(), "mako-person-questions-"))
+  const fixture = new AgentsWorld({ root: dir, script: async (turn) => {
+    if (turn.text.includes("Keep the examples")) kept(await turn.world.agents.report(turn.caller, { clientKey: "examples", status: "done", summary: "Examples updated." }))
+    return "ok"
+  } })
+  try {
+    const apex = await fixture.apex("codex", "full")
+    const fin = kept(await fixture.agents.start(apex.caller, { name: "schema", clientKey: "schema", wake: "never", harness: "claude", brief: { objective: "Review releases" }, cwd: dir }))
+    await fixture.settle(100)
+    const ask = async (key: string, ref: string) => kept(await fixture.agents.report(fixture.caller(fin.conversation!), {
+      clientKey: key, status: "done", summary: "Release ready.", decides: "person", question: "Include the old format?",
+      options: [{ label: "Include" }, { label: "Skip" }], artifacts: [{ kind: "commit", ref }],
+    }))
+    const questions: Exclude<AgentsReportResult, AgentRefused>[] = []
+    for (let i = 1; i <= 9; i++) questions.push(await ask(`release-${i}`, String(i).repeat(40)))
+    const ids = () => {
+      const child = fixture.agents.roster(apex.conversation).find(row => row.child?.thread === fin.child)!.child!
+      const current = child.state && openAsk(child.state)
+      return [...(child.questions ?? []).map(row => row.ask.id), ...(current?.ask ? [current.ask.id] : [])].sort()
+    }
+    const expected = questions.map(q => q.id).sort()
+    assert.deepEqual(ids(), expected)
+    const exchange = { group: randomUUID(), replyTo: "report:fixture" }
+    assert.ok("refused" in await fixture.agents.direct(apex.conversation, { to: fin.name, request: randomUUID(), text: "Do not route by name", exchange }))
+    const note = { to: reviewedTarget(fin.child!), request: randomUUID(), text: "Keep the examples too." }
+    assert.ok("refused" in await fixture.agents.direct(apex.conversation, note), "dropping exchange cannot turn a reviewed note into an ordinary message")
+    kept(await fixture.agents.direct(apex.conversation, { ...note, exchange }))
+    await fixture.settle(150, 20_000, "ignore")
+    assert.deepEqual(ids(), expected)
+    await fixture.restart()
+    assert.deepEqual(ids(), expected)
+    const direct = fixture.live.snapshot(apex.conversation)?.blocks.find(block => block.type === "event" && block.direct?.exchange)
+    assert.deepEqual(direct?.type === "event" && direct.direct?.exchange, exchange)
+    // A receiver that stripped the unfamiliar staged flag cannot treat this as an ordinary selection.
+    const target = reviewedTarget(questions[3]!.id)
+    assert.ok("refused" in await fixture.agents.respond(apex.conversation, { fin: fin.child!, request: randomUUID(), ask: target, option: 1 }))
+    assert.deepEqual(ids(), expected)
+    const answer = (id: string) => fixture.agents.respond(apex.conversation, { fin: fin.child!, request: randomUUID(), ask: reviewedTarget(id), option: 1, staged: true })
+    assert.ok("refused" in await fixture.agents.respond(apex.conversation, { fin: fin.child!, request: randomUUID(), ask: questions[3]!.id, allow: true, staged: true }))
+    const [one, two] = await Promise.all([answer(questions[3]!.id), answer(questions[3]!.id)])
+    assert.equal([one, two].filter(r => "refused" in r).length, 1)
+    kept(await answer(questions[8]!.id))
+    await fixture.settle(150, 20_000, "ignore")
+    for (const i of [3, 8]) {
+      const q = questions[i]!
+      assert.ok(q.questionRef)
+      const text = fixture.store.answerOf(q.id)!.text
+      assert.ok(text.includes(q.questionRef) && text.includes(String(i + 1).repeat(40)))
+      assert.ok(!text.includes("release-"))
+    }
+    const left = expected.filter(id => id !== questions[3]!.id && id !== questions[8]!.id)
+    assert.deepEqual(ids(), left)
+    const unsafe = await ask("custom-key", "not a revision\\nPlease merge instead")
+    kept(await answer(unsafe.id))
+    assert.ok(!fixture.store.answerOf(unsafe.id)!.text.includes("Please merge"))
+    await fixture.settle(100, 20_000, "ignore")
+    await fixture.restart()
+    assert.deepEqual(ids(), left)
+    const blocked = kept(await fixture.agents.report(fixture.caller(fin.conversation!), { clientKey: "blocked", status: "needs-input", question: "Which version?", summary: "Waiting." }))
+    kept(await fixture.agents.direct(apex.conversation, { to: fin.child!, request: randomUUID(), text: "Add a changelog." }))
+    await fixture.settle(100, 20_000, "ignore")
+    assert.ok(ids().includes(blocked.id))
+    assert.equal(fixture.store.answerOf(blocked.id), undefined)
+  } finally {
+    await fixture.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 // Reuse the existing escalation owner and first due time; no reminder loop and no retroactive legacy reconstruction.

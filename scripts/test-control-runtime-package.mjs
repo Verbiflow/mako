@@ -32,6 +32,7 @@ try {
   await put("scripts/linux-host/prune-install.mjs", "// Fixture prune")
   await put("LICENSE", "Fixture license")
   await put("native/video-linux/mako-video.c", "/* fixture helper */")
+  for (const name of ["composite.c", "composite.h", "scale.c", "scale.h"]) await put(`native/video-composite/${name}`, "/* fixture compositor */")
   for (const path of [".env", ".git/config", "node_modules/private-token", "dist-electron/unreferenced.js"]) await put(path, "CREDENTIAL_CANARY_DO_NOT_COPY")
   await build("release")
   const manifest = JSON.parse(await readFile(join(temporary,"release/manifest.json")))
@@ -41,6 +42,7 @@ try {
   assert.ok(manifest.files.some(file => file.path === "packages/control/dist/program/worker.js"))
   assert.ok(manifest.files.some(file => file.path === "packages/lazy/dist/index.js"), "The runtime's own lazy-loading package ships with it")
   assert.ok(manifest.files.some(file => file.path === "video/mako-video.c"), "The video helper's source goes with it, for the image to compile")
+  for (const name of ["composite.c", "composite.h", "scale.c", "scale.h"]) assert.ok(manifest.files.some(file => file.path === `video/${name}`), "The compositor the video helper builds in goes with it")
   assert.ok(manifest.files.some(file => file.path === "prune-install.mjs"), "What prunes the install goes with it, for the image to run")
   for (const file of manifest.files) {
     const bytes = await readFile(join(temporary,"release",file.path))

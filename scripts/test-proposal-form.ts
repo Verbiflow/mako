@@ -30,6 +30,10 @@ assert.equal(proposalForm(rule([KEEP], [PNPM, "Write tests first."])).lead, "Cha
 assert.equal(proposalForm(rule([KEEP], [KEEP])).nothing, true)
 console.log("PASS: a rule reads as prose: added, changed with what it was, removed struck, the rest folded")
 
+const memory = proposalForm({ ...rule([KEEP, PNPM], [KEEP]), of: "memory" })
+assert.match(memory.lead, /Replaces 2 older lessons/)
+assert.deepEqual(memory.prose?.items.map((item) => item.mark), ["added", "removed", "removed"], "even a verbatim replacement retains both originals")
+
 // A skill: its fields and paragraphs whole when added, marked in place when edited.
 const skill = (change: ConfigProposalView["change"], before: string[], after: string[], fields: ConfigProposalView["form"]["fields"]): ConfigProposalView =>
   ({ ...base, of: "skill", change, target: "release", form: { fields, prose: { unit: "paragraph", before, after } } })

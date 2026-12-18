@@ -6,6 +6,7 @@ import { everyWhileShown } from "@/lib/window-shown"
 import { registerCommands } from "@/extend/commands"
 import {
   TranscriptSourceContext,
+  useOwnedSource,
   type TranscriptSource,
 } from "./source-context"
 import { flushSync } from "react-dom"
@@ -44,6 +45,7 @@ import {
   turnRequest,
   type Exchange as ExchangeData,
 } from "@/lib/exchanges"
+import type { PromptAuthors } from "@/state/person-prompts"
 import type { CarriedHistory, MakoPrompt, TurnStop } from "@/state/prompt-delivery"
 import { cn } from "@/lib/utils"
 import { ArrowDownIcon } from "lucide-react"
@@ -63,7 +65,9 @@ import { wokeAfterRest, type WokeAfterRest } from "@/lib/woke-after-rest"
 import { keptEntries } from "@/lib/kept-entries"
 import { RowHeights, estimateRow, sameFacts, type KeptRow, type RowFacts } from "@/lib/row-heights"
 
-const NEAR_BOTTOM = 96
+/** Room to show the jump button, independent of the pixel rounding at the actual end. */
+const JUMP_DISTANCE = 96
+const END_SLOP = 1
 /** How far below the pane's top a message just sent is placed (`sentTurn`). */
 const SENT_TOP = 24
 /**
@@ -71,12 +75,6 @@ const SENT_TOP = 24
  * end; a flick passes this in a few events, a wheel's notch in one. Short of the 60 px a slow move up is kept at.
  */
 const LEFT_END = 24
-/**
- * What a wheel adds up over: its travel in the direction it's going now, since it last turned, so jitter starts over
- * at each turn and only a move in one direction reaches `LEFT_END`. Not its net: a reader who wheeled up and then
- * the same way back down had a net of nothing, read as fingers at rest, and the end they came back to wasn't followed.
- */
-const WHEEL_WINDOW_MS = 500
 /** A reader's input has ended this long after it last moved anything, for what no `scrollend` follows: input that moved nothing, or a browser without it. */
 const INPUT_SETTLE_MS = 160
 /** The longest a crossing into a window waits for the reader's input to settle (`sized`): one who never stops still crosses. */
@@ -480,32 +478,6 @@ function leftEnd(node: HTMLDivElement, from: number): boolean {
   return Math.min(node.scrollTop, end) < Math.min(from, end) - 0.5
 }
 
-/** How far `travel` went in the direction of its last step, back to the step before it that went the other way. */
-function wheelRun(travel: readonly { by: number }[]): number {
-  let run = 0
-  for (let index = travel.length - 1; index >= 0; index -= 1) {
-    const { by } = travel[index]!
-    if (run !== 0 && Math.sign(by) === -Math.sign(run)) break
-    run += by
-  }
-  return run
-}
-
-/** `event` added to a wheel's `travel`, what went past `WHEEL_WINDOW_MS` dropped, and how far it has gone since it last turned, in pixels. */
-function wheelNet(travel: { at: number; by: number }[], event: ReactWheelEvent, pageHeight: number): number {
-  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? pageHeight : 1
-  const at = performance.now()
-  travel.push({ at, by: event.deltaY * unit })
-  while (travel[0]!.at < at - WHEEL_WINDOW_MS) travel.shift()
-  return wheelRun(travel)
-}
-
-/** Whether the wheel's last half second came to nothing a reader meant, as fingers at rest do. */
-function wheelResting(travel: readonly { at: number; by: number }[], now: number): boolean {
-  const recent = travel.filter((step) => step.at >= now - WHEEL_WINDOW_MS)
-  return recent.length > 0 && Math.abs(wheelRun(recent)) < LEFT_END
-}
-
 /**
  * Whether a wheel over `target` moves a scroller inside the transcript rather than the transcript: one with room to go
  * its way, or one it already moved. The compositor applies a wheel before the event reaches here, so a wheel that took
@@ -650,6 +622,7 @@ export function ConversationTimeline({
   interruptedId,
   interruptedRequests,
   makoPrompts,
+  promptAuthors,
   carriedHistories,
   askedAt,
   sentId,
@@ -672,6 +645,7 @@ export function ConversationTimeline({
   interruptedRequests?: ReadonlyMap<string, TurnStop>
   /** Prompts Mako sent itself, by request id, shown as Mako's line. */
   makoPrompts?: ReadonlyMap<string, MakoPrompt>
+  promptAuthors?: PromptAuthors
   /** The history each request carried to a new session (`carriedHistories`), drawn above its words. */
   carriedHistories?: ReadonlyMap<string, CarriedHistory>
   /** When each request was sent, by request id: a live prompt's time, which its blocks don't carry. */
@@ -701,7 +675,7 @@ export function ConversationTimeline({
    * was cut short, failed or ends on its failure row stands as itself, as does a prompt Mako sent for something else
    * (a goal's step, a review). The list is the one given while it holds no run, and a run is the same object while
    * its turns are (`runsBefore`), so a streamed token is a look-up a turn here and no row drawn again. Everything
-   * below reads this list: a run is windowed, measured, keyed and named in the navigator as any turn is.
+   * below reads this list: a run is windowed, measured and keyed as any turn is.
    */
   const failedRequests = useContext(FailedRequestsContext)
   const runsBefore = useRef<ExchangeData[]>([])
@@ -712,10 +686,7 @@ export function ConversationTimeline({
     runsBefore.current = foldReportRuns(turns, stands, runsBefore.current)
     return runsBefore.current
   }, [turns, streamingId, interruptedId, failedId, interruptedRequests, makoPrompts, failedRequests])
-  const sourceValue = useMemo(
-    () => ({ threadPath: source.threadPath, liveId: source.liveId }),
-    [source.threadPath, source.liveId]
-  )
+  const sourceValue = useOwnedSource(source)
   /**
    * Which calls fold into an earlier row: a read, input or stop of a command or agent another call started, over every
    * turn here and the roster's word for which call started what (`linksOf`), read once the background work code is
@@ -749,7 +720,7 @@ export function ConversationTimeline({
    * scroller before the page hears of it, so a write while it's down puts the
    * content back under the finger.
    */
-  const touching = useRef(false)
+  const touching = useRef<{ fingers: Set<number>; watch: AbortController } | null>(null)
   /** A button held on the scroller: its bar being dragged, or a selection. Its input isn't over, however still it is. */
   const pressing = useRef(false)
   const settleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -812,8 +783,8 @@ export function ConversationTimeline({
    */
   const seeking = useRef(false)
   const lastScrollTop = useRef(0)
-  /** The wheel's last half second, as when and how far: `wheelNet`. */
-  const wheelTravel = useRef<{ at: number; by: number }[]>([])
+  /** Consecutive travel in one direction. A reversal starts over and settling forgets the gesture. */
+  const wheelRun = useRef(0)
   /** The wheel is on a scroller inside the transcript: a gesture stays with the scroller it began on, as the browser's does. */
   const innerWheel = useRef(false)
   /** Where each scroller inside the transcript was as its last `scroll` said (`wheelTakenInside`). */
@@ -1438,10 +1409,16 @@ export function ConversationTimeline({
     if (more) setEverMore(true)
   }, [more, identity])
 
+  const forgetWheel = useCallback(() => {
+    innerWheel.current = false
+    wheelRun.current = 0
+  }, [])
+
   const scrollToEnd = useCallback(
     (behavior: ScrollBehavior = "auto") => {
       const node = viewport.current
       if (!node) return
+      forgetWheel()
       restore.current = null
       bookmarkRestore.current = undefined
       if (!awaitingEarlier.current) node.removeAttribute("data-preserve-scroll")
@@ -1464,7 +1441,7 @@ export function ConversationTimeline({
       owned(node)
       setShowJump(false)
     },
-    [seek, windowed, owned]
+    [seek, windowed, owned, forgetWheel]
   )
   useEffect(() => {
     const node = viewport.current
@@ -1511,7 +1488,6 @@ export function ConversationTimeline({
     const positionChanged = node.scrollTop !== lastScrollTop.current
     const movingDown = node.scrollTop > lastScrollTop.current + 0.5
     const distance = node.scrollHeight - node.scrollTop - node.clientHeight
-    const atBottom = distance < NEAR_BOTTOM
     // Layout/virtualizer adjustments are not reader intent. Keyboard input
     // participates through the same explicit input handlers below.
     const corrected = displaceCorrection(node)
@@ -1520,19 +1496,19 @@ export function ConversationTimeline({
     const ours =
       ownScrollTop.current !== null &&
       node.scrollTop === ownScrollTop.current
-    // A wheel that outran the scroller inside has chained on down to the transcript, and is the reader's here again.
-    if (innerWheel.current && movingDown && !ours) {
+    // A wheel that outran the scroller inside has chained to the transcript, and is the reader's here again.
+    if (innerWheel.current && (movingUp || movingDown) && !ours) {
       innerWheel.current = false
       userScrolling.current = true
     }
     if ((userScrolling.current || touching.current) && !ours) scrollMotion.current = true
-    if (userScrolling.current || scrollMotion.current) settleInput()
+    if (!ours && positionChanged && (userScrolling.current || scrollMotion.current)) settleInput()
     ownScrollTop.current = null
     // Only the reader's movement decides: up leaves the end, down into it follows again. A scroll that ended
     // short of the end after moving up stays where it was left.
     if ((userScrolling.current || scrollMotion.current || touching.current) && !ours) {
       if (movingUp && distance >= LEFT_END) pinned.current = false
-      else if (movingDown && atBottom && !wheelResting(wheelTravel.current, performance.now())) pinned.current = true
+      else if (movingDown && distance <= END_SLOP) pinned.current = true
     }
     // A reader who keeps scrolling while a page is on its way moves the
     // position that page must be placed around.
@@ -1554,7 +1530,7 @@ export function ConversationTimeline({
       readingAnchor.current = captureAnchor(node, [], false)
     else if (pinned.current) readingAnchor.current = null
     node.toggleAttribute("data-reading-anchor", !!readingAnchor.current?.exchangeId)
-    const show = !pinned.current && !atBottom
+    const show = !pinned.current && distance >= JUMP_DISTANCE
     setShowJump((current) => (current === show ? current : show))
     // A reader scrolling again after a stalled request asks once more; the
     // edge observer alone stays silent while the edge never left view.
@@ -1566,7 +1542,7 @@ export function ConversationTimeline({
 
   useEffect(() => {
     inputSettled.current = () => {
-      innerWheel.current = false
+      forgetWheel()
       if (touching.current || pressing.current) return
       if (userScrolling.current || scrollMotion.current) onScroll()
       userScrolling.current = false
@@ -1574,10 +1550,11 @@ export function ConversationTimeline({
       reportReading.current()
     }
     return () => clearTimeout(settleTimer.current)
-  }, [onScroll])
+  }, [onScroll, forgetWheel])
 
   const onWheel = useCallback(
     (event: ReactWheelEvent<HTMLDivElement>) => {
+      if (!event.deltaY || event.ctrlKey || event.shiftKey) return
       drawAll()
       // The Shiver card's list or a code block taking the wheel: it scrolls that, and the transcript is left as it was.
       if (viewport.current && wheelTakenInside(event.target, viewport.current, event.deltaY, innerScrolls.current)) innerWheel.current = true
@@ -1594,12 +1571,13 @@ export function ConversationTimeline({
       stalled.current = false
       if (!awaitingEarlier.current) restore.current = null
       const node = viewport.current
-      // Up leaves the end now: the scroll this wheel makes may come after the end's next write, which would swallow it.
-      // Down into the end follows again, whichever of this event and its scroll comes first. Either takes a wheel that
-      // means it: fingers resting on a trackpad send a few pixels each way.
-      const net = wheelNet(wheelTravel.current, event, node?.clientHeight ?? 0)
-      if (net <= -LEFT_END) pinned.current = false
-      if (node && net >= LEFT_END && node.scrollHeight - node.scrollTop - node.clientHeight < NEAR_BOTTOM) pinned.current = true
+      // A stream may write the end before this wheel's scroll arrives. Reserve a deliberate move up now.
+      // Coming back takes the actual last pixel, even if the final wheel step or momentum was tiny.
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? node?.clientHeight ?? 0 : 1
+      const by = event.deltaY * unit
+      wheelRun.current = Math.sign(by) === Math.sign(wheelRun.current) ? wheelRun.current + by : by
+      if (node && wheelRun.current <= -LEFT_END && node.scrollHeight > node.clientHeight) pinned.current = false
+      if (node && by > 0 && node.scrollHeight - node.scrollTop - node.clientHeight <= END_SLOP) pinned.current = true
       node?.toggleAttribute("data-reading-anchor", !pinned.current && !!readingAnchor.current?.exchangeId)
       settleInput()
       // A wheel toward earlier turns asks for them even when it moves
@@ -1613,13 +1591,30 @@ export function ConversationTimeline({
     [endSeek, settleInput, displaceCorrection, settleCorrection, drawAll]
   )
 
-  /** The last finger lifts: a glide may go on, and the end, if followed, is caught up with. */
-  const lifted = useCallback((event: ReactTouchEvent<HTMLDivElement>) => {
-    touching.current = event.touches.length > 0
-    if (!touching.current) followEnd.current()
-  }, [])
+  // A fling can unmount its starting row before the finger lifts. The browser still sends the end to
+  // that original target, but it no longer bubbles to the viewport. Keep the target only until lift.
+  const onTouchStart = useCallback((event: ReactTouchEvent<HTMLDivElement>) => {
+    drawAll()
+    forgetWheel()
+    const gesture = touching.current ?? { fingers: new Set<number>(), watch: new AbortController() }
+    touching.current = gesture
+    for (const finger of event.nativeEvent.changedTouches) gesture.fingers.add(finger.identifier)
+    const lifted = (end: TouchEvent) => {
+      for (const finger of end.changedTouches) gesture.fingers.delete(finger.identifier)
+      if (gesture.fingers.size) return
+      gesture.watch.abort()
+      touching.current = null
+      settleInput()
+      followEnd.current()
+    }
+    const options = { passive: true, signal: gesture.watch.signal }
+    const listener = { handleEvent: lifted }
+    event.target.addEventListener("touchend", listener, options)
+    event.target.addEventListener("touchcancel", listener, options)
+  }, [drawAll, forgetWheel, settleInput])
 
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    forgetWheel()
     drawAll()
     // Preview controls may change layout without scrolling. Keep the media
     // anchor while a mouse click loads, folds, or starts a preview.
@@ -1661,7 +1656,7 @@ export function ConversationTimeline({
     stalled.current = false
     if (!awaitingEarlier.current) restore.current = null
     reportReading.current()
-  }, [endSeek, displaceCorrection, settleCorrection, drawAll])
+  }, [endSeek, displaceCorrection, settleCorrection, drawAll, forgetWheel])
 
   useEffect(() => {
     const node = viewport.current
@@ -1846,6 +1841,7 @@ export function ConversationTimeline({
   }, [])
 
   useLayoutEffect(() => {
+    forgetWheel()
     restore.current = null
     pendingJump.current = null
     userScrolling.current = false
@@ -1863,8 +1859,15 @@ export function ConversationTimeline({
     setEverMore(false)
     setShowJump(false)
     viewport.current?.removeAttribute("data-preserve-scroll")
+    viewport.current?.removeAttribute("data-input-settling")
     viewport.current?.removeAttribute("data-reading-anchor")
-  }, [identity, readingSource, paneKey])
+    return () => {
+      touching.current?.watch.abort()
+      touching.current = null
+      pressing.current = false
+      clearTimeout(settleTimer.current)
+    }
+  }, [identity, readingSource, paneKey, forgetWheel])
 
   // Before the first paint of a conversation, and of its first turns when it
   // opened empty: the reader starts at the end, never among the first turns.
@@ -1957,7 +1960,7 @@ export function ConversationTimeline({
       if (!pinned.current) {
         holdReader(node)
         // The end grows away from a reader resting just short of it, with no scroll of theirs to show the way back.
-        const away = node.scrollHeight - node.scrollTop - node.clientHeight >= NEAR_BOTTOM
+        const away = node.scrollHeight - node.scrollTop - node.clientHeight >= JUMP_DISTANCE
         setShowJump((current) => current || away)
         return
       }
@@ -2382,23 +2385,21 @@ export function ConversationTimeline({
     requestAnimationFrame(settle)
   }, [exchanges, hidden, mountedKeys, endSeek, owned, holdReader])
 
+  const navigation = useNavigatorPrompts(exchanges, promptAuthors)
   // Registered once: a stream renders the transcript every batch, and registering again each time sets every
   // command's reader (the palette) to work through the whole list.
-  const moving = useRef({ activeTurn, exchanges, jump })
-  moving.current = { activeTurn, exchanges, jump }
+  const moving = useRef({ activeTurn, navigation, jump })
+  moving.current = { activeTurn, navigation, jump }
   // The navigator's jump, the same function for the transcript's life: `jump` changes with every streamed batch, and the
   // navigator, memoized on its props, would otherwise draw again for each.
   const jumpTo = useCallback((id: string) => moving.current.jump(id), [])
   // What `show` versioned by name: each turn is read once (`shownVersions`), and only a named show reads this.
   const versions = useMemo(() => ({ versions: shownVersions(exchanges), jump: jumpTo }), [exchanges, jumpTo])
   useEffect(() => {
-    const move = (offset: number) => {
-      const { activeTurn, exchanges, jump } = moving.current
-      if (!exchanges.length) return
-      const at = exchanges.findIndex((exchange) => exchange.id === activeTurn)
-      const from = at < 0 ? exchanges.length - 1 : at
-      const next = Math.min(exchanges.length - 1, Math.max(0, from + offset))
-      jump(exchanges[next]!.id)
+    const move = (direction: -1 | 1) => {
+      const { activeTurn, navigation, jump } = moving.current
+      const id = navigation.adjacent(activeTurn, direction)
+      if (id) jump(id)
     }
     return registerCommands([
       {
@@ -2418,8 +2419,7 @@ export function ConversationTimeline({
     ])
   }, [])
 
-  const showNavigator = navigates && !isEmpty && exchanges.length >= 3
-  const navigatorPrompts = useNavigatorPrompts(exchanges)
+  const showNavigator = navigates && navigation.prompts.length >= 3
   // The same object for a turn that woke the same way: the turns change with every paced frame of a stream, and a new
   // object for each made every turn that followed a day's rest draw again with them.
   const wokeBefore = useRef<ReadonlyMap<string, WokeAfterRest>>(NO_WOKE)
@@ -2480,24 +2480,13 @@ export function ConversationTimeline({
             pressing.current = false
             settleInput()
           }}
-          onTouchStart={(event) => {
-            // Before the finger counts as down: the end is still written for the turns this draws.
-            drawAll()
-            touching.current = event.touches.length > 0
-          }}
-          onTouchEnd={lifted}
-          onTouchCancel={lifted}
+          onTouchStart={onTouchStart}
           onScroll={onScroll}
           onScrollEnd={() => {
             if (touching.current) return
             if (userScrolling.current || scrollMotion.current) onScroll()
             userScrolling.current = false
             scrollMotion.current = false
-            reportReading.current()
-          }}
-          onKeyUp={() => {
-            if (userScrolling.current) onScroll()
-            userScrolling.current = false
             reportReading.current()
           }}
           onKeyDown={(event) => {
@@ -2521,6 +2510,9 @@ export function ConversationTimeline({
                 scrollToEnd()
                 return
               }
+              // Keyup can run before the first compositor scroll. Let scrollend or idle close the move.
+              forgetWheel()
+              settleInput()
               drawAll()
               if (viewport.current) endSeek(viewport.current)
               pendingJump.current = null
@@ -2592,8 +2584,8 @@ export function ConversationTimeline({
         </div>
         {showNavigator ? (
           <TurnNavigator
-            exchanges={navigatorPrompts}
-            activeId={activeTurn}
+            prompts={navigation.prompts}
+            activeId={navigation.active(activeTurn)}
             onJump={jumpTo}
             paneRef={pane}
           />
@@ -2607,8 +2599,10 @@ export function ConversationTimeline({
             }}
             className={cn(
               "absolute bottom-3 flex -translate-x-1/2 items-end gap-2",
-              "[transition:opacity_180ms_var(--ease-out),transform_180ms_var(--ease-out)]",
-              showJump ? "pointer-events-auto opacity-100" : "pointer-events-none translate-y-1 opacity-0"
+              "transition-[opacity,transform]",
+              showJump
+                ? "pointer-events-auto opacity-100 duration-(--duration-menu) ease-(--ease-out)"
+                : "pointer-events-none opacity-0 duration-(--duration-menu-out) ease-(--ease-swift) motion-safe:[transform:translateY(4px)]"
             )}
           >
             <button

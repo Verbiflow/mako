@@ -41,6 +41,11 @@ export class HighlightCache {
     return this.kept.get(language + SEPARATOR + source)
   }
 
+  /** A fence that finished here already has its tokens. Only its final source belongs in the cache. */
+  remember(source: string, language: string, lines: CodeLines): void {
+    this.kept.keep(language + SEPARATOR + source, lines)
+  }
+
   /** The block's lines, tokenized once however many blocks ask, and handed over a frame apart from any other's. */
   want(source: string, language: string): Promise<CodeLines | null> {
     const key = language + SEPARATOR + source
@@ -71,49 +76,140 @@ function nextFrame(run: () => void): void {
 let worker: Worker | null = null
 let unavailable = false
 
-/** On the page, as it was, where there is no worker or it failed: plain source stays readable either way. */
-async function onPage(source: string, language: string): Promise<CodeLines | null> {
-  const { highlightCode } = await import("./highlight-code")
-  return (await highlightCode(source, language)).map((line) => line.map((token) => ({ content: token.content, color: token.color })))
+/** One channel per block. Closing it also releases the grammar stack when a block disappears or changes. */
+function connect(language: string) {
+  if (!globalThis.Worker || unavailable) return
+  const { port1: port, port2 } = new MessageChannel()
+  try {
+    worker ??= new Worker(new URL("./highlight-code.worker.ts", import.meta.url), { type: "module" })
+    worker.postMessage(language, [port2])
+  } catch (error) {
+    console.error("Highlight worker could not start:", error)
+    unavailable = true
+    port.close()
+    return
+  }
+  const instance = worker
+  let pending: ((lines: CodeLines | null) => void) | undefined
+  let timeout: ReturnType<typeof setTimeout>
+  function finish(lines: CodeLines | null) {
+    clearTimeout(timeout)
+    pending?.(lines)
+    pending = undefined
+  }
+  function close() {
+    instance.removeEventListener("error", failed)
+    port.postMessage(null)
+    port.close()
+    finish(null)
+  }
+  function failed() {
+    unavailable = true
+    instance.terminate()
+    close()
+  }
+  instance.addEventListener("error", failed)
+  port.onmessageerror = failed
+  port.onmessage = ({ data }: MessageEvent<HighlightReply>) => finish(data.ok ? data.lines : null)
+  return {
+    close,
+    read(source: string) {
+      if (unavailable) return Promise.resolve(null)
+      return new Promise<CodeLines | null>((resolve) => {
+        pending = resolve
+        // A grammar can take seconds to load the first time.
+        timeout = setTimeout(failed, 30_000)
+        port.postMessage(source)
+      })
+    },
+  }
 }
 
-function inWorker(source: string, language: string): Promise<CodeLines | null> {
-  if (!globalThis.Worker || unavailable) return onPage(source, language)
-  return new Promise((resolve) => {
-    const channel = new MessageChannel()
-    let done = false
-    const finish = (lines: CodeLines | null) => {
-      if (done) return
-      done = true
-      clearTimeout(timeout)
-      channel.port1.onmessage = null
-      channel.port1.onmessageerror = null
-      channel.port1.close()
-      resolve(lines)
-    }
-    const failed = () => {
-      unavailable = true
-      worker?.terminate()
-      worker = null
-      void onPage(source, language).then(finish, () => finish(null))
-    }
-    // A grammar can take seconds to load the first time; past this the worker isn't coming back.
-    const timeout = setTimeout(failed, 30_000)
-    channel.port1.onmessage = (event: MessageEvent<HighlightReply>) => finish(event.data.ok ? event.data.lines : null)
-    channel.port1.onmessageerror = failed
-    try {
-      worker ??= new Worker(new URL("./highlight-code.worker.ts", import.meta.url), { type: "module" })
-      worker.onerror = (event) => {
-        console.error("Highlight worker failed:", event.message)
-        failed()
-      }
-      worker.postMessage({ source, language }, [channel.port2])
-    } catch (error) {
-      console.error("Highlight worker could not start:", error)
-      failed()
-    }
-  })
+async function inWorker(source: string, language: string): Promise<CodeLines | null> {
+  const channel = connect(language)
+  if (channel) {
+    const lines = await channel.read(source)
+    channel.close()
+    if (!unavailable) return lines
+  }
+  // Only a settled block may fall back to tokenizing on the page.
+  const { highlightCode } = await import("./highlight-code")
+  return highlightCode(source, language)
 }
 
 /** The window's own: every code block of every transcript reads and fills this one. */
 export const codeHighlights = new HighlightCache(inWorker)
+
+/**
+ * Keep one request in flight and only the newest target behind it. The client owns the finished lines and the
+ * worker owns their end state. A reply still belongs to the block if more has arrived while the grammar loaded.
+ */
+export function streamHighlights(
+  language: string,
+  append: (lines: CodeLines, length: number) => void,
+  open = connect,
+  cache = codeHighlights
+) {
+  const lines: CodeLines = []
+  let channel: ReturnType<typeof open>
+  let wanted = ""
+  let done = 0
+  let busy = false
+  let settled = false
+  let stopped = false
+  let failed = false
+  let last: CodeLines[number] = []
+
+  function stop() {
+    stopped = true
+    channel?.close()
+    channel = undefined
+  }
+
+  async function pump() {
+    if (stopped || busy) return
+    if (failed) {
+      if (settled) {
+        busy = true
+        const whole = await cache.want(wanted, language)
+        if (!stopped && whole) append(whole.slice(lines.length), wanted.length - done)
+        stop()
+      }
+      return
+    }
+    if (done < wanted.length) {
+      channel ??= open(language)
+      const suffix = wanted.slice(done)
+      busy = true
+      const batch = await channel?.read(suffix)
+      busy = false
+      if (stopped) return
+      if (!batch) {
+        failed = true
+        channel?.close()
+        channel = undefined
+      } else {
+        // Shiki returns a last empty line after a newline. It's the next batch's first line.
+        if (suffix.endsWith("\n")) last = batch.pop() ?? []
+        for (const line of batch) lines.push(line)
+        done += suffix.length
+        append(batch, suffix.length)
+      }
+      return pump()
+    }
+    if (settled) {
+      if (wanted.endsWith("\n")) lines.push(last)
+      cache.remember(wanted, language, lines)
+      stop()
+    }
+  }
+
+  return {
+    stop,
+    update(source: string, complete: boolean) {
+      wanted = complete ? source : source.slice(0, source.lastIndexOf("\n") + 1)
+      settled = complete
+      void pump()
+    },
+  }
+}

@@ -11,14 +11,14 @@ import { MakoStorage, type StorageReclaimer } from "@mako/host/usage/storage"
 /**
  * The cold tier's records in the host (`ColdRecords`): on the cloud plan, a Thread quiet past the hot days and not
  * leading open Fins offers its Sessions' records, as the catalog finds each ready, and Mako's pass takes a few Threads
- * an hour, each Session verified again by the catalog as it goes. Nothing without the cloud plan; a Thread at work, or
+ * per slice, each Session verified again by the catalog as it goes. Nothing without the cloud plan; a Thread at work, or
  * another app running one of its Sessions, stays whole.
  */
 const DAY = 86_400_000
 const NOW = 1_800_000_000_000
 const iso = (ms: number) => new Date(ms).toISOString()
 
-function fixture() {
+function fixture(blocked: ColdSession[] = []) {
   let unavailable: string | undefined
   const asked: Array<{ sessions: HeldQuery[]; evict: boolean }> = []
   const sessions: ColdSession[] = [
@@ -41,14 +41,18 @@ function fixture() {
   const cold = new ColdRecords({
     unavailable: async () => unavailable,
     hotDays: async () => 7,
-    sessions: () => sessions,
+    sessions: () => [...blocked, ...sessions],
+    installed: () => ({ version: "1.0.0" }),
     // t-working is at work: its state isn't settled.
-    quietAt: (thread) => quiet.get(thread),
+    quietAt: (thread) => blocked.some((session) => session.thread === thread) ? null : quiet.get(thread),
     leadsOpenFins: (thread) => thread === "t-apex",
     running: (path) => path === "/s/c-1",
     title: (thread) => `Title of ${thread}`,
     evict: async (queries, evict) => {
       asked.push({ sessions: [...queries], evict })
+      if (evict && blocked.some((session) => session.nativeId === queries[0]?.nativeId)) {
+        throw new Error("Account verification failed.")
+      }
       return queries.map((query) => outcome(query, evict))
     },
     now: () => NOW,
@@ -77,11 +81,58 @@ test("only quiet Threads' Sessions are asked, never one kept only by its records
   assert.ok(items.every((item) => cold.owns(item)))
 })
 
+test("eligibility uses an exclusive rolling cutoff and passes restore evidence for every operation", async () => {
+  const cutoff = NOW - 7 * DAY
+  const { cold, asked } = fixture([cutoff + 1, cutoff, cutoff - 1, NaN].map((time, index) => ({
+    thread: "boundary-" + index, harness: "codex", nativeId: "edge-" + index, path: "/fixture/" + index,
+    updatedAt: Number.isFinite(time) ? iso(time) : "unknown",
+  })))
+  await cold.run()
+  for (const request of asked) for (const session of request.sessions) {
+    assert.equal(session.beforeMs, cutoff)
+    assert.deepEqual(session.installed, { version: "1.0.0" })
+  }
+  const edges = asked.flatMap(request => request.sessions.filter(s => s.nativeId.startsWith("edge-")).map(s => [s.nativeId, request.evict]))
+  assert.deepEqual(edges, [["edge-2", false], ["edge-2", true]])
+})
+
 test("Mako's pass takes a few Threads, the longest quiet first, each Session verified as it goes", async () => {
   const { cold, asked } = fixture()
   assert.equal(await cold.run(), 2)
   const evicting = asked.filter((each) => each.evict)
   assert.deepEqual(evicting.map((each) => each.sessions.map((session) => session.nativeId)), [["n-1"], ["q-1"]], "the native Thread, quiet longest, first")
+})
+
+test("failed verification of the oldest three Threads cannot block the rest or skip a fresh activity check", async () => {
+  const blocked = ["one", "two", "three"].map((id) => ({
+    thread: id, harness: "codex", nativeId: id, path: `/s/${id}`, updatedAt: iso(NOW - 40 * DAY),
+  }))
+  const { cold, asked } = fixture(blocked)
+  assert.equal(await cold.run(), 0)
+  assert.equal(await cold.run(), 2)
+  blocked[0].updatedAt = iso(NOW)
+  await cold.run()
+  const attempts = asked.filter((each) => each.evict).flatMap((each) => each.sessions.map((session) => session.nativeId))
+  assert.deepEqual(attempts, ["one", "two", "three", "n-1", "q-1", "two", "three", "n-1"])
+})
+
+test("background slices bound journal and Session checks and revisit activity before removal", async () => {
+  const older = Array.from({ length: 750 }, (_, i) => ({
+    thread: "old-" + i, harness: "codex", nativeId: "old-" + i, path: "/fixture/" + i, updatedAt: iso(NOW - 32 * DAY),
+  }))
+  const { cold, asked } = fixture(older)
+  assert.ok(cold.due())
+  await cold.run()
+  assert.equal(asked[0].sessions.length, 24)
+  assert.ok(asked.filter(a => a.evict).every(a => a.sessions.every(s => s.background)))
+  assert.equal(asked.filter(a => a.evict).length, 3)
+  assert.ok(cold.due())
+  older[3].updatedAt = iso(NOW)
+  await cold.run()
+  assert.deepEqual(asked.filter(a => a.evict).map(a => a.sessions[0].nativeId), ["old-0", "old-1", "old-2", "old-4", "old-5", "old-6"])
+  const small = fixture()
+  await small.cold.run()
+  assert.equal(small.cold.due(), false, "a drained round rests until the next hour")
 })
 
 test("two reclaimers of one store: each item goes to the one that owns it", async () => {
@@ -106,4 +157,42 @@ test("two reclaimers of one store: each item goes to the one that owns it", asyn
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test("a large Thread is checked once per Session in bounded slices, without admitting a new sibling", async () => {
+  const many = Array.from({ length: 55 }, (_, index) => ({
+    thread: "many", harness: "codex", nativeId: "part-" + index, path: "/fixture/" + index, updatedAt: iso(NOW - 40 * DAY),
+  }))
+  const { cold, asked } = fixture(many)
+  let slices = 0
+  while (cold.due() && slices++ < 30) {
+    const start = asked.length
+    await cold.run()
+    const slice = asked.slice(start)
+    assert.ok(slice.filter(a => !a.evict).flatMap(a => a.sessions).length <= 24)
+    assert.ok(slice.filter(a => a.evict).flatMap(a => a.sessions).length <= 3)
+    if (slices === 1) {
+      many.reverse()
+      many.push({ ...many[0], nativeId: "late", path: "/fixture/late" })
+    }
+  }
+  assert.equal(cold.due(), false)
+  for (const evict of [false, true]) {
+    const ids = asked.filter(a => a.evict === evict).flatMap(a => a.sessions.map(s => s.nativeId))
+    assert.ok(!ids.includes("late"))
+    assert.deepEqual(ids.filter(id => id.startsWith("part-")).sort(), many.slice(0, 55).map(s => s.nativeId).sort())
+  }
+})
+
+test("a queued candidate stays local when its sibling starts work", async () => {
+  const older = Array.from({ length: 8 }, (_, i) => ({
+    thread: "old-" + i, harness: "codex", nativeId: "old-" + i, path: "/fixture/" + i, updatedAt: iso(NOW - 32 * DAY),
+  }))
+  const sibling = { ...older[3], nativeId: "", path: "/fixture/other" }
+  const { cold, asked } = fixture([...older, sibling])
+  await cold.run()
+  sibling.updatedAt = iso(NOW)
+  await cold.run()
+  assert.equal(asked.filter(a => !a.evict).length, 1)
+  assert.deepEqual(asked.filter(a => a.evict).flatMap(a => a.sessions.map(s => s.nativeId)), ["old-0", "old-1", "old-2", "old-4", "old-5", "old-6"])
 })

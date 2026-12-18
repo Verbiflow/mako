@@ -1,4 +1,5 @@
 import type { ComposerNotice, ComposerNoticeProps } from "@/extend/notices"
+import { deliveryState } from "@/state/message-outbox"
 import { takeRejectedDraft, useDrafts } from "@/state/drafts"
 import { takeInterruptedSend, useSendRecovery } from "@/state/send-recovery"
 import { restoreUnsent } from "@/lib/saved-message-draft"
@@ -13,8 +14,14 @@ const plural = (count: number) => (count === 1 ? "1 message" : `${count} message
  * draft; the rest, each with its own Restore and Dismiss, are in its detail.
  * They are recovery copies, never an outbox: nothing here sends.
  */
-export function useInterruptedSendsNotice(): ComposerNotice | null {
-  const drafts = useSendRecovery((state) => state.interrupted)
+export function useInterruptedSendsNotice({ draftKey }: ComposerNoticeProps): ComposerNotice | null {
+  const all = useSendRecovery((state) => state.interrupted)
+  // An outstanding receipt already owns the recovery copy. Keep scoped notes in their original draft.
+  const drafts = all.filter(item => {
+    if (item.project && item.key !== draftKey) return false
+    if (item.attachments.some(record => record.feedback)) return item.key === draftKey && !deliveryState(item.id)
+    return true
+  })
   if (!drafts.length) return null
   const newest = drafts.at(-1)!
   return {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { createServer } from "node:http"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -11,9 +11,12 @@ import { Git } from "@mako/git"
 import { decodeOperation } from "@mako/protocol"
 import { cloudRuntimeOf as protocolRuntimeOf, continueCloudThread, continueHandOver, namedUuid as protocolUuid, type ContinueState } from "@mako/protocol/continues"
 import type { MoveAnswer, TreePlace } from "@mako/protocol/moves"
+import { CloudRecoveryError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
+import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import { fromHostOperation } from "@mako/host/contracts/host-operations"
 import { encodeRuntimeValue } from "@mako/host/contracts/runtime-value"
-import { CloudMoves, MovePlanSchema, cloudRuntimeOf, namedUuid, onBranchHere, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
+import { LiveAssets } from "@mako/host/conversations/live-assets"
+import { CloudMoves, MovePlanSchema, cloudRuntimeOf, namedUuid, parkedContinuation, onBranchHere, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
 import { arriveMove, MoveArrivalInputSchema, type MoveArrivalDeps } from "@mako/host/conversations/move-arrival"
 import type { ThreadMoveStep } from "@mako/host/contracts/cloud-threads"
 import { HandoffSchema } from "@mako/host/contracts/thread-execution"
@@ -31,6 +34,10 @@ const root = mkdtempSync(join(tmpdir(), "mako-continues-"))
 const git = new Git()
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim()
 let clock = 1_000
+const ParkedIdsSchema = z.object({ turns: z.array(z.object({ requestId: z.string() })) })
+const RequestIdSchema = z.string()
+const ContinuationSchema = z.object({ continues: z.string() })
+
 /** What a joined continue never asks of the account. */
 const unasked = (what: string) => async (): Promise<never> => {
   throw new Error(`a joined continue ${what}`)
@@ -216,7 +223,7 @@ try {
       ended: (move) => void ended.add(move),
       newCloudThread: () => "t-unused",
     }
-    return { moves: new CloudMoves(options), steps, adopted, carriedOn, ended, folder: options.folder, here }
+    return { options, moves: new CloudMoves(options), steps, adopted, carriedOn, ended, folder: options.folder, here }
   }
   const listed = { op, phase: "continued" as const, from: mac, by: phone, cloudThread, at: new Date(clock).toISOString() }
   // A joined continue has run its course here once its move ended, however it ended.
@@ -277,6 +284,122 @@ try {
     assert.equal(plan.handoff?.sessions[0]?.generation, generation + 1, "the way back reads its own handoff")
     joined.moves.joinContinue(placed.session, listed)
     assert.ok(!joined.moves.leaving(placed.thread), "heard again, nothing more")
+  }
+
+  // Interrupt two batches after their first receipt. Reopen from disk each time, including with an older journal.
+  for (const fault of ["unknown", "not-applied", "missing", "oversized"]) {
+    const unknown = fault === "unknown"
+    const move = randomUUID()
+    const journal = randomUUID()
+    const native = "n-" + journal
+    const source = threads.registerJournal({ conversationId: journal, createdAt: clock++, harness: "codex", bindings: [{ provider: "codex", nativeId: native, path: "/codex/" + native + ".jsonl" }] }, threads.person())
+    const version = threads.execution(source.session)!.generation
+    const claim: MoveAnswer = { kind: "claimed", move, at: clock, sessions: [{ id: source.session, generation: version + 2 }] }
+    const accountMessage = randomUUID()
+    const continued = () => state("continued", { op: move, thread: source.thread, start, waiting: [accountMessage],
+      sessions: [{ session: source.session, conversation: journal, harness: "codex", nativeId: native, generation: version, folder: checkout }] })
+    const joined = harness(() => claim, continued, [], [], [], { place: {}, conversation: journal, native })
+    const { options, folder } = joined
+    const path = join(folder, "parked-turns")
+    const parked = () => ({ move: randomUUID(), thread: source.thread, conversationId: journal, requestId: randomUUID(), stopped: [], at: Date.now() })
+    const first = parked(), second = parked(), late = parked()
+    const save = (turns: typeof first[]) => writeFileSync(path, JSON.stringify({ version: 1, turns }))
+    const read = () => ParkedIdsSchema.parse(JSON.parse(readFileSync(path, "utf8"))).turns.map(turn => turn.requestId)
+    const plan = () => MovePlanSchema.parse(JSON.parse(readFileSync(join(folder, move + ".json"), "utf8")))
+    mkdirSync(folder, { recursive: true })
+    const delegated = { ...parked(), entrusted: move }
+    save([delegated, first, second])
+    const file = join(folder, "note.txt")
+    writeFileSync(file, "contents")
+    const hold = { at: Date.now() + 90_000, after: first.requestId }
+    const assets = new LiveAssets(join(folder, "assets"))
+    const staged = [{ path: file, name: "note.txt", mimeType: "text/plain" }]
+    const request = randomUUID()
+    await assets.hold(request, staged)
+    const scheduled = { id: request, text: "scheduled", displayText: "display", hold, tuning: { model: "selected" },
+      assets, attachments: assets.retainPrompt(staged, request) }
+    writeFileSync(file, "the staged path is no longer the attachment")
+    const blocked = fault === "missing" || fault === "oversized"
+    const attachments = blocked ? assets.retainPrompt([{ name: "paused.txt", mimeType: "text/plain", data: "YQ==" }]) : []
+    const retained = attachments[0]
+    if (retained?.path) {
+      delete retained.data
+      if (fault === "oversized") truncateSync(retained.path, 21 * 1024 * 1024)
+      else rmSync(retained.path)
+    }
+    const paused = { id: randomUUID(), text: "paused", hold: "stop" as const, assets, attachments }
+    const batch = [{ id: accountMessage, text: "already sent", attachments: [] }, scheduled, paused]
+    let waiting = [...batch]
+    options.live.waitingPrompts = () => waiting
+    options.live.carried = (_, ids) => { waiting = waiting.filter(prompt => !ids.includes(prompt.id)) }
+    const calls: string[] = []
+    let reads = 0
+    let receipt = parkedContinuation(delegated.move, delegated.requestId)
+    let owner = journal
+    options.cloud.callThread = async (_thread, channel, args) => {
+      assert.equal(args[0], journal)
+      if (channel === "mako:live-snapshot") {
+        reads++
+        return encodeRuntimeValue({ session: { id: owner }, requests: receipt ? [{ id: receipt }] : [] })
+      }
+      const id = RequestIdSchema.parse(args[1])
+      assert.equal(plan().continued?.pending?.id, id, "the pending mark precedes transport")
+      if (channel === "mako:live-continue-turn") {
+        const { continues } = ContinuationSchema.parse(args[2])
+        calls.push(continues)
+        if (calls.length === 2) throw new RuntimeDisconnectedError(false)
+        if (continues === second.requestId) save([second, late])
+      } else {
+        calls.push(id)
+        const parsed = hostCallSchema("mako:live-prompt").parse(args)
+        if (id === scheduled.id) {
+          assert.deepEqual(parsed.slice(4), [scheduled.tuning, undefined, { displayText: scheduled.displayText, hold }])
+          assert.deepEqual(parsed[3], [{ name: "note.txt", mimeType: "text/plain", size: 8, data: Buffer.from("contents").toString("base64") }])
+        } else {
+          assert.equal(id, paused.id)
+          assert.deepEqual(parsed[6], { hold: "stop" })
+          throw new CloudRecoveryError(unknown)
+        }
+      }
+      return encodeRuntimeValue(null)
+    }
+    joined.moves.joinContinue(source.session, { ...listed, op: move })
+    await settle(joined, move)
+    assert.equal(reads, 1, "an automatic continue owns the turn its note delegated")
+    receipt = ""
+    assert.deepEqual(read(), [second.requestId])
+    assert.deepEqual(calls, [first.requestId, second.requestId])
+    await new CloudMoves(options).settle()
+    assert.deepEqual(read(), [late.requestId], "a concurrent addition survived")
+    assert.deepEqual(waiting, [paused])
+    assert.equal(plan().continued?.pending?.outcome, unknown ? "unknown" : "not-applied")
+    const expected = [first.requestId, second.requestId, second.requestId, scheduled.id, ...blocked ? [] : [paused.id]]
+    assert.deepEqual(calls, expected, "only the unapplied temporary failure went again")
+    assert.equal(threads.execution(source.session)?.state, "elsewhere")
+    // Move the late addition out of this scenario. On restart both journals may predate their receipts.
+    save([first, second])
+    waiting = [...batch]
+    const restarted = new CloudMoves(options)
+    await restarted.settle()
+    restarted.joinContinue(source.session, { ...listed, op: move })
+    assert.equal(reads, 1, "restart makes no automatic read")
+    if (blocked) {
+      assert.equal(plan().continued?.pending?.id, paused.id)
+      assert.ok(waiting.includes(paused))
+      assert.deepEqual(calls, expected, "a file that cannot travel stays here with the message")
+      continue
+    }
+    assert.equal((await restarted.move(journal, move)).kind, "unsettled")
+    receipt = paused.id
+    owner = randomUUID()
+    assert.equal((await restarted.move(journal, move)).kind, "unsettled")
+    assert.deepEqual(calls, expected)
+    owner = journal
+    assert.equal((await restarted.move(journal, move)).kind, "moved")
+    assert.deepEqual(calls, expected, "a positive receipt retires only the original work without a second delivery")
+    assert.deepEqual(waiting, [])
+    assert.deepEqual(read(), [])
+    assert.equal(reads, 4)
   }
 
   // An Apex the account continued while its Fins stayed here (an account from before the tree's rule, which this Mac's

@@ -1,27 +1,35 @@
+import { placedView } from "@mako/host/contracts/placed-view"
+import { cloudHold, cloudRecovery, releaseCloud } from "./cloud-recovery"
+import { isHostReadTimeout } from "@/lib/quiet-retry"
+import { rosterChildren } from "@mako/host/contracts/children"
+import { LISTED_FINS, sameFins } from "@mako/protocol/thread-listing"
 import { reconcileRoster } from "@/lib/native-roster"
 import { acknowledgeComposerSettings } from "@/state/composer-settings"
 import { playFeedback } from "@/state/feedback"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type { ContinuationResolution, LiveAction, LiveBatch, LiveSnapshot, LiveSummary } from "@/lib/types"
-import { acpStore, admitAcpConversations, carriedFailureSeen, removeAcpConversation, replaceAcpConversation, updateAcpConversation, type AcpConversation, type LiveAcpConversation } from "@/state/acp-state"
+import { acpStore, admitAcpConversations, awaitingPeerHistory, carriedFailureSeen, removeAcpConversation, replaceAcpConversation, updateAcpConversation, type AcpConversation, type LiveAcpConversation } from "@/state/acp-state"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { noteFinAsks, noteListedOutcome, syncThreadStatus } from "@/state/acp-live"
 import { threadsStore } from "@/state/thread-store"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
-import { changesSession, expandLiveBatch, isCompactBatch, requestsAfter, sessionAfter, type HeardLiveBatch, type LiveAhead } from "@mako/host/contracts/live-conversations"
+import { changesSession, expandLiveBatch, isCompactBatch, requestsAfter, sameListedFolder, sessionAfter, type HeardLiveBatch, type LiveAhead } from "@mako/host/contracts/live-conversations"
 import { laterPrompt, personPromptedAt, promptedAfter } from "@mako/host/contracts/worked-at"
 import { projectAcp, projectLive, shownBlocks } from "@/state/live-projection"
 import { windowShown } from "@/lib/window-shown"
 import { reloadSelection } from "@/lib/reload-selection"
 import { toast } from "sonner"
 import { settleMessage } from "@/state/message-outbox"
-import { isHostReconnectingError } from "@mako/host/contracts/host-connection"
+import { createHook, createStore } from "@/state/store"
+import type { LiveListing } from "@mako/host/contracts/host-events-boot"
+import { isHostReconnectingError, peerReadRefusal, type PeerRefusal } from "@mako/host/contracts/host-connection"
 import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails } from "@/state/live-history"
-import { isHistoryExpired, type LiveHistoryCursor, type LiveHistoryPage } from "@mako/host/contracts/live-history"
+import { isHistoryExpired, olderLiveVersion, type LiveHistoryCursor, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
 import { currentStarts, readsOut, readsSettled, readsSince, receiveLive, receiveLiveList, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut, type ReadOut, type Received } from "@/state/live-door"
 
-const fetching = new Map<string, Promise<boolean>>()
+type Hydration = { answer: Promise<boolean>; reopened?: boolean; superseded?: boolean }
+const fetching = new Map<string, Hydration>()
 const pending = new Map<string, HeardLiveBatch[]>()
 
 function readGoesOut(id: string): ReadOut {
@@ -36,7 +44,7 @@ function readGoesOut(id: string): ReadOut {
  * against it (a start it can't order, and not the one it last learned is current), when it isn't taken either, and
  * the current host is read afresh where this window still holds the conversation. `fresh`: it's that read's answer.
  */
-function readAnswered(id: string, read: ReadOut, snapshot: { revision: number; epoch?: string } | null, fresh = false): boolean {
+function readAnswered(id: string, read: ReadOut, snapshot: Pick<LiveSnapshot, "revision" | "epoch" | "copy"> | null, fresh = false): boolean {
   return readVerdict(id, read, snapshot, fresh) !== "take"
 }
 
@@ -44,7 +52,7 @@ function readAnswered(id: string, read: ReadOut, snapshot: { revision: number; e
  * `readAnswered`'s verdict: `take` it; `older` than what the window took of it while the read was out, and nothing
  * else (what holds it still takes only its view, `takeView`); or `past` altogether.
  */
-function readVerdict(id: string, read: ReadOut, snapshot: { revision: number; epoch?: string } | null, fresh = false): "take" | "older" | "past" {
+function readVerdict(id: string, read: ReadOut, snapshot: Pick<LiveSnapshot, "revision" | "epoch" | "copy"> | null, fresh = false): "take" | "older" | "past" {
   const out = readsOut.get(id)
   out?.delete(read)
   if (out && !out.size) readsOut.delete(id)
@@ -56,7 +64,9 @@ function readVerdict(id: string, read: ReadOut, snapshot: { revision: number; ep
   // keeps only its view, and one that doesn't never takes it.
   if (read.heard && snapshot.epoch === read.heard.epoch && snapshot.revision < read.heard.revision) return "older"
   if (read.revision < 0) return "take"
-  const order = olderThan(snapshot, read)
+  // A copy's revision is a timestamp. Even an older owner without an epoch supersedes it on reconnect.
+  if (!read.moved && !snapshot.copy && acpStore.get().conversations[id]?.copy) return "take"
+  const order = olderLiveVersion(snapshot, read)
   if (order === true) return "older"
   // A fresh read speaks for the current host only while nothing was taken since it was asked.
   if (order !== undefined || (fresh && !read.moved) || snapshot.epoch === currentStarts.get(id)) return "take"
@@ -70,7 +80,7 @@ function noteTaken(id: string): void {
   if (current?.kind !== "live" || current.revision === undefined) return
   const taken = { revision: current.revision, ...(current.epoch && { epoch: current.epoch }) }
   for (const read of readsOut.get(id) ?? []) {
-    if (read.revision >= 0 && olderThan(read, taken) === false) continue
+    if (read.revision >= 0 && olderLiveVersion(read, taken) === false) continue
     read.revision = taken.revision
     read.epoch = taken.epoch
     read.moved = true
@@ -173,20 +183,30 @@ export async function readBackLive(id: string): Promise<LiveSnapshot | null> {
 // Invalid/oversized snapshots cannot be repaired by refetching on every token.
 // Activation and reconnect retry them. Transient outages may recover on a later
 // batch even if the independent event stream stayed connected throughout.
-const failed = new Map<string, { description: string; reconnecting: boolean }>()
+const failures = createStore({ byId: new Map<string, { description: string; transient: boolean }>() })
+export const useLiveFailures = createHook(failures)
+
+export function retryLiveRead(id: string): void {
+  if (failures.get().byId.get(id)?.transient) void hydrateLive(id)
+}
+
 /**
  * The revision from which every batch merged into the window in order. A view read at or after it holds the window's
  * history below the window as the window does: a batch that touched that history was buffered for a snapshot instead.
  */
 const mergedSince = new Map<string, number>()
 /**
- * The batch a reread left waiting, and how many rereads in a row left that same batch waiting: the host answered
- * without it, so each next ask waits longer and nothing a host never answers can spin. New batches read at once.
+ * A batch or the visible listing can be ahead of every snapshot the owner returns. Repeated reads
+ * waiting for the same history back off. A different batch can still ask at once.
  */
-const stuck = new Map<string, { batch: HeardLiveBatch; tries: number }>()
+const stuck = new Map<string, { waiting: HeardLiveBatch | "listing"; tries: number }>()
 
 function restoredLive(id: string): void {
-  if (failed.delete(id)) toast.dismiss(`live-restore:${id}`)
+  if (!failures.get().byId.has(id)) return
+  const byId = new Map(failures.get().byId)
+  byId.delete(id)
+  failures.set({ byId })
+  toast.dismiss(`live-restore:${id}`)
 }
 
 /**
@@ -197,25 +217,6 @@ function restoredLive(id: string): void {
  */
 function sameEpoch(held: { epoch?: string } | undefined, incoming: { epoch?: string }): boolean {
   return held?.epoch === undefined || incoming.epoch === undefined || held.epoch === incoming.epoch
-}
-
-/** A host start as its epoch says it (`LiveConversations.epoch`): its generation on its data root, and that root's name. */
-function startOf(epoch: string): { generation: number; root: string } | undefined {
-  const said = /^g(\d+)\.([A-Za-z0-9_-]{8,16})\./.exec(epoch)
-  return said ? { generation: Number(said[1]), root: said[2]! } : undefined
-}
-
-/**
- * Whether `said` is older than `held`, as one order: an older start of the host, whatever its revision, or an older
- * revision of the same start; a newer start always wins. Undefined where the order can't be established: either epoch
- * says no generation (a build before they did), or they're of two data roots (another device's, or a record lost).
- * One that names no start at all is read as the same start.
- */
-function olderThan(said: { epoch?: string; revision: number }, held: { epoch?: string; revision: number }): boolean | undefined {
-  if (said.epoch === undefined || held.epoch === undefined || said.epoch === held.epoch) return said.revision < held.revision
-  const [saidStart, heldStart] = [startOf(said.epoch), startOf(held.epoch)]
-  if (!saidStart || !heldStart || saidStart.root !== heldStart.root || saidStart.generation === heldStart.generation) return undefined
-  return saidStart.generation < heldStart.generation
 }
 
 /** Conversations whose next read is the current host's word, asked for when a reply couldn't be placed. */
@@ -277,7 +278,7 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
   // stream overtook, or one answered by a start of its host older than the one it holds.
   // What a copy in the account said is no start of a host: the device itself, back, always says more.
   const order = existing?.kind === "live" && existing.revision !== undefined && !(existing.copy && !snapshot.copy)
-    ? olderThan(snapshot, { revision: existing.revision, ...(existing.epoch && { epoch: existing.epoch }) })
+    ? olderLiveVersion(snapshot, { revision: existing.revision, ...(existing.epoch && { epoch: existing.epoch }) })
     : false
   // One it can't place (a start without a generation, or another data root's) never replaces what it holds, unless
   // it's of the start it last learned the conversation is of now, or the answer to the fresh read asked for it.
@@ -296,7 +297,8 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
   }
   const pendingPrompts = existing?.pendingPrompts?.filter(
     (prompt) => !snapshot.requests.some((request) => request.id === prompt.id) &&
-      !snapshot.control?.transfers.some((transfer) => transfer.input.id === prompt.id)
+      !snapshot.control?.transfers.some((transfer) => transfer.input.id === prompt.id) &&
+      !snapshot.control?.actions?.some(action => action.input.id === prompt.id && steerTaken(action))
   )
   const observedChange = existing?.kind === "live" && sameEpoch(existing, snapshot) &&
     pending.get(id)?.some(batch => sameEpoch(batch, snapshot) && batch.revision > (existing.revision ?? 0) && batch.revision <= snapshot.revision)
@@ -309,8 +311,9 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
     cwd: snapshot.session.cwd,
     title: snapshot.session.title,
     threadPath: snapshot.threadPath,
-    elsewhere: existing?.elsewhere,
-    elsewhereKind: existing?.elsewhereKind,
+    elsewhere: snapshot.elsewhere ?? existing?.elsewhere,
+    accountListed: existing?.accountListed,
+    elsewhereKind: snapshot.elsewhereKind ?? (snapshot.elsewhere === undefined ? existing?.elsewhereKind : undefined),
     placedOn: existing?.placedOn,
     via: existing?.via,
     // Read from its copy, its device is still off; a snapshot from the device itself says it's back.
@@ -321,12 +324,16 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
     // doesn't repeat: kept from the listing, so the rail row doesn't fall back to the Session's title once it's opened.
     threadTitle: snapshot.threadTitle ?? existing?.threadTitle,
     movedAt: snapshot.movedAt ?? existing?.movedAt,
-    rail: snapshot.rail ?? existing?.rail,
+    // A live journal can carry a project label but only the account listing binds the device.
+    rail: existing?.rail?.source ? existing.rail : snapshot.rail ?? existing?.rail,
+    workspaceProof: existing?.kind === "live" ? existing.workspaceProof : undefined,
     promptedAt: laterPrompt(personPromptedAt(snapshot.requests, snapshot.control?.actions), snapshot.promptedAt ?? existing?.promptedAt),
     threadId: snapshot.threadId ?? existing?.threadId,
     sessionId: snapshot.sessionId ?? existing?.sessionId,
     parent: snapshot.parent ?? existing?.parent,
-    // An Apex listed from another device keeps its row's Fins once opened, until its own roster says them.
+    // A copy has no roster. Its account row still gives the Session's place, Fins and possibly a fuller count.
+    order: snapshot.order ?? existing?.order,
+    children: snapshot.children ?? (existing?.elsewhere !== undefined ? existing.children : undefined),
     fins: snapshot.fins ?? existing?.fins,
     createdAt: snapshot.createdAt,
     updatedAt: Date.now(),
@@ -351,20 +358,21 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
     baseCoveredBlocks: snapshot.baseCoveredBlocks,
     blocks: snapshot.blocks,
     revision: snapshot.revision,
-    epoch: snapshot.epoch ?? existing?.epoch,
+    epoch: snapshot.epoch ?? (existing?.copy ? undefined : existing?.epoch),
     activityAt: snapshot.activityAt,
     nativeActivity: snapshot.nativeActivity,
     history: snapshot.history,
     copy: snapshot.copy,
     hydrated: true,
     projection: projectLive(snapshot, existing?.projection ?? existing?.behind, pendingPrompts),
-    permission: snapshot.permissions[0] ?? null,
+    permission: snapshot.copy ? null : (snapshot.permissions[0] ?? null),
     queued: snapshot.requests.filter(
       (request) => request.status === "queued" || request.status === "held"
     ),
     hiddenUserPrompt: null,
     sending: false,
-    canceling: false,
+    stop: existing?.kind === "live" ? existing.stop : undefined,
+    canceling: existing?.kind === "live" && existing.canceling,
     failureSeen: carriedFailureSeen(
       existing?.kind === "live" ? existing : undefined,
       snapshot.session
@@ -418,7 +426,7 @@ function takeView(existing: Extract<AcpConversation, { kind: "live" }>, snapshot
  * it can't order that is the one the window last learned the conversation is of (`said`), the stream's latest word.
  */
 function goesOn(batch: { epoch?: string; revision: number }, held: { epoch?: string; revision: number }, said: string | undefined): boolean {
-  const order = olderThan(batch, held)
+  const order = olderLiveVersion(batch, held)
   return order === false || (order === undefined && batch.epoch === said)
 }
 
@@ -432,6 +440,19 @@ function dropHeld(existing: Extract<AcpConversation, { kind: "live" }>): void {
     sameEpoch(existing, batch) ? batch.revision > held.revision : goesOn(batch, held, currentStarts.get(existing.key)))
   if (waiting?.length) pending.set(existing.key, waiting)
   else pending.delete(existing.key)
+}
+
+/**
+ * A watched device stream missed events. Check the view even if the relay last heard an older revision.
+ * The owner may confirm it unchanged. A read already in flight predates the gap, so check once more after it.
+ */
+export function refreshAfterGap(id: string): void {
+  receiveLive(id, { from: "said" }, () => {
+    const state = acpStore.get()
+    const held = state.conversations[id]
+    if (held?.kind !== "live" || held.elsewhere === undefined || held.readRefusal) return
+    if (held.hydrated || state.activeKey === id || fetching.has(id)) rereadLive(id)
+  })
 }
 
 /** Refreshes that must run again once the one in flight lands, over the window on screen by then. */
@@ -449,25 +470,77 @@ function rereadLive(id: string): void {
  * after the hydration wait, before admitting a new read, and before that read may publish.
  */
 export async function recaptureLive(id: string, isCurrent: () => boolean = () => true): Promise<void> {
-  await fetching.get(id)
+  await fetching.get(id)?.answer
   if (!isCurrent()) return
   const covers = windowStart(acpStore.get().conversations[id])
   await readLiveFrom(id, () => readLiveSnapshot(id), (snapshot) => isCurrent() ? snapshot : null,
     (snapshot) => applyLiveSnapshot(snapshot, undefined, covers))
 }
 
-export async function hydrateLive(id: string, quiet = false): Promise<boolean> {
-  if (!hasBridge()) return false
+/** A read already in flight may predate the Stop. A status check must see a fresh answer. */
+export async function refreshAfterStop(id: string): Promise<boolean> {
+  const previous = fetching.get(id)
+  if (previous) await previous.answer
+  return hydrateLive(id)
+}
+
+/** Only an explicit status check can lift a hold. Never release a queued write as part of the check. */
+export async function checkCloudStatus(id: string): Promise<void> {
+  const held = cloudRecovery(id)
+  if (!held) return
+  // An earlier read could have left before the hold. A newer refusal always wins over this check.
+  const previous = fetching.get(id)
+  if (previous) await previous.answer
+  if (cloudRecovery(id) === held && await hydrateLive(id, true, true) && cloudRecovery(id) === held)
+    releaseCloud(id)
+}
+
+/** A return to a Thread can share a successful read. If that read fails, the new open still needs its own. */
+export function refreshOnOpen(id: string): void {
   const existing = fetching.get(id)
-  if (existing) return existing
+  if (existing) existing.reopened = true
+  else void hydrateLive(id, false, false, true)
+}
+
+/** A read sent before the owner came back cannot confirm the state of the new connection. */
+function supersedeHydration(id: string): void {
+  const existing = fetching.get(id)
+  if (existing) existing.superseded = true
+}
+
+export function refreshReconnectedOwner(id: string): Promise<boolean> {
+  supersedeHydration(id)
+  return hydrateLive(id)
+}
+
+export async function hydrateLive(id: string, quiet = false, checkHold = false, opening = false): Promise<boolean> {
+  if (!hasBridge() || (!checkHold && cloudHold(id))) return false
+  const existing = fetching.get(id)
+  if (existing) return existing.answer
+  if (failures.get().byId.get(id)?.transient) restoredLive(id)
   let restored = false
+  let missing: "listing" | undefined
   const covers = windowStart(acpStore.get().conversations[id])
   // The current host's word, asked for because a reply couldn't be placed: taken, whatever its start.
   const fresh = freshReads.delete(id)
   const since = readsSince()
   const read = readGoesOut(id)
-  const fetch = readLiveSnapshot(id, true)
+  // A saved reading page gives us something to draw while the owner answers. Leave the
+  // stream cursor, pending messages and hydration state alone until the live snapshot.
+  const preview = (page: LiveSnapshot) => {
+    const current = acpStore.get().conversations[id]
+    if (read.unlisted || hydration.superseded || current?.kind !== "live" || current.readRefusal) return false
+    if (!current.hydrated && !read.moved)
+      receiveLive(id, { from: "answer" }, () => replaceAcpConversation(id, {
+        ...current, base: page.base, blocks: page.blocks, copy: page.copy,
+        projection: projectLive(page, current.projection, current.pendingPrompts),
+      }))
+    return true
+  }
+  const requested = checkHold ? readLiveSnapshot(id, "check") : readLiveSnapshot(id, true, undefined, opening && !fresh ? preview : undefined)
+  const answer = requested
     .then((snapshot) => {
+      if (hydration.superseded || read.unlisted) return false
       restored = true
       // Its canonical answer may name another conversation. Weigh that conversation's retirement before settling
       // the requested read: settling the last read clears the record of what was unlisted while it was out.
@@ -476,7 +549,8 @@ export async function hydrateLive(id: string, quiet = false): Promise<boolean> {
       if (readAnswered(id, read, snapshot && !("kind" in snapshot) ? snapshot : null, fresh) || unlisted) {
         if (!acpStore.get().conversations[id]) pending.delete(id)
         restoredLive(id)
-        if (acpStore.get().activeKey === id && !acpStore.get().conversations[id]?.hydrated) rereadLive(id)
+        const state = acpStore.get()
+        if (state.activeKey === id && state.conversations[id]?.hydrated === false) missing = "listing"
         return false
       }
       if (snapshot && "kind" in snapshot) {
@@ -487,42 +561,96 @@ export async function hydrateLive(id: string, quiet = false): Promise<boolean> {
       else if (snapshot) applyLiveSnapshot(snapshot, undefined, covers, fresh && !read.moved)
       else {
         pending.delete(id)
-        restoredLive(id)
+        // A listed Session can outlive a readable journal. Its status alone cannot
+        // satisfy the first read or justify another request on every stream frame.
+        if (awaitingPeerHistory(acpStore.get().conversations[id]))
+          failures.set({ byId: new Map(failures.get().byId).set(id, { description: "No history returned", transient: false }) })
+        else restoredLive(id)
       }
-      return snapshot !== null
+      return snapshot !== null && (!checkHold || !("kind" in snapshot) && snapshot.session.id === id)
     })
     .catch((error) => {
       const description = error instanceof Error ? error.message : String(error)
-      const previous = failed.get(id)
-      // Transport outages belong to the shared reconnect/owner state. They
-      // are not a new conversation failure on every refresh or in every tab.
-      const reconnecting = error instanceof Error && isHostReconnectingError(error)
-      if (!quiet && !reconnecting && previous?.description !== description)
+      if (read.unlisted || hydration.superseded) return false
+      if (cloudHold(id)) {
+        restoredLive(id)
+        return false
+      }
+      const refusal = peerReadRefusal(description)
+      const current = acpStore.get().conversations[id]
+      if (refusal && current?.kind === "live" && current.elsewhere) {
+        // A buffered batch can move the stream before the first page arrives. It cannot prove
+        // access. A new listing supersedes the read above and a newer page wins here.
+        if (!read.moved || !current.hydrated) refuseTranscript(id, current, refusal)
+        return false
+      }
+      const previous = failures.get().byId.get(id)
+      // A single read can time out while the event stream keeps going. Keep the transcript and let the next
+      // batch, a wake or the reader ask again. A failure in another pane never takes over this one.
+      const transient = error instanceof Error && (isHostReadTimeout(error) || isHostReconnectingError(error))
+      if (transient && read.moved && acpStore.get().conversations[id]?.hydrated && !pending.has(id)) return false
+      if (transient && hydration.reopened && acpStore.get().activeKey === id) {
+        rereadLive(id)
+        return false
+      }
+      const visible = !quiet || hydration.reopened
+      if (visible && !transient && previous?.description !== description)
         toast.error("Conversation could not refresh", { id: `live-restore:${id}`, description })
       // A quiet probe must not consume the user's first visible error.
-      failed.set(id, { description: quiet && !reconnecting ? previous?.description ?? "" : description, reconnecting })
+      failures.set({ byId: new Map(failures.get().byId).set(id, { description: !visible && !transient ? previous?.description ?? "" : description, transient }) })
       return false
     })
     .finally(() => {
       readAnswered(id, read, null)
       fetching.delete(id)
-      const waiting = restored ? pending.get(id)?.[0] : undefined
+      const shown = acpStore.get().conversations[id]
+      if (shown?.kind === "live" && shown.copy?.preview && !read.unlisted)
+        replaceAcpConversation(id, { ...shown, copy: { ...shown.copy, preview: undefined } })
+      if (hydration.superseded && !read.unlisted) {
+        // The replacement also covers any gap or earlier page that arrived during the old read.
+        rereads.delete(id)
+        return
+      }
+      // A move can re-list the same ID before its old read fails. The retired caller still gets false.
+      if (read.unlisted && hydration.reopened) missing = "listing"
+      // Unlisting cleared the old queue. Any batches waiting now belong to a subsequent listing.
+      const waiting = (restored || read.unlisted) ? pending.get(id)?.[0] ?? missing : undefined
       if (!rereads.delete(id) && !waiting) {
         stuck.delete(id)
         // Its last read settled: one read only to catch up goes back to being listed, unless it's on screen now.
         if (releaseWhenRead.delete(id) && acpStore.get().activeKey !== id) unloadLive(id)
       } else {
         const held = stuck.get(id)
-        const tries = waiting && held?.batch === waiting ? held.tries + 1 : 0
-        if (waiting) stuck.set(id, { batch: waiting, tries })
-        if (tries === 5) console.warn(`Conversation ${id} keeps waiting on batch ${waiting?.revision} (epoch ${waiting?.epoch ?? "none"}), which the host's snapshots never reach`)
-        const again = () => void hydrateLive(id)
+        const tries = waiting && held?.waiting === waiting ? held.tries + 1 : 0
+        const retry = waiting && { waiting, tries }
+        if (retry) stuck.set(id, retry)
+        if (tries >= 5) {
+          // A stale owner may answer indefinitely behind the very same batch. A new event, explicit retry or a
+          // reconnect can advance it. Polling the same snapshot forever cannot.
+          stuck.delete(id)
+          failures.set({ byId: new Map(failures.get().byId).set(id, { description: "Waiting for newer conversation history", transient: true }) })
+          return
+        }
+        const again = () => {
+          if (retry && stuck.get(id) !== retry) return
+          if (waiting === "listing" && (acpStore.get().activeKey !== id || acpStore.get().conversations[id]?.hydrated)) {
+            stuck.delete(id)
+            return
+          }
+          if (acpStore.get().conversations[id]) void hydrateLive(id)
+        }
         if (tries === 0) queueMicrotask(again)
         else setTimeout(again, Math.min(8_000, 125 * 2 ** tries))
       }
     })
-  fetching.set(id, fetch)
-  return fetch
+    .then((result) => {
+      if (!hydration.superseded) return result
+      if (read.unlisted || !acpStore.get().conversations[id]) return false
+      return hydrateLive(id, quiet && !hydration.reopened)
+    })
+  const hydration: Hydration = { answer }
+  fetching.set(id, hydration)
+  return answer
 }
 
 /** Listed Sessions read again whole (`refreshListed`), to be let go again once their last read settles. */
@@ -547,6 +675,26 @@ function refreshListed(id: string): void {
 export function unloadLive(id: string): boolean {
   const current = acpStore.get().conversations[id]
   if (current?.kind !== "live" || !current.hydrated || fetching.has(id)) return false
+  releaseTranscript(id, current)
+  return true
+}
+
+/** Retire in-flight reads through the same door as a withdrawal, but keep the rail row and draft. */
+function refuseTranscript(id: string, current: LiveAcpConversation, reason: PeerRefusal): void {
+  receiveLive(id, { from: "said", unlisted: true }, () => {
+    const read = fetching.get(id)
+    if (read) read.reopened = false
+    rereads.delete(id)
+    restoredLive(id)
+    releaseTranscript(id, {
+      ...current, readRefusal: reason, copy: undefined, quietSince: undefined, quietWhy: undefined,
+      permission: null, control: undefined, requests: undefined, queued: [], nativeAgents: undefined,
+      ahead: undefined, session: { ...current.session, connection: "disconnected" }, revision: undefined, epoch: undefined,
+    })
+  })
+}
+
+function releaseTranscript(id: string, current: LiveAcpConversation): void {
   pending.delete(id)
   mergedSince.delete(id)
   stuck.delete(id)
@@ -562,7 +710,20 @@ export function unloadLive(id: string): boolean {
     behind: undefined,
     releasedTurns: undefined,
   })
-  return true
+}
+
+// A whole roster, including the last Fin leaving, supersedes the account row. An explicit empty list
+// keeps an older Session's copy from taking over until the owner lists this Session again.
+function batchRoster(batch: LiveBatch, current: LiveAcpConversation) {
+  if (!batch.nativeAgents) return undefined
+  const nativeAgents = reconcileRoster(current.nativeAgents, batch.nativeAgents)
+  if (current.elsewhere === undefined || rosterChildren(nativeAgents).length) return { nativeAgents }
+  return { nativeAgents, children: undefined, fins: current.fins?.length === 0 ? current.fins : [] }
+}
+
+function batchPermission(batch: LiveBatch, current: LiveAcpConversation) {
+  if (current.copy || current.quietSince !== undefined) return null
+  return batch.permissions ? (batch.permissions[0] ?? null) : current.permission
 }
 
 function batchNativeActivity(batch: LiveBatch, current: { nativeActivity?: LiveSnapshot["nativeActivity"] }): LiveSnapshot["nativeActivity"] {
@@ -657,6 +818,8 @@ export function drawUndrawn(): void {
 }
 
 function takeBatch(heard: HeardLiveBatch): void {
+  const listed = acpStore.get().conversations[heard.id]
+  if (listed?.kind === "live" && listed.readRefusal) return
   if (!isCompactBatch(heard)) applyBatch(heard, heard, false)
   else {
     const current = acpStore.get().conversations[heard.id]
@@ -708,7 +871,7 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
             binding.path ? [binding.path] : []
           )
         : current.nativePaths,
-      nativeAgents: batch.nativeAgents ? reconcileRoster(current.nativeAgents, batch.nativeAgents) : current.nativeAgents,
+      ...batchRoster(batch, current),
       goal: batchGoal(batch, current),
       side: batchSide(batch, current),
       turnWait: batchTurnWait(batch, current),
@@ -721,9 +884,7 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
       // end never counted as the last, and its "finished" was never said (`noteLiveOutcome`).
       queued: requests ? requests.filter((request) => request.status === "queued" || request.status === "held") : current.queued,
       promptedAt: promptedAfter(current.promptedAt, batch),
-      permission: batch.permissions
-        ? (batch.permissions[0] ?? null)
-        : current.permission,
+      permission: batchPermission(batch, current),
       threadPath:
         batch.threadPath === undefined
           ? current.threadPath
@@ -763,8 +924,8 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
     // A bounded buffer is only an optimization. The host snapshot remains authoritative.
     const buffered = pending.get(batch.id) ?? []
     pending.set(batch.id, [...buffered.slice(-127), heard])
-    const failure = failed.get(batch.id)
-    if (!failure || failure.reconnecting) void hydrateLive(batch.id)
+    const failure = failures.get().byId.get(batch.id)
+    if (!failure || failure.transient) void hydrateLive(batch.id)
     return
   }
   if (batch.revision <= (current.revision ?? 0)) return
@@ -779,7 +940,8 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
   const pendingPrompts = changedRequests || batch.control
     ? current.pendingPrompts?.filter(
         (prompt) => !requests?.some((request) => request.id === prompt.id) &&
-          !(batch.control ?? current.control)?.transfers.some((transfer) => transfer.input.id === prompt.id)
+          !(batch.control ?? current.control)?.transfers.some((transfer) => transfer.input.id === prompt.id) &&
+          !(batch.control ?? current.control)?.actions?.some(action => action.input.id === prompt.id && steerTaken(action))
       )
     : current.pendingPrompts
   // Nothing a projection reads moved: it stands as it is, shown or not.
@@ -810,7 +972,7 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
   replaceAcpConversation(batch.id, {
     ...current,
     control: batch.control ?? current.control,
-    nativeAgents: batch.nativeAgents ? reconcileRoster(current.nativeAgents, batch.nativeAgents) : current.nativeAgents,
+    ...batchRoster(batch, current),
     goal: batchGoal(batch, current),
     side: batchSide(batch, current),
     turnWait: batchTurnWait(batch, current),
@@ -844,10 +1006,7 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
         : (batch.threadPath ?? undefined),
     sending: changesSession(batch) || (pendingPrompts?.length ?? 0) < (current.pendingPrompts?.length ?? 0)
       ? false : current.sending,
-    canceling: session.status === "running" ? current.canceling : false,
-    permission: batch.permissions
-      ? (batch.permissions[0] ?? null)
-      : current.permission,
+    permission: batchPermission(batch, current),
     queued: changedRequests
       ? changedRequests.filter(
           (request) => request.status === "queued" || request.status === "held"
@@ -857,6 +1016,8 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
     updatedAt: Date.now(),
     failureSeen: carriedFailureSeen(current, session),
   })
+  // A contiguous update caught the transcript up, even if it landed just after the failed read.
+  if (!pending.has(batch.id) && failures.get().byId.get(batch.id)?.transient) restoredLive(batch.id)
   notifyCompletion(current.requests, changedRequests)
   const next = acpStore.get().conversations[batch.id]
   if (next && (batch.session ?? batch.sessionChanges)?.settings) acknowledgeComposerSettings(next)
@@ -890,43 +1051,71 @@ function notifyCompletion(
     playFeedback("complete")
 }
 
-/**
- * Conversations the account no longer lists here (another device's cloud conversation that went home with its Thread,
- * or ended): gone from the rail. The one on screen says so, rather than vanishing under the reader.
- */
+/** Removal says only that this device no longer lists the conversation. Its owner may still be working. */
 export function unlistLive(ids: readonly string[]): void {
   const active = acpStore.get().activeKey
   for (const id of ids) {
     receiveLive(id, { from: "said", unlisted: true }, () => {
       pending.delete(id)
+      restoredLive(id)
       mergedSince.delete(id)
       stuck.delete(id)
       removeAcpConversation(id)
     })
   }
   if (active && ids.includes(active))
-    toast.info("That conversation left the cloud", { description: "It went back to the computer it came from, or it ended.", duration: ACTION_TOAST_MS })
+    toast.info("This conversation is no longer listed here", { duration: ACTION_TOAST_MS })
 }
 
 /**
  * Conversations the account lists that this window hadn't (another device's in the cloud), or listed again as they
  * changed: in the rail, unopened. Never selected: one arriving while the person reads something else stays a row.
  */
-export function listLive(summaries: LiveSummary[]): void {
-  // Read as a reconnect: a conversation already here takes where it runs now and is read again there when it's opened.
-  admitLiveSummaries(summaries, true)
-  const active = acpStore.get().activeKey
-  if (active && summaries.some((summary) => summary.session.id === active)) void hydrateLive(active)
+export function listLive(summaries: LiveListing[], ownerBack = false): void {
+  const refresh = admitLiveSummaries(summaries, ownerBack ? "reconnect" : "listing")
+  const { activeKey, conversations } = acpStore.get()
+  const active = activeKey && conversations[activeKey]
+  if (active && active.kind === "live" && !active.readRefusal && active.hydrated && active.key === refresh) rereadLive(active.key)
+  else if (active && !active.hydrated && (ownerBack || active.kind !== "live" || !active.readRefusal) &&
+      summaries.some(summary => summary.session.id === activeKey && summary.readRefusal === undefined))
+    void hydrateLive(active.key)
+}
+
+function samePeer(held: LiveAcpConversation, summary: LiveSummary): boolean {
+  const before = held.rail?.source
+  const after = summary.rail?.source
+  return held.threadId === summary.threadId && held.sessionId === summary.sessionId && held.harness === summary.session.harness &&
+    before?.account === after?.account && before?.device === after?.device &&
+    before?.thread === after?.thread && before?.session === after?.session &&
+    before?.conversation === after?.conversation && before?.generation === after?.generation
+}
+
+function accessChanged(summary: LiveListing, refusal: PeerRefusal | null): void {
+  const id = summary.session.id
+  const { activeKey, conversations } = acpStore.get()
+  const held = conversations[id]
+  if (held?.kind !== "live" || !held.elsewhere || held.elsewhere !== summary.elsewhere || !samePeer(held, summary)) return
+  if (refusal) {
+    if (held.readRefusal !== refusal || summary.listedRefusal === undefined) refuseTranscript(id, held, refusal)
+  } else if (held.readRefusal && activeKey === id) refreshOnOpen(id)
+  else if (held.readRefusal) replaceAcpConversation(id, { ...held, readRefusal: undefined })
+  else if (summary.rail?.source && sameListedFolder(held.rail, summary.rail) && held.cwd === summary.session.cwd) {
+    // On restart the host can still hold a refusal this window never saw. Its first Files
+    // and Git reads may have failed even though the same-version transcript is already live.
+    replaceAcpConversation(id, { ...held, workspaceProof: (held.workspaceProof ?? 0) + 1 })
+  }
 }
 
 export function hydrateLiveSummaries(
-  summaries: LiveSummary[],
+  summaries: LiveListing[],
   reconnect = false
 ): void {
-  admitLiveSummaries(summaries, reconnect)
+  admitLiveSummaries(summaries, reconnect ? "reconnect" : "boot")
   const active = acpStore.get().activeKey
   if (active && summaries.some((summary) => summary.session.id === active))
-    void hydrateLive(active)
+    void hydrateLive(active, false, false, !reconnect)
+  // A remote Thread can be absent from this host's boot list. The reconnect still reads it by its saved route.
+  else if (active && reconnect) supersedeHydration(active)
   if (reconnect) return
   const selection = reloadSelection(summaries, globalThis.sessionStorage?.getItem("mako:reload-conversation"), acpStore.get().activeKey)
   if (selection?.kind === "elsewhere") {
@@ -946,41 +1135,133 @@ export function hydrateLiveSummaries(
     const selected = selection.summary
     acpStore.set({ activeKey: selected.session.id })
     threadsStore.set({ composerHarness: selected.session.harness })
-    void hydrateLive(selected.session.id)
+    refreshOnOpen(selected.session.id)
   }
 }
+
+type ListingMode = "boot" | "reconnect" | "listing"
 
 /**
  * The host's summaries, each listed as a conversation this window holds: new ones unopened, ones it held updated, a
  * reconnect's read again. Boot and a reconnect select and open after; a listing selects nothing.
  */
-function admitLiveSummaries(summaries: LiveSummary[], reconnect: boolean): void {
+function admitLiveSummaries(summaries: LiveListing[], mode: ListingMode) {
+  let refresh: string | undefined
+  // Quarantine an old bare draft without moving or erasing it. A late collision can
+  // arrive by itself while the local composer is already mounted.
+  const split = new Set<string>()
+  for (const summary of summaries) {
+    const address = placedView(summary.session.id)
+    if (address) split.add(address.conversation)
+    else if (summary.separateDraft) split.add(summary.session.id)
+  }
   // One change to the store for the whole list (`admitAcpConversations`), said while the door is open for each of them.
-  receiveLiveList(summaries.map((summary) => summary.session.id), () => admitAcpConversations(() => {
+  receiveLiveList([...summaries.map((summary) => summary.session.id), ...split], () => admitAcpConversations(() => {
     for (const summary of summaries) {
+      // A refusal can reach a new window first. Admit its row before closing the transcript.
+      if (summary.readRefusal !== undefined && (!summary.readRefusal || acpStore.get().conversations[summary.session.id])) {
+        accessChanged(summary, summary.readRefusal)
+        continue
+      }
       const said: Received = { from: "said", revision: summary.revision, ...(summary.epoch && { epoch: summary.epoch }) }
-      receiveLive(summary.session.id, said, () => admitSummary(summary, reconnect))
+      if (receiveLive(summary.session.id, said, () => admitSummary(summary, mode)) === "refresh") refresh = summary.session.id
+      const reason = summary.listedRefusal ?? summary.readRefusal
+      if (reason) accessChanged(summary, reason)
+    }
+    for (const id of split) {
+      const local = acpStore.get().conversations[id]
+      if (local?.kind === "live" && !local.elsewhere && local.draftKey === id) {
+        receiveLive(id, { from: "answer" }, () => replaceAcpConversation(id, {
+          ...local, draftKey: "journal:" + JSON.stringify([local.threadId, local.sessionId, id]),
+        }))
+      }
     }
   }))
+  return refresh
+}
+
+function sameRosterOwner(held: LiveAcpConversation, summary: LiveListing): boolean {
+  // A followed host can still have only an account row before the first batch.
+  // Its sidebar hint is meaningful only for the exact listed placement.
+  const rail = summary.railOnly && !summary.epoch && held.rail?.source && sameListedFolder(held.rail, summary.rail)
+  return held.elsewhere === summary.elsewhere && held.threadId === summary.threadId && held.sessionId === summary.sessionId &&
+    held.session.harness === summary.session.harness && held.accountListed === summary.accountListed &&
+    summary.quietSince === undefined && (held.epoch === summary.epoch || !!rail)
+}
+
+/** A roster alone can catch up with a stream. Even an identical listing may signal
+ * a queue change, so check it without discarding an active, confirmed view. */
+function followedListing(held: LiveAcpConversation, summary: LiveListing) {
+  const id = summary.session.id
+  if ((!held.hydrated && !fetching.has(id)) || !held.accountListed || !held.elsewhere || !held.threadId || !held.sessionId ||
+      held.readRefusal || !sameListedFolder(held.rail, summary.rail) ||
+      !sameRosterOwner(held, summary) || !held.epoch) return
+  if (summary.railOnly && held.rail?.source && !held.copy && !summary.copy && held.quietSince === undefined) return "roster"
+  if (held.copy || summary.copy || held.quietSince !== undefined || held.cloudContinue || summary.cloudContinue || summary.attention ||
+      held.session.connection === "disconnected" || held.session.connection !== summary.session.connection || held.session.status !== summary.session.status ||
+      held.waitingFor !== summary.waitingFor || held.waitingOn !== summary.waitingOn ||
+      held.historyFailure || pending.has(id) || failures.get().byId.has(id)) return
+  if (held.revision === summary.revision &&
+      !sameFins(held.fins?.length ? held.fins : undefined, summary.fins?.length ? summary.fins : undefined)) return "roster"
+  if (held.hydrated && held.history && !held.permission && held.cwd === summary.session.cwd &&
+      held.session.nativeId === summary.session.nativeId &&
+      acpStore.get().activeKey === id) return "refresh"
+}
+
+/** A compact relist with the same members cannot overwrite their live details. Retire the old
+ * roster when the owner changes or withdraws a Fin, including the last one. */
+function relistedRoster(previous: LiveAcpConversation, summary: LiveListing) {
+  const { children } = summary
+  const { nativeAgents } = previous
+  if (summary.elsewhere === undefined) return { children, fins: summary.fins, nativeAgents }
+  const live = rosterChildren(nativeAgents)
+  // An explicit empty list keeps an older Session's questions from coming back.
+  const withdrew = !children && !summary.fins && (previous.fins || previous.children || live.length)
+  const fins = withdrew ? [] : summary.fins
+  if (!sameRosterOwner(previous, summary)) return { children, fins, nativeAgents: undefined }
+  if (!live.length || (fins?.length && sameFins(previous.fins, fins))) return { children, fins, nativeAgents }
+  // The owner chooses its compact window by activity. Any capped subset can describe
+  // the same live roster. A shorter list or an unknown member changes what we can trust.
+  const members = new Set(live.map(agent => agent.child?.thread))
+  const matches = fins?.length === Math.min(live.length, LISTED_FINS) && fins.every(fin => members.has(fin.thread))
+  return { children, fins, nativeAgents: matches ? nativeAgents : undefined }
 }
 
 /** One summary of the host's, listed (`admitLiveSummaries`). */
-function admitSummary(summary: LiveSummary, reconnect: boolean): void {
+function admitSummary(summary: LiveListing, mode: ListingMode) {
   const previous = acpStore.get().conversations[summary.session.id]
-  if (previous?.hydrated && !reconnect) {
-    // Opened here, it reads its owner's stream; its Fins still come from the list while this window holds no roster of them.
-    if (previous.kind === "live" && summary.elsewhere !== undefined && previous.fins !== summary.fins)
-      replaceAcpConversation(summary.session.id, { ...previous, fins: summary.fins, children: summary.children ?? previous.children })
-    return
+  // A busy parent can publish a new Fin roster faster than its first page arrives.
+  // Keep the read in flight without treating the roster itself as a live answer.
+  const follow = mode === "listing" && previous?.kind === "live" && followedListing(previous, summary)
+  const keep = mode === "boot" && previous?.hydrated &&
+    (summary.elsewhere === undefined || (previous.elsewhere === summary.elsewhere && sameEpoch(previous, summary)))
+  if (follow || keep) {
+    // Opening it doesn't move the project or its Fins onto the live stream. Keep taking those from the owner's list.
+    if (previous.kind === "live" && summary.elsewhere !== undefined &&
+        (previous.accountListed !== summary.accountListed || previous.fins !== summary.fins || previous.children !== summary.children ||
+          previous.order !== summary.order || previous.threadTitle !== summary.threadTitle || previous.quietSince !== summary.quietSince || !sameListedFolder(previous.rail, summary.rail))) {
+      replaceAcpConversation(summary.session.id, {
+        ...previous, accountListed: summary.accountListed, rail: summary.rail, quietSince: summary.quietSince, threadTitle: summary.threadTitle,
+        permission: summary.quietSince === undefined ? previous.permission : null,
+        order: summary.order ?? previous.order, ...relistedRoster(previous, summary),
+      })
+    }
+    return follow === "refresh" ? "refresh" : undefined
   }
-  if (reconnect && previous?.kind === "live") {
+  if (mode !== "boot" && previous?.kind === "live") {
+    const readRefusal = previous.readRefusal && samePeer(previous, summary) ? previous.readRefusal : undefined
+    // Repeating an old refusal beside a rename must not cancel an explicit Refresh.
+    if (mode !== "listing" || !readRefusal || readRefusal !== summary.listedRefusal) supersedeHydration(summary.session.id)
     replaceAcpConversation(summary.session.id, {
       ...previous,
-      session: summary.session,
+      readRefusal,
+      session: readRefusal ? { ...summary.session, connection: "disconnected" } : summary.session,
+      title: summary.session.title,
       hasSessionQuestions: summary.hasSessionQuestions,
       hydrated: false,
       nativePaths: summary.nativePaths,
       elsewhere: summary.elsewhere ?? previous.elsewhere,
+      accountListed: summary.accountListed,
       elsewhereKind: summary.elsewhereKind ?? previous.elsewhereKind,
       placedOn: summary.placedOn ?? previous.placedOn,
       via: summary.via ?? previous.via,
@@ -997,8 +1278,7 @@ function admitSummary(summary: LiveSummary, reconnect: boolean): void {
       threadId: summary.threadId ?? previous.threadId,
       sessionId: summary.sessionId ?? previous.sessionId,
       parent: summary.parent ?? previous.parent,
-      children: summary.children,
-      fins: summary.fins,
+      ...relistedRoster(previous, summary),
       // A summary carries no permission. Another device's asks come with its listing; this host's stays as this window
       // held it, and is read again below, since only a batch or a snapshot says whether it's still asked.
       permission: summary.elsewhere === undefined ? previous.permission : null,
@@ -1025,7 +1305,7 @@ function admitSummary(summary: LiveSummary, reconnect: boolean): void {
   replaceAcpConversation(summary.session.id, {
     kind: "live",
     key: summary.session.id,
-    draftKey: summary.session.id,
+    draftKey: previous?.draftKey ?? summary.session.id,
     session: summary.session,
     hasSessionQuestions: summary.hasSessionQuestions,
     harness: summary.session.harness,
@@ -1034,6 +1314,7 @@ function admitSummary(summary: LiveSummary, reconnect: boolean): void {
     nativePaths: summary.nativePaths,
     threadPath: summary.threadPath,
     elsewhere: summary.elsewhere,
+    accountListed: summary.accountListed,
     elsewhereKind: summary.elsewhereKind,
     placedOn: summary.placedOn,
     via: summary.via,
@@ -1086,7 +1367,7 @@ export async function renewLiveView(id: string, dead: string): Promise<string | 
     const held = acpStore.get().conversations[id]
     return held?.kind === "live" ? held.history?.token : undefined
   }
-  await fetching.get(id)
+  await fetching.get(id)?.answer
   if (named() === dead) {
     const covers = windowStart(acpStore.get().conversations[id])
     await readLive(id, () => readLiveSnapshot(id), (snapshot) => applyLiveSnapshot(snapshot, undefined, covers))

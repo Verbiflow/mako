@@ -5,7 +5,7 @@ import { commonDirOf } from "@mako/git"
 import { workDefault } from "../contracts/harness-defaults.js"
 import { carriedTuning, resolveHarnessTuning, withCatalogDefaults } from "./harness-models.js"
 import type { NativeRunOptions } from "./native-runner.js"
-import type { SessionSettings } from "@mako/sessions/settings"
+import { modelByIdentity, type SessionSettings } from "@mako/sessions/settings"
 import type { ProviderHost } from "./host.js"
 import {
   pendingProviderProfile,
@@ -282,10 +282,18 @@ export class HarnessProfiles {
     return drain
   }
 
-  async resolveLaunch(harness: string, cwd: string | undefined, tuning: SessionSettings | undefined): Promise<SessionSettings | undefined> {
+  async resolveLaunch(harness: string, cwd: string | undefined, tuning: SessionSettings | undefined, device?: { fromDevice: true; account?: string }): Promise<SessionSettings | undefined> {
+    if (device?.account !== undefined && !await this.host.accounts.deviceAccountReady(harness, device.account))
+      throw new Error("The selected account is unavailable on this device. Choose another account and send again.")
     if (!tuning?.model) return tuning
-    if (this.host.profiles.get(harness)?.nativeModelIds && !Object.keys(tuning.options ?? {}).length) return tuning
+    if (!device && this.host.profiles.get(harness)?.nativeModelIds && !Object.keys(tuning.options ?? {}).length) return tuning
     const profile = await this.forSend(harness, cwd)
+    // Another device picked from a published catalogue. Even a native ID has to be available here at launch.
+    if (device) {
+      const model = modelByIdentity(profile.models, tuning.model)
+      if (!profile.available || profile.signInRequired || !model || model.unavailable)
+        throw new Error("The selected model is unavailable on this device. Choose another model and send again.")
+    }
     // A send needs the catalogue, not this minute's defaults. A profile whose
     // refresh failed or whose defaults went unreported still lists the models
     // the selection is validated against; the provider itself rejects a model
@@ -314,11 +322,10 @@ export class HarnessProfiles {
    * A selection made on another harness, as this one lists it: its model by this catalog's own identity (another
    * harness's encoding of it, `claude-opus-5-5[context=1m,fast=false]`, by the model it names), with only the options
    * that model has and values it takes. A model this catalog doesn't list goes as nothing, so the harness runs its
-   * own default rather than refusing every send. With no catalog to hold it to, only a model another harness encoded
-   * is dropped. Undefined in, undefined out.
+   * own default rather than refusing every send. Options need a known target model to validate them.
    */
   async carried(harness: string, cwd: string | undefined, tuning: SessionSettings | undefined): Promise<SessionSettings | undefined> {
-    if (!tuning?.model) return tuning
+    if (!tuning?.model) return undefined
     const profile = await this.forSend(harness, cwd).catch(() => undefined)
     const fit = carriedTuning(profile?.available ? profile.models : undefined, tuning)
     if (fit?.model !== tuning.model)

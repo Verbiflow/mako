@@ -114,7 +114,7 @@ export function AppShell() {
   // by push and reloads on reconnect, never on focus.
   useEffect(() => {
     const refresh = () => {
-      if (gitOnFocus(store.get().phase, hostConnectionStore.get().kind, applicationStore.get().lifecycle?.operation.kind)) void actions.refreshGit()
+      if (gitOnFocus(store.get().phase, hostConnectionStore.get().kind, applicationStore.get().lifecycle?.operation.kind)) void actions.refreshGit("focus")
     }
     window.addEventListener("focus", refresh)
     return () => window.removeEventListener("focus", refresh)

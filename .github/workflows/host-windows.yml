@@ -1,8 +1,5 @@
 name: Host on Windows
 
-# The host on Windows runs after each merge to main whose paths reach it, and on a pull request only for the files that are Windows' own, or this workflow:
-# it took 13.8 minutes of a pull request's wait, and in the four weeks to 2026-12-04 it failed 9 pull requests
-# whose checks.yml passed. Run it by hand on a branch with workflow_dispatch.
 on:
   workflow_dispatch:
   push:
@@ -34,6 +31,11 @@ on:
       - packages/lazy/src/**
       - packages/control-runtime/src/**
       - packages/host/src/control/launch.ts
+      - packages/host/src/control/device-exec.ts
+      - packages/host/src/control/device-transfer*.ts
+      - packages/host/src/base/shell-command.ts
+      - packages/host/src/control/remote-control.ts
+      - packages/host/src/harnesses/codex/accounts.ts
       - packages/control-runtime/src/executable.ts
       - packages/sessions/src/private-pipe.ts
       - packages/sessions/src/daemon.ts
@@ -54,6 +56,7 @@ on:
       - packages/host/src/harnesses/cloud-sign-ins.ts
       - scripts/test-idle-helpers.mjs
       - scripts/measure-idle-processes.mjs
+      - scripts/test-control-activation.mjs
       - scripts/test-windows-launch.ts
       - scripts/test-windows-pipes.ts
       - electron/secret-key-link.ts
@@ -68,20 +71,12 @@ on:
       - scripts/prove-antigravity-hooks-live.ts
       - package.json
       - package-lock.json
-  pull_request:
-    paths:
-      - .github/workflows/host-windows.yml
-      - native/windows-helper/**
-      - scripts/build-windows-helper.mjs
-      - scripts/windows-host/**
-      - scripts/test-windows-launch.ts
-      - scripts/test-windows-pipes.ts
 
 permissions:
   contents: read
 
 concurrency:
-  group: host-windows-${{ github.event.pull_request.number || github.ref }}
+  group: host-windows-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -105,9 +100,14 @@ jobs:
         run: npm run build:control-runtime
       - name: The Windows helper, which must build here
         run: node scripts/build-windows-helper.mjs --require
+      - name: Antigravity account folders as a standard Windows user
+        run: ./scripts/windows-host/antigravity-accounts.ps1
       - name: Executables, batch-file launches and process trees
         if: success() || failure()
         run: npx tsx scripts/test-windows-launch.ts
+      - name: Device commands, file transfers and sign-in in a fresh profile
+        if: success() || failure()
+        run: npx tsx scripts/windows-host/prove-device.ts
       - name: Typed project paths
         if: success() || failure()
         run: npx tsx scripts/test-host-paths.ts
@@ -117,6 +117,9 @@ jobs:
       - name: An impostor on each pipe hears nothing; no planted program runs
         if: success() || failure()
         run: npx tsx scripts/test-windows-pipes.ts
+      - name: Local Control starts, cancels and retires workers over Windows pipes
+        if: success() || failure()
+        run: node scripts/test-control-activation.mjs
       - name: The control relay and process-tree membership
         if: success() || failure()
         run: npx tsx scripts/test-control-relay.ts

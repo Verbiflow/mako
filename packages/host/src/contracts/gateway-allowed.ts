@@ -1,5 +1,37 @@
 import { conversationCalls } from "./conversation-calls.js"
 
+// Only a hosted machine has a single home checkout. Older desktops must not land on a peer's default folder.
+export const MACHINE_WORKSPACE_CALLS = [
+  "mako:list-files",
+  "mako:files-folders",
+  "mako:files-find",
+  "mako:files-grep",
+  "mako:read-file",
+  "mako:search",
+  "mako:git-status",
+  "mako:git-diff",
+  "mako:git-diff-all",
+  "mako:git-log",
+  "mako:git-commit-files",
+  "mako:git-commit-file-diff",
+  "mako:git-commit-diff-all",
+  "mako:git-changed-since",
+  "mako:git-since-diff",
+  "mako:git-default-branch",
+  "mako:git-remote",
+  "mako:git-select-repository",
+  "mako:git-doctor",
+  "mako:git-stage",
+  "mako:git-unstage",
+  "mako:git-stage-all",
+  "mako:git-unstage-all",
+  "mako:git-init",
+  "mako:git-discard",
+  "mako:git-restore-discarded",
+  "mako:git-commit",
+  "mako:git-push",
+]
+
 /**
  * What a window asks of a cloud Thread's folder that only a cloud machine answers through the gateway: a shell there, its
  * pull requests and its changes for a commit draft this Mac writes. A Mac's own windows open its shells and run its `gh`; another device of
@@ -7,6 +39,12 @@ import { conversationCalls } from "./conversation-calls.js"
  * machine's), so allowing them here opens nothing on a person's computer.
  */
 const CLOUD_MACHINE_CALL_LIST = [
+  ...MACHINE_WORKSPACE_CALLS,
+  // A conversation ID grants no desktop workspace access. Desktop Files goes through mako:peer-workspace.
+  "mako:live-files-folders",
+  "mako:live-files-find",
+  "mako:live-files-grep",
+  "mako:resolve-file-references",
   "mako:terminal-list",
   "mako:terminal-create",
   "mako:terminal-read",
@@ -57,7 +95,9 @@ const ALLOWED: readonly string[] = [
   // once (`UsageViewers`, `UsageDigestUpload.soon`), so the screen isn't a ten-minute-old digest.
   "mako:usage-shown",
   "mako:live-start",
+  "mako:prompt-upload",
   "mako:live-state",
+  "mako:live-fin",
   "mako:live-capture",
   "mako:live-close",
   "mako:thread-create-session",
@@ -107,7 +147,6 @@ const ALLOWED: readonly string[] = [
   "mako:wake-hold",
   "mako:fin-defaults",
   "mako:fin-limit-set",
-  "mako:resolve-file-references",
   // The browser's Pull requests page: a project's lists, asked of the computer that runs it, and one pull request
   // opened. They read the named folders' Git remotes and GitHub, nothing else of the folders, and change nothing.
   "mako:project-board",
@@ -127,6 +166,7 @@ const ALLOWED: readonly string[] = [
   "mako:move-follow",
   // Another device of the account moving a Thread here (`DeviceArrivals`): its hand-over, and the answer this device's
   // Thread store keeps. `mako:move-ready` and `mako:move-stage` above take its move too, named by `from`.
+  "mako:move-bytes",
   "mako:move-hand-over",
   "mako:move-answer",
   "mako:move-refuse",
@@ -135,6 +175,9 @@ const ALLOWED: readonly string[] = [
   // this device's checkout of the project's remote, found or cloned, whose folder the `mako:live-start` that follows
   // names.
   "mako:place-checkout",
+  // Only the published project of a Session still owned here. The local checkout action stays off the gateway.
+  "mako:project-source",
+  "mako:peer-workspace",
   // What another device's composer offers for a Thread it starts here: this device's harnesses, models and accounts.
   "mako:place-harnesses",
   // Another of the person's devices' place picker updating this one (its Update <device>): this device looks for its
@@ -153,36 +196,7 @@ const ALLOWED: readonly string[] = [
   // The place picker of a Thread a Mac runs, on the web app, the phone and another Mac's desk: what a move of it to
   // another device would meet, weighed by the host that runs it before anything moves.
   "mako:thread-move-check",
-  // A window looking at a conversation whose folder is a cloud machine's (`ELSEWHERE_CALLS`, `ELSEWHERE_APP_CALLS`):
-  // its files and its Git there, and its app; `mako:read-file` is confined as a conversation's read is.
-  "mako:list-files",
-  "mako:files-folders",
-  "mako:files-find",
-  "mako:files-grep",
-  "mako:read-file",
-  "mako:search",
-  "mako:git-status",
-  "mako:git-diff",
-  "mako:git-diff-all",
-  "mako:git-log",
-  "mako:git-commit-files",
-  "mako:git-commit-file-diff",
-  "mako:git-commit-diff-all",
-  "mako:git-changed-since",
-  "mako:git-since-diff",
-  "mako:git-default-branch",
-  "mako:git-remote",
-  "mako:git-select-repository",
-  "mako:git-doctor",
-  "mako:git-stage",
-  "mako:git-unstage",
-  "mako:git-stage-all",
-  "mako:git-unstage-all",
-  "mako:git-init",
-  "mako:git-discard",
-  "mako:git-restore-discarded",
-  "mako:git-commit",
-  "mako:git-push",
+  // The app a Thread runs on its computer.
   "mako:thread-app",
   "mako:thread-app-start",
   "mako:thread-app-stop",
@@ -232,6 +246,7 @@ const ALLOWED: readonly string[] = [
   "mako:automations-run",
   "mako:apex-act",
   "mako:memory-save",
+  "mako:memory-recall",
   "mako:skill-act",
   "mako:hook-act",
   "mako:mcp-act",
@@ -269,9 +284,9 @@ const SLOT_CALLS = [
 export const GATEWAY_ALLOWED: ReadonlySet<string> = new Set([
   ...ALLOWED,
   ...SLOT_CALLS,
-  // "Run cloud Threads here" in Settings › Devices on another of the person's devices: the handler takes no runtime's call.
+  // Only the signed permission request may change a setting from another device.
   "mako:machine-slots-setting",
-  "mako:machine-slots-set",
+  "mako:device-permission-apply",
 ])
 
 /**

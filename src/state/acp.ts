@@ -1,8 +1,9 @@
+import { stopLive, stopTask } from "./live-stop"
 import { answerLiveApproval } from "./live-approvals"
 import { inboxView } from "@/state/inbox-view"
 import type { WorktreeStart } from "@mako/host/contracts/thread-worktrees"
 import type { TurnFileWriters, TurnUndoPreview, TurnUndoResult, TurnUndoScope } from "@mako/host/contracts/turn-review"
-import { durableAttachments, saveMessage, settleMessage } from "@/state/message-outbox"
+import { durableAttachments, messageRequestId, saveMessage, settleMessage } from "@/state/message-outbox"
 import { stagePrompt } from "@/state/acp-pending"
 import { autoContinuePending } from "@/state/prompt-delivery"
 import { projectAcp } from "@/state/live-projection"
@@ -29,7 +30,7 @@ import type { SideQuestionCommand } from "@mako/host/contracts/live-side-questio
 import { submitTransfer } from "@/state/live-transfers"
 import { performLiveAction } from "@/state/live-actions"
 import { HARNESS_TURN } from "@mako/host/contracts/live-actions"
-import { hydrateLive, readContinuation, readLive, readLives } from "@/state/live-recovery"
+import { hydrateLive, readContinuation, readLive, readLives, refreshOnOpen } from "@/state/live-recovery"
 import { letGoLive } from "@/state/live-door"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type {
@@ -75,7 +76,10 @@ import {
 } from "@/state/acp-state"
 import { prefsStore, setPref } from "@/state/prefs"
 import { chosenAccessModes } from "@/state/access-choices"
-import { runPlaceStore } from "@/state/run-place"
+import { sendingCloudDraft } from "@/state/prewarm"
+import { availableProject } from "./synced-project"
+import { cloudAccountStore } from "./cloud-account"
+import { accountId, projectDestination, projectVisible, runPlaceStore } from "@/state/run-place"
 import { chooseWorktreeStart, refreshWorktrees, worktreeStartChoices } from "@/state/worktrees"
 import {
   markThreadReviewed,
@@ -229,7 +233,7 @@ export const acp = {
       })
     acpStore.set({ activeKey: key })
     if (conversation.kind === "live" && refresh)
-      void hydrateLive(key)
+      refreshOnOpen(key)
     threadsStore.set({ composerHarness: conversation.control?.bindings.find((binding) => binding.id === conversation.replyBindingId)?.provider ?? conversation.harness })
     // Opening the conversation acknowledges its failure, the way opening a
     // thread acknowledges an unread answer; the rail row and its folder's
@@ -275,7 +279,7 @@ export const acp = {
   bindThreads(refs: ThreadRef[]): void {
     const state = acpStore.get()
     const active = activeLiveAcp(state)
-    if (active && active.session.status !== "running") {
+    if (active && !active.elsewhere && active.session.status !== "running") {
       const ref = refs.find((candidate) => candidate.path === (active.threadPath ?? active.base?.ref.path))
       if (ref && (!active.base || ref.revision !== active.base.ref.revision ||
           ref.bytes !== active.base.ref.bytes || ref.updatedAt !== active.base.ref.updatedAt))
@@ -290,8 +294,9 @@ export const acp = {
     for (const conversation of Object.values(state.conversations)) {
       // A bound conversation follows its record when the record moves (Claude
       // Code entering a worktree), never to another store under the same id.
+      // A peer's native paths and IDs belong to its own catalog, even if one matches here.
       if (
-        conversation.kind !== "live" ||
+        conversation.kind !== "live" || conversation.elsewhere ||
         (conversation.threadPath && listed.has(conversation.threadPath)) ||
         !conversation.session.nativeId
       )
@@ -490,15 +495,25 @@ export const acp = {
     /** Run it on a cloud machine, in a clone of `cwd`'s GitHub repository; only a new Thread asks. */
     cloud = false,
     /** Run it on another of the account's devices, by its ID, in its checkout of `cwd`'s remote; only a new Thread asks. */
-    device?: string
+    destination?: { device: string; listedProject?: AcpStartOptions["listedProject"] }
   ): Promise<boolean> {
     if (!hasBridge()) return false
+    const { device, listedProject } = destination ?? {}
+    if (destination && (!device || threadPath || placement || cloud || (listedProject && listedProject.device !== device))) return false
     const existing = threadPath
       ? acpForThread(acpStore.get(), { path: threadPath })
       : null
     if (existing) {
       acp.activate(existing.key)
       return acp.send(prompt, attachments)
+    }
+    const place = runPlaceStore.get()
+    const loadout = device ? await (await import("@/components/composer/start-elsewhere-code")).deviceStartLoadout(device, harness) : undefined
+    if (device && (!loadout || runPlaceStore.get() !== place || place.device !== device)) return false
+    if (!placement && !threadPath && !projectVisible(place.project, accountId(cloudAccountStore.get()))) return false
+    if (listedProject) {
+      const selected = place.project?.devices.find(choice => choice.source === listedProject)
+      if (!selected || selected.folder !== cwd || !availableProject(selected, acpStore.get(), cloudAccountStore.get().account?.state)) return false
     }
     // Named from the first prompt, the way every other thread is; the
     // provider's own title replaces it once the session file reports one.
@@ -510,6 +525,9 @@ export const acp = {
       title,
       threadPath,
       placement,
+      deviceTuning: loadout?.tuning,
+      ...(!placement && !threadPath && place.project && (listedProject || place.project.local === cwd) && { projectDraft: projectDestination(place) }),
+      ...listedProject && { settingsTarget: { kind: "new" as const, harness, cwd } },
       blocks: displayPrompt ? [{ type: "user", text: displayPrompt }] : [],
       hiddenUserPrompt: displayPrompt === prompt ? null : prompt,
       worktree,
@@ -519,12 +537,8 @@ export const acp = {
     if (worktree) options.worktree = true
     if (worktree && worktreeStart) options.worktreeStart = worktreeStart
     if (cloud) options.cloud = runPlaceStore.get().bring ? { bring: true } : {}
-    if (device) {
-      // The device's model and account, chosen in the chip from its own list: nothing of this Mac's goes there.
-      const { deviceStartLoadout } = await import("@/components/composer/start-elsewhere-code")
-      const loadout = deviceStartLoadout(device, harness)
-      Object.assign(options, { device, tuning: loadout.tuning }, loadout.account && { account: loadout.account })
-    }
+    if (loadout) Object.assign(options, loadout)
+    if (listedProject) options.listedProject = listedProject
     const sent = await launch(starting, options, prompt, attachments)
     if (sent && worktree) void refreshWorktrees().catch(() => {})
     return sent
@@ -556,7 +570,11 @@ export const acp = {
    * choice for new Threads, started where the person chose if they did.
    */
   async startThread(harness: string, cwd: string, prompt: string, attachments: PromptAttachment[] = []): Promise<boolean> {
-    if (runPlaceStore.get().cloud) {
+    const { project, device, cloud } = runPlaceStore.get()
+    const choice = project?.devices.find(owner => owner.source.device === device)
+    if (project && (project.workspace !== cwd || (!project.local && (!choice || cloud)))) return false
+    if (cloud) {
+      sendingCloudDraft(cwd)
       const sent = await acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, false, undefined, true)
       // Bringing the folder's changes is asked per start: the next one starts from what's pushed until asked again.
       if (sent) runPlaceStore.set({ bring: false })
@@ -565,8 +583,8 @@ export const acp = {
     const own = prefsStore.get().newThreadsInWorktree
     // On another device: in its checkout of the project's remote, in a worktree of it when that's the choice here,
     // started there from its newest (a branch chosen here may not be there).
-    const device = runPlaceStore.get().device
-    if (device) return acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, own, undefined, false, device)
+    if (device) return acp.startFresh(harness, choice?.folder ?? cwd, prompt, attachments, prompt, undefined, undefined, own, undefined, false,
+      { device, ...(choice && { listedProject: choice.source }) })
     const chosen = own ? worktreeStartChoices.get().byFolder[cwd]?.start : undefined
     const sent = await acp.startFresh(harness, cwd, prompt, attachments, prompt, undefined, undefined, own, chosen)
     if (sent && chosen) chooseWorktreeStart(cwd, null)
@@ -576,6 +594,8 @@ export const acp = {
   /** A new conversation that starts with a goal or a review in place of a first message; `placement` puts it in a `+` tab's Thread. */
   async startWith(harness: string, cwd: string, first: StartFirst, placement?: StartPlacement): Promise<boolean> {
     if (!hasBridge()) return false
+    const { project, device } = runPlaceStore.get()
+    if (!placement && project && (device || !project.local || project.workspace !== cwd)) return false
     const worktree = !placement && prefsStore.get().newThreadsInWorktree
     const chosen = worktree ? worktreeStartChoices.get().byFolder[cwd]?.start : undefined
     const title = "goal" in first ? titleFromPrompt(first.goal.objective, []) : `Review ${reviewTargetLabel(first.review)}`
@@ -798,7 +818,7 @@ export const acp = {
   ): Promise<boolean> {
     const current = activeLiveAcp(acpStore.get())
     if (!current || !hasBridge()) return false
-    const id = crypto.randomUUID()
+    const id = messageRequestId(attachments)
     try {
       const state = threadsStore.get()
       const modes = providerAccessModes(state, harness)
@@ -825,9 +845,9 @@ export const acp = {
     const current = activeAcp(acpStore.get())
     if (!current) return Promise.resolve(false)
     if (current.kind === "starting") {
-      const requestId = crypto.randomUUID()
+      const requestId = messageRequestId(attachments)
       attachments = durableAttachments(attachments)
-      const tuning = await settingsForSend(current.settingsTarget)
+      const tuning = current.deviceTuning ?? await settingsForSend(current.settingsTarget)
       const deliver = (promoted: LiveAcpConversation) => {
         updateAcpConversation(promoted.key, (conversation) => ({ ...conversation,
           pendingPrompts: conversation.pendingPrompts?.filter((prompt) => prompt.id !== requestId),
@@ -852,54 +872,20 @@ export const acp = {
 
   async cancel(): Promise<boolean> {
     const current = activeLiveAcp(acpStore.get())
-    if (!current || !hasBridge()) return false
-    updateLive(current.key, (conversation) => ({
-      ...conversation,
-      canceling: true,
-    }))
-    try {
-      await getMako().liveCancel(current.key)
-      return true
-    } catch (error) {
-      updateLive(current.key, (conversation) => ({
-        ...conversation,
-        canceling: false,
-      }))
-      toast.error(error instanceof Error ? error.message : String(error))
-      return false
-    }
+    return current ? acp.cancelConversation(current.key) : false
   },
 
   /**
-   * Stops what a session still runs after its turn ended: the provider's own
-   * Stop, which ends its background work (each driver's `backgroundStop`).
+   * Stops one conversation's turn, whichever conversation has focus: the composer stops the focused one, and a
+   * surface inside a transcript (the live preview card) stops the one it belongs to.
    */
-  async stopBackground(key: string): Promise<boolean> {
-    if (!hasBridge()) return false
-    updateLive(key, (conversation) => ({ ...conversation, canceling: true }))
-    try {
-      await getMako().liveCancel(key)
-      return true
-    } catch (error) {
-      toast.error("The background work could not be stopped", { description: error instanceof Error ? error.message : String(error) })
-      return false
-    } finally {
-      updateLive(key, (conversation) => ({ ...conversation, canceling: false }))
-    }
-  },
+  cancelConversation: (key: string) => stopLive(key, false),
+
+  /** Stop all work the provider still runs between turns. */
+  stopBackground: (key: string) => stopLive(key, true),
 
   /** Stops one background task its provider can stop alone; the rest keeps running. */
-  async stopAgent(key: string, nativeId: string): Promise<boolean> {
-    if (!hasBridge()) return false
-    try {
-      const stopped = await getMako().liveStopAgent(key, nativeId)
-      if (!stopped) toast("That task already ended. Nothing else was stopped.")
-      return stopped
-    } catch (error) {
-      toast.error("The task could not be stopped", { description: error instanceof Error ? error.message : String(error) })
-      return false
-    }
-  },
+  stopAgent: stopTask,
 
   async answerQuestion(questionId: string, answers: Record<string, string[]> | null): Promise<void> {
     const current = activeLiveAcp(acpStore.get())

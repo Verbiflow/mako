@@ -11,13 +11,30 @@ import type { ContextDetail } from "../src/lib/context-detail"
 import { sentDraft, writeDraft } from "../src/lib/context/draft"
 import { readSent } from "../src/lib/context/sent"
 import { MARKER, readMessage } from "../src/lib/context/wire"
-import { contextAnchor, threadToken, tokenize } from "../src/lib/mentions"
+import { contextAnchor, fileToken, mentionAt, replaceMention, threadToken, tokenize } from "../src/lib/mentions"
 
 /**
  * Every kind of context through the one format: a draft written as the
  * message an agent receives, read back, and turned into the same draft.
  * Prompts from before the format read the same way.
  */
+
+const invalid = 'See @"bad\\q name"'
+assert.deepEqual(tokenize(invalid), [{ kind: "text", text: invalid }])
+
+// A selected path must stay distinct from an existing file at its first space.
+for (const path of ["reports/Q4 plan.md", "reports/Q4 plans/", 'reports/Q4 "draft" \\ @thread:mock:id']) {
+  const prose = "Please check @ Q4 plan then compare @reports/Q4"
+  const mention = mentionAt(prose, prose.indexOf(" then"))
+  assert.ok(mention)
+  const { text } = replaceMention(prose, mention, fileToken(path))
+  const written = writeDraft({ draft: text, records: [] })
+  assert.equal(written.text, "Please check @" + JSON.stringify(path) + " then compare @reports/Q4")
+  assert.deepEqual(written.files, [])
+  for (const body of [text, written.text, sentDraft(readSent(written.text)).text]) {
+    assert.deepEqual(tokenize(body).flatMap((part) => part.kind === "file" ? [part.path] : []), [path, "reports/Q4"])
+  }
+}
 
 const comment: ContextDetail = {
   kind: "comment",
@@ -108,7 +125,7 @@ assert.equal(
   "each chip is its marker, numbered as it stands; a conversation named twice is one item; typed references stay as typed"
 )
 assert.deepEqual(wire.items.map((item) => item.kind), ["conversation", "file", "file", "file", "comment", "element", "quote", "pull-request", "plan", "skill"])
-assert.match(written.text, /This conversation's history \(Cursor, 3 turns\) is in \/bundles\/abc\/transcript\.md\./, "a referenced conversation's body is the host's note")
+assert.match(written.text, /This conversation's history \(Cursor, 3 turns\) is in a bundle on the preparing host\./, "a portable reference keeps the note without its host path")
 assert.match(written.text, /<item n="5" kind="comment" path="src\/components\/inspector\/review.tsx" lines="200-208" side="new" source="diff" base="HEAD">\ncomment: This drops/)
 assert.match(written.text, /code:\n {4}const notes = review.notes\n  \n {4}return notes/, "code keeps its indentation and blank lines inside its field")
 assert.match(written.text, /<item n="6" kind="element" url="http:\/\/localhost:5173\/checkout" title="Checkout" tag="button" selector="#pay > button.primary" role="button" name="Pay now" component="PayButton" source="src\/checkout\/pay-button.tsx:18:5" box="12,340,120,36" screenshot="\/staged\/pay.png">/)

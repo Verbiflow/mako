@@ -1,12 +1,15 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { DatabaseSync } from "node:sqlite"
+import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { ThreadPage } from "@mako/sessions"
 import type { Entry, EntryOf, RecordRef } from "@mako/sessions/entries"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
-import { copiedBaseBytes, LiveJournal } from "@mako/host/conversations/live-journal"
+import { ColdJournal, copiedBaseBytes, journalCommits, LiveJournal } from "@mako/host/conversations/live-journal"
+import { JournalReclaims } from "@mako/host/conversations/journal-reclaim"
 import { StreamMismatches, STREAM_MISMATCH_FILE } from "@mako/host/base/stream-mismatches"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import type { LiveHistoryAddress } from "@mako/host/contracts/live-history"
@@ -87,6 +90,113 @@ const expected: Entry[] = [
   { type: "text", id: "t1", text: "Looking at them.", record: { ranges: [[90, 180]] }, stream: frames(200, 300) },
   { type: "tool", id: "call_1", name: "Bash", status: "completed", input: "{\"command\":\"git status\"}", output: "clean", record: { ranges: [[180, 300]] }, stream: frames(300, 400) },
 ]
+
+/** A foreground read still restores the resident and polls still verify the record. Neither needs a copy. */
+async function foregroundReads(id: string) {
+  const rows = () => {
+    const db = new DatabaseSync(join(root, `${id}.sqlite`), { readOnly: true })
+    try {
+      return db.prepare("SELECT count(*) AS n FROM base_entries").get()?.n
+    } finally {
+      db.close()
+    }
+  }
+  assert.equal(rows(), expected.length, "the importing host stopped before reclaiming its copy")
+  const reader = new LiveHistoryReader()
+  const owner = new LiveConversations({
+    root, appPath: root, driver: () => undefined, emit: () => {},
+    historyLoaded: key => reader.loaded(key), historyReleased: key => reader.released(key),
+    historyShown: key => reader.shown(key), history: async at => at === path ? page() : null,
+  })
+  const reclaim = mock.method(JournalReclaims.prototype, "reclaim")
+  const read = (prior?: LiveSnapshot) => reader.read(id, {
+    kind: "snapshot", wide: true,
+    ...prior?.history && { epoch: prior.epoch, ifCurrent: { token: prior.history.token, revision: prior.revision } },
+  }, () => owner.windowSnapshot(id), passive => owner.coldView(id, { passive }))
+  try {
+    let prior: LiveSnapshot | undefined
+    for (let round = 0; round < 3; round++) {
+      assert.match((await read(prior)).data, /Review the changes/, "a released token gets a fresh capture")
+      const full = await owner.refreshedSnapshot(id)
+      assert.deepEqual(full?.base?.entries, expected)
+      assert.equal(owner.letGo(id), false, "a foreground reader pins its resident")
+      const captured = await read()
+      const view: LiveSnapshot = JSON.parse(captured.data)
+      assert.ok(view.history && view.revision > (prior?.revision ?? 0))
+      assert.match((await read(view)).data, /"kind":"unchanged"/)
+      prior = view
+      await new Promise<void>(resolve => setImmediate(resolve))
+      assert.equal(rows(), round === 0 ? expected.length : 0)
+      reader.released(id)
+      assert.ok(owner.letGo(id))
+      await owner.journalsCompacted()
+      assert.equal(rows(), 0)
+      assert.equal(reclaim.mock.callCount(), 1, "only the rows left by the importing host need reclaiming")
+    }
+    console.log("PASS: a foreground reopen restores the current merged history without writing another copy")
+  } finally {
+    reclaim.mock.restore()
+    reader.released(id)
+    await owner.stop()
+  }
+}
+
+/** Repeating a peer read of the same covered history used to stage the whole base again on every load. */
+async function passiveReads(id: string) {
+  let latest = page()
+  let newest = 0
+  let older = 0
+  let writes = 0
+  const reader = new LiveHistoryReader()
+  const owner = new LiveConversations({
+    root, appPath: root, driver: () => undefined, emit: () => {},
+    historyLoaded: key => reader.loaded(key), historyReleased: key => reader.released(key),
+    historyHolds: key => reader.holds(key),
+    history: async (at, before) => {
+      assert.equal(at, path)
+      if (before === undefined) newest++
+      else older++
+      const end = before ?? latest.total
+      const start = Math.max(0, end - 2)
+      return { ...latest, entries: latest.entries.slice(start, end), start, hasEarlier: start > 0 }
+    },
+  })
+  const opens = mock.method(ColdJournal, "opening")
+  const reclaim = mock.method(JournalReclaims.prototype, "reclaim")
+  const unwatch = journalCommits.subscribe(() => writes++)
+  const snapshot = () => owner.windowSnapshot(id)
+  const open = (passive: boolean) => owner.coldView(id, { passive })
+  const peer = () => reader.read(id, { kind: "snapshot", passive: "peer", wide: true }, snapshot, open)
+  try {
+    const [first, concurrent] = await Promise.all([peer(), peer()])
+    assert.equal(first.data, concurrent.data)
+    assert.deepEqual(reader.viewsOf(id)[0]?.base?.entries, expected, "including the notice and tool output only the stream has")
+    for (let i = 0; i < 5; i++) {
+      assert.equal((await peer()).data, first.data)
+      assert.equal(owner.letGo(id), false, "no resident even when a sweep follows every read")
+    }
+    await owner.journalsCompacted()
+    assert.deepEqual({ newest, older, opens: opens.mock.callCount(), writes, reclaims: reclaim.mock.callCount() },
+      { newest: 6, older: 1, opens: 1, writes: 0, reclaims: 0 })
+    assert.ok(reader.coldBytes() > 0, "the merged history counts against the memory budget")
+    assert.equal(reader.shown(id), false)
+    // The journal revision alone does not identify this reading. A new native checkpoint needs a fresh view.
+    latest = { ...latest, checkpoint: revision + 1, total: record.length + 1, entries: [...record, { type: "text", id: "new", text: "New reply" }] }
+    const changed = await peer()
+    assert.match(changed.data, /New reply/)
+    assert.ok(owner.loaded(id))
+    assert.equal(reader.coldBytes(), 0)
+    const refreshed = await owner.refreshedSnapshot(id)
+    assert.equal(refreshed?.base?.entries.at(-1)?.id, "new")
+    console.log("PASS: passive readers share one checked cold merge with no writes or reclamation and follow a new native checkpoint")
+  } finally {
+    opens.mock.restore()
+    reclaim.mock.restore()
+    unwatch()
+    reader.released(id)
+    await owner.stop()
+  }
+}
 
 try {
   const id = randomUUID()
@@ -171,6 +281,8 @@ try {
   await readBack.refreshedSnapshot(held)
   assert.deepEqual(readBack.snapshot(held)!.base!.entries, expected, "read back from its session, merged as before")
   await readBack.stop()
+  await foregroundReads(held)
+  await passiveReads(held)
   console.log("PASS: the host shows the record merged with its stream on refresh, on reload, for an earlier build's journal and read back from a held source; one undeclared difference logged once with both sides by harness and version")
 
   // A fork goes on from its parent's merged history, which holds what the

@@ -51,7 +51,7 @@ The record, `DeviceCheckpoint` in `@mako/protocol/device-checkpoints`:
 | `base` | The pushed commit its delta starts from, and a ref on the remote that holds it |
 | `checkpoint` | The first repository's bundle (`MoveCheckpoint`) |
 | `others` | A project folder's other repositories (`QuietRepository`), as a going-away note names them |
-| `project`, `projectFrom` | A project-folder Thread: the worktree its own branch would be (`plannedCheckout`) |
+| `project`, `projectFrom` | The enclosing worktree on the machine and the project or worktree it mirrors on the device |
 | `changed`, `unpushed` | How many files and commits it holds, for the words |
 | `left` | What stayed on the device and why (`MoveLeft`: too large, a secret's name, not pushed with LFS) |
 | `sessions` | Each Session at its generation, and the turn that was running, if one was (`SavedConversation.turn`) |
@@ -59,12 +59,39 @@ The record, `DeviceCheckpoint` in `@mako/protocol/device-checkpoints`:
 A project-folder Thread's checkpoint holds only its own changes, read from the attribution journal
 (`captureThreadCheckpoint`), as its going-away note does today; it never carries another Thread's edits.
 
+For a Thread already in a linked project worktree, a change in any repository needs the complete group.
+The host checks the registered folders against both project layouts and verifies each Git worktree and origin.
+When a parent is itself a linked project, the host follows its registered slots back to the original project.
+Each level must agree on the parent, relative paths, project marker, Git backlinks and origins. If all slots
+are in subfolders, the marker names the immediate parent. Otherwise it names the original project. Ambiguous
+or missing parents, cycles and chains beyond 16 linked parents stop capture. Opting out at any level applies
+to the whole group, including a repeat of its record when a turn starts.
+It screens each index, working tree and unpushed history under the same checkpoint policy. Even a clean sibling
+supplies its exact HEAD and branch. Each bundle has its own temporary folder. The host publishes the record only
+after all bundles are acknowledged. A project opt-out or a secret in any unpushed commit holds the whole group back.
+
+Before sending a new group the host checks each repository again after the last bundle is packed. It compares
+the branch, HEAD, remote tips, exclusions and both screened trees. In a shared project it checks the Thread's
+attribution journal and Git history again. A mismatch stops publication and keeps the previous record for
+the next sweep. These checks do not lock out editors or provide an atomic filesystem snapshot.
+
+The host remembers acknowledged trees for up to 50 Threads. A clean sibling at the same commit can reuse
+its bundle. A dirty sibling must match both trees before reuse. Equal hashes within a group upload once.
+A missing bundle forces a fresh capture while retaining the prior record and its Session holds.
+
+Recovery checks the full ordered list prepared by the machine and validates every bundle before changing a checkout.
+A missing repository, a changed sibling origin or local edits stop recovery. Retries identify the whole group.
+The existing cloud project format needs absolute POSIX paths and supports at most 32 repositories. A Thread in
+several linked worktrees stays on its device at sleep or shutdown because the single-checkout standby cannot
+represent it. An explicit move still takes all repositories. These checks add no checkpoint trigger or permission.
+
 ### When
 
 - **After a turn's writes**: 5 s after the last tool call that wrote (`CAPTURE_AFTER_WRITE_MS`), so a burst of edits
   makes one; at most every 30 s while the turn runs; at once when the turn ends.
-- **After a change from outside a turn** (the person's editor, a `git commit` in a terminal): the worktree watcher's
-  fingerprint is read at most every 5 minutes (`STILL_KEPT_MS`) for Threads that keep one.
+- **After a change from outside a turn** (the person's editor, a `git commit` in a terminal): every 15 minutes,
+  check up to 50 eligible Threads active in the last seven days. The newest reported activity goes first.
+  Queued turn starts, turn ends and shutdown requests take priority. Threads sharing a folder keep separate records.
 - **On sleep, shutdown and quit**: inside the sleep hold (`SLEEP_HOLD_MS`, 25 s), what is pending is captured and sent
   first, newest change first, before the going-away note. A Thread already sent at its current fingerprint costs
   nothing there.
@@ -86,7 +113,8 @@ One uploader per Mac (`CloudCheckpoints`), beside the readiness rounds:
 - **Increments for large deltas** (second step, built if staging's numbers ask for it): a delta over 4 MB is sent as a
   thin bundle against the Thread's previous checkpoint, a chain of at most 8 on one whole bundle, sent whole again
   once the increments pass half its size.
-- **A budget per Mac**: 200 MB an hour. Past it, only turn ends and the sleep flush send, and Diagnostics says so.
+- **A budget per Mac** of 200 MiB an hour for background uploads. A group must fit before the first upload.
+  Bytes sent still count if publication stops. Turn boundaries and shutdown can exceed this allowance.
 - **Paused** in Low Power Mode, on battery under 20% (`base/power.ts`), and on a network macOS marks expensive or
   constrained (a phone's hotspot, Low Data Mode). The sleep flush still sends on battery; a metered network still
   doesn't.
@@ -164,7 +192,27 @@ checkpoint's words; an unpushed commit that holds a secret keeps everything here
 choice on this Mac with the reason on the chip; there is no Move it after starting here until the cloud takes
 whole-history bundles. A machine image with this Mako is needed before Bring them works in a cloud.
 
+When a machine links while its agent is placing carried files, reads and move readiness can proceed. Both staging
+and arrival wait for the agent to finish. Otherwise Git could remove a newly linked file during cleanup or count it
+as an unexpected file during verification. If placement misses the existing deadline, the host refuses the checkout
+before touching the clone. Every checkout still has to match its checkpoint.
+
+**While writing a new Thread.** Choosing Cloud or opening a tab makes nothing. At eight trimmed characters the
+composer asks for a machine without sending the draft. The explicit Start button during setup also asks. Each draft
+gets its own clock. Continued writing renews the request every 30 seconds, subject to the host's limit on unused
+preparations.
+
+Send checks the repository, signed-in account and device, and the revision of the files to carry. If the machine is
+still reporting its folder, Send takes that read over and starts the harness with the message. If the harness has
+already started with the same settings, Send supplies the message under the same conversation ID. Changed settings,
+a one-time account, a separate launch mode or **Bring them** require a fresh conversation on the same machine.
+The first message always goes through the ordinary outbox.
+
 **Cloud Fins from a project folder of several repositories** start from every repository in it, each at its committed, pushed tip (`CommittedFinSource.project`): the machine makes the folder at its own path, clones each repository at its place as a project folder's move does (`mako:move-ready`), verifies every one, and the Fin works in the folder; uncommitted or unpushed work in any of them refuses the start, naming which, and nothing uncommitted is carried. A `cwd` inside one repository starts it in that one alone.
+
+**A cloud Fin with a workspace branch** (`workspace: { branch }`) starts from that branch's pushed tip in each repository (`captureFinSource` with a branch, `branchTip`), not from the lead's checkout: its machine clones each at the branch, so the lead's own work on other branches, or someone else's untracked files in a sibling repository, doesn't hold it back, and its checkouts are left as they are. What the Fin's branch would need still refuses it, naming the repository: a branch its remote lacks, a branch here with commits its remote lacks, or a checkout with the branch checked out that has uncommitted work. **A base and no branch** (`workspace: { base }`) is never ignored: as a local start makes the Fin's worktree from base's commits, a cloud Fin starts from the pushed tip of the branch base names in each repository (`origin/main` and `refs/heads/main` name `main`), and uncommitted work in a checkout on base isn't the Fin's either way, so it doesn't refuse it. Commits on base its remote lacks do, since a Fin started here would have them, and so does a base that isn't a pushed branch (a tag or a commit): its machine clones a branch. With both, the branch is what it starts from. The host passes the start to the capture whole (`accountCloudFins`), which `test-fin-source.ts` checks through that wiring. With no workspace, the folder's own checkouts are the source, as above, and a dirty or unpushed one refuses it.
+
+**A Fin starts a cloud Fin as its lead does.** The account holds the Apex a placement names (`CloudFinPlace.apex`) to a Thread the placing device lists, and a Fin listed inside its lead's Thread has no row of its own, so its start names the Thread whose row it is (`listedThreadOf`), the one a standing grant for the Apex covers; the new Fin is still the Fin's own, reporting to it. `scripts/test-fins-cloud.ts` and `scripts/test-fin-source.ts` cover both.
 
 ## 3. A cloud Thread on the desk does what a local one does
 
@@ -195,7 +243,53 @@ machine's changes, kept there so Commit commits exactly what it says.
 ## 4. Machine controls in the Local/Cloud chip
 
 **Today.** The chip's popover for a cloud Thread says "Where this thread runs" and offers Bring back. The host knows
-the machine's state (`cloud-machine` event: asleep, waking, awake) and the renderer uses it only to redraw the app.
+when the machine is asleep, waking or awake. When the machine answers again, the desk also retries a pending
+read of the visible conversation or its changes that failed while waiting for it.
+
+The host loads its HTTP client on the first cloud request, checkpoint transfer or handoff. A host
+that stays local needs no connection pool. A wake discards pooled connections so the next request
+cannot reuse a connection lost during sleep.
+
+A gateway can answer heartbeats while one read waits for a wake that never answers. The host gives the read one
+minute across all attempts, including connection setup. At that point the socket forgets just that waiter. Other
+calls and subscriptions continue, and a late reply cannot answer a fresh read. If the reader closes its
+subscription or session before the socket opens, cleanup leaves a failed opening to the connection's
+existing error handler. This changes no wire fields.
+Giving up on a reply never establishes whether the operation ran.
+
+The host can repeat an active read once within this budget. A passive look makes one attempt. Overlapping Git
+status, pull request and live reads share a pending answer only for the same owner, request, history format and wake
+permission. A write, a batch, a wake or a different connection ends sharing. Focus renewals and releases each reach
+the gateway as passive calls. They neither wake a machine nor start a conversation capture.
+
+An unavailable device can use its saved copy only after a definite refusal. A cloud disconnect stays a cloud
+disconnect even if it names a conversation. The host preserves the existing conversation and delivery fields when
+forwarding it. Desktop main returns a structured failure to its own preload so Electron cannot add an exception
+class to the words a person reads. A failed read never suggests a lost action.
+
+Stop targets the dispatch visible when pressed. The desk joins presses for the same turn
+or background work and sends Stop once. A definite refusal offers **Try Stop again**. A lost reply or acknowledged
+request offers **Check status**, which only reads. The owner determines when the turn ends. A later turn has
+independent controls even if the previous Stop has yet to answer.
+
+A cloud owner held for explicit recovery answers `owner-unavailable` with status 409. This ends a read or a
+write immediately, including a passive lookup. Status 503 still means a temporary outage. The desk and browser
+keep the conversation and draft available, remember the hold across reloads and stop automatic reads, sends and
+typing wakes for that conversation. **Check status** asks for a fresh snapshot. A successful read lets work
+resume, but only a receipt can confirm an earlier action. A failed check leaves the hold in place.
+
+A move can also meet a recovery hold when the gateway answers a hand-over, a refusal or a status read.
+After release the source keeps the move in transit and stores the hold with its plan. Both outcomes stop
+automatic checks, including after restart. Even an unapplied request says nothing about who now owns the
+Thread. The move notice asks the person to contact Mako support. **Check status** reads that move once,
+without repeating the hand-over or asking for a refusal. Only a matching claim or refusal settles ownership.
+A reply for another move leaves the Thread in transit even on the first read after release.
+Before release the Thread stays here. A hold ends automatic cleanup of an unused destination, even if
+cleanup was already running. A lost reply leaves one cleanup request to retry after restart.
+
+Opening a cloud folder leaves the initial Git read to the desk. If the read times out, Changes and History offer
+**Refresh changes**. The conversation offers **Try again** in its own pane. Both keep any content already shown.
+Git answers and retries belong to the tab and opening that requested them, even when two machines use the same path.
 
 The popover gains a machine section, in this order:
 
@@ -464,6 +558,13 @@ the bundle on (under a second for a few MB), opens each Session, and sends what 
 output, against 15 to 26 s for a clone.
 
 ## Privacy
+
+Automatic checkpoints screen both the staged and working versions of a file.
+When either looks sensitive, both copies stay here. Git supplies up to 8 MiB
+of content at a time. A missing, truncated or oversized blob that still
+needs screening stops that capture. The uploader checks the project and
+device switches again before sending a bundle or publishing its record.
+Only a confirmed record makes a bundle reusable.
 
 - **What leaves**: tracked changes, untracked files Git doesn't ignore up to 8 MiB each, and unpushed commits.
 - **What never leaves**: anything Git ignores (`.env`, `node_modules`, builds); files named like secrets even when

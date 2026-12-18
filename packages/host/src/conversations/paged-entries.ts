@@ -1,3 +1,4 @@
+import { DatabaseSync, type StatementSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 import type { Entry } from "@mako/sessions/entries"
@@ -8,8 +9,9 @@ import type { Measured } from "../contracts/residency.js"
  * journal instead of holding.
  *
  * The journal keeps every one of Mako's live blocks as a row (`blocks`) and,
- * while the conversation is open, every entry of its history as one
- * (`base_entries`, kept or written ahead). A finished turn's entry is paged:
+ * when it needs a copy, every entry of its history (`base_entries`). A
+ * sweep can also page restored entries into temporary rows until then.
+ * A finished turn's entry is paged:
  * the host's arrays hold a copy of it whose short fields (its type, id,
  * request, status, a call's name, a stream's place) stay, and whose long
  * ones (text, a call's input and output) are read back from its row when
@@ -45,11 +47,20 @@ const READ_CACHE_CHARS = 2 * 1024 * 1024
 /** About what a paged entry's object and its slots weigh, beside the fields it keeps. */
 const PAGED_OVERHEAD = 96
 
+interface TemporaryRows {
+  db: DatabaseSync
+  write: StatementSync
+  read: StatementSync
+}
+
+const TemporaryRowSchema = z.lazy(() => z.object({ value: z.string() }))
+
 interface Source {
   readonly pager: EntryPager
   readonly table: PagedTable
   readonly row: number
   readonly weight: number
+  readonly temporary?: TemporaryRows
 }
 
 /** Where each paged entry is read back from; an entry not in it holds its own content. */
@@ -124,6 +135,8 @@ export async function readBack(entries: readonly Entry[]): Promise<readonly Entr
 
 /** One journal's paged entries: makes them, reads them back, and gives each its content again before its row changes. */
 export class EntryPager {
+  /** SQLite deletes this anonymous database on close. Only a sweep of long restored entries opens one. */
+  private temporary?: TemporaryRows
   private readonly rows = { blocks: new Map<number, WeakRef<Entry>>(), base: new Map<number, WeakRef<Entry>>() }
   /** One getter a field name, shared by every entry this pager pages. */
   private readonly accessors = new Map<string, PropertyDescriptor>()
@@ -154,7 +167,8 @@ export class EntryPager {
    * itself when it is paged already or keeps nothing long. The caller puts
    * it where `entry` was.
    */
-  page(entry: Entry, table: PagedTable, row: number, inlineChars = INLINE_CHARS): Entry {
+  page(entry: Entry, target: PagedTable | "temporary", row: number, inlineChars = INLINE_CHARS): Entry {
+    const table = target === "temporary" ? "base" : target
     if (isPaged(entry) || (inlineChars === INLINE_CHARS && short.has(entry))) return entry
     // Paged before, where another array still held it warm: the same paged entry, so every array holds one object.
     const known = pagedOf(entry)
@@ -180,12 +194,42 @@ export class EntryPager {
     }
     // SAFETY: `paged` has every field `entry` has, each reading the value the row holds for it.
     const made = paged as Entry
-    sources.set(made, { pager: this, table, row, weight })
+    sources.set(made, { pager: this, table, row, weight, ...target === "temporary" && { temporary: this.spill(row, entry) } })
     this.rows[table].set(row, new WeakRef(made))
     this.collected.register(made, { table, row }, made)
     this.live++
     pagedFrom.set(entry, made)
     return made
+  }
+
+  /** Give the sweep disk backing without putting a disposable copy in the journal and its WAL. */
+  private spill(row: number, entry: Entry): TemporaryRows {
+    if (!this.temporary) {
+      const db = new DatabaseSync("")
+      try {
+        db.exec("PRAGMA cache_size=-64; CREATE TABLE entries (id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
+        this.temporary = {
+          db,
+          write: db.prepare("INSERT OR REPLACE INTO entries VALUES (?, ?)"),
+          read: db.prepare("SELECT value FROM entries WHERE id=?"),
+        }
+      } catch (error) {
+        db.close()
+        throw error
+      }
+    }
+    this.detach("base", row)
+    this.temporary.write.run(row, JSON.stringify(entry))
+    return this.temporary
+  }
+
+  /**
+   * The journal has committed the whole base. Every changed or removed row was detached before the write,
+   * so the remaining paged entries now read the same values from the journal. Also called on final release.
+   */
+  baseWritten(): void {
+    this.temporary?.db.close()
+    this.temporary = undefined
   }
 
   /**
@@ -233,13 +277,16 @@ export class EntryPager {
     this.released = undefined
     this.cache.clear()
     this.cachedChars = 0
+    this.baseWritten()
     this.rowsSource.close?.()
     released()
   }
 
   /** The row `source` names, as JSON. */
   text(source: Source): string {
-    const text = this.rowsSource.read(source.table, source.row)
+    const text = source.temporary && source.temporary === this.temporary
+      ? TemporaryRowSchema.parse(source.temporary.read.get(source.row)).value
+      : this.rowsSource.read(source.table, source.row)
     if (text === undefined) throw new Error(`Mako's journal no longer has row ${source.row} of ${source.table} to read back`)
     return text
   }

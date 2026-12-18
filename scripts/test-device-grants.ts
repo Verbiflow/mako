@@ -1,3 +1,10 @@
+import { declareDevicePermissions, declareMachineThreadsChoice } from "@mako/host/usage/device-permissions"
+import { HostMethods } from "@mako/host/transport/methods"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
+import { UnlistedProjectSigner } from "@mako/host/base/project-clone"
+import { DesktopProjectRequestSchema, desktopGitSigned } from "@mako/protocol/desktop-git"
+import { DeviceOperations } from "@mako/host/control/device-operations"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer, type Server } from "node:http"
@@ -42,6 +49,7 @@ import type { Json } from "@mako/protocol"
 
 const root = mkdtempSync(join(tmpdir(), "mako-device-grants-"))
 const servers: Server[] = []
+const operations: DeviceOperations[] = []
 const ENV = "https://cloud.example"
 const ACCOUNT = "acct-proof"
 let clock = Date.parse("2026-12-02T12:00:00Z")
@@ -169,13 +177,19 @@ function device(id: string, name: string, on = account, pinned: readonly Platfor
   const sessions: RemoteSessions = {
     start: async () => undefined,
     running: () => true,
+    observe: async (_binding, command, _signal, check) => {
+      await check()
+      return { action: String(command.action) }
+    },
     call: async (_binding, command) => {
       ran.push(String(command.action))
       return { ok: true }
     },
     stop: async () => undefined,
   }
-  const host = new RemoteControlHost(sessions, () => name, { access, trust })
+  const store = new DeviceOperations(join(folder, "operations.sqlite"))
+  operations.push(store)
+  const host = new RemoteControlHost(sessions, () => name, { access, trust, operations: store })
   return { id, name, access, trust, host, ran }
 }
 
@@ -292,6 +306,30 @@ try {
 
   // ── The second device isn't on the list until it pairs; its key is hybrid from the start.
   await linux.trust.refresh()
+  const selection = { device: linux.id, account: ACCOUNT, repository: "acme/shop", githubId: "1001" }
+  assert.equal(await linux.trust.desktopGit(selection), undefined, "an unpaired desktop cannot sign a Git read")
+  const entries = account.keys.length
+  let verified = false
+  const proof = { verified: false, current: () => true, eligible: () => verified }
+  const waiting = await linux.trust.desktopGit(selection, proof).catch((error: Error) => error)
+  assert.ok(waiting instanceof UnlistedProjectSigner)
+  assert.equal(waiting.githubId, selection.githubId)
+  assert.equal(waiting.eligible(), false)
+  const legacy = await linux.trust.desktopGit(selection, { ...proof, verified: undefined }).catch((error: Error) => error)
+  assert.ok(legacy instanceof UnlistedProjectSigner && !legacy.eligible())
+  verified = true
+  assert.equal(waiting.eligible(), true, "a fresh verification can wake the stopped preflight")
+  const approved = { ...proof, verified: true }
+  assert.equal(await linux.trust.desktopGit({ ...selection, account: "other" }, approved), undefined)
+  assert.equal(await linux.trust.desktopGit({ ...selection, device: mac.id }, approved), undefined)
+  assert.equal(await linux.trust.desktopGit(selection, { ...approved, current: () => false }), undefined)
+  const request = DesktopProjectRequestSchema.parse(await linux.trust.desktopGit(selection, approved))
+  assert.ok(await desktopGitSigned(request.grant, request.key))
+  assert.ok(!await desktopGitSigned({ ...request.grant, repository: "acme/sibling" }, request.key))
+  assert.equal(account.keys.length, entries)
+  assert.equal(await linux.trust.desktopGit(selection), undefined, "even a verified project cannot authorize a move")
+  verified = false
+  assert.equal(waiting.eligible(), false)
   assert.equal((await linux.trust.view()).key?.listed, false)
   assert.ok(z.object({ mldsa: z.object({ spki: z.string() }) }).safeParse(JSON.parse(readFileSync(join(root, "linux", "devices", "key-linux.json"), "utf8"))).success)
 
@@ -361,6 +399,26 @@ try {
     await call.run().catch(() => undefined)
     assert.equal((await mac.access.recent(1))[0]?.trust, "granted")
     assert.equal(prompts.length, 1)
+  }
+
+  // Both the ticket and the enclosed command are signed. A second delivery needs a fresh signature.
+  const ticket = { id: "a".repeat(43), device: mac.id, expires: Date.now() + 60_000, key: "b".repeat(43) }
+  const observer = { action: "device-call", command: { action: "targets", kind: "apps" }, ticket: { device: mac.id, expires: ticket.expires, id: "c".repeat(43) } }
+  {
+    const call = await cloudCall(machine, mac, observer)
+    await assert.rejects(mac.host.run("cloud:t-cloud", { ...caller, ...call.carried }, { ...observer, command: { action: "status" } }, AbortSignal.timeout(5_000)), /request-mismatch/)
+    assert.deepEqual(await call.run(), { action: "targets" })
+    await assert.rejects(call.run(), /request-replayed/)
+  }
+  const ticketed = { action: "device-call", command: { action: "page", name: "test" }, ticket }
+  {
+    const before = mac.ran.length
+    const call = await cloudCall(machine, mac, ticketed)
+    await assert.rejects(mac.host.run("cloud:t-cloud", { ...caller, ...call.carried }, { ...ticketed, ticket: { ...ticket, expires: ticket.expires + 1 } }, AbortSignal.timeout(5_000)), /request-mismatch/)
+    await call.run()
+    await assert.rejects(call.run(), /request-replayed/)
+    await assert.rejects((await cloudCall(machine, mac, ticketed)).run(), /already answered/)
+    assert.equal(mac.ran.length, before + 1)
   }
 
   // ── Replayed: the same signed request again is refused before anything runs.
@@ -443,6 +501,57 @@ try {
     promptAnswer = "thread"
   }
 
+  // Settings acts for the person, without borrowing a Thread grant. Exercise both hosts' real method tables.
+  const writes: string[] = []
+  const settings = ({ id, trust }: typeof mac) => {
+    const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+    declareDevicePermissions(methods, {
+      deviceId: async () => id,
+      setDeviceApiRuns: async (device, accept) => {
+        assert.equal(device, id)
+        writes.push(`${id}:api:${accept}`)
+        return { accept }
+      },
+    }, () => trust, async (on) => {
+      writes.push(`${id}:threads:${on}`)
+      return { on, byDefault: false }
+    })
+    return methods
+  }
+  const sender = settings(linux)
+  const receiver = settings(mac)
+  const remote = "gateway:desktop:linux"
+  let sent: readonly Json[] = []
+  declareMachineThreadsChoice(sender, () => async (device, channel, args) => {
+    assert.equal(device, mac.id)
+    sent = args
+    return decodeRuntimeValue(await receiver.invoke(channel, [...args], remote))
+  })
+  const toggle = () => sender.invoke("mako:device-threads-set", [mac.id, true])
+  await sender.invoke("mako:device-api-runs-set", [linux.id, true])
+  await sender.invoke("mako:device-threads-set", [linux.id, false])
+  assert.deepEqual(writes.splice(0), ["linux:api:true", "linux:threads:false"])
+  for (const method of ["mako:device-api-runs-set", "mako:device-threads-set"])
+    await assert.rejects(receiver.invoke(method, [mac.id, true], remote), /own windows/)
+
+  const desktopCaller: RemoteCaller = { thread: "desktop-check", label: "Read the project", tier: "full" }
+  const readCommand = { action: "observe" }
+  const signedRead = async () => ({
+    ...desktopCaller,
+    ...await linux.trust.callerAuth(mac.id, { thread: desktopCaller.thread, action: "observe", digest: await remoteCallDigest(desktopCaller, readCommand) }),
+  })
+  const fromDesktop = (who: RemoteCaller, via = "desktop:linux") =>
+    mac.host.run(via, who, readCommand, AbortSignal.timeout(5_000))
+  const before = [mac.ran.length, prompts.length]
+  for (const mode of ["off", "observe", "enforce"] as const) {
+    await mac.access.setProtection(mode)
+    await assert.rejects(toggle(), /device list|Trusted devices/)
+    assert.deepEqual(writes, [])
+    await assert.rejects(fromDesktop(desktopCaller), /auth-missing/)
+    await assert.rejects(fromDesktop(await signedRead()), /caller-key-unknown/)
+  }
+  assert.deepEqual([mac.ran.length, prompts.length], before, "an unpaired computer cannot operate or ask for a grant")
+
   // ── The second device joins with a six-digit code shown on it and typed on the Mac.
   {
     const started = await linux.trust.act({ kind: "pair-start" })
@@ -459,13 +568,87 @@ try {
     assert.equal((await mac.trust.act({ kind: "pair-confirm", pairing: pairing.id, code: shown.code })).error, undefined)
     await linux.trust.refresh()
     assert.equal((await linux.trust.view()).key?.listed, true, "the Linux box is a trusted device now")
-    assert.equal((await readKeyList(account.keys, { env: ENV, account: ACCOUNT })).ok, true)
+    const list = await readKeyList(account.keys, { env: ENV, account: ACCOUNT })
+    assert.equal(waiting.eligible(), true, "only a verified key list can release the waiting project")
+    const grant = await linux.trust.desktopGit(selection, approved)
+    assert.ok(grant && !("grant" in grant) && list.ok && await desktopGitSigned(grant, list.live.get(grant.key)!))
+    assert.equal(await linux.trust.desktopGit({ ...selection, device: mac.id }), undefined)
+    assert.equal(await linux.trust.desktopGit({ ...selection, account: "other" }), undefined)
   }
 
+  for (const mode of ["off", "observe", "enforce"] as const) {
+    await mac.access.setProtection(mode)
+    await toggle()
+    const receive = (args: readonly Json[], client = remote) => receiver.invoke("mako:device-permission-apply", [...args], client)
+    await assert.rejects(receive(sent), /nonce/)
+    await assert.rejects(receive([mac.id, "threads", false, sent[3]!]), /another call/)
+    await assert.rejects(receive([mac.id, "api-runs", true, sent[3]!]), /another call/)
+    await assert.rejects(receive(["other", "threads", true, sent[3]!]), /Trusted devices/)
+    await assert.rejects(receive([mac.id, "threads", true, {}]), /signed/)
+    for (const client of ["web", "gateway:web:linux", "gateway:runtime:gateway:slots", "gateway:desktop:other"])
+      await assert.rejects(receive(sent, client))
+    await sender.invoke("mako:device-api-runs-set", [mac.id, false])
+    assert.deepEqual(writes.splice(0), ["mac:threads:true", "mac:api:false"])
+  }
+
+  {
+    const read = account.read
+    account.read = () => { throw new Error("offline") }
+    try {
+      await assert.rejects(mac.trust.refresh(), /offline/)
+      await assert.rejects(toggle(), /offline/)
+      assert.deepEqual(writes, [])
+      await assert.rejects(fromDesktop(await signedRead()), /caller-key-unknown/)
+      const length = account.keys.length
+      assert.match((await mac.trust.act({ kind: "remove-key", device: linux.id })).error ?? "", /Only a device/)
+      assert.equal(account.keys.length, length, "a retained list cannot authorize removing another computer")
+      assert.deepEqual([mac.ran.length, prompts.length], before, "an old list is insufficient after a failed refresh")
+    } finally {
+      account.read = read
+      await mac.trust.refresh()
+    }
+  }
+  for (const mode of ["off", "observe"] as const) {
+    await mac.access.setProtection(mode)
+    const signed = await signedRead()
+    await assert.rejects(fromDesktop(signed, "desktop:other"), /request-mismatch/)
+    await assert.rejects(fromDesktop({ ...signed, thread: "different" }), /request-mismatch/)
+    await fromDesktop(signed)
+    await assert.rejects(fromDesktop(signed), /request-replayed/)
+    assert.equal((await mac.access.recent(1))[0]?.outcome, "refused")
+  }
+  await mac.access.setProtection("enforce")
   // ── A Thread on the Linux box calls the Mac under its own runner: asked once, then granted.
   {
     const command = { action: "observe" }
     const local: RemoteCaller = { thread: "journal-linux", label: "Release notes", tier: "full" }
+    const checkTool = async () => {
+      const digest = () => remoteCallDigest(local, { action: "device-call", command: { action: "mcp-call" } })
+      const carried = await linux.trust.callerAuth(mac.id, { thread: local.thread, action: "device-call", digest: await digest() })
+      return mac.trust.check({ via: "desktop:linux", thread: local.thread, label: local.label, carried, action: "device-call", digest, needs: undefined, deviceTool: true })
+    }
+    const passive = async () => {
+      const digest = () => remoteCallDigest(local, { action: "mako:peer-workspace" })
+      const action = "mako:peer-workspace"
+      const carried = await linux.trust.callerAuth(mac.id, { thread: local.thread, action, digest: await digest() })
+      return mac.trust.check({ via: "desktop:linux", thread: local.thread, label: local.label, carried, action, digest, needs: "files", existingOnly: true })
+    }
+    const beforeTool = prompts.length
+    assert.equal((await passive()).run, false)
+    assert.equal(prompts.length, beforeTool, "a missing grant never prompts for a background copy")
+    assert.equal(linux.trust.workspaceGrant(ACCOUNT, linux.id, mac.id, local.thread), undefined)
+    assert.deepEqual(await checkTool(), { run: true, trust: "free" }, "only the signature is checked, no command grant is requested")
+    assert.equal(prompts.length, beforeTool)
+    // The exact same signed source still needs permission to run a command, and a denial also blocks MCP.
+    promptAnswer = "deny"
+    const exec = { action: "exec", cmd: "fixture" }
+    const carried = await linux.trust.callerAuth(mac.id, { thread: local.thread, action: "exec", digest: await remoteCallDigest(local, exec) })
+    const source = carried?.hybrid?.cert.issuer
+    assert.ok(source?.kind === "device" && !carried?.hybrid?.grant)
+    await assert.rejects(mac.host.run("desktop:linux", { ...local, ...carried }, exec, AbortSignal.timeout(5_000)), /denied/)
+    assert.equal(mac.trust.deviceToolCaller(linux.id, source.key, local.thread), undefined)
+    await mac.trust.act({ kind: "allow-again", key: `thread:${local.thread}` })
+    promptAnswer = "thread"
     const first = await linux.trust.callerAuth(mac.id, { thread: local.thread, action: "observe", digest: await remoteCallDigest(local, command) })
     assert.equal(first?.hybrid?.cert.issuer.kind, "device", "a hybrid device's runner is hybrid, carried as such")
     assert.equal(first?.auth, undefined)
@@ -473,6 +656,15 @@ try {
     await linux.trust.refresh()
     const second = await linux.trust.callerAuth(mac.id, { thread: local.thread, action: "observe", digest: await remoteCallDigest(local, command) })
     assert.equal(second?.hybrid?.grant?.scope.kind, "thread")
+    assert.equal(linux.trust.workspaceGrant(ACCOUNT, linux.id, mac.id, local.thread)?.id, second.hybrid.grant.id)
+    assert.equal(linux.trust.workspaceGrant(ACCOUNT, mac.id, mac.id, local.thread), undefined)
+    assert.equal(linux.trust.workspaceGrant(ACCOUNT, linux.id, mac.id, "another"), undefined)
+    const checked = await passive()
+    assert.ok(checked.run && checked.trust === "granted")
+    const sender = second?.hybrid?.cert.issuer
+    assert.ok(sender?.kind === "device" && mac.trust.deviceToolCaller(linux.id, sender.key, local.thread))
+    assert.equal(mac.trust.deviceToolCaller("other", sender.key, local.thread), undefined)
+    assert.deepEqual(await checkTool(), { run: true, trust: "free" })
     await mac.host.run("desktop:linux", { ...local, ...second }, command, AbortSignal.timeout(5_000))
     assert.equal((await mac.access.recent(1))[0]?.trust, "granted")
   }
@@ -515,6 +707,8 @@ try {
     // Whether the machine still carries it (its grants are read every 30 s) or not, the Mac refuses without asking again.
     const asked = prompts.length
     await assert.rejects(call.run(), /grant-revoked/)
+    await assert.rejects((await cloudCall(machine, mac, ticketed)).run(), /grant-revoked/)
+    await assert.rejects((await cloudCall(machine, mac, observer)).run(), /grant-revoked/)
     assert.equal(prompts.length, asked, "not asked again")
     clock += 31_000
     await assert.rejects((await cloudCall(machine, mac, { action: "observe" })).run(), /grant-revoked/)
@@ -730,8 +924,19 @@ try {
     assert.ok(per < 20, "well under a link's round trip")
   }
 
+  {
+    const signed = await signedRead()
+    assert.equal((await mac.trust.act({ kind: "remove-key", device: linux.id })).error, undefined)
+    const count = mac.ran.length
+    await mac.access.setProtection("off")
+    await assert.rejects(fromDesktop(signed), /caller-key-unknown/)
+    assert.equal(mac.ran.length, count, "removing the sender stops even a request signed before removal")
+    await assert.rejects(toggle(), /device list|Trusted devices/)
+    assert.deepEqual(writes, [], "revoking trust also stops settings changes")
+  }
   console.log("device grants: ok")
 } finally {
   for (const server of servers) server.close()
+  for (const store of operations) store.close()
   rmSync(root, { recursive: true, force: true })
 }

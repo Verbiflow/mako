@@ -1,4 +1,5 @@
-import { CloudAutomationSchema, whenAwayWord, type AccountPull, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type CloudTrigger, type PullClaim, type PullClaimAnswer, type ReportedPull } from "@mako/protocol/automations-cloud"
+import { createHash } from "node:crypto"
+import { type AutomationSwitch, type ExternalClaim, type ExternalDecision, CloudAutomationSchema, whenAwayWord, type AccountPull, type CloudAutomation, type CloudClaim, type CloudHook, type CloudRun, type CloudTrigger, type PullClaim, type PullClaimAnswer, type ReportedPull, type StandingSwitch } from "@mako/protocol/automations-cloud"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { z } from "zod"
 import {
@@ -14,7 +15,10 @@ import {
   type AutomationRun,
   type AutomationRunStatus,
   type AutomationTrigger,
+  isUserAutomations,
   USER_AUTOMATIONS,
+  type AutomationElsewhere,
+  type AutomationView,
 } from "../contracts/automations.js"
 import type { FinTarget } from "../contracts/fin-tuning.js"
 import type { ForwardedOutcome } from "../contracts/config-proposals.js"
@@ -26,10 +30,14 @@ import { localWords } from "@mako/protocol/computer-words"
 /**
  * This Mac's automations, linked to its Mako account (`@mako/protocol/automations-cloud`):
  *
+ *   * One switch. On or off is the automation's, for every device of the account (`SWITCHES_PATH`): what's decided here
+ *     is told to the account, and what stands there is mirrored here (`#share`). One whose definition is only on
+ *     another device is listed with its switch too (`setElsewhere`). An account from before switches answers none, and
+ *     each device then keeps its own.
  *   * Registration. Each automation that's on, approved, and has a trigger the account holds (GitHub, Slack, Linear,
- *     Sentry, a webhook, or a schedule whose order reaches past this device, `wantsCloud`) is registered under its
- *     project's stable key, the GitHub repository and the folder in it, never this Mac's path, with this device's
- *     name. Every device that approved the same fingerprint registers it, and the account keeps each: the places its
+ *     Sentry, a webhook, or any schedule, `wantsCloud`) is registered under its project's stable key (`projectKeyOf`),
+ *     never this Mac's path, with this device's name. So each slot is claimed from the account and runs once, on one
+ *     device. Every device that approved the same fingerprint registers it, and the account keeps each: the places its
  *     order reaches. Registered, `AutomationLocal.cloudRegistered` turns its cloud triggers live; refused
  *     (409), `cloudIssue` says why. Off, deleted, or changed: taken back, or registered again.
  *   * The runs feed. The account's runs, read on from the last this Mac took (`GET /runs?after=`), each kept as this
@@ -50,12 +58,18 @@ export const ISSUES_EVERY_MS = 5 * 60_000
 /** The account's automations calls, through this Mac's device sign-in (`CloudAccount`). */
 export interface AutomationCloudApi {
   deviceId(): Promise<string | undefined>
+  accountId?(): string | undefined
+  decide?(input: ExternalDecision): Promise<CloudRun | undefined>
   register(automation: CloudAutomation): Promise<{ ok: true } | { conflict: string }>
   unregister(project: string, id: string): Promise<void>
   /** The registrations the account no longer fires, and why: a GitHub trigger whose access it found gone. */
   issues(): Promise<Array<{ project: string; id: string; issue: string }>>
+  /** Every automation's one switch; undefined from an account from before them (404). */
+  switches?(): Promise<StandingSwitch[] | undefined>
+  /** Tells the account a switch, and answers the one that stands after it. */
+  setSwitch?(decided: AutomationSwitch): Promise<StandingSwitch>
   runs(after: number): Promise<{ runs: CloudRun[]; next: number }>
-  claim(input: { project: string; id: string; occurrence: string; cause: CloudRun["cause"] }): Promise<CloudClaim>
+  claim(input: { project: string; id: string; occurrence: string; cause: CloudRun["cause"]; external?: ExternalClaim }): Promise<CloudClaim>
   decline(input: { project: string; id: string; occurrence: string; why: string }): Promise<void>
   hook(input: { name: string; provider: "webhook" | "linear" | "sentry"; rotate?: boolean; secret?: string }): Promise<CloudHook>
   /** Fix failing checks' pull requests (`PULLS_PATH`): the account's set, this device's report, and a failed head's claim. */
@@ -84,6 +98,8 @@ export interface AutomationCloudDeps {
   store: AutomationStore
   /** The project's GitHub origin and the folder in it; undefined outside one. */
   repository(project: string): Promise<ProjectRepository | undefined>
+  /** Whether this device is signed in to an account at all, reached now or not. */
+  signedIn?(): boolean
   /** On while any automation here is registered: what the runs feed's job needs. */
   demand?: { set(on: boolean): void }
   /** This device, as it registers: its id and the name the person gave it. */
@@ -102,21 +118,34 @@ export interface AutomationCloudDeps {
   now?(): number
 }
 
+/** How long a project's key is taken as read: its origin rarely changes, and every sync asks for every project's. */
+const KEY_MS = 5 * 60_000
+
 /** How long after a cloud run ends its Thread's host is still asked for its agent's proposals. */
 export const PROPOSALS_AFTER_RUN_MS = 60 * 60_000
 const ForwardedSchema = z.lazy(() => z.array(AutomationProposalSchema).max(200))
 
 /**
- * Whether the account holds one of its triggers: a cloud kind, or a schedule that may run anywhere but here: one whose
- * preferred place is another (a device by name, the cloud), or whose away order is anything but waiting for this device
- * (another device, the cloud, or skipping while it's away). A schedule that only ever waits for this device stays this
- * device's own, as before the order.
+ * Whether the account holds one of its triggers: a cloud kind, or a schedule. `shared`: the account keeps one switch for
+ * every device, so every schedule is its to hand out, one that only waits for its own device too: each device has it
+ * on, and only the claim keeps them from all running a slot. With an account from before that, a schedule that only
+ * ever waits for this device stays this device's own.
  */
-export function wantsCloud(definition: AutomationDefinition): boolean {
+export function wantsCloud(definition: AutomationDefinition, shared = false): boolean {
   const { place } = definition.start
   const order = awayOrderOf(definition.start)
   const onlyHere = place === "here" && order.length === 1 && order[0] === "wait"
-  return definition.triggers.some((trigger) => triggerFiresInCloud(trigger) || trigger.kind === "pull-checks" || (trigger.kind === "schedule" && !onlyHere))
+  return definition.triggers.some((trigger) => triggerFiresInCloud(trigger) || trigger.kind === "pull-checks" || (trigger.kind === "schedule" && (shared || !onlyHere)))
+}
+
+/** Whether it needs a GitHub repository in the account: it runs in the cloud first, or an outside event starts it. */
+function needsRepository(project: string, definition: AutomationDefinition): boolean {
+  return definition.start.place === "cloud" || (!isUserAutomations(project) && definition.triggers.some(triggerFiresInCloud))
+}
+
+/** The key of a folder with no GitHub origin: this device's own, its path only as a hash. */
+function folderKey(device: string, project: string): string {
+  return `device:${device}/${createHash("sha256").update(project).digest("hex").slice(0, 16)}`
 }
 
 /**
@@ -154,6 +183,7 @@ export function registrationOf(definition: AutomationDefinition, local: Automati
   const order = awayOrderOf(start)
   return CloudAutomationSchema.parse({
     project: project.key,
+    address: definition.address,
     id: definition.id,
     name: definition.name,
     fingerprint: automationFingerprint(definition),
@@ -177,6 +207,10 @@ export function registrationOf(definition: AutomationDefinition, local: Automati
     ...(device && { device: { ...(device.id && { id: device.id }), name: device.name.slice(0, 120) } }),
     waitGraceMs: automationGrace(definition, now),
   })
+}
+
+function elsewhereOf(stands: StandingSwitch): AutomationElsewhere {
+  return { key: stands.project, id: stands.id, name: stands.name, on: stands.on, ...(stands.on && stands.paused && { paused: stands.paused.reason }), ...(stands.home?.name && { home: stands.home.name }) }
 }
 
 const STATUS = {
@@ -208,6 +242,7 @@ export function cloudRunRecord(project: string, run: CloudRun, self?: string): A
     ? (run.placeName ? `It ran on ${run.placeName}.` : "It runs on another of the account's devices.")
     : run.status === "queued" ? (run.why ?? (placed?.preferred ? `Waiting for ${placed.preferred} to come back.` : localWords("Waiting for its Mac to come back."))) : run.why
   return {
+    ...(run.external && { external: { seq: run.seq, request: run.external } }),
     occurrence: run.occurrence,
     automation: run.automation,
     project,
@@ -228,6 +263,7 @@ export function cloudRunRecord(project: string, run: CloudRun, self?: string): A
 
 export class AutomationCloud {
   readonly #deps: AutomationCloudDeps
+  readonly #keys = new Map<string, { at: number; read: Promise<ProjectRepository | undefined> }>()
   #syncing: Promise<void> = Promise.resolve()
   #feeding: Promise<void> | undefined
   #issuesAt = Number.NEGATIVE_INFINITY
@@ -242,21 +278,123 @@ export class AutomationCloud {
     claim: async (project, run) => {
       const api = this.#deps.api()
       const registered = this.#registration(project, run.automation)
+      // Signed out, no account hands it out: one that only ever runs here goes on here.
+      if (!api && this.#deps.signedIn && !this.#deps.signedIn() && run.cause.kind === "schedule" && (await this.#onlyHere(project, run.automation))) return { claimed: true }
       if (!api || !registered) return { unreachable: !api ? localWords("this Mac isn't signed in to its cloud account") : "it isn't registered with the cloud account" }
       if (run.cause.kind !== "schedule" && run.cause.kind !== "event") return { claimed: true }
-      const answer = await api.claim({ project: registered.key, id: run.automation, occurrence: run.occurrence, cause: run.cause })
+      const request = run.external?.request
+      if (request && (!api.decide || request.account !== api.accountId?.())) return { unreachable: "The account for this request is unavailable." }
+      const answer = await api.claim({ project: registered.key, id: run.automation, occurrence: run.occurrence, cause: run.cause,
+        ...(run.external && { external: { request: run.external.request.id, seq: run.external.seq, fingerprint: run.approved ?? "" } }) })
+      if (request && (!answer.ok || answer.run.status !== "device" || answer.run.place !== this.#self || answer.run.clientKey !== run.clientKey ||
+          answer.run.project !== registered.key || answer.run.automation !== run.automation || answer.run.occurrence !== run.occurrence ||
+          answer.run.external?.id !== request.id || answer.run.external.account !== api.accountId?.() ||
+          answer.run.external.executor !== request.owner || answer.run.external.work !== "claimed" || answer.run.fingerprint !== run.approved))
+        return { unreachable: "The external request changed before it could be claimed." }
       return answer.ok ? { claimed: true } : { held: answer.run }
     },
     decline: async (project, run, why) => {
       const api = this.#deps.api()
       const registered = this.#registration(project, run.automation)
       if (!api || !registered) return
+      if (run.external) {
+        if (run.external.request.account === api.accountId?.()) await api.decide?.({ project: registered.key, id: run.automation, occurrence: run.occurrence, request: run.external.request.id, seq: run.external.seq, action: { kind: "stop" } })
+        return
+      }
       await api.decline({ project: registered.key, id: run.automation, occurrence: run.occurrence, why: why.slice(0, 2000) })
     },
     record: (project, run) => cloudRunRecord(project, run, this.#self),
   }
 
   #self: string | undefined
+
+  /** Whether it's only ever this device's to run: nothing in its place or order names another. */
+  async #onlyHere(project: string, id: string): Promise<boolean> {
+    const view = (await this.#deps.automations.reading(project)).automations.find((each) => each.definition.id === id)
+    return view !== undefined && !wantsCloud(view.definition) && view.local.switched?.home?.self !== false
+  }
+
+  /** A project as the account names it: its GitHub repository, the person's own, or this device's folder. */
+  async #projectOf(project: string, device: string | undefined): Promise<ProjectRepository | undefined> {
+    if (isUserAutomations(project)) return { key: USER_AUTOMATIONS }
+    const now = Date.now()
+    let kept = this.#keys.get(project)
+    if (!kept || now - kept.at > KEY_MS) {
+      kept = { at: now, read: this.#deps.repository(project) }
+      this.#keys.set(project, kept)
+    }
+    return (await kept.read) ?? (device === undefined ? undefined : { key: folderKey(device, project) })
+  }
+
+  /**
+   * The account's one switch per automation, brought to agree with this device: what was decided here is told, what
+   * stands there is mirrored, and what only other devices have is listed. Two checkouts of one project here are one
+   * automation: the one that last ran it keeps it, the other only shows it. False with an account from before switches.
+   */
+  async #share(api: AutomationCloudApi): Promise<boolean> {
+    if (!api.switches || !api.setSwitch) return false
+    const { automations, store } = this.#deps
+    const listed = await api.switches()
+    if (!listed) return false
+    const self = await api.deviceId()
+    if (!self) return false
+    const device = (await this.#deps.device?.().catch(() => undefined))?.name.slice(0, 120)
+    const standing = new Map(listed.map((each) => [`${each.project}\0${each.id}`, each]))
+    const tell = async (key: string, say: Omit<AutomationSwitch, "project" | "here" | "device">) => {
+      const stands = await api.setSwitch!({ ...say, project: key, here: true, ...(device && { device }) })
+      standing.set(`${key}\0${say.id}`, stands)
+      return stands
+    }
+    const here = new Map<string, Array<{ project: string; view: AutomationView }>>()
+    for (const project of automations.known()) {
+      const named = await this.#projectOf(project, self)
+      if (!named) continue
+      for (const { id, say } of automations.goneFrom(project)) {
+        await tell(named.key, say)
+        await automations.goneHeard(project, id)
+      }
+      for (const view of (await automations.reading(project)).automations) {
+        const at = `${named.key}\0${view.definition.id}`
+        here.set(at, [...(here.get(at) ?? []), { project, view }])
+      }
+    }
+    for (const [at, copies] of here) {
+      const ranAt = ({ project, view }: (typeof copies)[number]) => store.runs(project, view.definition.id)[0]?.at ?? (view.local.enabled ? 1 : 0)
+      const holder = copies.reduce((best, each) => (ranAt(each) > ranAt(best) ? each : best))
+      const key = at.slice(0, at.indexOf("\0"))
+      // Decided on any checkout, the newest decision is the automation's.
+      const decided = copies.map((each) => ({ ...each, told: automations.switchOf(each.view) })).filter((each) => each.told !== undefined)
+        .sort((a, b) => Number(b.told!.pending) - Number(a.told!.pending) || b.told!.say.at - a.told!.say.at)
+      let stands = standing.get(at)
+      const sent = new Map<string, number>()
+      for (const { project, told } of decided) {
+        if (!told!.pending && stands) continue
+        stands = await tell(key, told!.say)
+        sent.set(project, told!.say.at)
+      }
+      if (!stands) continue
+      for (const { project, view } of copies) {
+        const { home } = stands
+        await automations.mirror(project, view.definition.id, stands, {
+          ...(home && { home: { self: home.id === self, ...(home.name && { name: home.name }) } }),
+          ...(project !== holder.project && { copyOf: holder.project }),
+        }, sent.get(project))
+      }
+    }
+    automations.setElsewhere([...standing].flatMap(([at, each]): AutomationElsewhere[] => here.has(at) || each.gone ? [] : [elsewhereOf(each)]))
+    return true
+  }
+
+  /** The switch of one whose definition is on another device: the account's is set, and every device mirrors it. */
+  async switchElsewhere(key: string, id: string, on: boolean): Promise<void> {
+    const api = this.#deps.api()
+    if (!api?.setSwitch || !api.switches) throw new Error("Your Mako account can't be reached, so it wasn't changed. Try again once you're online.")
+    const was = (await api.switches())?.find((each) => each.project === key && each.id === id)
+    if (!was || was.gone) throw new Error("It was deleted on another device.")
+    const device = (await this.#deps.device?.().catch(() => undefined))?.name.slice(0, 120)
+    await api.setSwitch({ project: key, id, name: was.name, on, at: Math.max(this.#deps.now?.() ?? Date.now(), was.at + 1), by: "decision", here: false, ...(was.fingerprint && { fingerprint: was.fingerprint }), ...(device && { device }) })
+    await this.sync()
+  }
 
   #registration(project: string, id: string) {
     return this.#deps.store.cloudRegistrations().find((each) => each.project === project && each.id === id)
@@ -269,6 +407,7 @@ export class AutomationCloud {
   sync(project?: string): Promise<void> {
     this.#syncing = this.#syncing.then(() => this.#sync(project)).catch((error: Error) => {
       hostWarn("automations", "the cloud account's automations couldn't be brought up to date; tried again shortly", { error: error.message })
+      void this.#deps.automations.switchesWait()
       clearTimeout(this.#retry)
       this.#retry = setTimeout(() => void this.sync(), this.#deps.retryMs ?? 60_000)
       this.#retry.unref?.()
@@ -278,8 +417,13 @@ export class AutomationCloud {
 
   async #sync(only?: string): Promise<void> {
     const api = this.#deps.api()
-    if (!api) return
+    if (!api) {
+      if (this.#deps.signedIn?.()) await this.#deps.automations.switchesWait()
+      return
+    }
     const { automations, store } = this.#deps
+    const shared = await this.#share(api)
+    const self = shared ? await api.deviceId() : undefined
     const registrations = store.cloudRegistrations()
     const projects = only !== undefined ? [only] : [...new Set([...automations.projects(), ...registrations.map((each) => each.project)])]
     for (const project of projects) {
@@ -288,10 +432,11 @@ export class AutomationCloud {
       for (const view of reading.automations) {
         const { definition, local } = view
         // Only what the person approved is registered: one never approved, or changed since, runs nowhere.
-        const on = local.enabled && !local.paused && isApproved(local, view.fingerprint) && view.standing !== "paused" && view.standing !== "off"
-        if (!on || !wantsCloud(definition)) continue
+        const on = local.enabled && !local.paused && isApproved(local, view.fingerprint) && view.standing !== "paused" && view.standing !== "off" && local.switched?.copyOf === undefined
+        if (!on || !wantsCloud(definition, shared)) continue
         wanted.add(definition.id)
-        const repository = heldUnderPerson(project, definition) ? { key: USER_AUTOMATIONS } : await this.#deps.repository(project)
+        const named = heldUnderPerson(project, definition) ? { key: USER_AUTOMATIONS } : shared ? await this.#projectOf(project, self) : await this.#deps.repository(project)
+        const repository = named?.repository || heldUnderPerson(project, definition) || (shared && !needsRepository(project, definition)) ? named : undefined
         if (!repository) {
           await automations.setCloudRegistered(project, definition.id, { issue: "Its project has no GitHub origin, so the cloud account can't hold its triggers." })
           wanted.delete(definition.id)
@@ -367,6 +512,16 @@ export class AutomationCloud {
         const project = store.cloudRegistrations().find((each) => each.key === run.project && each.id === run.automation)?.project
         if (!project) continue
         try {
+          if (run.external) {
+            if (run.external.account !== api.accountId?.() || !this.#self || run.place !== this.#self) continue
+            if (run.status === "offered") await automations.offered(project, run)
+            else {
+              const local = store.run(project, run.automation, run.occurrence)
+              if (local && !local.cloud) await automations.externalUpdate(project, run)
+              else await automations.recordCloud(cloudRunRecord(project, run, this.#self))
+            }
+            continue
+          }
           // A failed head the account offered this device: Fix failing checks takes it, in the pull request's checkout.
           if (run.status === "offered" && run.place !== undefined && run.place === this.#self && this.#deps.pullOffered && run.occurrence.startsWith("checks-")) await this.#deps.pullOffered(run)
           else if (run.status === "offered" && run.place !== undefined && run.place === this.#self) await automations.offered(project, run)
@@ -384,7 +539,27 @@ export class AutomationCloud {
     } catch (error) {
       hostWarn("automations", "what the cloud account stopped firing couldn't be read", { error: error instanceof Error ? error.message : String(error) })
     }
+    await this.#receipts(api)
     await this.#proposals()
+  }
+
+  /** The local run is its own durable outbox. A matching later feed row acknowledges a receipt. */
+  async #receipts(api: AutomationCloudApi): Promise<void> {
+    if (!api.decide) return
+    const { store, automations } = this.#deps
+    for (const { project, id, key } of store.cloudRegistrations()) {
+      for (const run of store.runs(project, id)) {
+        if (!run.external || run.cloud || !run.thread) continue
+        const { request, seq } = run.external
+        if (request.account !== api.accountId?.() || !["claimed", "running", "stopping", "uncertain"].includes(request.work)) continue
+        const work = run.status === "completed" ? "finished" : run.status === "skipped" ? "cancelled"
+          : run.status === "failed" || run.status === "failed-to-start" ? "failed" : "running"
+        if (work === "running" && (request.turn || !run.to?.fin)) continue
+        const { conversation, request: turn } = run.thread
+        const row = await api.decide({ project: key, id, occurrence: run.occurrence, request: request.id, seq, action: { kind: "receipt", work, turn: { conversation, request: turn } } })
+        if (row) await automations.externalUpdate(project, row)
+      }
+    }
   }
 
   /**

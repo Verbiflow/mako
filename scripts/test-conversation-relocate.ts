@@ -5,6 +5,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { randomUUID } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
+import { mock } from "node:test"
+import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { WorkspaceMoves } from "@mako/host/workspaces/moves"
 import { moveSource } from "@mako/host/workspaces/thread-worktree-moves"
@@ -53,7 +55,7 @@ class HeldSnapshots extends WorkspaceSnapshots {
 /** The Fins a move of their Apex carries (`Agents.carried`): they report through the account, so they go with it. */
 const carriedFins = new Set<string>()
 
-function fixture(provider: string, elsewhere: boolean, refuses?: string, projectFolderOfRemoved?: (cwd: string) => string | undefined, workspaceSnapshots?: WorkspaceSnapshots, hooks: { children?: () => readonly NativeAgent[]; settled?: (id: string) => void; threads?: ThreadStore; backgroundStop?: ProviderLiveDriver["backgroundStop"] } = {}) {
+function fixture(provider: string, elsewhere: boolean, refuses?: string, projectFolderOfRemoved?: (cwd: string) => string | undefined, workspaceSnapshots?: WorkspaceSnapshots, hooks: { saveAgainMs?: number; children?: () => readonly NativeAgent[]; settled?: (id: string) => void; threads?: ThreadStore; backgroundStop?: ProviderLiveDriver["backgroundStop"] } = {}) {
   const settled: string[] = []
   const starts: { cwd: string; options: ProviderStartOptions }[] = []
   let closes = 0
@@ -93,7 +95,7 @@ function fixture(provider: string, elsewhere: boolean, refuses?: string, project
     checkpoint: async () => "checkpoint",
     resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
     projectFolderOfRemoved, workspaceSnapshots,
-    threads: hooks.threads,
+    threads: hooks.threads, saveAgainMs: hooks.saveAgainMs,
     agents: hooks.children ? () => ({
       roster: hooks.children!, stopChild: async () => false, settled() {}, leadsFins: () => true, carried: (child: string) => carriedFins.has(child),
       frontDoor: () => [], ruleLines: () => ({}),
@@ -213,7 +215,7 @@ try {
     // A Thread its account already continued elsewhere is given up with its own work alone weighed: a Fin that sits
     // open never goes quiet by itself, and waited for, it held that release for ever. A move asked here still waits.
     assert.deepEqual(withFins.owner.moves.blockers(thread, "provider"), [], "an open Fin is no work of its Apex's own provider")
-    assert.deepEqual(await withFins.owner.moves.settledBlockers(thread, 0, "provider"), [])
+    assert.deepEqual(await withFins.owner.moves.settledBlockers(thread, { waitMs: 0 }, "provider"), [])
     const actor = store.person()
     const target = { kind: "cloud" as const, runtime: RuntimeIdSchema.parse(randomUUID()) }
     const asked = MoveIdSchema.parse(randomUUID())
@@ -278,7 +280,8 @@ try {
 
   // The move is asked for as the turn ends, while Mako still checkpoints the workspace.
   const held = new HeldSnapshots(gitRunner, join(root, "held-snapshots"))
-  const finishing = fixture("finishing", true, undefined, undefined, held)
+  const saving = new ThreadStore(join(root, "saving.sqlite"))
+  const finishing = fixture("finishing", true, undefined, undefined, held, { threads: saving })
   owners.push(finishing.owner)
   const ending = randomUUID()
   await finishing.owner.start("finishing", main, { conversationId: ending })
@@ -287,11 +290,114 @@ try {
   assert.deepEqual(finishing.owner.relocation(ending), { kind: "wait", reason: "is saving or rewinding its workspace" }, "the turn ended but its checkpoint hasn't")
   assert.equal(await finishing.owner.relocate(ending, worktree), undefined, "so it doesn't move yet")
   const waited = finishing.owner.relocationWithin(ending, 5000)
+  const leaving = saving.journalPlacement(ending)!.thread
+  assert.match((await finishing.owner.moves.settledBlockers(leaving, { waitMs: 0, pauseBy: Date.now() })).join(), /saving/, "a shutdown deadline still wins")
+  const draining = finishing.owner.moves.settledBlockers(leaving, { waitMs: 0, pauseBy: Date.now() + 5000 })
   const told = finishing.settled.length
   held.release()
+  assert.deepEqual(await draining, [], "the save can complete after the provider grace expires")
   assert.deepEqual(await waited, { kind: "now" }, "a move waiting on it goes ahead once the checkpoint lands")
   assert.ok(finishing.settled.length > told && finishing.settled.every((settled) => settled === ending), "and the host hears the conversation settled, so an agent's move can go")
   assert.deepEqual(await finishing.owner.relocationWithin(ending, 0), { kind: "now" })
+
+  // A quick turn ends before its frozen baseline is published. Even a failed closing pack must be
+  // recorded against that baseline before a move can release the journal.
+  class PackingBaseline extends WorkspaceSnapshots {
+    readonly pack = Promise.withResolvers<void>()
+    readonly ended = Promise.withResolvers<void>()
+    override async beginRun(_id: string, cwd: string, frozen?: () => void) {
+      frozen?.()
+      await this.pack.promise
+      return { id: randomUUID(), scope: cwd, createdAt: Date.now(), files: 1 }
+    }
+    override async endRun(): Promise<never> {
+      this.ended.resolve()
+      throw new Error("Closing pack failed")
+    }
+  }
+  const baseline = new PackingBaseline(gitRunner, join(root, "baseline"))
+  const quick = fixture("quick", true, undefined, undefined, baseline, { threads: saving })
+  owners.push(quick.owner)
+  const fast = randomUUID()
+  await quick.owner.start("quick", main, { conversationId: fast })
+  quick.owner.submit(fast, randomUUID(), "a turn with a slow baseline")
+  await baseline.ended.promise
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  const thread = saving.journalPlacement(fast)!.thread
+  try {
+    assert.match(quick.owner.moves.blockers(thread).join(), /saving/, "the frozen baseline still has to land")
+    const moves = quick.owner.moves.settledBlockers(thread, { waitMs: 0, pauseBy: Date.now() + 5000 })
+    baseline.pack.resolve()
+    assert.deepEqual(await moves, [])
+    const boundaries = quick.owner.snapshot(fast)?.requests[0]?.snapshots
+    assert.equal(boundaries?.before.kind, "ready")
+    assert.deepEqual(boundaries?.after, { kind: "unavailable", reason: "Closing pack failed" })
+  } finally {
+    baseline.pack.resolve()
+    baseline.close()
+  }
+  // Stop can interrupt the provider after the workspace froze. It cannot let a move take the journal
+  // before both boundaries, including a failed pack, have survived a storage fault.
+  const stoppedPack = new PackingBaseline(gitRunner, join(root, "stopped-pack"))
+  const stopped = fixture("stopped-pack", true, undefined, undefined, stoppedPack, { threads: saving, saveAgainMs: 1 })
+  owners.push(stopped.owner)
+  const conversation = randomUUID()
+  const requestId = randomUUID()
+  const commit = LiveJournal.prototype.commit
+  let full = true
+  let openingFailed = false
+  let saveFailed = false
+  let blockedAtCommit = false
+  let recovered: Parameters<LiveJournal["commit"]>[0] | undefined
+  const fault = mock.method(LiveJournal.prototype, "commit", function (this: LiveJournal, ...args: Parameters<LiveJournal["commit"]>) {
+    const snapshot = args[0]
+    const boundaries = snapshot.requests.find(item => item.id === requestId)?.snapshots
+    if (boundaries?.before.kind === "ready" && !boundaries.after && full) {
+      openingFailed = true
+      throw new Error("Cannot write the opening checkpoint")
+    }
+    if (boundaries?.after) {
+      if (full) {
+        if (!saveFailed) blockedAtCommit = stopped.owner.relocation(conversation)?.kind === "wait"
+        saveFailed = true
+        throw new Error("Cannot write the closing checkpoint")
+      }
+      const result = commit.apply(this, args)
+      recovered = snapshot
+      return result
+    }
+    return commit.apply(this, args)
+  })
+  try {
+    stopped.hold(true)
+    await stopped.owner.start("stopped-pack", main, { conversationId: conversation })
+    stopped.owner.submit(conversation, requestId, "stop during packing")
+    await until(() => stopped.owner.snapshot(conversation)?.session.status === "running")
+    const placement = saving.journalPlacement(conversation)!.thread
+    assert.equal(await stopped.owner.stopRequest(conversation, requestId), true)
+    stopped.owner.observe({ type: "live-session", session: { ...stopped.owner.session(conversation)!, status: "ready", lastStop: "cancelled" } })
+    await stoppedPack.ended.promise
+    assert.match(stopped.owner.moves.blockers(placement).join(), /saving/)
+    stoppedPack.pack.resolve()
+    await until(() => saveFailed)
+    assert.equal(openingFailed, true)
+    assert.equal(blockedAtCommit, true, "the move is still blocked inside the journal commit")
+    assert.match(stopped.owner.moves.blockers(placement).join(), /saving/)
+    assert.equal(await stopped.owner.relocate(conversation, worktree), undefined)
+    full = false
+    await until(() => Boolean(recovered))
+    const recorded = recovered?.requests.find(item => item.id === requestId)
+    assert.equal(recorded?.snapshots?.before.kind, "ready")
+    assert.deepEqual(recorded?.snapshots?.after, { kind: "unavailable", reason: "Closing pack failed" })
+    assert.equal(recorded?.interruption?.reason, "stopped")
+    assert.deepEqual(stopped.owner.moves.blockers(placement), [])
+    assert.equal(stopped.owner.snapshot(conversation)?.requests[0]?.status, "interrupted")
+  } finally {
+    fault.mock.restore()
+    stoppedPack.pack.resolve()
+    stoppedPack.close()
+  }
+  saving.close()
   const slow = fixture("finishing-slowly", true, undefined, undefined, new HeldSnapshots(gitRunner, join(root, "never-released")))
   owners.push(slow.owner)
   const stuck = randomUUID()

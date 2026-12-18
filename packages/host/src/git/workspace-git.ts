@@ -1,7 +1,8 @@
 import { realpathSync } from "node:fs"
 import { join, relative, sep } from "node:path"
-import { changedSince, commitFiles, defaultBranch, GitError, grep, listFiles, log, push, remote, within, type BinarySide, type Git, type Comparison, type LineCount, type Preview, type TreeComparison, type Repository, type RepositoryStatus, type StatusEntry } from "@mako/git"
+import { changedSince, commitFiles, defaultBranch, GitError, grep, listFiles, log, push, remote, within, type BinarySide, type Git, type Comparison, type LineCount, type Preview, type PreviewReader, type TreeComparison, type Repository, type RepositoryStatus, type StatusEntry } from "@mako/git"
 import { discoverRepositories, type RepositoryDiscovery } from "./repository-discovery.js"
+import { pathInside, worktreePathKey } from "../contracts/worktree-paths.js"
 import { QUIET_FOLDERS } from "../base/quiet-folders.js"
 import type { GitBinarySide, GitRemoteInput, GitRemoteResult, GitCommitEntry, GitCommitFile, GitDiff, GitFile, GitFileStatus, GitStatus, SearchOptions } from "../contracts/git-workspace-search.js"
 
@@ -118,7 +119,9 @@ type RepositorySummary = NonNullable<GitStatus["repositories"]>[number]
  */
 export class WorkspaceGit {
   private cwdValue: string
-  private realCwd: string
+  // A viewer can hold another computer’s path. Only local discovery and watchers need a real path.
+  private resolved?: string
+  private get realCwd(): string { return this.resolved ??= real(this.cwdValue) }
   private discovery: { cwd: string; expires: number; value: Promise<RepositoryDiscovery> } | undefined
   private selectedRoot: string | undefined
   private repositoryRoots: string[] = []
@@ -143,7 +146,6 @@ export class WorkspaceGit {
     this.git = git
     this.counted = counted
     this.cwdValue = cwd
-    this.realCwd = real(cwd)
   }
 
   get cwd(): string { return this.cwdValue }
@@ -154,7 +156,7 @@ export class WorkspaceGit {
   setCwd(cwd: string): void {
     if (cwd === this.cwdValue) return
     this.cwdValue = cwd
-    this.realCwd = real(cwd)
+    this.resolved = undefined
     this.version += 1
     this.selectedRoot = undefined
     this.repositoryRoots = []
@@ -190,7 +192,7 @@ export class WorkspaceGit {
     const summaries = this.summaries
     if (!summaries) return !watched
     const absolute = join(this.realCwd, path)
-    const root = this.repositoryRoots.find((candidate) => absolute === candidate || absolute.startsWith(candidate + sep))
+    const root = this.repositoryRoots.find((candidate) => pathInside(candidate, absolute))
     if (root) {
       summaries.delete(root)
       return true
@@ -218,16 +220,26 @@ export class WorkspaceGit {
     this.watched = { repository, prefix, release: repository.watch([...QUIET_FOLDERS]) }
   }
 
+  private discover(cwd: string) {
+    if (!this.discovery || this.discovery.cwd !== cwd || this.discovery.expires < Date.now()) {
+      // Resolved, as Git resolves every root it reports: `/tmp` and a symlinked projects folder name the same repositories.
+      this.discovery = { cwd, expires: Date.now() + 5000, value: discoverRepositories(this.realCwd) }
+    }
+    return this.discovery.value
+  }
+
   async selectRepository(cwd: string, root: string): Promise<GitStatus> {
     if (cwd !== this.cwdValue) throw new Error("The workspace changed. Refresh Changes and select the repository again.")
     // The renderer can still display a repository list after this owner was
     // recreated. Discovery is evidence; an unpopulated cache is not a refusal.
     if (!this.repositoryRoots.includes(root)) {
       const version = this.version
-      await this.status()
+      // A peer read has a fresh WorkspaceGit. Discover its members without first
+      // computing a full status and diff counts for an unrequested repository.
+      const found = !await this.git.openRepository(cwd) && (await this.discover(cwd)).roots.includes(root)
       if (cwd !== this.cwdValue || version !== this.version) throw new Error("The workspace changed. Refresh Changes and select the repository again.")
+      if (!found) throw new Error("This repository is no longer available in the current workspace. Refresh Changes to update the list.")
     }
-    if (!this.repositoryRoots.includes(root)) throw new Error("This repository is no longer available in the current workspace. Refresh Changes to update the list.")
     const previous = this.selectedRoot
     this.selectedRoot = root
     this.version += 1
@@ -276,11 +288,10 @@ export class WorkspaceGit {
       this.watch(repository)
       return this.describe(cwd, repository, await repository.status())
     }
-    if (!this.discovery || this.discovery.cwd !== cwd || this.discovery.expires < Date.now()) {
-      // Resolved, as Git resolves every root it reports: `/tmp` and a symlinked projects folder name the same repositories.
-      this.discovery = { cwd, expires: Date.now() + 5000, value: discoverRepositories(this.realCwd) }
-    }
-    const discovery = await this.discovery.value
+    const discovery = await this.discover(cwd)
+    const preferred = this.selectedRoot && discovery.roots.includes(this.selectedRoot) ? this.selectedRoot : discovery.roots[0]
+    // The selected member's summary and detail should describe the very same scan.
+    let detail: { repository: Repository; status: RepositoryStatus } | undefined
     const summaries = this.tracking ? (this.summaries ??= new Map()) : null
     const repositories: RepositorySummary[] = []
     for (let offset = 0; offset < discovery.roots.length; offset += 4) {
@@ -293,6 +304,7 @@ export class WorkspaceGit {
           if (!child) summary = { root, label: relative(this.realCwd, root), unavailable: true }
           else {
             const status = await child.status()
+            if (root === preferred) detail = { repository: child, status }
             summary = { root, label: relative(this.realCwd, root), branch: status.head.branch ?? undefined, changes: status.entries.length }
           }
         } catch { summary = { root, label: relative(this.realCwd, root), unavailable: true } }
@@ -307,9 +319,12 @@ export class WorkspaceGit {
     const selected = this.selectedRoot ? await this.git.openRepository(this.selectedRoot) : null
     if (selected) this.watch(selected)
     else this.unwatch()
-    const status = selected ? await this.describe(cwd, selected, await selected.status()) : undefined
+    const status = selected ? await this.describe(cwd, selected, detail?.repository === selected ? detail.status : await selected.status()) : undefined
     const index = repositories.findIndex((repository) => repository.root === this.selectedRoot)
     if (status && index >= 0) {
+      // Git for Windows prints forward slashes. Return the exact discovery key the next selection requires.
+      const root = repositories[index]!.root
+      if (status.root && worktreePathKey(status.root) === worktreePathKey(root)) status.root = root
       repositories[index] = { ...repositories[index]!, branch: status.branch, changes: status.files.length }
       summaries?.set(repositories[index]!.root, repositories[index]!)
     }
@@ -343,17 +358,17 @@ export class WorkspaceGit {
     return repository ? grep(this.git, repository.root, term, options) : []
   }
 
-  async diff(path: string): Promise<GitDiff> {
-    return gitDiff(path, await (await this.repository()).preview(path, { kind: "worktree" }))
+  async diff(path: string, read?: PreviewReader): Promise<GitDiff> {
+    return gitDiff(path, await (await this.repository()).preview(path, { kind: "worktree", read }))
   }
 
   async commitFileDiff(oid: string, path: string): Promise<GitDiff> {
     return gitDiff(path, await (await this.repository()).preview(path, { kind: "commit", oid }))
   }
 
-  async diffAll(): Promise<{ diffs: GitDiff[]; truncated: number }> {
+  async diffAll(read?: PreviewReader): Promise<{ diffs: GitDiff[]; truncated: number }> {
     const repository = await this.repository()
-    return previewSet(repository, (await repository.status()).entries.map((entry) => ({ path: entry.path })), { kind: "worktree" })
+    return previewSet(repository, (await repository.status()).entries.map((entry) => ({ path: entry.path })), { kind: "worktree", read })
   }
 
   /**
@@ -373,8 +388,8 @@ export class WorkspaceGit {
     return repository ? defaultBranch(this.git, repository.root) : null
   }
 
-  async sinceDiff(base: string, path: string): Promise<GitDiff> {
-    return gitDiff(path, await (await this.repository()).preview(path, { kind: "since", oid: base }))
+  async sinceDiff(base: string, path: string, read?: PreviewReader): Promise<GitDiff> {
+    return gitDiff(path, await (await this.repository()).preview(path, { kind: "since", oid: base, read }))
   }
 
   async commitDiffAll(oid: string): Promise<{ diffs: GitDiff[]; truncated: number }> {

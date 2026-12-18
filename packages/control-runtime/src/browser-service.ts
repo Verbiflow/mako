@@ -1,5 +1,8 @@
+import { webBrowserCandidate } from "@mako/control/control"
 import { loopbackEndpoint } from "./contracts/control-preview-frames.js"
+import { LivePointer, type LivePointerSample } from "./live-pointer.js"
 import { BrowserCapture, transportTap, type BrowserFrame, type CaptureSize, type ScreencastSink } from "./browser-capture.js"
+import { PageInput, staleInput, type PageProof } from "./browser-input.js"
 import { BrowserFocus } from "./browser-focus.js"
 import { BrowserRecordings } from "./browser-recording.js"
 import { BrowserPreferences } from "./browser-preference.js"
@@ -15,6 +18,7 @@ import { imageSize } from "image-size"
 import { heavy } from "./heavy-packages.js"
 import {
   BrowserConnection,
+  type DispatchGuard,
   type BrowserProtocolEvent,
   type BrowserStall,
 } from "./browser-connection.js"
@@ -56,9 +60,19 @@ const targetInfo = z.lazy(() => z.object({
   url: z.string(),
 }))
 const targetsResult = z.lazy(() => z.object({ targetInfos: z.array(targetInfo) }))
-/** A `Target.targetCreated` event's params: read for every target the browser makes, so its schema is made once. */
-const targetCreated = z.lazy(() => z.object({ targetInfo }))
+const targetReply = z.lazy(() => z.object({ targetInfo }))
+const targetConfirmed = z.lazy(() => z.object({ result: z.object({ value: z.literal(true) }) }))
+const optionResult = z.lazy(() => z.object({
+  result: z.object({ value: z.union([
+    z.object({ refused: z.string() }),
+    z.object({ value: z.string(), label: z.string() }),
+  ]) }),
+}))
 const sessionResult = z.lazy(() => z.object({ sessionId: z.string() }))
+const layoutViewport = z.lazy(() => {
+  const box = z.object({ clientWidth: z.number().positive(), clientHeight: z.number().positive() })
+  return z.object({ cssVisualViewport: box.optional(), cssLayoutViewport: box.optional() })
+})
 /**
  * Chrome's and the extension's words for a debugger session that no longer
  * exists while its tab may live on, as when Chromium detaches an extension
@@ -67,6 +81,8 @@ const sessionResult = z.lazy(() => z.object({ sessionId: z.string() }))
 const SESSION_GONE = ["Session with given id not found", "Detached while handling command", EXTENSION_SESSION_GONE]
 const sessionGone = (message: string) => SESSION_GONE.some((words) => message.includes(words))
 const TARGET_GONE = /No target with given id|Target closed/i
+/** `Browser.getVersion`: its user agent says whether the browser is headless. */
+const browserVersion = z.lazy(() => z.object({ userAgent: z.string() }))
 const pointResult = z.lazy(() => z.object({
   result: z.object({
     value: z.union([
@@ -187,6 +203,56 @@ const dragIntercepted = z.lazy(() => z.object({ data: z.json() }))
 /** Waits poll from here: a hidden tab runs its own timers about once a
  * second, which would make every page-side poll a second late. */
 const WAIT_POLL_MS = 50
+/**
+ * A page-side DOM wait answers after at most this long and is armed again with a fresh check: the safety net for a
+ * condition met without a mutation (a stylesheet that shows hidden text), and for a tab whose timers run late or not
+ * at all. Its own timer may not fire there, so the session also ends each arm, `DOM_WAIT_GRACE_MS` later.
+ */
+const DOM_WAIT_REARM_MS = 1000
+const DOM_WAIT_GRACE_MS = 100
+/**
+ * Before a wheel: note each scroll and scroll end on the page from now on, in any scroller (capture sees the events
+ * that don't bubble). Arming again drops an earlier arm.
+ */
+const SCROLL_ARM = "(()=>{const key=Symbol.for('mako.scroll');window[key]?.cancel();const state={scrolled:false,ended:false,wake:null};const onScroll=()=>{state.scrolled=true;state.ended=false};const onEnd=()=>{state.ended=true;state.wake?.()};const options={capture:true,passive:true};addEventListener('scroll',onScroll,options);addEventListener('scrollend',onEnd,options);state.cancel=()=>{removeEventListener('scroll',onScroll,options);removeEventListener('scrollend',onEnd,options);if(window[key]===state)delete window[key]};window[key]=state})()"
+/** How long a wheel's scroll may take to settle before its position is read anyway. */
+const SCROLL_SETTLE_MS = 250
+/**
+ * After a wheel: the page's scroll position once the scroll it started has ended (`scrollend`), at once when nothing
+ * under the pointer can move that way (already at its edge), and after `SCROLL_SETTLE_MS` at most, as when the page
+ * handles the wheel itself. A frame, a shadow root or a right-to-left box counts as able to move, so it is waited for.
+ * Without the arm, or in a browser without `scrollend`, it watches the position every 16 ms as before.
+ */
+function scrollSettleScript(point: { x: number; y: number }, deltaX: number, deltaY: number): string {
+  return `new Promise((resolve)=>{const read=()=>({x:window.scrollX,y:window.scrollY});const key=Symbol.for('mako.scroll');const state=window[key];const X=${point.x},Y=${point.y},DX=${deltaX},DY=${deltaY},CAP=${SCROLL_SETTLE_MS};if(!state||!('onscrollend' in window)){state?.cancel();let last=read(),changed=false;const start=performance.now();const tick=()=>{const now=read();if(now.x!==last.x||now.y!==last.y){changed=true;last=now;return setTimeout(tick,16)}if(changed||performance.now()-start>CAP)return resolve(now);setTimeout(tick,16)};return setTimeout(tick,16)}const can=(n)=>{if(DX!==0&&getComputedStyle(n).direction==='rtl')return true;return (DY>0&&n.scrollTop+n.clientHeight<n.scrollHeight-1)||(DY<0&&n.scrollTop>0)||(DX>0&&n.scrollLeft+n.clientWidth<n.scrollWidth-1)||(DX<0&&n.scrollLeft>0)};const movable=()=>{const root=document.scrollingElement||document.documentElement;for(let el=document.elementFromPoint(X,Y);el&&el!==root;el=el.parentElement){if(el.shadowRoot||/^(IFRAME|FRAME|EMBED|OBJECT)$/.test(el.tagName))return true;const style=getComputedStyle(el);if(/auto|scroll|overlay/.test(style.overflowX+' '+style.overflowY)&&can(el))return true}return !!root&&can(root)};let timer=0;const done=()=>{clearTimeout(timer);state.cancel();resolve(read())};if(state.ended||(!state.scrolled&&!movable()))return done();state.wake=done;timer=setTimeout(done,CAP)})`
+}
+/**
+ * A caller's value as a literal in page script. JSON leaves `<`, `>`, `/` and the line separators as they are; escaping
+ * them too keeps the value a plain string wherever the script ends up embedded.
+ */
+function scriptLiteral(value: string | null): string {
+  return JSON.stringify(value).replace(/[<>/\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`)
+}
+/** A protocol error that says the page's document went away under a script: a navigation, not a failure. */
+const CONTEXT_GONE = /context was destroyed|Cannot find (default )?(execution )?context|Inspected target navigated or closed/i
+
+/**
+ * A page script that checks a wait's selector and text once, at once: it needs no page timer, so a tab whose timers
+ * don't run still answers it. It answers met or not with the page's time, or the selector's syntax error.
+ */
+function domLookScript(selector: string | null, text: string | null, hidden: boolean): string {
+  return `(()=>{const began=performance.now();const wantSelector=${scriptLiteral(selector)};const wantText=${scriptLiteral(text)};const hidden=${hidden};let found;try{found=wantSelector===null?null:!!document.querySelector(wantSelector)}catch(e){return String(e.message)}const s=found===null?true:found!==hidden;const t=wantText===null?true:(!!document.body&&document.body.innerText.includes(wantText))!==hidden;return {met:s&&t,ms:performance.now()-began}})()`
+}
+
+/**
+ * A page script for `wait` on a selector or text: checks once, then again on every DOM mutation, and resolves when
+ * the condition holds or after `budgetMs`. A check that took the page `ms` is not run again within `2 * ms`, so the
+ * text of a large page never takes more than a third of its time. Arming replaces any earlier arm, which a tab whose
+ * timers don't run cannot end itself.
+ */
+function domWaitScript(selector: string | null, text: string | null, hidden: boolean, budgetMs: number): string {
+  return `new Promise((resolve)=>{const key=Symbol.for('mako.wait');window[key]?.();const wantSelector=${scriptLiteral(selector)},wantText=${scriptLiteral(text)},hidden=${hidden};const check=()=>(wantSelector===null||!!document.querySelector(wantSelector)!==hidden)&&(wantText===null||(!!document.body&&document.body.innerText.includes(wantText))!==hidden);let cost=0,last=0,pending=0,done=false,observer,timer;const stop=()=>finish({met:false,ms:cost});const finish=(value)=>{if(done)return;done=true;observer?.disconnect();clearTimeout(timer);clearTimeout(pending);if(window[key]===stop)delete window[key];resolve(value)};const run=()=>{pending=0;const began=performance.now();let met;try{met=check()}catch(e){return finish(String(e.message))}last=performance.now();cost=last-began;if(met)finish({met:true,ms:cost})};window[key]=stop;run();if(done)return;observer=new MutationObserver(()=>{if(done||pending)return;const wait=last+2*cost-performance.now();if(wait<=0)run();else pending=setTimeout(run,wait)});observer.observe(document,{subtree:true,childList:true,characterData:true,attributes:true});timer=setTimeout(stop,${budgetMs})})`
+}
 interface DialogState {
   type: string
   message: string
@@ -310,6 +376,12 @@ function visualViews(
   return points.flatMap((point) => (point && "view" in point && point.view !== undefined ? [point.view] : []))
 }
 
+/** A negative answer from the select script precedes its first edit. */
+class OptionRefusal extends BrowserFault {}
+
+type BoundCommand = Extract<BrowserCommand, { target: BrowserTarget }>
+type SendInput = (method: string, params: JsonObject, signal: AbortSignal, sent?: () => void) => Promise<JsonObject>
+
 interface Binding {
   capture: BrowserCapture
   owner: string
@@ -318,6 +390,11 @@ interface Binding {
   sessionId: string
   focus: BrowserFocus
   lineage: string
+  input?: PageInput
+  inputReady: boolean
+  readonly revoked: AbortController
+  viewGeometry?: string
+  pickRevision: number
   intentionalDetach?: boolean
   uncertain: boolean
   mutationRevision: number
@@ -365,9 +442,15 @@ export interface BrowserServiceOptions {
   focusPolicy?: BrowserFocusPolicy
   /** How long a browser has to acknowledge a capture's stop before its attachment is released; a test that holds that acknowledgement sets it. */
   captureStopMs?: number
+  /**
+   * How long an action keeps its tab visible after it ends (FOCUS_LINGER_MS by default), so the agent's next action,
+   * wait or screenshot finds the page running at full speed. 0 restores the page as each action ends.
+   */
+  focusLingerMs?: number
   /** Why a command to the Mako Browser extension got no answer, as it says once asked (`BrowserConnection.onStall`). */
   onStall?: (stall: BrowserStall & { browser: string }) => void
 }
+const DOM_INPUT = new Set(["DOM.focus", "DOM.setFileInputFiles"])
 const FOCUS_INPUT_ACTIONS: ReadonlySet<BrowserCommand["action"]> = new Set([
   "click",
   "hover",
@@ -375,7 +458,25 @@ const FOCUS_INPUT_ACTIONS: ReadonlySet<BrowserCommand["action"]> = new Set([
   "scroll",
   "type",
   "press",
+  "selectOption",
+  "upload",
+  "scrollIntoView",
 ])
+/**
+ * Actions that hold the tab visible while they run. A background tab is hidden: Chrome runs its timers about once a
+ * second and draws no frames, so a wait for the page's own change took 975 ms where the page answered in 150, and a
+ * headless Linux screenshot 2.7 s at the median and 16 s at p95 (scripts/bench-control-actions.ts). Reads that
+ * aren't waits (observe, evaluate) don't take it, so reading never changes the page's visibility on its own.
+ */
+const FOCUS_ACTIONS: ReadonlySet<BrowserCommand["action"]> = new Set([
+  ...FOCUS_INPUT_ACTIONS,
+  "screenshot",
+  "wait",
+  "navigate",
+  "history",
+])
+/** Long enough to cover the next call of a program, short enough that the page is hidden again between turns. */
+const FOCUS_LINGER_MS = 1_500
 function fault(
   code:
     | "target-closed"
@@ -447,6 +548,7 @@ export interface BorrowedTab {
   tab: string
   /** An agent's binding holds the tab and this rides its session. */
   shared: boolean
+  current(): boolean
   send(method: string, params: JsonObject, signal: AbortSignal): Promise<JsonObject>
   /** This tab's session events, its detach and its destruction. */
   onEvent(listener: (event: BrowserProtocolEvent) => void): () => void
@@ -478,6 +580,7 @@ export class BrowserService {
   private refreshing: Promise<BrowserControlStatus[]> | undefined
   private readonly focusPolicy: BrowserFocusPolicy
   private readonly captureStopMs: number | undefined
+  private readonly focusLingerMs: number
   private readonly onStall: BrowserServiceOptions["onStall"]
   /**
    * Applications attached at run time (`attach`): an Electron or Chromium
@@ -489,6 +592,7 @@ export class BrowserService {
   private readonly profileMutations = new Set<string>()
   private readonly uncertainProfiles = new Set<string>()
   private readonly browserOperations = new Map<string, number>()
+  private readonly headlessBrowsers = new WeakMap<BrowserConnection, Promise<boolean>>()
 
   private authorizeBrowser(owner: string, browser: string): void {
     const attachedOwner = this.attachmentOwners.get(browser)
@@ -517,6 +621,7 @@ export class BrowserService {
     this.defaultBrowser = options.defaultBrowser
     this.focusPolicy = options.focusPolicy ?? "action"
     this.captureStopMs = options.captureStopMs
+    this.focusLingerMs = options.focusLingerMs ?? FOCUS_LINGER_MS
     this.onStall = options.onStall
     this.browsers = new Map(
       (Array.isArray(definitions) ? definitions : []).map((definition) => [
@@ -706,11 +811,7 @@ export class BrowserService {
   /** A desk window carries Mako's privileged bridge, so another site never loads in one; name where it can. */
   private outsideDesk(desk: string, url: string): never {
     const others = this.status().filter(
-      (status) =>
-        status.id !== desk &&
-        status.kind !== "desk" &&
-        status.connection.status !== "setup-required" &&
-        status.connection.status !== "unavailable"
+      (status) => status.id !== desk && webBrowserCandidate(status)
     )
     const connected = others
       .filter((status) => status.connection.status === "connected")
@@ -721,7 +822,7 @@ export class BrowserService {
       ? `Open it in ${connected.name} instead: await ${open(connected.id)}`
       : others[0]
         ? `Connect ${others[0].name} first with await control.connectBrowser(${JSON.stringify(others[0].id)}), then await ${open(others[0].id)}`
-        : "No browser that opens other sites is set up; ask the user to connect Chrome in Settings > MCP > Browser use"
+        : "No browser that opens other sites is set up. Stop and check await control.browsers() for setup guidance"
     return fault(
       "invalid-request",
       `${desk} is a Mako desk: it opens only Mako's own interface, and ${url} is another site. Nothing was opened. ${next}.`
@@ -898,7 +999,7 @@ export class BrowserService {
     if (event.method === "Page.screencastFrame") return
 
     if (event.method === "Target.targetCreated") {
-      const child = targetCreated.safeParse(event.params)
+      const child = targetReply.safeParse(event.params)
       if (child.success && child.data.targetInfo.makoTaskLifetime) {
         const info = child.data.targetInfo
         const parent = [...this.ownedTargets.values()].find(
@@ -965,17 +1066,12 @@ export class BrowserService {
       }
       if (event.sessionId !== binding.sessionId) continue
       this.trackPageEvent(binding, event)
-      // Only a main-frame navigation replaces the document the refs came from;
-      // an advertisement iframe loading must not invalidate the page's refs.
-      if (event.method === "Page.frameNavigated") {
-        const frame = mainFrame.safeParse(event.params)
-        if (!frame.success || frame.data.frame.parentId === undefined) {
-          binding.lineage = randomUUID()
-          binding.refs.clear()
-          binding.refIds = new Map()
-          binding.view = undefined
-          binding.observation = undefined
-        }
+      // A main-frame route change retires the same evidence as a reload.
+      // An advertisement iframe loading must not invalidate the page's refs.
+      const navigation = event.method === "Page.frameNavigated" && mainFrame.safeParse(event.params)
+      if ((navigation && (!navigation.success || navigation.data.frame.parentId === undefined)) ||
+          (event.method === "Page.navigatedWithinDocument" && (!binding.input || event.params.frameId === binding.input.frameId))) {
+        this.retireDocument(binding)
       }
       const bounded =
         JSON.stringify(event.params).length > EVENT_ENTRY_BYTES
@@ -1105,12 +1201,12 @@ export class BrowserService {
     signal: AbortSignal
   ): Promise<BrowserTarget> {
     const connection = this.connection(browser)
-    const target = {
+    const target = Object.freeze({
       browser,
       tab,
       generation: connection.generation,
       lease: randomUUID(),
-    }
+    })
     const key = this.key(target)
     const owned = this.ownedTargets.get(key)
     let existing = this.bindings.get(key)
@@ -1138,11 +1234,8 @@ export class BrowserService {
         "target-busy",
         "Another task owns this temporary browser resource. Choose another target, or explicitly take it over."
       )
-    const info = z
-      .object({ targetInfo })
-      .parse(
-        await connection.send("Target.getTargetInfo", { targetId: tab }, signal)
-      )
+    const info = targetReply.parse(await connection.send("Target.getTargetInfo", { targetId: tab }, signal))
+    if (info.targetInfo.targetId !== tab) staleInput()
     if (
       info.targetInfo.makoOwner &&
       info.targetInfo.makoOwner !== owner &&
@@ -1198,6 +1291,9 @@ export class BrowserService {
         sessionId,
         focus,
         lineage: randomUUID(),
+        revoked: new AbortController(),
+        pickRevision: 0,
+        inputReady: false,
         uncertain: this.uncertainProfiles.has(browser),
         mutationRevision: 0,
         mutations: 0,
@@ -1213,6 +1309,10 @@ export class BrowserService {
         downloadExports: new Map(),
         borrowed: 0,
       })
+      // Install before returning the lease so a composition starting between
+      // the claim and the first action is visible. Unsupported pages remain readable.
+      const held = this.bindings.get(key)!
+      await this.watchInput(held, signal)
       if (owned) owned.owner = owner
     } catch (error) {
       await connection
@@ -1268,12 +1368,20 @@ export class BrowserService {
         options.fullPage || Boolean(box || region),
       clip: geometry.clip,
     })))
-    let result = inViewport
-      ? ScreenshotSchema.parse(await send({
-          format: "png", optimizeForSpeed: true, captureBeyondViewport: false,
-        }))
-      : await clipped()
-    if (inViewport) {
+    if (!inViewport) return { result: await clipped(), geometry }
+    // Image pixels per CSS pixel the caller gets: at most one, less under maxSide or the pixel budget.
+    const wanted = area.scale * geometry.devicePixelRatio
+    // When the whole view at one image pixel per device pixel is what was asked for, Chromium encodes the final JPEG
+    // itself: no lossless PNG to encode, decode, crop and encode again, which cost a frame or more of each screenshot.
+    // Anything else (a PNG, a crop, a scrollbar to leave out, a resize) starts from a lossless view and goes through
+    // sharp below. The JPEG is checked against the crop and resize that path would make, and only used if they'd do
+    // nothing, so what the caller gets has the same format, size and clip either way.
+    let encoded = format === "jpeg" && !box && !region && Math.abs(geometry.devicePixelRatio - wanted) < 0.005 &&
+      Math.abs(geometry.captureWidth - visible.clientWidth) < 0.5 && Math.abs(geometry.captureHeight - visible.clientHeight) < 0.5
+    let result = ScreenshotSchema.parse(await send(encoded
+      ? { format: "jpeg", quality, optimizeForSpeed: true, captureBeyondViewport: false }
+      : { format: "png", optimizeForSpeed: true, captureBeyondViewport: false }))
+    for (;;) {
       const pixels = Buffer.from(result.data, "base64")
       const size = imageSize(pixels)
       if (size.width * size.height > 16_000_000)
@@ -1284,24 +1392,28 @@ export class BrowserService {
       // Chromium can return the view with fewer pixels than its CSS size says
       // (seen on a 1971-px background tab); a crop would shrink what was asked
       // for. The clipped capture pauses any screencast around it instead.
-      const wanted = area.scale * geometry.devicePixelRatio
-      if (Math.min(sx, sy) < wanted * 0.995) result = await clipped()
-      else {
-        const left = Math.floor((area.x - visible.pageX) * sx), top = Math.floor((area.y - visible.pageY) * sy)
-        const right = Math.min(size.width, Math.ceil((area.x + area.width - visible.pageX) * sx))
-        const bottom = Math.min(size.height, Math.ceil((area.y + area.height - visible.pageY) * sy))
-        const sharp = await heavy.sharp.load("browser screenshot area")
-        let image = sharp(pixels, { limitInputPixels: 16_000_000 }).extract({ left, top, width: right - left, height: bottom - top }).resize({
-          width: Math.max(1, Math.round(area.width * wanted)),
-          height: Math.max(1, Math.round(area.height * wanted)),
-          fit: "inside", withoutEnlargement: true,
-        })
-        image = format === "png" ? image.png() : image.jpeg({ quality })
-        result.data = (await image.toBuffer()).toString("base64")
-        geometry.clip = { ...area, x: visible.pageX + left / sx, y: visible.pageY + top / sy, width: (right - left) / sx, height: (bottom - top) / sy }
+      if (Math.min(sx, sy) < wanted * 0.995) return { result: await clipped(), geometry }
+      const left = Math.floor((area.x - visible.pageX) * sx), top = Math.floor((area.y - visible.pageY) * sy)
+      const right = Math.min(size.width, Math.ceil((area.x + area.width - visible.pageX) * sx))
+      const bottom = Math.min(size.height, Math.ceil((area.y + area.height - visible.pageY) * sy))
+      const width = Math.max(1, Math.round(area.width * wanted)), height = Math.max(1, Math.round(area.height * wanted))
+      geometry.clip = { ...area, x: visible.pageX + left / sx, y: visible.pageY + top / sy, width: (right - left) / sx, height: (bottom - top) / sy }
+      if (encoded) {
+        // sharp's fit "inside" without enlargement leaves an image no larger than the target as it is.
+        if (left === 0 && top === 0 && right === size.width && bottom === size.height && size.width <= width && size.height <= height)
+          return { result, geometry }
+        encoded = false
+        result = ScreenshotSchema.parse(await send({ format: "png", optimizeForSpeed: true, captureBeyondViewport: false }))
+        continue
       }
+      const sharp = await heavy.sharp.load("browser screenshot area")
+      let image = sharp(pixels, { limitInputPixels: 16_000_000 }).extract({ left, top, width: right - left, height: bottom - top }).resize({
+        width, height, fit: "inside", withoutEnlargement: true,
+      })
+      image = format === "png" ? image.png() : image.jpeg({ quality })
+      result.data = (await image.toBuffer()).toString("base64")
+      return { result, geometry }
     }
-    return { result, geometry }
   }
 
   /**
@@ -1321,6 +1433,12 @@ export class BrowserService {
       }))
   }
 
+  /** A retained preview can outlive its tab's binding. Checking it must never claim the tab again. */
+  hasBinding(target: BrowserTarget): boolean {
+    const held = this.bindings.get(this.key(target))?.target
+    return held?.generation === target.generation && held.lease === target.lease
+  }
+
   /**
    * A person's way into a tab, beside whatever agent drives it: the element
    * picker reads and draws through this. A tab an agent's binding holds is
@@ -1330,9 +1448,11 @@ export class BrowserService {
    * the borrow ends. A tab nobody holds is claimed under `owner` and released
    * when the borrow ends.
    */
-  async borrow(owner: string, browser: string, tab: string, signal: AbortSignal): Promise<BorrowedTab> {
+  async borrow(owner: string, browser: string, tab: string, signal: AbortSignal, expected?: BrowserTarget, mode: "pick" | "review" = "pick"): Promise<BorrowedTab> {
     const key = this.key({ browser, tab })
     let binding = this.bindings.get(key)
+    if (expected && (browser !== expected.browser || tab !== expected.tab || !this.hasBinding(expected)))
+      fault("stale-target", "The preview changed. Pick the element again.")
     const shared = Boolean(binding && binding.owner !== owner)
     if (!binding) {
       // A temporary tab an agent opened and released stays that agent's to
@@ -1348,13 +1468,19 @@ export class BrowserService {
     }
     if (!binding) fault("target-closed", "The tab closed before Mako could reach it.")
     const held = binding
-    held.borrowed++
+    // A frozen review observes the source but draws in the desk. It never owns page input.
+    if (mode === "pick") {
+      held.borrowed++
+      held.pickRevision++
+      held.connection.emitLocal("mako.input", { actor: "person", action: "pick", pick: held.pickRevision }, held.sessionId)
+    }
     let released = false
     const unsubscribers = new Set<() => void>()
     return {
       browser,
       tab,
       shared,
+      current: () => !released && this.bindings.get(key) === held,
       send: (method, params, requestSignal) =>
         held.connection.send(method, params, requestSignal, held.sessionId),
       onEvent: (listener) => {
@@ -1383,7 +1509,7 @@ export class BrowserService {
       release: async () => {
         if (released) return
         released = true
-        held.borrowed = Math.max(0, held.borrowed - 1)
+        if (mode === "pick") held.borrowed = Math.max(0, held.borrowed - 1)
         for (const stop of unsubscribers) stop()
         unsubscribers.clear()
         if (!shared) await this.releaseOwner(owner).catch(() => undefined)
@@ -1414,6 +1540,7 @@ export class BrowserService {
 
   private endBinding(binding: Binding | undefined, reason: string) {
     if (!binding) return
+    binding.revoked.abort()
     binding.capture.end(reason)
     void binding.focus.close().catch(() => {})
   }
@@ -1486,6 +1613,55 @@ export class BrowserService {
     await capture.untap(stream)
   }
 
+  /**
+   * The agent's pointer on this tab for a live view: `listener` hears where it goes before each mouse event is sent,
+   * and the event waits for the move (`LivePointer`). Only while a viewer watches, so an unwatched agent is never
+   * held. Returns what stops it.
+   */
+  async previewPointer(owner: string, target: BrowserTarget, authorize: () => void, listener: (sample: LivePointerSample) => void): Promise<() => void> {
+    authorize()
+    const binding = this.binding(owner, target)
+    let measured: { width: number; height: number } | undefined
+    let measuredAt = 0
+    let measuring = false
+    // The page's size: from the stream when it runs, else the page's own metrics, read again now and then off the
+    // input's path.
+    const measure = () => {
+      if (measuring || Date.now() - measuredAt < 2_000) return
+      measuring = true
+      void binding.connection
+        .send("Page.getLayoutMetrics", {}, AbortSignal.timeout(2_000), binding.sessionId)
+        .then((metrics) => {
+          const viewport = layoutViewport.safeParse(metrics)
+          if (viewport.success) {
+            const box = viewport.data.cssVisualViewport ?? viewport.data.cssLayoutViewport
+            if (box) measured = { width: box.clientWidth, height: box.clientHeight }
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          measuring = false
+          measuredAt = Date.now()
+        })
+    }
+    measure()
+    const pointer = new LivePointer(
+      () => {
+        measure()
+        return binding.capture.viewport() ?? measured
+      },
+      (sample) => {
+        try {
+          authorize()
+        } catch {
+          return
+        }
+        listener(sample)
+      }
+    )
+    return binding.connection.gateInput(binding.sessionId, pointer.gate)
+  }
+
   /** A preview's viewers now draw another size. */
   async previewResized(owner: string, target: BrowserTarget): Promise<void> {
     await this.binding(owner, target).capture.resized()
@@ -1499,6 +1675,8 @@ export class BrowserService {
   ): Promise<JsonValue> {
     authorize()
     signal.throwIfAborted()
+    // The caller may keep the object while this command waits for the tab.
+    if ("target" in command) command = structuredClone(command)
     if (command.action === "open" && !command.browser) {
       await this.preference.load()
       command = { ...command, browser: this.preference.value?.id }
@@ -1546,7 +1724,7 @@ export class BrowserService {
     // Any verb may be a process's first: one naming a browser the catalog hasn't listed yet reads it, so it hears
     // what that browser needs next (connectBrowser, the extension) rather than that no browser is connected. Attach
     // and detach name an application of the task's own, which discovery doesn't find.
-    if (browserId && command.action !== "attach" && command.action !== "detach") await this.listed(browserId)
+    if (browserId && !("target" in command) && command.action !== "attach" && command.action !== "detach") await this.listed(browserId)
     if (command.action === "connect") {
       await this.connect(command.browser)
       return { ...this.entry(command.browser).status.connection }
@@ -1682,10 +1860,11 @@ export class BrowserService {
       }
       let targetId: string
       try {
+        const headless = await this.headless(browser, connection, signal)
         const targetParameters: JsonObject = {
           url: this.entry(browser).definition.kind === "desk" ? url : "about:blank",
-          background: this.entry(browser).definition.foreground ? false : command.background,
-          newWindow: command.disposition === "window",
+          background: this.entry(browser).definition.foreground || headless ? false : command.background,
+          newWindow: headless || command.disposition === "window",
         }
         if (this.entry(browser).definition.transport === "extension") {
           targetParameters.makoTaskLifetime = command.lifetime === "task"
@@ -1740,6 +1919,9 @@ export class BrowserService {
           connection,
           browserContextId,
         })
+      // Only a tab created by this call starts with a known document.
+      // A claim, including one after reconnect, needs its own observation.
+      this.binding(owner, target).inputReady = true
       if (url === "about:blank") return { ...target }
       // The tab exists and is bound whatever the navigation does; return the
       // handle with the navigation's outcome rather than losing the tab.
@@ -1772,11 +1954,29 @@ export class BrowserService {
         )
     }
     const binding = this.binding(owner, command.target)
-    const run = async () => {
-      authorize()
-      this.binding(owner, command.target)
+    const input = FOCUS_INPUT_ACTIONS.has(command.action) ||
+      (command.action === "download" && command.at !== undefined) ||
+      (command.action === "cdp" && (command.method.startsWith("Input.") || DOM_INPUT.has(command.method)))
+    const { lineage, pickRevision } = binding
+    if (command.action !== "release" && command.action !== "close")
+      signal = AbortSignal.any([signal, binding.revoked.signal])
+    const focused = (command.action === "type" || command.action === "press") && !command.ref
+    const queuedFocus = focused ? binding.input?.current(signal).catch(() => undefined) : undefined
+    const check = () => {
+      if (signal.aborted) throw new BrowserFault({ code: "cancelled", message: "Control stopped before input.", outcome: "not-dispatched" })
+      try { authorize() } catch (error) {
+        if (error instanceof BrowserFault) throw error
+        fault("unavailable", "The task no longer has access to this tab.")
+      }
+      if (this.binding(owner, command.target) !== binding) staleInput()
       this.authorizeBrowser(owner, command.target.browser)
-      signal.throwIfAborted()
+      if (!input) return
+      if (lineage !== binding.lineage) staleInput()
+      if (binding.borrowed || binding.pickRevision !== pickRevision)
+        fault("target-busy", "The person is pointing at an element in this tab for Mako. Wait for them to finish, then observe the tab again.")
+    }
+    const run = async () => {
+      check()
       const effect = browserCommandEffect(command)
       const observation =
         effect === "read" || effect === "observe" || effect === "release"
@@ -1812,14 +2012,18 @@ export class BrowserService {
         })
       if (effect === "observe" && binding.mutations > 0)
         fault("target-busy", "Wait for this tab's pending mutation before observing it.")
-      // A person picking an element owns the pointer and keys of this tab
-      // until they finish; input sent now would land on their picker.
-      if (
-        binding.borrowed > 0 &&
-        (FOCUS_INPUT_ACTIONS.has(command.action) ||
-          (command.action === "cdp" && command.method.startsWith("Input.")))
-      )
-        fault("target-busy", "The person is pointing at an element in this tab for Mako. Wait for them to finish, then observe the tab again.")
+      if (input) {
+        const at = command.action === "drag" ? command.from : "at" in command ? command.at : undefined
+        const ref = "ref" in command ? command.ref : at && "ref" in at ? at.ref : undefined
+        if (ref) this.node(binding, ref)
+      }
+      let sent = false
+      const sentInput = () => {
+        if (sent) return
+        sent = true
+        binding.connection.emitLocal("mako.input", { actor: "agent", action: command.action }, binding.sessionId)
+      }
+      const guard = input ? this.inputGuard(binding, command, signal, check, sentInput, queuedFocus) : undefined
       const revision = binding.mutationRevision
       const mutating = effect === "mutate" || effect === "release"
       if (mutating) {
@@ -1843,8 +2047,10 @@ export class BrowserService {
       }
       binding.running++
       try {
+        if (effect === "observe") await this.watchInput(binding, signal)
+        await guard?.check()
         const value = await this.withActionFocus(binding, command, signal, () =>
-          this.bound(binding, command, signal)
+          this.bound(binding, command, signal, guard)
         )
         if (
           !["close", "release"].includes(command.action) &&
@@ -1863,7 +2069,7 @@ export class BrowserService {
             outcome: "unknown",
           })
         if (effect === "observe") {
-          if (binding.mutations > 0 || binding.mutationRevision !== revision) {
+          if (binding.mutations > 0 || binding.mutationRevision !== revision || binding.lineage !== lineage) {
             binding.uncertain = true
             binding.view = undefined
             binding.refs.clear()
@@ -1874,10 +2080,26 @@ export class BrowserService {
             })
           }
           binding.uncertain = false
+          binding.inputReady = true
         }
         if (effect === "mutate" || effect === "release") binding.view = undefined
         return value
-      } catch (error) {
+      } catch (cause) {
+        let error = cause
+        const ending = this.endings.get(binding.target.lease)
+        if (ending && guard) throw new BrowserFault({ ...ending, outcome: sent ? "unknown" : "not-dispatched" })
+        if (error instanceof OptionRefusal) throw error
+        if (guard && sent && (!(error instanceof BrowserFault) || error.detail.outcome !== "unknown"))
+          error = new BrowserFault({
+            code: "outcome-unknown", outcome: "unknown",
+            message: "Input left for this tab before the interruption. Observe the exact tab. Do not repeat the action.",
+          })
+        if (guard && !sent && (!(error instanceof BrowserFault) || error.detail.outcome !== "not-dispatched"))
+          error = new BrowserFault({
+            code: error instanceof BrowserFault ? error.detail.code : "stale-target", outcome: "not-dispatched",
+            message: error instanceof BrowserFault && (sessionGone(error.message) || TARGET_GONE.test(error.message))
+              ? error.message : "The input check failed. Observe this exact tab again. No input was dispatched.",
+          })
         const detached = error instanceof BrowserFault && sessionGone(error.message)
         const closed = error instanceof BrowserFault && (
           TARGET_GONE.test(error.message) ||
@@ -1934,7 +2156,7 @@ export class BrowserService {
     if (
       command.action === "events" ||
       command.action === "dialog" ||
-      (command.action === "cdp" && command.concurrent)
+      (command.action === "cdp" && command.concurrent && !input)
     )
       return run()
     const result = binding.tail.then(run)
@@ -1980,28 +2202,110 @@ export class BrowserService {
     // same as managed input.
     if (
       this.focusPolicy !== "action" ||
-      !(FOCUS_INPUT_ACTIONS.has(command.action) ||
+      !(FOCUS_ACTIONS.has(command.action) ||
         (command.action === "cdp" && command.method.startsWith("Input.")))
     )
       return operation()
     const release = await binding.focus.acquire(signal)
+    let succeeded = false
     try {
-      return await operation()
+      const value = await operation()
+      succeeded = true
+      return value
     } finally {
-      await release()
+      // A failed action restores the page at once: the agent observes before it acts again.
+      await release(succeeded ? this.focusLingerMs : 0)
+    }
+  }
+
+  private retireDocument(binding: Binding) {
+    binding.lineage = randomUUID()
+    binding.refs.clear()
+    binding.refIds = new Map()
+    binding.view = undefined
+    binding.observation = undefined
+    binding.input = undefined
+  }
+
+  private async watchInput(binding: Binding, signal: AbortSignal) {
+    if (binding.input) return
+    const lineage = binding.lineage
+    const input = await PageInput.watch(binding.connection, binding.sessionId, signal).catch(() => undefined)
+    if (lineage === binding.lineage) binding.input = input
+  }
+
+  private inputGuard(
+    binding: Binding, command: BoundCommand, signal: AbortSignal,
+    check: () => void, sent: () => void, queuedFocus?: Promise<PageProof | undefined>
+  ) {
+    const page = binding.input
+    const visual = visualViews(command).length > 0
+    const field = command.action === "type" || command.action === "press"
+    const validate = async (params?: JsonObject) => {
+      check()
+      if (!binding.inputReady || !page || page !== binding.input) staleInput()
+      const current = await page.current(signal).catch((error) => {
+        if (page === binding.input && error instanceof BrowserFault &&
+            (error.detail.code === "stale-target" || error.detail.code === "protocol-error"))
+          this.retireDocument(binding)
+        throw error
+      })
+      if (visual && current.geometry !== binding.viewGeometry) staleInput()
+      if (field && !command.ref && (await queuedFocus)?.focus !== current.focus) staleInput()
+      if (params) {
+        const point = command.action === "drag" ? (params.type === "drop" ? command.to : command.from)
+          : "at" in command ? command.at : undefined
+        const hitTest = params.type === "mousePressed" || params.type === "mouseWheel" || params.type === "drop" || command.action === "hover"
+        const ref = field ? command.ref : hitTest && point && "ref" in point ? point.ref : undefined
+        if (ref) {
+          const test = field ? "this.getRootNode().activeElement===this"
+            : `(()=>{const hit=this.getRootNode().elementFromPoint(${Number(params.x)},${Number(params.y)});return hit===this||this.contains(hit)})()`
+          const result = await this.callOnNode(binding, ref,
+            `function(){return this.isConnected && (${test})}`, signal)
+          if (!targetConfirmed.safeParse(result).success) staleInput()
+        }
+      }
+      check()
+    }
+    return {
+      check: validate, sent,
+      event: (params: JsonObject): DispatchGuard => ({
+        check: () => {
+          // After a press, even cancellation needs a single cleanup release.
+          // Never release onto a replacement document or another lease.
+          if (command.action !== "cdp" && (params.type === "mouseReleased" || params.type === "keyUp" || params.type === "dragCancel")) {
+            if (page !== binding.input || this.bindings.get(this.key(binding.target)) !== binding) staleInput()
+            return
+          }
+          return validate(params)
+        },
+        sent,
+      }),
     }
   }
 
   private async bound(
     binding: Binding,
-    command: Extract<BrowserCommand, { target: BrowserTarget }>,
-    signal: AbortSignal
+    command: BoundCommand,
+    signal: AbortSignal,
+    guard?: DispatchGuard & { event(params: JsonObject): DispatchGuard }
   ): Promise<JsonValue> {
+    const input: SendInput = (method, params, eventSignal, sent) => {
+      if (!guard) staleInput()
+      const event = guard.event(params)
+      return this.input(binding, method, params, eventSignal, sent ? {
+        check: event.check,
+        sent: () => {
+          event.sent?.()
+          sent()
+        },
+      } : event)
+    }
     const send = async (method: string, params: JsonObject = {}) => {
       try {
         return method.startsWith("Input.")
-          ? await this.input(binding, method, params, signal)
-          : await binding.connection.send(method, params, signal, binding.sessionId)
+          ? await input(method, params, signal)
+          : await binding.connection.send(method, params, signal, binding.sessionId, DOM_INPUT.has(method) ? guard : undefined)
       } catch (error) {
         if (error instanceof BrowserFault)
           throw new BrowserFault({
@@ -2104,6 +2408,7 @@ export class BrowserService {
         const info = await root("Target.getTargetInfo", {
           targetId: binding.target.tab,
         })
+        if (targetReply.parse(info).targetInfo.targetId !== binding.target.tab) staleInput()
         const scoped = command.within.length > 0 || command.match !== undefined
         const readTree = async () => {
           if (!scoped)
@@ -2269,15 +2574,9 @@ export class BrowserService {
           command.since !== undefined &&
           binding.observation?.token === command.since &&
           binding.observation.digest === digest &&
-          binding.observation.refs.length === observation.refs.size
+          binding.observation.refs.length === observation.refs.size &&
+          [...observation.refs].every(([ref, id], i) => binding.observation?.refs[i] === ref && binding.refs.get(ref) === id)
         ) {
-          // The same rows, perhaps re-rendered as new DOM nodes: the refs the
-          // agent holds follow them. Refs minted for this read were never shown.
-          const shown = binding.observation.refs
-          ;[...observation.refs.values()].forEach((id, index) => {
-            binding.refs.set(shown[index]!, id)
-            refIds.set(id, shown[index]!)
-          })
           return {
             target: { ...binding.target },
             observation: binding.observation.token,
@@ -2308,6 +2607,7 @@ export class BrowserService {
         const box = command.ref
           ? await this.box(binding, command.ref, signal)
           : undefined
+        const before = await binding.input?.current(signal).catch(() => undefined)
         const { result, geometry } = await this.capturePixels(binding, {
           fullPage: command.fullPage,
           maxSide: command.maxSide,
@@ -2334,6 +2634,8 @@ export class BrowserService {
             "For click coordinates: x = imageX / imageScaleX + pageX - viewportPageX; y = imageY / imageScaleY + pageY - viewportPageY. Use scroll to bring offscreen content into the viewport before clicking it.",
         }
         const view = randomUUID()
+        const after = await binding.input?.current(signal).catch(() => undefined)
+        binding.viewGeometry = before?.geometry === after?.geometry ? after?.geometry : undefined
         binding.view = view
         return {
           target: { ...binding.target },
@@ -2508,29 +2810,30 @@ export class BrowserService {
       }
       case "type": {
         const field = command.ref
-          ? await this.focusEditable(binding, command.ref, signal)
+          ? await this.focusEditable(binding, command.ref, signal, guard)
           : await this.activeEditable(binding, signal)
         if (command.clear && field.length > 0) {
           await this.keyPress(
-            binding,
+            input,
             { key: "a", code: "KeyA", keyCode: 65 },
             0,
             signal,
-            ["selectAll"]
+            { commands: ["selectAll"] }
           )
         }
         // Selection replacement is one edit. Clearing first emits an intermediate
         // empty input event that controlled forms may reject or use to move focus.
         if (command.clear && field.length > 0 && command.text === "")
-          await this.keyPress(binding, keySpec("Backspace"), 0, signal)
+          await this.keyPress(input, keySpec("Backspace"), 0, signal)
         else if (command.text !== "") {
           // A recording's key hint shows what was typed, never a password: secret fields show dots.
-          this.recordings.key(binding.target, { text: field.secret ? "•".repeat(Math.min(12, command.text.length)) : command.text })
-          await send("Input.insertText", { text: command.text })
+          await input("Input.insertText", { text: command.text }, signal, () =>
+            this.recordings.key(binding.target, { text: field.secret ? "•".repeat(Math.min(12, command.text.length)) : command.text }))
         }
         if (command.submit) {
-          this.recordings.key(binding.target, { key: keyLabel("Enter", 0) })
-          await this.keyPress(binding, keySpec("Enter"), 0, signal)
+          await this.keyPress(input, keySpec("Enter"), 0, signal, {
+            sent: () => this.recordings.key(binding.target, { key: keyLabel("Enter", 0) }),
+          })
         }
         return {
           field: field.tag,
@@ -2541,15 +2844,12 @@ export class BrowserService {
       }
       case "press": {
         if (command.ref)
-          await this.focusEditable(binding, command.ref, signal, false)
+          await this.focusEditable(binding, command.ref, signal, guard, false)
         const spec = keySpec(command.key)
-        this.recordings.key(binding.target, { key: keyLabel(command.key, modifierMask(command.modifiers)) })
-        await this.keyPress(
-          binding,
-          spec,
-          modifierMask(command.modifiers),
-          signal
-        )
+        const modifiers = modifierMask(command.modifiers)
+        await this.keyPress(input, spec, modifiers, signal, {
+          sent: () => this.recordings.key(binding.target, { key: keyLabel(command.key, modifiers) }),
+        })
         return { key: command.key, modifiers: command.modifiers ?? [] }
       }
       case "upload": {
@@ -2575,6 +2875,7 @@ export class BrowserService {
       }
       case "drag":
         return this.dragBetween(
+          input,
           binding,
           command.from,
           command.to,
@@ -2596,14 +2897,18 @@ export class BrowserService {
           binding,
           command.ref,
           "function(){if(!this.isConnected)throw Error('Element detached: observe again');this.scrollIntoView({block:'center',inline:'center',behavior:'instant'});const r=this.getBoundingClientRect();return {box:{x:r.x,y:r.y,width:r.width,height:r.height},scrollX:window.scrollX,scrollY:window.scrollY}}",
-          signal
+          signal,
+          guard
         )
         return z.object({ result: z.object({ value: z.json() }) }).parse(result).result.value
       }
       case "scroll": {
-        const point = command.at
-          ? await this.resolvePoint(binding, command.at, signal)
-          : await this.viewportCentre(binding, signal)
+        // The page listens for the scroll before the wheel is sent, so a scroll that ends before its reply is not
+        // missed. A failed arm only means the settle below falls back to watching the position.
+        const [point] = await Promise.all([
+          command.at ? this.resolvePoint(binding, command.at, signal) : this.viewportCentre(binding, signal),
+          send("Runtime.evaluate", { expression: SCROLL_ARM }).catch(() => undefined),
+        ])
         await send("Input.dispatchMouseEvent", {
           type: "mouseWheel",
           ...point,
@@ -2611,12 +2916,9 @@ export class BrowserService {
           deltaY: command.deltaY,
           pointerType: "mouse",
         })
-        // Wheel scrolling is applied by the compositor and may animate; read
-        // the position once it has moved and settled, or after 250 ms.
         const position = scrollResult.safeParse(
           await send("Runtime.evaluate", {
-            expression:
-              "(async()=>{const read=()=>({x:window.scrollX,y:window.scrollY});const sleep=ms=>new Promise(r=>setTimeout(r,ms));let last=read();let changed=false;const start=performance.now();for(;;){await sleep(16);const now=read();if(now.x!==last.x||now.y!==last.y){changed=true;last=now;continue}if(changed||performance.now()-start>250)return now}})()",
+            expression: scrollSettleScript(point, command.deltaX, command.deltaY),
             awaitPromise: true,
             returnByValue: true,
           })
@@ -2629,6 +2931,7 @@ export class BrowserService {
       }
       case "click":
         return this.clickAt(
+          input,
           binding,
           command.at,
           command.button,
@@ -2732,7 +3035,7 @@ export class BrowserService {
           downloadPath: command.directory,
         })
         if (command.at)
-          await this.clickAt(binding, command.at, "left", 1, 0, signal)
+          await this.clickAt(input, binding, command.at, "left", 1, 0, signal)
         else if (command.url) {
           const url = pageUrl(command.url)
           if (!url.startsWith("http"))
@@ -2892,7 +3195,13 @@ export class BrowserService {
         const conditions = command.for
         const domCondition =
           conditions.selector !== undefined || conditions.text !== undefined
-        const check = `(()=>{const began=performance.now();const wantSelector=${JSON.stringify(conditions.selector ?? null)};const wantText=${JSON.stringify(conditions.text ?? null)};const hidden=${conditions.hidden};let found;try{found=wantSelector===null?null:!!document.querySelector(wantSelector)}catch(e){return String(e.message)}const s=found===null?true:found!==hidden;const t=wantText===null?true:(!!document.body&&document.body.innerText.includes(wantText))!==hidden;return {met:s&&t,ms:performance.now()-began}})()`
+        // A selector or text alone is watched on the page and answers on the mutation that meets it. The tab's URL,
+        // title and network are read from here, so a wait that names one of them polls.
+        if (domCondition && conditions.url === undefined && conditions.title === undefined && !conditions.networkIdle) {
+          const satisfied = await this.waitForDom(binding, conditions, deadline, signal)
+          return { satisfied, elapsedMs: Date.now() - started }
+        }
+        const check = domLookScript(conditions.selector ?? null, conditions.text ?? null, conditions.hidden)
         let pause = WAIT_POLL_MS
         const settled = async () => {
           if (domCondition) {
@@ -2900,7 +3209,7 @@ export class BrowserService {
               (result) => waitResult.parse(result).result.value,
               (cause: unknown) => {
                 // A navigation replaces the document mid-check; the next poll reads the new one.
-                if (cause instanceof Error && /context was destroyed|Cannot find context/i.test(cause.message)) return { met: false, ms: 0 }
+                if (cause instanceof Error && CONTEXT_GONE.test(cause.message)) return { met: false, ms: 0 }
                 throw cause
               }
             )
@@ -2972,17 +3281,125 @@ export class BrowserService {
         const result = await this.callOnNode(
           binding,
           command.ref,
-          `function(){if(!this.isConnected)throw Error('Element detached: observe again');if(this.tagName!=='SELECT')throw Error('Element <'+this.tagName.toLowerCase()+'> is not a <select>; use click or type instead');const want=${JSON.stringify(command.value ?? null)};const label=${JSON.stringify(command.label ?? null)};const option=[...this.options].find(o=>want!==null?o.value===want:o.label.trim()===label.trim());if(!option)throw Error('No option matches; options are: '+[...this.options].map(o=>o.label.trim()+'='+o.value).slice(0,50).join(', '));this.value=option.value;this.dispatchEvent(new Event('input',{bubbles:true}));this.dispatchEvent(new Event('change',{bubbles:true}));return {value:option.value,label:option.label.trim()}}`,
-          signal
+          `function(){if(!this.isConnected)return {refused:'Element detached: observe again'};if(this.tagName!=='SELECT')return {refused:'Element is not a <select>. Use click or type instead.'};const want=${JSON.stringify(command.value ?? null)};const label=${JSON.stringify(command.label ?? null)};const option=[...this.options].find(o=>want!==null?o.value===want:o.label.trim()===label.trim());if(!option)return {refused:'No option matches. Observe the available options again.'};this.value=option.value;this.dispatchEvent(new Event('input',{bubbles:true}));this.dispatchEvent(new Event('change',{bubbles:true}));return {value:option.value,label:option.label.trim()}}`,
+          signal,
+          guard
         )
-        return z
-          .object({
-            result: z.object({
-              value: z.object({ value: z.string(), label: z.string() }),
-            }),
-          })
-          .parse(result).result.value
+        const answer = optionResult.parse(result).result.value
+        if ("refused" in answer) throw new OptionRefusal({
+          code: "invalid-request", message: answer.refused, outcome: "not-dispatched",
+        })
+        return answer
       }
+    }
+  }
+
+  /**
+   * Waits for a selector or text on the page itself: each arm checks once and then on every DOM mutation, so the wait
+   * answers when the page changes rather than at the next poll. The deadline holds on both sides: the page ends its
+   * arm, and the session ends it too, since a hidden or paused tab's timers may fire late or never. A navigation that
+   * replaces the document mid-arm is armed again in the new one.
+   *
+   * An arm whose budget reaches the deadline is the last: once it ends unmet, by the page's timer or the session's, the
+   * wait is over. Read off the clock instead, a timer that fired a few milliseconds early by `Date.now()` (Node's do
+   * when a busy loop's cached clock is stale) left a sliver of the deadline and armed the page again for it.
+   *
+   * Every arm, the last too, gets `DOM_WAIT_GRACE_MS` past its budget before the session ends it, so a page answering
+   * on its own timer is heard rather than raced. The session's end waits for the loop's input (`setImmediate`): when
+   * the loop was held past it, an answer that had already come is read first rather than discarded. A wait whose page
+   * answered no arm has checked nothing, so it doesn't say the condition wasn't met: it looks once more (`lastLook`).
+   */
+  private async waitForDom(
+    binding: Binding,
+    conditions: { selector?: string; text?: string; hidden: boolean },
+    deadline: number,
+    signal: AbortSignal
+  ): Promise<boolean> {
+    let answered = false
+    const over = () => (answered ? false : this.lastLook(binding, conditions, signal))
+    for (;;) {
+      signal.throwIfAborted()
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) return await over()
+      const budget = Math.min(remaining, DOM_WAIT_REARM_MS)
+      const last = budget === remaining
+      const armed = Date.now()
+      const lapse = new AbortController()
+      let lapsing: NodeJS.Immediate | undefined
+      const timer = setTimeout(() => { lapsing = setImmediate(() => lapse.abort()) }, budget + DOM_WAIT_GRACE_MS)
+      try {
+        const answer = await binding.connection.send(
+          "Runtime.evaluate",
+          {
+            expression: domWaitScript(conditions.selector ?? null, conditions.text ?? null, conditions.hidden, budget),
+            awaitPromise: true,
+            returnByValue: true,
+          },
+          AbortSignal.any([signal, lapse.signal]),
+          binding.sessionId
+        )
+        const dom = waitResult.parse(answer).result.value
+        if ("invalid" in dom) fault("invalid-request", `selector ${JSON.stringify(conditions.selector)} is not valid CSS: ${dom.invalid}`)
+        if (dom.met) return true
+        answered = true
+        // An arm ends well before its budget only when something else ended it, such as another arm on this page:
+        // look again at the poll's pace rather than at once, so such a page can never spin the session.
+        if (Date.now() - armed < budget / 2)
+          await new Promise((resolve) => setTimeout(resolve, Math.min(WAIT_POLL_MS, Math.max(0, deadline - Date.now()))))
+        else if (last) return false
+      } catch (cause) {
+        if (signal.aborted) throw cause
+        // The page did not answer within its budget: arm again with a fresh check, or end at the deadline.
+        if (lapse.signal.aborted) {
+          if (last) return await over()
+          continue
+        }
+        if (!(cause instanceof Error && CONTEXT_GONE.test(cause.message))) throw cause
+        // The document went away under the arm; the new one may not have its context yet, so look again shortly.
+        await new Promise((resolve) => setTimeout(resolve, Math.min(WAIT_POLL_MS, Math.max(0, deadline - Date.now()))))
+      } finally {
+        clearTimeout(timer)
+        clearImmediate(lapsing)
+      }
+    }
+  }
+
+  /**
+   * The answer of a page wait whose page answered none of its arms: one look (`domLookScript`), which needs no page
+   * timer, so a tab whose timers don't run says the condition isn't met and a selector that isn't CSS is refused. A
+   * page that doesn't answer the look within `DOM_WAIT_GRACE_MS` either is reported as not answering: nothing on it
+   * was checked, so "not met" would be untrue.
+   */
+  private async lastLook(
+    binding: Binding,
+    conditions: { selector?: string; text?: string; hidden: boolean },
+    signal: AbortSignal
+  ): Promise<boolean> {
+    const lapse = new AbortController()
+    let lapsing: NodeJS.Immediate | undefined
+    const timer = setTimeout(() => { lapsing = setImmediate(() => lapse.abort()) }, DOM_WAIT_GRACE_MS)
+    try {
+      const answer = await binding.connection.send(
+        "Runtime.evaluate",
+        { expression: domLookScript(conditions.selector ?? null, conditions.text ?? null, conditions.hidden), returnByValue: true },
+        AbortSignal.any([signal, lapse.signal]),
+        binding.sessionId
+      )
+      const dom = waitResult.parse(answer).result.value
+      if ("invalid" in dom) fault("invalid-request", `selector ${JSON.stringify(conditions.selector)} is not valid CSS: ${dom.invalid}`)
+      return dom.met
+    } catch (cause) {
+      if (signal.aborted) throw cause
+      if (!lapse.signal.aborted && !(cause instanceof Error && CONTEXT_GONE.test(cause.message))) throw cause
+      const wanted = JSON.stringify({ selector: conditions.selector, text: conditions.text })
+      throw new BrowserFault({
+        code: "timed-out",
+        message: `The page didn't answer by the wait's deadline, so ${wanted} was never checked: it may be busy, stalled or navigating. Observe or screenshot it, then wait again.`,
+        outcome: "not-dispatched",
+      })
+    } finally {
+      clearTimeout(timer)
+      clearImmediate(lapsing)
     }
   }
 
@@ -2992,7 +3409,8 @@ export class BrowserService {
     binding: Binding,
     method: string,
     params: JsonObject,
-    signal: AbortSignal
+    signal: AbortSignal,
+    guard: DispatchGuard
   ): Promise<JsonObject> {
     const interrupted = new AbortController()
     let dialog: DialogState | null = null
@@ -3010,7 +3428,7 @@ export class BrowserService {
       // button/key release that cleans up an interrupted press. The normal
       // command boundary refuses new input while a dialog is open.
       const pending = binding.connection.send(
-        method, params, AbortSignal.any([signal, interrupted.signal]), binding.sessionId
+        method, params, AbortSignal.any([signal, interrupted.signal]), binding.sessionId, guard
       )
       opened()
       try {
@@ -3030,7 +3448,17 @@ export class BrowserService {
     }
   }
 
+  /**
+   * Move, press and release go out together, as Playwright and Puppeteer send a click: Chromium answers a move only
+   * at its next animation frame (16 ms headless), so waiting for each reply cost a frame a click. Each event still
+   * leaves only after the one before it has (the connection reports each as it goes): an input gate, such as the
+   * live view's pointer, may hold an event, and a press must never overtake its move nor a release its press.
+   *
+   * A press that left is followed by exactly one release, with its own budget, even when the caller cancels or the
+   * press's outcome is unknown; a release is never replayed. A press that never left gets no release.
+   */
   private async clickAt(
+    input: SendInput,
     binding: Binding,
     at: { ref: string } | { x: number; y: number },
     button: "left" | "right" | "middle",
@@ -3038,8 +3466,6 @@ export class BrowserService {
     modifiers: number,
     signal: AbortSignal
   ): Promise<JsonValue> {
-    const send = (method: string, params: JsonObject = {}) =>
-      this.input(binding, method, params, signal)
     const point = await this.resolvePoint(binding, at, signal)
     const pressed = {
       ...point,
@@ -3048,48 +3474,42 @@ export class BrowserService {
       modifiers,
       pointerType: "mouse",
     }
-    await send("Input.dispatchMouseEvent", {
-      type: "mouseMoved",
-      ...point,
-      button: "none",
-      modifiers,
-      pointerType: "mouse",
-    })
-    const release = (timeoutMs: number) =>
-      this.input(
-        binding,
-        "Input.dispatchMouseEvent",
-        { type: "mouseReleased", ...pressed, buttons: 0 },
-        AbortSignal.timeout(timeoutMs)
-      )
-    try {
-      await send("Input.dispatchMouseEvent", {
-        type: "mousePressed",
-        ...pressed,
-        buttons: BUTTON_BITS[button],
+    const sent: Array<Promise<JsonObject>> = []
+    // Only this event's socket write authorizes the next event. A failed
+    // guard can itself lose a reply without any press having left.
+    const dispatch = (params: JsonObject, eventSignal: AbortSignal) =>
+      new Promise<boolean>((resolve) => {
+        const reply = input("Input.dispatchMouseEvent", params, eventSignal, () => resolve(true))
+        sent.push(reply)
+        void reply.catch(() => resolve(false))
       })
-    } catch (error) {
-      if (error instanceof BrowserFault && error.detail.outcome === "unknown")
-        await release(2000).catch(() => {})
-      throw error
+    if (await dispatch({ type: "mouseMoved", ...point, button: "none", modifiers, pointerType: "mouse" }, signal)) {
+      if (await dispatch({ type: "mousePressed", ...pressed, buttons: BUTTON_BITS[button] }, signal))
+        await dispatch({ type: "mouseReleased", ...pressed, buttons: 0 }, AbortSignal.timeout(5000))
     }
-    // Release once with its own budget, even when the caller cancelled after
-    // press. A missing acknowledgement is never permission to replay release.
-    const released = await release(5000)
-    if (signal.aborted)
+    const replies = await Promise.allSettled(sent)
+    const failures = replies.flatMap((reply) => (reply.status === "rejected" ? [reply.reason] : []))
+    // A dialog that interrupted any reply says what to do next; it outranks the rest.
+    const dialog = failures.find((error) => error instanceof BrowserFault && error.detail.code === "dialog-open")
+    if (dialog) throw dialog
+    const release = replies[2]
+    if (release?.status === "fulfilled" && signal.aborted)
       throw new BrowserFault({
         code: "cancelled",
         message:
           "Click was dispatched and its button released before cancellation. Observe before deciding whether to click again.",
         outcome: "unknown",
       })
-    return released
+    // An event that never left rejected, so a click without failures has a fulfilled release.
+    if (failures.length === 0 && release?.status === "fulfilled") return release.value
+    throw failures[0]
   }
 
   /** Press, move in steps and release. A native HTML5 drag is intercepted
    * after the first move and finished with drag events, since synthetic
    * mouse events alone cannot complete one. */
   private async dragBetween(
+    input: SendInput,
     binding: Binding,
     from: { ref: string } | { x: number; y: number },
     to: { ref: string } | { x: number; y: number },
@@ -3098,10 +3518,10 @@ export class BrowserService {
     signal: AbortSignal
   ): Promise<JsonValue> {
     const send = (method: string, params: JsonObject = {}) =>
-      this.input(binding, method, params, signal)
+      input(method, params, signal)
     const session = (method: string, params: JsonObject = {}) =>
       binding.connection.send(method, params, signal, binding.sessionId)
-    const mouse = (type: string, point: { x: number; y: number }, pressed: boolean) => {
+    const mouse = (type: string, point: { x: number; y: number }, pressed: boolean, sent?: () => void) => {
       const params: JsonObject = {
         type,
         ...point,
@@ -3111,7 +3531,7 @@ export class BrowserService {
         pointerType: "mouse",
       }
       if (type !== "mouseMoved") params.clickCount = 1
-      return send("Input.dispatchMouseEvent", params)
+      return input("Input.dispatchMouseEvent", params, signal, sent)
     }
     const start = await this.resolvePoint(binding, from, signal)
     await mouse("mouseMoved", start, false)
@@ -3126,8 +3546,7 @@ export class BrowserService {
     let last = start
     let pressed = false
     try {
-      await mouse("mousePressed", start, true)
-      pressed = true
+      await mouse("mousePressed", start, true, () => { pressed = true })
       const end = await this.resolvePoint(binding, to, signal)
       await session("Runtime.evaluate", {
         expression:
@@ -3168,10 +3587,10 @@ export class BrowserService {
         await new Promise((resolve) => setTimeout(resolve, 16))
       }
       // A missing acknowledgement of the release is never permission to replay it.
-      pressed = false
+      const released = () => { pressed = false }
       if (html5 !== undefined)
-        await send("Input.dispatchDragEvent", { type: "drop", ...end, data: html5, modifiers })
-      else await mouse("mouseReleased", end, false)
+        await input("Input.dispatchDragEvent", { type: "drop", ...end, data: html5, modifiers }, signal, released)
+      else await mouse("mouseReleased", end, false, released)
       if (signal.aborted)
         throw new BrowserFault({
           code: "cancelled",
@@ -3184,7 +3603,7 @@ export class BrowserService {
       if (pressed) {
         // Release once with its own budget; never leave the button held.
         const cleanup = (method: string, params: JsonObject) =>
-          this.input(binding, method, params, AbortSignal.timeout(2000)).catch(() => {})
+          input(method, params, AbortSignal.timeout(2000)).catch(() => {})
         if (html5 !== undefined)
           await cleanup("Input.dispatchDragEvent", { type: "dragCancel", ...last, data: html5, modifiers })
         await cleanup("Input.dispatchMouseEvent", {
@@ -3213,6 +3632,30 @@ export class BrowserService {
   }
 
   /** Resolve once this session's main frame reports load, or after ten seconds. */
+  /**
+   * Whether a directly reached browser runs headless. Its windows show on no screen, so each agent's tab opens in a
+   * window of its own, in front: there it is visible to its page, which then runs its timers and draws its frames, and
+   * covers nobody's tab. A headless background tab is hidden, and Linux Chromium then held its screenshots for 3 to
+   * over 8 seconds at random, where a tab in its own window answered every one in 18–52 ms.
+   */
+  private headless(browser: string, connection: BrowserConnection, signal: AbortSignal): Promise<boolean> {
+    // The extension reaches the person's own Chrome, and a desk page is the app's own window: neither is headless.
+    const { transport, kind } = this.entry(browser).definition
+    if (transport === "extension" || kind === "desk") return Promise.resolve(false)
+    const known = this.headlessBrowsers.get(connection)
+    if (known) return known
+    const asked = connection.send("Browser.getVersion", {}, signal).then(
+      (version) => browserVersion.safeParse(version).data?.userAgent.includes("HeadlessChrome") ?? false,
+      () => {
+        // Asked again next time: a cancelled read says nothing about the browser.
+        this.headlessBrowsers.delete(connection)
+        return false
+      }
+    )
+    this.headlessBrowsers.set(connection, asked)
+    return asked
+  }
+
   private awaitLoad(binding: Binding, signal: AbortSignal) {
     let settle: ((value: "load" | "timeout") => void) | undefined
     const timer = setTimeout(() => settle?.("timeout"), 10_000)
@@ -3239,11 +3682,11 @@ export class BrowserService {
   }
 
   private async keyPress(
-    binding: Binding,
+    input: SendInput,
     spec: KeySpec,
     modifiers: number,
     signal: AbortSignal,
-    commands?: string[]
+    { commands, sent }: { commands?: string[]; sent?: () => void } = {}
   ): Promise<void> {
     const down: JsonObject = {
       type: spec.text === undefined || commands ? "rawKeyDown" : "keyDown",
@@ -3258,7 +3701,7 @@ export class BrowserService {
       down.unmodifiedText = spec.text
     }
     if (commands) down.commands = commands
-    const release = () => this.input(binding, "Input.dispatchKeyEvent", {
+    const release = () => input("Input.dispatchKeyEvent", {
       type: "keyUp",
       key: spec.key,
       code: spec.code,
@@ -3266,11 +3709,14 @@ export class BrowserService {
       nativeVirtualKeyCode: spec.keyCode,
       modifiers,
     }, AbortSignal.timeout(5000))
+    let pressed = false
     try {
-      await this.input(binding, "Input.dispatchKeyEvent", down, signal)
+      await input("Input.dispatchKeyEvent", down, signal, () => {
+        pressed = true
+        sent?.()
+      })
     } catch (error) {
-      if (error instanceof BrowserFault && error.detail.outcome === "unknown")
-        await release().catch(() => {})
+      if (pressed) await release().catch(() => {})
       throw error
     }
     await release()
@@ -3296,13 +3742,15 @@ export class BrowserService {
     binding: Binding,
     ref: string,
     functionDeclaration: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    guard?: DispatchGuard
   ): Promise<JsonObject> {
     return this.callOnBackendNode(
       binding,
       this.node(binding, ref),
       functionDeclaration,
-      signal
+      signal,
+      guard
     )
   }
 
@@ -3310,7 +3758,8 @@ export class BrowserService {
     binding: Binding,
     backendNodeId: number,
     functionDeclaration: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    guard?: DispatchGuard
   ): Promise<JsonObject> {
     let node: JsonObject
     try {
@@ -3340,7 +3789,8 @@ export class BrowserService {
       "Runtime.callFunctionOn",
       { objectId, returnByValue: true, functionDeclaration },
       signal,
-      binding.sessionId
+      binding.sessionId,
+      guard
     )
     const failure = z
       .object({
@@ -3398,13 +3848,15 @@ export class BrowserService {
     binding: Binding,
     ref: string,
     signal: AbortSignal,
+    guard: DispatchGuard | undefined,
     requireEditable = true
   ): Promise<{ tag: string; length: number; secret?: boolean }> {
     const result = await this.callOnNode(
       binding,
       ref,
       `function(){if(!this.isConnected)throw Error('Element detached: observe again');const tag=this.tagName.toLowerCase();const editable=this.isContentEditable||((tag==='input'||tag==='textarea')&&!this.disabled&&!this.readOnly)||tag==='select';if(${requireEditable}&&!editable)throw Error('Element <'+tag+'> is not editable; choose a text field, textarea, select or contenteditable ref');this.scrollIntoView({block:'center',inline:'center',behavior:'instant'});this.focus();const active=this.getRootNode().activeElement;if(active!==this&&!this.contains(active))throw Error('Element <'+tag+'> did not take focus; click it first or use coordinates');return {tag,length:String(this.value??this.textContent??'').length,secret:tag==='input'&&(this.type==='password'||/password|one-time-code|cc-/.test(this.autocomplete||''))}}`,
-      signal
+      signal,
+      guard && { check: guard.check }
     )
     return editableResult.parse(result).result.value
   }
@@ -3496,6 +3948,8 @@ export class BrowserService {
     released: number
     closed: number
   }> {
+    for (const binding of this.bindings.values())
+      if (binding.owner === owner) binding.revoked.abort()
     this.recordings.stopOwner(owner)
     if (options.finalizeRecordings) await this.recordings.finishOwner(owner)
     let released = 0

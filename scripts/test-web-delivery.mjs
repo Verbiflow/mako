@@ -16,6 +16,7 @@ const socket = join(root, 'host.sock')
 const requests = new Map()
 const streams = new Set()
 let dispatches = 0
+let promptCalls = 0
 let lostReply = false
 let invalidReads = 0
 const host = createServer(async (request, response) => {
@@ -44,6 +45,7 @@ const host = createServer(async (request, response) => {
   }
   let value
   if (channel === 'mako:live-prompt') {
+    promptCalls++
     const [, id, text] = values
     if (!requests.has(id)) {
       dispatches++
@@ -57,9 +59,7 @@ const host = createServer(async (request, response) => {
   response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, value }))
 })
 await new Promise(resolve => host.listen(socket, resolve))
-// The real host's heartbeat (`keep event streams alive`, every 15 s, sped up here): a page whose call dropped replays it
-// only once its stream speaks again. Without one, the lost reply's notice reaching the page before the drop left the
-// stream silent, and the replay gave up after 20 s.
+// Keep the stream active after losing a reply. It must not trigger a second prompt.
 const heartbeat = setInterval(() => { for (const stream of streams) stream.write('\n') }, 200)
 await mkdir(join(root, 'dist'))
 await build({ entryPoints: ['src/dev/web-bridge.ts'], outfile: join(root, 'dist/bridge.js'), bundle: true, format: 'esm', platform: 'browser', define: { 'import.meta.env': '{}' } })
@@ -99,7 +99,10 @@ app.whenReady().then(async()=>{
   const readFailure=await a.executeJavaScript('window.mako.liveSnapshot("invalid-read").then(()=>null,e=>({name:e.name,message:e.message}))');
   assert.match(readFailure.message,/could not read the host response/);
   assert.ok(!/restarting|not confirmed/.test(readFailure.message));
-  await a.executeJavaScript('window.mako.livePrompt("conversation", "browser-first", "First browser message", [])');
+  const uncertain = await a.executeJavaScript('window.mako.livePrompt("conversation", "browser-first", "First browser message", []).then(() => false, error => error.unconfirmed)')
+  assert.equal(uncertain, true)
+  const receipt = await a.executeJavaScript('window.mako.liveSnapshot("conversation")')
+  assert.deepEqual(receipt.requests.map(request => request.id), ['browser-first']);
   await wait(()=>b.executeJavaScript('events.some(e=>e.message==="First browser message")'));
   await b.executeJavaScript('window.mako.livePrompt("conversation", "browser-second", "Second browser message", [])');
   assert.equal((await a.executeJavaScript('window.mako.liveSnapshot("conversation")')).requests.length,2);
@@ -113,7 +116,7 @@ app.whenReady().then(async()=>{
   await wait(()=>b.executeJavaScript('events.some(e=>e.message==="Recover after sender closes")'));
   await wait(()=>b.executeJavaScript('window.outbox.pendingMessages().length===0'));
   console.log('PASS: actual cross-window storage event recovers an abandoned command after sender closes');
-  console.log('PASS: two real Chromium clients share sends/events; lost response replays one ID; cached-page lifecycle reconnects; reload sees shared history');
+  console.log('PASS: two real Chromium clients share sends/events; lost response recovers by receipt; cached-page lifecycle reconnects; reload sees shared history');
  } finally {windows.forEach(w=>{if(!w.isDestroyed())w.destroy()});app.quit();}
 }).catch(error=>{console.error(error);app.exit(1)});
 `)
@@ -128,6 +131,7 @@ try {
   const code = await new Promise(resolve => child.once('exit', resolve))
   clearTimeout(deadline)
   assert.equal(code, 0, output)
+  assert.equal(promptCalls, 4, 'no automatic resend after a lost response')
   assert.equal(dispatches, 4, 'lost response and abandoned tab did not cause duplicate provider dispatches')
   assert.equal(invalidReads, 1, 'Malformed read is not misclassified as a disconnect and replayed')
   await invokeRuntime(socket, 'desktop-fixture', 'mako:live-prompt', ['conversation', 'desktop-next', 'Desktop continues', []])

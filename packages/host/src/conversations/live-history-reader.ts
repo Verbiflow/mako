@@ -1,21 +1,27 @@
 import { randomUUID } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 import type { ThreadPage } from "@mako/sessions"
+import type { SessionPublication } from "../threads/index.js"
+import { publishedWork } from "./fin-window.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import { HISTORY_VIEW_EXPIRED, type LiveHistoryAddress, type LiveHistoryRead, type LiveHistoryChunk, type LiveHistoryCursor } from "../contracts/live-history.js"
-import { HistoryCursorError, HistoryRecords, HistoryVersions, arrayBlocks, historyCapture, historyPage, historyRange, isPartial, type HistoryBlocks, type HistoryValue } from "../contracts/history-pages.js"
+import { HISTORY_READ_EXPIRED, HistoryCursorError, HistoryRecords, HistoryVersions, arrayBlocks, historyCapture, historyPage, historyRange, isPartial, type FinGrant, type HistoryBlocks, type HistoryRequest, type HistoryValue } from "../contracts/history-pages.js"
 import type { ColdJournal } from "./live-journal.js"
 import { nativeHistoryRevision } from "./native-history.js"
-import { cutOffRequests, mergedBaseSteps } from "./stream-merging.js"
+import { coveredAttachments, cutOffRequests, IMAGE_ROWS, mergedBaseSteps } from "./stream-merging.js"
 import { inSlices } from "@mako/sessions/slices"
 import { ContentWeights } from "../contracts/residency.js"
 import type { Entry } from "@mako/sessions/entries"
 import { readOriginal, readStreamOriginal, type EntryOriginal } from "@mako/sessions/record-original"
-import { hostLog } from "../base/host-log.js"
+import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
+import { historyReading, type HistorySource, type ProofMiss, type ViewLoss } from "./owner-history-log.js"
+import { retainedPreview, toolImages } from "./tool-images.js"
+import { writtenMaskVersion, type WrittenMask } from "../base/written-mask.js"
+import { markPrefix, prefixGap, VIEWS_PER_CONVERSATION } from "./peer-history-prefix.js"
 import { pagedOf, pagedWeight } from "./paged-entries.js"
 
-/** A conversation's newest views: the one its windows hold, and ones a read still in flight names. */
-const VIEWS_PER_CONVERSATION = 4
+const NATIVE_CHANGED = "The native history changed since this capture. Open the current conversation before loading earlier messages."
 /** What views keep alive beyond what memory holds of their conversations anyway. */
 const VIEW_BYTES = 128 * 1024 * 1024
 /** How long a read may go without weighing the views again; a capture always does. */
@@ -31,9 +37,80 @@ const SHOWN_MOST = 4
  * A capture a window reads from. `cold`: its blocks are read where the journal lies, a page at a time, under a read
  * transaction the view holds until it's let go (`ColdJournal`); `snapshot.blocks` is then empty.
  */
-interface View { id: string; snapshot: LiveSnapshot; used: number; cold?: ColdJournal }
+interface View {
+  id: string
+  snapshot: LiveSnapshot
+  used: number
+  shownAt?: number
+  cold?: ColdJournal
+  mergedBytes?: number
+  recheck?: ColdView["recheck"]
+  prior?: string[]
+  prefix?: PrefixProof
+  invalidated?: ProofMiss
+}
+
+// A journal mark can outlive its display view. Never pin the snapshot, its
+// native history or a mask through this binding. A collected object cannot
+// match a missing one. Only the owning reader can look up its tokens.
+interface PrefixProof {
+  storageOnly?: boolean
+  mark: ReturnType<typeof markPrefix>
+  token: string
+  scope: string
+  mask: WeakRef<object> | "unmasked"
+  id: string
+  epoch: LiveSnapshot["epoch"]
+  threadId: LiveSnapshot["threadId"]
+  sessionId: LiveSnapshot["sessionId"]
+  harness: LiveSnapshot["session"]["harness"]
+  nativeId: LiveSnapshot["session"]["nativeId"]
+  base: WeakRef<object> | null
+  baseSource?: WeakRef<object>
+  baseCoveredBlocks?: number
+  baseLiveStart?: number
+}
+
+function sameMask(proof: PrefixProof, mask: WrittenMask): boolean {
+  return (proof.mask === "unmasked" ? proof.mask : proof.mask.deref()) === mask
+}
+
+function sameBase(proof: PrefixProof, snapshot: LiveSnapshot): boolean {
+  return (proof.base ? !!snapshot.base && proof.base.deref() === snapshot.base : snapshot.base === null) &&
+    (proof.baseSource ? !!snapshot.baseSource && proof.baseSource.deref() === snapshot.baseSource : snapshot.baseSource === undefined) &&
+    proof.baseCoveredBlocks === snapshot.baseCoveredBlocks && proof.baseLiveStart === snapshot.baseLiveStart
+}
+
+// Storage equivalence only keeps a candidate. The fresh head still has
+// to prove the full span, scope, identity, mask, lifetime and displacement.
+function pagingGap(proof: PrefixProof, snapshot: LiveSnapshot): ProofMiss | undefined {
+  if (!sameBase(proof, snapshot)) return "base"
+  const reason = prefixGap(snapshot, proof.mark, proof.mark.start)
+  if (!reason) proof.storageOnly = true
+  return reason
+}
+
+interface LostView {
+  why: ViewLoss
+  at: number
+  proof?: PrefixProof & { used: number }
+  invalidated?: ProofMiss
+}
+
+/** A parent can gain or lose Fins without another journal write, including while it stays cold. */
+function sameRoster(left: LiveSnapshot, right: LiveSnapshot): boolean {
+  return isDeepStrictEqual(left.nativeAgents, right.nativeAgents) &&
+    isDeepStrictEqual(left.fins, right.fins) && isDeepStrictEqual(left.children, right.children)
+}
 /** Conversation `id` read where its journal lies, when nothing holds it in memory (`LiveConversations.coldView`). */
-export type ColdOpener = () => Promise<{ journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | undefined>
+export interface ColdView {
+  journal: ColdJournal
+  snapshot: LiveSnapshot
+  still(): boolean
+  /** Revalidate the journal and its native record, and take the current roster. */
+  recheck?(): Promise<LiveSnapshot | undefined>
+}
+export type ColdOpener = (passive: boolean) => Promise<ColdView | undefined>
 
 function blocksOf(view: View): HistoryBlocks {
   return view.cold ?? arrayBlocks(view.snapshot.blocks)
@@ -55,10 +132,51 @@ const snapshotIdentity = z.lazy(() => z.object({
 const snapshotContainer = z.lazy(() => z.object({ snapshot: snapshotIdentity.nullable() }))
 const resultArray = z.lazy(() => z.array(z.unknown()))
 
+type OutputOffer = (view: LiveSnapshot, known: string[]) => Promise<LiveHistoryChunk["outputs"]>
+
 /** The journal stays complete. Only display windows and explicitly requested
  * details cross the bridge; every read is pinned to an immutable capture. */
 export class LiveHistoryReader {
+  // Store coordinates only for pages a peer actually saw. An old coordinate never authorizes a read.
+  private readonly imageRows = new Map<string, number>()
+
+  imageRow(id: string, path: string) {
+    return this.imageRows.get(JSON.stringify([id, path]))
+  }
+
+  private rememberImages(id: string, entry: Entry, index: number) {
+    for (const { path } of toolImages(entry)) {
+      const key = JSON.stringify([id, path])
+      this.imageRows.delete(key)
+      this.imageRows.set(key, index)
+      if (this.imageRows.size > IMAGE_ROWS) this.imageRows.delete(this.imageRows.keys().next().value!)
+    }
+  }
+
+  private pageBlocks(view: View): HistoryBlocks {
+    const live = blocksOf(view)
+    if (!hostClient().startsWith("gateway:desktop:")) return live
+    const rows = view.snapshot.base && coveredAttachments(view.snapshot.base)
+    return {
+      length: live.length,
+      at: index => {
+        const entry = live.at(index)
+        if (entry) this.rememberImages(view.id, entry, index)
+        return entry
+      },
+      before: (index, covered) => live.before(index, covered),
+      saved: (entry, index) => {
+        const row = rows?.get(index)
+        if (row === undefined) return entry
+        const preview = retainedPreview(entry, live.at(row))
+        this.rememberImages(view.id, preview, row)
+        return preview
+      },
+    }
+  }
+
   private readonly views = new Map<string, View>()
+  private readonly opening = new Map<string, Promise<ColdView | undefined>>()
   private readonly records = new HistoryRecords()
   private readonly versions = new HistoryVersions()
   private readonly weights = new ContentWeights(pagedWeight)
@@ -69,7 +187,7 @@ export class LiveHistoryReader {
   private readonly held?: (id: string) => LiveSnapshot | undefined
   /** The last cold view of conversation `id`'s journal file `key` was let go (`JournalReclaims.released`). */
   private readonly coldReleased?: (key: string, id: string) => void
-  private readonly gone = new Map<string, { id: string; why: string; at: number }>()
+  private readonly gone = new Map<string, LostView>()
   private pruned = 0
   /** A weighing of the views a capture asked for, still to run (`pruneSoon`). */
   private pruneDue?: ReturnType<typeof setImmediate>
@@ -87,10 +205,19 @@ export class LiveHistoryReader {
    * earlier revisions hold the paged entries too, so what they keep alive is
    * what memory keeps of the conversation, not its whole history again.
    */
-  paged(id: string): void {
+  paged(id: string, unchanged?: LiveSnapshot): void {
     const held = this.held?.(id)
+    const storage = held && held.session.id === id && held === unchanged ? held : undefined
+    this.invalidateProofs(id, "paged", storage)
     for (const view of this.views.values()) {
       if (view.id !== id) continue
+      // A foreground capture of this very revision may have no mark yet.
+      // Only a subsequent authorized passive read can create its first one.
+      const fresh = storage && !view.cold && !view.prior && storage.revision === view.snapshot.revision &&
+        storage.blocks === view.snapshot.blocks && storage.base === view.snapshot.base && storage.baseSource === view.snapshot.baseSource
+      if (view.prefix && storage) view.invalidated = pagingGap(view.prefix, storage)
+      else if (!fresh) view.invalidated ??= "paged"
+      if (view.invalidated) view.prefix = undefined
       if (view.snapshot.blocks !== held?.blocks) swapPaged(view.snapshot.blocks)
       const entries = view.snapshot.base?.entries
       if (entries && entries !== held?.base?.entries) swapPaged(entries)
@@ -102,7 +229,8 @@ export class LiveHistoryReader {
    * written, and a window reading one reads the conversation again, from memory.
    */
   loaded(id: string): void {
-    for (const [token, view] of Array.from(this.views)) if (view.id === id && view.cold) this.letGo(token, view, "its conversation was read in")
+    this.invalidateProofs(id, "loaded")
+    for (const [token, view] of Array.from(this.views)) if (view.id === id && view.cold) this.letGo(token, view, "loaded")
   }
 
   /** Whether a cold view holds journal file `key`, which isn't compacted meanwhile (`JournalReclaims`). */
@@ -119,21 +247,30 @@ export class LiveHistoryReader {
   shown(id: string, now = Date.now()): boolean {
     const latest = new Map<string, number>()
     for (const view of this.views.values())
-      if (!view.cold && now - view.used < SHOWN_MS) latest.set(view.id, Math.max(latest.get(view.id) ?? 0, view.used))
+      if (!view.cold && view.shownAt !== undefined && now - view.shownAt < SHOWN_MS)
+        latest.set(view.id, Math.max(latest.get(view.id) ?? 0, view.shownAt))
     if (!latest.has(id)) return false
     return [...latest].sort((left, right) => right[1] - left[1]).slice(0, SHOWN_MOST).some(([shown]) => shown === id)
   }
 
-  /** What cold views hold: the blocks they've read, about two bytes a character. */
+  /** A cold view holds the blocks it paged and, for a passive merge, the resulting history. */
   coldBytes(): number {
-    let chars = 0
-    for (const view of this.views.values()) chars += view.cold?.chars ?? 0
-    return chars * 2
+    let bytes = 0
+    for (const view of this.views.values()) {
+      if (!view.cold) continue
+      bytes += view.cold.chars * 2
+      if (view.snapshot.baseLiveStart !== undefined && view.snapshot.base) {
+        view.mergedBytes ??= this.weights.of(view.snapshot)
+        bytes += view.mergedBytes
+      }
+    }
+    return bytes
   }
 
   /** Conversation `id` was let go: its views go with it, and a window reading one reads the conversation again. */
   released(id: string): void {
-    for (const [token, view] of Array.from(this.views)) if (view.id === id) this.letGo(token, view, "its conversation was let go")
+    this.invalidateProofs(id, "released")
+    for (const [token, view] of Array.from(this.views)) if (view.id === id) this.letGo(token, view, "released")
   }
 
   /** The captures this reader holds of conversation `id`, newest last: what its views keep alive, for a diagnostic. */
@@ -165,83 +302,222 @@ export class LiveHistoryReader {
     return this.capture(snapshot) as Result
   }
 
-  capture(snapshot: LiveSnapshot, from?: LiveHistoryCursor, cold?: ColdJournal): LiveSnapshot {
+  capture(snapshot: LiveSnapshot, from?: LiveHistoryCursor, opened?: ColdView, passive = false): LiveSnapshot {
     const held = [...this.views].find(([, view]) => view.id === snapshot.session.id &&
       view.snapshot.epoch === snapshot.epoch && view.snapshot.revision === snapshot.revision)
-    const token = held?.[0] ?? randomUUID()
+    let token = held?.[0] ?? randomUUID()
     let view: View
     if (held) {
       // A view of the same revision is read on; the journal opened for this one isn't needed.
-      cold?.close()
-      this.touchView(held[0], held[1])
       view = held[1]
+      if (opened && view.cold !== opened.journal) opened.journal.close()
+      if (!sameRoster(view.snapshot, snapshot)) {
+        // A second reader can still ask with the previous token. Keep its cursors valid, but only
+        // the new token can confirm this roster. All readers share one pinned history and journal.
+        const aliases = [token, ...view.prior ?? []]
+        if (aliases.length === VIEWS_PER_CONVERSATION) this.rememberLoss(aliases.pop()!, "roster-replaced")
+        view.prior = aliases
+        this.views.delete(token)
+        token = randomUUID()
+        view.snapshot = { ...view.snapshot, nativeAgents: snapshot.nativeAgents, fins: snapshot.fins, children: snapshot.children }
+      }
     } else {
-      view = { id: snapshot.session.id, snapshot, used: Date.now(), ...cold && { cold } }
-      this.views.set(token, view)
+      view = { id: snapshot.session.id, snapshot, used: Date.now(), ...opened && { cold: opened.journal, recheck: opened.recheck } }
     }
+    this.touchView(token, view, passive)
     this.pruneSoon()
-    return historyCapture(token, view.snapshot, this.versions, from, blocksOf(view))
+    return historyCapture(token, view.snapshot, this.versions, from, this.pageBlocks(view))
   }
 
-  async read(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener): Promise<LiveHistoryChunk> {
-    try { return await this.readValue(id, input, snapshot, coldOpen) }
-    catch (error) {
-      if (error instanceof HistoryCursorError) hostLog("history", "a read named a cursor outside its retained view", {
-        conversation: id, kind: input.kind, ...error.facts,
-      })
+  async read(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, offer?: OutputOffer, published?: SessionPublication, grant?: FinGrant, scope?: string): Promise<LiveHistoryChunk> {
+    const remote = hostClient().startsWith(GATEWAY_CLIENT)
+    const started = performance.now()
+    const path: HistorySource = {}
+    try {
+      const { frame, value } = await this.records.read(id, input, remote,
+        request => this.readValue(id, request, snapshot, coldOpen, published, path), grant)
+      let prefix: Pick<LiveHistoryChunk, "prefix" | "shift"> | undefined
+      if (input.kind === "snapshot" && input.passive === "peer" && input.prefix) {
+        if (scope && !input.via && !input.from && !input.outputs && !input.ifCurrent && frame.next === null && frame.data &&
+            value && "session" in value && "blocks" in value) {
+          prefix = this.prefix(scope, input.prefix, value, path)
+        } else if (input.prefix !== true) path.proofMiss = !scope ? "scope" : frame.next !== null ? "multipart" : "ineligible"
+      }
+      if (remote && input.kind !== "part") {
+        const page = value && "blocks" in value ? value : undefined
+        const empty = !frame.data.length || value === null
+        historyReading(this, input, started, {
+          stage: "owner.read", ...path, outcome: empty ? "empty" : "ready",
+          reason: !frame.data.length ? "page-limit" : value === null ? "absent" : value === undefined ? "roster-only" :
+            value && "kind" in value && value.kind === "unchanged" ? "unchanged" : frame.next === null ? "single" : "multipart",
+          items: page ? page.blocks.length + (page.base?.entries.length ?? 0) : undefined,
+        })
+      }
+      if (prefix) return { ...frame, ...prefix }
+      if (offer && input.kind === "snapshot" && input.outputs && frame.next === null && frame.data.length && frame.data.length <= 128 * 1024 &&
+          value && "session" in value && "blocks" in value) {
+        // Optional copies can never turn a successful history read into an error.
+        const outputs = await offer(value, input.outputs === true ? [] : input.outputs).catch(() => undefined)
+        if (outputs?.length) return { ...frame, outputs }
+      }
+      return frame
+    } catch (error) {
+      const message = error instanceof Error ? error.message : undefined
+      if (message === HISTORY_VIEW_EXPIRED && "token" in input) {
+        const gone = this.gone.get(input.token)
+        historyReading(this, input, started, {
+          stage: "owner.read", outcome: "expired",
+          reason: this.views.has(input.token) ? "wrong-view" : gone?.why ?? "unknown-view",
+          goneMs: gone && Math.max(0, Date.now() - gone.at),
+        })
+      } else if (remote || error instanceof HistoryCursorError) {
+        historyReading(this, input, started, {
+          stage: "owner.read", source: path.source, outcome: message === HISTORY_READ_EXPIRED ? "expired" : "failed",
+          reason: error instanceof HistoryCursorError ? error.facts.reason : message === HISTORY_READ_EXPIRED ? "record" :
+            message === "Other history reads are still finishing. Try this read again shortly." ? "busy" :
+            message === NATIVE_CHANGED ? "native-changed" : "read",
+        })
+      }
       throw error
     }
   }
 
-  private async readValue(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener): Promise<LiveHistoryChunk> {
+  // Only resident live blocks below the fresh head are covered. Native pages
+  // can change independently and a cold reader has no journal change markers.
+  private prefix(scope: string, asked: string | true, head: LiveSnapshot, path: HistorySource): Pick<LiveHistoryChunk, "prefix" | "shift"> | undefined {
+    const miss = (why: ProofMiss) => {
+      if (asked !== true) path.proofMiss = why
+      return undefined
+    }
+    const mask = writtenMaskVersion()
+    const history = head.history
+    if (!mask) return miss("mask")
+    if (!history?.before || !head.epoch || history.blockStart <= (head.baseCoveredBlocks ?? 0)) return miss("boundary")
+    const { token, blockStart } = history
+    const view = this.views.get(token)
+    if (!view || view.id !== head.session.id || view.snapshot.revision !== head.revision) return miss("current")
+    if (view.cold) return miss("cold")
+    if (view.invalidated) return miss(view.invalidated)
+    const snapshot = view.snapshot
+    const mark = markPrefix(snapshot, blockStart)
+    view.prefix ??= {
+      mark, scope, token, mask: mask === "unmasked" ? mask : new WeakRef(mask),
+      id: view.id, epoch: snapshot.epoch, threadId: snapshot.threadId, sessionId: snapshot.sessionId,
+      harness: snapshot.session.harness, nativeId: snapshot.session.nativeId,
+      base: snapshot.base && new WeakRef(snapshot.base), baseSource: snapshot.baseSource && new WeakRef(snapshot.baseSource),
+      baseCoveredBlocks: snapshot.baseCoveredBlocks, baseLiveStart: snapshot.baseLiveStart,
+    }
+    const proof = view.prefix
+    if (mark.uncertain) return miss("paged")
+    if (!sameMask(proof, mask)) return miss("mask")
+    if (proof.scope !== scope) return miss("scope")
+    if (proof.token !== token) return miss("roster-replaced")
+    if (proof.mark !== mark) return miss("mark-lost")
+    if (!sameBase(proof, snapshot)) return miss("base")
+    const fresh = { prefix: { token } }
+    if (asked === true || asked === token) return fresh
+    const gap = (why: ProofMiss) => {
+      path.proofMiss = why
+      return fresh
+    }
+    const prior = this.views.get(asked)
+    const loss = prior ? undefined : this.gone.get(asked)
+    const old = prior?.prefix ?? loss?.proof
+    if (!old) return gap(prior?.invalidated ?? loss?.invalidated ?? loss?.why ?? "missing")
+    if (old.token !== asked) return gap("roster-replaced")
+    if (old.scope !== scope) return gap("scope")
+    if (!sameMask(old, mask)) return gap("mask")
+    const used = prior?.used ?? loss?.proof?.used
+    if (used === undefined || Date.now() - used > IDLE_MS) return gap("idle")
+    if (old.id !== view.id || old.epoch !== snapshot.epoch || old.threadId !== snapshot.threadId ||
+        old.sessionId !== snapshot.sessionId || old.harness !== snapshot.session.harness ||
+        old.nativeId !== snapshot.session.nativeId) return gap("identity")
+    if (old.mark.born >= snapshot.revision) return gap("revision")
+    if (!sameBase(old, snapshot) || (prior && !sameBase(old, prior.snapshot))) return gap("base")
+    const reason = prefixGap(snapshot, old.mark, blockStart)
+    if (reason) return gap(reason)
+    if (loss) path.proofFrom = loss.why
+    if (old.storageOnly) path.storageOnly = true
+    const count = blockStart - old.mark.start
+    // Never give a fixed-boundary reader a shifted proof.
+    return count ? { shift: [asked, count] } : { prefix: { token, prior: asked } }
+  }
+
+  /** Opening and paging a long journal each take a few tens of milliseconds. Give each a turn of its own. */
+  private async openCold(open: ColdOpener, passive: boolean): Promise<ColdView | undefined> {
+    const cold = await open(passive)
+    if (cold) await new Promise((resolve) => setImmediate(resolve))
+    return cold
+  }
+
+  /** Concurrent passive looks share just the opening. Each caller still projects its own grant and page. */
+  private openPassive(id: string, open: ColdOpener): Promise<ColdView | undefined> {
+    const running = this.opening.get(id)
+    if (running) return running
+    const work = this.openCold(open, true).finally(() => this.opening.delete(id))
+    this.opening.set(id, work)
+    return work
+  }
+
+  private async readValue(id: string, input: HistoryRequest, snapshot: () => Promise<LiveSnapshot | null>, coldOpen: ColdOpener | undefined, published: SessionPublication | undefined, path: HistorySource): Promise<HistoryValue> {
     if (this.pruneDue) this.prunePending()
     else if (Date.now() - this.pruned > PRUNE_MS) this.pruneViews()
-    this.records.prune()
-    if (input.kind === "part") return this.records.part(id, input.record, input.offset)
-    if (this.records.busy())
-      throw new Error("Other history reads are still finishing. Try this read again shortly.")
     let value: HistoryValue | undefined
     if (input.kind === "snapshot") {
       // One nothing holds in memory is read where its journal lies, and isn't read in for a window to look at it.
-      let cold = await coldOpen?.()
-      // Opening it and paging it are each a few tens of milliseconds on a long one: on turns of their own.
-      if (cold) await new Promise((resolve) => setImmediate(resolve))
+      const prior = input.passive && coldOpen ? [...this.views.values()].find(view => view.id === id && view.recheck) : undefined
+      // A failed proof needs the regular refresh, which retires the old transaction before a new revision is shown.
+      let checked: LiveSnapshot | undefined
+      let cold: ColdView | undefined
+      if (prior) {
+        const fresh = await prior.recheck?.()
+        if (prior.cold?.current() && fresh && fresh.threadId === prior.snapshot.threadId && fresh.sessionId === prior.snapshot.sessionId &&
+            isDeepStrictEqual(fresh.parent, prior.snapshot.parent)) checked = fresh
+      } else if (coldOpen) {
+        cold = await (input.passive ? this.openPassive(id, coldOpen) : this.openCold(coldOpen, false))
+      }
       // Read in meanwhile (its `loaded` came before this view was held): a view must not pin a journal a host writes.
       if (cold && !cold.still()) {
         cold.journal.close()
         cold = undefined
       }
-      const captured = cold?.snapshot ?? await snapshot()
+      path.source = checked ? "rechecked" : cold ? "cold" : "resident"
+      const captured = checked ?? cold?.snapshot ?? await snapshot()
       if (!captured) value = null
       else {
         const held = input.ifCurrent && this.views.get(input.ifCurrent.token)
         if (held?.id === id && input.epoch !== undefined && held.snapshot.epoch === input.epoch && captured.epoch === input.epoch &&
-            captured.revision === input.ifCurrent?.revision) {
-          cold?.journal.close()
-          this.touchView(input.ifCurrent.token, held)
+            held.snapshot.revision === captured.revision && captured.revision === input.ifCurrent?.revision &&
+            sameRoster(held.snapshot, captured)) {
+          if (cold && held.cold !== cold.journal) cold.journal.close()
+          this.touchView(input.ifCurrent.token, held, !!input.passive)
           value = { kind: "unchanged", token: input.ifCurrent.token, revision: captured.revision, epoch: captured.epoch }
-        } else value = this.capture(captured, input.epoch !== undefined && input.epoch === captured.epoch ? input.from : undefined, cold?.journal)
+        } else value = this.capture(captured, input.epoch !== undefined && input.epoch === captured.epoch ? input.from : undefined, cold, !!input.passive)
       }
     } else {
-      const view = this.views.get(input.token)
-      if (!view || view.id !== id) throw this.expired(id, input.token, view)
-      this.touchView(input.token, view)
+      const current = this.views.get(input.token)
+      const prior = current ? undefined : [...this.views].find(([, view]) => view.id === id && view.prior?.includes(input.token))
+      const view = current ?? prior?.[1]
+      if (!view || view.id !== id) throw new Error(HISTORY_VIEW_EXPIRED)
+      path.source = prior ? "prior-roster" : "retained"
+      this.touchView(prior?.[0] ?? input.token, view, input.kind === "earlier" && !!input.passive)
       if (input.kind === "earlier" || input.kind === "range") {
         const before = input.kind === "earlier" ? input.before : input.to
         const base = view.snapshot.base
         if (base?.hasEarlier && before.base === base.start && before.blocks === (view.snapshot.baseCoveredBlocks ?? 0)) {
+          path.source = "native"
           const earlier = await this.nativePage?.(base.ref.path, base.start)
           if (!earlier || earlier.start + earlier.entries.length !== base.start ||
               nativeHistoryRevision(earlier) !== nativeHistoryRevision(base))
-            throw new Error("The native history changed since this capture. Open the current conversation before loading earlier messages.")
+            throw new Error(NATIVE_CHANGED)
           const { blocks, baseCoveredBlocks, baseLiveStart, requests } = view.snapshot
           const merged = await inSlices(mergedBaseSteps({ ...base, entries: [...earlier.entries, ...base.entries], start: earlier.start, hasEarlier: earlier.hasEarlier },
             blocks, baseCoveredBlocks ?? 0, baseLiveStart, { cutOff: cutOffRequests(requests) }))
           // Another read of this page may have prepended it meanwhile.
           if (view.snapshot.base === base) view.snapshot = { ...view.snapshot, base: merged.base }
         }
-        value = input.kind === "range" ? historyRange(input.token, view.snapshot, input.from, input.to, this.versions, blocksOf(view))
-          : historyPage(input.token, view.snapshot, input.before, this.versions, blocksOf(view))
+        value = input.kind === "range" ? historyRange(input.token, view.snapshot, input.from, input.to, this.versions, this.pageBlocks(view))
+          : historyPage(input.token, view.snapshot, input.before, this.versions, this.pageBlocks(view))
       }
       else if (input.kind === "original") value = await this.original(view.snapshot, blocksOf(view), input.at)
       else if (input.at.kind === "live") {
@@ -266,7 +542,10 @@ export class LiveHistoryReader {
       }
       if (value === undefined) throw new Error("That retained history item is unavailable.")
     }
-    return this.records.open(id, value)
+    // Filter after capture. Local and remote readers can hold the same pinned view.
+    if (published && input.kind === "snapshot" && value && "session" in value && "blocks" in value)
+      value = publishedWork(value, published)
+    return value
   }
 
   /**
@@ -321,10 +600,10 @@ export class LiveHistoryReader {
       const held = count === 0 ? this.held?.(view.id) : undefined
       if (held) this.weights.share(held, shared)
       const weight = this.weights.of(view.snapshot, shared) + (view.cold ? view.cold.chars * 2 : 0)
-      const why = count >= VIEWS_PER_CONVERSATION ? "newer views of its conversation"
+      const why = count >= VIEWS_PER_CONVERSATION ? "replaced"
         : first || held ? undefined
-        : now - view.used > IDLE_MS ? "unused for ten minutes"
-        : bytes + weight > VIEW_BYTES ? "views past their memory budget" : undefined
+        : now - view.used > IDLE_MS ? "idle"
+        : bytes + weight > VIEW_BYTES ? "memory" : undefined
       first = false
       if (why) this.letGo(key, view, why)
       else {
@@ -335,29 +614,39 @@ export class LiveHistoryReader {
     }
   }
 
-  private letGo(token: string, view: View, why: string): void {
+  private letGo(token: string, view: View, why: ViewLoss): void {
     this.views.delete(token)
     if (view.cold) {
       view.cold.close()
       if (!this.holds(view.cold.key)) this.coldReleased?.(view.cold.key, view.id)
     }
-    this.gone.set(token, { id: view.id, why, at: Date.now() })
+    for (const alias of view.prior ?? []) this.rememberLoss(alias, why)
+    this.rememberLoss(token, why, view)
+  }
+
+  private invalidateProofs(id: string, reason: "paged" | "loaded" | "released", storage?: LiveSnapshot): void {
+    for (const loss of this.gone.values()) {
+      if (loss.proof?.id !== id) continue
+      loss.invalidated = storage ? pagingGap(loss.proof, storage) : reason
+      if (loss.invalidated) loss.proof = undefined
+    }
+  }
+
+  // Reuse the bounded loss index. Only display pressure may leave a proof,
+  // never an alias or a cursor that could read the discarded snapshot.
+  private rememberLoss(token: string, why: ViewLoss, view?: View): void {
+    const loss: LostView = { why, at: Date.now(), invalidated: view?.invalidated }
+    if ((why === "memory" || why === "replaced") && view && !view.cold && view.prefix &&
+        view.prefix.token === token && loss.at - view.used <= IDLE_MS && sameBase(view.prefix, view.snapshot))
+      loss.proof = { ...view.prefix, used: view.used }
+    this.gone.set(token, loss)
     if (this.gone.size > GONE_KEPT) this.gone.delete(this.gone.keys().next().value!)
   }
 
-  /** A read naming a view this host doesn't hold, said with why it went so a window that keeps asking is traceable. */
-  private expired(id: string, token: string, view: View | undefined): Error {
-    const gone = this.gone.get(token)
-    hostLog("history", "a read named a view this host doesn't hold", {
-      conversation: id,
-      why: view ? "it belongs to another conversation" : gone ? gone.why : "never held here: a host that started since, or another host",
-      ...gone && { goneMs: Date.now() - gone.at },
-    })
-    return new Error(HISTORY_VIEW_EXPIRED)
-  }
-
-  private touchView(token: string, view: View): void {
+  private touchView(token: string, view: View, passive: boolean): void {
     view.used = Date.now()
+    // Backfill uses the same capture, but cannot pin it as a window or displace one.
+    if (!passive) view.shownAt = view.used
     this.views.delete(token)
     this.views.set(token, view)
   }

@@ -15,6 +15,9 @@
 //   mako-video window <xid> [options]   one window, by its X id
 //   mako-video portal [options]         what the person shares through the ScreenCast portal (Wayland)
 //   mako-video frames [options]         the pictures on its input
+//   mako-video draw [options]           the pictures on its input as `frames` takes them, each written out as raw RGB
+//                                       instead of encoded (u32 length, u16 width, u16 height, u32 sequence, then the
+//                                       bytes): what a recording's composed pictures look like, for checks
 //   mako-video poster <out.jpg> [--box WxH] [--picture first|last]
 //                                       the first picture of the H.264 on its input ('V' units), as a JPEG that
 //                                       fits the box: a video's poster, with no FFmpeg; exits 0 once it is written.
@@ -30,7 +33,7 @@
 //            --still screenshot (a compositor that sends a frame only on damage, wlroots': when no buffer comes within
 //            400 ms of connecting, the Screenshot portal's picture of the screen is the first frame, so a view or a
 //            recording opened on a still screen isn't blank; `screenshot-always` takes it whatever came, to check it)
-//   `mako-video features` prints what this build captures, as JSON.
+//   `mako-video features` prints what this build captures and composes, as JSON.
 //
 // stdout: each unit as a 4-byte big-endian length, then a ControlVideoPacket (packages/control-runtime/src/contracts/
 // control-video.ts): version 1, the kind, the picture's size, the avcC on a key unit, the source frame's sequence
@@ -39,8 +42,11 @@
 //   'K' (0)    the next unit is a key frame, of the picture shown now if nothing changes
 //   'B' (4)    the viewers' box: u16 width, u16 height; 0 0 for the source's own size
 //   'R' (4)    the bitrate, u32 bits a second
-//   'F' (13+)  a picture (frames only): u8 format (0 JPEG, 1 RGB, 2 RGBA), u32 sequence, f64 capture time in ms since
-//              1970, then for RGB and RGBA u16 width and u16 height, then the bytes
+//   'F' (13+)  a picture (frames and draw): u8 format (0 JPEG, 1 RGB, 2 RGBA), u32 sequence, f64 capture time in ms
+//              since 1970, then for RGB and RGBA u16 width and u16 height, then the bytes. Format 3 is a recording's
+//              picture to compose from its screencast's JPEG and the sprites it was given, format 4 the last picture
+//              again at a later time (native/video-composite/composite.h)
+//   'S', 'X'   frames and draw: a sprite for composed pictures kept, and let go (composite.h)
 //   'V' (3+)   composite only: one unit of the video underneath, u16 avcC length, the avcC (a key unit's), then the
 //              unit as length-prefixed NAL units, as a ControlVideoPacket carries them
 // The end of stdin ends it. A source that went away ends it with "ended: <why>" on stderr; the last line on stderr is
@@ -67,6 +73,8 @@
 #include <libyuv.h>
 #include <turbojpeg.h>
 #include <wels/codec_api.h>
+
+#include "composite.h"
 
 #ifdef MAKO_PORTAL
 #include <fcntl.h>
@@ -103,7 +111,7 @@ static int compare(const void *a, const void *b) {
 // ---- options and state ----------------------------------------------------------------------------------------
 
 static struct {
-  enum { DISPLAY_SOURCE, WINDOW_SOURCE, FRAMES_SOURCE, PORTAL_SOURCE, COMPOSITE_SOURCE, POSTER_SOURCE } source;
+  enum { DISPLAY_SOURCE, WINDOW_SOURCE, FRAMES_SOURCE, DRAW_SOURCE, PORTAL_SOURCE, COMPOSITE_SOURCE, POSTER_SOURCE } source;
   const char *poster;
   int poster_last;
   Window window;
@@ -407,6 +415,15 @@ static int encode_again(void) {
   size_t plane = (size_t)encoded_width * encoded_height;
   force_key = 1;
   return encode(yuv, yuv + plane, yuv + plane + plane / 4, last_sequence, last_captured_at);
+}
+
+/** The kept picture again at a later time, as any other picture: a recording's slot in which nothing changed. */
+static int encode_repeat(uint32_t sequence, double captured_at) {
+  if (!have_picture || !encoder) return 0;
+  size_t plane = (size_t)encoded_width * encoded_height;
+  last_sequence = sequence;
+  last_captured_at = captured_at;
+  return encode(yuv, yuv + plane, yuv + plane + plane / 4, sequence, captured_at);
 }
 
 // ---- X11 capture --------------------------------------------------------------------------------------------
@@ -982,14 +999,113 @@ static tjhandle jpeg;
 static uint8_t *decoded;
 static size_t decoded_capacity;
 
+/** A protocol error: the helper ends, saying why. */
+static int refuse(const char *why) {
+  ended = why;
+  return -1;
+}
+
+// ---- pictures written out (draw) ----------------------------------------------------------------------------------
+
+/** The last picture written, its length before it, for a draw's "again". */
+static uint8_t *drawn;
+static size_t drawn_capacity, drawn_length;
+
+/** A BGRA picture as raw RGB on the output, instead of encoded: u32 length, u16 width, u16 height, u32 sequence. */
+static int draw_argb(const uint8_t *argb, int stride, int width, int height, uint32_t sequence) {
+  size_t bytes = (size_t)width * height * 3;
+  drawn_length = 12 + bytes;
+  if (drawn_capacity < drawn_length) drawn = realloc(drawn, drawn_capacity = drawn_length);
+  put32(drawn, 8 + bytes);
+  put16(drawn + 4, width);
+  put16(drawn + 6, height);
+  put32(drawn + 8, sequence);
+  // libyuv's "RAW" is R,G,B bytes.
+  ARGBToRAW(argb, stride, drawn + 12, width * 3, width, height);
+  stats.frames++;
+  stats.bytes += drawn_length;
+  return write_all(drawn, drawn_length);
+}
+
+/** The last picture written again, at a later sequence. */
+static int draw_again(uint32_t sequence) {
+  if (!drawn_length) return 0;
+  put32(drawn + 8, sequence);
+  stats.frames++;
+  stats.bytes += drawn_length;
+  return write_all(drawn, drawn_length);
+}
+
+/** A decoded picture, encoded, or in draw mode written out at the size the encoder would take it. */
+static int take_argb(const uint8_t *argb, int stride, int width, int height, uint32_t sequence, double captured_at) {
+  if (options.source != DRAW_SOURCE) return encode_argb(argb, stride, width, height, sequence, captured_at);
+  int out_width, out_height;
+  fit(width, height, &out_width, &out_height);
+  if (out_width == width && out_height == height) return draw_argb(argb, stride, width, height, sequence);
+  size_t size = (size_t)out_width * out_height * 4;
+  if (scaled_capacity < size) scaled_argb = realloc(scaled_argb, scaled_capacity = size);
+  ARGBScale(argb, stride, width, height, scaled_argb, out_width * 4, out_width, out_height, kFilterBox);
+  return draw_argb(scaled_argb, out_width * 4, out_width, out_height, sequence);
+}
+
+// ---- a recording's composed pictures (composite.h) ----------------------------------------------------------------
+
+/** The last page picture decoded, B,G,R,A: a picture without a JPEG composes it again. */
+static uint8_t *page;
+static size_t page_capacity;
+static int page_width, page_height;
+/** The composed picture, B,G,R,A at the picture's size. */
+static uint8_t *canvas;
+static size_t canvas_capacity;
+
+/**
+ * A format 3 picture: its JPEG (if it has one) decoded as sharp decodes it, laid out and blended with its sprites,
+ * then encoded, or written out in draw mode at its own size. The decode is libjpeg-turbo's default, its accurate
+ * integer inverse DCT and "fancy" upsampling, which is what sharp's libvips asks of the same library: live video's
+ * faster DCT would round the page's pixels apart from the TypeScript path's.
+ */
+static int composed(const uint8_t *body, uint32_t length) {
+  mv_picture picture;
+  if (mv_picture_read(body, length, &picture)) return refuse("A composed picture was malformed");
+  double started = now_ms();
+  if (picture.jpeg_length) {
+    int width, height, subsampling, colorspace;
+    if (!jpeg) jpeg = tjInitDecompress();
+    if (tjDecompressHeader3(jpeg, picture.jpeg, picture.jpeg_length, &width, &height, &subsampling, &colorspace)) return 0;
+    if (width < 1 || height < 1 || width > 16384 || height > 16384) return 0;
+    size_t size = (size_t)width * height * 4;
+    if (page_capacity < size) page = realloc(page, page_capacity = size);
+    // Not kept when it fails to decode: the next picture without a JPEG would compose a half-written page.
+    if (tjDecompress2(jpeg, picture.jpeg, picture.jpeg_length, page, width, width * 4, height, TJPF_BGRA, 0)) {
+      page_width = page_height = 0;
+      return 0;
+    }
+    page_width = width;
+    page_height = height;
+  }
+  if (!page_width) return 0;
+  size_t size = (size_t)picture.width * picture.height * 4;
+  if (canvas_capacity < size) canvas = realloc(canvas, canvas_capacity = size);
+  if (mv_compose(&picture, page, page_width, page_height, (size_t)page_width * 4, canvas, (size_t)picture.width * 4))
+    return refuse("A composed picture named a sprite it wasn't given, or a size past the limits");
+  if (stats.frames < SAMPLES) stats.capture[stats.frames] = now_ms() - started;
+  if (options.source == DRAW_SOURCE) return draw_argb(canvas, picture.width * 4, picture.width, picture.height, picture.sequence);
+  return encode_argb(canvas, picture.width * 4, picture.width, picture.height, picture.sequence, picture.captured_at);
+}
+
 static int picture(const uint8_t *body, uint32_t length) {
-  if (length < 13) return -1;
+  if (length < 13) return refuse("A picture's header was cut short");
   int format = body[0];
+  if (format == 3) return composed(body, length);
   uint32_t frame_sequence = get32(body + 1);
   uint64_t bits = 0;
   for (int i = 0; i < 8; i++) bits = bits << 8 | body[5 + i];
   double captured_at;
   memcpy(&captured_at, &bits, 8);
+  if (format == 4) {
+    if (length != 13) return refuse("A repeated picture's command was malformed");
+    return options.source == DRAW_SOURCE ? draw_again(frame_sequence) : encode_repeat(frame_sequence, captured_at);
+  }
   body += 13;
   length -= 13;
   double started = now_ms();
@@ -1016,10 +1132,10 @@ static int picture(const uint8_t *body, uint32_t length) {
     if (format == 1) RAWToARGB(body, width * 3, decoded, width * 4, width, height);
     else ABGRToARGB(body, width * 4, decoded, width * 4, width, height);
   } else {
-    return -1;
+    return refuse("Unknown picture format");
   }
   if (stats.frames < SAMPLES) stats.capture[stats.frames] = now_ms() - started;
-  return encode_argb(decoded, width * 4, width, height, frame_sequence, captured_at);
+  return take_argb(decoded, width * 4, width, height, frame_sequence, captured_at);
 }
 
 // ---- composite: decode the video underneath, draw the pictures over it --------------------------------------------
@@ -1158,14 +1274,18 @@ static int commands(void) {
 #ifdef MAKO_PORTAL
           result = encode_portal_frame();
 #endif
-        } else if (options.source != FRAMES_SOURCE) {
+        } else if (options.source != FRAMES_SOURCE && options.source != DRAW_SOURCE) {
           result = capture_and_encode();
         }
       }
     } else if (type == 'R' && length == 4) {
       set_bitrate(get32(body));
-    } else if (type == 'F' && options.source == FRAMES_SOURCE) {
+    } else if (type == 'F' && (options.source == FRAMES_SOURCE || options.source == DRAW_SOURCE)) {
       result = picture(body, length);
+    } else if (type == 'S' && (options.source == FRAMES_SOURCE || options.source == DRAW_SOURCE)) {
+      if (mv_sprite_put(body, length)) result = refuse("A sprite was malformed or past the limits");
+    } else if (type == 'X' && (options.source == FRAMES_SOURCE || options.source == DRAW_SOURCE)) {
+      if (mv_sprite_release(body, length)) result = refuse("A sprite release was malformed");
     } else if (type == 'F' && options.source == COMPOSITE_SOURCE) {
       result = composite(body, length);
     } else if (type == 'V' && options.source == COMPOSITE_SOURCE) {
@@ -1216,7 +1336,7 @@ static void summary(void) {
 }
 
 static int usage(void) {
-  fprintf(stderr, "usage: mako-video display|window <xid>|portal|frames|composite|poster <out.jpg>|features [--fps N] [--bitrate BPS] [--box WxH] [--keyint N] [--quality Q] [--threads N] [--content screen|camera] [--types monitor|window|any] [--restore FILE] [--consent-ms N] [--picture first|last]\n");
+  fprintf(stderr, "usage: mako-video display|window <xid>|portal|frames|draw|composite|poster <out.jpg>|features [--fps N] [--bitrate BPS] [--box WxH] [--keyint N] [--quality Q] [--threads N] [--content screen|camera] [--types monitor|window|any] [--restore FILE] [--consent-ms N] [--picture first|last]\n");
   return 64;
 }
 
@@ -1225,15 +1345,16 @@ int main(int argc, char **argv) {
   int arg = 2;
   if (!strcmp(argv[1], "features")) {
 #ifdef MAKO_PORTAL
-    puts("{\"x11\":true,\"portal\":true}");
+    printf("{\"x11\":true,\"portal\":true,\"composite\":%d,\"reduce\":%d}\n", MV_COMPOSITE_VERSION, MV_COMPOSITE_REDUCE);
 #else
-    puts("{\"x11\":true,\"portal\":false}");
+    printf("{\"x11\":true,\"portal\":false,\"composite\":%d,\"reduce\":%d}\n", MV_COMPOSITE_VERSION, MV_COMPOSITE_REDUCE);
 #endif
     return 0;
   }
   if (!strcmp(argv[1], "display")) options.source = DISPLAY_SOURCE;
   else if (!strcmp(argv[1], "portal")) options.source = PORTAL_SOURCE;
   else if (!strcmp(argv[1], "frames")) options.source = FRAMES_SOURCE;
+  else if (!strcmp(argv[1], "draw")) options.source = DRAW_SOURCE;
   else if (!strcmp(argv[1], "composite")) options.source = COMPOSITE_SOURCE;
   else if (!strcmp(argv[1], "poster") && argc > 2) {
     options.source = POSTER_SOURCE;
@@ -1282,7 +1403,8 @@ int main(int argc, char **argv) {
     fprintf(stderr, "mako-video: this build has no ScreenCast portal capture (built without GIO and PipeWire)\n");
     return 69;
 #endif
-  } else if (options.source != FRAMES_SOURCE && options.source != COMPOSITE_SOURCE && options.source != POSTER_SOURCE) {
+  } else if (options.source != FRAMES_SOURCE && options.source != DRAW_SOURCE && options.source != COMPOSITE_SOURCE &&
+             options.source != POSTER_SOURCE) {
     display = XOpenDisplay(NULL);
     if (!display) {
       fprintf(stderr, "mako-video: no X display to capture ($DISPLAY)\n");

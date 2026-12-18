@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { mock } from "node:test"
 import { KeptResults } from "../src/lib/kept-results"
-import { HighlightCache, type CodeLines } from "../src/lib/highlight-client"
+import { blockTokenizer, highlightCode } from "../src/lib/highlight-code"
+import { HighlightCache, streamHighlights, type CodeLines } from "../src/lib/highlight-client"
 import { diffLines, keptLines, writtenLines } from "../src/lib/tool-diff"
 import { keptEntries } from "../src/lib/kept-entries"
 import { drawnProse, replyProse, responseSections } from "../src/lib/exchanges"
@@ -67,6 +68,107 @@ import { rowChecker } from "../src/components/transcript/row-check"
   assert.equal(asked.length, 1, "A block mounting again doesn't ask the worker")
   assert.equal(frames.length, 0, "nor wait for a frame")
   assert.equal(cache.get("const a = 1", "js"), undefined, "The same source in another language is another block")
+}
+
+// The worker receives only newly finished lines. A fresh parse of the whole block is the colour oracle.
+{
+  const code = Array.from({ length: 180 }, (_, i) => [
+    "/** Read this revision.",
+    " * A key can span several records. */",
+    `export async function read${i}(key: string) {`,
+    "  const value = await cache.get(key)",
+    "  return `record: ${key}",
+    "      value: ${value ?? 'missing'}`",
+    "}", "",
+  ].join("\n")).join("\n")
+  for (const [language, source, step] of [
+    ["ts", code, 29],
+    ["typescript", "/* before\n\nstill a comment */ const π = 42\n", 1],
+    ["python", "x = \"\"\"Hello\n世界\n\nagain\"\"\"\nprint(x)", 2],
+    ["html", "<script>\n/* comment\n */ let name = 'A'\n</script>\n", 3],
+    ["unknown", "one\n\ntwo\n", 1],
+  ] as const) {
+    // Warm the grammar before comparing colours. Shiki limits the time a cold first line may take.
+    await highlightCode("warm", language)
+    const expected = await highlightCode(source, language)
+    const read = blockTokenizer(language)
+    const asked: string[] = []
+    const drawn: CodeLines = []
+    let consumed = 0
+    let closed = 0
+    const cache = new HighlightCache(async () => assert.fail("No second tokenization on settle"))
+    const stream = streamHighlights(language, (lines, length) => {
+      drawn.push(...lines)
+      consumed += length
+    }, () => ({
+      close() { closed++ },
+      read(chunk) { asked.push(chunk); return read(chunk) },
+    }), cache)
+    for (let end = 1; end < source.length; end += step) {
+      const text = source.slice(0, end)
+      stream.update(text, false)
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(consumed, text.lastIndexOf("\n") + 1, "An unfinished line stays plain")
+      assert.equal(cache.get(text, language), undefined)
+    }
+    stream.update(source, true)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(asked.join(""), source, "Every character crosses once")
+    assert.equal(consumed, source.length)
+    assert.equal(closed, 1)
+    assert.deepEqual(cache.get(source, language), expected)
+    assert.deepEqual(drawn, source.endsWith("\n") ? expected.slice(0, -1) : expected)
+  }
+}
+
+// A cold grammar coalesces pushes. Replacing or unmounting the block discards even an already dispatched reply.
+{
+  const asked: string[] = []
+  const drawn: string[] = []
+  const cache = new HighlightCache(async () => null)
+  const start = () => streamHighlights("ts", (lines) => drawn.push(...lines.flat().map((t) => t.content)), () => ({
+    close() {},
+    async read(chunk) {
+      asked.push(chunk)
+      return chunk.split("\n").map((content) => [{ content }])
+    },
+  }), cache)
+  const stale = start()
+  stale.update("old\n", true)
+  stale.stop()
+  const current = start()
+  current.update("a\nb", false)
+  current.update("a\nb\nc", false)
+  current.update("a\nb\nc\n", true)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(asked, ["old\n", "a\n", "b\nc\n"])
+  assert.deepEqual(drawn, ["a", "b", "c"])
+  assert.equal(cache.get("old\n", "ts"), undefined)
+  assert.equal(cache.get("a\nb\nc\n", "ts")?.length, 4)
+}
+
+// Losing the worker leaves the plain suffix alone until settlement and keeps the already drawn prefix.
+{
+  const drawn: string[] = []
+  const settled: string[] = []
+  const cache = new HighlightCache(async (source) => {
+    settled.push(source)
+    return source.split("\n").map((content) => [{ content }])
+  }, (frame) => frame())
+  const stream = streamHighlights("js", (lines) => drawn.push(...lines.flat().map((token) => token.content)), () => ({
+    close() {},
+    async read(chunk) { return chunk === "a\n" ? [[{ content: "a" }], []] : null },
+  }), cache)
+  stream.update("a\n", false)
+  await new Promise((resolve) => setImmediate(resolve))
+  stream.update("a\nb\nc", false)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(drawn, ["a"])
+  assert.deepEqual(settled, [])
+  stream.update("a\nb\nc", true)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(drawn, ["a", "b", "c"])
+  assert.deepEqual(settled, ["a\nb\nc"])
 }
 
 // An opened Edit or Write reads its lines once per content, however often its row draws.

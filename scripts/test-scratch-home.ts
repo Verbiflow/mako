@@ -238,6 +238,7 @@ try {
     "test-fixture-desk.mjs": "the fixture desk refuses every live start",
     "test-first-write-hold.ts": "an injected fixture driver behind LiveConversations; no harness runs",
     "test-session-memory.ts": "injected fixture drivers",
+    "test-keychain-locked-turns.ts": "an injected fixture driver behind LiveConversations and a stand-in security; no harness runs",
   } satisfies Record<string, string>
   const unsealed: string[] = []
   for (const name of files) {

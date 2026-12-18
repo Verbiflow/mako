@@ -1,3 +1,5 @@
+import { DeviceOperations } from "./device-operations.js"
+import type { SecretSealer } from "../base/secrets.js"
 import { existsSync, readlinkSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { BrowserService } from "@mako/control-runtime/browser"
@@ -25,6 +27,8 @@ import { accountCall, GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
 import type { JsonObject } from "../contracts/json.js"
 import { Appshots } from "./appshots.js"
 import { DesktopChannel } from "./desktop-channel.js"
+import { NativePointers } from "./native-pointers.js"
+import { NativeDrives } from "./native-drives.js"
 import { desktopLiveEncoder, desktopPreviewCapture } from "./desktop-video.js"
 import { machineCaptureExtension } from "./machine-video.js"
 import { AgentViewsApp } from "./agent-views.js"
@@ -41,6 +45,7 @@ import { prepareBrowserExtension } from "./browser-extension-setup.js"
 import { BrowserIcons } from "./browser-icon.js"
 import { ControlSessions } from "./sessions.js"
 import { startControlService, type DeviceRoutes } from "./service.js"
+import { DeviceMcpActSchema, type DeviceMcpAct, type DeviceMcp } from "../contracts/device-mcp.js"
 import { RemoteCallerSchema, RemoteControlHost, REMOTE_CONTROL_MS, type RemoteCaller } from "./remote-control.js"
 import { DeviceAccess } from "./device-access.js"
 import type { DeviceTrustParts } from "./device-trust-open.js"
@@ -102,12 +107,12 @@ export interface Control {
   /** An agent is using the desk browser: connected, with a page open or waiting for one. It holds a profile host up. */
   deskBrowsing(): boolean
   /** A binding's grant on the driver broker, where Mako runs a driver, and its end: what a session's worker starts with. */
-  grantDriver(bindingId: string): Promise<{ broker: string; token: string } | undefined>
+  grantDriver(bindingId: string, signal: AbortSignal): Promise<{ broker: string; token: string } | undefined>
   /**
    * On a cloud machine, a binding's grant at its agent's first computer use: the machine's desktop, started now if it
    * isn't and its Thread's Desktop switch is on, then the grant; or why there's none, in one line (`ControlSessions`).
    */
-  wantNative(bindingId: string): Promise<NativeAnswer>
+  wantNative(bindingId: string, signal: AbortSignal): Promise<NativeAnswer>
   revokeDriver(bindingId: string): void
   /** Mako's own computer-use driver, started once and shared. */
   ensureLocalControl(): Promise<string | null>
@@ -156,6 +161,9 @@ export interface ControlConfig {
   simulatorTools?: SimulatorTools
   /** This device's switch, audit and grants for Threads elsewhere, made as the host started (`openDeviceTrust`). */
   deviceTrust?: DeviceTrustParts
+  deviceMcp?: DeviceMcp
+  deviceAnswers?(): SecretSealer
+  wakePeer?(device: string): Promise<void>
   /** On a cloud machine: its desktop for its agents' computer use, started by its agent if it isn't (`MachineRuntime.desktop`). */
   desktopOnDemand?: () => Promise<MachineDesktopAnswer>
 }
@@ -177,7 +185,12 @@ export function openControl(
   const { environment, fixtureDesk } = config
   const configuredDevServerUrl = config.development?.devServerUrl ?? null
   let activeDevServerUrl = configuredDevServerUrl
-  const desktop = new DesktopChannel({ updated })
+  // The windows agents drive on the person's screen: a glow and Stop there, drawn by the desktop app the person opened,
+  // and a pause when they take over, which that desktop hears.
+  const nativeDrives = new NativeDrives({
+    screen: (drive) => (desktop.attached()?.role === "desktop" && desktop.answers("agent-drive") ? desktop.ask("agent-drive", drive) : Promise.resolve(false)),
+  })
+  const desktop = new DesktopChannel({ updated, drive: (frame) => nativeDrives.heard(frame) })
   const agentViews = new AgentViewsApp({
     channel: desktop,
     launch: () => config.desktopExecutable ? {
@@ -388,21 +401,32 @@ export function openControl(
           !agentsDisplay() || ("browser" in shown && shown.browser !== MACHINE_BROWSER_ID) ? undefined : helperCapture(videoHelper, { kind: "display" }),
       }),
     },
+  }, (pointer) => emit({ type: "control-pointer", pointer }))
+  // The agent's pointer in apps' windows: on the desk's card while it is watched, and on the person's own screen
+  // through the desktop app they opened, which draws it over the window.
+  const screenOpen = () => desktop.attached()?.role === "desktop" && desktop.answers("agent-pointer")
+  const nativePointers = new NativePointers({
+    watching: (conversationId) => previews.watching(conversationId),
+    desk: (pointer) => emit({ type: "control-pointer", pointer: { ...pointer, sourceId: previews.sourceId(pointer.conversationId) } }),
+    screen: (pointer) => (screenOpen() ? desktop.ask("agent-pointer", pointer) : Promise.resolve(false)),
+    screenOpen: () => screenOpen(),
   })
   const elementPicks = new ElementPicks(browser, previews, onMac() ? "mac" : "other")
   // A task's computer use goes through the embedded driver where Mako runs one: a Mac's, a Windows desktop's or a
   // Linux desktop's.
-  const grantDriver = async (bindingId: string) => (driverExecutable() && (onMac() || onWindows() || linuxDesktop()) ? driver.grant(`agent ${bindingId}`) : undefined)
+  const grantDriver = async (bindingId: string, signal: AbortSignal) => (driverExecutable() && (onMac() || onWindows() || linuxDesktop()) ? driver.grant(`agent ${bindingId}`, signal) : undefined)
   const revokeDriver = (bindingId: string) => driver.revoke(`agent ${bindingId}`)
   // A cloud machine's agent using the computer: its machine agent says whether the Thread's Desktop switch allows it and
   // starts the desktop if none runs; this host takes its display then, as one started on it would have, and the agent's
   // call waits for it. Its line goes into that call's output, once.
-  const wantNative = async (bindingId: string): Promise<NativeAnswer> => {
+  const wantNative = async (bindingId: string, signal: AbortSignal): Promise<NativeAnswer> => {
+    signal.throwIfAborted()
     const asked = config.desktopOnDemand ? await config.desktopOnDemand() : { refused: "This machine has no desktop for computer use." }
+    signal.throwIfAborted()
     if ("refused" in asked) return asked
     Object.assign(process.env, asked.env, { MAKO_DESKTOP_CONTROL: "1" })
     if (asked.started) hostLog("computer", "a desktop started for an agent's computer use", { ms: asked.ms, display: asked.env.DISPLAY })
-    const native = await grantDriver(bindingId)
+    const native = await grantDriver(bindingId, signal)
     if (!native) return { refused: "Computer use needs Mako's computer-use driver, which this machine's image doesn't carry." }
     return { native, ...(asked.started && { note: `Started a desktop for computer use (${(asked.ms / 1000).toFixed(1)} s).` }) }
   }
@@ -439,12 +463,14 @@ export function openControl(
   let service: ControlService | undefined
   const deviceAccess = config.deviceTrust?.access ?? new DeviceAccess(environment.userRoot)
   const transfers = new TransferStore(join(environment.userRoot, "transfers"))
-  const remoteHost = new RemoteControlHost({
-    start: async (binding) => void await sessions.start(binding),
-    running: (binding) => sessions.running(binding),
-    call: (binding, command, signal) => sessions.call(binding, command, signal),
-    stop: (binding) => sessions.stop(binding),
-  }, () => "This device", { store: transfers, access: deviceAccess, ...(config.deviceTrust && { trust: config.deviceTrust.trust }) })
+  const remoteHost = new RemoteControlHost(sessions.remote(() => service, () => deviceAccess.elsewhere()), () => "This device", {
+    store: transfers, access: deviceAccess, wakePeer: config.wakePeer,
+    ...(config.deviceTrust && {
+      trust: config.deviceTrust.trust,
+      mcp: config.deviceMcp,
+      operations: new DeviceOperations(join(environment.userRoot, "devices", "operations.sqlite"), config.deviceAnswers?.()),
+    }),
+  })
   return {
     remoteHost,
     deviceAccess,
@@ -482,7 +508,7 @@ export function openControl(
     computerPermissions: readComputerPermissions,
     desktopGrants,
     async startService(authorize, devices) {
-      service = await startControlService(browser, authorize, previews, devices)
+      service = await startControlService(browser, authorize, previews, devices, nativePointers, nativeDrives)
       return service
     },
     stop() {
@@ -524,8 +550,13 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
     const client = hostClient()
     const cloud = accountCall(client)
     if (!cloud && !client.startsWith(`${GATEWAY_CLIENT}desktop:`)) throw new Error("Only a Thread on another of your devices, or one in the cloud through your account, controls this one this way.")
+    if (!cloud && !control.remoteHost.verifiesDevices) throw new Error("This computer cannot verify the calling device.")
     const via = cloud ? `cloud:${cloud}` : client.slice(GATEWAY_CLIENT.length)
     return control.remoteHost.run(via, RemoteCallerSchema.parse(caller), command, AbortSignal.timeout(REMOTE_CONTROL_MS))
+  })
+  methods.handle("mako:device-mcp", (act: DeviceMcpAct) => {
+    if (hostClient().startsWith(GATEWAY_CLIENT)) throw new Error("Only this device’s own windows manage its MCP shares.")
+    return control.remoteHost.mcp.settings(DeviceMcpActSchema.parse(act))
   })
   methods.handle("mako:device-access", () => control.deviceAccess.view())
   methods.handle("mako:device-access-set", async (elsewhere: boolean) => {
@@ -535,10 +566,12 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
     return control.deviceAccess.view()
   })
   declareSimulatorMethods(methods, control.simulatorSetup, control.simulators)
-  methods.handle("mako:control-preview-source", async (conversationId: string) => {
+  methods.handle("mako:control-preview-source", async (conversationId: string, sourceId?: string) => {
+    if (sourceId && !previews.isCurrent(conversationId, sourceId)) return null
     const target = previews.nativeWindow(conversationId)
     if (!target) return null
     const source = await appshots.source(target)
+    if (sourceId && !previews.isCurrent(conversationId, sourceId)) return null
     const current = previews.nativeWindow(conversationId)
     return current?.pid === target.pid && current.windowId === target.windowId ? source : null
   })
@@ -551,12 +584,18 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
       // A viewer that names the frame it holds waits here for the next one, instead of a control-activity event per frame.
       if (watching && after !== undefined) await previews.next(conversationId, watcher, after)
       const preview = await previews.look(conversationId, watching, watcher, hostClient(), box, after !== undefined, paints)
-      return watching && preview ? previews.sized(preview, box) : null
+      if (!watching || !preview) return null
+      const sized = await previews.sized(preview, box)
+      // A resize can finish after the source was retired. Return the current envelope and its own pixels together.
+      return sized.activity.sourceId && !previews.isCurrent(conversationId, sized.activity.sourceId)
+        ? previews.read(conversationId, watching, watcher, hostClient(), box)
+        : sized
     }
   )
   // Whether the conversation's preview shows the desk page `page` now and may stream it: the desktop that made the
   // page captures it for its window only on this word (`client-main.ts`), and stops once a read no longer names it.
-  methods.handle("mako:control-preview-page", (conversationId: string, page: string) => previews.page(conversationId) === page)
+  methods.handle("mako:control-preview-page", (conversationId: string, page: string, sourceId?: string) =>
+    (!sourceId || previews.isCurrent(conversationId, sourceId)) && previews.page(conversationId) === page)
   // A desktop reads these from the frame server itself (`PreviewFrames`); nothing else may read them.
   methods.handle("mako:control-preview-frame", (stream: string, key: string, after: number): never => {
     const named = /^[\w-]{8,64}$/.test(stream) && /^[\w-]{16,64}$/.test(key) && Number.isInteger(after)
@@ -593,3 +632,7 @@ export function declareControlMethods(methods: MethodTable, control: Control, ap
   methods.handle("mako:computer-driver-update", () => control.updateDriver())
   declareElementPickMethods(methods, control.elementPicks)
 }
+export { PromptUploads } from "./prompt-uploads.js"
+
+export type { Capacity as TransferCapacity } from "./device-transfer-receive.js"
+export { MoveFiles, sendMoveFiles } from "./move-transfer.js"

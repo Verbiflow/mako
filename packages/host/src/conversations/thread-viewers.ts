@@ -39,12 +39,17 @@ export class ThreadViewers {
 
   /** Whether anyone looks at `conversation` now, once lapsed looks are let go. */
   watched(conversation: string): boolean {
+    return this.until(conversation) !== undefined
+  }
+
+  /** The last look's expiry, so the provider's existing idle timer can cover a window lost without a goodbye. */
+  until(conversation: string): number | undefined {
     const now = this.#now()
-    let found = false
+    let until: number | undefined
     for (const [key, look] of this.#looks) {
       if (now >= look.until) this.#looks.delete(key)
-      else if (look.conversation === conversation) found = true
+      else if (look.conversation === conversation) until = Math.max(until ?? 0, look.until)
     }
-    return found
+    return until
   }
 }

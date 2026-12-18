@@ -1,7 +1,7 @@
 import { z } from "zod"
 import type { Json } from "@mako/protocol"
 import type { RuntimeEvent, RuntimeEventRouting } from "./runtime-value.js"
-import { HOST_CLOSED_CODE, HOST_RESTARTING_CODE, OwnerUnavailableError, RuntimeDisconnectedError } from "./host-connection.js"
+import { AdmissionRefusedError, CloudRecoveryError, CLOUD_RECONNECTING_MESSAGE, interruptionWords, HOST_CLOSED_CODE, HOST_RESTARTING_CODE, OwnerUnavailableError, RuntimeDisconnectedError } from "./host-connection.js"
 import { FIXTURE_REFUSED_CODE, FixtureDeskRefusedError } from "./fixture-desk-policy.js"
 
 /**
@@ -144,7 +144,7 @@ export function runtimeEventRouting(event: RuntimeEvent): RuntimeEventRouting {
   if (!routing.success) return {}
   return { type: routing.data.type, conversation: routing.data.type === "live-batch" ? routing.data.batch?.id : undefined }
 }
-export const RuntimeFailureSchema = z.lazy(() => z.object({ ok: z.literal(false), error: z.string(), code: z.enum([HOST_RESTARTING_CODE, HOST_CLOSED_CODE, "owner-unavailable", FIXTURE_REFUSED_CODE]).optional(), unconfirmed: z.boolean().optional(), conversationId: z.string().optional() }))
+export const RuntimeFailureSchema = z.lazy(() => z.object({ ok: z.literal(false), error: z.string(), code: z.enum([HOST_RESTARTING_CODE, HOST_CLOSED_CODE, "owner-unavailable", FIXTURE_REFUSED_CODE]).optional(), unconfirmed: z.boolean().optional(), conversationId: z.string().optional(), status: z.literal(409).optional() }))
 /** A success's body is exactly `runtimeSuccessBody` (`runtime-value.ts`), so a reader can take its value without decoding it. */
 export const RuntimeReplySchema = z.lazy(() => z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true), value: ParsedJson.optional() }),
@@ -197,17 +197,27 @@ export function runtimeReplyValue(reply: RuntimeReply): RuntimeValue {
 }
 
 export function runtimeFailureError(failure: RuntimeFailure): Error {
-  if (failure.code === "owner-unavailable") return new OwnerUnavailableError(failure.unconfirmed ?? true, failure.conversationId)
-  if (failure.code === HOST_RESTARTING_CODE) return new RuntimeDisconnectedError(true)
-  if (failure.code === HOST_CLOSED_CODE) return new RuntimeDisconnectedError(false)
+  if (failure.code === "owner-unavailable" && failure.status === 409)
+    return new CloudRecoveryError(failure.unconfirmed ?? true, failure.conversationId)
+  const cloud = failure.error.startsWith(CLOUD_RECONNECTING_MESSAGE)
+  // Older forwarding hosts used owner-unavailable for every conversation disconnect, even a cloud wake.
+  if (failure.code === "owner-unavailable" && !cloud) return new OwnerUnavailableError(failure.unconfirmed ?? true, failure.conversationId)
+  if (failure.code === HOST_RESTARTING_CODE || failure.code === HOST_CLOSED_CODE || failure.code === "owner-unavailable") {
+    const unconfirmed = failure.unconfirmed ?? failure.code !== HOST_CLOSED_CODE
+    return new RuntimeDisconnectedError(unconfirmed, failure.conversationId, cloud ? interruptionWords({ interruption: "cloud", unconfirmed }) : undefined)
+  }
+  if (!failure.code && failure.unconfirmed === false) return new AdmissionRefusedError(failure.error)
   return new Error(failure.error)
 }
 
 /** The reply for a call whose handler threw, keeping whether it was delivered. */
 export function runtimeFailure(cause: unknown): RuntimeFailure {
   const reply: RuntimeFailure = { ok: false, error: cause instanceof Error ? cause.message : "Mako host request failed" }
+  if (cause instanceof AdmissionRefusedError) return { ...reply, unconfirmed: false }
+  if (cause instanceof CloudRecoveryError)
+    return { ...reply, code: "owner-unavailable", status: 409, unconfirmed: cause.unconfirmed, conversationId: cause.conversationId }
   if (cause instanceof RuntimeDisconnectedError) {
-    reply.code = cause.conversationId ? "owner-unavailable" : cause.unconfirmed ? HOST_RESTARTING_CODE : HOST_CLOSED_CODE
+    reply.code = cause instanceof OwnerUnavailableError ? "owner-unavailable" : cause.unconfirmed ? HOST_RESTARTING_CODE : HOST_CLOSED_CODE
     reply.unconfirmed = cause.unconfirmed
     reply.conversationId = cause.conversationId
   }

@@ -19,8 +19,10 @@ Type=simple
 # Behaves as an installed host: its data in ~/.config/mako, its sign-in in ~/.mako.
 Environment=MAKO_PROD=1
 # Harnesses install into ~/.local, as Mako's Settings installs them.
-Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
 ExecStart=/usr/bin/env mako-host
+# The launcher forwards TERM. Sending it to the host too would force an immediate exit during cleanup.
+KillMode=mixed
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30

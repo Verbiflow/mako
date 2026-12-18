@@ -43,8 +43,9 @@ export interface Subscription {
 }
 
 export interface ClientSession {
-  /** The reply says what happened, including that the gateway refused an operation it couldn't read. */
-  call(operation: Operation): Promise<Reply>
+  /** The reply says what happened, including that the gateway refused an operation it couldn't read.
+   * Aborting stops waiting locally. It says nothing about whether the operation ran. */
+  call(operation: Operation, signal?: AbortSignal): Promise<Reply>
   subscribe(request: Subscribe): Subscription
   /** Watches a live stream of the Thread's runtime (`media.ts`). A stream of the same name already watched is closed first. */
   watch(request: MediaWatchRequest): MediaWatch

@@ -60,7 +60,17 @@ prefsStore.set({ theme: "dark", changesView: "files", autoOpenDiff: true, diffSt
 bindTheme()
 store.set({ phase: "ready", meta: { ...META, cwd: ROOT }, git: status })
 workspaceTransitionStore.set({ kind: "ready" })
-reviewStore.set({ comments: [], draft: undefined })
+reviewStore.set({ comments: [], drafts: [], picks: new Map() })
+
+/** A trip to the last file unmounts the first file and its annotation slots. */
+export function longReview() {
+  const files = Array.from({ length: 80 }, (_, index) => ({
+    ...status.files[0]!,
+    path: index ? `src/state/row-${index}.ts` : PATH,
+  }))
+  store.set({ git: { ...status, files } })
+  layout("review")
+}
 
 export function openFile() {
   return viewer.open(`${ROOT}/${PATH}`)
@@ -78,3 +88,31 @@ const node = document.getElementById("root")
 if (node) createRoot(node).render(<LineCommentsFixture />)
 
 export { reviewStore, setPref }
+
+/** Two ends far enough apart that only one is ever mounted, plus ordinary unrelated changes. */
+export function matchingReview(version: "original" | "revised" | "split" = "original") {
+  const files = Array.from({ length: 80 }, (_, index) => ({
+    ...status.files[0]!,
+    path: index === 0 ? "src/cart.ts" : index === 79 ? "src/totals.ts" : `src/output-${index}.ts`,
+  }))
+  const block = [
+    "export function totalFor(cart: Cart) {",
+    "  const prices = cart.items.map(item => item.price)",
+    "  const sum = prices.reduce((a, b) => a + b, 0)",
+    "  const discount = cart.coupon?.amount ?? 0",
+    "  const total = Math.max(0, sum - discount)",
+    "  return total.toFixed(2)",
+    "}", "",
+  ].join("\n")
+  const second = version === "split" ? block.replaceAll("cart", "order").replaceAll("prices", "values").replace("totalFor", "orderTotal") : ""
+  getMako().gitDiff = async (path) => {
+    if (path !== "src/cart.ts" && path !== "src/totals.ts") return diff(path)
+    const prefix = "import type { Cart } from './types'\n\n"
+    const separator = "const limit = 100\n"
+    const body = path === "src/cart.ts" ? block + separator + second : separator
+    const next = path === "src/totals.ts" && version !== "revised" ? block + separator + second : separator
+    return { path, binary: false, oldFile: { name: path, contents: prefix + body + BEFORE }, newFile: { name: path, contents: prefix + next + AFTER } }
+  }
+  store.set({ git: { ...status, files } })
+  layout("review")
+}

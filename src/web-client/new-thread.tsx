@@ -1,7 +1,8 @@
+import { useWebPreferences } from "./account-preferences"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { loadWebApexes, useEveryWebApex, webRoute } from "./apexes"
 import { ROUTE_MIN_WORDS } from "@mako/host/contracts/routing"
-import type { ApexEntry } from "@mako/host/contracts/apexes"
+import type { ListedSession } from "@mako/protocol/thread-listing"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { CheckIcon, ChevronDownIcon, FolderIcon, ShieldAlertIcon, ShieldIcon, XIcon } from "lucide-react"
 import { PlaceMark } from "@/components/ui/place-mark"
@@ -21,6 +22,7 @@ import { titleFromPrompt } from "@/state/acp-start"
 import { accessTierInfo } from "@mako/host/contracts/access"
 import { chooseAccess, macLadders, orderedModes, readAccessChoices, startAccess, type AccessChoices, type AccessInEffect, type CarriedAccess, type Ladder } from "./access"
 import { accountProjects, cloudHarnesses, typedRepository } from "./account"
+import type { AddingTo } from "./threads"
 import { useAccountList } from "./account-list"
 import { useWebClient } from "./client"
 import { webGitHubCloud } from "./github-cloud"
@@ -29,36 +31,22 @@ import { Composer } from "./composer"
 import { newDraftKey } from "./drafts"
 import { WebHarnessIcon } from "./harness-icon"
 import { addingWords, webHarnessLabel } from "./labels"
-import { CLOUD_PLACE, defaultPlace, macProjects, orderedHarnesses, placeKey, places, readStartMemory, rememberStart, startable, type DevicePlace, type Place, type PlaceKey, type StartProject } from "./places"
+import { CLOUD_PLACE, defaultPlace, draftProject, orderedHarnesses, placeKey, places, readStartMemory, rememberStart, startable, type DevicePlace, type Place, type PlaceKey, type StartProject } from "./places"
+import { placeLine } from "@mako/host/contracts/run-places"
+import type { ThreadWorktrees } from "@mako/host/contracts/thread-worktrees"
+import { DeviceProjects, projectLocations, projectRoot, sameSource, projectName as folderName, type DeviceProject } from "./device-projects"
 import { useWebPlaceFixes } from "./place-fixes"
 import { Sheet, SheetScroll } from "./sheet"
 import { DeviceSignIn } from "./device-sign-in"
 import { WEB_HARNESSES } from "./labels"
-import { addSession, cloudCatalog, deviceCheckout, macCatalog, macWorktrees, startInCloud, startOnDevice, type Catalog, type CloudStep, type HostCalling, type OfferedHarness, type Owner, type Started } from "./start"
+import { addSession, checkStart, cloudCatalog, deviceCheckout, macCatalog, macWorktrees, startTuning, startInCloud, startOnDevice, type Catalog, type CloudStep, type HostCalling, type OfferedHarness, type Started } from "./start"
 
 const CLOUD_ENTITLEMENT = "cloud"
 const CLOUD_STEPS = { making: "Making its Thread…", preparing: "Starting a machine…", starting: "Starting the harness…" } satisfies Record<CloudStep, string>
 
-/**
- * The `+` of a Thread that's already running somewhere: a new Thread in its place, or on an Apex a new conversation of
- * it (`docs/one-conversation.md`). Its place and folder are the Thread's.
- */
-export interface AddingTo {
-  thread: string
-  /** The Thread is an Apex, so this is a new conversation of it rather than a new Thread beside it. */
-  apex?: true
-  folder: string
-  owner: Owner
-  /** Where it runs, in words, for the sheet's line. */
-  where: string
-  /** The conversation on screen when `+` was pressed, and its harness: the sheet starts on both, in its live mode. */
-  conversation: string
-  harness: string
-}
-
 /** A new Thread asked for in one project (a rail folder's +): where it runs and its folder, chosen to begin with. */
 export interface StartIn {
-  place: PlaceKey
+  place: PlaceKey | undefined
   project: string
 }
 
@@ -66,10 +54,8 @@ export interface StartIn {
 type Picking = "place" | "project" | "loadout" | "access" | undefined
 
 /**
- * New: one composer, its keyboard up, and in its card what a start needs, each already chosen: where it runs and the
- * project above the field, the harness and model and the access it runs with (the person's choice for that harness,
- * which their account keeps for every device) in the bar under it, as the desk's composer carries them. So the common
- * start is New, a sentence, Send. Each chip opens its own choices. Adding a Session to a Thread is the same sheet with
+ * New shows the destination, any remembered project and the settings for the start. The
+ * harness, model and access level can be changed in the bar below the field. A new tab uses the same sheet with
  * the Thread's place and project fixed.
  */
 export function StartSheet({ open, onDismiss, onStarted, adding }: { open: boolean; onDismiss: () => void; onStarted: (started: Started, where: string) => void; adding?: AddingTo }) {
@@ -105,27 +91,47 @@ export function StartPane({ onDismiss, onStarted }: { onDismiss: () => void; onS
   )
 }
 
-export function StartForm({ onStarted, adding, startIn, desk = false }: { onStarted: (started: Started, where: string) => void; adding?: AddingTo; startIn?: StartIn; desk?: boolean }) {
+export function StartForm({ onStarted, adding: target, startIn, desk = false }: { onStarted: (started: Started, where: string) => void; adding?: AddingTo; startIn?: StartIn; desk?: boolean }) {
+  // Pin the Session the sheet opened on. A move or a tab switch must never retarget its draft.
+  const [adding] = useState(target)
   const client = useWebClient()
   const list = useAccountList((state) => state)
   const cloud = client.account.entitlements.includes(CLOUD_ENTITLEMENT)
-  const memory = useMemo(() => readStartMemory(), [])
+  const memory = useMemo(() => readStartMemory(client.account.id), [client.account.id])
+  const defaults = useWebPreferences((state) => state.values["models.defaults"])
   const all = useMemo(() => places(list, cloud), [list, cloud])
   const [chosenPlace, setChosenPlace] = useState<string | undefined>(() => {
-    if (adding) return adding.owner.kind === "cloud" ? CLOUD_PLACE : adding.owner.deviceId
+    if (adding) return adding.row.runsOn.kind === "cloud" ? CLOUD_PLACE : adding.row.runsOn.deviceId
     if (startIn) return startIn.place
     const first = defaultPlace(all, memory.place)
     return first ? placeKey(first) : undefined
   })
-  const place = all.find((each) => placeKey(each) === chosenPlace) ?? (adding?.owner.kind === "cloud" ? ({ kind: "cloud", key: CLOUD_PLACE, name: "Cloud", mark: "cloud" } as const) : undefined)
+  const place = all.find((each) => placeKey(each) === chosenPlace) ?? (adding?.row.runsOn.kind === "cloud" ? ({ kind: "cloud", key: CLOUD_PLACE, name: "Cloud", mark: "cloud" } as const) : undefined)
   const key = place ? placeKey(place) : undefined
   const remembered = key ? memory.loadouts[key] : undefined
 
-  const [projects, setProjects] = useState<StartProject[] | undefined>(undefined)
+  const [hosted, setHosted] = useState<StartProject[] | undefined>(undefined)
+  const [account] = useState(client.account.id)
+  const online = list.accountId === account && client.account.id === account && list.phase === "live" && !!place && startable(place)
+  const routedDevice = place?.kind === "device" ? place.deviceId : undefined
+  // An older owner's raw folder could be a worktree. Only use its answer for the same set of legacy rows.
+  const legacy = !adding && online && routedDevice ? list.rows.filter((row) =>
+    row.runsOn.kind === "device" && row.runsOn.deviceId === routedDevice && !row.project && row.folder && !row.move && row.state !== "moving") : []
+  const lookupKey = legacy.length ? JSON.stringify([routedDevice, ...legacy.map((row) => [row.session, row.generation, row.folder])]) : undefined
+  const [retry, setRetry] = useState(0)
+  // A reconnect or retry asks again, even when exactly the same paths reappear.
+  const lookup = useMemo(() => lookupKey ? { key: lookupKey, retry } : undefined, [lookupKey, retry])
+  const [answer, setAnswer] = useState<{ lookup: NonNullable<typeof lookup>; trees?: ThreadWorktrees }>()
+  const known = useMemo(() => routedDevice && answer?.trees && answer.lookup === lookup ? new Map([[routedDevice, answer.trees]]) : undefined, [routedDevice, answer, lookup])
+  const [index] = useState(() => new DeviceProjects())
+  const locations = useMemo(() => index.read(list.rows, known), [index, list.rows, known])
+  const local = locations.filter((each) => each.device === key)
+  const projects = place?.kind === "cloud" ? hosted : local
   const [catalog, setCatalog] = useState<Catalog | undefined>(undefined)
   // Each harness signed in on the device from here: its harnesses are read again.
   const [signedIn, setSignedIn] = useState(0)
-  const [pickedProject, setPickedProject] = useState<string | undefined>(startIn?.project)
+  const [pickedProject, setPickedProject] = useState<string | null | undefined>(startIn && !startIn.place ? null : undefined)
+  const [source, setSource] = useState<ListedSession>()
   const [picked, setPicked] = useState<{ harness: string; model: string | undefined } | undefined>(undefined)
   const [picking, setPicking] = useState<Picking>(undefined)
   // The chip a choice was opened from: wide, its choices grow from it.
@@ -141,8 +147,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
   const [failure, setFailure] = useState<string | undefined>(undefined)
   // A message one of the person's Apexes handles: offered to it before a new Thread starts (`webRoute`), once per message.
   const apexes = useEveryWebApex()
-  const [routing, setRouting] = useState<{ text: string; attachments: PromptAttachment[]; to: (ApexEntry & { deviceId: string })[] } | null>(null)
-  const routedDevice = place?.kind === "device" ? place.deviceId : undefined
+  const [routing, setRouting] = useState<{ text: string; attachments: PromptAttachment[]; to: Awaited<ReturnType<typeof webRoute>> } | null>(null)
   useEffect(() => {
     if (routedDevice) void loadWebApexes(client, routedDevice)
   }, [client, routedDevice])
@@ -151,9 +156,9 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
   const [ladders, setLadders] = useState<Record<string, Ladder> | undefined>(undefined)
   // A `+` starts on its Thread's harness and live mode; a level picked in its sheet is for this start alone, as the
   // desk's draft keeps it, never the account's choice for every new session.
-  const live = useLiveMode(adding?.conversation)
+  const live = useLiveMode(adding?.row.conversation)
   const [pickedHere, setPickedHere] = useState<CarriedAccess | undefined>(undefined)
-  const carried: CarriedAccess | undefined = pickedHere ?? (adding ? { harness: adding.harness, ...(live && { mode: live.id, ...(live.access && { access: live.access }) }) } : undefined)
+  const carried: CarriedAccess | undefined = pickedHere ?? (adding ? { harness: adding.row.harness, ...(live && { mode: live.id, ...(live.access && { access: live.access }) }) } : undefined)
 
   useEffect(() => {
     let current = true
@@ -166,15 +171,24 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
     }
   }, [client])
 
-  // What the place offers, asked of it as the place changes: its projects and its harnesses. What else the effect
-  // reads (the list's rows, the Macs) is as it stands when the place is asked; the list changing doesn't ask again.
-  const asked = useRef({ place, all, rows: list.rows, adding })
   useEffect(() => {
-    asked.current = { place, all, rows: list.rows, adding }
+    if (!lookup || !routedDevice) return
+    let current = true
+    void macWorktrees(client.gateway, client.deviceId, routedDevice).then(
+      (trees) => current && setAnswer({ lookup, trees }),
+      () => current && setAnswer({ lookup })
+    )
+    return () => { current = false }
+  }, [client, lookup, routedDevice])
+
+  // Live project updates don't restart the harness reads.
+  const asked = useRef({ place, all, adding })
+  useEffect(() => {
+    asked.current = { place, all, adding }
   })
   useEffect(() => {
-    const { place: at, all: every, rows, adding: into } = asked.current
-    if (!at || !startable(at)) return
+    const { place: at, all: every, adding: into } = asked.current
+    if (!at || !online) return
     let current = true
     // The access ladders, from the device itself, else a Mac of the person's that can answer.
     const mac = at.kind === "device" ? at : every.find((each): each is DevicePlace => each.kind === "device" && each.family === "mac" && startable(each))
@@ -183,7 +197,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
         (found) => current && setLadders(found),
         () => undefined
       )
-    if (at.kind === "device") void macCatalog(client.gateway, client.deviceId, at.deviceId, into?.folder, (found) => current && setCatalog(found))
+    if (at.kind === "device") void macCatalog(client.gateway, client.deviceId, at.deviceId, into?.row.folder, (found) => current && setCatalog(found))
     else {
       // The cloud's harnesses, with the models the person's most recent Mac lists for each.
       let macs: Catalog | undefined
@@ -202,47 +216,55 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
           tell()
         }).catch(() => undefined)
     }
-    if (!into) {
-      const projectsAsked =
-        at.kind === "device"
-          ? macWorktrees(client.gateway, client.deviceId, at.deviceId).then((worktrees) => macProjects(rows, at.deviceId, worktrees), () => macProjects(rows, at.deviceId, undefined))
-          : accountProjects(client.gateway).then((found) => found.map((each) => ({ id: each.url, name: each.name, usedAt: Date.parse(each.usedAt) })))
-      projectsAsked.then(
-        (found) => current && setProjects(found),
-        () => current && setProjects([])
+    if (!into && at.kind === "cloud") {
+      accountProjects(client.gateway).then(
+        (found) => current && setHosted(found.map((each) => ({ id: each.url, name: each.name, usedAt: Date.parse(each.usedAt) }))),
+        () => current && setHosted([])
       )
     }
     return () => {
       current = false
     }
-  }, [key, client, signedIn])
+  }, [key, client, signedIn, online])
 
-  // The project and the loadout as they stand: the person's pick, else the one last started there, else the first
-  // project and the desk's first harness with its own default model.
-  const project = adding?.folder ?? (pickedProject && (projects?.some((each) => each.id === pickedProject) || typedRepository(pickedProject)) ? pickedProject : (projects?.find((each) => each.id === remembered?.project) ?? projects?.[0])?.id)
+  // Pin a remembered choice. A routed or changed destination never inherits one.
+  const initial = startIn ? startIn.project : key === memory.place ? remembered?.project : undefined
+  const selected = draftProject(projects, pickedProject, initial)
+  if (!adding && online && pickedProject === undefined && selected) {
+    setPickedProject(selected)
+    setSource(local.find((each) => each.id === selected)?.source)
+  }
+  const stale = source && (!selected || !list.rows.some((row) => sameSource(source, row)) ||
+    (!source.project && routedDevice && projectRoot(source, known?.get(routedDevice)) !== selected))
+  const project = adding ? adding.row.folder : stale ? undefined : selected
   const offered = useMemo(() => (catalog ? orderedHarnesses(catalog, list.rows) : []), [catalog, list.rows])
-  // The one to start on: the person's pick, else the last started here, else the desk's first; one still being asked
-  // there is held rather than passed over, so the chip doesn't change under the person as the answers arrive.
   const usable = offered.filter((each) => each.available || each.pending)
-  const preferred = usable.find((each) => each.harness === picked?.harness) ?? usable.find((each) => each.harness === adding?.harness) ?? usable.find((each) => each.harness === remembered?.harness) ?? usable[0]
+  const preferred = picked
+    ? offered.find((each) => each.harness === picked.harness)
+    : usable.find((each) => each.harness === adding?.row.harness) ?? usable.find((each) => each.harness === remembered?.harness) ?? usable[0]
   const chosenHarness = preferred?.available ? preferred : undefined
   const harness = chosenHarness?.harness
-  const model = chosenHarness
-    ? picked?.harness === chosenHarness.harness
-      ? picked.model
-      : ((remembered?.harness === chosenHarness.harness ? modelByIdentity(chosenHarness.models, remembered.model)?.id : undefined) ?? chosenHarness.defaultModel)
-    : undefined
-  const modelLabel = chosenHarness ? (modelByIdentity(chosenHarness.models, model)?.label ?? (chosenHarness.models.length ? undefined : "Default model")) : undefined
+  const resolved = chosenHarness && startTuning(chosenHarness, defaults?.[chosenHarness.harness], picked?.model, !picked && remembered?.harness === chosenHarness.harness ? remembered.model : undefined)
+  const tuning = resolved?.settings
+  const model = tuning?.model
+  const listedModel = chosenHarness && modelByIdentity(chosenHarness.models, model)
+  const modelLabel = listedModel?.label ?? model ?? "Default model"
+  const issue = picked && catalog && !preferred?.pending && !chosenHarness
+    ? `${webHarnessLabel(picked.harness)} isn't available here. Choose another harness or place.`
+    : resolved?.issues[0]?.message
   const access = harness && choices ? startAccess(harness, carried, choices, ladders?.[harness]) : undefined
-  const projectName = adding ? adding.folder.split("/").filter(Boolean).at(-1) : (projects?.find((each) => each.id === project)?.name ?? (project ? typedRepository(project)?.url.split("/").slice(-2).join("/") : undefined))
-  const ready = place !== undefined && startable(place) && project !== undefined && harness !== undefined && status === undefined
+  const projectName = adding && project ? folderName(project) : (projects?.find((each) => each.id === project)?.name ?? (project ? typedRepository(project)?.url.split("/").slice(-2).join("/") : undefined))
+  const problem = issue ?? failure ?? (stale ? "The checkout changed. Choose the project again." : undefined)
+  const ready = online && !issue && project !== undefined && harness !== undefined && status === undefined
 
-  const sendToApex = async (apex: ApexEntry & { deviceId: string }, text: string, attachments: PromptAttachment[]): Promise<boolean> => {
+  const sendToApex = async (apex: Awaited<ReturnType<typeof webRoute>>[number], text: string, attachments: PromptAttachment[]): Promise<boolean> => {
     if (!apex.conversation) return false
     setRouting(null)
     setStatus(`Sending to ${apex.name}…`)
     try {
       const conversations = await client.conversations()
+      checkStart(account, routedDevice, source)
+      checkStart(account, routedDevice, apex.row)
       await conversations.call(apex.conversation, "mako:live-prompt", [apex.conversation, crypto.randomUUID(), text, attachments])
       setStatus(undefined)
       onStarted({ conversationId: apex.conversation, threadId: apex.thread }, apex.name)
@@ -256,42 +278,51 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
 
   const start = (text: string, attachments: PromptAttachment[]): Promise<boolean> => begin(text, attachments, false)
   const begin = async (text: string, attachments: PromptAttachment[], asked: boolean): Promise<boolean> => {
-    if (!place || !project || !harness) return false
+    if (!ready || !place || !project || !harness) return false
     if (!text && !attachments.length) return false
     setFailure(undefined)
-    // No owner named: the Apex the Mac's router says handles it is offered first, with the second it may be.
-    if (!adding && !asked && place.kind === "device" && text.trim().split(/\s+/).length >= ROUTE_MIN_WORDS) {
-      setStatus("Starting…")
-      const to = await webRoute(client, place.deviceId, text, project, apexes)
-      setStatus(undefined)
-      if (to.length) {
-        setRouting({ text, attachments, to })
-        return false
-      }
-    }
-    // Named from the message until its harness or Mako names it, as the desk's New does: not the Thread's own name.
-    const message = { text, attachments, title: titleFromPrompt(text || attachments[0]?.name || "New thread"), placeholderTitle: true }
     try {
+      checkStart(account, routedDevice, source)
+      // No owner named: the Apex the Mac's router says handles it is offered first, with the second it may be.
+      if (!adding && !asked && place.kind === "device" && text.trim().split(/\s+/).length >= ROUTE_MIN_WORDS) {
+        setStatus("Starting…")
+        const to = await webRoute(client, place.deviceId, text, project, apexes, source)
+        setStatus(undefined)
+        if (to.length) {
+          setRouting({ text, attachments, to })
+          return false
+        }
+      }
+      // Named from the message until its harness or Mako names it, as the desk's New does: not the Thread's own name.
+      const message = { text, attachments, title: titleFromPrompt(text || attachments[0]?.name || "New thread"), placeholderTitle: true }
       let started: Started
       if (adding) {
         setStatus(`Starting ${webHarnessLabel(harness)} ${adding.apex ? "in this Apex" : "beside this Thread"}…`)
-        started = await addSession(client.gateway, client.deviceId, adding.owner, { thread: adding.thread, folder: adding.folder, harness, model, mode: access?.mode, message })
+        started = await addSession(client, adding.row, { harness, tuning, mode: access?.mode, message })
       } else if (place.kind === "device") {
         // A repository the device has no Thread in yet: its checkout found there, or cloned, first.
-        const repository = projects?.some((each) => each.id === project) ? undefined : typedRepository(project)
+        const repository = source ? undefined : typedRepository(project)
+        if (!source && !repository) throw new Error("Choose the project again before starting a Thread.")
+        if (source && !source.project) {
+          setStatus("Checking project folders…")
+          const trees = await macWorktrees(client.gateway, client.deviceId, place.deviceId)
+          if (projectRoot(source, trees) !== project) throw new Error("The checkout changed. Choose the project again.")
+        }
         let folder = project
         if (repository) {
           setStatus(`Getting ${repository.url.split("/").slice(-2).join("/")} on ${place.name}…`)
           folder = await deviceCheckout(client.gateway, client.deviceId, place.deviceId, repository.url)
         }
+        const webSource = checkStart(account, place.deviceId, source)
         setStatus(`Starting on ${place.name}…`)
-        started = await startOnDevice(client.gateway, client.deviceId, place.deviceId, { folder, harness, model, mode: access?.mode, message })
+        started = await startOnDevice(client.gateway, client.deviceId, place.deviceId, { folder, webSource, harness, tuning, mode: access?.mode, message })
       } else {
         const repository = typedRepository(project)
         if (!repository) throw new Error("That isn't a GitHub repository: owner/repository")
-        started = await startInCloud(client.gateway, client.deviceId, { repository, harness, model, mode: access?.mode, message }, (step) => setStatus(CLOUD_STEPS[step]))
+        started = await startInCloud(client.gateway, client.deviceId, { repository, harness, tuning, mode: access?.mode, message }, (step) => setStatus(CLOUD_STEPS[step]))
       }
-      if (!adding) rememberStart(placeKey(place), { project, harness, model })
+      // A saved default must disappear when cleared on another device, even after a start here.
+      if (!adding) rememberStart(client.account.id, placeKey(place), { project, harness, model: resolved?.model.kind === "known" && resolved.model.source === "override" ? model : undefined })
       setStatus(undefined)
       onStarted(started, adding ? adding.where : place.kind === "cloud" ? "the cloud" : place.name)
       return true
@@ -304,13 +335,31 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
 
   // Where and how it runs, on the status line under the box as the desktop's new Thread says them: the place, its
   // project (both fixed when adding to a Thread) and the access level in words, full access in the caution hue.
+  const choose = (next: string, folder?: string) => {
+    if (status) return
+    setRouting(null)
+    setFailure(undefined)
+    if (next !== chosenPlace) {
+      // Keep an explicit harness and model until the new catalog confirms they are available.
+      setCatalog(undefined)
+      setLadders(undefined)
+      setPickedHere(undefined)
+      setHosted(undefined)
+      setChosenPlace(next)
+    }
+    if (folder || next !== chosenPlace) setSource(locations.find((each) => each.device === next && each.id === folder)?.source)
+    if (folder) setPickedProject(folder)
+    // An origin groups choices for display. It cannot choose a checkout on another device.
+    else if (next !== chosenPlace) setPickedProject(null)
+    setPicking(undefined)
+  }
   const where = (
     <>
-      <Chip label="Where it runs" disabled={Boolean(adding)} onClick={pick("place")} quiet>
+      <Chip label="Where it runs" disabled={Boolean(adding || status)} onClick={pick("place")} quiet>
         <PlaceMark place={place?.mark ?? "device"} className="size-3" />
         <span>{adding ? adding.where : place ? place.name : "Choose where"}</span>
       </Chip>
-      <Chip label="Project" disabled={Boolean(adding)} onClick={pick("project")} quiet>
+      <Chip label="Project" disabled={Boolean(adding || status)} onClick={pick("project")} quiet>
         <FolderIcon className="size-3" />
         {projectName ? <span>{projectName}</span> : projects === undefined && place && startable(place) ? <Skeleton className="h-3 w-12" /> : <span>Choose a project</span>}
       </Chip>
@@ -324,7 +373,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
   const how = (
     <Chip label="Harness and model" onClick={pick("loadout")} shrinks>
       {preferred ? <WebHarnessIcon harness={preferred.harness} className="size-3.5" /> : null}
-      {chosenHarness ? <span className="font-semibold text-foreground">{modelLabel ?? webHarnessLabel(chosenHarness.harness)}</span> : preferred?.pending || !catalog ? <Skeleton className="h-3 w-16" /> : <span>Choose a model</span>}
+      {chosenHarness ? <span className="font-semibold text-foreground">{modelLabel}</span> : preferred?.pending || !catalog ? <Skeleton className="h-3 w-16" /> : <span>Choose a model</span>}
     </Chip>
   )
 
@@ -336,8 +385,8 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
           <Spinner aria-hidden className="size-3.5" />
           {status}
         </p>
-      ) : failure ? (
-        <StartFailed message={failure} />
+      ) : problem ? (
+        <StartFailed message={problem} />
       ) : routing ? (
         <div data-web-route={routing.to.length === 1 ? "one" : "two"} className="web-start-line flex flex-wrap items-center gap-2 text-label text-muted-foreground">
           <ApexMark className="size-3.5" />
@@ -352,20 +401,9 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
           </button>
         </div>
       ) : null}
-      <Composer autoFocus placeholder="Ask anything" tools={how} status={where} sendable={ready} onSend={start} sendLabel="Start" desk={desk} draftKey={newDraftKey(client.account.id, adding ? `add:${adding.thread}` : "thread")} />
-      <PlaceSheet anchor={chip} open={picking === "place"} onDismiss={() => setPicking(undefined)} all={all} chosen={chosenPlace} now={placesAt} onPick={(next) => {
-        if (next !== chosenPlace) {
-          setProjects(undefined)
-          setCatalog(undefined)
-          setPickedProject(undefined)
-        }
-        setChosenPlace(next)
-        setPicking(undefined)
-      }} />
-      <ProjectSheet anchor={chip} open={picking === "project"} onDismiss={() => setPicking(undefined)} place={place} projects={projects} chosen={project} onPick={(next) => {
-        setPickedProject(next)
-        setPicking(undefined)
-      }} />
+      <Composer autoFocus placeholder="Ask anything" tools={how} status={where} sendable={ready} onSend={start} sendLabel="Start" desk={desk} draftKey={newDraftKey(client.account.id, adding ? `add:${adding.row.thread}` : "thread")} />
+      <PlaceSheet anchor={chip} open={picking === "place"} onDismiss={() => setPicking(undefined)} all={all} chosen={chosenPlace} now={placesAt} onPick={choose} />
+      <ProjectSheet anchor={chip} open={picking === "project"} onDismiss={() => setPicking(undefined)} place={place} all={all} live={list.phase === "live"} locations={locations} resolving={Boolean(lookup && answer?.lookup !== lookup)} retry={lookup && answer?.lookup === lookup && !answer.trees ? () => setRetry((count) => count + 1) : undefined} hosted={hosted} chosen={project} onPick={choose} />
       <AccessSheet
         anchor={chip}
         open={picking === "access"}
@@ -397,7 +435,7 @@ export function StartForm({ onStarted, adding, startIn, desk = false }: { onStar
         onDismiss={() => setPicking(undefined)}
         offered={offered}
         harness={preferred?.harness}
-        model={model}
+        model={listedModel?.id}
         onPick={(nextHarness, nextModel) => {
           setPicked({ harness: nextHarness, model: nextModel })
           setPicking(undefined)
@@ -441,7 +479,6 @@ function StartFailed({ message }: { message: string }) {
   )
 }
 
-/** A choice a start is made with, as the desk's composer shows one: its glyph, its value, and a chevron while it can change. */
 /**
  * A choice in the composer. In the control row it ends in a chevron, as the desktop's model chip does; on the status
  * line (`quiet`) it is a fact in words with its glyph, as the desktop's place and access are.
@@ -506,33 +543,66 @@ function PlaceSheet({ anchor, open, onDismiss, all, chosen, now, onPick }: { anc
   )
 }
 
-function ProjectSheet({ anchor, open, onDismiss, place, projects, chosen, onPick }: { anchor: HTMLElement | null; open: boolean; onDismiss: () => void; place: Place | undefined; projects: StartProject[] | undefined; chosen: string | undefined; onPick: (project: string) => void }) {
+function ProjectSheet({ anchor, open, onDismiss, place, all, live, locations, resolving, retry, hosted, chosen, onPick }: {
+  anchor: HTMLElement | null
+  open: boolean
+  onDismiss: () => void
+  place: Place | undefined
+  all: Place[]
+  live: boolean
+  locations: readonly DeviceProject[]
+  resolving: boolean
+  retry?: () => void
+  hosted?: StartProject[]
+  chosen: string | undefined
+  onPick: (place: string, project: string) => void
+}) {
   const [typed, setTyped] = useState("")
   const repository = typed.trim() ? typedRepository(typed) : undefined
+  const devices = new Map(all.flatMap((each) => each.kind === "device" ? [[each.deviceId, each] as const] : []))
+  const groups = useMemo(() => projectLocations(locations, new Set(all.map(placeKey))), [locations, all])
   return (
     <Sheet open={open} onDismiss={onDismiss} label="Project" tall anchor={anchor}>
       <h3 className="web-sheet-title">Project</h3>
       <SheetScroll className="flex flex-col px-2 pb-[calc(env(safe-area-inset-bottom)+12px)]">
-        {projects === undefined ? (
+        {place?.kind === "cloud" && (hosted === undefined ? (
           <span className="mx-3 my-2 flex items-center gap-2 text-ui text-muted-foreground">
-            <Spinner className="size-3.5" />
-            Reading its projects…
+            <Spinner className="size-3.5" /> Reading cloud projects…
           </span>
-        ) : projects.length === 0 && place?.kind === "device" ? (
-          <p className="px-3 py-4 text-ui text-muted-foreground">No project on {place.name} has a Thread yet. Name a GitHub repository, and {place.name} clones it.</p>
-        ) : null}
-        {projects?.map((each) => (
-          <Choice key={each.id} chosen={chosen === each.id} onClick={() => onPick(each.id)} detail={each.usedAt ? formatRelative(each.usedAt) : undefined}>
-            <FolderIcon className="size-[18px] text-muted-foreground" />
+        ) : hosted.map((each) => (
+          <Choice key={each.id} chosen={chosen === each.id} onClick={() => onPick(place.key, each.id)} detail="Cloud">
+            <PlaceMark place={place.mark} className="size-[18px] text-muted-foreground" />
             <span className="truncate">{each.name}</span>
           </Choice>
+        )))}
+        {!live && <p className="web-sheet-note">Reconnecting. You can browse projects while you wait.</p>}
+        {resolving && <p className="web-sheet-note">Checking project folders…</p>}
+        {retry && <button type="button" className="pressable h-10 text-ui" onClick={retry}>Try reading project folders again</button>}
+        {!resolving && !retry && groups.length === 0 && place?.kind === "device" && live && <p className="web-sheet-note">No projects yet. Name a GitHub repository to clone on {place.name}.</p>}
+        {groups.map((group) => (
+          <div key={group[0]!.repository ?? group[0]!.device + group[0]!.id}>
+            {group.length > 1 && <div className="mx-3 mt-2 truncate text-label font-medium text-muted-foreground">{group[0]!.repository?.split("/").slice(-2).join("/")}</div>}
+            {group.map((each) => {
+              const device = devices.get(each.device)!
+              return (
+                <Choice key={each.device + each.id} chosen={place?.key === each.device && chosen === each.id} disabled={!live || !startable(device)} onClick={() => onPick(each.device, each.id)} detail={startable(device) ? formatRelative(each.usedAt) : undefined}>
+                  <PlaceMark place={device.mark} className="size-[18px] shrink-0 text-muted-foreground" />
+                  <span className="flex min-w-0 flex-col items-start">
+                    <span className="max-w-full truncate">{each.name} · {device.name}</span>
+                    <span className="max-w-full truncate text-label text-muted-foreground" title={each.id}>{each.id}</span>
+                    {device.stop && <span className="text-label text-muted-foreground">{placeLine(device, Date.now())}</span>}
+                  </span>
+                </Choice>
+              )
+            })}
+          </div>
         ))}
-        {place ? (
+        {place && live && startable(place) ? (
           <form
             className="flex gap-2 px-2 pt-3"
             onSubmit={(event) => {
               event.preventDefault()
-              if (repository) onPick(repository.url)
+              if (repository) onPick(place.key, repository.url)
             }}
           >
             <input value={typed} onChange={(event) => setTyped(event.target.value)} placeholder="owner/repository" aria-label="Another GitHub repository" autoCapitalize="off" autoCorrect="off" spellCheck={false} inputMode="url" className={cn("web-field", typed.trim() && !repository && "ring-negative/60")} />
@@ -609,7 +679,7 @@ function LoadoutSheet({ anchor, open, onDismiss, offered, harness, model, onPick
         ) : null}
         {current?.available
           ? current.models.map((each) => (
-              <Choice key={each.id} chosen={current.harness === harness && (model ?? current.defaultModel) === each.id} onClick={() => pick(current.harness, each.id)} detail={each.id === current.defaultModel ? "Default" : undefined}>
+              <Choice key={each.id} chosen={current.harness === harness && model === each.id} onClick={() => pick(current.harness, each.id)} detail={each.id === current.defaultModel ? "Default" : undefined}>
                 <span className="truncate">{each.label}</span>
               </Choice>
             ))

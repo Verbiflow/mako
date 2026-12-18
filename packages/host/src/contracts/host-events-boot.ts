@@ -19,6 +19,7 @@ import type { CloudSignInsState } from "./cloud-sign-ins.js"
 import type { CloudStartStep, ThreadContinueStep, ThreadMoveStep, ThreadReturnStep } from "./cloud-threads.js"
 import type {
   ControlActivity,
+  ControlPointer,
   BrowserControlStatus,
 } from "@mako/control-runtime/contracts"
 import type { NativeRequest } from "./native-requests.js"
@@ -30,7 +31,7 @@ import type {
   ThreadRef as CatalogThreadRef,
 } from "@mako/sessions"
 import type { UpdateState } from "./automations-usage-updates.js"
-import type { AutomationProjectReading, AutomationRun } from "./automations.js"
+import type { AutomationElsewhere, AutomationProjectReading, AutomationRun } from "./automations.js"
 import type {
   ChatMessage,
   ModelInfo,
@@ -65,6 +66,16 @@ export interface ExternalThreadActivity {
    * to `open` from such activity is never announced as an outcome.
    */
   evidence?: "writes"
+}
+
+export type LiveListing = LiveSummary & {
+  separateDraft?: true
+  /** A full listing still admits the row. Old windows ignore this optional local observation. */
+  listedRefusal?: import("./host-connection.js").PeerRefusal
+  /** An access event alone carries no listing changes. A verified new head sends null. */
+  readRefusal?: import("./host-connection.js").PeerRefusal | null
+  /** This host is following the stream. Only the sidebar fields changed. */
+  railOnly?: true
 }
 
 export type HostEventBody =
@@ -151,7 +162,7 @@ export type HostEventBody =
   | { type: "access-choices"; choices: import("./access-choices.js").AccessChoices }
   /** The preferences that follow the person's account, as they're in effect now (`contracts/preferences.ts`). */
   | { type: "fin-defaults"; reading: import("./fin-tuning.js").FinChoicesReading }
-  | { type: "preferences"; values: import("./preferences.js").PreferenceValues }
+  | { type: "preferences"; values: import("./preferences.js").PreferenceSnapshot }
   /**
    * A move's "Bring these" or "Put back" happened, from a window or by the Thread's agent with worktree_bring: the card
    * above `conversationId`'s composer shows the move as it is now. Older windows ignore it.
@@ -180,9 +191,11 @@ export type HostEventBody =
    * Conversations the account lists that this host doesn't run (another device's in the cloud): each listed as one is
    * at boot, unopened, or listed again as it changed. Opening one reads it where it runs.
    */
-  | { type: "live-listed"; summaries: LiveSummary[] }
+  | { type: "live-listed"; summaries: LiveListing[]; ownerBack?: true }
   /** Conversations the account no longer lists here: gone from every window. */
   | { type: "live-unlisted"; ids: string[] }
+  /** The device stream lost its place. Only the owner can say which revision is current. */
+  | { type: "live-stream-gap"; id: string }
   | { type: "live-owner-connection"; ids: string[]; connected: boolean }
   /**
    * A cloud Thread's machine fell asleep, began waking for a call of this Mac's, or was heard awake (it answered, or
@@ -194,7 +207,7 @@ export type HostEventBody =
   | { type: "messages"; messages: ChatMessage[] }
   | { type: "stream"; message: ChatMessage | null }
   | { type: "tree"; tree: TreeNode[]; leafId: string | null }
-  | { type: "git"; git: GitStatus; cause?: "index" | "workspace" }
+  | { type: "git"; git: GitStatus; elsewhere?: string; cause?: "index" | "workspace" }
   | { type: "capabilities"; capabilities: Capabilities }
   /** One provider's discovery finished; window-wide, keyed by the workspace it ran in. */
   | { type: "harness-profile"; profile: HarnessProfile; cwd?: string }
@@ -206,6 +219,9 @@ export type HostEventBody =
   /** A provider transport's sign-in changed; window-wide. */
   | { type: "provider-connections"; connections: ProviderConnection[] }
   /** This Mac's Mako account or its connection to the cloud changed; window-wide. */
+  | { type: "project-sync-changed"; conversation: string }
+  | { type: "saved-worktree-changed" }
+  | { type: "cloud-history-invalidated" }
   | { type: "cloud-account"; account: CloudAccount }
   /** Whether this Mac shares its harnesses' sign-ins with Mako Cloud, and how each stands; window-wide. */
   | { type: "cloud-sign-ins"; signIns: CloudSignInsState }
@@ -239,6 +255,7 @@ export type HostEventBody =
   | { type: "update"; update: UpdateState }
   /** A project's automations, their state on this Mac or their proposals changed: its whole reading (`contracts/automations.ts`). */
   | { type: "automations-changed"; reading: AutomationProjectReading }
+  | { type: "automations-elsewhere"; elsewhere: AutomationElsewhere[] }
   /** A run was recorded or moved: the newest record of its occurrence. */
   | { type: "automation-run"; run: AutomationRun }
   /**
@@ -295,11 +312,15 @@ export type HostEventBody =
   | { type: "account-usage"; harness: string; name: string; usage: AccountUsage }
   /** The account in use is near its plan limit, or was refused on it, and another of the harness's has room. */
   | { type: "account-limit"; offer: import("./account-usage.js").AccountLimitOffer }
+  /** Mako spent an account's reset credit by itself at a limit (`followAutoResets`): which, and the wait it saved. */
+  | { type: "account-auto-reset"; harness: string; name: string; reset: string; until: number | null }
   /** A removal waits for work on the account, finished, failed or was withdrawn. Window-wide. */
   | { type: "account-removal"; harness: string; name: string; event: AccountRemovalEvent }
   | { type: "native-requests"; requests: NativeRequest[] }
   | { type: "browser-control"; browsers: BrowserControlStatus[] }
   | { type: "control-activity"; activity: ControlActivity }
+  /** The agent's next pointer move on a watched tab. */
+  | { type: "control-pointer"; pointer: ControlPointer }
   /** The user clicked a desktop notification; open its subject. Window-wide. */
   | { type: "notification-activated"; id: string; subject: string }
   /** The Appshot shortcut was pressed, sent by the desktop client to the window the person last used. Never from a host. */
@@ -338,7 +359,7 @@ export interface TabSnapshot {
 
 export interface BootPayload {
   archives?: ThreadArchiveSnapshot
-  live: LiveSummary[]
+  live: LiveListing[]
   /** Open tabs, in strip order. Always at least one. */
   tabs: TabSnapshot[]
   activeTabId: string

@@ -1,16 +1,23 @@
+import { search } from "@/state/search"
+import type { ProjectPreview } from "@mako/host/contracts/synced-project"
+import { availableProject, listedProject, prepareRecentProjects, refreshProjectLinks, type ProjectDevice } from "./synced-project"
+import { windowRoutesStore } from "@/state/window-routes"
+import { cloudHold, holdCloud } from "./cloud-recovery"
+import { invalidateSavedWorktree } from "./saved-worktree"
 import { deviceTrust } from "@/state/device-trust"
 import { finDefaultsStore } from "./fin-defaults"
 import { followWindowShown, type WindowShownFollower } from "@/state/window-hidden"
 import { accounts } from "@/state/accounts"
 import { toolStepped } from "@/state/tool-steps"
-import { quietly } from "@/lib/quiet-retry"
+import { isHostReadTimeout, quietly } from "@/lib/quiet-retry"
 import { errorMessage, type FailureBoundary } from "@mako/host/contracts/error-message"
 import { handOff } from "@/state/handoff"
 import { conversationSettings } from "@/state/conversation-settings"
 import { keepAwake } from "@/state/keep-awake"
-import { revealWorkedProject } from "@/state/prefs"
+import { revealWorkedProject } from "@/state/rail-projects"
 import { revealFolder } from "@/state/rail-ranks"
 import { playFeedback } from "@/state/feedback"
+import { transcriptOwner } from "./transcript-owner"
 import { workspaceTransitionStore } from "@/state/workspace-transition"
 import { applyThreadArchives, threadLifecycle } from "@/state/thread-lifecycle"
 import { applyThreadGroupChange, loadThreadGroups } from "@/state/thread-groups"
@@ -35,10 +42,15 @@ import { watchApexView } from "@/state/apex-fins"
 import { watchSessionPanes } from "@/state/session-panes"
 import { watchLiveResidency } from "@/state/live-residency"
 import { receiveControlActivity } from "@/state/control-preview"
+import { receiveControlPointer } from "@/state/control-pointer"
 import { hostConnectionStore, hostDisconnected } from "@/state/host-connection"
-import { isHostReconnectingError } from "@mako/host/contracts/host-connection"
+import { hostWords, mend, type Mend } from "@/lib/mend"
+import { isHostReconnectingError, PEER_FILES_DENIED, PEER_WORKSPACE_CHANGED, peerReadRefusal } from "@mako/host/contracts/host-connection"
 import { UNSTATED_MACHINE_OFFER, type MachineOffer } from "@mako/host/contracts/machine-offer"
 import { bootMachine } from "@mako/host/contracts/desktop-boot"
+import { localProjectPath } from "@mako/host/contracts/local-folder"
+import type { ProjectDraft } from "./project-draft"
+import { accountId, projectVisible, showTabPlace, forgetTabPlace, runPlaceStore, type ProjectTab } from "./run-place"
 import type { ProcessPlatform } from "@mako/host/contracts/platform"
 import { hostSaidPlatform } from "@mako/protocol/computer-words"
 import { admitProfile, admitRuntimeUpdates, providers } from "@/state/providers"
@@ -47,8 +59,8 @@ import { cloudAccountStore, heardAccountEvent } from "@/state/cloud-account"
 import { offerCloudProjects } from "@/state/cloud-projects"
 import { cloudTurnOn } from "@/state/cloud-turn-on"
 import { simulatorSetup } from "@/state/simulator-setup"
-import { applyLiveAhead, applyLiveBatch, hydrateLiveSummaries, hydrateLive, listLive, markLiveOwnerDisconnected, unlistLive } from "@/state/live-recovery"
-import { replayUnconfirmedPrompts, restorePendingMessages } from "@/state/acp-queue"
+import { applyLiveAhead, applyLiveBatch, refreshAfterGap, hydrateLiveSummaries, hydrateLive, refreshReconnectedOwner, retryLiveRead, listLive, markLiveOwnerDisconnected, unlistLive } from "@/state/live-recovery"
+import { recoverPendingPrompts, restorePendingMessages } from "@/state/acp-queue"
 import { watchPendingMessages } from "@/state/message-outbox"
 import { createHook, createStore, shallowEqual } from "@/state/store"
 import { inboxView } from "@/state/inbox-view"
@@ -90,6 +102,7 @@ import { application, applicationStore, sayAutomaticInstall } from "@/state/appl
 import { runCommand } from "@/extend/commands"
 import {
   applyAutomationsChanged,
+  applyAutomationsElsewhere,
   automations,
   noteAutomationRun,
 } from "@/state/automations"
@@ -109,6 +122,7 @@ import { awayHeld, checkoutStayed, followStopped, threadMoveStepped, threadRetur
 import { threadContinueStepped } from "@/state/cloud-continues"
 import { machineHeard, machineNoticed } from "@/state/cloud-machines"
 import { cloudArchiveStepped } from "@/state/cloud-archive"
+import { notificationName } from "@/state/notification-title"
 import { noteOutcome, openSubjectId, retireSubject, subjectId } from "@/state/notifications"
 import { toast } from "sonner"
 import { recoverThreadReader, rereadFailedOpening } from "@/state/thread-viewing"
@@ -130,8 +144,10 @@ export interface SessionStore {
   stream: ChatMessage | null
   tree: TreeNode[]
   git?: GitStatus
+  gitFailure?: Mend & { transient: boolean; workspace?: boolean }
   /** The cloud conversation whose folder the workspace is, read on its machine; none for a folder on this Mac. */
   elsewhere?: string
+  workspaceOwner?: number
   models: ModelInfo[]
   capabilities: Capabilities
   platform: ProcessPlatform | "unknown"| "unknown"
@@ -143,7 +159,20 @@ export interface SessionStore {
 
 const empty: Capabilities = { tools: [], commands: [], skills: [] }
 let workspaceGeneration = 0
+let openingWorkspace: { folder: string; elsewhere: string; owner: number; generation: number; done: Promise<void> } | undefined
 let gitRefreshGeneration = 0
+let readingGit: (() => boolean) | undefined
+
+/** Cloud clones can have the same path. A reply, a failure and its retry all belong to one opening. */
+function beginGitRead() {
+  const tab = tabsStore.get().activeId
+  const generation = ++gitRefreshGeneration
+  const workspace = workspaceGeneration
+  const { meta, elsewhere, workspaceOwner } = store.get()
+  return () => generation === gitRefreshGeneration && workspace === workspaceGeneration &&
+    tabsStore.get().activeId === tab && store.get().meta?.cwd === meta?.cwd && store.get().elsewhere === elsewhere &&
+    (!elsewhere || transcriptOwner(elsewhere).generation === workspaceOwner)
+}
 
 export const store = createStore<SessionStore>({
   phase: "booting",
@@ -154,6 +183,14 @@ export const store = createStore<SessionStore>({
   capabilities: empty,
   platform: "unknown",
   machine: UNSTATED_MACHINE_OFFER,
+})
+
+let githubOwner: string | undefined
+store.subscribe(() => {
+  const owner = store.get().elsewhere
+  if (githubOwner === owner) return
+  githubOwner = owner
+  github.changedOwner()
 })
 
 export const useSession = createHook(store)
@@ -203,10 +240,13 @@ let shownFollower: WindowShownFollower | undefined
 /** A built-in tab's notification identity. */
 function tabSubject(id: string, cache: TabCache) {
   const tab = tabsStore.get().tabs.find((entry) => entry.id === id)
+  const path = tab?.sessionFile ?? cache.meta?.sessionFile
+  const ref = path ? threadsStore.get().threads.find((entry) => entry.path === path) : undefined
+  const title = tab?.title ?? titleFor(cache.meta, cache.messages)
   return {
     id: subjectId({ kind: "tab", id }),
     target: { kind: "tab" as const, id },
-    title: tab?.title ?? titleFor(cache.meta, cache.messages),
+    ...(path ? notificationName({ path, harness: ref?.harness ?? "Agent", threadId: ref?.threadId, title }) : { title }),
     agent: cache.meta?.model?.name ?? "Agent",
     workspace: cache.meta?.cwd ? workspaceName(cache.meta.cwd) : undefined,
   }
@@ -248,9 +288,9 @@ function noteTabTurn(id: string, before: SessionMeta | undefined, cache: TabCach
 function apply(event: HostEvent) {
   if (event.type === "live-owner-connection") {
     if (event.connected) {
-      void Promise.all(event.ids.map(async (id) => await hydrateLive(id) ? id : null)).then((ids) => {
+      void Promise.all(event.ids.map(async (id) => await refreshReconnectedOwner(id) ? id : null)).then((ids) => {
         const restored = ids.filter((id): id is string => id !== null)
-        return replayUnconfirmedPrompts(restored, new Set(restored))
+        return recoverPendingPrompts(restored, new Set(restored))
       })
     } else markLiveOwnerDisconnected(event.ids)
     return
@@ -260,6 +300,7 @@ function apply(event: HostEvent) {
     return
   }
   if (event.type === "thread-archives") {
+    search.closeHistory()
     applyThreadArchives(event.snapshot)
     return
   }
@@ -309,6 +350,12 @@ function apply(event: HostEvent) {
   }
   if (event.type === "cloud-machine") {
     machineHeard(event.conversations, event.machine)
+    if (event.machine === "awake") {
+      const active = acpStore.get().activeKey
+      if (active && event.conversations.includes(active)) retryLiveRead(active)
+      const { elsewhere, gitFailure } = store.get()
+      if (gitFailure?.transient && elsewhere && event.conversations.includes(elsewhere)) gitFailure.run()
+    }
     return
   }
   if (event.type === "thread-move-step") {
@@ -351,6 +398,10 @@ function apply(event: HostEvent) {
   }
   if (event.type === "account-limit") {
     accounts.offered(event.offer)
+    return
+  }
+  if (event.type === "account-auto-reset") {
+    accounts.autoReset(event.harness, event.name, event.reset, event.until)
     return
   }
   if (event.type === "account-removal") {
@@ -444,8 +495,16 @@ function apply(event: HostEvent) {
     receiveControlActivity(event.activity)
     return
   }
+  if (event.type === "control-pointer") {
+    receiveControlPointer(event.pointer)
+    return
+  }
   if (event.type === "browser-control") {
     mcpStore.set({ browsers: event.browsers })
+    return
+  }
+  if (event.type === "live-stream-gap") {
+    refreshAfterGap(event.id)
     return
   }
   if (event.type === "live-batch") {
@@ -457,7 +516,7 @@ function apply(event: HostEvent) {
     return
   }
   if (event.type === "live-listed") {
-    listLive(event.summaries)
+    listLive(event.summaries, "ownerBack" in event && event.ownerBack === true)
     return
   }
   if (event.type === "live-unlisted") {
@@ -481,12 +540,26 @@ function apply(event: HostEvent) {
     finDefaultsStore.set({ reading: event.reading, failed: false })
     return
   }
+  if (event.type === "saved-worktree-changed") return invalidateSavedWorktree()
+  if (event.type === "device-trust-changed" ||
+      (event.type === "cloud-account-event" && event.event.type === "device-removed")) invalidateSavedWorktree()
+  if (event.type === "project-sync-changed") return refreshProjectLinks(event.conversation)
+  if (event.type === "cloud-history-invalidated") {
+    search.closeHistory()
+    return
+  }
   if (event.type === "cloud-account") {
+    const before = cloudAccountStore.get().account?.state
+    const after = event.account.state
+    if (after.status !== "signed-in" || after.connection !== "connected" || !after.account.entitlements.includes("cloud") ||
+        before?.status !== "signed-in" || before.account.id !== after.account.id || before.device.id !== after.device.id)
+      search.closeHistory()
     cloudAccountStore.set({ account: event.account })
     offerCloudProjects(event.account)
     return
   }
   if (event.type === "cloud-account-event") {
+    if (event.event.type === "device-removed") search.closeHistory()
     heardAccountEvent(event)
     return
   }
@@ -515,6 +588,7 @@ function apply(event: HostEvent) {
     return
   }
   if (event.type === "device-trust-changed") {
+    search.closeHistory()
     deviceTrust.changed()
     return
   }
@@ -573,7 +647,7 @@ function absorb(id: string, event: HostEvent) {
       writeCache(id, { tree: event.tree })
       break
     case "git":
-      if (entry.meta?.cwd !== event.git.cwd) return
+      if (event.elsewhere || entry.elsewhere || entry.meta?.cwd !== event.git.cwd) return
       writeCache(id, { git: event.git })
       break
     case "capabilities":
@@ -652,8 +726,11 @@ function applyToActive(event: HostEvent) {
       store.set({ tree: event.tree })
       break
     case "git":
-      if (store.get().meta?.cwd !== event.git.cwd) return
-      store.set({ git: event.git })
+      if (store.get().meta?.cwd !== event.git.cwd || store.get().elsewhere !== event.elsewhere ||
+          workspaceTransitionStore.get().kind !== "ready" ||
+          event.elsewhere && transcriptOwner(event.elsewhere).generation !== store.get().workspaceOwner) return
+      if (readingGit?.()) gitRefreshGeneration++
+      store.set({ git: event.git, gitFailure: undefined })
       // The agent just wrote something. If it wrote the file you happen to be
       // reading, the version on screen is now wrong — and a stale file is
       // worse than no file, because nothing about it looks stale.
@@ -687,6 +764,9 @@ function applyToActive(event: HostEvent) {
     case "automations-changed":
       applyAutomationsChanged(event.reading)
       break
+    case "automations-elsewhere":
+      applyAutomationsElsewhere(event.elsewhere)
+      break
     case "threads":
       applyThreads(event.threads)
       acp.bindThreads(event.threads)
@@ -696,6 +776,7 @@ function applyToActive(event: HostEvent) {
       acp.bindThreads([event.ref])
       break
     case "thread-removed":
+      search.closeHistory()
       applyThreadRemoved(event.path)
       acp.bindThreads(threadsStore.get().threads)
       break
@@ -824,8 +905,16 @@ function adoptState(next: SessionState) {
   }
 }
 
-function adoptSnapshot(next: TabSnapshot) {
+/** Keep the device identity, never a remote Git result that can outlive its grant. */
+function cacheActiveTab() {
+  const { activeId } = tabsStore.get()
+  const { meta, messages, stream, tree, git, capabilities, elsewhere } = store.get()
+  if (activeId) writeCache(activeId, { meta, messages, stream, tree, git: elsewhere ? undefined : git, capabilities, elsewhere })
+}
+
+function adoptSnapshot(next: TabSnapshot, elsewhere?: string, workspaceOwner?: number) {
   store.set({
+    elsewhere, workspaceOwner,
     meta: next.session.meta,
     messages: reconcileMessages(store.get().messages, next.session.messages),
     tree: next.session.tree,
@@ -834,6 +923,7 @@ function adoptSnapshot(next: TabSnapshot) {
     capabilities: next.capabilities,
   })
   writeCache(next.id, {
+    elsewhere,
     meta: next.session.meta,
     messages: next.session.messages,
     tree: next.session.tree,
@@ -841,7 +931,6 @@ function adoptSnapshot(next: TabSnapshot) {
     capabilities: next.capabilities,
   })
   refresh(next.id, cacheOf(next.id), { unread: false })
-  void actions.refreshGit()
 }
 
 let stopOutboxWatch: (() => void) | undefined
@@ -869,6 +958,7 @@ function adoptBoot(boot: BootPayload) {
     messages: active.session.messages,
     tree: active.session.tree,
     git: active.git,
+    gitFailure: undefined,
     models: boot.models,
     capabilities: active.capabilities,
     platform: boot.platform,
@@ -925,6 +1015,46 @@ async function loadWorktrees() {
   await quietly("worktrees", refreshWorktrees).catch((error) => unread("worktrees", { error }))
 }
 
+async function chooseWorkspace(defaultPath?: string) {
+  const { machine, platform } = store.get()
+  if (!machine.chooseFolder) {
+    toast(machine.missing ?? "No folder chooser is available here.", { id: "machine-missing" })
+    return
+  }
+  const currentOpen = inboxView.pendingOpen()
+  const folder = await guard(() => getMako().pickFolder(defaultPath))
+  if (folder && currentOpen() && (platform === "unknown" || localProjectPath(folder, platform === "win32"))) return folder
+}
+
+/** A delayed attachment belongs only to the new tab that asked for it. */
+export function draftStillOpen(folder: string) {
+  const tab = tabsStore.get().activeId
+  const generation = workspaceGeneration
+  return () => generation === workspaceGeneration && tab === tabsStore.get().activeId &&
+    store.get().meta?.cwd === folder && !activeAcp(acpStore.get()) && !threadsStore.get().viewing
+}
+
+async function openThreadTab(folder: string, project?: ProjectTab): Promise<boolean> {
+  const opened = await actions.openTab({ cwd: folder }, project)
+  if (!opened) return false
+  const cwd = store.get().meta?.cwd
+  if (cwd !== folder) {
+    report(
+      `The new thread opened in ${cwd ?? "an unknown folder"} instead of ${folder}. Check the folder still exists before sending a prompt.`
+    )
+    return false
+  }
+  if (!project || project.local) revealWorkedProject(folder)
+  revealFolder(project?.folder ?? folder, tabsStore.get().activeId || null)
+  viewer.close()
+  stage.close()
+  const current = inboxView.pendingOpen()
+  requestAnimationFrame(() => {
+    if (current()) window.dispatchEvent(new CustomEvent("mako:focus-composer"))
+  })
+  return true
+}
+
 export const actions = {
   /** `attempt`: how many tries in a row have failed since the host said it was back. */
   async reconnect(attempt = 0) {
@@ -932,7 +1062,8 @@ export const actions = {
     const cwd = store.get().meta?.cwd
     try {
       const bridge = getMako()
-      if (cwd) await bridge.setCwd(cwd, store.get().elsewhere)
+      // A remote placement must be reopened from the fresh listing. A missing owner must not block boot.
+      if (cwd && !store.get().elsewhere) await bridge.setCwd(cwd)
       const boot = await bridge.boot()
       if (epoch !== connectionEpoch) return
       if (store.get().phase !== "ready") {
@@ -942,19 +1073,17 @@ export const actions = {
       if (boot.archives) applyThreadArchives(boot.archives)
       hydrateLiveSummaries(boot.live, true)
       const conversation = acpStore.get().activeKey
-      if (conversation) await hydrateLive(conversation)
+      const hydrated = conversation && await hydrateLive(conversation) ? conversation : undefined
       if (epoch !== connectionEpoch) return
-      // A send the outage swallowed goes out now, under the id the host
-      // settles it by; one it had already accepted comes back as that receipt.
-      void replayUnconfirmedPrompts()
-      void restorePendingMessages()
+      // One recovery pass covers both the visible queue and commands left by another desk.
+      void restorePendingMessages(hydrated)
       if (store.get().meta?.cwd === cwd) {
         hydrate(boot.tabs, boot.activeTabId)
         const active = boot.tabs.find((tab) => tab.id === boot.activeTabId)
-        if (active) store.set({ meta: active.session.meta, git: active.git, capabilities: active.capabilities, models: boot.models })
+        if (active && !store.get().elsewhere) store.set({ meta: active.session.meta, git: active.git, capabilities: active.capabilities, models: boot.models })
       }
       hostConnectionStore.set({ kind: "connected" })
-      void actions.refreshGit()
+      if (!store.get().elsewhere) void actions.refreshGit()
       void providers.loadAll()
       void providers.loadRuntimeUpdates()
       void threads.load()
@@ -995,10 +1124,12 @@ export const actions = {
       })
       return () => {}
     }
+    const stopProjects = prepareRecentProjects()
     const unsubscribeEvents = bridge.onEvent(apply)
     shownFollower?.stop()
     const following = shownFollower = followWindowShown(bridge)
     const unsubscribe = () => {
+      stopProjects()
       unsubscribeEvents()
       following.stop()
       if (shownFollower === following) shownFollower = undefined
@@ -1046,29 +1177,23 @@ export const actions = {
     if (id === activeId) return
     workspaceGeneration += 1
     workspaceTransitionStore.set({ kind: "ready" })
-    const current = store.get()
-    if (activeId) {
-      writeCache(activeId, {
-        meta: current.meta,
-        messages: current.messages,
-        stream: current.stream,
-        tree: current.tree,
-        git: current.git,
-        capabilities: current.capabilities,
-      })
-    }
+    cacheActiveTab()
     const next = cacheOf(id)
     threads.closeViewer()
     if (!next.meta?.sessionFile || !acp.activateThread({ path: next.meta.sessionFile }))
       acp.deactivate()
+    showTabPlace(id)
     tabsStore.set({ activeId: id })
     patchTab(id, { unread: false })
     store.set({
+      elsewhere: next.elsewhere,
+      workspaceOwner: undefined,
       meta: next.meta,
       messages: next.messages,
       stream: next.stream,
       tree: next.tree,
       git: next.git,
+      gitFailure: undefined,
       capabilities: next.capabilities ?? empty,
     })
     dropCache(id)
@@ -1077,22 +1202,11 @@ export const actions = {
   },
 
   /** Open another conversation beside this one. */
-  async openTab(options: { cwd?: string; sessionPath?: string } = {}) {
+  async openTab(options: { cwd?: string; sessionPath?: string } = {}, project?: ProjectTab) {
     const currentOpen = inboxView.beginOpen()
     workspaceGeneration += 1
     workspaceTransitionStore.set({ kind: "ready" })
-    const current = store.get()
-    const { activeId } = tabsStore.get()
-    if (activeId) {
-      writeCache(activeId, {
-        meta: current.meta,
-        messages: current.messages,
-        stream: current.stream,
-        tree: current.tree,
-        git: current.git,
-        capabilities: current.capabilities,
-      })
-    }
+    cacheActiveTab()
     const tab = await guard(() => getMako().openTab(options))
     if (!tab || !currentOpen()) return false
     threads.closeViewer()
@@ -1101,14 +1215,18 @@ export const actions = {
       !acp.activateThread({ path: tab.session.meta.sessionFile })
     )
       acp.deactivate()
+    showTabPlace(tab.id, options.cwd, project)
     addTab(tab)
     window.dispatchEvent(new CustomEvent("mako:close-settings"))
     store.set({
+      elsewhere: undefined,
+      workspaceOwner: undefined,
       meta: tab.session.meta,
       messages: tab.session.messages,
       stream: null,
       tree: tab.session.tree,
       git: tab.git,
+      gitFailure: undefined,
       capabilities: tab.capabilities,
     })
     void actions.refreshGit()
@@ -1119,13 +1237,17 @@ export const actions = {
     const result = await guard(() => getMako().closeTab(id))
     if (!result) return
     const wasActive = tabsStore.get().activeId === id
+    if (wasActive) showTabPlace(result.activeId)
+    forgetTabPlace(id)
     removeTab(id, result.activeId)
     stage.drop(id)
     if (result.opened) addTab(result.opened)
     if (!wasActive) return
     threads.closeViewer()
     const opened = result.opened?.id === result.activeId ? result.opened : null
-    const next = opened
+    workspaceGeneration += 1
+    workspaceTransitionStore.set({ kind: "ready" })
+    const next: TabCache = opened
       ? {
           meta: opened.session.meta,
           messages: opened.session.messages,
@@ -1138,11 +1260,14 @@ export const actions = {
     if (!next.meta?.sessionFile || !acp.activateThread({ path: next.meta.sessionFile }))
       acp.deactivate()
     store.set({
+      elsewhere: next.elsewhere,
+      workspaceOwner: undefined,
       meta: next.meta,
       messages: next.messages,
       stream: next.stream,
       tree: next.tree,
       git: next.git,
+      gitFailure: undefined,
       capabilities: next.capabilities ?? empty,
     })
     dropCache(result.activeId)
@@ -1205,30 +1330,92 @@ export const actions = {
     return guard(() => getMako().clearQueue())
   },
 
+  /** Reopen the saved composer. Refresh alternatives, but never substitute a newer owner for the saved one. */
+  async resumeProjectDraft(resume: ProjectDraft) {
+    if (!projectVisible(resume, accountId(cloudAccountStore.get())) || windowRoutesStore.get().routes) return false
+    const { folder, local, owner } = resume
+    if (local && store.get().platform !== "unknown" && !localProjectPath(local, store.get().platform === "win32")) return false
+    const devices = listedProject(folder)?.devices.filter(item => item.source.device !== resume.device) ?? []
+    const choices = owner ? [owner, ...devices] : devices
+    if (!local && !chatFoldersStore.get().root) await guard(() => refreshChatFolders())
+    const workspace = local ?? chatFoldersStore.get().root
+    if (!workspace || !projectVisible(resume, accountId(cloudAccountStore.get()))) return false
+    return openThreadTab(workspace, { resume, local, folder, devices: choices })
+  },
+
   /**
    * Start a fresh thread in `folder`. The current view stays put until the
    * host has actually opened a tab there: tearing it down first would leave
    * the previous tab's empty launcher on screen after a failed open, which
    * looks exactly like a new thread — in the wrong project.
    */
-  async newConversationIn(folder: string) {
-    const opened = await actions.openTab({ cwd: folder })
-    if (!opened) return false
-    const cwd = store.get().meta?.cwd
-    if (cwd !== folder) {
-      report(
-        `The new thread opened in ${cwd ?? "an unknown folder"} instead of ${folder}. Check the folder still exists before sending a prompt.`
-      )
+  async newConversationIn(folder: string, from?: "rail" | "remote"): Promise<boolean> {
+    // A routed window owns its composer and cannot confirm a local destination for scoped callers.
+    const { routes } = windowRoutesStore.get()
+    if (routes) {
+      routes.newThreadIn(folder)
       return false
     }
-    revealWorkedProject(folder)
-    revealFolder(folder, tabsStore.get().activeId || null)
-    viewer.close()
-    stage.close()
-    requestAnimationFrame(() =>
-      window.dispatchEvent(new CustomEvent("mako:focus-composer"))
-    )
-    return true
+    const { platform } = store.get()
+    const project = folder && folder !== "/" && folder !== chatFoldersStore.get().root
+    const listed = project && listedProject(folder)
+    const foreign = platform !== "unknown" && !localProjectPath(folder, platform === "win32")
+    if (project && (listed || from)) {
+      const local = foreign || from === "remote" ? undefined : listed ? listed.local : folder
+      if (local && !from) return openThreadTab(local)
+      // A device's path must never become this host's workspace. Keep the blank tab in the
+      // projectless space until a local folder is explicitly opened. The composer owns its route.
+      if (!local && !chatFoldersStore.get().root) {
+        const current = inboxView.pendingOpen()
+        await guard(() => refreshChatFolders())
+        if (!current()) return false
+      }
+      const workspace = local ?? chatFoldersStore.get().root
+      if (!workspace) return false
+      const opened = await openThreadTab(workspace, { folder, local, devices: listed ? listed.devices : [] })
+      // Only a confirmed local project may receive a recipe, issue or setup from a scoped caller.
+      return opened && (!!local || !!from)
+    }
+    if (project && foreign) {
+      const chosen = await chooseWorkspace()
+      // A different folder gets a blank Thread, never the requested project's recipe, issue or setup.
+      return chosen ? await openThreadTab(chosen) && chosen === folder : false
+    }
+    return openThreadTab(folder)
+  },
+
+  async startHere(folder?: string) {
+    const chosen = folder ?? await chooseWorkspace()
+    if (!chosen || !localProjectPath(chosen, store.get().platform === "win32")) return false
+    // A separate project draft keeps both the source message and any older draft for this folder intact.
+    return openThreadTab(chosen, { folder: chosen, local: chosen, devices: [] })
+  },
+
+  async projectSync(folder: string, remote: boolean, enabled?: boolean) {
+    const state = cloudAccountStore.get().account?.state
+    if (state?.status !== "signed-in") return
+    const listed = listedProject(folder)
+    const roots = listed?.devices.map(place => ({ device: place.source.device, folder: place.folder })) ?? []
+    if (!remote) roots.push({ device: state.device.id, folder: listed?.local ?? folder })
+    if (!roots.length) return
+    return getMako().projectSync({ account: state.account.id, device: state.device.id, roots }, enabled)
+  },
+
+  /** Start here never retargets a draft that already has a destination. */
+  async projectHere(choice: ProjectDevice, approved?: ProjectPreview) {
+    const { source, folder } = choice
+    const place = runPlaceStore.get()
+    const before = cloudAccountStore.get().account?.state
+    const proposed = place.device ?? (place.project?.devices.length === 1 && !place.project.local && place.project.devices[0]?.source.device)
+    if (before?.status !== "signed-in" || proposed !== source.device || !availableProject(choice, acpStore.get(), cloudAccountStore.get().account?.state))
+      throw new Error("Reopen the project and check the device.")
+    const result = await getMako().projectHere({ source, folder }, approved)
+    const state = cloudAccountStore.get().account?.state
+    const device = "preview" in result ? result.preview.device : approved?.device ?? before.device.id
+    if (place !== runPlaceStore.get() || !availableProject(choice, acpStore.get(), state) || state?.status !== "signed-in" || device !== state.device.id)
+      throw new Error("Reopen the project and check the device.")
+    if ("preview" in result) return result.preview
+    if (!result.folder || !await actions.startHere(result.folder)) throw new Error("Choose the local folder to open this project.")
   },
 
   async newSession() {
@@ -1272,15 +1459,9 @@ export const actions = {
   },
 
   /** The system's folder chooser, opened at `defaultPath` when given; the folder picked gets a new Thread. */
-  async pickWorkspace(defaultPath?: string) {
-    const { machine } = store.get()
-    if (!machine.chooseFolder) {
-      toast(machine.missing ?? "No folder chooser is available here.", { id: "machine-missing" })
-      return
-    }
-    const currentOpen = inboxView.pendingOpen()
-    const folder = await guard(() => getMako().pickFolder(defaultPath))
-    if (folder && currentOpen()) await actions.newConversationIn(folder)
+  async pickWorkspace(defaultPath?: string): Promise<boolean> {
+    const folder = await chooseWorkspace(defaultPath)
+    return folder ? openThreadTab(folder) : false
   },
 
   /**
@@ -1288,22 +1469,35 @@ export const actions = {
    * so its files and Git are read on its machine.
    */
   async openWorkspace(folder: string, elsewhere?: string) {
+    const owner = elsewhere ? transcriptOwner(elsewhere).generation : undefined
+    const pending = openingWorkspace
+    if (pending && pending.generation === workspaceGeneration && pending.folder === folder &&
+        pending.elsewhere === elsewhere && pending.owner === owner) return pending.done
     const mine = ++workspaceGeneration
-    workspaceTransitionStore.set({ kind: "loading", cwd: folder })
-    store.set({ git: undefined })
-    let next: TabSnapshot
-    try {
-      next = await getMako().setCwd(folder, elsewhere)
-    } catch (error) {
-      if (mine === workspaceGeneration) workspaceTransitionStore.set({ kind: "failed", cwd: folder, message: error instanceof Error ? error.message : "The project could not be opened." })
-      return
+    const bind = async () => {
+      const current = () => mine === workspaceGeneration && (!elsewhere || transcriptOwner(elsewhere).generation === owner)
+      const remote = elsewhere || store.get().elsewhere
+      if (remote) viewer.close()
+      workspaceTransitionStore.set({ kind: "loading", cwd: folder })
+      store.set({ git: undefined, gitFailure: undefined })
+      let next: TabSnapshot
+      try {
+        next = await getMako().setCwd(folder, elsewhere)
+      } catch (error) {
+        if (current()) workspaceTransitionStore.set({ kind: "failed", cwd: folder, message: error instanceof Error ? error.message : "The project could not be opened." })
+        return
+      }
+      if (!current()) return
+      if (!remote) viewer.close()
+      adoptSnapshot(next, elsewhere, owner)
+      workspaceTransitionStore.set({ kind: "ready" })
+      void actions.refreshGit()
+      void actions.refreshModels()
     }
-    if (mine !== workspaceGeneration) return
-    adoptSnapshot(next)
-    store.set({ elsewhere })
-    workspaceTransitionStore.set({ kind: "ready" })
-    viewer.close()
-    void actions.refreshModels()
+    const done = bind()
+    if (elsewhere && owner !== undefined) openingWorkspace = { folder, elsewhere, owner, generation: mine, done }
+    try { await done }
+    finally { if (openingWorkspace?.generation === mine) openingWorkspace = undefined }
   },
 
   /**
@@ -1316,22 +1510,15 @@ export const actions = {
    * the one thing the feature exists to avoid.
    */
   async fork(entryId: string, position: "before" | "at" = "before") {
-    const current = store.get()
-    const { activeId } = tabsStore.get()
-    if (activeId) {
-      writeCache(activeId, {
-        meta: current.meta,
-        messages: current.messages,
-        stream: current.stream,
-        tree: current.tree,
-        git: current.git,
-        capabilities: current.capabilities,
-      })
-    }
+    cacheActiveTab()
     const result = await guard(() => getMako().fork(entryId, position))
     if (!result || result.cancelled) return
+    showTabPlace(result.tab.id)
     addTab(result.tab)
     store.set({
+      elsewhere: undefined,
+      workspaceOwner: undefined,
+      gitFailure: undefined,
       meta: result.tab.session.meta,
       messages: result.tab.session.messages,
       stream: null,
@@ -1384,21 +1571,54 @@ export const actions = {
   async selectGitRepository(root: string) {
     const snapshot = store.get().git
     if (!snapshot) return
-    const tabId = tabsStore.get().activeId
-    const generation = ++gitRefreshGeneration
+    const current = beginGitRead()
     const git = await getMako().selectGitRepository(snapshot.cwd, root)
-    if (generation === gitRefreshGeneration && tabsStore.get().activeId === tabId && store.get().meta?.cwd === snapshot.cwd) {
-      store.set({ git })
+    if (current()) {
+      store.set({ git, gitFailure: undefined })
       viewer.close()
     }
   },
 
-  async refreshGit() {
-    const tabId = tabsStore.get().activeId
-    const generation = ++gitRefreshGeneration
-    const workspace = store.get().meta?.cwd
-    const git = await guard(() => getMako().gitStatus())
-    if (git && generation === gitRefreshGeneration && tabsStore.get().activeId === tabId && store.get().meta?.cwd === workspace) store.set({ git })
+  async refreshGit(reason?: "focus") {
+    if (reason === "focus") {
+      // A saved transcript leaves the previous tab's checkout bound. It has no live Git panel to refresh.
+      const live = activeLiveAcp(acpStore.get())
+      const viewing = threadsStore.get().opening?.ref ?? threadsStore.get().viewing?.ref
+      if (live?.rail?.source && (live.copy || live.readRefusal) && (!viewing || viewing.path === live.threadPath)) return
+    }
+    const owner = store.get().elsewhere
+    if (owner && (cloudHold(owner) || transcriptOwner(owner).generation !== store.get().workspaceOwner)) return
+    const failure = store.get().gitFailure
+    if (workspaceTransitionStore.get().kind !== "ready" || (reason === "focus" && (readingGit?.() || failure?.workspace || failure?.line === PEER_WORKSPACE_CHANGED))) return
+    const current = beginGitRead()
+    readingGit = current
+    // A retry must not briefly advertise the checkout whose last read failed.
+    if (failure) store.set({ git: undefined, gitFailure: undefined })
+    try {
+      const git = await getMako().gitStatus()
+      if (current() && owner && git.cwd !== store.get().meta?.cwd) throw new Error("This Thread’s folder changed. Reopen it from the sidebar.")
+      if (current()) store.set({ git })
+    } catch (error) {
+      if (!current() || (owner && holdCloud(owner, { error }))) return
+      const transient = error instanceof Error && (isHostReadTimeout(error) || isHostReconnectingError(error))
+      const words = hostWords(error)
+      const folder = store.get().meta?.cwd
+      const sharing = !!owner && !!folder && !!peerReadRefusal(words)
+      const workspace = sharing || (!!owner && words.endsWith(PEER_FILES_DENIED))
+      const line = sharing ? "Check access to this Thread’s workspace." : workspace ? PEER_FILES_DENIED : transient ? "Couldn’t refresh changes." : words
+      const retry = mend(line, error, sharing ? "Refresh Thread" : workspace ? "Check access" : "Refresh changes", async () => {
+        if (!current()) return
+        // A stale selection belongs to the old opening. Recheck the folder before choosing a member again.
+        if (owner && folder && words === PEER_WORKSPACE_CHANGED) return actions.openWorkspace(folder, owner)
+        if (!sharing) return actions.refreshGit()
+        if (acpStore.get().activeKey !== owner || !await hydrateLive(owner)) return
+        // A confirmation notice may already have rebound every panel.
+        if (current() && acpStore.get().activeKey === owner) await actions.openWorkspace(folder, owner)
+      })
+      store.set({ ...(owner && !transient && { git: undefined }), gitFailure: { ...retry, transient, workspace } })
+    } finally {
+      if (readingGit === current) readingGit = undefined
+    }
   },
 
   async copy(

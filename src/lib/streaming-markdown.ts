@@ -6,6 +6,8 @@
  * what they return to the same parser a settled answer gets.
  */
 
+import type { Root } from "hast"
+
 /** An opening fence: three or more backticks or tildes, at most three spaces in. A backtick fence's info has no backtick. */
 const OPENER = /^( {0,3})(`{3,}(?=[^`]*$)|~{3,})/
 /** A closing fence: only the fence characters and trailing spaces. */
@@ -106,7 +108,11 @@ export function streamingMarkdown(text: string): string {
   }
   if (fence) {
     const opener = lines[fence.line]!
-    return opener.complete ? text : text.slice(0, opener.start)
+    if (!opener.complete) return text.slice(0, opener.start)
+    const tail = lines.at(-1)!
+    // A possible closing fence must not flash as a line of code, then vanish.
+    const run = !tail.complete && /^ {0,3}(`+|~+)$/.exec(tail.text)?.[1]
+    return run && run[0] === fence.mark ? text.slice(0, tail.start) : text
   }
   const last = lines.at(-1)
   for (let index = block; index < lines.length; index++) {
@@ -187,4 +193,30 @@ export function streamPieces(text: string): string[] {
   }
   segments.push(text.slice(from))
   return segments
+}
+
+/**
+ * A piece consisting solely of a growing, unindented fence needs no Markdown parse of its body. Mirror the code
+ * node rehype draws. Leave indentation, escaped info strings, line-ending conversion and closing fences to remark.
+ */
+export function growingFence(text: string): Root | undefined {
+  const opening = /^(`{3,}|~{3,})([\w+-]*)\n/.exec(text)
+  if (!opening || /[\r\0]/.test(text)) return
+  const body = text.slice(opening[0].length)
+  if (/^ {0,3}(`{3,}|~{3,})[ \t]*$/m.test(body)) return
+  const value = body.endsWith("\n") ? body.slice(0, -1) : body
+  const properties = {
+    ...(opening[2] && { className: [`language-${opening[2]}`] }),
+    ...(!text.endsWith("\n") && { "data-partial-line": "true" }),
+  }
+  return {
+    type: "root",
+    children: [{
+      type: "element", tagName: "pre", properties: {},
+      children: [{
+        type: "element", tagName: "code", properties,
+        children: value ? [{ type: "text", value: value + "\n" }] : [],
+      }],
+    }],
+  }
 }

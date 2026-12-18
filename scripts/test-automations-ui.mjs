@@ -134,7 +134,7 @@ async function checkWindow() {
   // Grouped by what each needs: Needs you (a proposal, a pause, a failure, a refused registration), Up next by its next
   // run, then what's off or paused; one line each, the project a cell of its own.
   const groups = await evaluate(`[...document.querySelectorAll('[data-automations-group]')].map((node) => ({ group: node.dataset.automationsGroup, rows: [...node.querySelectorAll('[data-automation-row]')].map((row) => row.dataset.automationRow.split('#')[1]) }))`)
-  assert.deepEqual(groups.map((group) => group.group), ["yours", "needs", "next", "paused", "templates"], `the groups: ${jsString(groups)}`)
+  assert.deepEqual(groups.map((group) => group.group), ["yours", "needs", "next", "paused", "elsewhere", "templates"], `the groups: ${jsString(groups)}`)
   assert.equal(groups.reduce((sum, group) => sum + group.rows.length, 0), 14, `every automation once: ${jsString(groups)}`)
   assert.deepEqual(groups[0].rows, ["loose-ends", "agent-friction"], "the person's own first, above every project's")
   assert.ok(["nightly-ci-triage", "weekly-deps", "slack-questions"].every((id) => groups[1].rows.includes(id)), `what needs you: ${jsString(groups[1])}`)
@@ -205,6 +205,14 @@ async function checkWindow() {
   await capture("yours-runs.png")
   await press("Escape")
   await until(`document.querySelector('[data-automations="list"]') !== null`, "back to the list")
+  // One switch for every device: what only another of the person's devices has is listed here with its own switch.
+  const ELSEWHERE = '[data-automations-group="elsewhere"] [data-automation-elsewhere="photo-backup"]'
+  assert.match(await text('[data-automations-group="elsewhere"]'), /On your other devices[\s\S]*Check the photo backup/)
+  await click(`${ELSEWHERE} [role="switch"]`)
+  await until(`document.querySelector('${ELSEWHERE} [role="switch"]')?.getAttribute('aria-checked') === 'false'`, "turned off from here, and still listed")
+  await capture("list-elsewhere-off.png")
+  await click(`${ELSEWHERE} [role="switch"]`)
+  await until(`document.querySelector('${ELSEWHERE} [role="switch"]')?.getAttribute('aria-checked') === 'true'`, "and on again")
   console.log("PASS: Yours above the projects with switches; quiet, missed and found runs, usage and the week strip")
 
   // 2. Filters and search, by mouse and by key.
@@ -500,11 +508,18 @@ async function checkWindow() {
   await fill('[data-trigger-index="1"] [aria-label="Branch"]', "main")
   await fill('[data-trigger-index="1"] [data-run-when]', "The commit changes a migration")
   await fill("[data-start-harness]", "claude")
+  await fill("[data-start-access]", "auto")
+  await until(`document.querySelector('[data-access-lowered]') !== null`, "a harness without the access says where its runs start")
+  assert.match(await text("[data-access-lowered]"), /has no Auto review, so its runs start on Accept edits\./)
+  await evaluate(`document.querySelector('[data-access-lowered]').scrollIntoView({ block: 'center' }); true`)
+  await capture("editor-access-lowered.png")
+  await fill("[data-start-access]", "edits")
+  await until(`document.querySelector('[data-access-lowered]') === null`, "nothing to say where it has it")
   await evaluate(`document.querySelector('[data-choice="result:pull-request"] input').click()`)
   await capture("editor-new.png")
   await evaluate(`document.querySelector('[data-automation-editor] .overflow-y-auto').scrollTo(0, 99999)`)
   await capture("editor-new-bottom.png")
-  assert.match(await text("[data-shared-note]"), /Shared with the repo[\s\S]*this Mac/)
+  assert.match(await text("[data-shared-note]"), /Shared with the repo[\s\S]*On or off on all your devices/)
   await click("[data-automation-save]")
   await until(`document.querySelector('[data-automation-page="morning-standup-notes"]') !== null`, "saved, its page")
   const saved = await store(`state.projects[0].automations.find((each) => each.definition.id === 'morning-standup-notes')`)
@@ -601,7 +616,7 @@ async function checkWindow() {
   console.log("PASS: Make this an automation from a Thread's menu")
 
   // 14. Nothing yet: what should run on its own, in the person's words, which starts a Thread asking for it; templates under it.
-  await evaluate(`Promise.all([import('/src/state/automations.ts'), import('/src/state/automations-view.ts')]).then(([{ automationsStore }, { openAutomations }]) => { openAutomations(); setTimeout(() => automationsStore.set({ projects: [] }), 300) })`)
+  await evaluate(`Promise.all([import('/src/state/automations.ts'), import('/src/state/automations-view.ts')]).then(([{ automationsStore }, { openAutomations }]) => { openAutomations(); setTimeout(() => automationsStore.set({ projects: [], elsewhere: [] }), 300) })`)
   await until(`document.querySelector('[data-automations-empty] [data-template="ci-triage"]') !== null && document.querySelector('[data-automations-empty] [data-template="describe"]') !== null`, "the empty state")
   assert.equal(await evaluate(`document.querySelector('[data-list-toolbar]')`), null, "no toolbar with nothing to filter")
   await until(`document.activeElement?.matches('[data-automations-describe]')`, "the field takes the keyboard")

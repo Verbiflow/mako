@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite"
 import { pathToFileURL } from "node:url"
 import { z } from "zod"
 import { isJsonObject, isString } from "@mako/host/base/json-values"
+import { claudeProjectFolder } from "@mako/host/harnesses/claude/sdk-transcript"
 import { type JsonValue } from "@mako/host/contracts/json"
 
 /**
@@ -21,6 +22,21 @@ import { type JsonValue } from "@mako/host/contracts/json"
  */
 
 export type IdentityKind = "home" | "email" | "host" | "user"
+
+export type Replacement = readonly [from: string, to: string]
+
+/** Claude folds punctuation in names like `.mako` too. Keep the slash-only form for stores that preserve it. */
+export function pathReplacements(from: string, to: string): Replacement[] {
+  const paths = new Set([from])
+  if (from.startsWith("/private/")) paths.add(from.slice("/private".length))
+  if (from.startsWith("/var/")) paths.add(`/private${from}`)
+  return [...paths].flatMap((path): Replacement[] => [
+    [path, to],
+    [encodeURIComponent(path), encodeURIComponent(to)],
+    [path.replaceAll("/", "-"), to.replaceAll("/", "-")],
+    [claudeProjectFolder(path), claudeProjectFolder(to)],
+  ])
+}
 
 /** A global pattern and the text that replaces each match of it. */
 export interface Substitution {
@@ -56,7 +72,13 @@ export function literally(text: string, standIn: string): Substitution {
  * too short to tell from ordinary words is left out.
  */
 export function machineIdentity(): Identity[] {
-  const identity: Identity[] = [{ kind: "home", pattern: new RegExp(escape(homedir()), "g"), standIn: STAND_INS.home }]
+  const identity: Identity[] = [
+    // A CLI may list its installation's built-in skills outside the session sandbox, or cut a file URL
+    // short in a title before the end of the account name. Neither contains just the sandbox path.
+    { kind: "home", pattern: /\/(?:Users|home)\/[^/\s]+\/\.mako\/thread-data\/[\w-]+\/scratch\//g, standIn: "/tmp/mako-pair/" },
+    { kind: "home", pattern: /file:\/\/\/(?:Users|home)\/[\w.-]+\.\.\./g, standIn: "file:///tmp/mako-pair..." },
+    { kind: "home", pattern: new RegExp(escape(homedir()), "g"), standIn: STAND_INS.home },
+  ]
   const email = gitEmail()
   if (email) identity.push({ kind: "email", pattern: new RegExp(escape(email), "gi"), standIn: STAND_INS.email })
   const host = hostname().split(".")[0] ?? ""
@@ -222,6 +244,7 @@ export function leaksIn(text: string, identity: readonly Identity[]): string[] {
 
 export interface Leak {
   file: string
+  privatePath: boolean
   kinds: string[]
 }
 
@@ -452,6 +475,7 @@ export async function treeLeaks(root: string, identity: readonly Identity[]): Pr
   const leaks: Leak[] = []
   for (const file of await filesUnder(root)) {
     const kinds = new Set(pathLeaks(relative(root, file), identity))
+    const privatePath = kinds.size > 0
     if (file.endsWith(".db")) {
       const database = new DatabaseSync(file, { readOnly: true })
       try {
@@ -469,13 +493,13 @@ export async function treeLeaks(root: string, identity: readonly Identity[]): Pr
       for (const kind of leaksIn(text, identity)) kinds.add(kind)
       if (file.endsWith(".jsonl")) for (const kind of leaksIn(streamTexts(text), identity)) kinds.add(kind)
     }
-    if (kinds.size) leaks.push({ file, kinds: [...kinds].sort() })
+    if (kinds.size) leaks.push({ file, privatePath, kinds: [...kinds].sort() })
   }
   return leaks
 }
 
 export function describeLeaks(leaks: readonly Leak[], from = process.cwd()): string {
-  return leaks.map(({ file, kinds }) => `  ${relative(from, file)}: ${kinds.join(", ")}`).join("\n")
+  return leaks.map(({ file, privatePath, kinds }) => `  ${privatePath ? "[private path]" : relative(from, file)}: ${kinds.join(", ")}`).join("\n")
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {

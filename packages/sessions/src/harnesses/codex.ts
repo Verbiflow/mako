@@ -17,9 +17,9 @@ const MAKO_COMPUTER = "Mako's own computer tool, which Codex records by its bare
 export const CODEX_VOCABULARY = defineVocabulary({
   harness: "codex",
   checked: {
-    version: "0.176.0",
-    on: "2026-12-10",
-    against: "the sealed model requests of 0.176.0's app-server: 23 tools across 33 model, plan and Apex configurations (scripts/fixtures/native-tools/codex-0.176.0.json); 0.176.0 defers request_user_input (the message_user namespace) and the goal tools (the goals namespace), which a model finds through exec or tool_search, adds list_agent_models wherever it can spawn, gives gpt-5.5 as a lead tool_search, drops web__run's finance, sports, time and weather parameters, and rewords exec and spawn_agent; 0.174.0 drops the web tool's special cases (OpenAI products and primary sources) from exec's and web__run's descriptions, with the same parameters; 0.173.0 rewords exec and spawn_agent for every model with the same parameters; 0.170.0 lists gpt-6.2-sol and gpt-6.2-astra, which alone add send_message_to_user_async and reword exec, and rewords spawn_agent for every model with the same parameters; generated app-server input types and scripted live/store decoder pairs",
+    version: "0.178.0",
+    on: "2026-12-16",
+    against: "the sealed model requests of 0.178.0's app-server: 23 tools across 36 model, plan and Apex configurations (scripts/fixtures/native-tools/codex-0.178.0.json). Compared with 0.177.4, only exec’s description changed in 33 configurations. 0.177.3's were 0.177.1's, 0.177.0's and 0.176.0's, and 0.177.3 lists gpt-6.3-astra, whose plain, plan and lead configurations carry exactly gpt-6.2-astra's tools; 0.176.0 defers request_user_input (the message_user namespace) and the goal tools (the goals namespace), which a model finds through exec or tool_search, adds list_agent_models wherever it can spawn, gives gpt-5.5 as a lead tool_search, drops web__run's finance, sports, time and weather parameters, and rewords exec and spawn_agent; 0.174.0 drops the web tool's special cases (OpenAI products and primary sources) from exec's and web__run's descriptions, with the same parameters; 0.173.0 rewords exec and spawn_agent for every model with the same parameters; 0.170.0 lists gpt-6.2-sol and gpt-6.2-astra, which alone add send_message_to_user_async and reword exec, and rewords spawn_agent for every model with the same parameters; generated app-server input types and scripted live/store decoder pairs",
   },
   mcp: ["s.t", "s: t"],
   tools: {
@@ -73,9 +73,9 @@ export const CODEX_VOCABULARY = defineVocabulary({
   },
   concepts: {
     checked: {
-      version: "0.176.0",
-      on: "2026-12-10",
-      against: "0.176.0's generated app-server types (it adds thread/fork's useSearchMcp and an image generation input's path as the source computer wrote it, neither read by Mako) and harness:self-report: all 14 declared instruction and hook names found, all four skill locations listed; semantics retained from the prior native and developers.openai.com/codex checks at 0.159.3",
+      version: "0.178.0",
+      on: "2026-12-16",
+      against: "0.178.0's generated app-server inputs (only the TurnStartParams metadata comments changed since 0.177.4, whose types were the same as 0.177.3's, 0.177.1's, 0.177.0's and 0.176.0's; 0.176.0 adds thread/fork's useSearchMcp and an image generation input's path as the source computer wrote it, neither read by Mako) and harness:self-report: all 14 declared instruction and hook names found, all four skill locations listed; semantics retained from the prior native and developers.openai.com/codex checks at 0.159.3",
     },
     instructions: {
       files: ["AGENTS.override.md", "AGENTS.md"],

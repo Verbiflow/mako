@@ -376,11 +376,16 @@ assert.deepEqual({ ...settingsInput(["settings", "read", "--key", "k"]) }, { act
   type FakeStorage = { at: null; disk: { freeBytes: number; totalBytes: number }; parts: { bytes: number }[]; plan: null | { at: string; items: typeof items }; planning: boolean; reclaiming: boolean; reclaims: JsonValue[] }
   let storage: FakeStorage = { at: null, disk: { freeBytes: 10 * 1024 ** 3, totalBytes: 100 * 1024 ** 3 }, parts: [{ bytes: 50 * 1024 ** 3 }], plan: null, planning: false, reclaiming: false, reclaims: [] }
   const reclaimed: unknown[] = []
+  const previous = { at: "2026-11-29T00:00:00.000Z", trigger: "person", consent: "now", freedBytes: 0, removed: [], kept: [] }
+  storage.reclaims = Array.from({ length: 8 }, (_, index) => ({ ...previous, at: new Date(Date.parse(previous.at) - index).toISOString() }))
   handlers.set("mako:storage", () => storage)
   handlers.set("mako:storage-plan", () => { storage = { ...storage, plan: { at: "2026-11-30T00:00:00.000Z", items } }; return storage })
   handlers.set("mako:storage-reclaim", (args) => {
     reclaimed.push(args)
-    storage = { ...storage, reclaims: [{ freedBytes: 3 * 1024 ** 3, removed: [items[0]!], kept: [] }] }
+    // The history stays full and another low-disk receipt arrives before the tool reads it.
+    const result = { ...previous, at: "2026-11-30T00:00:01.000Z", freedBytes: 3 * 1024 ** 3, removed: [items[0]!] }
+    const automatic = { ...previous, at: "2026-11-30T00:00:02.000Z", trigger: "low disk" }
+    storage = { ...storage, reclaims: [automatic, result, ...storage.reclaims.slice(0, 6)] }
     return storage
   })
   const freed = await tool.call(agent("s-mine"), { action: "set", setting: "free-space", value: "now", clientKey: "kf" })

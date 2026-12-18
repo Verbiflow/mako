@@ -90,7 +90,7 @@ export function daemonSocketPath(): string {
  * without it forever. Clients that see an older daemon retire it and let a
  * fresh one take the socket.
  */
-export const PROTOCOL_VERSION = 35
+export const PROTOCOL_VERSION = 37
 /**
  * The resident memory past which a host retires its sync daemon: a daemon whose own guard (`MemoryGuard`, which sheds
  * its uploads first and retires itself at a lower mark only once they've drained) couldn't bring it down.
@@ -163,7 +163,7 @@ export async function claimDaemon(
   const server = createServer((socket) => socket.destroy())
   await new Promise<void>((resolve, reject) => {
     server.once("error", (error: NodeJS.ErrnoException) => reject(error.code === "EADDRINUSE" ? taken() : error))
-    server.listen(onWindows() ? `\\\\.\\pipe\\mako-syncd-claim-${id}` : `\0mako-syncd-claim-${id}`, resolve)
+    server.listen(`\0mako-syncd-claim-${id}`, resolve)
   })
   server.unref()
   return { release: () => new Promise((done) => server.close(() => done())) }
@@ -285,8 +285,8 @@ export type DaemonLogger = (
   fields?: Record<string, string | number | boolean | undefined>
 ) => void
 
-/** Why a serving catalog retires: its last client left long enough ago, its memory stayed over its limits with its uploads shed (`MemoryGuard`), or a client asked (a newer build, or a host that saw its memory). */
-export type DaemonRetireReason = "no clients" | "memory" | "asked"
+/** Why a serving catalog retires: its last client left long enough ago, its memory stayed over its limits with its uploads shed (`MemoryGuard`), discovery failed, or a client asked (a newer build, or a host that saw its memory). */
+export type DaemonRetireReason = "no clients" | "memory" | "asked" | "discovery failed"
 
 /** Serve one catalog over the socket. Resolves once listening. */
 export interface ServeCatalogOptions {
@@ -638,8 +638,8 @@ export async function serveCatalog(
 
   server.once("close", () => {
     service.dispose()
+    // Node removes the Unix socket when its listener closes. A later unlink could remove a successor's socket.
     void ownership.release()
-    if (!onWindows()) void unlink(socketPath).catch(() => {})
     if (drawn) retractFamilyPipe(socketPath, drawn)
   })
   try {
@@ -649,6 +649,8 @@ export async function serveCatalog(
     })
     if (!onWindows()) await chmod(socketPath, 0o600)
     if (drawn) publishFamilyPipe(socketPath, drawn)
+    // Closing the listener alone leaves connected clients holding a failed reader's claim indefinitely.
+    void options.discovery?.catch(() => service.retire("discovery failed"))
     return server
   } catch (error) {
     service.dispose()
@@ -771,19 +773,23 @@ export async function pingDaemon(
   return stats
 }
 
+const REQUEST_TIMEOUT_MS = 3000
+
+/** A short discovery probe covers connection and the first ping only. */
 export async function connectDaemon(
   socketPath = daemonSocketPath(),
-  timeoutMs = 3000
+  timeoutMs = REQUEST_TIMEOUT_MS,
+  { probeMs = timeoutMs }: { probeMs?: number } = {}
 ): Promise<DaemonClient> {
   // Windows: only the pipe this family's server published now, once it has proved itself (`private-pipe.ts`).
-  if (onWindows() && isPipeFamily(socketPath)) return connectProvenDaemon(socketPath, timeoutMs)
+  if (onWindows() && isPipeFamily(socketPath)) return connectProvenDaemon(socketPath, timeoutMs, probeMs)
   const socket = createConnection(socketPath)
   socket.setNoDelay(true)
   try {
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(
         () => reject(new Error("The sync daemon did not answer")),
-        timeoutMs
+        probeMs
       )
       socket.once("connect", () => {
         clearTimeout(timer)
@@ -800,7 +806,8 @@ export async function connectDaemon(
         MAX_RESPONSE_FRAME_BYTES,
         "The sync daemon response was too large"
       ),
-      timeoutMs
+      timeoutMs,
+      probeMs
     )
   } catch (error) {
     socket.destroy()
@@ -808,15 +815,22 @@ export async function connectDaemon(
   }
 }
 
-async function connectProvenDaemon(family: string, timeoutMs: number): Promise<DaemonClient> {
+async function connectProvenDaemon(family: string, timeoutMs: number, probeMs: number): Promise<DaemonClient> {
   let timer: ReturnType<typeof setTimeout> | undefined
+  const connecting = connectFamily(family)
   const socket = await Promise.race([
-    connectFamily(family),
-    new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("The sync daemon did not answer")), timeoutMs) }),
+    connecting,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        // Proof can finish after the caller gave up. Don't leave an idle client attached to the daemon.
+        void connecting.then((late) => late.destroy(), () => {})
+        reject(new Error("The sync daemon did not answer"))
+      }, probeMs)
+    }),
   ]).finally(() => clearTimeout(timer))
   socket.setNoDelay(true)
   try {
-    return await connectDaemonLink(socketLink(socket, MAX_RESPONSE_FRAME_BYTES, "The sync daemon response was too large"), timeoutMs)
+    return await connectDaemonLink(socketLink(socket, MAX_RESPONSE_FRAME_BYTES, "The sync daemon response was too large"), timeoutMs, probeMs)
   } catch (error) {
     socket.destroy()
     throw error
@@ -826,7 +840,7 @@ async function connectProvenDaemon(family: string, timeoutMs: number): Promise<D
 /** The client end of `serveCatalogOnPort`. */
 export function connectDaemonPort(
   port: DaemonPort,
-  timeoutMs = 3000
+  timeoutMs = REQUEST_TIMEOUT_MS
 ): Promise<DaemonClient> {
   return connectDaemonLink(portLink(port, MAX_RESPONSE_FRAME_BYTES), timeoutMs)
 }
@@ -836,7 +850,8 @@ const HELD_LATE_MS = 100
 
 async function connectDaemonLink(
   link: DaemonLink,
-  timeoutMs: number
+  timeoutMs: number,
+  probeMs = timeoutMs
 ): Promise<DaemonClient> {
   let nextId = 1
   const pending = new Map<number, PendingRequest>()
@@ -954,6 +969,8 @@ async function connectDaemonLink(
     reject: (error: Error) => void,
     requestTimeout = timeoutMs
   ): ReturnType<typeof setTimeout> => {
+    // Closing rejected every pending request. A new one on the same client would wait out its entire deadline.
+    if (dead || closedHere) throw new Error("The sync daemon went away")
     let due = performance.now() + requestTimeout
     const fire = () => {
       const waiter = pending.get(id)
@@ -970,10 +987,10 @@ async function connectDaemonLink(
     return setTimeout(fire, requestTimeout)
   }
 
-  const requestPing = (): Promise<DaemonStats> =>
+  const requestPing = (deadline = timeoutMs): Promise<DaemonStats> =>
     new Promise((resolve, reject) => {
       const id = nextId++
-      const timer = requestTimer(id, reject)
+      const timer = requestTimer(id, reject, deadline)
       pending.set(id, { kind: "ping", resolve, reject, timer })
       send({ id, op: "ping" })
     })
@@ -1165,7 +1182,7 @@ async function connectDaemonLink(
     })
 
   try {
-    const stats = await requestPing()
+    const stats = await requestPing(probeMs)
     return {
       stats,
       refresh: requestPing,

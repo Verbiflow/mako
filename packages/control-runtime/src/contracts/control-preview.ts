@@ -22,6 +22,9 @@ export const ControlActivitySchema = z.lazy(() => z.object({
   target: z.string().max(4096),
   status: z.enum(["running", "observed", "error"]),
   updatedAt: z.number(),
+  /** One showing of a tab or window. Absent on hosts predating source pinning. */
+  sourceId: z.string().uuid().optional(),
+  sourceEnded: z.literal(true).optional(),
 }))
 export type ControlActivity = z.infer<typeof ControlActivitySchema>
 export const ControlPreviewFrameSchema = z.object({
@@ -37,29 +40,39 @@ export const ControlPreviewFrameSchema = z.object({
     mimeType: z.enum(["image/png", "image/jpeg"]),
   }),
   capturedAt: z.number(),
-  /** Host publication is separate from the source's epoch timestamp. */
   publishedAt: z.number().optional(),
-  /** Count of source-clock 60 fps slots in which the live source produced a
-   * frame; gaps a viewer sees between painted frames are frames it missed. */
+  /** Gaps count missed source frames at 60 fps. */
   sequence: z.number().int().nonnegative().optional(),
 })
 export const ControlPreviewSchema = z.object({
   activity: ControlActivitySchema,
+  /** Opaque identity of the local tab binding. Never carries the browser lease. */
+  pickSource: z.string().uuid().optional(),
   window: AppshotTargetSchema.optional(),
   frame: ControlPreviewFrameSchema.nullable(),
-  /** No turn is driving the target: `frame` is the last one and nothing streams until the agent acts again. */
+  /** Between turns the card holds its last frame. */
   paused: z.boolean().optional(),
-  /** The picture comes as live video (`mako:control-video`) rather than as `frame`: a cloud machine's tab. */
+  /** Read live packets through mako:control-video. */
   video: z.literal(true).optional(),
-  /**
-   * The tab's frames also come, newest first, from the host's frame server (`mako:control-preview-frame`), which
-   * neither the host's thread nor its events carry: the stream and the key that reads it.
-   */
-  /**
-   * The tab is a page of Mako's desk browser, by its page id: a desktop that made it paints it from its own capture
-   * (`mako:control-preview-page`), and no frame of it crosses the host.
-   */
+  /** A desk page its own desktop can capture locally. */
   page: z.string().max(200).optional(),
+  /** The frame server stream and its read key. */
   frames: z.object({ stream: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/), key: z.string().regex(/^[A-Za-z0-9_-]{16,64}$/) }).optional(),
 })
 export type ControlPreview = z.infer<typeof ControlPreviewSchema>
+
+/** Where the agent's pointer goes next on a watched tab, sent before the input it leads to (`live-pointer.ts`). */
+export const ControlPointerSchema = z.lazy(() => z.object({
+  conversationId: z.string().max(1024),
+  sourceId: z.string().uuid().optional(),
+  /** Epoch milliseconds when it arrives and the input happens. */
+  at: z.number(),
+  x: z.number(),
+  y: z.number(),
+  pressed: z.boolean(),
+  glideMs: z.number().min(0).max(2_000),
+  /** The page's size, in the units of `x` and `y`. */
+  width: z.number().positive(),
+  height: z.number().positive(),
+}))
+export type ControlPointer = z.infer<typeof ControlPointerSchema>

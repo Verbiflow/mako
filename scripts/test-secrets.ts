@@ -46,6 +46,9 @@ async function contract(label: string, secrets: Secrets): Promise<void> {
   assert.equal(read?.expiresAt, "2027-01-01T00:00:00.000Z")
 
   const second = await secrets.write("saved-key", "cursor", "key-two")
+  await assert.rejects(secrets.write("saved-key", "cursor", "stale", { ifVersion: first.version }), /changed/)
+  await assert.rejects(secrets.delete("saved-key", "cursor", { ifVersion: first.version }), /changed/)
+  await assert.rejects(secrets.write("saved-key", "cursor", "replaced", { ifVersion: null }), /changed/)
   assert.notEqual(second.version, first.version, `${label}: every write is a new version`)
   assert.equal((await secrets.read("saved-key", "cursor"))?.value, "key-two")
   assert.equal((await secrets.read("saved-key", "cursor"))?.expiresAt, null, `${label}: a write without expiry clears it`)
@@ -70,6 +73,9 @@ async function contract(label: string, secrets: Secrets): Promise<void> {
   await assert.rejects(secrets.write("saved-key", "big", "x".repeat(1024 * 1024 + 1)), /1 MiB/)
   await assert.rejects(secrets.write("saved-key", "expiry", "v", { expiresAt: "soon" }), `${label}: an expiry is a time`)
 
+  const created = await secrets.write("saved-key", "guarded", "v", { ifVersion: null })
+  const edits = await Promise.allSettled([1, 2].map((n) => secrets.write("saved-key", "guarded", String(n), { ifVersion: created.version })))
+  assert.equal(edits.filter((edit) => edit.status === "fulfilled").length, 1)
   const racing = await Promise.all(Array.from({ length: 12 }, (_, i) => secrets.write("saved-key", "race", `v${i}`)))
   assert.equal((await secrets.read("saved-key", "race"))?.value, racing.at(-1)?.value, `${label}: writes land in order`)
 }
@@ -77,6 +83,11 @@ async function contract(label: string, secrets: Secrets): Promise<void> {
 try {
   await contract("memory", memorySecrets())
   await contract("file, sealed", fileSecrets(join(root, "aes"), aesSealer(memoryKey())))
+  // Two hosts on a device without a keychain have separate queues for the same store.
+  const stores = [1, 2].map(() => fileSecrets(join(root, "shared"), plainSealer()))
+  const saved = await stores[0]!.write("mcp-oauth", "issues", "first")
+  const attempts = await Promise.allSettled(stores.map((store) => store.write("mcp-oauth", "issues", "next", { ifVersion: saved.version })))
+  assert.equal(attempts.filter((result) => result.status === "fulfilled").length, 1, "only one host can replace a version")
   await contract("file, plain (tmpfs)", fileSecrets(join(root, "plain"), plainSealer()))
   await contract("file, keychain key", fileSecrets(join(root, "wrapped"), aesSealer(keyed(join(root, "wrapped", "data-key")))))
 
