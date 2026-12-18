@@ -259,7 +259,19 @@ copy even if the new revision number is lower.
 Disk updates run separately from the live view. If text arrives faster than a passive read
 can finish, the desktop may save the verified page it just received while the next read
 stays scheduled. That page cannot restore access, change the Fin roster or supply files.
-An offline open shows the last saved page and may trail the last text seen live. Devices
+
+While the same listing streams updates from the same owner epoch, one older page can
+finish against that saved view before its next refresh. It needs the original owner token,
+contiguous cursor and matching local generation. It uses the ordinary older queue and
+byte budget. A pending refresh stops further backfill of that view. A changed listing,
+quiet device, withdrawal or replacement cancels the pending work. A suspended Fin has
+to reacquire its newest page if live updates overtook its cursor.
+
+Each refresh resumes the saved depth only when the epoch, revision and newest display
+page still match. A longer transcript and overlapping entries cannot prove the owner
+didn't also edit an earlier message. A new revision starts over with its own newest page.
+Once updates settle, ordinary backfill can again reach the copy limit. An offline open
+shows the last saved view and may trail the last text seen live. Devices
 that never overlap online cannot exchange new text through this local cache.
 
 A device can answer before the account clears its quiet notice. One passive Session check per

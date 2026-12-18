@@ -2278,3 +2278,217 @@ test("an opening window defers only its own queued head and a failed foreground 
   await advance()
   assert.deepEqual(calls, [sibling.conversation, selected.conversation])
 })
+
+test("pinned backfill makes progress during live appends, then resumes an idle relist across restart", async t => {
+  const advance = clock(t)
+  const path = folder(t)
+  const row = { ...listed(), busy: true as const, displayRevision: 1, live: { epoch: "first", revision: 1 } }
+  let source = snapshot(row, 21_122)
+  source.base = { ref: { harness: row.harness, path: "base", nativeId: "base" },
+    entries: snapshot(row, 1076).blocks, start: 0, total: 1076, hasEarlier: false }
+  let owner = new LiveHistoryReader()
+  let calls = 0
+  let heads = 0
+  const start = () => open(t, path, {
+    authorized: () => true,
+    read: async (key, input) => {
+      calls++
+      if (input.kind === "snapshot") heads++
+      return owner.read(key.conversation, input, async () => source)
+    },
+  })
+  const first = start()
+  first.update(row)
+  await advance()
+  const db = new DatabaseSync(join(path, "peer-reading.db"), { readOnly: true })
+  t.after(() => db.close())
+  const inspect = () => ({ ...db.prepare("SELECT pages,total,complete,bounded,blocks,base,version FROM copies").get() })
+  assert.deepEqual(inspect(), { pages: 1, total: 80, complete: 0, bounded: 0, blocks: 21042, base: 1076, version: 1 })
+  const active = []
+  for (let i = 1; i <= 120; i++) {
+    source = { ...source, revision: i + 1, blocks: [...source.blocks, { type: "text", text: String(i) }] }
+    const current = { ...row, live: { epoch: "first", revision: source.revision } }
+    first.update(current)
+    first.update({ ...current })
+    await advance(250)
+    if (i % 40 === 39) active.push(inspect())
+  }
+  t.diagnostic(JSON.stringify({ active, heads, calls }))
+  assert.equal(heads, 4)
+  assert.deepEqual(active.map(item => item.total), [160, 160, 160])
+  assert.equal(calls, 7, "one pending older turn per overtaken view, no scan of a moving tail")
+  // An edit outside an identical newest page invalidates every previously saved position.
+  await advance(500)
+  const previous = await capture(first, row)
+  assert.ok(previous)
+  source = { ...source, revision: 122, blocks: source.blocks.with(-81, { type: "text", text: "changed" }) }
+  const idle = { ...row, live: { epoch: "first", revision: 122 }, revision: "settled", displayRevision: 122, busy: undefined }
+  first.update(idle)
+  await advance(9500)
+  assert.equal(await previous.source.page(undefined, 1), null)
+  assert.equal(inspect().total, 80)
+  for (let i = 0; i < 6; i++) {
+    first.update({ ...idle })
+    await advance(500)
+  }
+  assert.equal(inspect().pages, 7)
+  const earlier = await (await capture(first, idle))?.source.page(6 * PAGE_ITEMS, 1)
+  assert.deepEqual(earlier?.entries, [{ type: "text", text: "changed" }])
+  // A new listing can report the very same immutable view.
+  const relisted = { ...idle, revision: "relisted", activity: Date.now() }
+  first.update(relisted)
+  await advance(7000)
+  assert.equal(inspect().pages, 7)
+  await advance(500)
+  assert.equal(inspect().pages, 8)
+  first.close()
+  owner = new LiveHistoryReader()
+  const restarted = start()
+  restarted.update({ ...relisted, online: false })
+  await advance(30_000)
+  assert.equal((await capture(restarted, relisted))?.snapshot.base?.total, 8 * PAGE_ITEMS)
+  const before = calls
+  restarted.update(relisted)
+  for (let i = 0; i < 70; i++) await advance(500)
+  t.diagnostic(JSON.stringify({ settled: inspect(), afterRestart: calls - before }))
+  assert.equal(calls - before, 1 + 64 - 8)
+  assert.deepEqual(inspect(), { pages: 64, total: 5120, complete: 0, bounded: 1, blocks: 16122, base: 1076, version: 122 })
+})
+
+test("streaming backfill uses the overtaken head's token without confirming access or publishing a roster", async t => {
+  const advance = clock(t)
+  const row = { ...listed(), live: { epoch: "first", revision: 1 } }
+  const source = { ...snapshot(row, 240), nativeAgents: { limited: false, agents: [] } }
+  const owner = new LiveHistoryReader()
+  const head = Promise.withResolvers<void>()
+  const older = Promise.withResolvers<void>()
+  const calls: string[] = []
+  let rosters = 0
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    roster: () => rosters++,
+    read: async (key, input) => {
+      calls.push(input.kind)
+      const frame = await owner.read(key.conversation, input, async () => source)
+      await (input.kind === "snapshot" ? head : older).promise
+      return frame
+    },
+  })
+  cache.update(row)
+  await advance()
+  cache.update({ ...row, live: { epoch: "first", revision: 2 } })
+  head.resolve()
+  await turn()
+  await advance(500)
+  const newer = { ...row, live: { epoch: "first", revision: 3 } }
+  cache.update(newer)
+  older.resolve()
+  await turn()
+  await advance(500)
+  assert.deepEqual(calls, ["snapshot", "earlier"])
+  const saved = await capture(cache, row)
+  assert.equal(saved?.snapshot.base?.total, 160)
+  assert.equal(rosters, 0)
+  assert.equal(await cache.capture(newer, { conversationId: row.conversation, harness: row.harness,
+    createdAt: row.activity, waiting: [], waitingChanges: 0 }, true), null)
+  cache.update({ ...newer, online: false })
+  await advance(30_000)
+  assert.equal(calls.length, 2)
+})
+
+for (const fence of ["account", "remove", "revoke", "relist", "quiet", "foreground", "refusal", "expired"] as const)
+  test(`streaming backfill respects ${fence} during an older read`, async t => {
+    const advance = clock(t)
+    const row = { ...listed(), live: { epoch: "first", revision: 1 } }
+    const source = snapshot(row, 241)
+    const owner = new LiveHistoryReader()
+    const pending = Promise.withResolvers<void>()
+    let older: AbortSignal | undefined
+    let calls = 0
+    const cache = open(t, folder(t), {
+      authorized: () => true,
+      read: async (key, input, signal) => {
+        calls++
+        if (input.kind === "earlier") {
+          older = signal
+          await pending.promise
+          if (fence === "refusal") throw new Error("This conversation is no longer shared by this device.")
+          if (fence === "expired") owner.released(key.conversation)
+        }
+        return owner.read(key.conversation, input, async () => source)
+      },
+    })
+    cache.update(row)
+    await advance()
+    await advance(500)
+    assert.ok(older)
+    const next = { ...row, live: { epoch: "first", revision: 2 } }
+    cache.update(next)
+    assert.equal(older.aborted, false)
+    if (fence === "account") cache.account("other")
+    if (fence === "remove") cache.remove(row)
+    if (fence === "revoke") cache.revoke(row.device)
+    if (fence === "relist") cache.update({ ...next, revision: "changed" })
+    if (fence === "quiet") cache.update({ ...next, online: false })
+    if (fence === "foreground") cache.observe(next, owner.capture({ ...snapshot(row), revision: 2 }), cache.beginRead())
+    pending.resolve()
+    await turn()
+    await advance(500)
+    assert.equal(older.aborted, fence !== "expired")
+    assert.equal(calls, 2)
+    assert.equal((await capture(cache, row))?.snapshot.base?.total,
+      fence === "relist" || fence === "quiet" || fence === "expired" ? PAGE_ITEMS : fence === "foreground" ? 1 : undefined)
+    if (fence === "refusal") assert.equal(cache.refusal(row), "sharing")
+  })
+
+test("streaming backfill cannot resume an overtaken Fin cursor after suspension", async t => {
+  const advance = clock(t)
+  const row = { ...listed(), parent: listed(), proof: { compact: "a".repeat(64), total: 102 },
+    live: { epoch: "first", revision: 1 } }
+  const owner = new LiveHistoryReader()
+  let source = snapshot(row, 160)
+  const calls: string[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async (key, input) => {
+      calls.push(input.kind)
+      return owner.read(key.conversation, input, async () => source)
+    },
+  })
+  cache.update(row)
+  await advance()
+  source = { ...snapshot(row), revision: 2 }
+  const next = { ...row, live: { epoch: "first", revision: 2 } }
+  cache.update(next)
+  cache.suspend(next)
+  assert.equal(await capture(cache, next), null)
+  cache.update(next)
+  await advance(500)
+  assert.deepEqual(calls, ["snapshot", "snapshot"])
+  assert.equal((await capture(cache, next))?.snapshot.base?.total, 1)
+})
+
+test("a withdrawal on a streaming backfill head beats an intervening live update", async t => {
+  const advance = clock(t)
+  const row = { ...listed(), live: { epoch: "first", revision: 1 } }
+  const owner = new LiveHistoryReader()
+  const pending = Promise.withResolvers<void>()
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    read: async () => {
+      await pending.promise
+      throw new Error("This conversation is no longer shared by this device.")
+    },
+  })
+  cache.update(row)
+  cache.observe(row, owner.capture(snapshot(row)), cache.beginRead())
+  await advance()
+  assert.ok(await capture(cache, row))
+  cache.update({ ...row, live: { epoch: "first", revision: 2 } })
+  await advance(500)
+  cache.update({ ...row, live: { epoch: "first", revision: 3 } })
+  pending.resolve()
+  await turn()
+  assert.equal(cache.refusal(row), "sharing")
+  assert.equal(await capture(cache, row), null)
+})
