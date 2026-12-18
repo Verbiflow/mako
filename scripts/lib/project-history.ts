@@ -6,7 +6,15 @@ import { newKeyPair, signGrant, signKeyEntry, signRevoke, softwareSigner, type D
 import { encodeChunkPack } from "@mako/protocol/records"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
-import type { LiveSummary } from "@mako/host/contracts/live-conversations"
+import { peerReferenceId } from "@mako/host/contracts/cloud-history"
+import { threadToken } from "@mako/sessions/thread-references"
+import { listedSummary } from "@mako/host/contracts/listed-conversations"
+import { listLive, unlistLive } from "../../src/state/live-recovery"
+import { prepareThreadReferences } from "../../src/lib/thread-references"
+import { writeDraft } from "../../src/lib/context/draft"
+import { referenceAccount } from "./peer-reference.ts"
+import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import type { LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
 import { threadHistoryTools, type ThreadHistoryDeps, type ThreadHistoryInput } from "@mako/host/conversations/thread-history"
 
 const ViewRequest = z.object({ kind: z.enum(["snapshot", "earlier"]) })
@@ -14,7 +22,7 @@ const ChunkRequest = z.object({ hashes: z.array(z.string()).max(2) })
 const Listing = z.object({ sessions: z.array(z.object({ session: z.uuid(), thread: z.uuid() })), next: z.uuid().optional(), partial: z.boolean() })
 const Batch = z.object({ results: z.array(z.object({ session: z.uuid(), entries: z.array(z.string()).optional(), next: z.uuid().optional(), unavailable: z.boolean().optional() })), partial: z.boolean() })
 
-export async function checkProjectHistory(own: LiveSummary, store: ReturnType<ThreadHistoryDeps["store"]>, catalog: ThreadHistoryDeps["catalog"]) {
+export async function checkProjectHistory(own: LiveSnapshot, store: ReturnType<ThreadHistoryDeps["store"]>, catalog: ThreadHistoryDeps["catalog"]) {
   const account = randomUUID()
   const env = "https://example.com"
   const self = randomUUID()
@@ -46,12 +54,12 @@ export async function checkProjectHistory(own: LiveSummary, store: ReturnType<Th
   let active = account
   let hosted = false
   let heard = true
-  let duringRead = () => {}
+  let duringRead = (_owner: ListedSession) => {}
   const calls: string[] = []
   const views = new Map<string, ListedSession>([[machine.conversation, machine], [peer.conversation, peer]])
   let older: ((query: HistoryQuery) => Promise<HistoryResults | undefined>) | undefined
-  const summaries = [own]
-  const tools = threadHistoryTools({
+  const summaries: LiveSummary[] = [own]
+  const deps: ThreadHistoryDeps = {
     conversations: () => summaries,
     store: () => store,
     snapshot: async () => assert.fail("must not hydrate a journal"),
@@ -83,7 +91,7 @@ export async function checkProjectHistory(own: LiveSummary, store: ReturnType<Th
           assert.equal(target.kind, found.runsOn.kind)
           const { kind } = ViewRequest.parse(args[1])
           calls.push(target.kind + " " + kind)
-          duringRead()
+          duringRead(found)
           const newest = kind === "snapshot"
           const data = JSON.stringify({
             ...(newest && { session: { id: found.conversation }, threadId: found.thread, sessionId: found.session }),
@@ -94,7 +102,8 @@ export async function checkProjectHistory(own: LiveSummary, store: ReturnType<Th
         } },
       },
     },
-  })
+  }
+  const tools = threadHistoryTools(deps)
   const ask = (input: ThreadHistoryInput) => tools.answer(own.session.id, { thread: "project", ...input })
   const list = async () => Listing.parse(JSON.parse(await ask({ action: "list", since, until })))
   const batch = (session: string, cursor?: string) => ask({ action: "batch", query: "mcp", sessions: [{ session, cursor }] })
@@ -102,6 +111,58 @@ export async function checkProjectHistory(own: LiveSummary, store: ReturnType<Th
   await assert.rejects(batch(machine.session), /unavailable/)
   await assert.rejects(batch(foreign.session), /unavailable/)
   assert.deepEqual(calls, [])
+  {
+    const caller = { account, origin: env, device: self, generation: 1, revision: 1,
+      thread: ThreadIdSchema.parse(own.threadId), session: SessionIdSchema.parse(own.sessionId) }
+    const journal: LiveSnapshot = { ...own, requests: [] }
+    const history = threadHistoryTools({ ...deps, dispatchCaller: () => caller, snapshot: async () => journal })
+    referenceAccount(account, self)
+    const fork = { ...row(peer.runsOn), forkOf: peer.session, nativeId: randomUUID(), folder: "/other/worktree",
+      project: { folder: "/other/project" }, repository: machine.repository, worktree: { branch: "other" } }
+    rows.push(fork)
+    views.set(fork.conversation, fork)
+    const mention = (entry: ListedSession) => {
+      const source = { account, device, thread: entry.thread, session: entry.session, conversation: entry.conversation, generation: entry.generation }
+      const summary = listedSummary({ ...entry, project: entry.project ?? { folder: own.session.cwd } }, "Other desktop", undefined)
+      listLive([{ ...summary, threadTitle: "Release notes", rail: { ...summary.rail, source } }])
+      return threadToken(entry.harness, peerReferenceId(source, entry.harness))
+    }
+    const sibling = mention(peer)
+    const denied = mention(fork)
+    const read = (thread = sibling) => history.answer(own.session.id, { action: "read", thread })
+    await assert.rejects(read(), /missing or ambiguous/)
+    assert.deepEqual(calls, [], "a listing and a device grant do not attach a Session")
+    const draft = "Check " + sibling + " and " + denied
+    const conversations = await prepareThreadReferences(draft, [])
+    assert.equal(conversations.get(denied)?.peerTitle, "Release notes")
+    const { text } = writeDraft({ draft, conversations, records: [] })
+    assert.ok(!text.includes(device) && !text.includes(account))
+    journal.requests = [{ id: randomUUID(), text, attachments: [], status: "completed" }]
+    duringRead = owner => {
+      if (owner === fork) throw new Error("This conversation is no longer shared by this device.")
+    }
+    assert.match(await read(), /partial[\s\S]*MCP newest/)
+    assert.deepEqual(calls, ["device snapshot"])
+    await assert.rejects(history.answer(own.session.id, { action: "export", thread: sibling }), /only message text/)
+    await assert.rejects(read(denied), /no longer shared/)
+    fork.repository = { url: "https://github.com/example/unrelated" }
+    await assert.rejects(read(denied), /missing or ambiguous/)
+    assert.deepEqual(calls, ["device snapshot", "device snapshot"], "no fallback to the sibling or a copy")
+    unlistLive([peer.conversation, fork.conversation])
+    rows.pop()
+    views.delete(fork.conversation)
+    duringRead = () => { trust.revokes.push(revoked) }
+    await assert.rejects(read(), /missing or ambiguous/)
+    assert.equal(calls.length, 3, "revoking access while the page arrives withholds its contents")
+    duringRead = () => {}
+    calls.length = 0
+    await assert.rejects(read(), /missing or ambiguous/)
+    trust.revokes.pop()
+    peer.generation++
+    await assert.rejects(read(), /missing or ambiguous/)
+    peer.generation--
+    assert.deepEqual(calls, [], "a revoked device or changed generation never reads the owner")
+  }
   const first = Batch.parse(JSON.parse(await batch(peer.session)))
   assert.match(JSON.stringify(first), /newest/)
   const cursor = first.results[0]!.next!

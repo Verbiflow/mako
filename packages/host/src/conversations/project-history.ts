@@ -2,10 +2,14 @@ import { randomUUID } from "node:crypto"
 import { HISTORY_DEVICES, type HistoryPosition as Earlier, type HistoryQuery } from "@mako/protocol/session-history"
 import { projectKey, ProjectKeySchema } from "@mako/protocol/account-rules"
 import type { Entry } from "@mako/sessions/entries"
+import { peerReferenceId, type HistoryLine } from "../contracts/cloud-history.js"
+import { peerReadRefusal, PEER_REFUSALS } from "../contracts/host-connection.js"
+import { maskWritten } from "../base/written-mask.js"
 import { pathInside, projectFolderOf, worktreeIn } from "../contracts/worktree-paths.js"
 import { isPartial } from "../contracts/history-pages.js"
 import { rootThread } from "./thread-tree.js"
 import { access, historySlice, type HistoryPlaces, type HistoryPosition, type HistorySession, type HistorySlice, type LocalHistory } from "./history-pages.js"
+import type { DispatchCaller } from "./dispatch-origin.js"
 import type { ThreadHistoryDeps, ThreadHistoryInput } from "./thread-history.js"
 
 export interface ProjectReads {
@@ -47,7 +51,7 @@ export function projectOf(deps: ThreadHistoryDeps, caller: string) {
   return { store, own, home, listed, includes }
 }
 
-async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: ReadonlySet<string>) {
+async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: ReadonlySet<string>, listedOnly = false) {
   const scope = projectOf(deps, caller)
   if (!scope?.own.threadId || !deps.project || scope.own.elsewhere || deps.archived?.(caller))
     throw new Error("This Session has no active project here.")
@@ -140,12 +144,49 @@ async function candidates(deps: ThreadHistoryDeps, caller: string, selected?: Re
     const held = rows.get(session)
     return !held || !!held.nativeId
   })
-  if (missing?.length) await older({ sessions: missing })
-  return { rows, identity, permission, older }
+  if (!listedOnly && missing?.length) await older({ sessions: missing })
+  return { rows, identity, permission, older, callerThread, callerSession: own.sessionId }
 }
 
 function sourceOf(row: HistorySession) {
   return JSON.stringify([row.thread, row.session, row.conversation, row.harness, row.nativeId, row.local, row.copy, row.listed?.runsOn, row.listed?.generation])
+}
+
+/** A person's chip selects one live placement. The caller still needs the same project and signed
+ * device access as a batch read. A refusal cannot switch the reference to a backup or another fork. */
+export async function peerHistory(deps: ThreadHistoryDeps, caller: string, origin: DispatchCaller, id: string, harness: string) {
+  const project = deps.project
+  const session = id.split(":")[1]
+  if (!project?.places || !session || !/^peer-v1:[a-f0-9-]{36}:[a-f0-9]{64}$/.test(id)) return
+  const resolve = async () => {
+    const { permission, rows, identity, callerThread, callerSession } = await candidates(deps, caller, new Set([session]), true)
+    if (callerThread !== origin.thread || callerSession !== origin.session) return
+    const row = rows.get(session)
+    const listed = row?.listed
+    const account = permission.account
+    if (!account || account !== origin.account || permission.device !== origin.device ||
+        !row || row.local || row.harness !== harness || !listed || listed.runsOn.kind !== "device" ||
+        listed.continued || listed.runsOn.deviceId === permission.device || !permission.devices.has(listed.runsOn.deviceId) ||
+        peerReferenceId({ ...listed, account, device: listed.runsOn.deviceId }, harness) !== id) return
+    return { row, permission, identity, source: sourceOf(row) }
+  }
+  const selected = await resolve()
+  if (!selected) return
+  // No native ID means historySlice cannot fall through to a record copy.
+  const page = await historySlice(project.local, project.places, { ...selected.row, nativeId: undefined }, selected.permission).catch(error => {
+    const refusal = error instanceof Error && peerReadRefusal(error.message)
+    if (refusal) throw new Error(PEER_REFUSALS[refusal])
+    return null
+  })
+  if (page?.source !== "device") return
+  const current = await resolve()
+  if (!current || current.identity !== selected.identity || current.source !== selected.source) return
+  const lines: HistoryLine[] = []
+  for (const entry of page.entries) {
+    if (entry.type === "user" || entry.type === "text")
+      lines.push({ type: entry.type, text: maskWritten(project.hide(entry.text)) })
+  }
+  return { lines, title: current.row.title }
 }
 
 type Selection = { session: string; thread: string; activity: number }

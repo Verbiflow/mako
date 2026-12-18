@@ -63,7 +63,7 @@ interface TranscriptRow {
   snapshot?: Lookup
 }
 
-/** Only catalog rows have transcript tokens. A remote listing can name a row, never grant access to one. */
+/** Only local catalog rows have a transcript path. */
 export function transcriptIndex(
   refs: readonly ThreadRef[],
   threadOf: (ref: ThreadRef) => string | undefined,
@@ -86,12 +86,8 @@ export function matchingTranscripts(
   query: string,
   name: Lookup,
 ) {
-  const term = query.trim().toLowerCase()
-  const score = mentionScorer(query)
-  const matches = (text: string | undefined) => text === term ? Number.MAX_SAFE_INTEGER : text ? score(text) : null
-  return bestReferences(term ? index : index.slice(0, REFERENCE_LIMIT), (row) => {
-    // The lookup captures the current title maps. Another keystroke with
-    // the same snapshot needs no title lookups or case folding.
+  const score = transcriptScorer(query)
+  return bestReferences(query.trim() ? index : index.slice(0, REFERENCE_LIMIT), (row) => {
     if (row.snapshot !== name) {
       const title = name(row.id, row.ref.path) ?? row.ref.title
       if (title !== row.title) {
@@ -100,12 +96,21 @@ export function matchingTranscripts(
       }
       row.snapshot = name
     }
-    const { folded } = row
+    return score(row.folded, row.native, row.detail)
+  })
+}
+
+/** A Thread's current name outranks a matching Session title on either device. */
+export function transcriptScorer(query: string) {
+  const term = query.trim().toLowerCase()
+  const score = mentionScorer(query)
+  const matches = (text: string | undefined) => text === term ? Number.MAX_SAFE_INTEGER : text ? score(text) : null
+  return (folded: string | undefined, native: string | undefined, detailKey: string) => {
     if (!term) return 0
     const primary = matches(folded)
-    const alias = folded !== row.native ? matches(row.native) : null
-    const detail = query.includes(" ") ? null : fuzzyScore(term, row.detail)
+    const alias = folded !== native ? matches(native) : null
+    const detail = query.includes(" ") ? null : fuzzyScore(term, detailKey)
     if (primary === null && alias === null && detail === null) return null
     return Math.max(primary ?? 0, (alias ?? 0) * 0.9, (detail ?? 0) * 0.8)
-  })
+  }
 }

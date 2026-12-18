@@ -48,6 +48,7 @@ import { useComposerAppView } from "@/state/project-setup"
 import { useProviders } from "@/state/providers"
 import { useSession } from "@/state/session"
 import { skills, useSkills } from "@/state/skills"
+import { matchingPeers, usePeerReferences } from "@/state/peer-references"
 import { useThreadTitleLookup } from "@/state/thread-titles"
 import { useThreads } from "@/state/threads"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
@@ -170,6 +171,18 @@ export function MentionMenu({
   const transcripts = useMemo(() => kind === "@"
     ? transcriptIndex(threads, (ref) => rowThread(ref, threadOf), folderMap)
     : [], [kind, threads, threadOf, folderMap])
+  const peers = usePeerReferences(kind === "@")
+  const localSessions = useMemo(() => new Set(transcripts.map(row => row.ref.sessionId)), [transcripts])
+  const remoteRows = useMemo(() => {
+    if (!peers) return []
+    return matchingPeers(peers, query, localSessions).map(({ item, score }) => {
+      const { id, harness, title, device, branch, blocked, session } = item
+      const value = threadToken(harness, id)
+      const hint = [blocked, device, branch, session.slice(0, 8), "Requires device access"].filter(Boolean).join(" · ")
+      return { score, item: { value, title, hint, blocked, inert: !!blocked,
+        icon: <HarnessIcon harness={harness} className="size-3.5" /> } }
+    })
+  }, [peers, query, localSessions])
   const entitled = useCloudHistory()
   const revision = useDiscovery(state => state.revision)
   const [saved, setSaved] = useState<{ term: string; revision: number; rows: Row[] }>()
@@ -181,7 +194,7 @@ export function MentionMenu({
       void findHistory({ kind: "find", surface: "mention", term }).then(list => {
         if (!current) return
         const rows = list?.rows.flatMap(item => {
-          if (!item.mention || transcripts.some(row => row.ref.sessionId === item.session)) return []
+          if (!item.mention || localSessions.has(item.session)) return []
           const value = threadToken(item.harness, item.mention)
           return [{ value, key: value, title: item.title ?? item.project ?? "Saved conversation", indices: [],
             hint: [item.project, item.owner, new Date(item.activity).toLocaleDateString(), item.session.slice(0, 8)].filter(Boolean).join(" · "),
@@ -191,7 +204,7 @@ export function MentionMenu({
       })
     }, 180)
     return () => { current = false; clearTimeout(timer) }
-  }, [term, revision, transcripts])
+  }, [term, revision, localSessions])
   const typed = handleCode(query)
   const appView = useComposerAppView()
   const { files } = useWorkspaceFiles(kind === "@")
@@ -300,10 +313,11 @@ export function MentionMenu({
           icon: <HarnessIcon harness={ref.harness} className="size-3.5" />,
         } }
       }),
+      ...remoteRows,
       ...fileMatches,
     ]).map(({ item }) => ({ ...item, key: item.value, indices: [] }))
     return rows.length ? [{ label: "Context", rows }] : []
-  }, [appView, blockedPull, git, kind, fileMatches, pull, query, titleOf, transcripts, typed])
+  }, [appView, blockedPull, git, kind, fileMatches, remoteRows, pull, query, titleOf, transcripts, typed])
 
   // `#` names a pull request, any of the repository's, open, closed or merged, or an issue, open or closed.
   const pullSearch = usePullRequestSearch(kind === "#" ? query : null)

@@ -293,10 +293,18 @@ an edit leaves each Session’s saved window name on its original path.
 
 Search reads the current names alongside the desk's existing transcript catalog. The picker folds a changed name
 on demand and ranks the cached keys before drawing the results. It never reads a transcript to find a name.
-A listing on another computer can name a catalog copy, but a listing alone gives no access to a transcript.
-Only picking a reference or sending a draft that contains one requests its transcript. The picker omits rows
-that would share a token or transcript path. Sending resolves against the current catalog even after a pick.
-A removed or ambiguous reference stays unavailable.
+For local copies the picker omits rows that share a token or transcript path. Sending resolves against the
+current catalog again. A removed or ambiguous reference stays unavailable.
+
+An `@` search also finds Sessions listed by another desktop in the connected account. The result shows the
+device and worktree branch. A known refusal or offline copy stays visible but cannot be picked. The chip
+identifies the exact account, device, Thread, Session, conversation, generation and harness. A rename keeps
+the chip. A move requires a new pick. Neither listing, linking a project nor inserting the chip reads history.
+
+After the person sends the reference, `thread_history` can request the owner's latest page of message text.
+The caller needs the exact reference in its messages, the same project and current paired device access
+for its Thread or Apex. The host checks access and placement again after the owner answers. A refusal
+never falls back to a parent, sibling or backup. Tool payloads and exports stay unavailable through the chip.
 
 ### Spaces in the composer picker
 

@@ -104,10 +104,13 @@ export function writeDraft({ draft, records, conversations = new Map(), plans = 
     else if (segment.kind === "thread") {
       const prepared = conversations.get(segment.raw)
       const written = writeReference(segment, prepared)
-      if (prepared?.savedTitle) {
-        written.label = prepared.savedTitle
-        written.attrs.title = prepared.savedTitle
-        written.body = "Use thread_history with this exact reference to read the saved message text. It may be partial."
+      const title = prepared?.peerTitle ?? prepared?.savedTitle
+      if (title) {
+        written.label = title
+        written.attrs.title = title
+        written.body = prepared?.peerTitle
+          ? "Use thread_history with this exact reference for remote message text. It requires current project and device access and may be partial."
+          : "Use thread_history with this exact reference to read the saved message text. It may be partial."
       }
       body += add(`thread:${prepared?.ref ?? segment.raw}`, written)
     } else if (segment.kind === "context") {

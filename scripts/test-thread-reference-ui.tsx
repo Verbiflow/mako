@@ -398,6 +398,46 @@ assert.match(unresolved, /thread:cursor:nobody/, "a token naming nothing stays a
   listLive([{ ...listing, threadTitle: "After reconnect" }])
   assert.match(renderToStaticMarkup(<DraftChip />), /After reconnect/)
   unlistLive([id])
+  const { peerReferenceId } = await import("@mako/host/contracts/cloud-history")
+  const { referenceAccount } = await import("./lib/peer-reference")
+  const { matchingPeers, peerReferences } = await import("../src/state/peer-references")
+  referenceAccount("fixture", "reader")
+  const source = { account: "fixture", device: "desktop", thread: crypto.randomUUID(), session: crypto.randomUUID(), conversation: id, generation: 2 }
+  const fork = { ...listing, threadId: source.thread, sessionId: source.session, quietSince: undefined, accountListed: true as const,
+    threadTitle: "Payment improvements", session: { ...listing.session, title: "Payment improvemnets", cwd: "/worktrees/retry" },
+    rail: { source, project: { folder: "/repo" }, worktree: { branch: "retry" } } }
+  listLive([fork])
+  const peerToken = threadToken(fork.session.harness, peerReferenceId(source, fork.session.harness))
+  for (const phrase of ["Payment improvements", "payment improvemnets", "pay imp", "retry", "repo"]) {
+    const hits = matchingPeers(peerReferences(), phrase, new Set())
+    assert.equal(hits.length, 1)
+    const hit = hits[0]!.item
+    const text = "See @" + phrase
+    const picked = replaceMention(text, composerMention(text, text.length)!, threadToken(hit.harness, hit.id))
+    assert.equal(picked.text, "See " + peerToken + " ")
+  }
+  assert.equal(matchingPeers(peerReferences(), "Payment", new Set([source.session])).length, 0)
+  function PeerChip() {
+    return <ReferenceOverlay text={peerToken} attachments={[]} labels={threadLabelMap(useReferenceLabelKey(peerToken))} />
+  }
+  assert.match(renderToStaticMarkup(<PeerChip />), /Payment improvements/)
+  prefetchThreadReferences(peerToken, catalog)
+  const peerDraft = await prepareThreadReferences(peerToken, catalog)
+  const peerSent = writeDraft({ draft: peerToken, records: [], conversations: peerDraft })
+  assert.match(peerSent.text, /thread_history/)
+  assert.match(render(peerSent.text), /Payment improvements/)
+  assert.equal(sentDraft(readSent(peerSent.text)).text, peerToken)
+  assert.deepEqual(paths, [target.path])
+  referenceAccount("other", "reader")
+  assert.equal((await prepareThreadReferences(peerToken, catalog)).get(peerToken)?.unavailable, true)
+  referenceAccount("fixture", "reader")
+  listLive([{ ...fork, readRefusal: "sharing" }])
+  assert.equal(matchingPeers(peerReferences(), "Payment", new Set())[0]?.item.blocked, "No longer shared")
+  assert.equal((await prepareThreadReferences(peerToken, catalog)).get(peerToken)?.unavailable, true)
+  unlistLive([id])
+  listLive([{ ...fork, rail: { ...fork.rail, source: { ...source, generation: 3 } } }])
+  assert.equal((await prepareThreadReferences(peerToken, catalog)).get(peerToken)?.unavailable, true)
+  unlistLive([id])
   assert.deepEqual(search("After reconnect"), [])
   assert.deepEqual(search("Other window"), [original, target])
   applyThreadTitles([{ thread, title: null }, { thread: duplicate.threadId, title: null }])
