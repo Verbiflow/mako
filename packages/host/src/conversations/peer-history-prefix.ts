@@ -4,7 +4,7 @@ import type { LiveSnapshot } from "../contracts/live-conversations.js"
 // the low water mark for the resident views, including the part of a former
 // head that can move below the next page. Never hold arrays or history here.
 type Journal = Pick<LiveSnapshot, "blocks" | "revision">
-interface Prefix { start: number; born: number; revision: number; unchanged: number; evicted?: boolean }
+interface Prefix { start: number; born: number; revision: number; unchanged: number }
 const prefixes = new WeakMap<Journal["blocks"], Prefix[]>()
 export const VIEWS_PER_CONVERSATION = 4
 
@@ -13,18 +13,15 @@ export function markPrefix(view: Journal, start: number): Prefix {
   const held = marks.find(mark => mark.start === start && mark.born === view.revision)
   if (held) return held
   const next = { start, born: view.revision, revision: view.revision, unchanged: view.blocks.length }
-  if (marks.length >= VIEWS_PER_CONVERSATION) marks.shift()!.evicted = true
+  if (marks.length >= VIEWS_PER_CONVERSATION) marks.shift()
   marks.push(next)
   prefixes.set(view.blocks, marks)
   return next
 }
 
-export function prefixGap(view: Journal, mark: Prefix, start: number) {
-  if (mark.evicted) return "mark-lost"
-  if (mark.revision !== view.revision) return "untracked"
-  if (!prefixes.get(view.blocks)?.includes(mark)) return "mark-lost"
-  if (start < mark.start) return "boundary"
-  if (start > mark.unchanged) return "changed"
+export function coversPrefix(view: Journal, mark: Prefix, start: number): boolean {
+  return mark.revision === view.revision && mark.start <= start && start <= mark.unchanged &&
+    !!prefixes.get(view.blocks)?.includes(mark)
 }
 
 export function advancePrefix(previous: Journal, next: Journal, from?: number): void {

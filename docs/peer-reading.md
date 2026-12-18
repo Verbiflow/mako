@@ -313,7 +313,7 @@ A suspended Fin has to reacquire its newest page if live updates overtook its cu
 Within one revision the same epoch and newest display page let the viewer resume
 at its saved cursor. Across revisions a busy Thread can keep earlier live pages only
 with fresh evidence from its owner. Each resident journal commit already identifies
-the first changed block. For up to four marked heads, the owner tracks the earliest
+the first changed block. For up to four resident views, the owner tracks the earliest
 change across every consecutive commit. This takes constant work without reading
 the old pages. A direct passive snapshot can ask for evidence with the optional
 `prefix` field. A fixed boundary uses the existing reply. When the newest page
@@ -321,21 +321,12 @@ moves forward, the single frame can instead carry `shift`, the prior token and
 the number of displaced entries. The new token is in that same page. Neither
 field grants a read. Older builds can ignore the evidence and exchange ordinary pages.
 
-The owner needs a fresh resident view, the same desktop grant and enrollment,
-an unexpired journal mark, matching identity and epoch, and the same base. Every live block before
+The owner needs both views, the same desktop grant and enrollment, an unexpired
+prior view, matching identity and epoch, and the same base. Every live block before
 the new boundary must have stayed unchanged, including entries displaced from the
 old head. The viewer checks its own contiguous span, the exact displacement of at
 most one full page and the current owner cursor. Both ends check that their masking
 rules still match. Normal access and roster checks still apply.
-
-When foreground captures or shared memory pressure evict a view, its cursor
-expires immediately. The reader can still check that view's mark on a fresh
-head. Its existing index of the last 256 lost tokens keeps only the binding,
-with weak references to the base and masking version. This keeps no entries,
-journal or roster alive. It starts no new lease. Losing the index entry, a
-required reference or any intervening journal evidence prevents reuse. So do
-a reader restart, a release or reload, and an earlier edit even if later undone.
-A sampled owner read with `proofFrom` reports which eviction the mark survived.
 
 A memory sweep retires the owner's proof when it replaces an entry with one
 backed by the journal. Visiting an inline entry or an already paged entry changes
@@ -443,21 +434,6 @@ missed and renewed turns, cancellations, replacements and depth resets. A summar
 on the first event after a minute and at close, without a timer. Each interval reserves
 up to 24 lines each for active Threads, other work and problems. Fin dispatches
 contribute to counters only. `suppressed` counts detail lines omitted by these budgets.
-
-Four active lines are reserved for depth resets. A sampled busy Thread also
-counts each `resetCause` in its progress line. `resetUnrequested` means no
-prior was requested. `resetViewer` means evidence came back but the viewer
-could not use it. For `resetStore` the viewer supplied evidence to the store
-but the saved span could not be reused, for example after another writer advanced it.
-
-For `resetUnconfirmed`, join the page to the owner's `owner.read` by
-`correlationId`. Four of the twelve routine owner lines per reader per minute
-are reserved for `proofMiss`. Check for a paged entry (`paged`), a changed
-earlier block (`changed`), a break in journal tracking (`untracked`), loss
-of a mark (`mark-lost`), loss of a view (`replaced`, `memory`, `released`,
-`idle`), or a different scope, mask, identity or base. The owner checks the
-current head first. A missing sample or a nearby expiry on another call
-cannot establish why the copy reset.
 
 Six of the active lines are reserved for `Viewer progress`, one per sampled busy
 direct Thread. Match only on the random local `trace` across consecutive windows.

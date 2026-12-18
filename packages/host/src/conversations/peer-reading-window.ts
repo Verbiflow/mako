@@ -774,7 +774,6 @@ export class PeerReadingWindow {
         attempt.stage = "received"
         const frame = LiveHistoryChunkSchema.parse(reply)
         if (input.kind === "snapshot" && input.prefix && !frame.outputs && frame.next === null) {
-          attempt.priorReturned = attempt.priorAsked && !!(frame.prefix?.prior || frame.shift || frame.prefix?.token === input.prefix)
           if (!frame.shift) proof = frame.prefix
           else if (!frame.prefix && frame.shift[0] === input.prefix) shift = frame.shift
         }

@@ -11,11 +11,7 @@ export type GateReason = "access-unavailable" | "unplaced" | "unlisted" | "threa
   "path-placement" | "path-identity" | "path-generation" | "path-edge" | "grant-changed"
 
 export type ViewLoss = "loaded" | "released" | "idle" | "memory" | "replaced" | "roster-replaced"
-export type ProofMiss = ViewLoss | "scope" | "mask" | "boundary" | "cold" | "current" | "paged" | "missing" |
-  "untracked" | "mark-lost" | "changed" | "identity" | "base" | "revision" | "multipart" | "ineligible"
 export interface HistorySource {
-  proofMiss?: ProofMiss
-  proofFrom?: ViewLoss
   source?: "resident" | "cold" | "rechecked" | "retained" | "prior-roster" | "native"
 }
 
@@ -32,7 +28,6 @@ type Reading = HistorySource & {
 // state or retained correlation. The next sample includes the calls it coalesced.
 interface Samples {
   until: number
-  misses: number
   successes: number
   failures: number
   seen: Set<string>
@@ -54,42 +49,32 @@ export function historyReading(owner: Owner, input: LiveHistoryRead, started: nu
   const now = performance.now()
   let bucket = samples.get(owner)
   if (!bucket) {
-    bucket = { until: 0, misses: 0, successes: 0, failures: 0, seen: new Set(), failed: new Set(), suppressed: 0 }
+    bucket = { until: 0, successes: 0, failures: 0, seen: new Set(), failed: new Set(), suppressed: 0 }
     samples.set(owner, bucket)
   }
   if (now >= bucket.until) {
     bucket.until = now + 60_000
-    bucket.misses = bucket.successes = bucket.failures = 0
+    bucket.successes = bucket.failures = 0
     bucket.seen.clear()
     bucket.failed.clear()
   }
   const lane = [route, page, mode, depth > 0].join("/")
   const recovered = success && bucket.failed.delete(lane)
-  const key = [lane, reading.stage, reading.source, reading.outcome, reading.reason, reading.proofFrom, recovered].join("/")
-  // Reserve four of the twelve ready lines for the exact calls that could
-  // lose older pages, even when ordinary heads have already coalesced.
-  if (success && reading.proofMiss) {
-    if (++bucket.misses > 4) {
-      bucket.suppressed++
-      return
-    }
-  } else {
-    if (bucket.seen.has(key) || (success ? bucket.successes >= 8 : bucket.failures >= 24)) {
-      bucket.suppressed++
-      return
-    }
-    bucket.seen.add(key)
-    if (success) bucket.successes++
-    else {
-      bucket.failures++
-      bucket.failed.add(lane)
-    }
+  const key = [lane, reading.stage, reading.source, reading.outcome, reading.reason, recovered].join("/")
+  if (bucket.seen.has(key) || (success ? bucket.successes >= 12 : bucket.failures >= 24)) {
+    bucket.suppressed++
+    return
+  }
+  bucket.seen.add(key)
+  if (success) bucket.successes++
+  else {
+    bucket.failures++
+    bucket.failed.add(lane)
   }
   hostLog("history", "owner history", {
     op: "host.live-read",
     route, page, mode, depth, stage: reading.stage, outcome: reading.outcome, reason: reading.reason,
-    source: reading.source, proofMiss: reading.proofMiss, proofFrom: reading.proofFrom,
-    items: reading.items, goneMs: reading.goneMs, elapsedMs: Math.round(now - started),
+    source: reading.source, items: reading.items, goneMs: reading.goneMs, elapsedMs: Math.round(now - started),
     ...recovered && { afterFailure: true },
     suppressed: bucket.suppressed,
   })

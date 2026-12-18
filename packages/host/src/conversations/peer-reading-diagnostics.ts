@@ -44,7 +44,6 @@ export class PageAttempt {
   reason?: Reason = "read"
   next?: "head" | "earlier" | "none"
   priorAsked = false
-  priorReturned = false
   priorCovered = false
   frames = 0
   bytes = 0
@@ -80,18 +79,16 @@ type Count = Outcome | Transition | "queuedHead" | "queuedEarlier" | "dispatched
   "cancelled" | "acceptedEarlier" | "savedEarlier" | "replaced" | "revisionOnly" | "expiredAgain"
 const MINUTE = 60_000
 const PROGRESS_LINES = 6
-const RESET_LINES = 4
 
 export type TurnDecision = "ordinaryTurn" | "waitMisses" | "noProof" | "slotTaken" | "cooldown" |
   "selected"
-type Reset = "resetUnrequested" | "resetUnconfirmed" | "resetViewer" | "resetStore"
 type TurnEvent = TurnDecision | "overtakenHead" | "selectedLive" | "priorityDispatch" | "normalSelection" | "selectionLost" | "headBehindSelection" |
   "selectionBlocked" | "lostListing" | "lostHead" | "lostForeground" | "beforeBudget" | "pendingForeground" |
   "afterOtherHead" | "followupHeld" | "headYield"
 
 // Keep counts across suppressed details. The keys are random local traces.
 function progress() {
-  const events: Partial<Record<TurnEvent | Reset, number>> = {}
+  const events: Partial<Record<TurnEvent, number>> = {}
   return {
     ...events, decisions: 0, liveDecisions: 0,
     streamSeen: false, dispatchedHead: 0, queuedEarlier: 0, missed: 0, dispatchedEarlier: 0,
@@ -106,7 +103,7 @@ export class ReadingDiagnostics {
   readonly #copies = new Map<string, ReturnType<typeof progress>>()
   #since = Date.now()
   #counts: Partial<Record<Count, number>> = {}
-  #lines = { active: 0, other: 0, problem: 0, reset: 0 }
+  #lines = { active: 0, other: 0, problem: 0 }
 
   count(key: Count): void {
     if (Date.now() - this.#since >= MINUTE) this.flush()
@@ -127,7 +124,7 @@ export class ReadingDiagnostics {
     }
     this.#since = now
     this.#counts = {}
-    this.#lines = { active: 0, other: 0, problem: 0, reset: 0 }
+    this.#lines = { active: 0, other: 0, problem: 0 }
   }
 
   #copy(job: Tracked) {
@@ -165,10 +162,9 @@ export class ReadingDiagnostics {
     if (copy) copy.queuedEarlier++
   }
 
-  #allow(job?: Tracked, problem = false, reset?: Reset): boolean {
-    if (reset && ++this.#lines.reset <= RESET_LINES) return true
+  #allow(job?: Tracked, problem = false): boolean {
     const group = problem ? "problem" : job && !job.row.parent && (job.row.busy || job.row.live) ? "active" : "other"
-    if (++this.#lines[group] <= (group === "active" ? 24 - PROGRESS_LINES - RESET_LINES : 24)) return true
+    if (++this.#lines[group] <= (group === "active" ? 24 - PROGRESS_LINES : 24)) return true
     this.count("suppressed")
     return false
   }
@@ -221,18 +217,12 @@ export class ReadingDiagnostics {
       }
     }
     if (stage !== "dispatched") this.count("received")
-    let reset: Reset | undefined
     if (stats.previousPages && stats.pages === 1 && !stats.reused) {
       this.count("replaced")
       if (copy) copy.replaced++
       if (stats.previousPages > 1) {
         this.count("reset")
-        reset = page.priorCovered ? "resetStore" : page.priorReturned ? "resetViewer" :
-          page.priorAsked ? "resetUnconfirmed" : "resetUnrequested"
-        if (copy) {
-          copy.reset++
-          copy[reset] = (copy[reset] ?? 0) + 1
-        }
+        if (copy) copy.reset++
       }
       if (stats.sameHead && stats.revisionChanged) this.count("revisionOnly")
     }
@@ -241,13 +231,13 @@ export class ReadingDiagnostics {
       if (stage === "accepted" || stage === "stored") this.count("acceptedEarlier")
       if (outcome === "saved") this.count("savedEarlier")
     }
-    if (!this.#allow(job, outcome === "failed" || outcome === "expired" || outcome === "refused" || outcome === "paused", reset)) return
+    if (!this.#allow(job, outcome === "failed" || outcome === "expired" || outcome === "refused" || outcome === "paused")) return
     hostLog("peer-reading", "Viewer page", {
       op: hostOperationName(page.foreground?.snapshot ? "mako:live-snapshot" : "mako:live-read"),
       stage, outcome, reason, trace: trace(job), correlationId: page.correlationId, attempt: page.attempt,
       page: page.page, next: page.next, queueMs: page.queueMs, elapsedMs: Math.max(0, Date.now() - page.started),
       frames: page.foreground ? undefined : page.frames, bytes: page.foreground ? undefined : page.bytes,
-      ...stats, resetCause: reset,
+      ...stats,
     })
   }
 }
