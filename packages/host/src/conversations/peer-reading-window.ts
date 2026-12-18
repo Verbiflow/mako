@@ -69,6 +69,7 @@ interface Job {
   started?: number
   missedTurn?: number
   misses?: number
+  interruptedHeads?: number
   earlier?: { input: Earlier; stamp: string; turn: number; epoch?: string; finishing?: boolean }
   failed?: "read" | "expiredEarlier"
   recheck?: boolean
@@ -550,6 +551,7 @@ export class PeerReadingWindow {
     if (!reason) {
       job.missedTurn = undefined
       job.misses = undefined
+      job.interruptedHeads = undefined
     } else if (job.earlier && (this.#older.has(job) || this.#missed.has(job))) {
       job.missedTurn = job.earlier.turn
       job.misses = Math.min(2, (job.misses ?? 0) + 1)
@@ -634,17 +636,27 @@ export class PeerReadingWindow {
       ? [this.#resuming, ...older, this.#heads]
       : [this.#heads, this.#resuming, ...older]
     if (this.#opportunity.size && this.#heads.size && this.#headsRead < 32) queues.unshift(this.#opportunity)
+    let deferred: Job | undefined
     for (const queue of queues) {
       for (const job of queue) {
         const { device } = job.row
         if (job.pendingHeads || job.running || this.#busy.has(device) || this.#paused.has(device)) continue
-        const head = queue === this.#heads
+        const head = queue === this.#heads || job === deferred
         if (head && job.started !== undefined && job.started + REFRESH_MS > now) {
           this.#schedule(job.started + REFRESH_MS)
           continue
         }
+        // Repeated listings can interrupt the head at the same point on every
+        // pass. Let one other ready page go first, or continue now if none can.
+        if (head && !deferred && job.interruptedHeads === 2 && job.row.busy && !job.row.live && !job.earlier) {
+          job.interruptedHeads = undefined
+          deferred = job
+          queues.push(new Set([job]))
+          continue
+        }
         if (++examined > 32) return this.#schedule()
-        queue.delete(job)
+        if (head) this.#heads.delete(job)
+        else queue.delete(job)
         const preferred = queue === this.#opportunity
         if (!head) {
           this.#opportunity.delete(job)
@@ -815,6 +827,11 @@ export class PeerReadingWindow {
         }
       }
     } finally {
+      if (!earlier) {
+        const interrupted = controller.signal.aborted && attempt.reason === "refresh" &&
+          row.busy && !row.live && !row.parent && !row.finPath && !row.rosterOnly && job.row.online
+        job.interruptedHeads = interrupted ? Math.min(2, (job.interruptedHeads ?? 0) + 1) : undefined
+      }
       if (job.failed) job.prefix = undefined
       if (earlier?.finishing && job.earlier === earlier) job.earlier = undefined
       this.#finish(job, attempt)
@@ -906,7 +923,9 @@ export class PeerReadingWindow {
       this.#backfill(job, saved, page.identity?.epoch ?? job.earlier?.epoch)
       // A busy unopened Thread can lose every cursor to the next listing
       // while Fins take the first slots. Only promote a freshly proved page.
-      if (job.misses === 2 && attempt.priorCovered && !row.live && !this.#opportunity.size &&
+      // One miss suffices when the window has dispatched just one head
+      // since regular backfill. Under continuing head pressure wait for two.
+      if ((job.misses === 2 || this.#headsRead === 1) && attempt.priorCovered && !row.live && !this.#opportunity.size &&
           Date.now() >= this.#opportunityAfter && this.#missed.has(job) && job.earlier && job.prefix &&
           job.prefix.stamp === job.earlier.stamp && job.prefix.token === job.earlier.input.token)
         this.#opportunity.add(job)

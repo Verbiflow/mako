@@ -3485,3 +3485,94 @@ test("two busy Threads share one chance to precede new Fin heads per refresh int
     "earlier0", "snapshot1", "fin", "earlier1",
   ])
 })
+
+for (const competition of ["ready", "none", "withdrawn"] as const)
+  test(`two interrupted passive heads yield once to eligible work with competition ${competition}`, async t => {
+    const advance = clock(t)
+    const row = { ...listed(), busy: true as const }
+    const owner = new LiveHistoryReader()
+    const child = { ...listed(), parent: row }
+    let source = snapshot(row, 1201)
+    const current = () => ({ ...row, revision: String(source.revision), displayRevision: source.revision })
+    const heads: number[] = []
+    const fins: number[] = []
+    let cancelled = 0
+    const cache = open(t, folder(t), {
+      authorized: key => key.thread === row.thread || competition !== "withdrawn",
+      enrollment: () => "viewer",
+      read: async (key, input, signal) => {
+        const fin = key.thread === child.thread
+        if (input.kind === "snapshot") (fin ? fins : heads).push(source.revision)
+        const reply = await owner.read(key.conversation, input, async () => fin ? snapshot(child) : source,
+          undefined, undefined, undefined, undefined, "scope")
+        await new Promise<void>(resolve => setTimeout(resolve, 1000))
+        if (signal.aborted && input.kind === "snapshot") cancelled++
+        return reply
+      },
+    })
+    cache.update(current())
+    const refresh = () => {
+      const prior = source
+      const blocks = prior.blocks.with(-1, { type: "text" as const, text: "message " + prior.revision })
+      source = { ...prior, revision: prior.revision + 1, blocks }
+      advancePrefix(prior, source, blocks.length - 1)
+      cache.update(current())
+    }
+    // The listing arrives just before each reply at the end of the
+    // ten-second cooldown. Only the third read has a competitor.
+    for (let round = 0; round < 6; round++) {
+      if (round === 2 && competition !== "none") cache.update(child)
+      for (let step = 0; step < 100; step++) {
+        if (step === 9) refresh()
+        await advance(100)
+        await advance(0)
+      }
+      if (round === 1) assert.equal(await capture(cache, current()), null)
+      if (competition !== "ready" && round === 2) {
+        assert.deepEqual(heads, [1, 2, 3])
+        assert.deepEqual(fins, [])
+        return
+      }
+    }
+    assert.deepEqual(fins, [3])
+    assert.deepEqual(heads, [1, 2, 4, 5, 6, 7])
+    assert.equal(cancelled, 2)
+    const saved = await capture(cache, current())
+    assert.equal(saved?.journal.revision, source.revision)
+    assert.ok((saved?.snapshot.base?.total ?? 0) >= 320)
+  })
+
+test("an ordinary backfill turn lets the next fresh head recover one miss without monopolizing new Fin reads", async t => {
+  const advance = clock(t)
+  const owner = new LiveHistoryReader()
+  const row = { ...listed(), busy: true as const }
+  const other = listed()
+  const fin = { ...listed(), parent: row }
+  let source = snapshot(row, 401)
+  const calls: string[] = []
+  const cache = open(t, folder(t), {
+    authorized: () => true, enrollment: () => "viewer",
+    read: async (key, input) => {
+      const parent = key.thread === row.thread
+      const child = key.thread === fin.thread
+      calls.push(parent ? input.kind : child ? "fin" : "other-" + input.kind)
+      return owner.read(key.conversation, input, async () => parent ? source : snapshot(child ? fin : other, child ? 1 : 81),
+        undefined, undefined, undefined, undefined, "scope")
+    },
+  })
+  cache.update({ ...row, displayRevision: 1 })
+  await advance()
+  const blocks = source.blocks.with(-1, { type: "text", text: "updated" })
+  const next = { ...source, revision: 2, blocks }
+  advancePrefix(source, next, blocks.length - 1)
+  source = next
+  cache.update({ ...row, revision: "two", displayRevision: 2 })
+  cache.update(other)
+  await advance(500)
+  await advance(500)
+  cache.update(fin)
+  await advance(9000)
+  await advance(500)
+  await advance(500)
+  assert.deepEqual(calls, ["snapshot", "other-snapshot", "other-earlier", "snapshot", "earlier", "fin"])
+})
