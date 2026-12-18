@@ -51,6 +51,8 @@ export interface PeerReadingOptions {
   roster?(key: PeerReadingKey, locations: readonly PeerLocation[], stamp: Stamp): void
 }
 
+type PrefixProof = NonNullable<LiveHistoryChunk["prefix"]> & { displaced?: number }
+
 interface Job {
   id: string
   row: PeerReadingRow
@@ -683,7 +685,8 @@ export class PeerReadingWindow {
       enrollment && !job.recheck && !job.reopened ? writtenMaskVersion() : undefined
     const prior = job.prefix
     if (prior && (prior.mask !== mask || prior.enrollment !== enrollment)) job.prefix = undefined
-    let proof: LiveHistoryChunk["prefix"]
+    let proof: PrefixProof | undefined
+    let shift: LiveHistoryChunk["shift"]
     let multipart = false
     const admitted = () => {
       if (controller.signal.aborted) return false
@@ -700,9 +703,12 @@ export class PeerReadingWindow {
         const reply = await this.#options.read(row, input, controller.signal, multipart ? undefined : attempt.correlationId ?? undefined)
         attempt.stage = "received"
         const frame = LiveHistoryChunkSchema.parse(reply)
-        if (input.kind === "snapshot" && input.prefix && !frame.outputs && frame.next === null) proof = frame.prefix
+        if (input.kind === "snapshot" && input.prefix && !frame.outputs && frame.next === null) {
+          if (!frame.shift) proof = frame.prefix
+          else if (!frame.prefix && frame.shift[0] === input.prefix) shift = frame.shift
+        }
         const extra = frame.outputs ? Buffer.byteLength(JSON.stringify(frame.outputs))
-          : proof ? Buffer.byteLength(JSON.stringify(proof)) : 0
+          : proof || shift ? Buffer.byteLength(JSON.stringify(proof ?? shift)) : 0
         const bytes = Buffer.byteLength(frame.data) + extra
         attempt.frames++
         attempt.bytes += bytes
@@ -710,6 +716,8 @@ export class PeerReadingWindow {
         return frame
       }, this.#store.requestOutputs(row, enrollment))
       if (!admitted()) return
+      if (shift && page?.identity && page.next && page.next.token !== shift[0])
+        proof = { token: page.next.token, prior: shift[0], displaced: shift[1] }
       if (!mask || mask !== writtenMaskVersion() || !enrollment || enrollment !== this.#options.enrollment?.()) {
         job.prefix = undefined
         proof = undefined
@@ -812,7 +820,7 @@ export class PeerReadingWindow {
     }
   }
 
-  #accept(job: Job, page: PeerPage, attempt: PageAttempt, read?: number, foreground = false, proof?: LiveHistoryChunk["prefix"]): void {
+  #accept(job: Job, page: PeerPage, attempt: PageAttempt, read?: number, foreground = false, proof?: PrefixProof): void {
     const { id, row } = job
     if (page.identity) {
       const { epoch, revision } = page.identity
@@ -865,7 +873,7 @@ export class PeerReadingWindow {
     else this.#backfill(job, saved, page.identity?.epoch ?? job.earlier?.epoch)
   }
 
-  #save(job: Job, row: PeerReadingRow, page: PeerPage, attempt: PageAttempt, proof?: LiveHistoryChunk["prefix"]) {
+  #save(job: Job, row: PeerReadingRow, page: PeerPage, attempt: PageAttempt, proof?: PrefixProof) {
     const enrollment = this.#options.enrollment?.()
     const prior = job.prefix
     const mask = writtenMaskVersion()
@@ -873,7 +881,7 @@ export class PeerReadingWindow {
     const confirmed = proof && token && proof.token === token && page.identity?.epoch &&
       page.identity.revision >= (row.displayRevision ?? Infinity) && enrollment && mask && this.#options.authorized(row) && !this.#store.refusal(row)
     const prefix = confirmed && prior && proof.prior === prior.token && prior.mask === mask && prior.enrollment === enrollment
-      ? prior : undefined
+      ? { stamp: prior.stamp, pages: prior.pages, headBytes: prior.headBytes, displaced: proof.displaced } : undefined
     job.prefix = undefined
     const outputs = job.row === row && !job.opened && page.outputs?.length ? enrollment : undefined
     const saved = this.#store.save(job.id, row, page, Date.now(), job.earlier, outputs, attempt.stats, prefix)
