@@ -149,7 +149,6 @@ async function pair(t: TestContext, count = 1, options: {
     row.folder = options.checkout
   }
   const snapshot = options.snapshot && await (await import("./lib/paired-worktree.js")).pairedWorktree(root, row, mac, windows, options.snapshot === "base")
-  if (snapshot) t.after(snapshot.close)
   const catalog = new Map([["listed-parent", false]])
   const state = {
     requestBytes: 0, offeredBytes: 0, proofs: 0, catalog, seq: 1, rows, waiting: new Array<WaitingMessage>(), quiet: false,
@@ -260,18 +259,17 @@ async function pair(t: TestContext, count = 1, options: {
   }
   const home = await launch(mac)
   let readOutput: (id: string, path: string, purpose?: "preview") => ReturnType<ConversationFiles["read"]> = unexpected
-  // Register before the pair's cleanup, even when the test opens the media database later.
-  let outputMedia: TurnMedia | undefined
+  const outputs = new DisposableStack()
   let outputArtifacts: PeerArtifacts | undefined
-  t.after(() => outputMedia?.close())
   const output = async (beforeSnapshot?: () => Promise<void>) => {
     const cwd = join(root, "project")
     const data = (thread: string) => join(root, ".mako", "thread-data", "owned", thread, "data")
     await mkdir(cwd)
     let at = Date.now()
     const media = new TurnMedia(join(root, "media"), () => at++)
-    outputMedia = media
+    outputs.defer(() => media.close())
     const files = new ConversationFiles(new Git(), new ArtifactPreviews(() => []))
+    outputs.defer(() => files.close())
     const snapshot = page(row)
     snapshot.nativeAgents = { agents: [...agents], limited: false }
     const child = agents[0]!.child
@@ -338,6 +336,13 @@ async function pair(t: TestContext, count = 1, options: {
       published.set(child.conversation, view)
     }
   }
+  // Closing the transport drops the viewer’s reply but an admitted snapshot can still
+  // be reading Git on the owner. Join those calls before releasing their checkout.
+  const workspaceReads = new Set<Promise<unknown>>()
+  function trackWorkspace<T>(task: Promise<T>) {
+    workspaceReads.add(task)
+    return task.finally(() => workspaceReads.delete(task))
+  }
   const serve = async () => serveHostThroughGateway(await gateway.connectRuntime(), {
     runtimeId: "d-" + mac, build: "test", watch: (ids) => { for (const id of ids) watched.add(id) },
     invoke: async (channel, args, caller = "web", history) => withHostClient(caller, async () => {
@@ -388,14 +393,14 @@ async function pair(t: TestContext, count = 1, options: {
       }
       if (channel === "mako:project-source" && snapshot) {
         const [request, mode] = hostCallSchema(channel).parse(args)
-        return encodeRuntimeValue(await desktopProjectSource({
+        return encodeRuntimeValue(await trackWorkspace(desktopProjectSource({
           git: snapshot.git,
           current: async target => publishedProject(target, state.account, mac, options.projectPublisher?.()?.listed()),
-        }, snapshot.ownerLinks, snapshot.access, snapshot.store, request, mode))
+        }, snapshot.ownerLinks, snapshot.access, snapshot.store, request, mode)))
       }
       if (channel === "mako:peer-workspace") {
         const [request, proof] = hostCallSchema(channel).parse(args)
-        if (snapshot) return encodeRuntimeValue(await snapshot.read(request, proof, outputArtifacts))
+        if (snapshot) return encodeRuntimeValue(await trackWorkspace(snapshot.read(request, proof, outputArtifacts)))
         const listing = state.rows.find(item => item.session === request.source.session)
         assert.ok(listing)
         assert.equal(request.source.thread, listing.thread)
@@ -476,6 +481,9 @@ async function pair(t: TestContext, count = 1, options: {
     owner.close()
     reader.released(parent)
     await Promise.all([home.dispose(), router.dispose()])
+    await Promise.allSettled(workspaceReads)
+    outputs.dispose()
+    snapshot?.close()
     await rm(root, { recursive: true, force: true })
   })
   await t.waitFor(() => assert.ok(router.has(row.conversation)))
@@ -1423,8 +1431,7 @@ for (const unpublished of ["cold", "known"] as const) test(`a status frame befor
   assert.equal(d.row.fins?.length, 100)
   assert.equal(d.row.nativeId, undefined)
   const reads = () => d.operations.filter(op => !op.passive).map(op => op.op)
-  const disk = new DatabaseSync(join(d.root, d.windows, "peer-reading.db"), { readOnly: true })
-  t.after(() => disk.close())
+  using disk = new DatabaseSync(join(d.root, d.windows, "peer-reading.db"), { readOnly: true })
   const refusals = () => disk.prepare("SELECT count(*) AS n FROM refusals").get()?.n
   if (unpublished === "known") await t.waitFor(() => assert.equal(refusals(), 2))
   else assert.equal(refusals(), 0)
@@ -1579,8 +1586,7 @@ test("idle passive refusals stay silent and an unlisted placement leaves no refu
   await d.restart()
   const id = d.row.conversation
   const cursor = d.events.length
-  const disk = new DatabaseSync(join(d.root, d.windows, "peer-reading.db"), { readOnly: true })
-  t.after(() => disk.close())
+  using disk = new DatabaseSync(join(d.root, d.windows, "peer-reading.db"), { readOnly: true })
   const count = () => disk.prepare("SELECT count(*) AS n FROM refusals").get()?.n
   d.hidden.add(threadArchiveKey({ kind: "live", id }))
   const before = d.operations.length

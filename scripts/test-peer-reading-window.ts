@@ -20,9 +20,21 @@ import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
 import { HistoryRecords, PAGE_ITEMS } from "@mako/host/contracts/history-pages"
 import { LIVE_HISTORY_CHUNK_CHARS, LiveHistoryReadSchema, readHistoryParts, type LiveHistoryRead, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 
+// Node runs after hooks in registration order. Close each reader and store before
+// removing the folder it opened, including when a test reopens the same database.
+const cleanups = new WeakMap<TestContext, DisposableStack>()
+function cleanup(t: TestContext) {
+  const existing = cleanups.get(t)
+  if (existing) return existing
+  const stack = new DisposableStack()
+  cleanups.set(t, stack)
+  t.after(() => stack.dispose())
+  return stack
+}
+
 function folder(t: TestContext) {
   const path = mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "peer-reading-"))
-  t.after(() => rmSync(path, { recursive: true, force: true }))
+  cleanup(t).defer(() => rmSync(path, { recursive: true, force: true }))
   return path
 }
 
@@ -45,7 +57,7 @@ function snapshot(row: PeerReadingRow, length = 1): LiveSnapshot {
 test("a refusal follows the exact placement through scope changes until a fresh owner head", async t => {
   const row = listed()
   const cache = new PeerReadingWindow({ folder: folder(t), authorized: () => true, read: async () => undefined })
-  t.after(() => cache.close())
+  cleanup(t).defer(() => cache.close())
   cache.account(row.account)
   cache.update(row)
   const stale = cache.beginRead()
@@ -99,9 +111,9 @@ test("refusals deduplicate across restart and leave with the exact placement or 
   }
   first.close()
   const again = new PeerReadingStore(path)
-  t.after(() => again.close())
+  cleanup(t).defer(() => again.close())
   const disk = new DatabaseSync(join(path, "peer-reading.db"), { readOnly: true })
-  t.after(() => disk.close())
+  cleanup(t).defer(() => disk.close())
   const count = () => disk.prepare("SELECT count(*) AS n FROM refusals").get()?.n
   assert.equal(count(), rows.length)
   const [one, two] = rows
@@ -332,7 +344,7 @@ test("a giant entry can prove a complete roster but cannot replace a readable pa
   assert.equal(proof.roster?.length, 1)
   assert.equal(proof.next, undefined)
   const store = new PeerReadingStore(folder(t))
-  t.after(() => store.close())
+  cleanup(t).defer(() => store.close())
   const id = readingId(row)
   const prior = peerSnapshot(row, owner.capture(snapshot(row)))!
   assert.ok(store.save(id, row, prior, Date.now()))
@@ -455,7 +467,7 @@ function clock(t: TestContext) {
 function open(t: TestContext, folder: string, options: Omit<PeerReadingOptions, "folder">) {
   const cache = new PeerReadingWindow({ folder, ...options })
   cache.account("account")
-  t.after(() => cache.close())
+  cleanup(t).defer(() => cache.close())
   return cache
 }
 
@@ -477,7 +489,7 @@ for (const start of ["before removal", "between statements"]) test(`a query-only
   const held = await capture(cache, row)
   assert.ok(held)
   const reader = new DatabaseSync(join(path, "peer-reading.db"), { readOnly: true })
-  t.after(() => reader.close())
+  cleanup(t).defer(() => reader.close())
   const pin = () => reader.exec("PRAGMA query_only=ON; BEGIN; SELECT * FROM copies LIMIT 1")
   if (start === "before removal") pin()
   else {
@@ -516,7 +528,7 @@ for (const lock of ["old reader", "writer"]) test(`a blocked retirement survives
   for (const key of [row, other]) store.save(readingId(key), key, peerSnapshot(key, owner.capture(snapshot(key)))!, Date.now())
   store.close()
   const db = new DatabaseSync(join(path, "peer-reading.db"))
-  t.after(() => db.close())
+  cleanup(t).defer(() => db.close())
   if (lock === "old reader") db.exec("PRAGMA journal_mode=DELETE; PRAGMA query_only=ON; BEGIN; SELECT * FROM copies")
   const options = { authorized: () => true, read: async () => undefined }
   const cache = open(t, path, options)
@@ -558,7 +570,7 @@ for (const lock of ["old reader", "writer"]) test(`a blocked retirement survives
 test("a competing writer cannot lose a scope withdrawal, denial or reconciliation batch", t => {
   const path = folder(t)
   const store = new PeerReadingStore(path)
-  t.after(() => store.close())
+  cleanup(t).defer(() => store.close())
   const owner = new LiveHistoryReader()
   const kept = listed()
   const denied = listed()
@@ -569,7 +581,7 @@ test("a competing writer cannot lose a scope withdrawal, denial or reconciliatio
   for (const key of [kept, denied, narrowed, gone, account, ...missing])
     store.save(readingId(key), key, peerSnapshot(key, owner.capture(snapshot(key)))!, Date.now())
   const disk = new DatabaseSync(join(path, "peer-reading.db"))
-  t.after(() => disk.close())
+  cleanup(t).defer(() => disk.close())
   disk.exec("BEGIN IMMEDIATE")
   store.retire(readingId(narrowed))
   store.refuse(denied, "sharing")
@@ -592,9 +604,9 @@ test("a competing writer cannot lose a scope withdrawal, denial or reconciliatio
 test("a pinned log stops cache writes at the high water mark and still fences withdrawals", t => {
   const path = folder(t)
   const store = new PeerReadingStore(path)
-  t.after(() => store.close())
+  cleanup(t).defer(() => store.close())
   const db = new DatabaseSync(join(path, "peer-reading.db"), { readOnly: true })
-  t.after(() => db.close())
+  cleanup(t).defer(() => db.close())
   const row = listed()
   const owner = new LiveHistoryReader()
   const page = peerSnapshot(row, owner.capture(snapshot(row)))!
@@ -948,7 +960,7 @@ for (const pages of [1, 2, 4]) test(`all 58 overflow Fins finish during parent r
   const first = children[100]!
   const key = index.get(root.account, row, first.thread)!
   const store = new PeerReadingStore(path)
-  t.after(() => store.close())
+  cleanup(t).defer(() => store.close())
   const original = store.head(readingId(key))!
   const start = { ...calls }
   distinct.clear()
@@ -1503,7 +1515,7 @@ test("busy Fins keep their real activity through restart and lose the exception 
   again.release(row)
   await advance()
   const disk = new DatabaseSync(join(path, "peer-reading.db"))
-  t.after(() => disk.close())
+  cleanup(t).defer(() => disk.close())
   assert.equal(disk.prepare("SELECT activity FROM copies").get()?.activity, row.activity)
   again.update(offline)
   assert.equal(await held.source.page(undefined, 1), null)
@@ -1619,7 +1631,7 @@ test("only explicit authoritative restore retires missing identities across offl
   await advance()
   partial.close()
   const disk = new PeerReadingStore(path)
-  t.after(() => disk.close())
+  cleanup(t).defer(() => disk.close())
   assert.ok(disk.head(readingId(moved)))
   assert.ok(disk.head(readingId(optedOut)))
 
@@ -1691,7 +1703,7 @@ test("restore fences pending observations and a delayed owner answer even after 
 test("a page needs current matching show evidence and verified bytes even on a deduplicated hit", t => {
   const owner = new LiveHistoryReader()
   const store = new PeerReadingStore(folder(t))
-  t.after(() => store.close())
+  cleanup(t).defer(() => store.close())
   const path = "/tmp/chart.html"
   const html = "<h1>chart</h1>"
   const sha256 = createHash("sha256").update(html).digest("hex")
@@ -1746,7 +1758,7 @@ test("a settled recheck adds missing proofs without replacing the page or renewi
   cache.update({ ...row, busy: true })
   await advance()
   const disk = new DatabaseSync(join(root, "peer-reading.db"), { readOnly: true })
-  t.after(() => disk.close())
+  cleanup(t).defer(() => disk.close())
   const head = () => disk.prepare("SELECT stamp,at,total FROM copies").get()
   const original = head()
   assert.ok(original)
@@ -1775,7 +1787,7 @@ test("a settled recheck adds missing proofs without replacing the page or renewi
 
 test("expiry, replacement or passive eviction stops acknowledging the old body", t => {
   const store = new PeerReadingStore(folder(t))
-  t.after(() => store.close())
+  cleanup(t).defer(() => store.close())
   const owner = new LiveHistoryReader()
   const now = Date.now()
   const source = { ...listed(), activity: now - 1 }
@@ -1860,7 +1872,7 @@ test("a backlog stops requesting files at the passive limit and unchanged listin
   cache.close()
   const store = new PeerReadingStore(root)
   const db = new DatabaseSync(join(root, "peer-reading.db"), { readOnly: true })
-  t.after(() => { db.close(); store.close() })
+  cleanup(t).defer(() => { db.close(); store.close() })
   const counts = () => ({ ...db.prepare(`SELECT count(*) AS refs, (SELECT count(*) FROM passive) AS unpinned,
     (SELECT count(*) FROM output_bytes) AS bodies FROM outputs`).get() })
   assert.deepEqual(counts(), { refs: 513, unpinned: 511, bodies: 1 })
@@ -1942,7 +1954,7 @@ test("the byte ceiling counts distinct bodies once and preserves all 64 explicit
   const root = folder(t)
   const store = new PeerReadingStore(root)
   const db = new DatabaseSync(join(root, "peer-reading.db"), { readOnly: true })
-  t.after(() => { db.close(); store.close() })
+  cleanup(t).defer(() => { db.close(); store.close() })
   const routes = { current: () => undefined, producer: () => undefined }
   const owner = new LiveHistoryReader()
   const row = listed()
@@ -1993,7 +2005,7 @@ test("output bytes deduplicate within an account while names, placement and expi
   const home = folder(t)
   const store = new PeerReadingStore(home)
   const db = new DatabaseSync(join(home, "peer-reading.db"), { readOnly: true })
-  t.after(() => { db.close(); store.close() })
+  cleanup(t).defer(() => { db.close(); store.close() })
   const first = listed(), second = listed(), other = { ...listed(), account: "other" }
   const routes = { current: () => undefined, producer: () => undefined }
   for (const row of [first, second, other]) {
@@ -2108,7 +2120,7 @@ test("a suspended Fin loses its readers, pending reads and outputs without exten
   cache.suspend(row)
   await advance(row.activity + 7 * 86_400_000 - Date.now())
   const disk = new PeerReadingStore(root)
-  t.after(() => disk.close())
+  cleanup(t).defer(() => disk.close())
   assert.ok(disk.head(readingId(row)))
   await advance()
   assert.equal(disk.head(readingId(row)), undefined)
@@ -2301,7 +2313,7 @@ test("pinned backfill makes progress during live appends, then resumes an idle r
   first.update(row)
   await advance()
   const db = new DatabaseSync(join(path, "peer-reading.db"), { readOnly: true })
-  t.after(() => db.close())
+  cleanup(t).defer(() => db.close())
   const inspect = () => ({ ...db.prepare("SELECT pages,total,complete,bounded,blocks,base,version FROM copies").get() })
   assert.deepEqual(inspect(), { pages: 1, total: 80, complete: 0, bounded: 0, blocks: 21042, base: 1076, version: 1 })
   const active = []
