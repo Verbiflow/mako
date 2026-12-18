@@ -598,15 +598,23 @@ try {
       await assert.rejects(mac.trust.refresh(), /offline/)
       await assert.rejects(toggle(), /offline/)
       assert.deepEqual(writes, [])
-      await assert.rejects(fromDesktop(await signedRead()), /caller-key-unknown/)
+      // A moment out of reach: the list the Mac verified before still names the Linux box, so its call goes ahead.
+      await mac.access.setProtection("off")
+      await fromDesktop(await signedRead())
       const length = account.keys.length
       assert.match((await mac.trust.act({ kind: "remove-key", device: linux.id })).error ?? "", /Only a device/)
       assert.equal(account.keys.length, length, "a retained list cannot authorize removing another computer")
-      assert.deepEqual([mac.ran.length, prompts.length], before, "an old list is insufficient after a failed refresh")
+      // Out of reach for the retained hour: a revocation could have been missed, so it's refused, saying why.
+      clock += 3_600_000
+      const kept = [mac.ran.length, prompts.length]
+      await assert.rejects(fromDesktop(await signedRead()), /caller-key-unknown.*hasn't reached your Mako account for over an hour.*keeps trying/)
+      assert.deepEqual([mac.ran.length, prompts.length], kept, "nothing ran or asked on a list too old to trust")
     } finally {
       account.read = read
-      await mac.trust.refresh()
     }
+    // Reachable again: the next call reads the list before it would refuse, and goes ahead without a manual refresh.
+    clock += 3_000
+    await fromDesktop(await signedRead())
   }
   for (const mode of ["off", "observe"] as const) {
     await mac.access.setProtection(mode)
