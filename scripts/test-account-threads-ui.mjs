@@ -204,9 +204,28 @@ async function checkWindow() {
     assert.equal(await evaluate("document.querySelector('[data-rail]').clientWidth"), 200)
     await checkProjectNew(1)
     await both("joined", [group])
-    await page.debugger.sendCommand("Emulation.setTouchEmulationEnabled", { enabled: false })
     await evaluate(`document.querySelector('[data-rail]').style.width = "350px"`)
     await settle()
+    // A real mouse can still hover a row when the primary pointer reports no hover.
+    const row = `${remoteRow}[0]`
+    const moveTo = async (element) => {
+      const point = await evaluate(`(() => { const r = ${element}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()`)
+      await page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", ...point })
+    }
+    const rest = await evaluate(`getComputedStyle(${row}).backgroundColor`)
+    await moveTo(row)
+    await until(`document.querySelector('[data-rail-tip]')?.innerText.includes("Verify the Windows build")`, "the hovered Thread's tip")
+    await capture("thread-hover", [group, "[data-rail-tip]"])
+    assert.equal(await evaluate(`${row}.matches(':hover')`), true)
+    assert.notEqual(await evaluate(`getComputedStyle(${row}).backgroundColor`), rest)
+    const action = `${row}.querySelector('.rail-row-actions button[aria-label^="Actions for "]')`
+    const idleButton = await evaluate(`getComputedStyle(${action}).backgroundColor`)
+    await moveTo(action)
+    await settle()
+    assert.equal(await evaluate(`${action}.matches(':hover') && ${action}.checkVisibility({ opacityProperty: true, visibilityProperty: true })`), true)
+    assert.notEqual(await evaluate(`getComputedStyle(${action}).backgroundColor`), idleButton)
+    assert.equal(await evaluate(`document.querySelector('[data-rail-tip]') === null`), true)
+    await page.debugger.sendCommand("Emulation.setTouchEmulationEnabled", { enabled: false })
     const toggle = '[data-folder-action="sync"]'
     for (const [index, label] of ["off", "on"].entries()) {
       await click(group + " [data-folder-toggle]", "right")

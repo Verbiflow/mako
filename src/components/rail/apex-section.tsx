@@ -101,7 +101,6 @@ export function ApexesMenu() {
 
 /** The folder's glyph, which gives way to the fold's chevron under the pointer, as a project's avatar does. */
 const MARK_HIDES = "transition-opacity duration-100 group-hover/folder:opacity-0 group-focus-visible/folder:opacity-0 [.rail-folder:has(:focus-visible)_&]:opacity-0"
-const ACTIONS = "pointer-events-none absolute inset-y-0 right-0 flex items-center pl-4 pr-0.5 opacity-0 transition-opacity duration-100 group-hover/folder:pointer-events-auto group-hover/folder:opacity-100 [.rail-folder:has(:focus-visible)_&]:pointer-events-auto [.rail-folder:has(:focus-visible)_&]:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100"
 
 /**
  * One of the person's folders of Apexes, in a project folder's row language: a 28 px header, its name in medium, its
@@ -202,7 +201,7 @@ function ApexFolderSection({ folder, threads, first, last, children }: { folder:
         </button>
       )}
       {editing ? null : (
-        <span data-tip-quiet className={cn("rail-row-actions", ACTIONS)}>
+        <span data-tip-quiet className="rail-row-actions absolute inset-y-0 right-0 flex items-center pl-4 pr-0.5 transition-opacity duration-100">
           <MenuOnDemand
             trigger={
               <button type="button" aria-label={`Actions for ${folder.name}`} className="pressable flex size-6 shrink-0 items-center justify-center text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-foreground data-[state=open]:bg-fill-hover data-[state=open]:text-foreground">
