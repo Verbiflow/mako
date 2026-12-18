@@ -46,15 +46,13 @@ interface View {
   mergedBytes?: number
   recheck?: ColdView["recheck"]
   prior?: string[]
-  prefix?: PrefixProof
-  invalidated?: ProofMiss
+  prefix?: false | PrefixProof
 }
 
 // A journal mark can outlive its display view. Never pin the snapshot, its
 // native history or a mask through this binding. A collected object cannot
 // match a missing one. Only the owning reader can look up its tokens.
 interface PrefixProof {
-  storageOnly?: boolean
   mark: ReturnType<typeof markPrefix>
   token: string
   scope: string
@@ -79,15 +77,6 @@ function sameBase(proof: PrefixProof, snapshot: LiveSnapshot): boolean {
   return (proof.base ? !!snapshot.base && proof.base.deref() === snapshot.base : snapshot.base === null) &&
     (proof.baseSource ? !!snapshot.baseSource && proof.baseSource.deref() === snapshot.baseSource : snapshot.baseSource === undefined) &&
     proof.baseCoveredBlocks === snapshot.baseCoveredBlocks && proof.baseLiveStart === snapshot.baseLiveStart
-}
-
-// Storage equivalence only keeps a candidate. The fresh head still has
-// to prove the full span, scope, identity, mask, lifetime and displacement.
-function pagingGap(proof: PrefixProof, snapshot: LiveSnapshot): ProofMiss | undefined {
-  if (!sameBase(proof, snapshot)) return "base"
-  const reason = prefixGap(snapshot, proof.mark, proof.mark.start)
-  if (!reason) proof.storageOnly = true
-  return reason
 }
 
 interface LostView {
@@ -205,19 +194,12 @@ export class LiveHistoryReader {
    * earlier revisions hold the paged entries too, so what they keep alive is
    * what memory keeps of the conversation, not its whole history again.
    */
-  paged(id: string, unchanged?: LiveSnapshot): void {
+  paged(id: string): void {
+    this.invalidateProofs(id, "paged")
     const held = this.held?.(id)
-    const storage = held && held.session.id === id && held === unchanged ? held : undefined
-    this.invalidateProofs(id, "paged", storage)
     for (const view of this.views.values()) {
       if (view.id !== id) continue
-      // A foreground capture of this very revision may have no mark yet.
-      // Only a subsequent authorized passive read can create its first one.
-      const fresh = storage && !view.cold && !view.prior && storage.revision === view.snapshot.revision &&
-        storage.blocks === view.snapshot.blocks && storage.base === view.snapshot.base && storage.baseSource === view.snapshot.baseSource
-      if (view.prefix && storage) view.invalidated = pagingGap(view.prefix, storage)
-      else if (!fresh) view.invalidated ??= "paged"
-      if (view.invalidated) view.prefix = undefined
+      view.prefix = false
       if (view.snapshot.blocks !== held?.blocks) swapPaged(view.snapshot.blocks)
       const entries = view.snapshot.base?.entries
       if (entries && entries !== held?.base?.entries) swapPaged(entries)
@@ -397,7 +379,6 @@ export class LiveHistoryReader {
     const view = this.views.get(token)
     if (!view || view.id !== head.session.id || view.snapshot.revision !== head.revision) return miss("current")
     if (view.cold) return miss("cold")
-    if (view.invalidated) return miss(view.invalidated)
     const snapshot = view.snapshot
     const mark = markPrefix(snapshot, blockStart)
     view.prefix ??= {
@@ -408,7 +389,7 @@ export class LiveHistoryReader {
       baseCoveredBlocks: snapshot.baseCoveredBlocks, baseLiveStart: snapshot.baseLiveStart,
     }
     const proof = view.prefix
-    if (mark.uncertain) return miss("paged")
+    if (!proof) return miss("paged")
     if (!sameMask(proof, mask)) return miss("mask")
     if (proof.scope !== scope) return miss("scope")
     if (proof.token !== token) return miss("roster-replaced")
@@ -423,7 +404,7 @@ export class LiveHistoryReader {
     const prior = this.views.get(asked)
     const loss = prior ? undefined : this.gone.get(asked)
     const old = prior?.prefix ?? loss?.proof
-    if (!old) return gap(prior?.invalidated ?? loss?.invalidated ?? loss?.why ?? "missing")
+    if (!old) return gap(old === false ? "paged" : loss?.invalidated ?? loss?.why ?? "missing")
     if (old.token !== asked) return gap("roster-replaced")
     if (old.scope !== scope) return gap("scope")
     if (!sameMask(old, mask)) return gap("mask")
@@ -437,7 +418,6 @@ export class LiveHistoryReader {
     const reason = prefixGap(snapshot, old.mark, blockStart)
     if (reason) return gap(reason)
     if (loss) path.proofFrom = loss.why
-    if (old.storageOnly) path.storageOnly = true
     const count = blockStart - old.mark.start
     // Never give a fixed-boundary reader a shifted proof.
     return count ? { shift: [asked, count] } : { prefix: { token, prior: asked } }
@@ -624,18 +604,18 @@ export class LiveHistoryReader {
     this.rememberLoss(token, why, view)
   }
 
-  private invalidateProofs(id: string, reason: "paged" | "loaded" | "released", storage?: LiveSnapshot): void {
+  private invalidateProofs(id: string, reason: "paged" | "loaded" | "released"): void {
     for (const loss of this.gone.values()) {
       if (loss.proof?.id !== id) continue
-      loss.invalidated = storage ? pagingGap(loss.proof, storage) : reason
-      if (loss.invalidated) loss.proof = undefined
+      loss.proof = undefined
+      loss.invalidated = reason
     }
   }
 
   // Reuse the bounded loss index. Only display pressure may leave a proof,
   // never an alias or a cursor that could read the discarded snapshot.
   private rememberLoss(token: string, why: ViewLoss, view?: View): void {
-    const loss: LostView = { why, at: Date.now(), invalidated: view?.invalidated }
+    const loss: LostView = { why, at: Date.now() }
     if ((why === "memory" || why === "replaced") && view && !view.cold && view.prefix &&
         view.prefix.token === token && loss.at - view.used <= IDLE_MS && sameBase(view.prefix, view.snapshot))
       loss.proof = { ...view.prefix, used: view.used }

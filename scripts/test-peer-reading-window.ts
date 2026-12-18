@@ -3221,13 +3221,10 @@ test("a growing owner saves displaced messages through the page cap and continue
   assert.equal(await append(2), 80)
 })
 
-for (const table of ["blocks", "base"] as const) for (const pressure of [
-  "none", "captures", "paging", "captures and paging", "captures at paging", "edit before paging", "commit during paging", "untracked paging",
-])
+for (const table of ["blocks", "base"] as const) for (const pressure of ["none", "captures", "captures and paging"])
   test(`a repeat sweep of ${table} checks the journal proof under pressure from ${pressure}`, async t => {
     const advance = clock(t)
-    const paging = pressure.includes("paging")
-    const unsafe = pressure === "commit during paging" || pressure === "untracked paging" || pressure === "edit before paging"
+    const paging = pressure === "captures and paging"
     const lines = viewerLog(t)
     const reads: HostLogFields[] = []
     cleanup(t).defer(followHostLog(line => {
@@ -3238,20 +3235,17 @@ for (const table of ["blocks", "base"] as const) for (const pressure of [
     const source = snapshot(row, 521)
     if (table === "base") source.base = { entries: snapshot(row, 100).blocks, start: 0, total: 100, hasEarlier: false,
       ref: { harness: row.harness, path: "base", nativeId: "base" } }
-    // A large call in the saved span pushes a second long field outside
-    // the warm tail. Paged tools may get new detail versions, which never
-    // belong to a passive reading copy.
+    // The first entry stays inline. Every sweep visits it before reaching
+    // the long entry, which only the first sweep actually pages.
     const entries = source.base?.entries ?? source.blocks
-    const index = table === "base" ? 1 : entries.length - 145
-    entries[index] = { type: "text", text: "message ".repeat(96) }
-    entries[index + 1] = { type: "tool", id: "large", name: "fixture", status: "completed", output: "x".repeat(WARM_CHARS + 1) }
+    entries[1] = { type: "text", text: "x".repeat(WARM_CHARS + 1) }
     const journal = new LiveJournal(path, row.conversation)
     journal.commit(source)
     const resident = residentOf(source, journal)
     const owner = new LiveHistoryReader(undefined, undefined, undefined, () => resident.snapshot)
     const records = new LiveRecords({ root: path, appPath: path, driver: () => undefined, history: async () => null, emit() {} }, {
       busy: () => true, flush() {}, storageFailed() { assert.fail("fixture storage failed") }, loaded() {}, compact() {},
-      paged: (id, evidence) => { notifications++; owner.paged(id, evidence) },
+      paged: id => { notifications++; owner.paged(id) },
     })
     let notifications = 0
     records.add(resident)
@@ -3277,75 +3271,33 @@ for (const table of ["blocks", "base"] as const) for (const pressure of [
         advancePrefix(previous, next, changedEntryStart(previous.blocks, blocks))
         return next
       }
-      if (pressure.includes("captures")) {
+      if (pressure !== "none") {
         for (let i = 0; i < 4; i++)
           owner.capture(commit(resident.snapshot.blocks.with(-1, { type: "text", text: "change " + i })))
         await turn()
         assert.deepEqual(owner.viewsOf(row.conversation).map(view => view.revision), [2, 3, 4, 5])
       }
-      if (pressure === "edit before paging") commit(resident.snapshot.blocks.with(-120, { type: "text", text: "edited" }))
-      if (pressure === "untracked paging") resident.snapshot = resident.journalSnapshot = { ...resident.snapshot }
-      // Force the first yield between replacements, independent of CPU speed.
-      const method = table === "base" ? "pageBase" : "pageBlocks"
-      const page = journal[method].bind(journal)
-      t.mock.method(journal, method, (rows: LiveSnapshot["blocks"], from: number, to: number) =>
-        page(rows, from, from === 0 ? Math.min(index + 1, to) : to, Infinity))
-      const sweeping = records["pageOut"](resident)
-      if (pressure === "commit during paging") {
-        assert.notEqual(entries[index], first[index])
-        assert.equal(entries[index + 1], first[index + 1])
-        commit(resident.snapshot.blocks.with(-1, { type: "text", text: "updated" }))
-      }
-      if (pressure === "untracked paging") {
-        const head = await owner.read(row.conversation, { kind: "snapshot", passive: "peer", prefix: true },
-          async () => resident.snapshot, undefined, undefined, undefined, undefined, "scope")
-        assert.equal(head.prefix, undefined, "no proof while a partially unverified sweep is yielding")
-      }
-      await sweeping
+      await records["pageOut"](resident)
       const after = resident.snapshot.base?.entries ?? resident.snapshot.blocks
-      assert.equal(after[index] !== first[index], paging)
-      assert.equal(after[index + 1] !== first[index + 1], paging)
-      assert.deepEqual(after[index], first[index])
-      assert.deepEqual(after[index + 1], first[index + 1])
-      const next = pressure === "captures at paging" ? resident.snapshot :
-        commit([...resident.snapshot.blocks, { type: "text", text: "appended" }])
+      assert.equal(after[1] !== first[1], paging)
+      const next = commit([...resident.snapshot.blocks, { type: "text", text: "appended" }])
       const updated = { ...row, displayRevision: next.revision, revision: "next", live: { epoch: "first", revision: next.revision } }
       cache.update(updated)
       await advance(9500)
       assert.deepEqual(calls, ["snapshot", "earlier", "snapshot"])
-      const expected = unsafe ? 80 : pressure === "captures at paging" ? 160 : 161
+      const expected = paging ? 80 : 161
       assert.equal((await capture(cache, updated))?.snapshot.base?.total, expected)
       assert.equal(notifications, 1)
       const head = lines.find(line => line.previousPages === 2 && line.page === "head")
       assert.ok(head?.correlationId)
-      const proof = reads.find(read => read.correlationId === head.correlationId)
-      if (pressure.includes("captures")) assert.equal(proof?.proofFrom, "replaced")
-      if (unsafe) {
+      if (paging) {
         assert.equal(head.resetCause, "resetUnconfirmed")
-        assert.equal(proof?.proofMiss, pressure === "edit before paging" ? "changed" : "paged")
-      } else if (paging) assert.equal(proof?.storageOnly, true)
+        assert.equal(reads.find(read => read.correlationId === head.correlationId)?.proofMiss, "paged")
+      } else if (pressure === "captures") {
+        assert.equal(reads.find(read => read.correlationId === head.correlationId)?.proofFrom, "replaced")
+      }
       await advance(500)
-      const saved = await capture(cache, updated)
-      const count = expected + 80
-      assert.equal(saved?.snapshot.base?.total, count)
-      const fresh = new LiveHistoryReader()
-      let earlier: Earlier | undefined
-      const projected: LiveSnapshot["blocks"] = []
-      while (projected.length < count) {
-        const part = await peerPage(updated, earlier, input => fresh.read(row.conversation, input, async () => next))
-        assert.ok(part?.next && part.entries.length)
-        projected.unshift(...part.entries)
-        earlier = part.next
-      }
-      const actual: LiveSnapshot["blocks"] = []
-      for (let end = count; end > 0;) {
-        const part: CopyPage | null = await saved!.source.page(end, 57)
-        assert.ok(part?.entries.length)
-        assert.equal(part.start + part.entries.length, end)
-        actual.unshift(...part.entries)
-        end = part.start
-      }
-      assert.deepEqual(actual, JSON.parse(JSON.stringify(projected.slice(-count))))
+      assert.equal((await capture(cache, updated))?.snapshot.base?.total, expected + 80)
     } finally {
       await records.stop()
       await records.closeWrites()

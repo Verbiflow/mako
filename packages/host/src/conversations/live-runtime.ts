@@ -581,7 +581,7 @@ export interface Dependencies {
    * conversation was let go: whatever outside the host's records holds its
    * entries (the history reader's views) holds the paged ones, or lets them go.
    */
-  historyPaged?(id: string, unchanged?: LiveSnapshot): void
+  historyPaged?(id: string): void
   historyReleased?(id: string): void
   /** Conversation `id` was read into memory: a view read where its journal lies (`ColdJournal`) is let go. */
   historyLoaded?(id: string): void

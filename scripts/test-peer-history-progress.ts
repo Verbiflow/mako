@@ -9,23 +9,16 @@ import { test, type TestContext } from "node:test"
 import { setImmediate as turn } from "node:timers/promises"
 import type { ClientSession } from "@mako/protocol"
 import { ListedSessionSchema, type ListedSession } from "@mako/protocol/thread-listing"
-import type { Entry } from "@mako/sessions/entries"
-import { changedEntryStart, reduceLiveUpdates } from "@mako/sessions/live-content"
 import { withHostClient } from "@mako/host/base/host-client"
 import { followHostLog } from "@mako/host/base/host-log"
 import { finsAsChildren } from "@mako/host/contracts/children"
 import { PAGE_CHARS } from "@mako/host/contracts/history-pages"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
-import { fromHostOperation, hostFailure, hostSuccess } from "@mako/host/contracts/host-operations"
+import { fromHostOperation, hostSuccess } from "@mako/host/contracts/host-operations"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
-import { runtimeFailure } from "@mako/host/contracts/runtime"
 import { encodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { DesktopPeerReading } from "@mako/host/conversations/desktop-peer-reading"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
-import { LiveJournal } from "@mako/host/conversations/live-journal"
-import { LiveRecords } from "@mako/host/conversations/live-records"
-import { residentOf, type Resident } from "@mako/host/conversations/live-runtime"
-import { isPaged } from "@mako/host/conversations/paged-entries"
 import { PeerFinIndex } from "@mako/host/conversations/peer-fin-index"
 import { advancePrefix } from "@mako/host/conversations/peer-history-prefix"
 import { readingId } from "@mako/host/conversations/peer-reading-store"
@@ -51,15 +44,11 @@ function snapshot(length: number): LiveSnapshot {
   }
 }
 
-function next(old: LiveSnapshot, offset = 1, entry?: Entry, resident?: Resident) {
+function next(old: LiveSnapshot, offset = 1) {
   const revision = old.revision + 1
-  const blocks = old.blocks.with(-offset, entry ?? { type: "text", text: "Update " + revision })
+  const blocks = old.blocks.with(-offset, { type: "text", text: "Update " + revision })
   const updated = { ...old, blocks, revision }
-  if (resident) {
-    resident.journal.commit(updated, old)
-    resident.snapshot = resident.journalSnapshot = updated
-  }
-  advancePrefix(old, updated, changedEntryStart(old.blocks, blocks))
+  advancePrefix(old, updated, blocks.length - offset)
   return updated
 }
 
@@ -78,7 +67,7 @@ function unevenHistory() {
   return parent
 }
 
-function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, resident?: Resident) {
+function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot) {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: start })
   const folder = mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "peer-progress-"))
   cleanup.defer(() => rmSync(folder, { recursive: true, force: true }))
@@ -98,25 +87,16 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
     generation: 1, runsOn: { kind: "device", deviceId: owner }, state: "working", fins: rows,
   })
   let row = listing()
-  const reader = new LiveHistoryReader(undefined, undefined, undefined, target => target === id ? resident?.snapshot ?? parent : undefined)
+  const reader = new LiveHistoryReader(undefined, undefined, undefined, target => target === id ? parent : undefined)
   let heads = 0, earlier = 0, foreground = 0, live = 0
   let queued = 0, missed = 0, saved = 0, reset = 0, expired = 0
   let asked = 0, covered = 0, replaced = 0
   let streamSeen = false, superseded = 0, noProof = 0, certified = false
-  let headCall: string | undefined, missedCall: string | undefined, resetCall: string | undefined
-  let storageOnly = false
   let proofMiss = "-", proofFrom = "-", resetCause = "-"
   cleanup.defer(followHostLog(({ scope, fields }) => {
-    if (scope === "history" && headCall && fields?.correlationId === headCall && fields.storageOnly === true) storageOnly = true
     if (scope === "history" && fields?.proofFrom) proofFrom = String(fields.proofFrom)
-    if (scope === "history" && fields?.proofMiss && fields.stage === "owner.read" && fields.source === "resident") {
-      proofMiss = String(fields.proofMiss)
-      missedCall = String(fields.correlationId)
-    }
-    if (scope === "peer-reading" && fields?.resetCause) {
-      resetCause = String(fields.resetCause)
-      resetCall = String(fields.correlationId)
-    }
+    if (scope === "history" && fields?.proofMiss) proofMiss = String(fields.proofMiss)
+    if (scope === "peer-reading" && fields?.resetCause) resetCause = String(fields.resetCause)
     if (scope !== "peer-reading" || fields?.stage !== "progress") return
     queued += Number(fields.queuedEarlier)
     missed += Number(fields.missed)
@@ -140,25 +120,16 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
       const request = fromHostOperation(operation)
       assert.equal(request.kind, "call")
       const [target, input] = hostCallSchema("mako:live-read").parse(request.args)
-      assert.notEqual(input.kind, "original", "a passive viewer never requests original bytes")
       const source = target === id ? parent : fins.find(f => f.session.id === target)
       assert.ok(source)
-      if (target === id && input.kind === "snapshot") {
-        heads++
-        headCall = operation.correlationId
-      }
+      if (target === id && input.kind === "snapshot") heads++
       if (target === id && input.kind === "earlier") earlier++
-      // A refused or expired read is still a reply. Throwing here would
-      // simulate the device disconnecting when a competing Fin loses a view.
-      const reply = await withHostClient("gateway:desktop:" + viewer, () =>
+      const chunk = await withHostClient("gateway:desktop:" + viewer, () =>
         reader.read(target, input, async () => source, undefined, undefined, undefined, undefined, "fixture"), true, operation.correlationId)
-        .then(chunk => {
-          if (target === id && input.kind === "snapshot")
-            certified = !!input.prefix && input.prefix === chunk.prefix?.prior
-          return hostSuccess(operation.id, encodeRuntimeValue(chunk))
-        }, error => hostFailure(operation.id, operation.correlationId, runtimeFailure(error)))
+      if (target === id && input.kind === "snapshot")
+        certified = !!input.prefix && input.prefix === chunk.prefix?.prior
       await new Promise<void>(resolve => setTimeout(resolve, 400))
-      return reply
+      return hostSuccess(operation.id, encodeRuntimeValue(chunk))
     },
   }
   const desktop = new DesktopPeerReading({
@@ -195,19 +166,11 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
   const children = disk.prepare("SELECT count(*) AS n,sum(pages) AS pages FROM copies WHERE id<>? AND retired=0")
   return {
     reader, listing, relist, key, copy, bodies, children, disk,
-    async until(ready: () => boolean) {
-      for (let step = 0; step < 1000; step++) {
-        t.mock.timers.tick(100)
-        await turn()
-        if (ready()) return
-      }
-      assert.fail("No progress within 100 simulated seconds")
-    },
     get parent() { return parent },
     get heads() { return heads },
     get earlier() { return earlier },
-    commit(offset = 1, streaming = false, entry?: Entry) {
-      parent = next(parent, offset, entry, resident)
+    commit(offset = 1, streaming = false) {
+      parent = next(parent, offset)
       if (streaming) {
         live++
         desktop.live(id, epoch, parent.revision)
@@ -221,8 +184,7 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
     },
     finish() {
       cleanup.dispose() // Close the desktop and flush the last progress window.
-      const joined = !!headCall && headCall === missedCall && headCall === resetCall
-      return { joined, storageOnly, live, foreground, queued, missed, earlier, saved, asked, covered, replaced,
+      return { live, foreground, queued, missed, earlier, saved, asked, covered, replaced,
         reset, expired, streamSeen, superseded, noProof, certified, proofFrom, proofMiss, resetCause }
     },
   }
@@ -292,7 +254,14 @@ for (const { label, captures, supersede, edit } of gaps) test(`passive depth aft
   using cleanup = new DisposableStack()
   const run = replay(t, cleanup, unevenHistory())
   const saved = () => run.copy.get(run.key)
-  const { until } = run
+  async function until(ready: () => boolean) {
+    for (let step = 0; step < 1000; step++) {
+      t.mock.timers.tick(100)
+      await turn()
+      if (ready()) return
+    }
+    assert.fail("No progress within 100 simulated seconds")
+  }
   await until(() => saved()?.pages === 13)
   run.commit()
   run.relist()
@@ -355,172 +324,4 @@ for (const { label, captures, supersede, edit } of gaps) test(`passive depth aft
     assert.equal(reset, 0)
     assert.deepEqual([after.pages, after.total, after.blocks, after.base], [13, 930, 22980, 1076])
   }
-})
-
-// Keep the third page behind a warm turn. A real residency sweep replaces
-// both the long reply and tool payload with accessors into the journal.
-const sweeps = [
-  "warm", "blocks", "base", "both", "rotate first", "rotate last", "memory", "memory edit",
-  "before", "during", "overlap", "after", "payload", "original", "append", "release",
-] as const
-for (const mode of sweeps) test(`passive history during a journal sweep (${mode})`, async t => {
-  const root = mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "sweep-"))
-  await using storage = new AsyncDisposableStack()
-  storage.defer(() => rmSync(root, { recursive: true, force: true }))
-  using cleanup = new DisposableStack()
-  const parent = snapshot(320)
-  const id = parent.session.id
-  const blocks = mode !== "base"
-  const overlap = mode === "during" || mode === "overlap"
-  const base = mode === "base" || mode === "both" || overlap
-  const tool = { type: "tool", id: "call", status: "completed", name: "fixture", output: "fixture output ".repeat(500) } satisfies Entry
-  const original = { type: "unread", kind: "sample", reason: "undrawn", raw: "fixture raw ".repeat(100),
-    record: { file: "sample", ranges: [[0, 5]] } } satisfies Entry
-  parent.blocks[118] = original
-  parent.blocks[119] = tool
-  parent.blocks[120] = { type: "text", text: "large reply ".repeat(5000) }
-  if (blocks) for (let i = 160; i < 320; i++) parent.blocks[i] = { type: "text", text: `${i} ` + "x".repeat(1700) }
-  if (base) parent.base = {
-    ref: { harness: "fixture", nativeId: "saved", path: "saved" }, start: 0, total: 2, hasEarlier: false,
-    entries: [{ type: "text", text: "historical ".repeat(100) }, { type: "text", text: "warm ".repeat(54000) }],
-  }
-  const journal = new LiveJournal(root, id)
-  // A streamed row can reconstruct the same visible text while changing
-  // the original ranges behind it. No plain-row proof applies to appends.
-  let previous: LiveSnapshot | undefined
-  if (mode === "append") {
-    parent.session = { ...parent.session, status: "running" }
-    parent.blocks[150] = { type: "user", text: "Following turn" }
-    const first = reduceLiveUpdates(parent.blocks.slice(0, 120), [
-      { kind: "text", id: "reply", text: "first", stream: { file: "sample", ranges: [[0, 5]] } },
-    ])
-    const started = { ...parent, blocks: first }
-    journal.commit(started)
-    const ranges = Array.from({ length: 30 }, (_, i): [number, number] => [10 + i * 10, 15 + i * 10])
-    const grown = reduceLiveUpdates(first, [{ kind: "text", id: "reply", text: "more ".repeat(3000), stream: { file: "sample", ranges } }])
-    previous = { ...started, revision: 2, blocks: grown }
-    journal.commit(previous, started)
-    parent.blocks[120] = grown[120]!
-    parent.revision = 3
-  }
-  const resident = residentOf(parent, journal)
-  const run = replay(t, cleanup, parent, resident)
-  let swept = false
-  const records = new LiveRecords({
-    root, appPath: root, driver: unexpected, emit: unexpected, history: unexpected,
-    conversationMemory: { bytes: 128 * 1024 * 1024, recent: 2, sweepMs: 1 },
-  }, {
-    busy: () => false, loaded: unexpected, storageFailed: unexpected, compact() {}, flush() {},
-    paged(...args) {
-      run.reader.paged(...args)
-      swept = true
-    },
-  })
-  storage.defer(async () => {
-    await records.stop()
-    await records.closeWrites()
-    journal.close()
-    await records.stopCheckpoints()
-  })
-  journal.commit(parent, previous)
-  records.add(resident)
-  const saved = () => run.copy.get(run.key)!
-  const pages = run.disk.prepare("SELECT body FROM page_bodies WHERE id=? ORDER BY tail DESC")
-  function verify(count = 3) {
-    const rows = pages.all(run.key)
-    assert.equal(rows.length, count)
-    const display = run.parent.blocks.slice(-80 * count).map(entry => {
-      if (entry.type === "text" && entry.stream) return { type: entry.type, id: entry.id, text: entry.text }
-      if (entry.type === "tool") return { type: entry.type, id: entry.id, name: entry.name, status: entry.status, contentOmitted: true }
-      if (entry.type === "unread") return { type: entry.type, reason: entry.reason, kind: entry.kind, rawOmitted: true }
-      return entry
-    })
-    for (const [i, row] of rows.entries())
-      assert.ok(row.body === JSON.stringify(display.slice(i * 80, (i + 1) * 80)), "saved display matches every entry")
-  }
-  await run.until(() => saved()?.pages === 3)
-  verify()
-  if (mode !== "append") run.commit()
-  async function rotate() {
-    for (let i = 0; i < 4; i++) {
-      run.commit()
-      run.reader.capture(run.parent)
-      await turn()
-    }
-    assert.ok(!run.reader.viewsOf(id).some(view => view.revision === 1))
-  }
-  const pressure = mode === "memory" || mode === "memory edit"
-  if (pressure) {
-    // Share a string to exceed the reader's estimated byte budget cheaply.
-    run.reader.capture(run.parent)
-    const other = snapshot(0)
-    const text = "x".repeat(8192)
-    other.blocks = Array.from({ length: 8500 }, () => ({ type: "text", text }))
-    run.reader.capture(other)
-    await turn()
-    run.reader.released(other.session.id)
-    assert.ok(!run.reader.viewsOf(id).some(view => view.revision === 1))
-  }
-  if (mode === "rotate first") await rotate()
-  if (mode === "before") {
-    run.commit(200, false, { type: "text", text: "new content ".repeat(5000) })
-    run.reader.capture(run.parent)
-  }
-  let equivalent = true
-  if (mode !== "warm") {
-    const warm = JSON.stringify(run.parent)
-    records.scheduleSweep()
-    t.mock.timers.tick(1)
-    // pageOut yields after each slice. Commit an edit or a tail update before the hook runs.
-    if (overlap) {
-      for (let step = 0; !isPaged(run.parent.blocks[120]!) && step < 100; step++) await turn()
-      assert.ok(!swept && isPaged(run.parent.blocks[120]!))
-      assert.ok(JSON.stringify(run.parent) === warm)
-      run.commit(mode === "during" ? 200 : 1)
-    }
-    for (let step = 0; !swept && step < 100; step++) await turn()
-    assert.ok(swept)
-    assert.equal(isPaged(run.parent.blocks[120]!), blocks && mode !== "during")
-    assert.equal(isPaged(run.parent.blocks[118]!), blocks)
-    assert.equal(isPaged(run.parent.blocks[119]!), blocks)
-    if (base) assert.ok(isPaged(run.parent.base!.entries[0]!))
-    equivalent = JSON.stringify(run.parent) === warm
-    if (!overlap && mode !== "append") assert.ok(equivalent, "paging preserves all fields, including omitted tool content")
-  }
-  if (mode === "after" || mode === "memory edit") run.commit(200)
-  if (mode === "payload") run.commit(201, false, { ...tool, output: tool.output + "changed" })
-  if (mode === "original") run.commit(202, false, { ...original, record: { file: "sample", ranges: [[0, 6]] } })
-  if (mode === "rotate last") await rotate()
-  if (mode === "release") run.reader.released(id)
-  // Reuse a foreground capture of the latest revision, including when a
-  // known edit predates the sweep. Other cases advance once more.
-  if (mode === "rotate first" || mode === "before")
-    assert.ok(run.reader.viewsOf(id).some(view => view.revision === run.parent.revision))
-  else run.commit()
-  run.relist()
-  await run.until(() => saved().version === run.parent.revision)
-  const after = saved()
-  assert.equal(after.total, run.bodies.get(run.key)?.entries)
-  verify(Number(after.pages))
-  if (after.pages === 1) {
-    await run.until(() => saved().pages === 3)
-    verify()
-  }
-  const { certified, reset, proofFrom, proofMiss, resetCause, joined, storageOnly, foreground, streamSeen } = run.finish()
-  console.log(`sweep=${mode} entries=240→${after.total} left=80→${after.blocks} certified=${certified}`,
-    `equivalent=${equivalent} storageOnly=${storageOnly} resets=${reset} proofFrom=${proofFrom} proofMiss=${proofMiss} resetCause=${resetCause} joined=${joined}`)
-  assert.equal(foreground, 0)
-  assert.equal(streamSeen, false)
-  if (reset) {
-    assert.equal(joined, true)
-    assert.equal(resetCause, "resetUnconfirmed")
-  }
-  const edit = ["before", "after", "memory edit", "payload", "original"].includes(mode)
-  const invalidate = edit || overlap || mode === "append" || mode === "release"
-  assert.equal(certified, !invalidate)
-  if (edit) assert.equal(proofMiss, "changed")
-  if (overlap || mode === "append") assert.equal(proofMiss, "paged")
-  if (mode === "memory") assert.equal(proofFrom, "memory")
-  assert.equal(storageOnly, !invalidate && mode !== "warm")
-  assert.deepEqual([reset, after.pages, after.total, after.blocks], invalidate ? [1, 1, 80, 240] : [0, 3, 240, 80])
 })

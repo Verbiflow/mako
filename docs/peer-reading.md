@@ -337,24 +337,9 @@ required reference or any intervening journal evidence prevents reuse. So do
 a reader restart, a release or reload, and an earlier edit even if later undone.
 A sampled owner read with `proofFrom` reports which eviction the mark survived.
 
-A memory sweep can replace long fields with journal-backed getters without
-losing that mark. The owner requires the same committed snapshot and journal
-write stamp through every slice, including the final yield. Blocks must come
-from ordinary rows written from the immutable entries. The journal checks
-stored base rows by entry identity. The sweep still releases warm entries
-from older views. It reads no rows to check the mark. A tool's detail version
-can change when the object changes. That version and tool payloads are absent
-from the passive copy.
-
-A pending row, append reconstruction, temporary base spill, storage fault or
-untracked snapshot cannot certify the conversion. If a slice makes an uncertain
-replacement, the owner fences existing marks before yielding. A commit during
-the sweep also prevents certification. An inline or already paged entry that
-stays in place needs no evidence. The next passive head must still pass every
-journal, access and display check. A successful sampled owner read reports
-`storageOnly=true` when it used a mark preserved through a verified sweep.
-
-When a listing catches up to a revision the viewer has already saved,
+A memory sweep retires the owner's proof when it replaces an entry with one
+backed by the journal. Visiting an inline entry or an already paged entry changes
+nothing. When a listing catches up to a revision the viewer has already saved,
 the viewer can keep its own proof only if the owner confirms the same token and
 the saved generation and page count still match. A disk hit alone cannot do this.
 
@@ -467,7 +452,7 @@ but the saved span could not be reused, for example after another writer advance
 
 For `resetUnconfirmed`, join the page to the owner's `owner.read` by
 `correlationId`. Four of the twelve routine owner lines per reader per minute
-are reserved for `proofMiss`. Check for an uncertified sweep (`paged`), a changed
+are reserved for `proofMiss`. Check for a paged entry (`paged`), a changed
 earlier block (`changed`), a break in journal tracking (`untracked`), loss
 of a mark (`mark-lost`), loss of a view (`replaced`, `memory`, `released`,
 `idle`), or a different scope, mask, identity or base. The owner checks the

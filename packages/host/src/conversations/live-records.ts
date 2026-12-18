@@ -19,7 +19,6 @@ import type { Entry } from "@mako/sessions/entries"
 import { inSlices, StepsStopped } from "@mako/sessions/slices"
 import { closeCutOffCalls, recordCutOffCalls } from "./interrupted-turn.js"
 import { clearAutoContinue } from "./live-auto-continue.js"
-import { uncertainPaging } from "./peer-history-prefix.js"
 import { JournalReaders } from "./journal-readers.js"
 import { cutLast, strandedTurn } from "../contracts/turn-continuation.js"
 import { JournalWriter } from "./journal-writer.js"
@@ -98,7 +97,7 @@ export interface RecordHooks {
   /** Preserve recovery intent before healing a crash's journal; queued inputs still have their original provenance here. */
   recovered?(previous: LiveSnapshot, snapshot: LiveSnapshot): void
   /** Entries of the conversation were paged: whatever still holds them warm (a window's view) may hold the paged ones instead. */
-  paged?(id: string, unchanged?: LiveSnapshot): void
+  paged?(id: string): void
   /** The conversation was let go: what still holds its entries (a window's view) lets them go too. */
   released?(id: string): void
   /** A closed journal much of which is free, to compact (`JournalReclaims`). */
@@ -872,11 +871,6 @@ export class LiveRecords {
   private async pageOut(resident: Resident): Promise<void> {
     const id = resident.snapshot.session.id
     let paged = false
-    const journal = resident.journal
-    const stamp = journal.writeStamp()
-    const stable = () => resident.journalSnapshot === resident.snapshot && resident.journal === journal &&
-      !resident.storageFault && !resident.updates.length && journal.holdsCommit(resident.snapshot) && stamp === journal.writeStamp()
-    let exact = stable()
     const current = () => this.residents.get(id) === resident && !this.released.has(resident) && !this.stopped
     for (const table of ["blocks", "base"] as const) {
       let at = 0
@@ -892,23 +886,13 @@ export class LiveRecords {
         while (at < end && isPaged(entries[at]!)) at++
         if (at >= end) break
         const until = performance.now() + PAGE_SLICE_MS
-        try {
-          const reached = table === "blocks" ? resident.journal.pageBlocks(entries, at, end, until) : resident.journal.pageBase(entries, at, end, until)
-          paged ||= reached.changed
-          exact &&= reached.exact && stable()
-          if (reached.changed && !exact) uncertainPaging(snapshot)
-          at = reached.at
-        } catch (error) {
-          // Some entries may already have changed before a failed spill.
-          this.hooks.paged?.(id)
-          throw error
-        }
+        const reached = table === "blocks" ? resident.journal.pageBlocks(entries, at, end, until) : resident.journal.pageBase(entries, at, end, until)
+        paged ||= reached.changed
+        at = reached.at
         await new Promise((resolve) => setImmediate(resolve))
       }
     }
-    // A commit, unload or other change can land at any yield, including
-    // the one following the final replacement.
-    if (paged) this.hooks.paged?.(id, exact && stable() ? resident.snapshot : undefined)
+    if (paged) this.hooks.paged?.(id)
   }
 
   /** Lets go of a conversation nothing is using; `load` brings it back as it was. */
