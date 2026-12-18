@@ -40,7 +40,7 @@ const REGIONS: Region[] = [
   {
     name: "Conversation",
     commandId: "session.focus-composer",
-    what: "Ask here. While a turn runs, Enter steers it and ⌘↩ queues a follow-up.",
+    what: "Ask here. While a turn runs, Enter steers it, ⌘↩ queues a follow-up and ⌥↩ stops it to send yours.",
   },
   {
     name: "Surfaces",

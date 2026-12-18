@@ -274,6 +274,27 @@ async function attemptSend(
   }
 }
 
+/**
+ * The request a steer goes into: the running turn's, or the one starting (dispatching before its run answers, or
+ * first in line while the session opens). The host holds a steer for a starting turn and gives it to the run once it
+ * starts (`LiveActions.turnAt`), so a steer sent in that window is never turned into a later message.
+ */
+export function steerableTurn(conversation: Pick<LiveAcpConversation, "session" | "requests">): string | undefined {
+  const { status } = conversation.session
+  if (status === "failed" || status === "closed") return undefined
+  const running = conversation.requests?.find((request) => request.status === "dispatching")
+  if (running) return running.id
+  return status === "starting" ? conversation.requests?.find((request) => request.status === "queued")?.id : undefined
+}
+
+/**
+ * Whether a steer has a turn to go into: one running (a turn its harness started itself has no request of Mako's, and
+ * the host steers it all the same) or one starting (`steerableTurn`).
+ */
+export function takesSteer(conversation: Pick<LiveAcpConversation, "session" | "requests">): boolean {
+  return conversation.session.status === "running" || steerableTurn(conversation) !== undefined
+}
+
 /** How a steer went: into the turn, refused (with why, when the person should hear it), or not known yet (with why). */
 type Steered = "steered" | "held" | { refused: string | undefined } | { unknown: string }
 
@@ -282,9 +303,10 @@ type Steered = "steered" | "held" | { refused: string | undefined } | { unknown:
  * takes, and drawn at once as steering: a page that dies mid-steer finds it there again, and never puts its words back
  * once the steer landed. With no turn to steer (it ended between the tap and now) or a steer the host refused before
  * the harness heard it, the words go as the next message under the same ID. The host takes one ID once, as a steer or
- * as a message, never both (`LiveConversations.submit`, `LiveActions.submit`).
+ * as a message, never both (`LiveConversations.submit`, `LiveActions.submit`). `interrupt` is the person's "interrupt
+ * and send": the host stops the turn and the words start the next one.
  */
-export function steerTo(id: string, text: string, attachments: PromptAttachment[] = [], requestId: string = messageRequestId(attachments)): Promise<boolean> {
+export function steerTo(id: string, text: string, attachments: PromptAttachment[] = [], requestId: string = messageRequestId(attachments), interrupt = false): Promise<boolean> {
   if (cloudHold(id)) return Promise.resolve(false)
   const existing = deliveries.get(requestId)
   if (existing) return existing
@@ -292,16 +314,16 @@ export function steerTo(id: string, text: string, attachments: PromptAttachment[
   const current = acpStore.get().conversations[id]
   if (current?.kind === "live") stagePrompt(id, { id: requestId, text, attachments: durableAttachments(attachments), steering: true })
   const destination = remoteDestination(id)
-  const delivery = inLane(id, () => attemptSteer(id, text, attachments, requestId, destination)).finally(() => deliveries.delete(requestId))
+  const delivery = inLane(id, () => attemptSteer(id, text, attachments, requestId, destination, interrupt)).finally(() => deliveries.delete(requestId))
   deliveries.set(requestId, delivery)
   return delivery
 }
 
-async function attemptSteer(id: string, text: string, attachments: PromptAttachment[], requestId: string, destination: string | undefined): Promise<boolean> {
+async function attemptSteer(id: string, text: string, attachments: PromptAttachment[], requestId: string, destination: string | undefined, interrupt: boolean): Promise<boolean> {
   const current = acpStore.get().conversations[id]
   if (current?.kind !== "live" || !hasBridge()) return false
   attachments = durableAttachments(attachments)
-  const turn = current.session.status === "running" ? current.requests?.find((request) => request.status === "dispatching") : undefined
+  const turn = steerableTurn(current)
   if (!turn || destination !== remoteDestination(id)) return attemptSend(id, text, attachments, requestId, current.replyBindingId, destination)
   saveMessage({ kind: "steer", destination, conversationId: id, requestId, text, attachments })
   stagePrompt(id, { id: requestId, text, attachments, steering: true })
@@ -310,7 +332,8 @@ async function attemptSteer(id: string, text: string, attachments: PromptAttachm
     markWaiting(id, requestId, held)
     return true
   }
-  const input: Extract<LiveActionInput, { kind: "steer" }> = { kind: "steer", id: requestId, requestId: turn.id, text, attachments }
+  const input: Extract<LiveActionInput, { kind: "steer" }> = { kind: "steer", id: requestId, requestId: turn, text, attachments }
+  if (interrupt) input.interrupt = true
   // As a message does: a steer some harnesses land by starting the next turn with it.
   const refusal = refusedNarrowing(id, await modeSettled(id))
   if (refusal) {
@@ -325,8 +348,7 @@ async function attemptSteer(id: string, text: string, attachments: PromptAttachm
     if (steered === "steered" || steered === "held" || !("busy" in steered) || Date.now() + delay > by) break
     await new Promise((resolve) => setTimeout(resolve, delay))
     const live = acpStore.get().conversations[id]
-    if (live?.kind !== "live" || live.session.status !== "running" || live.epoch !== current.epoch ||
-        !live.requests?.some(request => request.id === turn.id && request.status === "dispatching")) break
+    if (live?.kind !== "live" || live.epoch !== current.epoch || steerableTurn(live) !== turn) break
     steered = await steerOnce(id, input, destination)
   }
   if (steered === "held" && current.pendingPrompts?.find(prompt => prompt.id === requestId)?.unconfirmed) {
@@ -369,7 +391,7 @@ async function steerOnce(id: string, input: Extract<LiveActionInput, { kind: "st
     const reason = error instanceof Error ? error.message : String(error)
     const waiting = error instanceof Error ? waitsFor(error) : undefined
     // A known refusal has no receipt to look up. A slow RPC is still the only writer for its ID.
-    if (waiting && BUSY_STEER.test(reason)) return { busy: waiting, refused: undefined }
+    if (waiting && BUSY_STEER.test(reason)) return { busy: waiting, refused: steerRefusal(reason) }
     if (waiting) return { unknown: waiting }
     const snapshot = await readLive(id, () => withinPatience(readLiveSnapshot(id)).catch(() => null))
     if (cloudHold(id)) return { unknown: WAITING_FOR_MAKO }

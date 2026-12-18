@@ -152,6 +152,8 @@ interface Live {
   workingAgents: Set<string>
   /** What the person sent into the running turn that the agent hasn't said anything after yet. */
   waitingSteers: { text: string; attachments: PromptAttachment[] }[]
+  /** Told when the agent next goes on with its turn, which a steer sent before then counts as its taking it (`liveSteer`). */
+  wentOn: (() => void)[]
   compaction?: AcpCompaction
   usage: SessionUsage
   /** The model list the window is read from, for a source that declares `modelWindow`. */
@@ -600,6 +602,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       ...source.commandGroups && child.pid && { commandGroups: { groups: new CommandGroups(child.pid, { ...dependencies.commandGroups && { ledger: dependencies.commandGroups } }), commands: new Set<string>() } },
       workingAgents: new Set(),
       waitingSteers: [],
+      wentOn: [],
       usage: new SessionUsage(),
       models: new AcpModelWindow(source),
       settling: [],
@@ -922,7 +925,10 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
           if (!gone) live.turnOutput = true
         }
         // The agent went on past what the person sent: it had it.
-        if (TURN_CONTENT.has(params.update.sessionUpdate)) live.waitingSteers = []
+        if (TURN_CONTENT.has(params.update.sessionUpdate)) {
+          live.waitingSteers = []
+          for (const went of live.wentOn.splice(0)) went()
+        }
         const frame = record({ method: "session/update", params })
         recorded = true
         const decoded = decoder.update(params, live.turn?.stopping === true)
@@ -1626,15 +1632,20 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     // The agent answers a prompt sent into its turn only when the whole turn
     // ends, and reads it at its next step: Mako shows it where it was sent,
     // as the agent's record places it, not after the answer it steered.
-    void turn.send(() => providerCall(connection.prompt({ sessionId, prompt })), "steer").catch((error) =>
-      hostWarn("acp", "steered message refused", { harness: live.harness, conversation: id, error: errorMessage({ error }) }))
+    const went = new Promise<void>((resolve) => live.wentOn.push(resolve))
+    const steered = turn.steer(() => providerCall(connection.prompt({ sessionId, prompt })), went)
     live.stream?.steered(input.text, input.shown)
-    live.waitingSteers.push({ text: input.text, attachments: input.attachments })
+    const waiting = { text: input.text, attachments: input.attachments }
+    live.waitingSteers.push(waiting)
     // The person's message restarts the model's silence: agy ends the request that hung and asks its model again with
     // the message, so a stall counted from before it cancelled that request 107 s in and failed the turn the message
     // was waiting on (2026-12-07). Silence counts from it, as from Mako's own continue.
     live.stall?.progress()
-    return { kind: "accepted" }
+    const taken = await steered
+    if ("taken" in taken) return { kind: "accepted" }
+    live.waitingSteers = live.waitingSteers.filter((each) => each !== waiting)
+    hostWarn("acp", "steered message refused", { harness: live.harness, conversation: id, error: taken.refused })
+    return { kind: "not-accepted", reason: `The agent didn't take it into this turn (${taken.refused.replace(/[.\s]+$/, "")}), so it goes as the next message.` }
   }
 
   async function liveSideQuestion(id: string, question: DriverSideQuestion): Promise<string> {

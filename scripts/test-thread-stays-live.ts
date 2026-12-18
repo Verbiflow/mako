@@ -21,7 +21,7 @@ import { testScratch } from "./lib/test-scratch.mjs"
  * A Thread at work keeps going without a click (`npm run test:thread-stays-live`).
  *
  * On 2026-11-11 the person's message into their Apex's running Claude turn stopped the turn to go as the next message
- * (a steer's `restart` landing). Claude Code ends its process on Stop, so the host woke the session again, and the
+ * (then the way a person's steer landed on Claude Code; now their "interrupt and send"). Claude Code ends its process on Stop, so the host woke the session again, and the
  * message sat queued for 15 minutes, until their next message happened to drain the queue. A turn's end captures the
  * workspace's after-snapshot (`LiveCheckpoints.settle`), which on a project folder of 12,661 files took longer than
  * the wake; the drain the wake made waited for it (`checkpointing`), and the snapshot's own drain was skipped because
@@ -77,8 +77,7 @@ let owner: LiveConversations
 const driver: ProviderLiveDriver = {
   ...noCapabilities,
   resume: fixtureResume(),
-  // As Claude Code's: the person's steer stops the turn and goes as the next message.
-  steering: { kind: "supported", hears: "at its next step", lands: "step", landing: "restart", via: "Claude-like fixture", steer: async () => ({ kind: "accepted" }) },
+  steering: { kind: "supported", hears: "at its next step", lands: "step", via: "Claude-like fixture", steer: async () => ({ kind: "accepted" }) },
   approvalEvidence: { kind: "submission-only", reason: "Claude-like fixture" },
   launchEnvironment: { kind: "unavailable", reason: "Claude-like fixture" },
   nativeIdentity: { kind: "unavailable", reason: "Claude-like fixture" },
@@ -207,11 +206,10 @@ try {
   owner.submit(id, first, "build the importer")
   await until("the first turn to run", () => owner.snapshot(id)?.requests.find((request) => request.id === first)?.nativeRun !== undefined)
 
-  // The person's message into the running turn, as the composer sends it: queued, then steered.
+  // The person's "interrupt and send" into the running turn: it stops, and the words go as the next message.
   const words = "stop, use the existing parser"
   const queued = randomUUID()
-  owner.submit(id, queued, words)
-  const receipt = await owner.act(id, { kind: "steer-queued", id: randomUUID(), requestId: first, queuedRequestId: queued, text: words, attachments: [] })
+  const receipt = await owner.act(id, { kind: "steer", id: queued, requestId: first, text: words, attachments: [], interrupt: true })
   assert.equal(receipt.state.kind, "accepted")
 
   // The stop ended the process; the session is woken again while the stopped turn's after-snapshot still runs.
