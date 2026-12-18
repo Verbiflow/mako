@@ -15,14 +15,33 @@ const ExecEvent = z.lazy(() => z.object({
 }))
 
 /**
+ * What Codex puts in every turn that a one-shot doesn't need, switched off: its environment, permission, apps and
+ * skills text, web search, and the tools that run commands or make images. Without them a call reads about 4,000
+ * tokens rather than 14,000.
+ */
+const LEAN = [
+  "include_environment_context=false",
+  "include_permissions_instructions=false",
+  "include_apps_instructions=false",
+  "include_collaboration_mode_instructions=false",
+  "skills.include_instructions=false",
+  "web_search=\"disabled\"",
+  "features.shell_tool=false",
+  "features.unified_exec=false",
+  "features.apps=false",
+  "features.view_image=false",
+  "features.image_generation=false",
+]
+
+/**
  * `codex exec` without the person's config or rules (so none of their MCP servers start), ephemeral, read-only, at
- * low effort on the account's smallest model, Mako's instructions as developer instructions and the material on its
- * standard input. Its JSON events carry the reply (`item.completed`, an `agent_message`) and the turn's tokens
- * (`turn.completed`).
+ * low effort on the account's smallest model, Mako's instructions in place of Codex's own agent instructions
+ * (`instructions`) and the material on its standard input. Its JSON events carry the reply (`item.completed`, an
+ * `agent_message`) and the turn's tokens (`turn.completed`).
  */
 export const codexOneShot: OneShotCapability = {
   provider: "codex",
-  via: "`codex exec --ephemeral --ignore-user-config --ignore-rules --sandbox read-only --json` at low effort on the account's smallest model, its `turn.completed` read for the tokens.",
+  via: "`codex exec --ephemeral --ignore-user-config --ignore-rules --sandbox read-only --json` at low effort on the account's smallest model, with Mako's instructions in place of Codex's and its tools and context switched off, its `turn.completed` read for the tokens.",
   model: (catalog) => catalog.find((model) => SMALL.test(model.id))?.id ?? catalog[0]?.id ?? FALLBACK_MODEL,
   command: (request, model) => ({
     command: "codex",
@@ -36,8 +55,9 @@ export const codexOneShot: OneShotCapability = {
       "--json",
       "--model", model,
       "-c", "model_reasoning_effort=\"low\"",
+      ...LEAN.flatMap((setting) => ["-c", setting]),
       // A TOML basic string: JSON's escapes are TOML's.
-      "-c", `developer_instructions=${JSON.stringify(request.instructions)}`,
+      "-c", `instructions=${JSON.stringify(request.instructions)}`,
       "-",
     ],
     stdin: request.prompt,

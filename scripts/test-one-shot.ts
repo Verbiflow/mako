@@ -56,7 +56,8 @@ try {
     for (const flag of ["exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--json"]) assert.ok(args.includes(flag), flag)
     assert.equal(args[args.indexOf("--sandbox") + 1], "read-only")
     assert.equal(args.at(-1), "-", "the prompt is read from standard input")
-    assert.ok(args.includes(`developer_instructions=${JSON.stringify(REQUEST.instructions)}`), "Mako's instructions as a TOML string")
+    assert.ok(args.includes(`instructions=${JSON.stringify(REQUEST.instructions)}`), "Mako's instructions, as a TOML string, in place of Codex's")
+    for (const off of ["include_environment_context=false", "features.shell_tool=false", "features.unified_exec=false"]) assert.equal(args[args.indexOf(off) - 1], "-c", `${off}: no context or tool a one-shot doesn't need`)
 
     const events = [
       { type: "thread.started", thread_id: "t" },
