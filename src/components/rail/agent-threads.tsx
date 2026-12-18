@@ -61,6 +61,7 @@ import { EMPTY_FOLD, foldThreads, foldedThreadState, presenceStatusOf, unreadRev
 import { matchesRailSearch, railSearchStore, setRailSearching, useRailSearch } from "@/state/rail-search"
 import { useThreadGroups } from "@/state/thread-groups"
 import { RailTip } from "@/components/rail/rail-tip"
+import { useScrollEdges } from "@/components/rail/use-scroll-edges"
 import { keepFolderRanks, railRanksStore, releaseRevealedFolder, saveFolderRanks, useRailRanks } from "@/state/rail-ranks"
 import {
   threadStatus,
@@ -303,7 +304,7 @@ export function AgentThreads() {
   const foldered = useMemo(() => new Set(apexPlaces.folders.flatMap((folder) => folder.apexes)), [apexPlaces])
   const [threadPages, setThreadPages] = useState(1)
   const [showSettled, setShowSettled] = useState(false)
-  const scroller = useRef<HTMLDivElement>(null)
+  const [scroller, scrollerRef] = useScrollEdges<HTMLDivElement>()
   useKeepWorktreeSummaries()
   // The order caught when the pointer entered the rail; held until it leaves,
   // so nothing can change place under a click.
@@ -776,7 +777,7 @@ export function AgentThreads() {
       <RailHeader counts={counts} filter={filter} />
       <div className="scroll-fade-scope flex min-h-0 flex-1 flex-col">
         <div
-          ref={scroller}
+          ref={scrollerRef}
           onPointerEnter={() => setHold((current) => current ?? { ranks, times: rowTimes, folderRanks: byProject ? folderRanks : null })}
           onPointerLeave={() => setHold(null)}
           data-rail-scroller
