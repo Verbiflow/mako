@@ -254,12 +254,14 @@ test("two Threads and the person in one checkout: only T1's lines and files move
   assert.equal(outcome.brought, false)
   assert.equal(outcome.backup, `refs/mako/moves/${JSON.parse(readFileSync(join(f.base, "worktrees", "receipts", `${id}.json`), "utf8")).moved.id}`)
 
-  // The whole state before is kept: files, untracked ones too, and the index as its second parent.
+  // What the move wrote is kept as it was before, files and index, the index as its second parent. Nothing else is
+  // read into it: an untracked file the move left alone (new2.ts, T2's) isn't hashed for the backup.
   const backup = outcome.backup!
   assert.equal(f.git("show", `${backup}:shared.ts`) + "\n", before["shared.ts"])
   assert.equal(f.git("show", `${backup}:src/new1.ts`), "export const one = 1")
   assert.equal(f.git("show", `${backup}^2:src/new1.ts`), "export const one = 1", "the index had it staged")
   assert.equal(f.git("cat-file", "-t", `${backup}:pre.ts`), "blob")
+  assert.throws(() => f.git("cat-file", "-e", `${backup}:new2.ts`), "an untracked file the move didn't touch isn't in it")
 
   // A repeated request answers the same and moves nothing again.
   writeFileSync(f.abs("later.ts"), "after\n")
