@@ -269,11 +269,17 @@ can finish, the desktop may save the verified page it just received while the ne
 stays scheduled. That page cannot restore access, change the Fin roster or supply files.
 
 While the same listing streams updates from the same owner epoch, one older page can
-finish against that saved view before its next refresh. It needs the original owner token,
-contiguous cursor and matching local generation. It uses the ordinary older queue and
-byte budget. A pending refresh stops further backfill of that view. A changed listing,
-quiet device, withdrawal or replacement cancels the pending work. A suspended Fin has
-to reacquire its newest page if live updates overtook its cursor.
+finish against that saved view before its next refresh. It needs the original owner token
+and the saved generation and cursor must still match at dispatch and at the disk write.
+This also stops two windows from appending the same page twice. The ordinary queue,
+byte budget and refresh schedule still apply.
+
+A changed listing cancels that work with one exception. For a busy Thread listed directly
+by its owner, a single report catching up to a revision already seen live in the same
+epoch can let a dispatched older frame finish. The viewer checks access again before
+saving it to the original view. It asks for no further parts or pages of that view.
+A second change, a quiet device, a gap, a withdrawal or a replacement cancels the read.
+A suspended Fin has to reacquire its newest page if live updates overtook its cursor.
 
 Each refresh resumes the saved depth only when the epoch, revision and newest display
 page still match. A longer transcript and overlapping entries cannot prove the owner
@@ -357,9 +363,10 @@ transfers report total frames and bytes once. Subsequent parts keep their own ca
   the copy is complete or bounded. `next` shows the pending queue, with a head taking
   precedence when both are present.
 - For a copy that keeps showing 80 entries, look for an earlier page saved at depth two,
-  followed by a new head at depth one. `sameHead` compares the newest display page and
-  boundary. `revisionChanged` covers a change of epoch or revision. Even identical
-  newest pages cannot prove that older pages stayed the same.
+  followed by a new head at depth one. An earlier page saved with reason `overtaken`
+  finished on its original view despite a newer listing. `sameHead` compares the newest
+  display page and boundary. `revisionChanged` covers a change of epoch or revision.
+  Even identical newest pages cannot prove that older pages stayed the same.
 
 `Viewer totals` counts work across the window, including Fins, dropped observations,
 missed and renewed turns, cancellations, replacements and depth resets. A summary runs

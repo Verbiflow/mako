@@ -72,6 +72,13 @@ const Head = z.lazy(() => z.object({
 }))
 type Head = z.infer<typeof Head>
 
+interface Backfill { stamp: string; input: Earlier }
+
+// Another window can have extended the same generation since dispatch.
+export function sameBoundary(held: Head | undefined, earlier: Backfill): boolean {
+  return held?.stamp === earlier.stamp && held.blocks === earlier.input.before.blocks && held.base === earlier.input.before.base
+}
+
 /** Hash the whole tuple. Neither native paths nor conversation identifiers go in filenames or index rows. */
 function digest(value: string | (string | number | undefined)[]): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex")
@@ -453,7 +460,7 @@ export class PeerReadingStore {
     return used < (earlier ? FILE_BYTES / 2 : FILE_BYTES - MIB)
   }
 
-  save(id: string, row: PeerReadingRow, page: PeerPage, now: number, stamp?: string, enrollment?: string, stats?: SaveStats): { stamp: string; next?: Earlier } | undefined {
+  save(id: string, row: PeerReadingRow, page: PeerPage, now: number, earlier?: Backfill, enrollment?: string, stats?: SaveStats): { stamp: string; next?: Earlier } | undefined {
     function skip(reason: SaveStats["skipped"]) {
       if (stats) stats.skipped = reason
       return undefined
@@ -463,7 +470,7 @@ export class PeerReadingStore {
     if (stats) stats.previousPages = held?.pages ?? 0
     const { identity } = page
     if (identity?.epoch && held?.epoch === identity.epoch && identity.revision < held.version) return skip("older")
-    if (!identity && (!held || held.stamp !== stamp || held.complete || held.bounded)) return skip("stamp")
+    if (!identity && (!held || !earlier || !sameBoundary(held, earlier) || held.complete || held.bounded)) return skip("stamp")
     const body = JSON.stringify(page.entries)
     const bytes = Buffer.byteLength(body)
     const { blocks, base } = page.next?.before ?? { blocks: 0, base: 0 }
@@ -498,7 +505,7 @@ export class PeerReadingStore {
     // copy can fill empty space, never evict a file someone opened.
     const incoming = identity && enrollment && page.outputs && row.activity >= now - SYNC_WINDOW_MS && row.activity > this.#floor &&
         (!reuse || this.room(false)) ? this.#incoming(row, enrollment, page.outputs, reuse && id) : []
-    this.#write(() => {
+    const written = this.#write(() => {
       if (reuse) {
         this.#db.prepare("UPDATE copies SET revision=?, activity=? WHERE id=?").run(readingRevision(row), row.activity, id)
       } else if (identity && first) {
@@ -506,10 +513,15 @@ export class PeerReadingStore {
           (id,account,device,activity,stamp,at,total,bytes,pages,first,blocks,base,revision,epoch,version,complete,bounded) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
           .run(id, digest(row.account), digest(row.device), row.activity, version, now, total, size, pages, first, blocks, base,
             readingRevision(row), identity.epoch ?? null, identity.revision, Number(!page.next), Number(bounded))
-      } else {
-        this.#db.prepare("UPDATE copies SET total=?, bytes=?, pages=?, blocks=?, base=?, complete=?, bounded=? WHERE id=?")
-          .run(total, size, pages, blocks, base, Number(!page.next), Number(bounded), id)
-      }
+      } else if (previous) {
+        // Compare again in the write transaction so a concurrent append or
+        // withdrawal cannot land between validation and insertion of the body.
+        const updated = this.#db.prepare(`UPDATE copies SET total=?, bytes=?, pages=?, blocks=?, base=?, complete=?, bounded=?
+          WHERE id=? AND stamp=? AND blocks=? AND base=? AND retired=0 AND bounded=0 AND complete=0
+          AND NOT EXISTS (SELECT 1 FROM access.pending WHERE id=?)`)
+          .run(total, size, pages, blocks, base, Number(!page.next), Number(bounded), id, previous.stamp, previous.blocks, previous.base, id)
+        if (!updated.changes) return false
+      } else return false
       if (!reuse) this.#db.prepare("INSERT INTO pages VALUES (?,?,?)").run(id, tail, body)
       for (const file of incoming) {
         this.#db.prepare("INSERT OR IGNORE INTO output_bytes VALUES (?,?,?)").run(file.account, file.sha, file.bytes)
@@ -517,7 +529,9 @@ export class PeerReadingStore {
         this.#db.prepare("INSERT INTO passive VALUES (?,?,?)").run(id, file.name, row.activity)
       }
       if (incoming.length) this.#trim(false)
+      return true
     })
+    if (!written) return skip("stamp")
     if (held && identity && !reuse) {
       this.#receipts.delete(row.device)
       if (!incoming.length) this.#floor = 0
@@ -597,13 +611,14 @@ export class PeerReadingStore {
       throw new PinnedLog()
   }
 
-  #write(action: () => void): void {
+  #write<Result>(action: () => Result): Result {
     this.#checkLog()
     // Reserve only the file we write. A body writer must leave withdrawals available.
     this.#db.exec("BEGIN")
     try {
-      action()
+      const result = action()
       this.#db.exec("COMMIT")
+      return result
     } catch (error) {
       if (this.#db.isTransaction) this.#db.exec("ROLLBACK")
       throw error

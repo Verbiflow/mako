@@ -7,7 +7,7 @@ import { HISTORY_VIEW_EXPIRED, isHistoryExpired, olderLiveVersion, LiveHistoryCh
 import { peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-page.js"
 import { foregroundRead, PageAttempt, ReadingDiagnostics, type Retirement, type Turn } from "./peer-reading-diagnostics.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
-import { PeerReadingStore, ReadingBusy, readingId, readingRevision } from "./peer-reading-store.js"
+import { PeerReadingStore, ReadingBusy, readingId, readingRevision, sameBoundary } from "./peer-reading-store.js"
 
 export type { PeerLocation, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
 
@@ -65,7 +65,7 @@ interface Job {
   since: number
   started?: number
   missedTurn?: number
-  earlier?: { input: Earlier; stamp: string; turn: number; epoch?: string }
+  earlier?: { input: Earlier; stamp: string; turn: number; epoch?: string; finishing?: boolean }
   failed?: "read" | "expiredEarlier"
   recheck?: boolean
   reopened?: "earlier" | "head"
@@ -188,12 +188,15 @@ export class PeerReadingWindow {
     }
     this.#expiry = Math.min(this.#expiry, due(row))
     // One queued or running page can still extend its own immutable view during
-    // the head cooldown. Abort on relist even if the listing could change back.
+    // the head cooldown. Only a dispatched frame can outlast a progress report.
     const streaming = row.online && row.live && (!live || live.epoch === row.live.epoch) &&
       job.row.revision === row.revision && job.row.activity === row.activity && job.row.busy === row.busy
     if (!streaming || job.earlier && job.earlier.epoch !== row.live?.epoch) {
-      this.#abort(job, row.online ? "refresh" : "offline")
-      this.#dequeueOlder(job, row.online ? "refresh" : undefined)
+      if (job.earlier && this.#canFinish(job, row)) job.earlier.finishing = true
+      else {
+        this.#abort(job, row.online ? "refresh" : "offline")
+        this.#dequeueOlder(job, row.online ? "refresh" : undefined)
+      }
     }
     job.reopened = undefined
     job.pendingHeads = undefined
@@ -211,6 +214,20 @@ export class PeerReadingWindow {
     } else if (row.online) this.#queueHead(job, previous)
     else this.#heads.delete(job)
     this.#schedule()
+  }
+
+  // The direct owner already reported this advance on the watched stream.
+  // A changed roster can never extend a Fin's proof. A gap or a second relist
+  // must cancel even if the original listing subsequently returns.
+  #canFinish(job: Job, next: PeerReadingRow): boolean {
+    const { row, active, earlier } = job
+    return active?.page === "earlier" && active.stage === "dispatched" && !!earlier?.epoch && !earlier.finishing &&
+      !!row.busy && !!next.busy && next.online && row.conversation === next.conversation &&
+      !row.parent && !next.parent && !row.finPath && !next.finPath &&
+      row.live?.epoch === earlier.epoch && next.live?.epoch === earlier.epoch &&
+      row.displayRevision !== undefined && next.displayRevision !== undefined && next.displayRevision > row.displayRevision &&
+      next.displayRevision === row.live.revision && next.displayRevision === next.live.revision &&
+      this.#allowed(job) && this.#options.authorized(next)
   }
 
   /** Reserve before starting a newest-page request. Arrival order cannot prove a roster is newer. */
@@ -612,7 +629,7 @@ export class PeerReadingWindow {
           if (!this.#options.roster || (job.row.parent && !job.row.branch) || job.rosterRevision === readingRevision(job.row)) continue
         } else {
           const held = this.#store.head(job.id)
-          if (job.earlier && held?.stamp !== job.earlier.stamp) {
+          if (job.earlier && !sameBoundary(held, job.earlier)) {
             this.diagnostics.transition("recheck", job, "stamp")
             job.earlier = undefined
             this.#queueHead(job)
@@ -663,6 +680,7 @@ export class PeerReadingWindow {
     }
     try {
       const page = await peerPage(row, earlier?.input, async (input) => {
+        if (earlier?.finishing && input.kind === "part") this.#abort(job, "refresh")
         if (!admitted()) throw new Error("Peer no longer available")
         if (input.kind === "part") multipart = true
         const reply = await this.#options.read(row, input, controller.signal, multipart ? undefined : attempt.correlationId ?? undefined)
@@ -699,6 +717,8 @@ export class PeerReadingWindow {
         this.#consume(job, page)
         if (!admitted()) return
       }
+      if (earlier?.finishing && (!this.#options.authorized(row) || this.#store.refusal(row)))
+        return attempt.result("superseded", "scope")
       if (page) this.#accept(job, page, attempt, job.headRead)
       else {
         attempt.result("failed", "invalid")
@@ -735,6 +755,7 @@ export class PeerReadingWindow {
         }
       }
     } finally {
+      if (earlier?.finishing && job.earlier === earlier) job.earlier = undefined
       this.#finish(job, attempt)
       job.active = undefined
       job.running = undefined
@@ -811,8 +832,8 @@ export class PeerReadingWindow {
     let saved
     try {
       const enrollment = !job.opened && page.outputs?.length ? this.#options.enrollment?.() : undefined
-      saved = this.#store.save(id, row, page, Date.now(), job.earlier?.stamp, enrollment, attempt.stats)
-      attempt.stored()
+      saved = this.#store.save(id, row, page, Date.now(), job.earlier, enrollment, attempt.stats)
+      attempt.stored(job.earlier?.finishing)
     }
     catch {
       // A failed body transaction leaves the prior generation and future roster reads available.
