@@ -477,7 +477,12 @@ only while plan mode is on, and clicking it turns plan mode off:
   `planReturn`, sent as `setMode` when `ExitPlanMode` is approved) still has
   it after a hibernation or a restart; before, approving the plan then left
   Claude at `default` and every edit asked. `scripts/test-plan-return.ts`
-  covers it. Grok's access tiers are launch-only, but its Plan is
+  covers it. The desk leaves Plan for the running session's own word first
+  (`leavePlanMode`: its `planReturn`, else its `launchMode`), then what this
+  window saw it leave, then the saved and default levels. A window that
+  reloaded, the web and a phone have no memory of their own, and a
+  launch-only harness (OpenCode, Grok) refuses any level but the one its
+  process launched at, so a saved default there failed OpenCode's Build. Grok's access tiers are launch-only, but its Plan is
   set live, and approving a plan returns it to the launch tier
   (`current_mode_update` to `default`). Devin reports the chosen build mode
   the same way. `npm run test:grok-modes-live` drives real Grok against a

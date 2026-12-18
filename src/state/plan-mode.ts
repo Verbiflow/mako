@@ -5,7 +5,7 @@ import { hasBridge } from "@/lib/bridge"
 import { harnessLabel } from "@/lib/harness-label"
 import { appendPlanContext, proposedPlanReply } from "@/lib/proposed-plan"
 import type { Entry } from "@mako/sessions/entries"
-import type { LivePermissionRequest, LiveSessionMode, ThreadRef } from "@/lib/types"
+import type { LivePermissionRequest, LiveSessionMode, LiveSessionState, ThreadRef } from "@/lib/types"
 import type { LivePermissionResponse } from "@mako/host/contracts/providers-acp"
 import { useMemo } from "react"
 import { acp, useAcp } from "@/state/acp"
@@ -109,13 +109,18 @@ export function nativePlan(control: Exclude<PlanControl, { kind: "none" }>): Nat
 }
 
 /**
- * The access mode a mode-backed plan returns to: the one the session left,
- * else the harness's saved or default level, else its first level that is
- * not planning.
+ * The access mode a mode-backed plan returns to: the one the running session
+ * says Plan replaced, else the level its process launched at, else the one
+ * this window saw it leave, else the harness's saved or default level, else
+ * its first level that is not planning. The session's own word comes first:
+ * it holds after a reload, on the web or a phone, and a launch-only harness
+ * (OpenCode, Grok) can only return to the level its process launched at.
  */
 export function leavePlanMode(input: {
   modes: readonly LiveSessionMode[]
   plan: string
+  /** The live session's `planReturn`, else its `launchMode`. */
+  kept?: string
   remembered?: string
   saved: string | null
   defaulted: string | null
@@ -123,6 +128,7 @@ export function leavePlanMode(input: {
   const usable = (id: string | null | undefined) =>
     id && id !== input.plan && input.modes.some((mode) => mode.id === id) ? id : undefined
   return (
+    usable(input.kept) ??
     usable(input.remembered) ??
     usable(input.saved) ??
     usable(input.defaulted) ??
@@ -135,6 +141,8 @@ export interface PlanContext extends PlanInputs {
   target: ComposerTarget
   /** The live or starting conversation answering the target. */
   conversation?: string
+  /** The mode the live session says leaving Plan returns to (`leavePlanMode`). */
+  kept?: string
   saved: string | null
   defaulted: string | null
   control: PlanControl
@@ -144,7 +152,7 @@ interface PlanSources {
   target: ComposerTarget
   options: readonly ModelOption[]
   settings: SessionSettings
-  conversation?: { key: string; starting: boolean; modes?: readonly LiveSessionMode[]; currentMode?: string | null }
+  conversation?: { key: string; starting: boolean; modes?: readonly LiveSessionMode[]; currentMode?: string | null; kept?: string }
   providerModes: readonly LiveSessionMode[]
   threadMode: string | null
   saved: string | null
@@ -169,13 +177,20 @@ function planContext(sources: PlanSources): PlanContext {
       : phase === "thread" ? (sources.threadMode ?? sources.saved) : sources.saved,
     chosen: phase === "new" ? sources.pending : phase === "starting" ? sources.launched : undefined,
   }
-  return { ...inputs, target, conversation: conversation?.key, saved: sources.saved, defaulted: sources.defaulted, control: planControl(inputs) }
+  const context: PlanContext = { ...inputs, target, conversation: conversation?.key, saved: sources.saved, defaulted: sources.defaulted, control: planControl(inputs) }
+  if (live && conversation?.kept) context.kept = conversation.kept
+  return context
+}
+
+/** What a live session says leaving Plan returns to: the mode Plan replaced, else the level its process launched at. */
+function keptMode(session: LiveSessionState): string | undefined {
+  return session.planReturn ?? session.launchMode
 }
 
 function conversationSource(conversation: AcpConversation | null | undefined, harness: string): PlanSources["conversation"] {
   if (!conversation || liveSettingsTarget(conversation).harness !== harness) return undefined
   return conversation.kind === "live"
-    ? { key: conversation.key, starting: false, modes: conversation.session.modes, currentMode: shownMode(conversation.key, conversation.session.currentMode) }
+    ? { key: conversation.key, starting: false, modes: conversation.session.modes, currentMode: shownMode(conversation.key, conversation.session.currentMode), kept: keptMode(conversation.session) }
     : { key: conversation.key, starting: true }
 }
 
@@ -219,6 +234,10 @@ export function usePlanContext(view: ComposerSettingsView): PlanContext {
     const conversation = key ? state.conversations[key] : undefined
     return conversation?.kind === "live" ? conversation.session.currentMode : undefined
   })
+  const kept = useAcp((state) => {
+    const conversation = key ? state.conversations[key] : undefined
+    return conversation?.kind === "live" ? keptMode(conversation.session) : undefined
+  })
   // A pick on its way shows as made (`live-mode.ts`).
   const currentMode = useSwitching((state) => (key ? state.pending.get(key)?.mode : undefined)) ?? sessionMode
   const providerModes = useThreads((state) => providerAccessModes(state, harness))
@@ -233,7 +252,7 @@ export function usePlanContext(view: ComposerSettingsView): PlanContext {
     target,
     options: view.options,
     settings: view.resolved.settings,
-    conversation: key && kind ? { key, starting: kind === "starting", modes, currentMode } : undefined,
+    conversation: key && kind ? { key, starting: kind === "starting", modes, currentMode, kept } : undefined,
     providerModes,
     threadMode,
     saved,
@@ -259,7 +278,7 @@ export async function setPlanMode(context: PlanContext, on: boolean): Promise<vo
   }
   const next = on
     ? control.mode.id
-    : leavePlanMode({ modes: context.modes, plan: control.mode.id, remembered: returnMode(target), saved: context.saved, defaulted: context.defaulted })
+    : leavePlanMode({ modes: context.modes, plan: control.mode.id, kept: context.kept, remembered: returnMode(target), saved: context.saved, defaulted: context.defaulted })
   if (!next) throw new Error(`${harnessLabel(target.harness)} offers no other mode to leave plan mode for.`)
   if (on && context.currentMode && context.currentMode !== control.mode.id) rememberReturnMode(target, context.currentMode)
   if (context.phase === "live" && context.conversation) {

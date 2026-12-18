@@ -44,6 +44,7 @@ const claudeModes: LiveSessionMode[] = [
   { id: "default", name: "Default", access: "ask" },
   { id: "acceptEdits", name: "Accept edits", access: "edits" },
   { id: "plan", name: "Plan", access: "plan" },
+  { id: "bypassPermissions", name: "Bypass permissions", access: "full" },
 ]
 const grokModes: LiveSessionMode[] = [
   { id: "default", name: "Default", access: "ask", enforcement: "launch" },
@@ -91,6 +92,16 @@ assert.equal(leave("acceptEdits", "default", "default"), "acceptEdits")
 assert.equal(leave("plan", "plan", "default"), "default", "plan is never where plan mode returns to")
 assert.equal(leave("gone", null, null), "default", "a level the harness no longer offers is skipped")
 assert.equal(leavePlanMode({ modes: [claudeModes[2]!], plan: "plan", saved: null, defaulted: null }), undefined)
+// The running session's own word comes first: the mode it says Plan replaced, or the level its process launched at.
+// A window that reloaded, the web or a phone has no memory of its own, and the person's saved default (Ask here) is
+// a level a launch-only harness such as OpenCode refuses once its process runs at Full access.
+assert.equal(leavePlanMode({ modes: claudeModes, plan: "plan", kept: "bypassPermissions", remembered: "acceptEdits", saved: "default", defaulted: "default" }), "bypassPermissions")
+const openCodeModes: LiveSessionMode[] = [
+  { id: "plan", name: "Plan", access: "plan", enforcement: "provider" },
+  { id: "access:ask", name: "Ask", access: "ask", enforcement: "launch" },
+  { id: "access:full", name: "Full access", access: "full", enforcement: "launch" },
+]
+assert.equal(leavePlanMode({ modes: openCodeModes, plan: "plan", kept: "access:full", saved: "access:ask", defaulted: "access:ask" }), "access:full")
 
 // A start carries its plan natively: the setting rides the tuning, the mode is the mode.
 assert.deepEqual(withNativePlan({ kind: "setting", option: "plan" }, { modeId: "full", tuning: { model: "m", options: { effort: "high" } } }),
@@ -146,13 +157,23 @@ const liveConversation = (
   key: string,
   harness: string,
   blocks: ProposedPlan[],
-  session: Pick<LiveSessionState, "status" | "modes" | "currentMode" | "settings">,
+  session: Pick<LiveSessionState, "status" | "modes" | "currentMode" | "settings" | "planReturn">,
   waiting: LivePermissionRequest | null
 ): LiveAcpConversation => ({
   kind: "live", key, draftKey: key, harness, cwd: "/work", blocks, queued: [], hiddenUserPrompt: null,
   createdAt: 0, updatedAt: 0, permission: waiting, sending: false, canceling: false,
   session: { id: key, harness, cwd: "/work", connection: "connected", configOptions: [], ...session },
 })
+acpStore.set({
+  conversations: { live: liveConversation("live", "claude", [older, plan], { status: "running", modes: claudeModes, currentMode: "plan" }, permission) },
+  activeKey: "live",
+})
+// A live session in Plan leaves it for the mode it says Plan replaced, not the window's memory or the saved default.
+acpStore.set({
+  conversations: { kept: liveConversation("kept", "claude", [], { status: "ready", modes: claudeModes, currentMode: "plan", planReturn: "bypassPermissions" }, null) },
+  activeKey: "kept",
+})
+assert.equal(planContextFor({ kind: "live", harness: "claude", cwd: "/work", id: "kept" }, acpStore.get().conversations.kept).kept, "bypassPermissions")
 acpStore.set({
   conversations: { live: liveConversation("live", "claude", [older, plan], { status: "running", modes: claudeModes, currentMode: "plan" }, permission) },
   activeKey: "live",
