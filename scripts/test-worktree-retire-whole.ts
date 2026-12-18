@@ -1,13 +1,15 @@
 import "./lib/scratch-git.mjs"
+import { randomUUID } from "node:crypto"
 import { mock } from "node:test"
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, rmdir, symlink, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { Git } from "@mako/git"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { PROJECT_CHECKOUT_FILE, projectCheckoutText, retiredRef, type WorktreeRestored } from "@mako/host/contracts/thread-worktrees"
+import { ThreadStore } from "@mako/host/threads/store"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
 import { generatedEntry, privateIgnored } from "@mako/host/workspaces/worktree-rebuildable"
 import { AgentsWorld } from "./lib/agents-world.ts"
@@ -23,7 +25,101 @@ const root = await realpath(await mkdtemp(join(tmpdir(), "mako-retire-whole-")))
 const git = new Git()
 const commit = (cwd: string, message: string) => git.output(cwd, ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c", "commit.gpgSign=false", "commit", "-qm", message])
 
+async function nestedSources() {
+  const folder = join(root, "nested-sources")
+  const repo = join(folder, "main"), parent = join(folder, "parent"), child = join(folder, "child")
+  const moved = join(folder, "moved")
+  await mkdir(repo, { recursive: true })
+  const store = new ThreadStore(join(folder, "threads.sqlite"))
+  const service = new ThreadWorktreeService(git, folder, store)
+  try {
+    await git.output(repo, ["init", "-q", "-b", "main"])
+    await writeFile(join(repo, ".gitignore"), "notes.txt\n")
+    await git.output(repo, ["add", "."])
+    await commit(repo, "base")
+    const base = await git.output(repo, ["rev-parse", "HEAD"])
+    const add = async (repoRoot: string, path: string, branch: string) => {
+      const { thread } = store.registerJournal({ conversationId: randomUUID(), createdAt: Date.now(), bindings: [], harness: "codex" }, store.person())
+      await git.output(repoRoot, ["worktree", "add", "-qb", branch, path])
+      store.attachWorktree({ path, thread, repoRoot, branch, project: repoRoot, base })
+      return store.worktrees().find(row => row.thread === thread)!
+    }
+    const first = await add(repo, parent, "topic")
+    const second = await add(parent, child, "nested")
+    const note = join(child, "notes.txt")
+    // The original project has identical bytes. Only the actual parent counts.
+    await writeFile(join(repo, "notes.txt"), "private")
+    await writeFile(note, "private")
+    const capture = () => service.coldCapture(second, folder)
+    await assert.rejects(service.remove(parent, "finished"), /Another Thread needs/)
+    await assert.rejects(service.coldCapture(first, folder), /Another Thread needs/)
+    const captured = await capture()
+    const checkpoints = new Map([[child, captured.checkpoint]])
+    await git.output(repo, ["worktree", "move", parent, moved])
+    assert.equal(await git.output(child, ["rev-parse", "HEAD"]), base)
+    await assert.rejects(capture(), /original project/)
+    await assert.rejects(service.remove(child, "finished", checkpoints), /original project/)
+    assert.equal(await readFile(note, "utf8"), "private")
+    assert.deepEqual(store.retiredWorktrees(), [])
+    await mkdir(parent)
+    await git.output(parent, ["init", "-q", "-b", "nested"])
+    await writeFile(join(parent, "notes.txt"), "private")
+    await git.output(parent, ["add", "."])
+    await commit(parent, "unrelated")
+    await assert.rejects(capture(), /original worktree/)
+    await rename(parent, join(folder, "wrong"))
+    await git.output(repo, ["worktree", "move", moved, parent])
+
+    await service.remove(child, "finished", checkpoints)
+    const saved = store.retiredWorktrees()
+    await assert.rejects(service.remove(parent, "finished"), /Another Thread needs/)
+    await git.output(repo, ["worktree", "move", parent, moved])
+    // A previous build could already have retired both. A lookup must not guess a replacement.
+    store.retireWorktree({ ...first, head: base, recorded: first.branch, at: Date.now() })
+    const held = await service.restoreRetired(child)
+    assert.ok(held?.kind === "failed" && held.why.includes(parent))
+    assert.equal(store.retiredWorktrees().length, 2)
+    store.forgetRetiredWorktree(parent)
+    await rename(join(folder, "wrong"), parent)
+    let downloads = 0
+    service.followColdCheckpoints(async (_, target) => {
+      downloads++
+      await copyFile(captured.file, target)
+    })
+    assert.equal((await service.restoreRetired(child))?.kind, "failed")
+    assert.equal(downloads, 0, "the same branch name cannot authorize a checkpoint")
+    assert.deepEqual(store.retiredWorktrees(), saved)
+    await rename(parent, join(folder, "wrong"))
+    await git.output(repo, ["worktree", "move", moved, parent])
+    await writeFile(join(repo, "next"), "new work")
+    await git.output(repo, ["add", "."])
+    await commit(repo, "newer")
+    const newer = await git.output(repo, ["rev-parse", "HEAD"])
+    const ref = "refs/heads/nested"
+    await git.output(repo, ["update-ref", ref, newer, base])
+    assert.equal((await service.restoreRetired(child))?.kind, "failed")
+    assert.equal(await git.output(repo, ["rev-parse", ref]), newer)
+    assert.deepEqual(store.retiredWorktrees(), saved)
+    await git.output(repo, ["update-ref", ref, base, newer])
+    assert.equal((await service.restoreRetired(child))?.kind, "restored")
+    assert.equal(await readFile(note, "utf8"), "private", "never compare against the grandparent's identical file")
+
+    const latest = await capture()
+    await service.remove(child, "finished", new Map([[child, latest.checkpoint]]))
+    service.followColdCheckpoints(async (_, target) => {
+      await git.output(repo, ["update-ref", ref, newer, base])
+      await copyFile(latest.file, target)
+    })
+    assert.equal((await service.restoreRetired(child))?.kind, "failed")
+    assert.equal(await git.output(repo, ["rev-parse", ref]), newer, "a write during download wins")
+    assert.equal(store.retiredWorktrees().length, 1)
+  } finally {
+    store.close()
+  }
+}
+
 try {
+  await nestedSources()
   // ── What only a worktree holds of its ignored files ──
   {
     assert.ok(["dist/", "packages/host/dist/", "tsconfig.tsbuildinfo", "pkg/__pycache__/", "node_modules/", "x.egg-info/"].every(generatedEntry))
