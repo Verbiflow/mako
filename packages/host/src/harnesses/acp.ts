@@ -18,7 +18,7 @@ import { turnVerdict } from "./acp-turn-verdict.js"
 import { openAuthenticatedSession } from "./acp-authentication.js"
 import { acpAnsweredRequest, acpDefaultMode, acpInitialSelection, acpModeChange, acpNativeModes, acpReportedMode, acpSessionModes, readOnlyMakoOption } from "./acp-access.js"
 import { acpClientCapabilities, inertPromptCommands, midTurnMarker, TURN_CONTENT, type AcpLaunchOptions, type AcpAgentObserver } from "./acp-source.js"
-import { accessModeId, accessTierOfModeId, type AccessTier } from "../contracts/access.js"
+import { accessModeId, accessTierOfModeId, carriedPlanReturn, type AccessTier } from "../contracts/access.js"
 import { heavy } from "../base/heavy-packages.js"
 import { adapters } from "./heavy.js"
 /**
@@ -221,6 +221,8 @@ interface Live {
   nativeMode?: string
   /** The tier the process was launched with, for providers that read it at start. */
   launchAccess: AccessTier | null
+  /** While the session plans, the mode Plan replaced (`carriedPlanReturn`): the level the agent's own build option should keep. */
+  planReturn?: string
   /** Re-read the admitted store after native persistence, never on token updates. */
   locateNativePath(): string | undefined
   /** Where a native fork after the turn that just ended starts, for an agent that forks natively. */
@@ -607,6 +609,8 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       mcpServers: [],
       turn: null,
       launchAccess,
+      // A start in Plan names the level beside it; a wake, the one the host kept (`LiveSessionState.planReturn`).
+      ...options.launchModeId && { planReturn: options.launchModeId },
       locateNativePath: () => located(),
       checkpoint: fork?.kind === "native"
         ? () => live.sessionId ? fork.checkpoint({ nativeId: live.sessionId, env, cwd: workingDir }) : undefined
@@ -731,7 +735,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
           id: `${id}-perm-${live.pendingPermissions.size}-${Date.now()}`,
           native: await approvals?.identify(params).catch(() => undefined),
           sessionId: id,
-          ...decoder.permission(params).request,
+          ...decoder.permission(params, planReturnTier(live)).request,
         }
         // A read of a file Mako staged for the prompt, where the agent's own rules can't allow its folder (`stagedReads`).
         const staged = source.stagedReads ? stagedReadOption(dependencies.attachments, params.toolCall, params.options) : undefined
@@ -1837,6 +1841,8 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
   }
 
   function update(live: Live, patch: Partial<LiveSessionState>): void {
+    if (patch.currentMode !== undefined)
+      live.planReturn = carriedPlanReturn({ ...live.state, planReturn: live.planReturn }, { modes: patch.modes ?? live.state.modes, currentMode: patch.currentMode })
     if (patch.configOptions && !patch.settings) {
       patch.settings = acpObservedSettings(live.configOptions, live.state.settings?.model)
     }
@@ -1884,4 +1890,11 @@ async function mcpSettled(live: { mcpSettling?: Promise<void>; harness: string }
   clearTimeout(timer)
   if (late) hostWarn("acp", "the agent's MCP servers didn't settle before its first prompt; it goes without those still connecting", { harness: live.harness, ms: MCP_SETTLE_WAIT_MS })
   else hostLog("acp", "the first prompt waited for the agent's MCP servers", { harness: live.harness, ms: Math.round(performance.now() - began) })
+}
+
+/** The tier of the mode Plan replaced, for an agent whose build option names the level it goes on at (`AcpPlanDecoder.approval`). */
+function planReturnTier(live: Pick<Live, "planReturn" | "state">): AccessTier | undefined {
+  const mode = live.planReturn
+  if (!mode) return undefined
+  return live.state.modes.find((offered) => offered.id === mode)?.access ?? accessTierOfModeId(mode) ?? undefined
 }

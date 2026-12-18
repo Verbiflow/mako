@@ -363,7 +363,7 @@ export class LiveHibernation {
   ): Promise<void> {
     // Input that never reached the provider waits through these, for the provider that starts next (on the new account,
     // folder or values).
-    const recoverAccount = reason === "account-change" || reason === "folder-removed" || reason === "environment"
+    const recoverAccount = reason === "account-change" || reason === "folder-removed" || reason === "environment" || reason === "access-change"
     if (!this.canHibernate(resident, false, recoverAccount)) return
     const binding = activeBinding(resident)
     if (!binding?.nativeId || !binding.path) return
@@ -681,7 +681,8 @@ export class LiveHibernation {
         title: resident.snapshot.session.title,
         tuning,
         modeId,
-        launchModeId: resident.snapshot.session.launchMode,
+        // The level the process launches at, else the one Plan returns to, which the driver can only learn here.
+        launchModeId: resident.snapshot.session.launchMode ?? resident.snapshot.session.planReturn,
         emit: this.access.driverEvents(resident, binding.id),
         mcpSnapshot: dependencies.mcpSnapshot
           ? () =>

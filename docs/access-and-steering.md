@@ -14,11 +14,25 @@ tool does, and an agent asks the person only for a decision that's theirs (its q
 
 `packages/host/src/contracts/access.ts` is the one ladder: plan, chat, ask, edits, auto,
 full, deny. A provider mode carries the tier it implements (`access`) and who
-makes it true (`enforcement`): the provider itself or a native launch setting.
+makes it true (`enforcement`): the provider itself, a native launch setting,
+or, in one declared case, Mako answering (`mako`, below).
 The picker orders by tier and shows the provider's own name beside it. Never
 show a tier nobody enforces. Mako selects native policy and forwards the user's
 answers; it must not implement a replacement tool-classification/approval policy.
 `hostAccessDecision` and host-enforced mode declarations have been removed.
+
+One placement is Mako's answering, and it classifies nothing: a harness that
+declares `answered` (`AcpAccessPolicy.answered`) for a tier runs that tier in
+the native mode it names, and Mako allows each of the harness's own tool
+requests itself (`acpAnsweredRequest`). Only Antigravity does, for Full access:
+agy has no session mode that asks nothing, and its
+`--dangerously-skip-permissions` holds for a whole process, so Full access runs
+in its Accept edits and Mako picks the request's own allow option, once, for
+every request whose answers are only allow and reject. It never answers a
+question, a plan approval (`implementsPlan`), agy's `interaction_` calls (which
+put something to the person), or a request with any other kind of answer; those
+reach the person as cards at Full access too. The mode says so in the picker
+("Mako approves each request", `enforcement: "mako"`).
 Legacy journal modes are filtered on read without deleting saved history. A mode id of the form
 `access:<tier>` is Mako's normalized selection id; anything else is the provider's own.
 
@@ -37,8 +51,39 @@ project's `permission.toml` (`grok/approval-observer.ts`,
 `test-grok-approvals-live.ts`). An answer no record tells apart stays
 unconfirmed.
 
+An MCP server that asks the person for something (MCP elicitation) is
+answered the same way under every harness that forwards it. A form is asked
+as questions (`elicitationForm`) and its answers go back as the form's
+content (`elicitationContent`): Claude's `onElicitation`, ACP's
+`elicitation/create`, and Codex's `mcpServer/elicitation/request` in `form`
+and `openai/form` mode; a field none of them can ask leaves Decline and
+Cancel, and a dismissed form declines. A `url` request (Codex) shows its
+page on the card (`LivePermissionRequest.link`), and its "Open link" answer
+opens it on the device that answered, which is the consent MCP asks for;
+only an `http` or `https` page is offered. Before, Codex offered only
+Decline and Cancel for both, so the tool call failed
+(`scripts/test-codex-protocol.ts`).
+
+A harness can ask several approvals at once (parallel tool calls). The card
+shows the first and says how many more wait behind it (`approvalsBehind`, on
+the desk and the web dock); each answer brings up the next. Before, the rest
+were invisible until the first was answered
+(`scripts/test-ask-notices.ts`).
+
 Answering a card hides it at once, and the live step names the call that now
-runs. The host saves the answer as sending, then as handed over, and every
+runs. That handover has an end (`APPROVAL_DELIVERY_MS`, 30 seconds): every
+harness takes an answer in a moment, so one that hasn't by then is hung, and
+the answer is saved as uncertain with its card saying so rather than
+"sending" until the process dies. An answer whose request ended before the
+driver sent anything (`assertCurrent`) is saved as not sent
+(`not-submitted`, `request-ended`), not as unconfirmed. An uncertain answer
+no longer holds the process from its idle release: no harness says more of an
+answer once its turn has ended, and waiting for that word kept the process
+warm for as long as the conversation stayed open
+(`scripts/test-approval-delivery.ts`). OpenCode's answer is an HTTP call to
+its server, so its driver aborts that call after 20 seconds and reports it
+uncertain itself, before the host's bound
+(`scripts/test-opencode-projection.ts`). The host saves the answer as sending, then as handed over, and every
 harness that asks hands it over in the same moment. The receipt's notice above
 the composer (`approval-status-notice.tsx`) therefore stays away while the
 answer is sending, unless that lasts past `APPROVAL_SENDING_SHOWN_AFTER_MS`;
@@ -106,6 +151,17 @@ plugins remain OpenCode's responsibility. Mako forwards every native approval to
 retirement gate in `docs/meta-harness/delivery-plan.md` (OpenCode v2-only migration).
 Antigravity asks before every MCP tool, one its server lists as read-only too, so Mako answers for its own `mako` tools
 it lists so (`asksReadOnlyTools`, `docs/automations.md`); it classifies no other tool.
+A launch-only level chosen in a running session applies to that session
+(`LaunchAccessChange`, `LiveConversations.setMode`). Grok's and OpenCode's
+drivers can't make it true in their process, so they say so with that error,
+and the conversation starts the process again on it: idle, it closes now as a
+hibernation does and the level is recorded for the next launch; while a turn
+runs, an approval waits or anything else holds the process, the choice is
+answered only once it can close (`Resident.relaunch`), and a message sent
+meanwhile waits in `modeChanging` and goes under the new level. Before, a warm
+process refused the change with words promising the next conversation, nothing
+was saved, and the same click succeeded on a session that happened to be
+asleep. `scripts/test-launch-access.ts` covers both.
 Claude maps its own modes, with `bypassPermissions`
 allowed at launch so a later switch is accepted. Codex sends approval policy,
 sandbox, and reviewer with every `turn/start`; a change applies to the next
@@ -131,7 +187,14 @@ machine acts for no account. A window's old `providerModes` preference is
 handed to the host once (`mako:access-adopt`), taken only for harnesses with
 no choice yet. A move to the cloud carries each session's mode, and a return
 remembers the mode it ran in there (`rememberMode`).
-`scripts/test-access-choices.ts` covers the store.
+Plan is never a choice: it's one session's, and a Plan saved as the default
+opened every new Thread and Fin of that harness read-only. The store refuses
+it (`AccessChoiceStore.choose`), reads one an older build saved as no choice
+(`mode`, the desk's `savedProviderMode`, the web's `accessInEffect`), a live
+Plan pick isn't saved (`chooseProviderMode`), the next-session picker hands a
+Plan pick to the plan control, and the web's New sheet doesn't offer it.
+`scripts/test-access-choices.ts` covers the store,
+`scripts/test-provider-access.ts` the desk's side.
 
 The person's preferences that follow them across Macs, the web and the phone
 have the same one owner, the account (`@mako/protocol/preferences`,
@@ -462,10 +525,28 @@ only while plan mode is on, and clicking it turns plan mode off:
   each report or the chip turns itself off after one turn.
 - A **mode**: the access mode whose tier is `plan` (Claude, OpenCode, Devin,
   Grok). Entering it replaces the access level; leaving returns to the one
-  remembered on entry. Grok's access tiers are launch-only, but its Plan is
+  it replaced. The host keeps that one as the session's `planReturn`
+  (`carriedPlanReturn`, applied as each change is written): taken from the
+  mode left, or from a start's `launchModeId` beside Plan, kept while the
+  session plans and dropped once it's in any other mode. A wake passes it as
+  `launchModeId`, so a driver that keeps it only in its process (Claude's
+  `planReturn`, sent as `setMode` when `ExitPlanMode` is approved) still has
+  it after a hibernation or a restart; before, approving the plan then left
+  Claude at `default` and every edit asked. `scripts/test-plan-return.ts`
+  covers it. The desk leaves Plan for the running session's own word first
+  (`leavePlanMode`: its `planReturn`, else its `launchMode`), then what this
+  window saw it leave, then the saved and default levels. A window that
+  reloaded, the web and a phone have no memory of their own, and a
+  launch-only harness (OpenCode, Grok) refuses any level but the one its
+  process launched at, so a saved default there failed OpenCode's Build. Grok's access tiers are launch-only, but its Plan is
   set live, and approving a plan returns it to the launch tier
   (`current_mode_update` to `default`). Devin reports the chosen build mode
-  the same way. `npm run test:grok-modes-live` drives real Grok against a
+  the same way. Devin's Build answers with the build option that keeps the
+  tier Plan replaced (`DevinPlans.approval`, from the ACP session's
+  `planReturn`): Full access goes on at `plan_bypass`, Edits at
+  `plan_accept_edits`. From Smart or Chat, or with none known, it takes
+  `plan_accept_edits`: building needs edits, and Devin offers no build that
+  goes on at those (`scripts/test-devin-plan-build.ts`). `npm run test:grok-modes-live` drives real Grok against a
   stand-in model to check both.
 
 A setting wins when a harness declares both. Generic option menus and the
@@ -509,8 +590,12 @@ from the call's result with `planFeedbackOf`, live and saved. Elsewhere, and
 for a reply with attachments, the plan is refused first and the reply is the
 next message. Each driver declares which as `planning.feedback`, with what
 carries the words or why they can't go with the refusal. `LiveApprovals`
-refuses words on any other answer, and a receipt's digest leaves them out. The
-IPC schema keeps them. `scripts/test-grok-plan-feedback-live.ts` checks the
+refuses words on any other answer. A receipt keeps no words, only their hash
+inside its digest (`approvalIntentDigest`), so "Keep planning" from a second
+window with other words reads as a different answer and is refused as one,
+where before it read as the first and its words were dropped; the harness's
+record of the decision is still matched without them (`nativeAnswerDigest`).
+The IPC schema keeps them. `scripts/test-grok-plan-feedback-live.ts` checks the
 real grok, sealed, with a stand-in model: the words come back as the result
 of `exit_plan_mode`, live and in the saved session.
 
@@ -1427,7 +1512,8 @@ signal protects the current draft through the idle window, including under
 memory pressure.
 
 The host checks the live Fin roster, including unanswered questions, and the
-queue, including messages still being admitted. A pending approval, uncertain
+queue, including messages still being admitted. A pending approval, an
+approval answer still on its way to the harness, an uncertain message
 delivery, provider task, checkout refresh, active machine shell, recent
 remote shell input or output, ownership check or move also holds idle
 cleanup. A host that cannot reclaim the native session on its ledger keeps

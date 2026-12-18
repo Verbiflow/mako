@@ -174,6 +174,8 @@ export class LiveLaunches {
         connection: hibernated ? "hibernated" : "starting",
         modes: [],
         currentMode: null,
+        // A start in Plan names the level beside it: the one the plan returns to (`carriedPlanReturn`).
+        ...options.launchModeId && options.launchModeId !== modeId && { planReturn: options.launchModeId },
         configOptions: [],
         settings: tuning,
       },

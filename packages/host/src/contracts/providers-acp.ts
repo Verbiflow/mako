@@ -199,6 +199,12 @@ export interface LiveSessionState {
   currentMode: string | null
   /** The access level a launch-only harness's process runs under, whatever native mode, such as Plan, it is in now. */
   launchMode?: string
+  /**
+   * While the session is in Plan, the mode Plan replaced: approving the plan or leaving Plan returns to it. The host
+   * keeps it across every report and relaunch (`carriedPlanReturn`), so a session that hibernated or a host that
+   * restarted still knows it; a driver says it only to correct it.
+   */
+  planReturn?: string
   /** Slash commands the provider advertised for this session, when it does. */
   commands?: LiveSessionCommand[]
   /** Exact context reading the provider last reported; absent until it does. */
@@ -281,6 +287,11 @@ export interface LivePermissionRequest {
    * reaches the agent with the refusal instead of as the next message.
    */
   feedbackOption?: string
+  /**
+   * A page the request asks the person to open (an MCP server's sign-in or payment link, `url` elicitation): the card
+   * shows it, and choosing `opens` opens it where they answered, which is the consent the request asks for.
+   */
+  link?: { url: string; opens: string }
   /**
    * The agent process that asked has exited, so no answer can reach it. Set
    * by the host when the process goes while the request waits; the request

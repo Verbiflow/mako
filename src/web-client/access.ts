@@ -59,12 +59,13 @@ const tierOf = (access: string | undefined): AccessTier | undefined => ACCESS_TI
 
 /**
  * What a start of `harness` runs in: the person's choice, or with none, the harness's own configuration. Without the
- * harness's ladder (no Mac to ask), the choice stands as the account keeps it, its tier as it was chosen.
+ * harness's ladder (no Mac to ask), the choice stands as the account keeps it, its tier as it was chosen. Plan is never
+ * where a new session starts: a Plan an older build saved reads as no choice, as the Mac's host reads it.
  */
 export function accessInEffect(harness: string, choices: AccessChoices | undefined, ladder: Ladder | undefined): AccessInEffect {
   const chosen = choices?.[harness]
   const mode = chosen && ladder ? ladder.modes.find((each) => each.id === chosen.mode) : undefined
-  if (chosen && (mode || !ladder)) {
+  if (chosen && (mode || !ladder) && (mode?.access ?? chosen.access) !== "plan") {
     const tier = mode?.access ?? tierOf(chosen.access)
     const effect: AccessInEffect = { mode: chosen.mode, label: tier ? tierLabel(tier) : (mode?.name ?? chosen.mode) }
     if (tier) effect.tier = tier
@@ -87,6 +88,11 @@ function tierLabel(tier: AccessTier): string {
 export function orderedModes(modes: readonly LiveSessionMode[]): LiveSessionMode[] {
   const order = (mode: LiveSessionMode) => (mode.access ? ACCESS_TIERS.findIndex((info) => info.tier === mode.access) : ACCESS_TIERS.length)
   return [...modes].sort((left, right) => order(left) - order(right))
+}
+
+/** The levels new sessions can start at: the ladder without Plan, which is one session's, never where new ones start. */
+export function startingModes(modes: readonly LiveSessionMode[]): LiveSessionMode[] {
+  return orderedModes(modes).filter((mode) => mode.access !== "plan")
 }
 
 /**

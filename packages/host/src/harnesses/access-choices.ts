@@ -93,19 +93,23 @@ export class AccessChoiceStore {
     return { ...merged, ...unsent }
   }
 
-  /** The mode a new session of `harness` starts in when its start names none: the person's, while the harness offers it. */
+  /**
+   * The mode a new session of `harness` starts in when its start names none: the person's, while the harness offers
+   * it. Never Plan, which is one session's: a Plan an older build saved reads as no choice.
+   */
   mode(harness: string): string | undefined {
-    const mode = this.current()[harness]?.mode
-    return mode && this.#deps.modes(harness)?.some((offered) => offered.id === mode) ? mode : undefined
+    const choice = this.current()[harness]
+    return choice && choice.access !== "plan" && this.#deps.modes(harness)?.some((offered) => offered.id === choice.mode) ? choice.mode : undefined
   }
 
   /** The person chose `mode` for `harness`: in effect here at once, and the account's once it takes it. */
   async choose(harness: string, mode: string): Promise<AccessChoices> {
     const modes = this.#deps.modes(harness)
     if (modes && !modes.some((offered) => offered.id === mode)) throw new Error(`${harness} offers no mode ${mode}`)
+    const choice = this.#choice(harness, mode)
+    if (choice.access === "plan") throw new Error("Plan is chosen for one session, never as where new sessions start")
     const stored = this.#read()
     const before = this.current()
-    const choice = this.#choice(harness, mode)
     const unsent = { ...stored.unsent }
     // What the account said last already is the choice: nothing to send, and an older choice not sent goes.
     if (same(stored.choices[harness], choice)) delete unsent[harness]
@@ -124,7 +128,10 @@ export class AccessChoiceStore {
     const stored = this.#read()
     const before = this.current()
     const offered = { ...stored.offered }
-    for (const [harness, mode] of Object.entries(modes)) if (!before[harness] && !offered[harness]) offered[harness] = this.#choice(harness, mode)
+    for (const [harness, mode] of Object.entries(modes)) {
+      const choice = this.#choice(harness, mode)
+      if (!before[harness] && !offered[harness] && choice.access !== "plan") offered[harness] = choice
+    }
     if (Object.keys(offered).length !== Object.keys(stored.offered).length) {
       this.#write({ ...stored, offered })
       this.#announce()

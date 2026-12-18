@@ -600,7 +600,8 @@ export interface AcpPlanApproval {
  * carries, and on the live side the plan a permission request builds.
  */
 export interface AcpPlanDecoder extends AcpUpdatePlans {
-  approval?(request: RequestPermissionRequest): AcpPlanApproval | undefined
+  /** The plan a permission request builds, and the option that builds it at `planReturn`, the tier Plan replaced. */
+  approval?(request: RequestPermissionRequest, planReturn?: AccessTier): AcpPlanApproval | undefined
 }
 
 /** What the agent is sent when the user picks `optionId`. */

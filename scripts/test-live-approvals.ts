@@ -135,7 +135,9 @@ try {
       owner.observe({ type: "live-session", session: state })
       ask()
       preflightGate.resolve()
-      await assert.rejects(waitingResponse, /did not confirm submission/)
+      await waitingResponse
+      assert.deepEqual(owner.snapshot(id)?.control?.approvalResponses?.find(receipt => receipt.id === waiting)?.state,
+        { kind: "not-submitted", pending: false, reason: "request-ended" }, "a preflight that sent nothing says so, not that delivery is unknown")
       assert.equal(calls, lostCalls, "adapter preflight prevents a stale native write after its await")
       preflight = undefined
       // Retire this owner while its next approval response is in flight.

@@ -55,8 +55,43 @@ export function accessTierOfModeId(id: string): AccessTier | null {
   return info ? info.tier : null
 }
 
+interface ModeReport {
+  modes: readonly { id: string; access?: AccessTier }[]
+  currentMode?: string | null
+  planReturn?: string
+}
+
+/**
+ * The mode a session goes back to when it leaves Plan, from the session as last written (`before`) and as reported now
+ * (`after`): the mode it was in when it entered Plan, or the one its start named beside Plan, kept while it plans and
+ * dropped once it's in any other mode. A report that names no mode yet (a process still starting) keeps it.
+ */
+export function carriedPlanReturn(before: ModeReport, after: ModeReport): string | undefined {
+  const mode = (session: ModeReport) => session.modes.find((offered) => offered.id === session.currentMode)
+  const now = mode(after)
+  if (!now) return after.planReturn ?? before.planReturn
+  if (now.access !== "plan") return undefined
+  if (after.planReturn) return after.planReturn
+  const was = mode(before)
+  return was && was.access !== "plan" ? was.id : before.planReturn
+}
+
 /** The tier a live session runs on: the mode it launched in, else the one it's in, by its driver's word or Mako's mode id. */
 export function sessionAccessTier(session: { launchMode?: string; currentMode?: string | null; modes: readonly { id: string; access?: AccessTier }[] } | undefined): AccessTier | undefined {
   const mode = session?.launchMode ?? session?.currentMode ?? ""
   return session?.modes.find((offered) => offered.id === mode)?.access ?? accessTierOfModeId(mode) ?? undefined
+}
+
+/**
+ * A driver's answer to an access change its process can't take while it runs: the harness reads that level only when it
+ * launches (Grok's `--permission-mode`, OpenCode's per-process presets). The conversation starts the process again on
+ * it once it comes to rest (`LiveConversations.setMode`), so the change applies to the next message.
+ */
+export class LaunchAccessChange extends Error {
+  override readonly name = "LaunchAccessChange"
+}
+
+/** Whether `error` is a driver's `LaunchAccessChange`, by name, so it holds across a wrapper that copied the error. */
+export function launchAccessChange(error: Error): boolean {
+  return error.name === "LaunchAccessChange"
 }

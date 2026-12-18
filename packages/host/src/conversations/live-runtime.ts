@@ -175,6 +175,12 @@ export interface Resident {
    * wider one the session is leaving.
    */
   modeChanging?: number
+  /**
+   * A launch-only access level chosen while the process worked (`LiveConversations.setMode`): once it comes to rest it
+   * closes and the mode is recorded for its next launch, and only then is the choice answered. It counts in
+   * `modeChanging` meanwhile, so nothing goes under the level the person left.
+   */
+  relaunch?: { modeId: string; settle: (error?: Error) => void }
   /** Drivers may await a session lease before they can interrupt it. No successor may start in that interval. */
   cancelling?: number
   /** Changes even when the next dispatch ends before an earlier Stop gets its answer. */
@@ -559,6 +565,8 @@ export interface Dependencies {
   goalContinueDelayMs?: number
   /** Test override for `SAVE_AGAIN_MS`, how often Mako tries again to save a conversation it couldn't. */
   saveAgainMs?: number
+  /** Test override for `APPROVAL_DELIVERY_MS`, how long an answer's handover to the harness may take. */
+  approvalDeliveryMs?: number
   /** Test override for ready provider residency. */
   providerIdleMs?: number
   /** Test override for the number of ready transports retained for fast reuse: a fixed number in place of `warmLimit`. */

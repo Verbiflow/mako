@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { approvalAnswerDigest } from "../harnesses/index.js"
+import { approvalAnswerDigest, approvalIntentDigest } from "../harnesses/index.js"
 import { isDeepStrictEqual } from "node:util"
 import { ANSWERED_DIFFERENTLY, ApprovalSubmissionSchema, NativeApprovalDecisionSchema, sameNativeApproval, type NativeApprovalDecision, type NativeApprovalIdentity, type ApprovalEndSource, type ApprovalOrigin, type ApprovalResponse, type ApprovalSubmission } from "../contracts/approval-response.js"
 import type { LivePermissionRequest, LivePermissionResponse } from "../contracts/providers-acp.js"
@@ -24,6 +24,13 @@ export function knownApprovalOccurrences(control: ConversationControl | undefine
 }
 
 interface SubmissionEvidence { state?: ApprovalSubmission }
+
+/**
+ * How long the harness may take to take an answer from Mako. Every harness hands it over in a moment (a callback, a
+ * write, one local request); past this it's hung, and the answer is saved as uncertain so its card says so rather than
+ * staying "sending" until the process dies.
+ */
+export const APPROVAL_DELIVERY_MS = 30_000
 
 /** One durable answer intent per observed approval, independent of provider transport. */
 export class LiveApprovals {
@@ -168,7 +175,7 @@ export class LiveApprovals {
 
   async respond(id: string, requestId: string, response: LivePermissionResponse): Promise<void> {
     const resident = this.host.require(id)
-    const digest = approvalAnswerDigest(response)
+    const digest = approvalIntentDigest(response)
     const control = this.host.control(resident)
     const existing = control.approvalResponses?.find(item => item.id === requestId)
     if (existing) {
@@ -196,26 +203,35 @@ export class LiveApprovals {
     const receipt: ApprovalResponse = {
       id: request.id, origin: request.origin, digest, createdAt: Date.now(), state: { kind: "dispatching" },
     }
-    const nativeAnswerDigest = driver.approvalAnswerDigest?.(request, response)
+    // A harness's record of the answer names the decision alone: words hashed into `digest` must not make it a mismatch.
+    const nativeAnswerDigest = driver.approvalAnswerDigest?.(request, response) ??
+      (digest !== approvalAnswerDigest(response) ? approvalAnswerDigest(response) : undefined)
     if (nativeAnswerDigest !== undefined) receipt.nativeAnswerDigest = nativeAnswerDigest
     this.save(resident, receipt)
     const evidence: SubmissionEvidence = {}
-    try {
-      await stagedCall(id, "driver.permission", () => driver.permission(request.origin!.bindingId, request.origin!.nativeRequestId, response, {
-        report: result => {
-          if (!evidence.state) evidence.state = ApprovalSubmissionSchema.parse(result)
-        },
-        assertCurrent: () => {
-          if (resident.driver !== driver || resident.closing || resident.storageFault ||
-            !resident.snapshot.permissions.some(item => item.id === requestId) ||
-            !this.pendingHere(resident, receipt.origin))
-            throw new Error("That approval is no longer pending on this connection")
-        },
-      }))
-    } catch {
-      // Provider errors can contain answers; keep them out of the durable receipt.
-    }
-    const state = evidence.state ?? { kind: "uncertain", reason: "The connection did not confirm submission of this approval answer. It will not be sent again automatically." }
+    const delivered = stagedCall(id, "driver.permission", () => driver.permission(request.origin!.bindingId, request.origin!.nativeRequestId, response, {
+      report: result => {
+        if (!evidence.state) evidence.state = ApprovalSubmissionSchema.parse(result)
+      },
+      assertCurrent: () => {
+        if (resident.driver !== driver || resident.closing || resident.storageFault ||
+          !resident.snapshot.permissions.some(item => item.id === requestId) ||
+          !this.pendingHere(resident, receipt.origin)) {
+          // Nothing was sent: the request ended before the driver could hand the answer over.
+          evidence.state ??= { kind: "not-submitted", pending: false, reason: "request-ended" }
+          throw new Error("That approval is no longer pending on this connection")
+        }
+      },
+    })).then(() => "handed" as const, () => "handed" as const) // Provider errors can contain answers; keep them out of the receipt.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<"late">(resolve => {
+      timer = setTimeout(() => resolve("late"), this.host.dependencies.approvalDeliveryMs ?? APPROVAL_DELIVERY_MS)
+    })
+    const outcome = await Promise.race([delivered, late])
+    clearTimeout(timer)
+    const state = evidence.state ?? { kind: "uncertain", reason: outcome === "late"
+      ? "The agent didn't take this approval answer in time. It will not be sent again automatically."
+      : "The connection did not confirm submission of this approval answer. It will not be sent again automatically." }
     if (resident.generation !== receipt.origin.generation ||
       (resident.bindingGenerations.get(receipt.origin.bindingId) ?? 0) !== receipt.origin.connectionGeneration ||
       this.host.control(resident).activeBindingId !== receipt.origin.bindingId)

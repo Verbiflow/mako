@@ -171,6 +171,8 @@ export interface LiveAcpConversation extends AcpConversationBase {
   kind: "live"
   session: LiveSessionState
   permission: LivePermissionRequest | null
+  /** How many more approvals wait behind `permission`: the harness asked them together, and they're answered in turn. */
+  approvalsBehind?: number
   sending: boolean
   canceling: boolean
   stop?: LiveStop

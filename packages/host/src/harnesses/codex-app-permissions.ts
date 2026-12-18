@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto"
 import type { ApprovalSubmission, NativeApprovalIdentity } from "../contracts/approval-response.js"
 import type { CodexApprovalCall, CodexApprovalChoice } from "./codex/permission-observer.js"
-import { booleanValue, boundedText, objectValue, stringValue, type JsonRpcId } from "../base/json-values.js"
+import { booleanValue, boundedText, isString, objectValue, stringValue, type JsonRpcId } from "../base/json-values.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
-import type { LivePermissionRequest, LivePermissionResponse } from "../contracts/providers-acp.js"
+import type { LiveInputQuestion, LivePermissionRequest, LivePermissionResponse } from "../contracts/providers-acp.js"
 import type { LiveDriverEvent } from "../contracts/live-conversations.js"
+import { hostWarn } from "../base/host-log.js"
+import { adapters } from "./heavy.js"
 
 type CommandDecision =
   | "accept"
@@ -64,6 +66,10 @@ type ServerRequestParams = {
     /** The remembered approvals Codex offers for an MCP tool call: this session, and every future call. */
     persist: ("session" | "always")[]
     message: string
+    /** A form's fields, as MCP's `requestedSchema` names them. */
+    requestedSchema?: JsonObject
+    /** The page a `url` request asks the person to open. */
+    url?: string
   }
 }
 
@@ -106,7 +112,8 @@ export type PendingServerRequest<
   turnId: string | null
   choices: Map<string, ServerRequestResults[M]>
   cancel: ServerRequestResults[M]
-  questionIds?: Set<string>
+  /** What a form's answers send, or undefined when they don't answer it. */
+  answer?: (answers: Record<string, string[]>) => ServerRequestResults[M] | undefined
 }
 
 export interface PermissionContext {
@@ -179,10 +186,8 @@ export function resolvePermission<C extends PermissionContext>(
   const pending = context.serverRequests.get(requestId)
   if (!pending || pending.answered) return { kind: "not-submitted", pending: false, reason: "request-ended" }
   let result: ServerRequestResult | undefined
-  if (pending.method === "item/tool/requestUserInput" && pending.questionIds && response.kind === "answers") {
-    const answers = validatedAnswers(response.answers, pending.questionIds)
-    if (answers) result = { answers }
-  } else if (response.kind === "choice") {
+  if (response.kind === "answers") result = pending.answer?.(response.answers)
+  else if (response.kind === "choice") {
     result = response.optionId === null ? pending.cancel : pending.choices.get(response.optionId)
   }
   // Validation has not written anything. Keep the native question answerable.
@@ -348,6 +353,7 @@ function requestUserInput<C extends PermissionContext>(
   const title =
     params.questions.map((question) => question.question).join(" / ") ||
     "Codex needs input"
+  const questionIds = new Set(params.questions.map((question) => question.id))
   registerServerRequest(
     context,
     callbacks,
@@ -358,7 +364,20 @@ function requestUserInput<C extends PermissionContext>(
     "other",
     choices,
     { answers: {} },
-    params.questions
+    {
+      questions: params.questions.map((question) => ({
+        id: question.id,
+        header: question.header,
+        question: question.question,
+        isSecret: question.isSecret,
+        allowOther: question.isOther,
+        options: question.options ?? [],
+      })),
+      answer: (candidate) => {
+        const answers = validatedAnswers(candidate, questionIds)
+        return answers ? { answers } : undefined
+      },
+    }
   )
 }
 
@@ -409,46 +428,63 @@ function requestMcpElicitation<C extends PermissionContext>(
   id: JsonRpcId,
   params: ServerRequestParams["mcpServer/elicitation/request"]
 ): void {
-  const choices: Array<
-    PermissionChoice<ServerRequestResults["mcpServer/elicitation/request"]>
-  > = [
-    {
-      optionId: "decline",
-      name: "Decline",
-      kind: "reject_once",
-      result: { action: "decline", content: null, _meta: null },
-    },
-    {
-      optionId: "cancel",
-      name: "Cancel",
-      kind: "reject_always",
-      result: { action: "cancel", content: null, _meta: null },
-    },
-  ]
+  type Result = ServerRequestResults["mcpServer/elicitation/request"]
+  const decline: PermissionChoice<Result> = { optionId: "decline", name: "Decline", kind: "reject_once", result: { action: "decline", content: null, _meta: null } }
+  const cancel: PermissionChoice<Result> = { optionId: "cancel", name: "Cancel", kind: "reject_always", result: { action: "cancel", content: null, _meta: null } }
+  const title = `${params.serverName}: ${params.message}`
+  const register = (choices: PermissionChoice<Result>[], extra?: RequestExtra<Result>) =>
+    registerServerRequest(context, callbacks, id, "mcpServer/elicitation/request", params.turnId, title, "fetch", choices, cancel.result, extra)
   if (params.approvalConfirmation) {
     // Codex keeps a remembered answer itself, from `_meta.persist`: in memory
     // for the session, or as the tool's `approval_mode = "approve"` in the
     // config that declares its server. Only the ones it offered are offered.
-    const remembered: Array<PermissionChoice<ServerRequestResults["mcpServer/elicitation/request"]>> = [
+    const remembered: PermissionChoice<Result>[] = [
       { optionId: "accept", name: "Allow once", kind: "allow_once", result: { action: "accept", content: {}, _meta: null } },
     ]
     if (params.persist.includes("session"))
       remembered.push({ optionId: "acceptForSession", name: "Allow for this session", kind: "allow_always", result: { action: "accept", content: {}, _meta: { persist: "session" } } })
     if (params.persist.includes("always"))
       remembered.push({ optionId: "acceptAlways", name: "Always allow this tool", kind: "allow_always", result: { action: "accept", content: {}, _meta: { persist: "always" } } })
-    choices.unshift(...remembered)
+    register([...remembered, decline, cancel])
+    return
   }
-  registerServerRequest(
-    context,
-    callbacks,
-    id,
-    "mcpServer/elicitation/request",
-    params.turnId,
-    `${params.serverName}: ${params.message}`,
-    "fetch",
-    choices,
-    { action: "cancel", content: null, _meta: null }
-  )
+  // A page to open (a sign-in, a payment): accepting is the person's consent to open it, which the card does as they choose.
+  if (params.mode === "url" && params.url) {
+    register([{ optionId: "open", name: "Open link", kind: "allow_once", result: { action: "accept", content: null, _meta: null } }, decline, cancel], { link: { url: params.url, opens: "open" } })
+    return
+  }
+  const properties = objectValue(params.requestedSchema?.properties)
+  if (!properties || !Object.keys(properties).length) {
+    register([decline, cancel])
+    return
+  }
+  // Fields to fill: asked as questions, as Claude's and ACP's forms are; one Mako can't ask leaves Decline and Cancel.
+  const required = new Set(Array.isArray(params.requestedSchema?.required) ? params.requestedSchema.required.filter(isString) : [])
+  void adapters.acpElicitation.load("Codex elicitation").then(({ elicitationContent, elicitationForm }) => {
+    // SAFETY: MCP's `requestedSchema` properties; `elicitationForm` asks only the shapes it recognizes and refuses the rest.
+    const form = elicitationForm(properties as Parameters<typeof elicitationForm>[0], required)
+    if (!form) return register([decline, cancel])
+    register([], {
+      questions: form.questions,
+      answer: (answers) => {
+        const content = elicitationContent(form.questions, answers, form.others)
+        return content ? { action: "accept", content, _meta: null } : undefined
+      },
+      dismissed: decline.result,
+    })
+  }, (error: Error) => {
+    hostWarn("codex", "an MCP form couldn't be read; it can only be declined", { error: error.message })
+    register([decline, cancel])
+  })
+}
+
+/** What a request asks beyond its choices: a form's questions and what their answers send, or a page to open. */
+interface RequestExtra<R> {
+  questions?: LiveInputQuestion[]
+  answer?: (answers: Record<string, string[]>) => R | undefined
+  /** What a dismissed form sends, where that isn't the request's cancel. */
+  dismissed?: R
+  link?: NonNullable<LivePermissionRequest["link"]>
 }
 
 function registerServerRequest<
@@ -464,7 +500,7 @@ function registerServerRequest<
   kind: string,
   choices: Array<PermissionChoice<ServerRequestResults[M]>>,
   cancel: ServerRequestResults[M],
-  questions?: UserInputQuestion[],
+  extra: RequestExtra<ServerRequestResults[M]> = {},
   identify?: () => NativeApprovalIdentity | undefined
 ): void {
   const requestId = String(rpcId)
@@ -479,10 +515,8 @@ function registerServerRequest<
     rpcId,
     turnId,
     choices: new Map(choices.map((choice) => [choice.optionId, choice.result])),
-    cancel,
-    questionIds: questions
-      ? new Set(questions.map((question) => question.id))
-      : undefined,
+    cancel: extra.dismissed ?? cancel,
+    ...extra.answer && { answer: extra.answer },
   }
   context.serverRequests.set(requestId, pending)
   const request: LivePermissionRequest = {
@@ -497,14 +531,8 @@ function registerServerRequest<
       name,
       kind: optionKind,
     })),
-    questions: questions?.map((question) => ({
-      id: question.id,
-      header: question.header,
-      question: question.question,
-      isSecret: question.isSecret,
-      allowOther: question.isOther,
-      options: question.options ?? [],
-    })),
+    ...extra.questions && { questions: extra.questions },
+    ...extra.link && { link: extra.link },
   }
   callbacks.emit(context, { type: "live-permission", request })
 }
@@ -634,6 +662,8 @@ function parseMcpElicitation(
   const persist = approvalConfirmation
     ? (["session", "always"] as const).filter((scope) => offered.includes(scope))
     : []
+  const url = mode === "url" ? stringValue(params.url) : undefined
+  if (mode === "url" && (!url || !/^https?:\/\//i.test(url))) return null
   return {
     threadId,
     turnId: turnId.value,
@@ -642,6 +672,8 @@ function parseMcpElicitation(
     message,
     approvalConfirmation,
     persist,
+    ...schema && { requestedSchema: schema },
+    ...url && { url },
   }
 }
 
