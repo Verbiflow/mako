@@ -15,10 +15,10 @@ import { ContentWeights } from "../contracts/residency.js"
 import type { Entry } from "@mako/sessions/entries"
 import { readOriginal, readStreamOriginal, type EntryOriginal } from "@mako/sessions/record-original"
 import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
-import { historyReading, type HistorySource, type ViewLoss } from "./owner-history-log.js"
+import { historyReading, type HistorySource, type ProofMiss, type ViewLoss } from "./owner-history-log.js"
 import { retainedPreview, toolImages } from "./tool-images.js"
 import { writtenMaskVersion, type WrittenMask } from "../base/written-mask.js"
-import { coversPrefix, markPrefix, VIEWS_PER_CONVERSATION } from "./peer-history-prefix.js"
+import { markPrefix, prefixGap, VIEWS_PER_CONVERSATION } from "./peer-history-prefix.js"
 import { pagedOf, pagedWeight } from "./paged-entries.js"
 
 const NATIVE_CHANGED = "The native history changed since this capture. Open the current conversation before loading earlier messages."
@@ -278,22 +278,24 @@ export class LiveHistoryReader {
     try {
       const { frame, value } = await this.records.read(id, input, remote,
         request => this.readValue(id, request, snapshot, coldOpen, published, path), grant)
+      let prefix: Pick<LiveHistoryChunk, "prefix" | "shift"> | undefined
+      if (input.kind === "snapshot" && input.passive === "peer" && input.prefix) {
+        if (scope && !input.via && !input.from && !input.outputs && !input.ifCurrent && frame.next === null && frame.data &&
+            value && "session" in value && "blocks" in value) {
+          prefix = this.prefix(scope, input.prefix, value, path)
+        } else if (input.prefix !== true) path.proofMiss = !scope ? "scope" : frame.next !== null ? "multipart" : "ineligible"
+      }
       if (remote && input.kind !== "part") {
         const page = value && "blocks" in value ? value : undefined
         const empty = !frame.data.length || value === null
         historyReading(this, input, started, {
-          stage: "owner.read", source: path.source, outcome: empty ? "empty" : "ready",
+          stage: "owner.read", ...path, outcome: empty ? "empty" : "ready",
           reason: !frame.data.length ? "page-limit" : value === null ? "absent" : value === undefined ? "roster-only" :
             value && "kind" in value && value.kind === "unchanged" ? "unchanged" : frame.next === null ? "single" : "multipart",
           items: page ? page.blocks.length + (page.base?.entries.length ?? 0) : undefined,
         })
       }
-      if (scope && input.kind === "snapshot" && input.passive === "peer" && input.prefix && !input.via &&
-          !input.from && !input.outputs && !input.ifCurrent && frame.next === null && frame.data &&
-          value && "session" in value && "blocks" in value) {
-        const prefix = this.prefix(scope, input.prefix, value)
-        if (prefix) return { ...frame, ...prefix }
-      }
+      if (prefix) return { ...frame, ...prefix }
       if (offer && input.kind === "snapshot" && input.outputs && frame.next === null && frame.data.length && frame.data.length <= 128 * 1024 &&
           value && "session" in value && "blocks" in value) {
         // Optional copies can never turn a successful history read into an error.
@@ -324,33 +326,53 @@ export class LiveHistoryReader {
 
   // Only resident live blocks below the fresh head are covered. Native pages
   // can change independently and a cold reader has no journal change markers.
-  private prefix(scope: string, asked: string | true, head: LiveSnapshot): Pick<LiveHistoryChunk, "prefix" | "shift"> | undefined {
+  private prefix(scope: string, asked: string | true, head: LiveSnapshot, path: HistorySource): Pick<LiveHistoryChunk, "prefix" | "shift"> | undefined {
+    const miss = (why: ProofMiss) => {
+      if (asked !== true) path.proofMiss = why
+      return undefined
+    }
     const mask = writtenMaskVersion()
     const history = head.history
-    const covered = head.baseCoveredBlocks ?? 0
-    if (!mask || !history?.before || !head.epoch || history.blockStart <= covered) return
+    if (!mask) return miss("mask")
+    if (!history?.before || !head.epoch || history.blockStart <= (head.baseCoveredBlocks ?? 0)) return miss("boundary")
     const { token, blockStart } = history
     const view = this.views.get(token)
-    if (!view || view.cold || view.id !== head.session.id || view.snapshot.revision !== head.revision) return
+    if (!view || view.id !== head.session.id || view.snapshot.revision !== head.revision) return miss("current")
+    if (view.cold) return miss("cold")
     const snapshot = view.snapshot
     const mark = markPrefix(snapshot, blockStart)
     view.prefix ??= { mark, scope, mask, token }
     const proof = view.prefix
-    if (!proof || proof.mask !== mask || proof.scope !== scope || proof.token !== token || proof.mark !== mark) return
-    const prior = asked === true ? undefined : this.views.get(asked)
-    const old = prior?.snapshot
-    if (prior?.prefix && old && prior.id === view.id && prior.prefix.token === asked &&
-        prior.prefix.scope === scope && prior.prefix.mask === mask && coversPrefix(snapshot, prior.prefix.mark, blockStart) &&
-        Date.now() - prior.used <= IDLE_MS && old.epoch === snapshot.epoch && old.revision < snapshot.revision &&
-        old.threadId === snapshot.threadId && old.sessionId === snapshot.sessionId &&
-        old.session.harness === snapshot.session.harness && old.session.nativeId === snapshot.session.nativeId &&
-        old.base === snapshot.base && old.baseSource === snapshot.baseSource &&
-        old.baseCoveredBlocks === snapshot.baseCoveredBlocks && old.baseLiveStart === snapshot.baseLiveStart) {
-      const count = blockStart - prior.prefix.mark.start
-      // Never give a fixed-boundary reader a shifted proof.
-      return count ? { shift: [asked, count] } : { prefix: { token, prior: asked } }
+    if (!proof) return miss("paged")
+    if (proof.mask !== mask) return miss("mask")
+    if (proof.scope !== scope) return miss("scope")
+    if (proof.token !== token) return miss("roster-replaced")
+    if (proof.mark !== mark) return miss("mark-lost")
+    const fresh = { prefix: { token } }
+    if (asked === true || asked === token) return fresh
+    const gap = (why: ProofMiss) => {
+      path.proofMiss = why
+      return fresh
     }
-    return { prefix: { token } }
+    const prior = this.views.get(asked)
+    if (!prior) return gap(this.gone.get(asked)?.why ?? "missing")
+    if (!prior.prefix) return gap(prior.prefix === false ? "paged" : "missing")
+    const old = prior.snapshot
+    if (prior.prefix.token !== asked) return gap("roster-replaced")
+    if (prior.prefix.scope !== scope) return gap("scope")
+    if (prior.prefix.mask !== mask) return gap("mask")
+    if (Date.now() - prior.used > IDLE_MS) return gap("idle")
+    if (prior.id !== view.id || old.epoch !== snapshot.epoch || old.threadId !== snapshot.threadId ||
+        old.sessionId !== snapshot.sessionId || old.session.harness !== snapshot.session.harness ||
+        old.session.nativeId !== snapshot.session.nativeId) return gap("identity")
+    if (old.revision >= snapshot.revision) return gap("revision")
+    if (old.base !== snapshot.base || old.baseSource !== snapshot.baseSource ||
+        old.baseCoveredBlocks !== snapshot.baseCoveredBlocks || old.baseLiveStart !== snapshot.baseLiveStart) return gap("base")
+    const reason = prefixGap(snapshot, prior.prefix.mark, blockStart)
+    if (reason) return gap(reason)
+    const count = blockStart - prior.prefix.mark.start
+    // Never give a fixed-boundary reader a shifted proof.
+    return count ? { shift: [asked, count] } : { prefix: { token, prior: asked } }
   }
 
   /** Opening and paging a long journal each take a few tens of milliseconds. Give each a turn of its own. */

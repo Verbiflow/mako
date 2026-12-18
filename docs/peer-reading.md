@@ -435,6 +435,21 @@ on the first event after a minute and at close, without a timer. Each interval r
 up to 24 lines each for active Threads, other work and problems. Fin dispatches
 contribute to counters only. `suppressed` counts detail lines omitted by these budgets.
 
+Four active lines are reserved for depth resets. A sampled busy Thread also
+counts each `resetCause` in its progress line. `resetUnrequested` means no
+prior was requested. `resetViewer` means evidence came back but the viewer
+could not use it. For `resetStore` the viewer supplied evidence to the store
+but the saved span could not be reused, for example after another writer advanced it.
+
+For `resetUnconfirmed`, join the page to the owner's `owner.read` by
+`correlationId`. Four of the twelve routine owner lines per reader per minute
+are reserved for `proofMiss`. Check for a paged entry (`paged`), a changed
+earlier block (`changed`), a break in journal tracking (`untracked`), loss
+of a mark (`mark-lost`), loss of a view (`replaced`, `memory`, `released`,
+`idle`), or a different scope, mask, identity or base. The owner checks the
+current head first. A missing sample or a nearby expiry on another call
+cannot establish why the copy reset.
+
 Six of the active lines are reserved for `Viewer progress`, one per sampled busy
 direct Thread. Match only on the random local `trace` across consecutive windows.
 For an unopened Thread, compare the timing and depth with the read-only

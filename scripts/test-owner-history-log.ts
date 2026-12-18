@@ -242,3 +242,24 @@ test("a direct prefix needs the original device, enrollment and an unexpired own
   assert.equal((await f.read(input)).prefix?.prior, undefined)
   assert.ok(!JSON.stringify(f.lines).includes(first.prefix.token))
 })
+
+test("an owner proof miss keeps its own correlation after routine head suppression", async t => {
+  const f = fixture(t)
+  const first = await f.read({ ...head, prefix: true })
+  assert.ok(first.prefix)
+  for (let i = 0; i < 60; i++) await f.read(head)
+  const before = { ...f.view }
+  f.view.blocks = before.blocks.with(-81, { type: "text", text: "edited" })
+  f.view.revision++
+  advancePrefix(before, f.view, f.view.blocks.length - 81)
+  const input = { ...head, prefix: first.prefix.token }
+  const correlation = randomUUID()
+  assert.equal((await f.read(input, correlation)).prefix?.prior, undefined)
+  const line = f.lines.find(item => item.correlationId === correlation)
+  assert.equal(line?.proofMiss, "changed")
+  assert.ok(Number(line.suppressed) >= 60)
+  f.reader.paged(f.id)
+  for (let i = 0; i < 60; i++) await f.read(input)
+  assert.equal(f.lines.filter(item => item.proofMiss === "paged").length, 3)
+  assert.ok(!JSON.stringify(f.lines).includes(first.prefix.token))
+})

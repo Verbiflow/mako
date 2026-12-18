@@ -570,6 +570,7 @@ test("viewer diagnostics distinguish a missed turn, an aborted reply and a saved
   assert.equal(totals.cancelled, 1)
   assert.equal(totals.reset, 1)
   assert.equal(totals.revisionOnly, 1)
+  assert.ok(same.some(line => line.resetCause === "resetUnrequested"))
   assert.equal(totals.missed, 2)
   const progress = same.find(line => line.stage === "progress")
   assert.ok(progress)
@@ -3014,6 +3015,7 @@ for (const added of [0, 1]) for (const change of ["head", "revision", "first str
     let mask = {}
     host.masked = text => text
     host.maskVersion = () => mask
+    const lines = viewerLog(t)
     const firstStream = change === "first stream" || change === "first stream after restart"
     const row = { ...listed(), busy: true as const, displayRevision: 1, live: firstStream ? undefined : { epoch: "first", revision: 1 } }
     let source = snapshot(row, 521)
@@ -3078,6 +3080,9 @@ for (const added of [0, 1]) for (const change of ["head", "revision", "first str
       cache.update(next)
       await advance(change === "expired" ? 610_000 : 9500)
       const view = await capture(cache, next)
+      if (change === "concurrent" || change === "hidden" || change === "wrong token")
+        assert.equal(lines.find(line => line.previousPages === (change === "concurrent" ? 3 : 2) && line.pages === 1)?.resetCause,
+          change === "concurrent" ? "resetStore" : change === "hidden" ? "resetUnconfirmed" : "resetViewer")
       const verified = change === "head" || change === "revision" || change === "first stream"
       if (firstStream) {
         const earlier = calls[1], request = calls.at(-1)

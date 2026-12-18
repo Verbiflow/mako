@@ -19,9 +19,11 @@ export function markPrefix(view: Journal, start: number): Prefix {
   return next
 }
 
-export function coversPrefix(view: Journal, mark: Prefix, start: number): boolean {
-  return mark.revision === view.revision && mark.start <= start && start <= mark.unchanged &&
-    !!prefixes.get(view.blocks)?.includes(mark)
+export function prefixGap(view: Journal, mark: Prefix, start: number) {
+  if (mark.revision !== view.revision) return "untracked"
+  if (!prefixes.get(view.blocks)?.includes(mark)) return "mark-lost"
+  if (start < mark.start) return "boundary"
+  if (start > mark.unchanged) return "changed"
 }
 
 export function advancePrefix(previous: Journal, next: Journal, from?: number): void {
