@@ -309,8 +309,6 @@ try {
     lost.flush()
     assert.throws(() => lost.end(), JournalWriteError, "a journal that can't be written at all fails its commit")
     other.close()
-    // Both journals still own connections after the worker fails.
-    await Promise.all([turn.journal.close(), lost.journal.close()])
     await writer.stop()
   }
 

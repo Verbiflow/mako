@@ -7,7 +7,7 @@ import { hostWarn } from "../base/host-log.js"
 export type JournalWriteOp =
   | ["block", index: number, value: string, turn: [type: string, steering: number, request: string | null, message: string | null] | null]
   | ["activity", at: number]
-  | ["append", index: number, sequence: number, value: string, patch: string | null]
+  | ["append", index: number, sequence: number, value: string]
 
 /** A journal's streamed writes, in the writer's hands. */
 export interface JournalWrites {

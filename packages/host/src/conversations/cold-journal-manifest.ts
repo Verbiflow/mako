@@ -4,7 +4,6 @@ import type { DatabaseSync } from "node:sqlite"
 import { EntrySchema } from "@mako/sessions/entries"
 import { ThreadRefSchema } from "@mako/sessions/thread-schema"
 import { z } from "zod"
-import { RANGE_LAYOUT } from "./journal-append-ranges.js"
 
 /** These rows stay in place. A restore must leave even their order and unknown fields intact. */
 const RETAINED = [
@@ -44,12 +43,7 @@ function entries(db: DatabaseSync, table: "blocks" | "base_entries") {
 export function coldJournalManifest(db: DatabaseSync, binding: string, revision: number) {
   const schema = db.prepare("SELECT type, name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY name").all()
   const tables = new Set<string>([...RETAINED, "blocks", "base_entries"])
-  // The optional range table is empty after settlement. Permit only its
-  // exact layout and cleanup triggers and include them in the schema digest.
-  const ordinary = schema.filter(row => !RANGE_LAYOUT.some(sql => row.sql === sql))
-  if (ordinary.length !== tables.size || ordinary.some(row => row.type !== "table" || !tables.has(String(row.name))) ||
-    (ordinary.length !== schema.length && (schema.length !== tables.size + RANGE_LAYOUT.length ||
-      db.prepare("SELECT 1 FROM block_append_ranges LIMIT 1").get())))
+  if (schema.length !== tables.size || schema.some(row => row.type !== "table" || !tables.has(String(row.name))))
     throw new Error("Unknown journal layout")
   const header = Header.parse(JSON.parse(String(db.prepare("SELECT value FROM base WHERE id=1").get()?.value)))
   const retained = createHash("sha256").update(JSON.stringify(schema))

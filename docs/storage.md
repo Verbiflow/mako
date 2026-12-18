@@ -29,33 +29,6 @@ Reading a journal at startup can create an empty SQLite write-ahead log. That le
 the Thread's quiet time unchanged. A write to the journal or a nonempty log counts
 as activity, and a pending request keeps the Thread local.
 
-### Stream originals during a turn
-
-A growing reply, thinking block or tool call can name several separate byte
-ranges in its stream file. Each journal append that changes those ranges keeps
-the length of their common prefix and the new suffix. Extending a line or
-joining two ranges can replace the last range. Gaps between ranges still
-belong to other events. The writer never copies original bytes into these rows.
-
-Both writers leave the text or tool suffix in `block_appends` readable by
-older builds. Only the first changed range creates `block_append_ranges`.
-Its rows use the same block and sequence as the payload. Both commit in one
-transaction, and readers join them in one snapshot. SQLite triggers retire
-the associated ranges and any dependent suffixes when even an older writer
-deletes or replaces a payload. A changed stream file requires a whole block.
-
-An older reader sees the complete payload and only the ranges in the last
-whole block. A newer reader can still reconstruct the ranges after that
-read. If an older writer folds the appends, it only saves the ranges it
-knows. Missing coordinates cannot be recovered from the text. After a
-turn settles or a block folds at the append limit, its range rows are gone.
-The cold journal check accepts the empty table with its exact triggers and
-includes the layout in the manifest. Older builds skip manifest creation
-for this unfamiliar layout.
-
-A paged block reconstructed from appends still requires a fresh peer read.
-The viewer's saved display copy receives no original references or tool inputs.
-
 ## Waste, on every plan
 
 When the disk runs low, Mako runs its collectors and warns once if space is still low.
