@@ -46,7 +46,13 @@ import { AdmissionRefusedError, PEER_FILES_DENIED, PEER_REFUSALS } from "@mako/h
 import { QueuedPromptEditSchema } from "@mako/host/contracts/live-queue"
 import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
 import { finLocation } from "@mako/host/conversations/fin-location"
-import { ACTIVITY_REPORT_MS, ownedSessions, SessionPublisher, withThreadNames, type SessionLink } from "@mako/host/conversations/session-report"
+import { ACTIVITY_REPORT_MS, ownedSessions, SessionPublisher, SessionReporter, withThreadNames, type SessionLink } from "@mako/host/conversations/session-report"
+import { LiveConversations } from "@mako/host/conversations/live-conversations"
+import { ThreadStore } from "@mako/host/threads/store"
+import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
+import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
+import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-identity"
+import { noCapabilities } from "./fixtures/driver-capabilities"
 import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
 import { SessionIdSchema, ThreadIdSchema, type SessionId } from "@mako/host/contracts/thread-identity"
 import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
@@ -67,6 +73,7 @@ const unexpected = async () => assert.fail("unexpected write, hosted copy or mac
 async function pair(t: TestContext, count = 1, options: {
   /** Missing owner publication before or after a passive reader learned the refusal. */
   unpublished?: "cold" | "known"
+  live?: LiveConversations
   snapshot?: true | "base"
   projectPublisher?: () => SessionPublisher | undefined
   checkout?: string
@@ -333,6 +340,15 @@ async function pair(t: TestContext, count = 1, options: {
       const id = String(args[0])
       calls.push(channel)
       ids.push(id)
+      if (options.live && channel === "mako:live-start") {
+        const [harness, cwd, start] = hostCallSchema(channel).parse(args)
+        await options.live.start(harness, cwd, start)
+        return encodeRuntimeValue(options.live.snapshot(start.conversationId))
+      }
+      if (options.live && channel === "mako:live-prompt") {
+        const [conversation, request, text, attachments] = hostCallSchema(channel).parse(args)
+        return encodeRuntimeValue(options.live.submit(conversation, request, text, attachments))
+      }
       if (channel === "mako:live-fin") {
         const location = finLocation(row, agents, String(args[1]))
         const child = location?.agent.child
@@ -507,6 +523,115 @@ async function pair(t: TestContext, count = 1, options: {
     },
   }
 }
+
+test("a peer start keeps its active Session between a driver's first report and binding admission", async t => {
+  const root = await mkdtemp(join(tmpdir(), "peer-start-"))
+  const store = new ThreadStore(join(root, "threads.sqlite"), { oneConversation: true })
+  const id = randomUUID()
+  const sent: string[] = []
+  let reportTurn: () => void = () => assert.fail("prompt before launch")
+  const observe = Promise.withResolvers<() => void>()
+  let modeApplied = false
+  const admitted = Promise.withResolvers<void>()
+  const driver: ProviderLiveDriver = {
+    ...noCapabilities, provider: "codex", available: () => true,
+    launchEnvironment: { kind: "unavailable", reason: "Fixture" },
+    nativeIdentity: { kind: "unavailable", reason: "Fixture" },
+    nativeExclusion: NO_NATIVE_EXCLUSION, nativePromptIdentity: NO_NATIVE_PROMPT_IDENTITY,
+    approvalEvidence: { kind: "submission-only", reason: "Fixture" },
+    planning: { via: "setting", option: "plan", proposal: "Fixture", feedback: { kind: "next-message", reason: "Fixture" } },
+    backgroundStop: { kind: "ends-with-turn", evidence: "Fixture" },
+    turnRecovery: { kind: "manual", reason: "Fixture" },
+    async start(cwd, options) {
+      const session = { id, harness: driver.provider, cwd, nativeId: id, status: "ready" as const, connection: "connected" as const,
+        modes: [{ id: "ask", name: "Ask", access: "ask" as const }], currentMode: null, configOptions: [] }
+      observe.resolve(() => options.emit({ type: "live-session", session }))
+      reportTurn = () => {
+        options.emit({ type: "live-session", session: { ...session, status: "running" } })
+        options.emit({ type: "live-session", session: { ...session, lastStop: "completed" } })
+      }
+      await admitted.promise
+      return session
+    },
+    async prompt(_id, text, _attachments, _settings, dispatch) {
+      dispatch.report({ kind: "submitted", source: "transport-call" })
+      sent.push(text)
+      reportTurn()
+    },
+    async permission() {}, async cancel() {}, close() {},
+    async setMode() {
+      report()
+      modeApplied = true
+    },
+  }
+  const live = new LiveConversations({ root: join(root, "journals"), appPath: root, threads: store,
+    driver: () => driver, history: async () => null, publicationOwner: () => "a", emit() {} })
+  t.after(async () => {
+    admitted.resolve()
+    await live.stop()
+    store.close()
+    await rm(root, { recursive: true, force: true })
+    acpStore.set({ activeKey: null })
+    unlistLive([id])
+  })
+  const d = await pair(t, 0, { live, checkout: root })
+  const source = d.router.summaries().find(summary => summary.session.id === d.row.conversation)!.rail!.source!
+  const start = await d.bridge.liveStart(driver.provider, d.row.project!.folder, {
+    conversationId: id, device: d.mac, listedProject: source, modeId: "ask", initialRequest: { id: randomUUID(), text: "First", attachments: [] },
+  })
+  applyLiveSnapshot(start)
+  acpStore.set({ activeKey: id })
+  const link = await createFakeGateway().connectRuntime()
+  const reporter = new SessionReporter()
+  const hidden = new Set<string>()
+  const report = () => {
+    const rows = ownedSessions({
+      summaries: () => live.summaries(), publication: store.publication("a"), hidden: () => hidden,
+      placement: key => store.journalPlacement(key), executions: ids => store.executionsOf(ids), titles: ids => store.titlesOf(ids),
+      work: () => [], native: () => [], activity: () => undefined, waitingOn: () => undefined, lastMoved: () => undefined, now: Date.now,
+    })
+    for (const frame of reporter.reports(link, rows)) {
+      const sessions = frame.listed.map(row => ({ ...row, listedAt: new Date().toISOString(), runsOn: d.row.runsOn }))
+      const gone = frame.gone.map(row => row.session)
+      d.state.rows = [...d.state.rows.filter(row => !gone.includes(row.session) && !sessions.some(next => next.session === row.session)), ...sessions]
+      if (gone.length) d.change({ type: "sessions-unlisted", sessions: gone })
+      if (sessions.length) d.change({ type: "sessions-listed", sessions })
+    }
+    reporter.sent(rows)
+    for (const event of d.events.splice(0)) {
+      if (event.type === "live-unlisted") unlistLive(decodeRuntimeEvent<Extract<HostEvent, { type: "live-unlisted" }>>(event.payload).ids)
+      if (event.type === "live-listed") listLive(decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries.filter(item => item.session.id === id))
+    }
+    return rows
+  }
+  assert.equal(report()[0]?.session, start.sessionId)
+  const announce = await observe.promise
+  announce()
+  assert.equal(store.publication("a").natives.size, 0)
+  const opening = report()
+  assert.equal(acpStore.get().activeKey, id, "an observation cannot withdraw the selected journal")
+  assert.equal(opening[0]?.session, start.sessionId)
+  assert.equal(opening[0]?.nativeId, undefined)
+  admitted.resolve()
+  await live.opened(id)
+  assert.ok(modeApplied)
+  const listed = report()[0]!
+  assert.equal(listed.nativeId, id)
+  const current = acpStore.get().conversations[id]
+  assert.ok(current)
+  assert.deepEqual([acpStore.get().activeKey, current.threadId, current.sessionId], [id, start.threadId, start.sessionId])
+  await d.bridge.livePrompt(id, randomUUID(), "Next", [])
+  await t.waitFor(() => assert.deepEqual(sent, ["First", "Next"]))
+  assert.equal(d.calls.filter(channel => channel === "mako:live-start").length, 1)
+  hidden.add(threadArchiveKey({ kind: "live", id }))
+  assert.deepEqual(report(), [])
+  assert.equal(acpStore.get().activeKey, null)
+  assert.ok(!d.router.has(id))
+  assert.ok(!acpStore.get().conversations[id])
+  d.notice({ seq: d.state.seq - 1, event: { type: "sessions-listed", sessions: [{ ...listed, runsOn: d.row.runsOn, listedAt: d.row.listedAt }] } })
+  assert.ok(!d.router.has(id), "an older listing cannot restore a withdrawn route")
+  assert.equal(sent.length, 2)
+})
 
 for (const scenario of ["after a bare reconnect", "at the same timestamp across owner restart", "after a lost listing on an open link"]) test(`an unopened desktop gets the last owner edit ${scenario}`, async t => {
   const sameTime = scenario === "at the same timestamp across owner restart"

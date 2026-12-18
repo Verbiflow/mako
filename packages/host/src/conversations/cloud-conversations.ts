@@ -2109,13 +2109,17 @@ export class CloudConversations {
     }
     const started = LiveSummarySchema.parse(decodeRuntimeValue(value))
     const answer = { ...started, elsewhere: name, ...(kind && { elsewhereKind: kind }) }
-    // The account can publish this Session while the start reply is in flight. Keep its corrected project and source.
-    const listed = this.#entries.get(id) === entry ? entry.summary : undefined
-    if (listed?.accountListed && listed.threadId === started.threadId && listed.sessionId === started.sessionId && listed.session.id === started.session.id) {
+    // The listing and then a newer batch can both beat the start reply. Keep the account's
+    // title and project on the receipt, and never roll the followed Session back to that receipt.
+    const held = this.#entries.get(id) === entry ? entry.summary : undefined
+    const listed = held?.accountListed && held.threadId === started.threadId && held.sessionId === started.sessionId &&
+      held.session.id === started.session.id ? held : undefined
+    if (listed) {
       answer.accountListed = true
       answer.rail = listed.rail
+      if (listed.threadTitle) answer.threadTitle = listed.threadTitle
     }
-    entry.summary = summaryOf(answer)
+    if (!listed || !olderLiveVersion(started, listed)) entry.summary = summaryOf(answer)
     hostLog("cloud-conversations", "a new Thread started on another device", { conversationId: id, device, harness, worktree: options.worktree === true, ms: Math.round(performance.now() - began) })
     return encodeRuntimeValue(answer)
   }

@@ -392,6 +392,8 @@ export class LiveLaunches {
         if (modeId && modeId !== session.currentMode && (offered || options.modeId)) {
           if (!offered)
             throw new Error("The saved agent mode is no longer available. Choose a mode before sending.")
+          // A report can run while the mode changes. Register the admitted binding first.
+          if (connected.nativeId) this.access.flush(resident)
           await driver.setMode(id, modeId)
           if (resident.generation !== generation) return
           resident.snapshot = { ...resident.snapshot, session: { ...resident.snapshot.session, currentMode: modeId } }

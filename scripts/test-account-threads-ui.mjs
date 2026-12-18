@@ -501,7 +501,7 @@ async function checkWindow() {
     await capture("opened")
     await hostEvent({ type: "live-unlisted", ids: [ID] })
     await until(`!${row}`, "gone from the rail")
-    await until(`document.body.innerText.includes('That conversation left the cloud')`, "the one on screen says it left")
+    await until(`document.body.innerText.includes('This conversation is no longer listed here')`, "the one on screen says it left")
     await both("unlisted", ["[data-sonner-toast]", "[data-thread-row]"])
     // A status frame can reach a new reader before its first owner reply. Even with a local
     // harness update pending, the visible action has to explain why there is no transcript.
