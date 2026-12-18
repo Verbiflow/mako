@@ -8,7 +8,7 @@ import { useApexView } from "@/state/apex-fins"
 import { Fragment, useCallback, useMemo, type ReactNode, type Ref } from "react"
 import { observeVisibleRead } from "@/lib/visible-read"
 import { threadAppDriver } from "@/state/thread-app"
-import { CheckoutChip } from "@/components/stage/checkout-chip"
+import { BackgroundCheckout, CheckoutChip } from "@/components/stage/checkout-chip"
 import { AppControl } from "@/components/stage/app-control"
 import { onScreenTab, useOnScreen, useThreadTabs, type OnScreen } from "@/state/thread-sessions"
 import { closeWorkbenchPane } from "@/state/session-panes"
@@ -86,7 +86,9 @@ export function StageStrip({
         <>
           <ShareButton />
           <AppControl cwd={checkoutCwd} focused={!bound} />
-          {!elsewhere ? <CheckoutChip cwd={checkoutCwd} /> : null}
+          {bound ? (!elsewhere && checkoutCwd ? <BackgroundCheckout cwd={checkoutCwd} /> : null) : (
+            <CheckoutChip cwd={checkoutCwd} device={active.elsewhere} />
+          )}
           {!canClosePane ? (
             <div className="flex shrink-0 items-center gap-0.5 px-1">
               <IconAction
@@ -264,7 +266,7 @@ export function WorkbenchStrip({ children, end, ref }: { children: ReactNode; en
         {children}
       </div>
       {end ? (
-        <div data-slide-anchor="end" className="flex shrink-0 items-center">
+        <div data-slide-anchor="end" className="flex max-w-[75%] shrink-0 items-center">
           {end}
         </div>
       ) : null}

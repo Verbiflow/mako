@@ -5,7 +5,7 @@ import { MultiFileDiff, Virtualizer } from "@pierre/diffs/react"
 import type { SelectedLineRange } from "@pierre/diffs"
 import { Action, Blank, IconAction, MendLine } from "@/components/ui/kit"
 import { causeText, mend, type Mend } from "@/lib/mend"
-import { useWorkspaceTransition } from "@/state/workspace-transition"
+import { selectedCheckout, useWorkspaceGit } from "@/components/stage/workspace-git"
 import { CommitBox } from "@/components/inspector/commit-box"
 import { Annotation, GutterAdd, ReviewBar } from "@/components/inspector/review"
 import { PickedDiffLines } from "@/components/inspector/diff-line-pick"
@@ -33,7 +33,6 @@ import { HighlightPool } from "@/lib/highlight-pool"
 import { buildFileTree, type TreeRow } from "@/lib/file-tree"
 import { foldTestFiles } from "@/lib/test-files"
 import { cn } from "@/lib/utils"
-import { useCloudHold } from "@/state/cloud-recovery"
 import { discardFiles } from "@/state/git-discard"
 import { prefsStore, setPref, togglePref, usePrefs } from "@/state/prefs"
 import { Menu, MenuContent, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from "@/components/ui/menu"
@@ -80,25 +79,18 @@ const TREE_INDENT = 10
 const FLAT_LIMIT = 12
 
 export function ChangesPanel() {
-  const focus = useWorkspaceFocus()
-  const transition = useWorkspaceTransition((state) => state)
-  const snapshot = useSession((state) => state.git)
-  const failure = useSession((state) => state.gitFailure)
-  const held = useCloudHold(focus.elsewhere)
-  if (held && !snapshot) return <Blank title="Changes unavailable" body="Check the connection notice in this Thread before refreshing Changes." />
+  const { focus, transition, snapshot, failure, held } = useWorkspaceGit()
+  if (held || focus.off) return <Blank title="Changes unavailable" body="Check the connection notice in this Thread before refreshing Changes." />
   if (!focus.cwd && focus.elsewhere) return <Blank title="Folder unavailable" body="Reopen this Thread once its computer shares the project." />
   if (transition.kind === "failed") return <div role="alert" className="p-4 text-ui"><p>{transition.message}</p><Action onClick={() => void actions.openWorkspace(transition.cwd, focus.elsewhere)}>Retry project</Action></div>
-  if (transition.kind === "ready" && focus.ready && failure && (!snapshot || (focus.cwd && snapshot.cwd !== focus.cwd))) return <MendLine mend={failure} className="p-3" />
-  if (transition.kind === "loading" || !focus.ready || !snapshot || (focus.cwd && snapshot.cwd !== focus.cwd)) {
+  if (transition.kind === "ready" && focus.ready && failure) return <MendLine mend={failure} className="p-3" />
+  if (!snapshot) {
     const cwd = transition.kind === "loading" ? transition.cwd : focus.cwd
     return <GitLoading label={`Reading changes${cwd ? ` in ${cwd.split(/[\\/]/).filter(Boolean).at(-1)}` : ""}`} />
   }
-  if (focus.elsewhere && !snapshot.root && !snapshot.repositories?.length)
-    return <Blank title="No repository available" body="Browse Files or check the checkout on the computer running this Thread." action={<Action onClick={() => void actions.refreshGit()}>Refresh changes</Action>} />
-  return <>
-    {failure ? <MendLine mend={failure} className="px-3 py-2" /> : null}
-    <RepositoryChanges key={`${focus.identity}:${snapshot.cwd}`} snapshot={snapshot} />
-  </>
+  if (!snapshot.repositories?.length && (snapshot.root ? !selectedCheckout(snapshot) : focus.elsewhere || snapshot.discoveryLimited))
+    return <Blank title="No repository available" body="Refresh to check this folder for a Git repository." action={<Action onClick={() => void actions.refreshGit()}>Refresh changes</Action>} />
+  return <RepositoryChanges key={`${focus.identity}:${snapshot.cwd}`} snapshot={snapshot} />
 }
 
 function RepositoryChanges({ snapshot }: { snapshot: GitStatus }) {
@@ -125,16 +117,20 @@ function RepositoryChanges({ snapshot }: { snapshot: GitStatus }) {
       <div className="min-h-0 flex-1"><WorkspaceChanges key={snapshot.root ?? snapshot.cwd} /></div>
     </div>
   )
-  const activeRoot = pending ?? snapshot.root
+  const selected = selectedCheckout(snapshot)
+  const activeRoot = snapshot.root
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex min-h-0 flex-1 flex-col">
         {snapshot.repositories.map((repository) => {
-          const expanded = activeRoot === repository.root && !collapsed
+          const current = activeRoot === repository.root
+          const expanded = current && !collapsed
+          const label = current ? selected?.label : repository.unavailable ? undefined : repository.branch ?? "Detached HEAD"
+          const description = `${repository.label} · ${label ?? "Unavailable"} · ${repository.root}`
           return (
             <section key={repository.root} className={cn("flex min-h-0 flex-col", expanded ? grow : "shrink-0")}>
-              <button type="button" aria-label={repository.label} aria-expanded={expanded}
-                disabled={Boolean(pending)} title={repository.root}
+              <button type="button" aria-label={repository.label} aria-description={description} aria-current={current || undefined} aria-expanded={expanded}
+                disabled={Boolean(pending)} title={description}
                 className="pressable group flex h-8 w-full shrink-0 items-center gap-2 px-2.5 text-left transition-colors duration-100 hover:bg-fill-hover disabled:cursor-wait"
                 onClick={() => {
                   if (repository.root === snapshot.root) setCollapsed((value) => !value)
@@ -145,16 +141,16 @@ function RepositoryChanges({ snapshot }: { snapshot: GitStatus }) {
                 {/* Expanded, the Files header below counts them. */}
                 {!expanded && repository.changes ? <span className="tabular shrink-0 rounded-full bg-foreground/[0.07] px-1.5 text-label leading-4 text-muted-foreground">{repository.changes}</span> : null}
                 <span className="flex-1" />
-                {repository.unavailable ? <span className="truncate text-label text-faint">Unavailable</span> : (
+                {!label ? <span className="truncate text-label text-faint">Unavailable</span> : (
                   <span className="flex min-w-0 items-center gap-1 text-label text-faint">
                     <GitBranchIcon className="size-3 shrink-0" />
-                    <span className="truncate">{repository.branch ?? "Detached HEAD"}</span>
+                    <span className="truncate">{label}</span>
                   </span>
                 )}
               </button>
               {expanded ? (
                 <div role="region" aria-label={`Changes in ${repository.label}`} className={cn("flex min-h-0 flex-col", grow)}>
-                  {pending ? <GitLoading label={`Reading changes in ${repository.label}`} /> : <WorkspaceChanges key={snapshot.root} inline />}
+                  {pending ? <GitLoading label="Switching repositories" /> : selected ? <WorkspaceChanges key={snapshot.root} inline /> : null}
                 </div>
               ) : null}
             </section>
@@ -163,7 +159,7 @@ function RepositoryChanges({ snapshot }: { snapshot: GitStatus }) {
         {snapshot.discoveryLimited ? <p className="px-2.5 py-2 text-label text-faint">Some folders could not be scanned. Open a more specific folder to find additional repositories.</p> : null}
         {failure ? <MendLine mend={failure} className="px-2.5 py-2" /> : null}
       </div>
-      {peer ? null : <fieldset disabled={Boolean(pending)} className="min-w-0 shrink-0 border-0 p-0">
+      {peer || !selected ? null : <fieldset disabled={Boolean(pending)} className="min-w-0 shrink-0 border-0 p-0">
         <CommitBox key={snapshot.root} staged={snapshot.files.filter((file) => file.staged).length} total={snapshot.files.length} />
         <PullRequestCard />
       </fieldset>}
@@ -422,7 +418,7 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
             <Blank
               icon={<CheckCircle2Icon />}
               title="Working tree is clean"
-              body={`Nothing has changed on ${git.branch ?? "this branch"}. Edits appear here as the agent makes them.`}
+              body="No uncommitted changes."
             />
           ) : (
             <StartRepository />
@@ -894,14 +890,8 @@ function BranchChip({ onPickFile, onPickCommit }: {
   onPickFile: (hash: string, path: string) => void
   onPickCommit: (hash: string, subject: string) => void
 }) {
-  const branch = useSession((state) => state.git?.branch)
-  const ahead = useSession((state) => state.git?.ahead ?? 0)
-  const behind = useSession((state) => state.git?.behind ?? 0)
-  const head = useSession((state) => Boolean(state.git?.head))
-  const root = useSession((state) => state.git?.root)
-  // Several repositories share the panel, so the chip names the one it is about.
-  const { peer } = useWorkspaceFocus()
-  const named = useSession((state) => Boolean(state.git?.repositories?.length))
+  const git = useSession(state => state.git)
+  const { peer, device } = useWorkspaceFocus()
   const [open, setOpen] = useState(false)
   const pickFile = useCallback((hash: string, path: string) => {
     setOpen(false)
@@ -911,10 +901,13 @@ function BranchChip({ onPickFile, onPickCommit }: {
     setOpen(false)
     onPickCommit(hash, subject)
   }, [onPickCommit])
-  if (!root) return null
-  const name = branch ?? "Detached HEAD"
-  const repository = root.split(/[\\/]/).filter(Boolean).at(-1)
-  const spoken = [`Branch ${name}`, ahead ? `${ahead} not pushed` : "", behind ? `${behind} incoming` : ""].filter(Boolean).join(", ")
+  const selected = git && selectedCheckout(git)
+  if (!selected || !git) return null
+  const { root, branch, label, repository, ahead, behind } = selected
+  const tracking = !git.upstream ? "No upstream" : ahead || behind
+    ? [ahead ? `${ahead} to push` : "", behind ? `${behind} incoming` : ""].filter(Boolean).join(" · ")
+    : "Up to date"
+  const spoken = [device, repository, label, branch && tracking, peer || !branch ? "History" : "History and Git actions"].filter(Boolean).join(" · ")
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -923,11 +916,11 @@ function BranchChip({ onPickFile, onPickCommit }: {
           data-branch-chip
           data-repository={root}
           aria-label={spoken}
-          title={`${named ? `${repository} · ` : ""}${name} — history${peer ? "" : " and push"}`}
+          title={spoken}
           className="pressable flex h-7 min-w-0 items-center gap-1.5 px-1.5 text-label text-muted-foreground transition-colors duration-100 hover:bg-fill-hover hover:text-foreground aria-expanded:bg-raised aria-expanded:text-foreground"
         >
           <GitBranchIcon className="size-3.5 shrink-0 text-faint" />
-          <span className="min-w-0 truncate">{name}</span>
+          <span className="min-w-0 truncate">{label}</span>
           {ahead > 0 ? <span className="tabular flex shrink-0 items-center text-faint"><ArrowUpIcon className="size-3" />{ahead}</span> : null}
           {behind > 0 ? <span className="tabular flex shrink-0 items-center text-faint"><ArrowDownIcon className="size-3" />{behind}</span> : null}
         </button>
@@ -936,9 +929,9 @@ function BranchChip({ onPickFile, onPickCommit }: {
         {branch ? (
           <div data-git-actions data-repository={root} className="flex h-10 items-center gap-2 pr-1.5 pl-3">
             <span className="tabular min-w-0 flex-1 truncate text-label text-faint">
-              {ahead > 0 ? `${ahead} not pushed` : behind > 0 ? `${behind} incoming` : "Up to date"}
+              {tracking}
             </span>
-            {head && !peer ? <GitActionControl cwd={root} branch={branch} /> : null}
+            {git.head && !peer ? <GitActionControl cwd={root} branch={branch} /> : null}
           </div>
         ) : null}
         <div className="max-h-80 overflow-y-auto overscroll-contain">

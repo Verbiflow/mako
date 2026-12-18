@@ -10,7 +10,7 @@ import { getMako, hasBridge } from "@/lib/bridge"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { landedFor, removable, removedNote, type CheckoutDetail } from "@/lib/worktree-removal"
 import { mapWorktreeFolders, type FolderMap } from "@/lib/thread-folders"
-import { pathInside, plainPath, projectEnd, projectFolderOf, worktreeIn } from "@mako/host/contracts/worktree-paths"
+import { pathInside, plainPath, projectEnd, projectFolderOf, worktreeIn, worktreePathKey } from "@mako/host/contracts/worktree-paths"
 import { chatFoldersStore, chatGroupOf } from "@/state/chat-folders"
 import { checkoutHeadsStore } from "@/state/checkout-heads"
 import { confirmAction } from "@/state/confirm"
@@ -156,6 +156,15 @@ function placesKey(state: Pick<WorktreesState, "outside" | "mirrors">): string {
 
 export const worktreesStore = createStore<WorktreesState>(stateOf([]))
 export const useWorktrees = createHook(worktreesStore)
+
+/** Repository actions need the exact member. A lookup in a project mirror can fall back to a sibling. */
+export function useRepositoryWorktree(root: string | undefined) {
+  return useWorktrees(state => {
+    if (!root) return
+    const member = worktreeAt(state.worktrees, root)?.worktree
+    return member && worktreePathKey(plainPath(member.path)) === worktreePathKey(plainPath(root)) ? member : undefined
+  })
+}
 
 /** The worktree this device made at `thread`'s start, when `cwd` is in it. */
 export function useStartedWorktree(thread: string | undefined, cwd: string | undefined): ThreadWorktree | undefined {
@@ -326,34 +335,16 @@ export function useKeepWorktreeSummaries(): void {
   }, [])
 }
 
-/**
- * Commits on the worktree at `path` since its Thread started, read again
- * whenever `head` moves; `head` comes from the Git status the Changes
- * watcher already keeps, so this adds no watcher of its own.
- */
-export function useWorktreeAhead(path: string | undefined, head: string | undefined): number | undefined {
-  const [ahead, setAhead] = useState<{ path: string; count: number }>()
-  useEffect(() => {
-    if (!path || !head || !hasBridge()) return
-    let current = true
-    void getMako().worktreeAhead(path).then(
-      (count) => {
-        if (current && count !== null) setAhead({ path, count })
-      },
-      () => {}
-    )
-    return () => {
-      current = false
-    }
-  }, [path, head])
-  // The previous count stands while a new HEAD is read, so the chip doesn't blink on a commit.
-  return ahead && ahead.path === path ? ahead.count : undefined
-}
-
 /** After a status change, the branch review waits this long before reading again: an agent's edits come in bursts. */
 const REVIEW_SETTLE_MS = 400
 
-const reviewStore = createStore<{ byPath: Readonly<Record<string, WorktreeReview>> }>({ byPath: {} })
+interface ReviewedHead {
+  branch?: string
+  head?: string
+  review: WorktreeReview
+}
+
+const reviewStore = createStore<{ byPath: Readonly<Record<string, ReviewedHead>> }>({ byPath: {} })
 const useReviewStore = createHook(reviewStore)
 /** The status each worktree's last read was asked for, so every panel watching it shares one read. */
 const reviewReads = new Map<string, { status: GitStatus | null | undefined; timer: ReturnType<typeof setTimeout> }>()
@@ -364,7 +355,11 @@ function readReviewFor(path: string, status: GitStatus | null | undefined, again
   if (last) clearTimeout(last.timer)
   const timer = setTimeout(() => {
     void getMako().worktreeReview(path).then(
-      (next) => reviewStore.set((current) => ({ byPath: { ...current.byPath, [path]: next } })),
+      (review) => {
+        if (reviewReads.get(path)?.timer !== timer) return
+        const next = { branch: status?.branch, head: status?.head, review }
+        reviewStore.set((current) => ({ byPath: { ...current.byPath, [path]: next } }))
+      },
       () => {}
     )
   }, reviewStore.get().byPath[path] ? REVIEW_SETTLE_MS : 0)
@@ -377,7 +372,10 @@ function readReviewFor(path: string, status: GitStatus | null | undefined, again
  * Panels that show it share one read and one copy.
  */
 export function useWorktreeReview(path: string | undefined, status: GitStatus | null | undefined) {
-  const review = useReviewStore((state) => (path ? state.byPath[path] : undefined))
+  const review = useReviewStore(state => {
+    const held = path ? state.byPath[path] : undefined
+    return held && held.branch === status?.branch && held.head === status?.head ? held.review : undefined
+  })
   useEffect(() => {
     if (path && hasBridge()) readReviewFor(path, status, false)
   }, [path, status])

@@ -6,6 +6,8 @@ export interface WorkspaceFocus {
   identity: string
   ready: boolean
   peer?: boolean
+  remoteWorktree?: boolean
+  device?: string
   /** The cloud conversation whose folder `cwd` is, read on its machine. Two of one repository share a path, never this. */
   elsewhere?: string
   /**

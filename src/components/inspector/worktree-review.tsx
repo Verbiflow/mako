@@ -11,7 +11,7 @@ import { useBranchPull } from "@/state/github"
 import { usePrefs } from "@/state/prefs"
 import { actions, useSession } from "@/state/session"
 import { viewer } from "@/state/viewer"
-import { readWorktreeReviewDiffs, updateFromMain, useLeavingWorktrees, useWorktreeReview, useWorktrees, useWorktreeSummaries, worktreeAt } from "@/state/worktrees"
+import { readWorktreeReviewDiffs, updateFromMain, useLeavingWorktrees, useWorktreeReview, useRepositoryWorktree, useWorktreeSummaries } from "@/state/worktrees"
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`
 
@@ -23,7 +23,8 @@ const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "
  */
 export function WorktreeReview() {
   const status = useSession((state) => state.git)
-  const worktree = useWorktrees((state) => worktreeAt(state.worktrees, status?.root)?.worktree)
+  const local = useSession(state => !state.elsewhere)
+  const worktree = useRepositoryWorktree(local ? status?.root : undefined)
   const { review, reread } = useWorktreeReview(worktree?.path, status)
   const summary = useWorktreeSummaries((state) => (worktree ? state.byPath[worktree.path] : undefined))
   const branchPull = useBranchPull()
@@ -33,15 +34,16 @@ export function WorktreeReview() {
   const [asked, setAsked] = useState(false)
   const harness = useAcp((state) => activeLiveAcp(state)?.session.harness)
   const leaving = useLeavingWorktrees((state) => Boolean(worktree && state.byPath[worktree.path]))
-  if (!worktree || !review || leaving) return null
+  if (!worktree || !review || leaving || !status?.branch) return null
+  const branch = status.branch
 
-  const pull = branchPull?.pull && branchPull.pull.head === worktree.branch && branchPull.pull.state === "open" ? branchPull.pull : null
+  const pull = branchPull?.pull && branchPull.pull.head === branch && branchPull.pull.state === "open" ? branchPull.pull : null
   const changed = status?.files.some((file) => file.status !== "untracked") ?? false
   const land = landState({
     commits: review.commits,
     changed,
     operation: Boolean(status?.operation),
-    landed: summary?.landing.kind === "merged",
+    landed: worktree.branch === branch && summary?.landing.kind === "merged",
     pullOpen: Boolean(pull),
     last,
   })
@@ -49,7 +51,9 @@ export function WorktreeReview() {
   if (review.commits === 0 && review.files.length === 0 && behind === 0 && land.kind !== "landed" && land.kind !== "pull") return null
 
   // Its Thread's target, where it named one, is what its diff and Update are read against.
-  const since = review.target ?? review.into ?? "its start"
+  const since = review.target ?? review.into
+  const comparison = since ? `Since branching from ${since}` : "Since the starting commit"
+  const detail = `Changes from ${review.base.slice(0, 7)} through the working tree, including committed and uncommitted files`
   const into = review.into ?? "main"
 
   const counted = review.files.filter((file) => file.insertions !== null)
@@ -60,15 +64,15 @@ export function WorktreeReview() {
   const agent = (harness && harnessLabels()[harness]) || "the agent"
   const from = review.behind?.from ?? into
   const openReview = () => {
-    void viewer.openDiff(`${worktree.branch} since ${since}`, async () => {
+    void viewer.openDiff(`${branch} · ${comparison}`, async () => {
       const { diffs, truncated } = await readWorktreeReviewDiffs(worktree.path)
-      return { diffs, base: review.target ?? review.into ?? review.base, root: worktree.path, note: truncated ? `${plural(truncated, "more file")} changed since ${since}; open them from the Changes list.` : undefined }
+      return { diffs, base: review.target ?? review.into ?? review.base, root: worktree.path, note: truncated ? `${plural(truncated, "more file")} changed. Open them from the Changes list.` : undefined }
     })
   }
   const update = async () => {
     setUpdating(true)
     setAsked(false)
-    const result = await updateFromMain(worktree)
+    const result = await updateFromMain({ ...worktree, branch })
     setUpdating(false)
     setUpdatedFrom(result?.kind === "conflicts" ? result.from : null)
     await actions.refreshGit()
@@ -76,7 +80,7 @@ export function WorktreeReview() {
   }
   const askAgent = () => {
     const file = gitConflictAttachment()
-    stageGitAction({ kind: "resolve", branch: worktree.branch, from: updatedFrom ?? from, files: conflicts.map((entry) => entry.path) }, file ? [file] : [])
+    stageGitAction({ kind: "resolve", branch, from: updatedFrom ?? from, files: conflicts.map((entry) => entry.path) }, file ? [file] : [])
     setAsked(true)
   }
 
@@ -86,10 +90,12 @@ export function WorktreeReview() {
     : null
 
   return (
-    <section aria-label={`Since ${since}`} className="shrink-0 px-2.5 py-1.5 text-label">
+    <section aria-label={comparison} title={detail} className="shrink-0 px-2.5 py-1.5 text-label">
       <div className="flex h-5 items-center gap-1.5">
         <GitBranchIcon className="size-3.5 shrink-0 text-faint" />
-        <span className="shrink-0 font-medium text-muted-foreground">Since {since}</span>
+        <span className="min-w-0 truncate font-medium text-muted-foreground" title={comparison}>{comparison}</span>
+      </div>
+      <div className="flex h-5 items-center gap-1.5 pl-5">
         <span className="min-w-0 flex-1 truncate tabular text-faint">
           {[review.commits ? plural(review.commits, "commit") : "", review.files.length ? plural(review.files.length, "file") : ""].filter(Boolean).join(" · ")}
         </span>
@@ -134,7 +140,7 @@ export function WorktreeReview() {
         <span className="ml-auto flex items-center gap-1">
           {behind > 0 && !merge ? (
             <Explained reason={updateReason}>
-              <Action tone="tonal" size="xs" disabled={updating || changed} onClick={() => void update()} aria-label={`Update from ${from}: merge its ${plural(behind, "commit")} into ${worktree.branch}`}>
+              <Action tone="tonal" size="xs" disabled={updating || changed} onClick={() => void update()} aria-label={`Update from ${from}: merge its ${plural(behind, "commit")} into ${branch}`}>
                 <ArrowDownIcon />
                 {updating ? "Updating…" : "Update"}
                 {updating ? null : <span className="tabular text-faint">{behind}</span>}
