@@ -136,7 +136,7 @@ async function serviceActivity(
  */
 export function openCodeProcessProbeFor(servers: OpenCodeServers, {
   stateRoot = join(process.env.XDG_STATE_HOME ?? join(homedir(), ".local", "state"), "opencode"),
-  processes = (signal) => probeOpenFiles({ processNames: ["/^opencode$/", "/^opencode2$/"], signal, accept: () => false }),
+  processes = (signal) => probeOpenFiles({ processNames: ["/^opencode$/", "/^opencode2$/"], signal, accept: () => false, processesOnly: true }),
   holding = (database, signal) => probeOpenFiles({ processNames: [], sourcePath: database, signal, accept: (path) => path === database }),
 }: {
   /** Where OpenCode's services register. */

@@ -30,12 +30,12 @@ export function windowsHelperSync(args: readonly string[], input?: string): stri
   }
 }
 
-/** `windowsHelperSync`, off the thread. */
-export function windowsHelperLines(args: readonly string[], input?: string): Promise<string[] | undefined> {
+/** `windowsHelperSync`, off the thread; `signal` ends it early, with no answer. */
+export function windowsHelperLines(args: readonly string[], input?: string, signal?: AbortSignal): Promise<string[] | undefined> {
   const helper = windowsHelper()
   if (!helper) return Promise.resolve(undefined)
   return new Promise((resolve) => {
-    const child = execFile(helper, args, { encoding: "utf8", timeout: 60_000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => resolve(error ? undefined : stdout.trim().split(/\r?\n/)))
+    const child = execFile(helper, args, { encoding: "utf8", timeout: 60_000, windowsHide: true, maxBuffer: 64 * 1024 * 1024, ...signal && { signal } }, (error, stdout) => resolve(error ? undefined : stdout.trim().split(/\r?\n/)))
     endChildInput(child, input ?? "")
   })
 }

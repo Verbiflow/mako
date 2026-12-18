@@ -1,4 +1,5 @@
 import { hostLog, hostWarn } from "../base/host-log.js"
+import { nativeVerificationPending } from "../contracts/native-verification.js"
 import type { Relocation } from "../workspaces/index.js"
 import { activeBinding, launched, type LiveAccess, type Resident } from "./live-runtime.js"
 
@@ -51,7 +52,10 @@ export class LiveRelocations {
    * during the move and not at the person's next message. When it doesn't
    * resume, the conversation goes back to `from`, asleep as it was, and the
    * reason comes back for the caller to fork instead. One that hasn't
-   * launched has nothing to resume.
+   * launched has nothing to resume. A check that couldn't finish yet (whether
+   * another process has the session open) says nothing against the new
+   * folder: the conversation stays moved, asleep, and its next message checks
+   * again, as that refusal says, rather than forking the Thread over it.
    */
   async resumeMoved(id: string, from: string): Promise<string | undefined> {
     const resident = this.access.load(id)
@@ -61,9 +65,14 @@ export class LiveRelocations {
     const { connection, status, error } = resident.snapshot.session
     if (connection === "connected" && status === "ready") return undefined
     const reason = error ?? `The harness didn't resume the session (${connection}, ${status}).`
+    const pending = error !== undefined && nativeVerificationPending(error)
     if (!resident.driver && !resident.waking && !resident.opening) {
-      resident.snapshot = { ...resident.snapshot, session: { ...resident.snapshot.session, cwd: from, connection: "hibernated", status: "ready", error: undefined } }
+      resident.snapshot = { ...resident.snapshot, session: { ...resident.snapshot.session, ...!pending && { cwd: from }, connection: "hibernated", status: "ready", error: undefined } }
       this.access.flush(resident)
+    }
+    if (pending) {
+      hostLog("residency", "a relocated conversation stays moved; its next message checks it again", { conversation: id, harness: resident.snapshot.session.harness })
+      return undefined
     }
     hostWarn("residency", "a relocated conversation didn't resume", { conversation: id, harness: resident.snapshot.session.harness, error: reason })
     return reason
