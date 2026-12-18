@@ -58,6 +58,12 @@ const UNDER_WAY: readonly (readonly [string, string])[] = [
 ]
 const MAX_REMEMBERED_CARRIES = 64
 /** Events in a burst (an agent's `git add` then commit) read the worktree once, this long after the first. */
+/**
+ * How old a receipt of a start that never finished must be before the tidy gives its worktree back: well past the
+ * longest a start takes (a checkout, the post-checkout hook's two minutes, the carry), so another host's start under
+ * way is never taken from under it.
+ */
+const UNFINISHED_START_MS = 30 * 60_000
 const SUMMARY_SETTLE_MS = 1_000
 /** A worktree whose events keep coming (an agent's own `git status` rewriting its index) is read at most this often. */
 const SUMMARY_GAP_MS = 5_000
@@ -710,7 +716,12 @@ export class ThreadWorktreeService {
     ConversationIdSchema.parse(conversationId)
     let work = this.pending.get(conversationId)
     if (!work) {
-      work = this.create(conversationId, cwd, name, from, onStep, branch)
+      // A start that fails gives back what it made: a reserved branch, a half-made checkout and a receipt left behind
+      // stay hidden from every list until the same conversation starts again, which it rarely does.
+      work = this.create(conversationId, cwd, name, from, onStep, branch).catch(async (error: unknown) => {
+        await this.giveBackUnfinished(conversationId)
+        throw error
+      })
       this.pending.set(conversationId, work)
       void work.finally(() => this.pending.delete(conversationId)).catch(() => {})
     }
@@ -733,7 +744,8 @@ export class ThreadWorktreeService {
     const skipped = new Promise<undefined>((resolve) => this.skips.set(conversationId, () => resolve(undefined)))
     try {
       const made = await Promise.race([making, skipped])
-      if (!made) void making.then(() => this.abandon(conversationId), () => this.abandon(conversationId)).catch(() => {})
+      // A making that fails gives itself back (`prepare`).
+      if (!made) void making.then(() => this.abandon(conversationId)).catch(() => {})
       return made
     } finally {
       this.skips.delete(conversationId)
@@ -1052,8 +1064,17 @@ export class ThreadWorktreeService {
     await this.spares.sweep()
     await this.spares.refill()
     const repositories = new Set<string>()
-    for (const { id, receipt } of await this.receiptsList()) {
+    for (const { id, receipt, savedAt } of await this.receiptsList()) {
       for (const member of membersOf(receipt)) repositories.add(member.repoRoot)
+      if (receipt.state === "creating") {
+        // A start a host died in, or one whose give-back was refused: no Thread ever worked in it.
+        if (!this.pending.has(id) && Date.now() - savedAt > UNFINISHED_START_MS)
+          await this.abandon(id).then(
+            () => hostLog("worktrees", "gave back a worktree whose start never finished", { conversation: id, branch: receipt.branch }),
+            (error: Error) => hostLog("worktrees", "a worktree whose start never finished couldn't be given back", { conversation: id, error: error.message }),
+          )
+        continue
+      }
       if (receipt.untold?.length) this.untold.set(id, receipt.untold)
       if (receipt.moving && "id" in receipt.moving) {
         await this.finishCutShort(receipt).catch((error: Error) => hostLog("worktree-move", "a move cut short couldn't be finished", { conversation: id, error: error.message }))
@@ -3035,10 +3056,21 @@ export class ThreadWorktreeService {
     const receipt = await this.receipt(conversationId)
     if (!receipt) return
     const members = membersOf(receipt)
+    // A checkout still being made was never handed to a Thread, so nothing anyone wrote is in it, and its index may be
+    // empty yet, which a status reads as every file deleted: only something running in it keeps it. Its folder may be
+    // another start's, one that chose the same branch's folder at the same moment, and then the folder and the branch are
+    // that one's: only the receipt goes.
+    const unfinished = receipt.state === "creating"
+    if (unfinished && await this.claimedElsewhere(conversationId, [receipt.path, ...members.map(({ path }) => path)])) {
+      await this.dropReceipt(conversationId)
+      return
+    }
     for (const { path } of members) {
       if (!existsSync(path)) continue
+      if ((await this.inUse(path)).length) return
+      if (unfinished) continue
       const on = await this.git.output(path, ["symbolic-ref", "-q", "--short", "HEAD"]).catch(() => "")
-      if (on !== receipt.branch || (await this.inUse(path)).length || await removalBlocker(this.git, path)) return
+      if (on !== receipt.branch || await removalBlocker(this.git, path)) return
     }
     const left: { repoRoot: string; error: string }[] = []
     for (const { repoRoot, path, base, adopted } of members) {
@@ -3052,8 +3084,28 @@ export class ThreadWorktreeService {
       hostWarn("worktrees", "an abandoned worktree's empty branch couldn't be deleted", { conversation: conversationId, branch: receipt.branch, left: left.map(({ repoRoot, error }) => `${repoRoot}: ${error}`).join("; ") })
       throw new Error(`Couldn't delete the empty branch ${receipt.branch} in ${left.map(({ repoRoot }) => basename(repoRoot)).join(" and ")}: ${left[0]!.error}`)
     }
+    await this.dropReceipt(conversationId)
+  }
+
+  private async dropReceipt(conversationId: string): Promise<void> {
     this.untold.delete(conversationId)
     await rm(join(this.receipts(), `${conversationId}.json`), { force: true })
+  }
+
+  /** `abandon` of a start that failed, if it got as far as a receipt; a give-back refused now is the hourly tidy's. */
+  private async giveBackUnfinished(conversationId: string): Promise<void> {
+    const receipt = await this.receipt(conversationId).catch(() => undefined)
+    if (receipt?.state !== "creating") return
+    await this.abandon(conversationId).catch((error: Error) =>
+      hostWarn("worktrees", "a worktree whose start failed couldn't be given back yet", { conversation: conversationId, branch: receipt.branch, error: error.message }))
+  }
+
+  /** Whether another receipt or a Thread's worktree names one of these folders. */
+  private async claimedElsewhere(conversationId: string, paths: readonly string[]): Promise<boolean> {
+    const wanted = new Set(paths)
+    if (this.threads.worktrees().some(({ path }) => wanted.has(path))) return true
+    return (await this.receiptsList()).some(({ id, receipt }) => id !== conversationId &&
+      [receipt.path, ...membersOf(receipt).map(({ path }) => path)].some((path) => wanted.has(path)))
   }
 
   /**
@@ -3091,14 +3143,19 @@ export class ThreadWorktreeService {
     return join(this.root, "trash")
   }
 
-  private async receiptsList(): Promise<{ id: string; receipt: Receipt; createdAt: number }[]> {
-    const found: { id: string; receipt: Receipt; createdAt: number }[] = []
+  /** Every receipt, with when its file was made and last saved. */
+  private async receiptsList(): Promise<{ id: string; receipt: Receipt; createdAt: number; savedAt: number }[]> {
+    const found: { id: string; receipt: Receipt; createdAt: number; savedAt: number }[] = []
     for (const file of await readdir(this.receipts()).catch(() => [])) {
       const id = file.endsWith(".json") ? file.slice(0, -5) : ""
       const receipt = await this.receipt(id).catch(() => undefined)
       if (!receipt) continue
-      const createdAt = await stat(join(this.receipts(), file)).then(({ birthtimeMs, mtimeMs }) => Math.round(birthtimeMs || mtimeMs), () => Date.now())
-      found.push({ id, receipt, createdAt })
+      const now = Date.now()
+      const { createdAt, savedAt } = await stat(join(this.receipts(), file)).then(
+        ({ birthtimeMs, mtimeMs }) => ({ createdAt: Math.round(birthtimeMs || mtimeMs), savedAt: Math.round(mtimeMs) }),
+        () => ({ createdAt: now, savedAt: now }),
+      )
+      found.push({ id, receipt, createdAt, savedAt })
     }
     return found
   }
@@ -3165,9 +3222,11 @@ export class ThreadWorktreeService {
         started = point.from
       }
       const parent = this.projectFolder(repoRoot)
-      const slug = adopted
-        ? this.freeFolder(parent, worktreeSlug(adopted.replace(/[/_.]+/g, " ")))
-        : await this.reserveSlug(repoRoot, parent, worktreeSlug((branch ?? made)?.replace(/[/_.]+/g, " ") ?? name), base)
+      // A branch with its own name is the start's to make; only a `mako/` name is held by making its branch now.
+      const named = adopted ?? branch ?? made
+      const slug = named
+        ? this.freeFolder(parent, worktreeSlug(named.replace(/[/_.]+/g, " ")))
+        : await this.reserveSlug(repoRoot, parent, worktreeSlug(name), base)
       const path = join(parent, slug)
       const inside = relative(repoRoot, source)
       receipt = {
@@ -3176,14 +3235,14 @@ export class ThreadWorktreeService {
         repoRoot,
         path,
         cwd: inside && !inside.startsWith("..") ? join(path, inside) : path,
-        branch: adopted ?? branch ?? made ?? `${BRANCH_PREFIX}${slug}`,
+        branch: named ?? `${BRANCH_PREFIX}${slug}`,
         base,
         state: "creating",
       }
       if (adopted) receipt.adopted = true
       if (started) receipt.from = started
       if (from.kind === "from") receipt.based = true
-      branched = adopted !== undefined || receipt.branch === `${BRANCH_PREFIX}${slug}`
+      branched = adopted !== undefined || !named
       await this.save(receipt)
     }
     onStep?.("checkout")
