@@ -3221,10 +3221,10 @@ test("a growing owner saves displaced messages through the page cap and continue
   assert.equal(await append(2), 80)
 })
 
-for (const table of ["blocks", "base"] as const) for (const pressure of ["none", "captures", "captures and paging"])
+for (const table of ["blocks", "base"] as const) for (const pressure of ["none", "captures", "paging", "captures and paging"])
   test(`a repeat sweep of ${table} checks the journal proof under pressure from ${pressure}`, async t => {
     const advance = clock(t)
-    const paging = pressure === "captures and paging"
+    const paging = pressure.includes("paging")
     const lines = viewerLog(t)
     const reads: HostLogFields[] = []
     cleanup(t).defer(followHostLog(line => {
@@ -3245,7 +3245,7 @@ for (const table of ["blocks", "base"] as const) for (const pressure of ["none",
     const owner = new LiveHistoryReader(undefined, undefined, undefined, () => resident.snapshot)
     const records = new LiveRecords({ root: path, appPath: path, driver: () => undefined, history: async () => null, emit() {} }, {
       busy: () => true, flush() {}, storageFailed() { assert.fail("fixture storage failed") }, loaded() {}, compact() {},
-      paged: id => { notifications++; owner.paged(id) },
+      paged: (id, evidence) => { notifications++; owner.paged(id, evidence) },
     })
     let notifications = 0
     records.add(resident)
@@ -3271,7 +3271,7 @@ for (const table of ["blocks", "base"] as const) for (const pressure of ["none",
         advancePrefix(previous, next, changedEntryStart(previous.blocks, blocks))
         return next
       }
-      if (pressure !== "none") {
+      if (pressure.includes("captures")) {
         for (let i = 0; i < 4; i++)
           owner.capture(commit(resident.snapshot.blocks.with(-1, { type: "text", text: "change " + i })))
         await turn()
@@ -3285,17 +3285,14 @@ for (const table of ["blocks", "base"] as const) for (const pressure of ["none",
       cache.update(updated)
       await advance(9500)
       assert.deepEqual(calls, ["snapshot", "earlier", "snapshot"])
-      const expected = paging ? 80 : 161
+      const expected = 161
       assert.equal((await capture(cache, updated))?.snapshot.base?.total, expected)
       assert.equal(notifications, 1)
       const head = lines.find(line => line.previousPages === 2 && line.page === "head")
       assert.ok(head?.correlationId)
-      if (paging) {
-        assert.equal(head.resetCause, "resetUnconfirmed")
-        assert.equal(reads.find(read => read.correlationId === head.correlationId)?.proofMiss, "paged")
-      } else if (pressure === "captures") {
-        assert.equal(reads.find(read => read.correlationId === head.correlationId)?.proofFrom, "replaced")
-      }
+      const proof = reads.find(read => read.correlationId === head.correlationId)
+      if (pressure.includes("captures")) assert.equal(proof?.proofFrom, "replaced")
+      if (paging) assert.equal(proof?.storageOnly, true)
       await advance(500)
       assert.equal((await capture(cache, updated))?.snapshot.base?.total, expected + 80)
     } finally {

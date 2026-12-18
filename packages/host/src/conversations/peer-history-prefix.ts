@@ -4,7 +4,7 @@ import type { LiveSnapshot } from "../contracts/live-conversations.js"
 // the low water mark for the resident views, including the part of a former
 // head that can move below the next page. Never hold arrays or history here.
 type Journal = Pick<LiveSnapshot, "blocks" | "revision">
-interface Prefix { start: number; born: number; revision: number; unchanged: number; evicted?: boolean }
+interface Prefix { start: number; born: number; revision: number; unchanged: number; evicted?: boolean; uncertain?: boolean }
 const prefixes = new WeakMap<Journal["blocks"], Prefix[]>()
 export const VIEWS_PER_CONVERSATION = 4
 
@@ -19,7 +19,14 @@ export function markPrefix(view: Journal, start: number): Prefix {
   return next
 }
 
+// A reader can run between two slices, before the sweep tells all of
+// the reader's views to let go of their warm entries.
+export function uncertainPaging(view: Journal): void {
+  for (const mark of prefixes.get(view.blocks) ?? []) mark.uncertain = true
+}
+
 export function prefixGap(view: Journal, mark: Prefix, start: number) {
+  if (mark.uncertain) return "paged"
   if (mark.evicted) return "mark-lost"
   if (mark.revision !== view.revision) return "untracked"
   if (!prefixes.get(view.blocks)?.includes(mark)) return "mark-lost"
