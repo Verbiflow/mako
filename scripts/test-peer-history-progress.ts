@@ -143,7 +143,7 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
   // connection, grants and round trip are fixtures. All calls share one device.
   const traffic = { calls: 0, bytes: 0, finHeads: 0, finEarlier: 0, priority: 0, chargeMs: 0, overdue: 0 }
   const finWaits: number[] = []
-  const pending = new Map<string, number>()
+  const pending = new Map<string, { at: number; version: number }>()
   const received = new Map<string, number>()
   const session: ClientSession = {
     subscribe: unexpected, watch: unexpected,
@@ -218,9 +218,9 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
     checkReplies() {
       for (const [target, version] of received) {
         const current = desktop.current(target)
-        const at = pending.get(target)
-        if (current && at && Number(copy.get(readingId(current))?.version) >= version) {
-          finWaits.push(Date.now() - at)
+        const change = pending.get(target)
+        if (current && change && version >= change.version && Number(copy.get(readingId(current))?.version) >= version) {
+          finWaits.push(Date.now() - change.at)
           pending.delete(target)
         }
       }
@@ -270,7 +270,7 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
     pulse() {
       for (let i = quiet; i < fins.length; i++) {
         const fin = fins[i] = next(fins[i]!)
-        if (load && !pending.has(fin.session.id)) pending.set(fin.session.id, Date.now())
+        if (load && !pending.has(fin.session.id)) pending.set(fin.session.id, { at: Date.now(), version: fin.revision })
         desktop.live(fin.session.id, epoch, fin.revision)
       }
     },
@@ -607,7 +607,7 @@ for (const load of [
   let peakHeap = 0
   const changes = [0, 0], ages: number[] = [], depth: number[] = []
   let version = 0, offline = false, atGap = 0, falls = 0, last = 0
-  let first800 = 0, first2400 = 0, capped = 0
+  let first800 = 0, first2400 = 0, capped = 0, firstMinute = 0
   for (let ms = 0; ms < 240_000; ms += 100) {
     if (load.mode === "interrupt") {
       if (ms === 60_000) {
@@ -656,6 +656,7 @@ for (const load of [
     if (total >= 800 && !first800) first800 = now
     if (total >= 2400 && !first2400) first2400 = now
     if (row.bounded && !capped) capped = now
+    if (now === 60_000) firstMinute = run.earlier
     if (now % 60_000 === 0) depth.push(total)
   }
   const used = process.cpuUsage(cpu)
@@ -669,7 +670,7 @@ for (const load of [
   const openP95 = p95(await Promise.all(foreground))
   assert.ok(openP95 <= load.rtt + 100)
   const { missed, saved, reset, expired, superseded } = run.finish()
-  console.log("capacity " + JSON.stringify({ ...load, depth, first800, first2400, capped, falls, reset, expired, superseded,
+  console.log("capacity " + JSON.stringify({ ...load, depth, firstMinute, first800, first2400, capped, falls, reset, expired, superseded,
     missed, saved, heads: run.heads, earlier: run.earlier, pages: row.pages, left: row.blocks, retained: row.bytes,
     ...traffic, fins: fins.n, finPages: fins.pages, finPending: run.pending.size, finP95: p95(run.finWaits),
     openP95, headP95: p95(ages), behind: run.parent.revision - version,
