@@ -146,12 +146,18 @@ try {
       ANTHROPIC_AUTH_TOKEN: "other-account",
     })
   )
-  assert.notEqual(
+  // The key names the account and endpoint, not the binary that lists them: a runtime change reads the list again
+  // itself (`runtimeStamp`), and the cache every host shares must not hold one list per executable path.
+  assert.equal(
     claudeProfileLoader.cacheKey(env),
     claudeProfileLoader.cacheKey({
       ...env,
       CLAUDE_CODE_EXECUTABLE: "other-cli",
     })
+  )
+  assert.notEqual(
+    claudeProfileLoader.cacheKey(env),
+    claudeProfileLoader.cacheKey({ ...env, CLAUDE_CONFIG_DIR: join(root, "other-account") })
   )
   const isolated = await claudeProfileLoader.load(
     { ...env, ANTHROPIC_AUTH_TOKEN: "other-account" },

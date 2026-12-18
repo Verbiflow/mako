@@ -1,6 +1,5 @@
-import { existsSync, statSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
 import type { HarnessModelCatalog } from "@mako/sessions/model-catalog"
 import {
   availableProviderProfile,
@@ -10,8 +9,10 @@ import { ProviderLaunchTrace } from "../provider-launch.js"
 import { resolveOpenCodeInstallation, OpenCodeVersions } from "./installation.js"
 import { startOpenCodeApi } from "./native-api.js"
 import type { OpenCodeServers } from "./servers.js"
-import { awaitOpenCodePlugins, loadOpenCodeCatalog, openCodeLaunchId, type OpenCodeCatalog } from "./catalog.js"
+import { awaitOpenCodePlugins, loadOpenCodeCatalog, openCodeLaunchId, whilePluginsActivate, type OpenCodeCatalog } from "./catalog.js"
 import { openCodeCatalogChange, openCodePluginsActivated } from "./decoder.js"
+import { openCodeAuthFile } from "./accounts.js"
+import { fileStamps } from "../sign-in-watch.js"
 
 /** OpenCode's model catalog, read from a server known to `servers` while it runs. */
 export function openCodeProfileLoader(servers: OpenCodeServers, versions = new OpenCodeVersions()): ProviderProfileLoader {
@@ -25,18 +26,16 @@ export function openCodeProfileLoader(servers: OpenCodeServers, versions = new O
     // The default model, and the providers behind the list, come from these and from plugins a server must load.
     // A project's own providers add models the account's list, read elsewhere, doesn't have.
     folder: { files: ["opencode.json", "opencode.jsonc", ".opencode/opencode.json", ".opencode/opencode.jsonc"], models: true },
-    cacheKey: (env) => {
-      const configuration = JSON.stringify([env.XDG_DATA_HOME, env.XDG_CACHE_HOME, env.XDG_CONFIG_HOME, env.OPENCODE_CONFIG_DIR,
-        env.OPENCODE_CONFIG, env.OPENCODE_CONFIG_CONTENT, env.OPENCODE_BIN_PATH, env.OPENCODE2_BIN_PATH])
-      try {
-        const info = statSync(
-          join(env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "opencode", "auth.json")
-        )
-        return `${configuration}:${info.mtimeMs}:${info.size}`
-      } catch {
-        return `${configuration}:missing`
-      }
+    // Its configuration and executables. A login was part of it once, by `auth.json`'s time, which put every sign-in
+    // under a new key; a login is now what `signIn` watches.
+    cacheKey: (env) => JSON.stringify([env.XDG_DATA_HOME, env.XDG_CACHE_HOME, env.XDG_CONFIG_HOME, env.OPENCODE_CONFIG_DIR,
+      env.OPENCODE_CONFIG, env.OPENCODE_CONFIG_CONTENT, env.OPENCODE_BIN_PATH, env.OPENCODE2_BIN_PATH]),
+    signIn: {
+      where: "OpenCode 1's `auth.json` in its data folder, by size and time. OpenCode 2 keeps its logins in the database that holds its sessions, which changes with every turn, so a sign-in there is seen by asking it again while it reads signed out.",
+      stamp: (env) => fileStamps([openCodeAuthFile(env)]),
     },
+    // A running session's server reads the same catalog, and hears OpenCode list more models once its providers load.
+    listed: (listener) => servers.onListed(listener),
     async load(env, cwd, context) {
       const installation = await resolveOpenCodeInstallation(env, versions)
       const directory = cwd && existsSync(cwd) ? cwd : homedir()
@@ -71,7 +70,9 @@ export function openCodeProfileLoader(servers: OpenCodeServers, versions = new O
  * The same native catalog a session reads, from a short-lived server, once
  * the folder's plugins are active. A catalog change reported while loading
  * (OpenCode refreshes models after startup) is read again rather than
- * answered from the older list.
+ * answered from the older list, and a read refused while the plugins still
+ * activate is tried again (`whilePluginsActivate`). A change a running
+ * session hears later reaches the picker through `listed`.
  */
 export async function discoverOpenCodeCatalog(command: string, env: NodeJS.ProcessEnv, directory: string, servers: OpenCodeServers, signal?: AbortSignal): Promise<OpenCodeCatalog> {
   const trace = new ProviderLaunchTrace({ provider: "opencode", conversation: "model-discovery" }, { report() {} })
@@ -92,10 +93,10 @@ export async function discoverOpenCodeCatalog(command: string, env: NodeJS.Proce
         if (openCodeCatalogChange(next.value, directory)) changes++
       }
     })().catch(() => {})
-    await api.watch.step("plugin activation", awaitOpenCodePlugins(api.client, directory, activated, api.signal))
+    await whilePluginsActivate(() => api.watch.step("plugin activation", awaitOpenCodePlugins(api.client, directory, activated, api.signal)), api.signal)
     for (;;) {
       const seen = changes
-      const catalog = await api.watch.step("catalog", loadOpenCodeCatalog(api.client, directory, api.signal, env))
+      const catalog = await whilePluginsActivate(() => api.watch.step("catalog", loadOpenCodeCatalog(api.client, directory, api.signal, env)), api.signal)
       if (seen === changes) return catalog
     }
   } finally {

@@ -8,7 +8,8 @@ import { normalizeAcpOptions, type HarnessModelCatalog } from "@mako/sessions/mo
 import { childInput } from "@mako/sessions/child-input"
 import { heavy } from "../../base/heavy-packages.js"
 import { acpReadable, acpWritable } from "../acp-stream.js"
-import { credentialFingerprint, KeyTokens } from "../accounts-common.js"
+import { fileStamps } from "../sign-in-watch.js"
+import { SIGN_IN_FILE } from "./links.js"
 import type { DiscoveryProcesses } from "../discovery-process.js"
 import { availableProviderProfile, type ProviderProfileLoader } from "../profile-loader.js"
 import { agyArgs } from "./acp.js"
@@ -83,16 +84,24 @@ export function antigravityLevels(configOptions: readonly unknown[] | null | und
   return option && { values: option.options.map(({ value, name }) => ({ value, label: name })), ...option.currentValue && { current: option.currentValue } }
 }
 
+/** The Gemini folder agy keeps its app data dirs in. */
+const geminiHome = (env: NodeJS.ProcessEnv) => env.GEMINI_HOME || join(env.HOME || homedir(), ".gemini")
+
 export function antigravityProfile(processes: DiscoveryProcesses, dataRoot: string): ProviderProfileLoader {
-  const keyTokens = new KeyTokens()
   const loader: ProviderProfileLoader = {
     provider: "antigravity", label: "Antigravity", transport: "acp",
     // agy 1.5.16's newest Gemini: first of the models its own config names to lead a task (`orchestrator-model-roles`:
     // gemini-4-neon, gemini-4-carbon, gemini-4-argon), first in its picker, and one of two with an XHigh level.
     defaults: { work: [{ model: "gemini-4-neon", options: { effort: "high" } }, { model: "gemini-3.1-pro", options: { effort: "high" } }] },
     // Each account's own app data dir is a sign-in of its own (`agyArgs`): two Google sign-ins run with no key and the
-    // same Gemini folder, and one's catalog isn't the other's.
-    cacheKey: (env) => credentialFingerprint([env.GEMINI_HOME ?? null, keyTokens.of(env.GEMINI_API_KEY), agyDataDirectory(env), env.PATH ?? null]),
+    // same Gemini folder, and one's catalog isn't the other's. A key account has a dir of its own too, so a key is
+    // named by whether one is set. The agy that lists them is named by its path, not by the `PATH` it was found on,
+    // and nothing in it is salted per process: either made every host start a new account to the cache.
+    cacheKey: (env) => JSON.stringify([geminiHome(env), agyDataDirectory(env), env.GEMINI_API_KEY ? "key" : null, agyExecutable(env)]),
+    signIn: {
+      where: "The sign-in file agy keeps in an account's own app data dir (`antigravity-oauth-token`), by size and time. The terminal's own Google sign-in is in the system keychain under a name agy doesn't publish, so it is seen by asking agy again while it reads signed out.",
+      stamp: (env) => fileStamps([join(geminiHome(env), agyDataDirectory(env), SIGN_IN_FILE)]),
+    },
     async load(env, _cwd, context) {
       const command = agyExecutable(env)
       if (!command) throw new Error("Install Antigravity CLI to use this harness.")
@@ -100,7 +109,7 @@ export function antigravityProfile(processes: DiscoveryProcesses, dataRoot: stri
       await mkdir(cwd, { recursive: true, mode: 0o700 })
       const { ClientSideConnection, ndJsonStream, PROTOCOL_VERSION, RequestError } = await heavy.acpSdk.load("Antigravity models")
       // Never in a folder another agy runs a turn in: agy resumes, as it starts, whatever its folder says was running.
-      const run = await claimAgyRunDirectory({ gemini: env.GEMINI_HOME || join(env.HOME || homedir(), ".gemini"), account: agyDataDirectory(env), runsNoTurn: true })
+      const run = await claimAgyRunDirectory({ gemini: geminiHome(env), account: agyDataDirectory(env), runsNoTurn: true })
       const catalog: HarnessModelCatalog = await processes.run({ command, args: agyArgs(env, run.directory), env, cwd, signal: context?.signal }, async ({ child }) => {
         const client = new ClientSideConnection(() => ({
           requestPermission: async () => ({ outcome: { outcome: "cancelled" } }), sessionUpdate: async () => {},
