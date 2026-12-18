@@ -5,6 +5,9 @@ import "./lib/scratch-git.mjs"
  * - the provider has the message while the "before" capture still reads the workspace;
  * - a write asked for then waits until the capture holds the workspace, so rewinding to "before" undoes it;
  * - when the wait runs out, the write goes and the late capture is never the turn's "before";
+ * - where nothing holds the writes, the message goes at once too, and the harness's first report of a tool decides
+ *   whether the capture was in time; a message that runs the person's code as it's submitted waits for it;
+ * - a folder whose captures keep running out of time skips them until a closing capture is in time again;
  * - Claude's PreToolUse hook waits for a tool that may write, never for one that only reads.
  */
 import { Git } from "@mako/git"
@@ -17,6 +20,7 @@ import { join } from "node:path"
 import { mock } from "node:test"
 import type { PreToolUseHookInput } from "@anthropic-ai/claude-agent-sdk"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
+import { FIRST_TOOL_GRACE_MS } from "@mako/host/conversations/live-checkpoints"
 import { WorkspaceSnapshots } from "@mako/host/workspaces/snapshots"
 import { CallBounds } from "@mako/host/harnesses/call-bounds"
 import { claudeCallHooks } from "@mako/host/harnesses/claude/call-hooks"
@@ -161,19 +165,45 @@ function holdDeadline() {
   })
   return { armed: () => expire !== undefined, expire: () => expire?.(), restore: () => timer.mock.restore() }
 }
-/** Holds the next `beginRun` before it reads anything, until released. */
-function holdCapture() {
+/**
+ * Holds the next `beginRun` before it reads anything, until released; and, once it holds the workspace, holds its
+ * saving until `save` is called, where `saving` is asked for.
+ */
+function holdCapture(options: { saving?: boolean } = {}) {
   const release = Promise.withResolvers<void>()
+  const saved = Promise.withResolvers<void>()
+  if (!options.saving) saved.resolve()
   let reading = false
+  let held = false
   const original = snapshots.beginRun.bind(snapshots)
   const beginRun = mock.method(snapshots, "beginRun", (id: string, folder: string, frozen?: () => void) => {
     reading = true
     return tracked((async () => {
       await release.promise
-      return original(id, folder, frozen)
+      const snapshot = await original(id, folder, () => {
+        held = true
+        frozen?.()
+      })
+      await saved.promise
+      return snapshot
     })())
   })
-  return { release: () => release.resolve(), reading: () => reading, restore: () => beginRun.mock.restore() }
+  return {
+    release: () => release.resolve(), save: () => saved.resolve(), reading: () => reading, held: () => held,
+    restore: () => {
+      release.resolve()
+      saved.resolve()
+      beginRun.mock.restore()
+    },
+  }
+}
+/** The harness reports a tool of the running turn, as a driver's update does. */
+function reportTool(id: string, name = "Edit") {
+  owner.observe({ type: "live-update", id, update: { kind: "tool", id: randomUUID(), title: name, name, status: "in_progress", input: "{}" } })
+}
+const reasonOf = (id: string) => {
+  const before = owner.snapshot(id)?.requests[0].snapshots?.before
+  return before?.kind === "unavailable" ? before.reason : ""
 }
 
 try {
@@ -182,7 +212,7 @@ try {
     const id = randomUUID(), request = randomUUID()
     await owner.start("test", cwd, { conversationId: id })
     await until(() => owner.snapshot(id)?.session.status === "ready")
-    const capture = holdCapture(), deadline = holdDeadline()
+    const capture = holdCapture({ saving: true }), deadline = holdDeadline()
     try {
       const sentBefore = sent.length
       owner.submit(id, request, "edit the answer")
@@ -200,7 +230,11 @@ try {
       assert.equal(steered.at(-1), words)
       capture.release()
       assert.equal(await settlesWithin(write, 10_000), true, "the write goes once the checkpoint holds the workspace")
+      // The write lands while the capture is still being saved: what it holds was fixed before the write.
       writeFileSync(file, "the agent's edit")
+      assert.ok(capture.held(), "the capture held the workspace before the write")
+      assert.equal(owner.snapshot(id)?.requests[0].snapshots?.before, undefined, "the write lands before the capture is saved")
+      capture.save()
       await until(() => owner.snapshot(id)?.requests[0].snapshots?.before !== undefined)
       assert.equal(owner.snapshot(id)?.requests[0].snapshots?.before.kind, "ready", "a checkpoint that held the workspace before any write is the turn's before")
       assert.equal(await settlesWithin(holds.beforeWrite(bindingOf(id)), 50), true, "once the checkpoint holds the workspace, a write goes at once")
@@ -214,7 +248,7 @@ try {
       capture.release()
       capture.restore()
     }
-    console.log("PASS: a holding harness's message goes at once; its first write waits for the checkpoint, which never holds it")
+    console.log("PASS: a holding harness's message goes at once; its first write waits for the checkpoint, and landing before the capture is saved, is undone by a rewind to before")
   }
 
   // The wait runs out: the write goes, and the capture held after it is never the turn's before.
@@ -236,8 +270,8 @@ try {
       assert.equal(await settlesWithin(write, 10_000), true, "the deadline lets the write go")
       writeFileSync(file, "written before the checkpoint held the workspace")
       capture.release()
-      const reasonOf = () => { const before = owner.snapshot(id)?.requests[0].snapshots?.before; return before?.kind === "unavailable" ? before.reason : "" }
-      await until(() => owner.snapshot(id)?.requests[0].snapshots?.before?.kind === "ready" || /after the agent first wrote/.test(reasonOf()))
+      // The late capture is done, as the test's capture stands in for it only once released.
+      await until(() => /first wrote before the checkpoint/.test(reasonOf(id)) && captures.size === 0)
       const before = owner.snapshot(id)?.requests[0].snapshots?.before
       assert.ok(before?.kind === "unavailable" && before.timedOut === true, "a capture held after writes could run is never the turn's before")
       finish(id, "late")
@@ -315,7 +349,7 @@ try {
   }
 
   // A harness whose agent writes into a running command with no hook between (Codex's `write_stdin`): while one of the
-  // conversation's commands runs, the turn holds nothing and its message waits for the checkpoint.
+  // conversation's commands runs, the turn holds nothing; its message still goes at once, and its first tool decides.
   {
     await owner.stop()
     owner = new LiveConversations(dependencies)
@@ -330,12 +364,12 @@ try {
     try {
       const sentBefore = sent.length
       owner.submit(id, request, "with a command running")
-      await until(() => capture.reading() && deadline.armed())
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      assert.equal(sent.length, sentBefore, "with a command running, the message waits for its checkpoint")
+      await until(() => capture.reading() && sent.length === sentBefore + 1)
+      assert.equal(owner.snapshot(id)?.requests[0].snapshots?.before, undefined, "with a command running, the message goes before its checkpoint holds the workspace")
+      assert.equal(await settlesWithin(holds.beforeWrite(bindingOf(id)), 50), true, "and nothing holds a write")
       capture.release()
-      await until(() => sent.length === sentBefore + 1 && owner.snapshot(id)?.requests[0].snapshots?.before !== undefined)
-      assert.equal(owner.snapshot(id)?.requests[0].snapshots?.before.kind, "ready")
+      await until(() => owner.snapshot(id)?.requests[0].snapshots?.before !== undefined)
+      assert.equal(owner.snapshot(id)?.requests[0].snapshots?.before.kind, "ready", "a turn that reported no tool before the capture keeps it")
       finish(id, "waited")
       await until(() => owner.snapshot(id)?.requests[0].snapshots?.after !== undefined)
     } finally {
@@ -344,7 +378,7 @@ try {
       capture.release()
       capture.restore()
     }
-    console.log("PASS: while a command that takes input with no hook runs, a turn holds nothing and its message waits")
+    console.log("PASS: while a command that takes input with no hook runs, a turn holds nothing and its message goes at once")
   }
 
   // On a launch that holds its writes (a stdio MCP server configured or not), a message goes at once unless taking it
@@ -420,7 +454,78 @@ try {
     console.log("PASS: on a holding launch a plain message goes at once; a server's prompt command, a resource mention and a steer with one wait for the checkpoint")
   }
 
-  // A launch whose writes aren't held (a harness that can't hold them): the message waits as ever.
+  // A launch whose writes aren't held: the message goes at once, the capture beside it, and the harness's first report of
+  // a tool decides. A tool reported before the capture holds the workspace, its write already landed, leaves the turn
+  // with no checkpoint before it, so a rewind can't restore a workspace that holds the turn's own edit.
+  {
+    await owner.stop()
+    owner = new LiveConversations(dependencies)
+    attended = false
+    writeFileSync(file, "initial")
+    const id = randomUUID(), request = randomUUID()
+    await owner.start("test", cwd, { conversationId: id })
+    await until(() => owner.snapshot(id)?.session.status === "ready")
+    const capture = holdCapture()
+    try {
+      const sentBefore = sent.length
+      owner.submit(id, request, "not held")
+      await until(() => capture.reading() && sent.length === sentBefore + 1)
+      assert.equal(holds.attends(bindingOf(id)), false, "the launch holds no write")
+      assert.deepEqual(admittedAhead.at(-1), { id: bindingOf(id), sent: sentBefore }, "its admission's reads began before it went")
+      // The agent edits before the capture reads anything, and its harness reports the tool.
+      reportTool(id)
+      writeFileSync(file, "the agent's edit before the capture")
+      capture.release()
+      await until(() => { const before = owner.snapshot(id)?.requests[0].snapshots?.before; return before?.kind === "unavailable" && captures.size === 0 })
+      assert.match(reasonOf(id), /started a tool before the checkpoint/, "a capture that may hold the turn's edit is never its before")
+      finish(id, "edited")
+      await until(() => owner.snapshot(id)?.requests[0].snapshots?.after?.kind === "ready")
+      await assert.rejects(owner.previewRewind(id, request, "before"), /no workspace checkpoint at that point/, "a rewind to the turn's start refuses rather than keep its edit")
+    } finally {
+      attended = true
+      capture.restore()
+    }
+    console.log("PASS: an unheld launch sends at once; a tool reported before its capture held the workspace leaves no before")
+  }
+
+  // Unheld, the tool reported well after the capture held the workspace: the capture is the turn's before, and a rewind
+  // to it undoes the edit. One reported within the grace after it may have started before, and leaves no before.
+  for (const late of [true, false]) {
+    await owner.stop()
+    owner = new LiveConversations(dependencies)
+    attended = false
+    writeFileSync(file, "initial")
+    const id = randomUUID(), request = randomUUID()
+    await owner.start("test", cwd, { conversationId: id })
+    await until(() => owner.snapshot(id)?.session.status === "ready")
+    const capture = holdCapture({ saving: true })
+    try {
+      owner.submit(id, request, late ? "tool after the grace" : "tool within the grace")
+      await until(() => capture.reading())
+      capture.release()
+      await until(() => capture.held())
+      if (late) await new Promise((resolve) => setTimeout(resolve, FIRST_TOOL_GRACE_MS + 100))
+      reportTool(id)
+      writeFileSync(file, "the agent's edit")
+      capture.save()
+      await until(() => owner.snapshot(id)?.requests[0].snapshots?.before !== undefined && captures.size === 0)
+      const before = owner.snapshot(id)?.requests[0].snapshots?.before
+      finish(id, "edited")
+      await until(() => owner.snapshot(id)?.requests[0].snapshots?.after?.kind === "ready")
+      if (late) {
+        assert.equal(before?.kind, "ready", "a tool reported after the grace leaves the capture the turn's before")
+        const preview = await owner.previewRewind(id, request, "before")
+        await owner.rewind(id, { id: randomUUID(), requestId: request, position: "before", expectedId: preview.current.id })
+        assert.equal(readFileSync(file, "utf8"), "initial", "rewinding to before undoes the agent's edit")
+      } else assert.match(reasonOf(id), /started a tool before the checkpoint/, "a tool reported within the grace may have started first")
+    } finally {
+      attended = true
+      capture.restore()
+    }
+  }
+  console.log("PASS: unheld, a tool reported after the grace keeps the before and a rewind to it undoes the edit; one within the grace leaves none")
+
+  // Unheld, a message that runs the person's code as it's submitted has no tool to report: it waits for the capture.
   {
     await owner.stop()
     owner = new LiveConversations(dependencies)
@@ -431,24 +536,92 @@ try {
     const capture = holdCapture(), deadline = holdDeadline()
     try {
       const sentBefore = sent.length
-      owner.submit(id, request, "not held")
-      await until(() => capture.reading() && deadline.armed())
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      assert.equal(sent.length, sentBefore, "an unheld launch's message waits for its checkpoint")
-      assert.equal(holds.attends(bindingOf(id)), false, "and holds no write")
-      assert.deepEqual(admittedAhead.at(-1), { id: bindingOf(id), sent: sentBefore }, "its admission's reads began while it waited, not after")
+      owner.submit(id, request, "/ship now")
+      await until(() => capture.reading())
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      assert.equal(sent.length, sentBefore, "a submission that runs the person's code waits for the capture")
       capture.release()
       await until(() => sent.length === sentBefore + 1 && owner.snapshot(id)?.requests[0].snapshots?.before !== undefined)
       assert.equal(owner.snapshot(id)?.requests[0].snapshots?.before.kind, "ready")
-      finish(id, "waited")
+      finish(id, "shipped")
       await until(() => owner.snapshot(id)?.requests[0].snapshots?.after !== undefined)
     } finally {
       attended = true
       deadline.restore()
-      capture.release()
       capture.restore()
     }
-    console.log("PASS: a launch whose writes aren't held sends only once its checkpoint holds the workspace")
+    console.log("PASS: unheld, a message that runs the person's code as it's submitted waits for its checkpoint")
+  }
+
+  // A turn can end before its run has opened (its message went as the capture began): its closing checkpoint waits for
+  // the run, and a run abandoned meanwhile never opens, so none is left to hold rewinds of the workspace.
+  {
+    const quick = randomUUID()
+    const begun = snapshots.beginRun(quick, cwd)
+    const ended = await snapshots.endRun(quick)
+    await begun
+    await snapshots.preview(ended.id)
+    const abandoned = randomUUID()
+    const opening = snapshots.beginRun(abandoned, cwd)
+    snapshots.abandonRun(abandoned)
+    await assert.rejects(opening, /ended before its checkpoint began/)
+    await snapshots.preview(ended.id)
+    console.log("PASS: a turn that ends before its run opens leaves no run behind")
+  }
+
+  // A folder whose captures keep running out of time: after two in a row, its turns go with no checkpoint before them and
+  // hold nothing, until a closing capture holds the workspace in time; then they take one again.
+  {
+    await owner.stop()
+    owner = new LiveConversations(dependencies)
+    writeFileSync(file, "initial")
+    const id = randomUUID()
+    await owner.start("test", cwd, { conversationId: id })
+    await until(() => owner.snapshot(id)?.session.status === "ready")
+    const turn = async (words: string) => {
+      const request = randomUUID()
+      owner.submit(id, request, words)
+      await until(() => owner.snapshot(id)?.requests.find((item) => item.id === request)?.nativeRun !== undefined)
+      return request
+    }
+    const endTurn = async (request: string) => {
+      finish(id, "done")
+      await until(() => owner.snapshot(id)?.requests.find((item) => item.id === request)?.snapshots?.after !== undefined && captures.size === 0)
+    }
+    // Each closing capture is slow too, so nothing ends the skipping early.
+    const slowEnd = mock.method(snapshots, "endRun", (...args: Parameters<WorkspaceSnapshots["endRun"]>) => tracked((async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      return end(...args)
+    })()))
+    const before = (request: string) => owner.snapshot(id)?.requests.find((item) => item.id === request)?.snapshots?.before
+    try {
+      for (const words of ["slow one", "slow two"]) {
+        const capture = holdCapture()
+        try {
+          const request = await turn(words)
+          await new Promise((resolve) => setTimeout(resolve, 300))
+          capture.release()
+          await until(() => before(request) !== undefined)
+          await endTurn(request)
+        } finally {
+          capture.restore()
+        }
+      }
+      const skipped = await turn("skipped")
+      const missing = before(skipped)
+      assert.ok(missing?.kind === "unavailable" && /Not taken/.test(missing.reason), "after two slow captures, a turn takes none before it")
+      assert.equal(await settlesWithin(holds.beforeWrite(bindingOf(id)), 50), true, "and holds no write")
+      slowEnd.mock.restore()
+      await endTurn(skipped)
+      assert.equal(owner.snapshot(id)?.requests.find((item) => item.id === skipped)?.snapshots?.after?.kind, "ready", "its end is still checkpointed")
+      const again = await turn("in time again")
+      await until(() => before(again) !== undefined && captures.size === 0)
+      assert.equal(before(again)?.kind, "ready", "a closing capture in time lets the next turn take its checkpoint again")
+      await endTurn(again)
+    } finally {
+      slowEnd.mock.restore()
+    }
+    console.log("PASS: a folder whose captures keep running out of time skips them until a closing capture is in time")
   }
 
   // Whether the person's own code runs beside Mako's hook, from Claude Code's own resolution of its settings.

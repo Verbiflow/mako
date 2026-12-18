@@ -329,3 +329,63 @@ the process environment. A shell inside Claude Code or a router sets the
 variable for its own store, and `catalog-growth.mjs` once listed the
 developer's real sessions among its fixtures and failed on one of their
 titles (`test/catalog-growth.mjs` covers both readings).
+
+## A message and its checkpoint
+
+A message never waits for its turn's "before" checkpoint. Once it leaves the
+queue, `LiveCheckpoints.prompt` checks only that no rewind of the workspace is
+unfinished (`assertAvailable`, a few reads), starts the capture, and lets the
+prompt be put together and sent beside it. Until 2026-12-18 every turn of a
+harness that couldn't hold its agent's writes (which was every Codex launch
+beside the person's own hooks, plugins or process MCP servers, the usual case)
+held its prompt until the capture held the workspace, up to 10 s: about 80% of
+a warm Codex send and most of a new worktree's 6 s first send.
+
+The capture is usually the last checkpoint again: when the file history says
+nothing changed since, HEAD is where it was and the index stages the same, the
+turn's `before` is the previous turn's `after` (`WorkspaceSnapshots.sinceLast`).
+Otherwise it reads what changed. How the result is judged depends on what can
+hold the agent (`LiveCheckpoints.begin`, which the `gate` stage names):
+
+- `held`: the harness asks Mako before each tool that may write
+  (`ProviderLiveDriver.firstWrite`, `WriteHolds`), so the first write waits until
+  the capture holds the workspace, at most `BEFORE_CHECKPOINT_WAIT_MS` (10 s).
+  The turn's `before` is the capture, unless a write was let go first (the wait
+  ran out): then it has none. Claude and Codex launches that route calls
+  always hold; where the person's own code runs beside Mako's hook, every tool
+  waits, reads included (`everyTool`): the person's choice of 2026-11-17 for
+  Claude, taken for Codex on 2026-12-18. OpenCode, Grok, Devin and Antigravity
+  launches hold only where none of the person's own code runs beside it.
+- `watched`: nothing holds the writes (a harness without a hook, a launch
+  without Mako's tools, a Codex turn with a command still taking input). The
+  turn's `before` is the capture unless the harness reported a tool or an agent
+  of the turn before the capture held the workspace, or within
+  `FIRST_TOOL_GRACE_MS` (500 ms) after, since its report crosses the harness's
+  own queue and a pipe after the tool began. A report that comes later than
+  that, after a write the capture read, is the one case where a `before` could
+  hold the turn's own edit; the grace is there to make it rare.
+- `skipped`: the folder's last two captures each took longer than the wait to
+  hold the workspace. The turn has no `before` and nothing waits; its `after`
+  is taken as ever, and a closing capture that holds the workspace in time
+  ends the skipping for the folder.
+
+A message whose submission itself runs the person's code
+(`firstWrite.submitRuns`: a server's prompt as a command, an agy workflow) has
+no tool to hold or report, so it waits for the capture as a held write does
+(`LiveCheckpoints.beforeSubmission`). A turn can end before its run opens: its
+closing checkpoint waits for the opening (`WorkspaceSnapshots.open`), and a run
+abandoned meanwhile never registers, so none is left to hold rewinds.
+
+The next turn can start while the previous turn's closing capture still reads
+the workspace. Its writes held, they wait behind that read too (captures of a
+folder read in order). Watched, its first reported tool marks any closing read
+still under way, or fixed within the grace, as overlapped: that `after` is
+unavailable rather than holding the next turn's edits.
+
+A turn without a `before` can't be rewound to its start (`LiveCheckpoints.target`
+refuses, saying why); every other boundary stands. `test-first-write-hold.ts`
+covers each case with a rewind, `test-live-snapshots.ts` the overlaps.
+
+Each checkpoint
+logs `a turn's checkpoint was saved` with its `boundary`, `heldMs` and
+`savedMs`.

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { controlNote, notedPrompt } from "../base/control-launch.js"
-import { ExecutionAccountChanged, ExecutionIdentityMismatch, HandoffRefused, heldSubmission, preparePromptAsync, resumes, TurnInProgressError, type PromptDispatch } from "../harnesses/index.js"
+import { ExecutionAccountChanged, ExecutionIdentityMismatch, HandoffRefused, preparePromptAsync, resumes, TurnInProgressError, type PromptDispatch } from "../harnesses/index.js"
 import { digestAsks } from "../contracts/agents.js"
 import { isBusyProviderWork } from "../contracts/native-agents.js"
 import { FRONT_DOOR_GUIDANCE } from "../contracts/agent-tools.js"
@@ -651,10 +651,9 @@ export class LiveDispatch {
     const drewIt = !shown && Boolean(text || request.attachments.length)
     const dispatch: PromptDispatch = { operationId: request.id, attemptId, report, ...text && { shown: text }, ...drewIt && { shownAt: toldAt } }
     const cwd = resident.snapshot.session.cwd
-    // The checkpoint may hold the message up to ten seconds, and its admission reads nothing of the checkpoint: begun
-    // now, those reads are over, or shared, when the message is admitted as it goes. What the message says is put
-    // together only then: its notices are marked as told and its note's cadence written as they are read, and what
-    // moved in the checkout is read as of the send.
+    // Its admission reads nothing of the checkpoint: begun now, those reads are over, or shared, by the time the message
+    // is admitted as it goes. What the message says is put together then: its notices are marked as told and its note's
+    // cadence written as they are read, and what moved in the checkout is read as of the send.
     if (bindingId) driver.admitAhead?.(bindingId)
     void checkpoints
       .prompt(resident, current, async () => {
@@ -733,9 +732,9 @@ export class LiveDispatch {
           }, moved ? `${words}\n\n${moved}` : words),
         )
         if (liveStages.heard) liveStages.publish({ stage: "assembled", conversation: resident.snapshot.session.id, request: request.id, chars: text.length })
-        // Where writes are held the message went ahead of its checkpoint; one whose submission runs the person's
-        // code by itself waits for it here, as it is worded and before it is admitted.
-        const held = heldSubmission(dependencies.writeHolds, driver.firstWrite?.submitRuns, active, text)
+        // The message went ahead of its checkpoint; one whose submission runs the person's code by itself, which nothing
+        // holds or reports, waits for it here, as it is worded and before it is admitted.
+        const held = driver.firstWrite?.submitRuns?.(text) ? checkpoints.beforeSubmission(resident, request.id) : undefined
         if (held) await stagedWait(resident.snapshot.session.id, "held submission", () => held)
         const attachments = request.attachments.some(file => file.inlineImage)
           ? await preparePromptAsync(dispatch, () => this.access.driverAttachments(request.attachments))

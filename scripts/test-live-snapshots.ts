@@ -300,19 +300,16 @@ try {
   assert.equal(
     owner.snapshot(canceledId)?.requests[0].status,
     "dispatching",
-    "the cancel lands while the baseline is captured"
+    "the cancel lands while the workspace is checked for a rewind left unfinished"
   )
   assert.equal(owner.snapshot(canceledId)?.requests[0].snapshots, undefined)
   await owner.cancelRequest(canceledId, canceledRequest)
-  await until(
-    () =>
-      owner.snapshot(canceledId)?.requests[0].snapshots?.before.kind === "ready"
-  )
   await new Promise((resolve) => setTimeout(resolve, 30))
   assert.equal(sent.length, 2)
   assert.equal(owner.snapshot(canceledId)?.requests[0].status, "interrupted")
+  assert.equal(owner.snapshot(canceledId)?.requests[0].snapshots, undefined, "a turn canceled before its message went takes no checkpoint")
   console.log(
-    "PASS: cancellation during baseline capture never dispatches the prompt"
+    "PASS: cancellation before the message goes never dispatches it nor starts its capture"
   )
 
   // The follow-up turn runs while the previous turn's closing checkpoint still publishes: it reads as running, the
@@ -362,21 +359,13 @@ try {
     console.log("PASS: a turn beside a closing publication reads as running and takes the person's steer")
   }
 
-  // A closing read may be wedged too: if the next turn's own deadline lets it go, the old after-point is unsafe.
+  // A closing read may be wedged: the next turn's message goes at once all the same (no harness here holds writes), and
+  // once its agent reports a tool while that read still runs, the old after-point is unsafe, and so is its own before.
   {
     await owner.stop()
-    owner = new LiveConversations({ ...dependencies, checkpointWaitMs: 200 })
+    owner = new LiveConversations(dependencies)
     const conversation = randomUUID(), previous = randomUUID(), next = randomUUID()
-    // The checkpoint deadline is the test's from the start: the setup turn waits for its own freeze, however slow the
-    // machine (a real 200 ms deadline let a loaded CI runner's setup turn go late, its before-point rightly unavailable).
-    let expire: (() => void) | undefined
-    const schedule = globalThis.setTimeout
-    const timer = mock.method(globalThis, "setTimeout", (callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) => {
-      if (ms !== 200) return schedule(callback, ms, ...args)
-      expire = () => callback(...args)
-      return schedule(() => {}, 60_000).unref()
-    })
-    // Opened before anything that can throw, so the timer and the capture are always restored for the blocks after.
+    // Opened before anything that can throw, so the capture is always restored for the blocks after.
     const reading = Promise.withResolvers<void>(), releaseRead = Promise.withResolvers<void>()
     let restoreCapture = () => {}
     try {
@@ -384,8 +373,6 @@ try {
       const sentBefore = sent.length
       owner.submit(conversation, previous, "previous turn")
       await until(() => sent.length === sentBefore + 1 && owner.snapshot(conversation)?.requests[0].snapshots?.before.kind === "ready")
-      // The deadline the follow-up's checkpoint asks for is the one the test expires below.
-      expire = undefined
       writeFileSync(file, "the previous turn's last edit")
       const original = gitRunner.run.bind(gitRunner)
       let paused = false
@@ -402,10 +389,8 @@ try {
       await reading.promise
       await assert.rejects(owner.previewRewind(conversation, previous, "before"), /pending work/, "rewind still waits for the closing capture")
       owner.submit(conversation, next, "follow up")
-      await until(() => expire !== undefined)
-      assert.equal(sent.length, sentBefore + 1, "the next turn still waits for its own before-point")
-      expire!()
       await until(() => sent.length === sentBefore + 2 && owner.snapshot(conversation)?.requests[1].nativeRun !== undefined)
+      assert.equal(owner.snapshot(conversation)?.requests[1].snapshots?.before, undefined, "the next turn went before its own capture, queued behind the closing read")
       // The next turn runs while the previous closing capture still reads the live files: what the person sends into
       // it waits for that read (the composer queues it), and goes as a steer once the read is fixed.
       const steer = randomUUID(), words = "and keep the old parser"
@@ -414,30 +399,34 @@ try {
       const steeredBefore = steered.length
       await assert.rejects(steerInto(), /finish its pending operation/, "a steer waits while a capture still reads the live files")
       assert.equal(steered.length, steeredBefore, "the agent hears nothing while the read runs")
+      owner.observe({ type: "live-update", id: conversation, update: { kind: "tool", id: randomUUID(), title: "Edit", name: "Edit", status: "in_progress", input: "{}" } })
       writeFileSync(file, "the next agent wrote while the previous closing read was held")
       releaseRead.resolve()
-      // Both reads are fixed: the closing one, and the next turn's own late before-capture queued behind it.
-      await until(() => owner.snapshot(conversation)?.requests[0].snapshots?.after !== undefined && owner.snapshot(conversation)?.requests[1].snapshots?.before !== undefined && /after the turn went/.test(JSON.stringify(owner.snapshot(conversation)?.requests[1].snapshots?.before)))
+      // Both reads are fixed: the closing one, and the next turn's own before-capture queued behind it.
+      const next1 = () => owner.snapshot(conversation)?.requests[1].snapshots?.before
+      await until(() => owner.snapshot(conversation)?.requests[0].snapshots?.after !== undefined && next1()?.kind === "unavailable" && captures.size === 0)
       const receipt = await steerInto()
       assert.equal(receipt.state.kind, "accepted", "once the read is fixed, the steer goes into the running turn")
       assert.equal(steered.at(-1), words)
       const after = owner.snapshot(conversation)?.requests[0].snapshots?.after
       assert.ok(after?.kind === "unavailable" && /next turn/.test(after.reason), "a late closing read cannot publish the next agent's edits as the previous turn's after-point")
+      const before = next1()
+      assert.ok(before?.kind === "unavailable" && /started a tool/.test(before.reason), "nor can the next turn's own capture be its before")
       finish(conversation, "next answer")
       await until(() => owner.snapshot(conversation)?.requests[1].snapshots?.after !== undefined)
     } finally {
       releaseRead.resolve()
-      timer.mock.restore()
       restoreCapture()
     }
-    console.log("PASS: the next before-point deadline still applies; an overlapping closing read is unavailable, while rewind stays blocked")
+    console.log("PASS: the next turn goes beside a wedged closing read; once its agent acts, that read's after-point and its own before are unavailable")
   }
 
-  // Expire the requested checkpoint timer explicitly: elapsed wall time is a diagnostic, not a timer guarantee.
+  // A turn goes at once beside a capture that holds nothing yet; its agent acts before the capture holds the workspace:
+  // one diagnostic, the same as the host's warning, even when telemetry throws; the capture is never the turn's before.
   for (const failure of [false, true]) {
     await owner.stop()
     const timeouts: number[] = []
-    owner = new LiveConversations({ ...dependencies, checkpointWaitMs: 200, checkpointTimedOut: (waitedMs) => {
+    owner = new LiveConversations({ ...dependencies, checkpointTimedOut: (waitedMs) => {
       timeouts.push(waitedMs)
       if (failure) throw new Error("telemetry unavailable")
     } })
@@ -448,17 +437,9 @@ try {
     const holding = new Promise<void>((resolve) => (release = resolve))
     const warned: unknown[] = []
     const unlog = followHostLog((line) => {
-      if (line.scope === "checkpoints" && line.message === "a turn went before its checkpoint held the workspace" && line.fields?.conversation === lateId) warned.push(line.fields.waitedMs)
+      if (line.scope === "checkpoints" && line.message === "a turn's agent used a tool before its checkpoint surely held the workspace" && line.fields?.conversation === lateId) warned.push(line.fields.afterMs)
     })
-    let expire: (() => void) | undefined, capturing = false
-    const delays: number[] = []
-    const schedule = globalThis.setTimeout
-    const timer = mock.method(globalThis, "setTimeout", (callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) => {
-      if (ms !== 200) return schedule(callback, ms, ...args)
-      delays.push(ms)
-      expire = () => callback(...args)
-      return schedule(() => {}, 60_000).unref()
-    })
+    let capturing = false
     const original = snapshots.beginRun.bind(snapshots)
     const beginRun = mock.method(snapshots, "beginRun", async (id: string, folder: string, frozen?: () => void) => {
       capturing = true
@@ -469,39 +450,32 @@ try {
     try {
       const sentBefore: number = sent.length
       owner.submit(lateId, lateRequest, "late checkpoint")
-      await until(() => capturing && expire !== undefined)
-      assert.deepEqual(delays, [200], "the checkpoint requests its configured wait exactly once")
-      assert.equal(sent.length, sentBefore, "a held checkpoint does not dispatch before its deadline fires")
-      assert.deepEqual(timeouts, [], "no timeout diagnostic before the deadline fires")
-      assert.ok(expire)
-      expire()
-      await until(() => sent.length === sentBefore + 1)
-      assert.equal(owner.snapshot(lateId)?.requests[0].snapshots?.before.kind, "unavailable", "the turn went without its checkpoint, and says so")
+      await until(() => capturing && sent.length === sentBefore + 1)
+      assert.equal(owner.snapshot(lateId)?.requests[0].snapshots?.before, undefined, "the message goes while the capture holds nothing")
+      assert.deepEqual(timeouts, [], "no diagnostic while the agent hasn't acted")
+      for (const tool of ["Edit", "Bash"])
+        owner.observe({ type: "live-update", id: lateId, update: { kind: "tool", id: randomUUID(), title: tool, name: tool, status: "in_progress", input: "{}" } })
       const missed = owner.snapshot(lateId)?.requests[0].snapshots?.before
-      assert.ok(missed?.kind === "unavailable")
-      assert.equal(missed.timedOut, true, "the turn can say its checkpoint missed the dispatch deadline")
-      assert.equal(timeouts.length, 1, "one timeout diagnostic per turn, even when telemetry throws")
+      assert.ok(missed?.kind === "unavailable" && missed.timedOut === true, "the turn says at once that it has no checkpoint before it")
+      assert.equal(timeouts.length, 1, "one diagnostic per turn, even when telemetry throws")
       assert.ok(Number.isFinite(timeouts[0]) && timeouts[0]! >= 0, "the diagnostic measures elapsed time")
       assert.deepEqual(timeouts, warned, "telemetry receives the same measured elapsed time as the host warning")
       writeFileSync(file, "the agent wrote before the delayed capture held the workspace")
       release()
-      // Held after the turn went, it may hold the turn's own edits: it never becomes the turn's `before`.
       const reasonOf = () => { const before = owner.snapshot(lateId)?.requests[0].snapshots?.before; return before?.kind === "unavailable" ? before.reason : "" }
-      await until(() => failure ? reasonOf() === "late checkpoint failed" : /after the turn went/.test(reasonOf()))
-      assert.equal(owner.snapshot(lateId)?.requests[0].snapshots?.before.kind, "unavailable", "a late checkpoint is never the turn's before")
+      await until(() => (failure ? reasonOf() === "late checkpoint failed" : /started a tool/.test(reasonOf())) && captures.size === 0)
       const late = owner.snapshot(lateId)?.requests[0].snapshots?.before
       assert.ok(late?.kind === "unavailable")
-      assert.equal(late.timedOut, failure ? undefined : true, "a real capture failure keeps its own reason, while an unsafe late point retains the timeout notice")
+      assert.equal(late.timedOut, failure ? undefined : true, "a real capture failure keeps its own reason, while an unsafe late point retains the notice")
       finish(lateId, "late answer")
       await until(() => owner.snapshot(lateId)?.requests[0].snapshots?.after?.kind === (failure ? "unavailable" : "ready"))
-      await assert.rejects(owner.previewRewind(lateId, lateRequest, "before"), failure ? /late checkpoint failed/ : /no workspace checkpoint at that point: The checkpoint held the workspace .* after the turn went/, "a rewind to before it refuses, and says why")
+      await assert.rejects(owner.previewRewind(lateId, lateRequest, "before"), failure ? /late checkpoint failed/ : /no workspace checkpoint at that point: The agent started a tool before the checkpoint/, "a rewind to before it refuses, and says why")
     } finally {
-      timer.mock.restore()
       unlog()
       beginRun.mock.restore()
       release()
     }
-    console.log(failure ? "PASS: a failed late checkpoint replaces the timeout notice with its actual stored failure reason" : "PASS: a checkpoint held past the deadline lets the turn go; held late, it is never the turn's before, and a rewind to it refuses")
+    console.log(failure ? "PASS: a failed late checkpoint replaces the notice with its actual stored failure reason" : "PASS: a turn goes beside its capture; an agent that acts before the capture holds the workspace leaves no before, and a rewind to it refuses")
   }
 } finally {
   await owner.stop()

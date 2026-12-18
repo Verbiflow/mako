@@ -397,7 +397,7 @@ export interface Dependencies {
   /** `starting`: the harness whose start waits on it, which waits for that harness's own listing alone (`McpRegistry.discover`). */
   mcpSnapshot?(cwd: string, starting?: string): Promise<McpRegistrySnapshot>
   workspaceSnapshots?: WorkspaceSnapshots
-  /** How long a turn waits for its checkpoint to hold the workspace before it goes without (`BEFORE_CHECKPOINT_WAIT_MS`). */
+  /** How long a turn's held writes wait for its checkpoint to hold the workspace, and how long a capture may take before it's slow (`BEFORE_CHECKPOINT_WAIT_MS`). */
   checkpointWaitMs?: number
   /** A checkpoint missed dispatch: bounded diagnostic telemetry, never part of sending. */
   checkpointTimedOut?(waitedMs: number): void
