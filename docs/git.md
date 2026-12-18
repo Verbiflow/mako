@@ -24,6 +24,10 @@ The extended drive spelling used to group project headings stays separate from c
 identity. Cleanup uses native containment in `base/real-folders.ts` and checks physical
 folders before removal. Another drive is always outside.
 
+Windows can report a watch error alone when Git removes a worktree. Mako reads
+HEAD once more and reports any change to every folder using that checkout.
+The next request establishes a new watch without background retries.
+
 The working tree counts uncommitted files. The up arrow counts commits ahead of the branch’s
 upstream and requires an upstream. Branch review counts commits and files from the comparison
 base through the working tree. A clean working tree can have a large branch review, even when

@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { mock } from "node:test"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
+import { localComputerWords } from "@mako/protocol/computer-words"
 import { projectQuery } from "../src/lib/project-query"
 import { completionRow, FOUND_SHOWN, projectRows, RECENT_SHOWN, type ProjectRowsInput } from "../src/lib/open-project-rows"
 import type { FolderBrowse, FoundCheckout, FoundCheckouts } from "@mako/host/contracts/projects"
@@ -754,7 +755,8 @@ console.log("PASS: a folder dropped on the rail opens as a project")
   const html = renderToStaticMarkup(createElement(FirstProject))
   const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")
   assert.match(text, /Open a project to start/)
-  assert.match(text, /Pick a folder you already work in\. Mako finds the ones on this Mac\./)
+  const device = localComputerWords() === "mac" ? "Mac" : "computer"
+  assert.ok(text.includes(`Pick a folder you already work in. Mako finds the ones on this ${device}.`))
   assert.match(text, /Open project…/)
   assert.match(text, /Clone from GitHub…/)
   assert.equal(html.match(/data-first-project-found=/g)?.length, 3, "three found checkouts")
