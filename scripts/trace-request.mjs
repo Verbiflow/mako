@@ -28,11 +28,25 @@ const codes = new Set(`
   repository-boundary selection selected-root target evidence
   stored reused paused account close scope removed suspended revoked aged gap retired refusal older
   order roster invalid write recheck exhausted overtaken capacity pending stamp limit renewed missed
-  ordinary none
+  ordinary none history owner.read owner.delivery owner.access owner.recheck ready returned empty
+  access-unavailable unplaced unlisted thread-unpublished session-unpublished journal-unpublished
+  archived execution-away native-owner path-target path-mode path-loop path-placement path-identity
+  path-generation path-edge grant-changed loaded released idle memory replaced roster-replaced
+  resident cold rechecked retained prior-roster native unknown-view wrong-view record native-changed
+  roster-only page-limit absent single multipart blocks-after-end blocks-before-covered base-before-start
+  base-after-end range detail original part peer project
+  provider link wake goal stream wait connected reconnected cached other thread.send host.live-state
+  host.live-continue-turn host.live-cancel host.live-cancel-request host.live-close host.live-permission
+  host.thread-watched host.move-ready host.move-arrive host.move-depart host.control-remote host.pull-request
+  passing activity sessions heartbeat advertisement running deleted ssh live claim create find boot resume
+  pause renew status delete bad-request unauthorized conflict fenced unsupported-version restarting internal
+  closed quiet stopped duplicate quota transient resume-blocked in-use unset client-left transport
 `.trim().split(/\s+/))
-const labels = ["level", "scope", "service", "op", "route", "stage", "outcome", "reason", "page", "turn", "next", "skipped"]
-const flags = ["complete", "bounded", "sameHead", "revisionChanged", "reused"]
+const labels = ["level", "scope", "service", "op", "route", "stage", "outcome", "reason", "page", "turn", "next",
+  "skipped", "mode", "source"]
+const flags = ["complete", "bounded", "sameHead", "revisionChanged", "reused", "afterFailure"]
 const counts = ["attempt", "status", "ms", "elapsedMs", "pages", "entries", "bytes", "suppressed",
+  "depth", "items", "goneMs", "count", "admitMs", "sendMs", "runtimeMs", "lastSignalAgeMs", "readers", "lagMs",
   "frames", "queueMs", "previousPages", "heads", "earlier", "missed", "renewed", "headsRead",
   "repositories", "files", "withheld", "blobs", "reused", "ineligible", "duplicates", "overLimit"]
 const timestamp = z.union([z.number().int(), z.iso.datetime({ offset: true }).transform(Date.parse)])

@@ -94,7 +94,7 @@ test("a withheld fork, withdrawn native grant and invalid path keep the same ext
   for (let i = 0; i < 300; i++) await assert.rejects(f.read(head, privateText), { message: PEER_REFUSALS.sharing })
   assert.equal(f.lines.length, 1)
   assert.equal(f.lines[0]?.reason, "thread-unpublished")
-  assert.equal(f.lines[0]?.correlationId, null)
+  assert.equal(f.lines[0]?.correlationId, undefined)
   f.threads.add(f.thread)
   await f.read(head)
   assert.equal(f.lines.at(-1)?.afterFailure, true)
@@ -110,7 +110,7 @@ test("a withheld fork, withdrawn native grant and invalid path keep the same ext
   }, true, randomUUID() + "\n")
   assert.equal(f.lines.at(-1)?.stage, "owner.recheck")
   assert.equal(f.lines.at(-1)?.reason, "native-owner")
-  assert.equal(f.lines.at(-1)?.correlationId, null)
+  assert.equal(f.lines.at(-1)?.correlationId, undefined)
 })
 
 test("replaced views, invalid cursors and expired parts stay distinguishable and bounded", async t => {

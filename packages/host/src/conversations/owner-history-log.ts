@@ -1,4 +1,4 @@
-import { GATEWAY_CLIENT, hostClient, hostCorrelation } from "../base/host-client.js"
+import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
 import { hostLog, hostLogKept } from "../base/host-log.js"
 import type { HistoryCursorError } from "../contracts/history-pages.js"
 import type { LiveHistoryRead } from "../contracts/live-history.js"
@@ -35,7 +35,6 @@ interface Samples {
   suppressed: number
 }
 const samples = new WeakMap<Owner, Samples>()
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 export function historyReading(owner: Owner, input: LiveHistoryRead, started: number, reading: Reading) {
   if (!hostLogKept()) return
@@ -72,10 +71,8 @@ export function historyReading(owner: Owner, input: LiveHistoryRead, started: nu
     bucket.failures++
     bucket.failed.add(lane)
   }
-  const correlation = hostCorrelation()
-  // null prevents hostLog from supplying an unchecked inbound correlation.
   hostLog("history", "owner history", {
-    op: "host.live-read", correlationId: correlation?.length === 36 && UUID.test(correlation) ? correlation : null,
+    op: "host.live-read",
     route, page, mode, depth, stage: reading.stage, outcome: reading.outcome, reason: reading.reason,
     source: reading.source, items: reading.items, goneMs: reading.goneMs, elapsedMs: Math.round(now - started),
     ...recovered && { afterFailure: true },
