@@ -2,9 +2,11 @@
  * "Send now" on a queued message while a turn its harness started by itself runs a long command: the real Claude Code
  * in a sealed home against the scripted model (no account; nothing leaves this machine). Its first turn backgrounds a
  * short command and ends; when the command ends Claude Code wakes by itself and runs a 20 s command, a turn with no
- * Mako message of its own. A message queued then and sent now must reach the model long before the command ends.
- * Before, the window found no Mako turn to steer, said in red that the message stayed queued, and sent nothing
- * (2026-11-30). As the window decides: the running message's ID, or `HARNESS_TURN` when the harness runs its own turn.
+ * Mako message of its own. A message queued then and sent now goes into that turn: taken at once, and heard at the
+ * model's next step, with the command's own output, which runs to its end. Before, the window found no Mako turn to
+ * steer, said in red that the message stayed queued, and sent nothing (2026-11-30); then Mako stopped the turn for it,
+ * killing the command. As the window decides: the running message's ID, or `HARNESS_TURN` when the harness runs its
+ * own turn.
  *
  *   npx tsx --tsconfig tsconfig.scripts.json scripts/test-steer-harness-turn.ts
  */
@@ -33,12 +35,16 @@ let longStarted: number | undefined
 let heardSteer: number | undefined
 let makoStarted: number | undefined
 let heardMako: number | undefined
+/** Whether the request that carried each steer carried its command's output too: the command ran to its end. */
+let steerWithOutput = false
+let makoWithOutput = false
 /** Requests heard since the background command started: the first is its own result, any after it the wake. */
 let afterBackground = 0
 const model = await scriptedModel({
   reply: (heard): ScriptedReply => {
     // The second part: a Mako turn of its own, steered during its long command.
     if (heard.includes("QUEUED-MAKO")) {
+      if (heardMako === undefined) makoWithOutput = heard.includes("long-done")
       heardMako ??= Date.now()
       return { text: "Steered again." }
     }
@@ -48,6 +54,7 @@ const model = await scriptedModel({
       return { text: "Running another long command.", call: { id: "call_mako_long", name: "Bash", arguments: { command: `sleep ${LONG_S}; echo long-done` } } }
     }
     if (heard.includes("QUEUED-STEER")) {
+      if (heardSteer === undefined) steerWithOutput = heard.includes("long-done")
       heardSteer ??= Date.now()
       return { text: "Steered." }
     }
@@ -97,11 +104,14 @@ try {
     const sent = Date.now()
     const result = Result.parse(await call("mako:live-action", id, { kind: "steer-queued", id: randomUUID(), requestId: running?.id ?? HARNESS_TURN, queuedRequestId: queuedId, text: queued!.text, attachments: queued!.attachments ?? [] }))
     assert.equal(result.state.kind, "accepted", `send now is taken: ${result.state.reason ?? ""}`)
+    const taken = (Date.now() - sent) / 1000
+    assert.ok(taken < 5, `taken ${taken.toFixed(1)} s after send now, not when the command ended`)
     for (const deadline = Date.now() + 60_000; heardSteer === undefined; await new Promise((resolve) => setTimeout(resolve, 200)))
       assert.ok(Date.now() < deadline, "the model hears the message")
     const after = (heardSteer - sent) / 1000
-    assert.ok(after < LONG_S - 5, `the model heard it ${after.toFixed(1)} s after send now, not when the ${LONG_S} s command ended`)
-    console.log(`PASS: send now during the harness's own turn reached the model ${after.toFixed(1)} s later, its ${LONG_S} s command stopped for it`)
+    assert.ok(steerWithOutput, "the model heard it at its next step, with the command's output: the command ran to its end")
+    assert.equal(Snapshot.parse(await call("mako:live-snapshot", id)).requests.find((request) => request.id === queuedId)?.status, "canceled", "it went into the turn, not as a message of its own")
+    console.log(`PASS: send now during the harness's own turn was taken in ${taken.toFixed(1)} s and heard ${after.toFixed(1)} s later, at the next step, its ${LONG_S} s command left to finish`)
 
     // The same during a Mako turn's long command, as it always went.
     for (const deadline = Date.now() + 60_000; Snapshot.parse(await call("mako:live-snapshot", id)).session.status === "running"; await new Promise((resolve) => setTimeout(resolve, 250)))
@@ -117,13 +127,17 @@ try {
     const waiting = snapshot.requests.find((request) => request.id === again)
     assert.ok(turn && waiting?.status === "queued", "a Mako turn runs, and the message queues behind it")
     const steeredAt = Date.now()
-    const taken = Result.parse(await call("mako:live-action", id, { kind: "steer-queued", id: randomUUID(), requestId: turn.id, queuedRequestId: again, text: waiting.text, attachments: waiting.attachments ?? [] }))
-    assert.equal(taken.state.kind, "accepted", `send now during a Mako turn is taken: ${taken.state.reason ?? ""}`)
+    const steered = Result.parse(await call("mako:live-action", id, { kind: "steer-queued", id: randomUUID(), requestId: turn.id, queuedRequestId: again, text: waiting.text, attachments: waiting.attachments ?? [] }))
+    assert.equal(steered.state.kind, "accepted", `send now during a Mako turn is taken: ${steered.state.reason ?? ""}`)
+    const accepted = (Date.now() - steeredAt) / 1000
+    assert.ok(accepted < 5, `taken ${accepted.toFixed(1)} s after send now`)
     for (const deadline = Date.now() + 60_000; heardMako === undefined; await new Promise((resolve) => setTimeout(resolve, 200)))
       assert.ok(Date.now() < deadline, "the model hears the second message")
     const second = (heardMako - steeredAt) / 1000
-    assert.ok(second < LONG_S - 5, `heard ${second.toFixed(1)} s after send now during a Mako turn's long command`)
-    console.log(`PASS: send now during a Mako turn's ${LONG_S} s command reached the model ${second.toFixed(1)} s later`)
+    assert.ok(makoWithOutput, "heard at the next step, with the command's output")
+    const settled = Snapshot.parse(await call("mako:live-snapshot", id))
+    assert.equal(settled.requests.find((request) => request.id === turn.id)?.interruption, undefined, "the Mako turn wasn't stopped for it")
+    console.log(`PASS: send now during a Mako turn's ${LONG_S} s command was taken in ${accepted.toFixed(1)} s and heard ${second.toFixed(1)} s later, at the next step`)
   } finally {
     host.child.kill("SIGTERM")
     await new Promise((resolve) => setTimeout(resolve, 1500))

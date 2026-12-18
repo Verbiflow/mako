@@ -98,15 +98,16 @@ export function savedSessionPlaceholder({
 
 /**
  * The empty composer's promise while a turn runs. It names the Enter action
- * first and the modifier second, so the words on screen never contradict the
- * key that sends.
+ * first and the modifiers second, so the words on screen never contradict the
+ * key that sends. ⌥↩ stops the turn and starts the next with the message, on
+ * every harness.
  */
 export function composerRunningPlaceholder(
   harness: string,
   enter: ComposerEnterAction,
   canSteer: boolean
 ): string {
-  if (enter === "steer") return `Steer ${harness} · ⌘↩ queues`
-  if (canSteer) return `Queue for ${harness} · ⌘↩ steers`
-  return `Queue for ${harness}`
+  if (enter === "steer") return `Steer ${harness} · ⌘↩ queues · ⌥↩ interrupts`
+  if (canSteer) return `Queue for ${harness} · ⌘↩ steers · ⌥↩ interrupts`
+  return `Queue for ${harness} · ⌥↩ interrupts`
 }

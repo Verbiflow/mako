@@ -70,7 +70,7 @@ import { bareCommand } from "@mako/sessions/tool-identity"
 import { questionWaiting, requestWaiting, type Waiting } from "@mako/protocol/attention"
 import { askedWaiting } from "../contracts/agent-asks.js"
 import type { SessionSettings } from "@mako/sessions/settings"
-import { resumes, steerHeard, sameNativeSource, type ModelTraceCapability, type VerifiedSignIn } from "../harnesses/index.js"
+import { resumes, sameNativeSource, type ModelTraceCapability, type VerifiedSignIn } from "../harnesses/index.js"
 import { LiveAccounts } from "./live-accounts.js"
 import { LiveCompactions } from "./live-compactions.js"
 import { LiveActions, type SteerInput, type SteerSender } from "./live-actions.js"
@@ -201,6 +201,14 @@ function withPlanReturn(previous: LiveSessionState, next: LiveSessionState): Liv
   return kept
 }
 
+/**
+ * How long Stop waits for a harness to end its turn before Mako ends it: the turn reads as stopped, the binding's
+ * process is closed and the queue goes on, its next message opening the session again. A harness's own Stop answers in
+ * well under a second (`scripts/probe-steer-semantics.ts`); one that doesn't (Codex waiting on a turn's end it never
+ * reports) held every queued message behind it with no limit.
+ */
+export const STOP_DEADLINE_MS = 10_000
+
 /** A conversation read cold for a search, or why it isn't (`LiveConversations.coldSearch`). */
 export type ColdSearch = { journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | { refused: ColdRefusal }
 
@@ -213,8 +221,6 @@ interface PendingStop {
 export class LiveConversations {
   private readonly cancelling = new WeakMap<Resident, PendingStop>()
   private readonly stops = new Map<string, { requestId: string; result: Promise<boolean> }>()
-  /** The steers whose words `steerByRestart` is sending as a message of their own, under their receipt's ID. */
-  private readonly restarting = new Set<string>()
   /** By conversation: when the last message that arrived for it is admitted or refused (`admitInOrder`). */
   private readonly arrivals = new Map<string, Promise<void>>()
   private settleTimer?: ReturnType<typeof setTimeout>
@@ -477,7 +483,7 @@ export class LiveConversations {
       },
       steer: (id, input) => this.act(id, input, "native"),
     })
-    this.actions = new LiveActions(access, (id, running, input) => this.steerByRestart(id, running, input), () => this.compactions, (id, queued, stop) => this.steerHarnessTurn(id, queued, stop))
+    this.actions = new LiveActions(access, (id, running, input) => this.steerByRestart(id, running, input), () => this.compactions, (id, queued) => this.steerHarnessTurn(id, queued))
     this.transfers = new LiveTransfers(access)
     this.compactions = new LiveCompactions(access, {
       compact: (id, action, recovery) => this.actions.submit(id, { kind: "compact", id: action }, "native", recovery),
@@ -907,12 +913,12 @@ export class LiveConversations {
   }
 
   /**
-   * How this conversation's harness takes a message into its running turn: when its agent hears one (`steerHeard`),
+   * How this conversation's harness takes a message into its running turn: when its agent hears one (`SteerCapability.hears`),
    * and whether it answers every steer it holds once that turn ends. Undefined where it takes none.
    */
   steering(id: string): { hears: string; answersOnEnd: boolean } | undefined {
     const steering = this.records.get(id)?.driver?.steering
-    return steering?.kind === "supported" ? { hears: steerHeard(steering), answersOnEnd: steering.answersOnEnd === true } : undefined
+    return steering?.kind === "supported" ? { hears: steering.hears, answersOnEnd: steering.answersOnEnd === true } : undefined
   }
 
   /** What the agent said at the end of a request's turn, and how the request ended; undefined for one not in memory. */
@@ -1429,7 +1435,7 @@ export class LiveConversations {
       return existing
     }
     // A message is taken once under its ID, as a steer into a turn or as a message of its own (`steerTo` in the window).
-    if (!this.restarting.has(requestId) && conversationControl(resident).actions?.some((action) => action.input.id === requestId && action.state.kind !== "not-accepted"))
+    if (conversationControl(resident).actions?.some((action) => action.input.id === requestId && action.state.kind !== "not-accepted"))
       throw new AdmissionRefusedError("This message already went into the running turn.")
     this.moves.assertAdmits(resident)
     if (this.transfers.pending(resident))
@@ -2622,35 +2628,23 @@ export class LiveConversations {
   }
 
   /**
-   * A person's steer sent by stopping the running turn (`SteerLanding`): its words go as the next message, ahead of
-   * what was queued, and the stop reads as `steered`, so that message tells the agent what the stopped turn left
-   * (`pendingInterruption`). A queued message steered goes as itself, from wherever the steer's receipt had put it.
+   * The person's "interrupt and send" (`LiveActionInput.interrupt`): the running turn stops and the words go as the next
+   * message, ahead of what was queued, and the stop reads as `steered`, so that message tells the agent what the
+   * stopped turn left (`pendingInterruption`).
    */
-  private steerByRestart(id: string, running: string, input: SteerInput): SteerInput {
-    let retained = input
-    const own = input.kind === "steer-queued" ? input.queuedRequestId : input.id
-    if (input.kind === "steer") {
-      // Its receipt may already be the steer's, as one unconfirmed in time is: these words are that steer's own.
-      this.restarting.add(input.id)
-      try {
-        const request = this.submit(id, input.id, input.text, input.attachments, undefined, undefined, input.displayText)
-        retained = { ...input, text: request.text, displayText: request.displayText, attachments: request.attachments }
-      } finally {
-        this.restarting.delete(input.id)
-      }
-    }
-    this.stopFor(id, running, own, "steer")
-    return retained
+  private steerByRestart(id: string, running: string, input: Extract<SteerInput, { kind: "steer" }>): SteerInput {
+    const request = this.submit(id, input.id, input.text, input.attachments, undefined, undefined, input.displayText)
+    this.stopFor(id, running, input.id, "steer")
+    return { ...input, text: request.text, displayText: request.displayText, attachments: request.attachments }
   }
 
   /**
-   * "Send now" on a queued message while a turn its harness started by itself runs (`HARNESS_TURN`): the message goes
-   * first in line, held or not. `stop`: the turn is stopped for it and it goes at once, as a steer that restarts stops a
-   * Mako turn; otherwise it goes the moment the turn ends, by itself. Before, the window found no Mako turn to steer
-   * and said the message stayed queued, in red, for the person to press again (2026-11-30, Claude Code woken by a
-   * background command's end).
+   * "Send now" on a queued message while a turn its harness started by itself runs (`HARNESS_TURN`) with no run to
+   * steer: the message goes first in line, held or not, the moment the turn ends, by itself. Before, the window found no
+   * Mako turn to steer and said the message stayed queued, in red, for the person to press again (2026-11-30, Claude
+   * Code woken by a background command's end).
    */
-  private steerHarnessTurn(id: string, queued: string, stop: boolean): void {
+  private steerHarnessTurn(id: string, queued: string): void {
     const resident = this.records.require(id)
     const requests = resident.snapshot.requests.map((request) => request.id === queued ? { ...request, status: "queued" as const, pause: undefined } : request)
     const own = requests.find((request) => request.id === queued)
@@ -2658,10 +2652,6 @@ export class LiveConversations {
     const ahead = rest.findIndex((request) => request.status === "queued" || request.status === "held")
     resident.snapshot = { ...resident.snapshot, requests: own && ahead !== -1 ? [...rest.slice(0, ahead), own, ...rest.slice(ahead)] : requests }
     this.flush(resident)
-    if (!stop) return
-    void this.cancelDriver(resident, "steer").then(
-      () => this.sendAfterStop(id),
-      (error) => hostWarn("live", "the harness's own turn couldn't be stopped for a queued message; it goes when the turn ends", { conversation: id, error: errorMessage({ error }) }))
   }
 
   /**
@@ -3286,6 +3276,7 @@ export class LiveConversations {
       this.restarts.handed(resident.snapshot)
     } finally {
       this.noteWork(resident)
+      this.actions.changed(resident)
     }
   }
 
@@ -3431,9 +3422,9 @@ export class LiveConversations {
    * interrupted is never left unexplained: the person's Stop, a handoff, a goal at its budget, or a conversation
    * Mako can't save.
    */
-  private stopProvider(resident: Resident, why: ProviderStop, error?: string): Promise<void> {
+  private async stopProvider(resident: Resident, why: ProviderStop, error?: string): Promise<void> {
     const driver = resident.driver
-    if (!driver) return Promise.resolve()
+    if (!driver) return
     const id = resident.snapshot.session.id
     const request = this.activeRequest(id)
     const fields = {
@@ -3445,7 +3436,26 @@ export class LiveConversations {
     }
     if (why === "not-saved") hostWarn("live", "Mako stops the provider's turn", fields)
     else hostLog("live", "Mako stops the provider's turn", fields)
-    return stagedCall(id, "driver.cancel", () => driver.cancel(conversationControl(resident).activeBindingId))
+    const bindingId = conversationControl(resident).activeBindingId
+    const cancel = stagedCall(id, "driver.cancel", () => driver.cancel(bindingId))
+    const deadlineMs = this.dependencies.stopDeadlineMs ?? STOP_DEADLINE_MS
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), deadlineMs) })
+    try {
+      if (await Promise.race([cancel, late]) !== "late") return
+    } finally {
+      clearTimeout(timer)
+    }
+    // What the harness answers later finds its turn ended and its process let go.
+    cancel.catch(() => {})
+    if (resident.driver !== driver || this.records.isReleased(resident)) return
+    hostWarn("live", "the provider didn't end its turn within Stop's deadline; Mako ends it and closes its process", { ...fields, deadlineMs })
+    const session = resident.connections.get(bindingId)?.session ?? resident.snapshot.session
+    // Fenced first: anything the process still says of this binding is no longer the conversation's.
+    resident.bindingGenerations.set(bindingId, (resident.bindingGenerations.get(bindingId) ?? 0) + 1)
+    // As the harness would say it had its process ended: the turn settles stopped, the process is closed
+    // (`releaseExited`), and the next message opens the session again.
+    this.events.observe({ type: "live-session", session: { ...session, id: bindingId, status: "ready", connection: "disconnected", lastStop: "interrupted", error: undefined, failureEvidence: undefined } })
   }
 
   /**

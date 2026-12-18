@@ -175,31 +175,14 @@ export type NativeFork =
  * when its turn ends, so a turn that ends, even stopped or failed, leaves no
  * steer whose fate is unknown: its answer is on its way. `hears`: when the
  * agent hears a steer it took, as another agent reads it in `agents_send`'s
- * result ("hears it …"), seen on a real run of the harness. `landing`: how
- * the person's message reaches the agent within `STEER_LANDS_MS`.
+ * result ("hears it …"), seen on a real run of the harness. Every steer, the person's and an agent's, goes through
+ * `steer`, which answers `accepted` only once the harness has taken the message and `not-accepted` when it refused it;
+ * the running command and any open approval are left as they are. Stopping the turn for a message is the person's
+ * explicit "interrupt and send" (`LiveActionInput.interrupt`), never a harness's default.
  */
 export type SteerCapability =
-  | { kind: "supported"; lands: LiveSteering; landing?: SteerLanding; answersOnEnd?: true; hears: string; via: string; steer(id: string, input: ProviderSteerInput): Promise<ProviderSteerResult> }
+  | { kind: "supported"; lands: LiveSteering; answersOnEnd?: true; hears: string; via: string; steer(id: string, input: ProviderSteerInput): Promise<ProviderSteerResult> }
   | DriverAbsent
-
-/**
- * How a message the person sends into a running turn reaches the agent at once, picked per harness from the latency
- * `scripts/probe-steer-semantics.ts` measures on it. `native` (the default): its own steer is heard at once.
- * `confirm`: its own steer is heard at once unless the agent is in a step it holds steers through, and the harness
- * says which by confirming delivery; one it hasn't confirmed within `STEER_LANDS_MS` is sent as a `restart`.
- * `restart`: its own steer waits for the running command to return, so Mako stops the turn and sends the message as
- * the next one, telling the agent what the stopped turn left (`steered`). An agent's own steer (`agents_send`) and a
- * question's answer always go natively.
- */
-export type SteerLanding = "native" | "confirm" | "restart"
-
-/** How long a person's steer may wait for a `confirm` harness to confirm it before the turn is restarted for it. */
-export const STEER_LANDS_MS = 1_000
-
-/** When an agent hears a steer its harness took, as its declaration says. */
-export function steerHeard(steering: Extract<SteerCapability, { kind: "supported" }>): string {
-  return steering.hears
-}
 
 /**
  * How the agent asks the user a question. `request`: a blocking native
@@ -715,6 +698,7 @@ export type AdmittedLiveDriver = Omit<ProviderLiveDriver, "start"> & {
 
 export interface ProviderSteerInput {
   id: string
+  /** The run the steer is for: its `nativeRunId`, or `HARNESS_TURN` for a turn the harness started itself and named no run. */
   expectedRunId: string
   text: string
   /** What Mako shows for the message, where it differs from `text` (a question's reply); its stream keeps both. */

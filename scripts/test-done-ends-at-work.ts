@@ -62,7 +62,7 @@ const driver: ProviderLiveDriver = {
     if (options.emit) emits.set(session.id, options.emit)
     return session
   },
-  steering: { kind: "supported", hears: "at its next step", lands: "interrupt", landing: "native", via: "Injected driver fixture", steer: async () => ({ kind: "accepted" }) },
+  steering: { kind: "supported", hears: "at its next step", lands: "interrupt", via: "Injected driver fixture", steer: async () => ({ kind: "accepted" }) },
   async prompt(binding, _text, _attachments, _settings, dispatch) {
     dispatch.report({ kind: "submitted", source: "transport-call" })
     const session = sessions.get(binding)!

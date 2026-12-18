@@ -47,7 +47,7 @@ import type {
 } from "@/lib/types"
 import { activeIs, updateLive } from "@/state/acp-live"
 import { modeSettled, refusedNarrowing, switchLiveMode } from "@/state/live-mode"
-import { sendTo, steerTo } from "@/state/acp-queue"
+import { sendTo, steerTo, takesSteer } from "@/state/acp-queue"
 import {
   beginStart,
   failStart,
@@ -147,8 +147,10 @@ function keepTitle(key: string, title: string): void {
 }
 
 export const acp = {
+  /** Whether a message can go into the active turn now: running, or starting, when the host gives it to the run. */
   canSteer(): boolean {
-    return acp.steers() && activeLiveAcp(acpStore.get())?.session.status === "running"
+    const live = activeLiveAcp(acpStore.get())
+    return acp.steers() && Boolean(live && takesSteer(live))
   },
 
   /** Whether the active live session's harness takes a message into a running turn, running now or not. */
@@ -193,6 +195,13 @@ export const acp = {
     const live = activeLiveAcp(acpStore.get())
     if (!live) return false
     return steerTo(live.key, text, attachments, requestId)
+  },
+
+  /** The person's "interrupt and send": the running turn stops and these words start the next one. */
+  async interruptWith(text: string, attachments: PromptAttachment[] = []): Promise<boolean> {
+    const live = activeLiveAcp(acpStore.get())
+    if (!live) return false
+    return steerTo(live.key, text, attachments, undefined, true)
   },
 
   async compact(requestId?: string): Promise<boolean> {

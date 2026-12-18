@@ -206,7 +206,7 @@ const receipt = steering.steer("sdk-fixture", {
 })
 const steered = await input?.next()
 assert.ok(steered && !steered.done)
-assert.equal(steered.value.priority, "now")
+assert.equal(steered.value.priority, "next", "read at the next step: the running command and an open approval stay as they are")
 output.send(steered.value)
 assert.deepEqual(await receipt, { kind: "accepted" })
 // Claude Code 2.1.283 reports each command's progress by Mako's uuid, before any echo.

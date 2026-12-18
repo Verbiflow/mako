@@ -3,7 +3,7 @@ import { GIT_CONFLICT_CONTEXT } from "@/lib/git-conflict-context"
 import { enterWaitsQuietly, openingHeldNotice, sendWaitingWords, sendWaitsForFreshRead } from "@/lib/opening-send"
 import { addressApex, apexAddresseeStore, apexesStore, pickedApex, unaddressApex, useApexAddressee, useApexes } from "@/state/apexes"
 import { ApexAddresseeNote, ApexRouteNote } from "@/components/apexes/apex-addressee"
-import { remoteDestination, sendTo, type QueueTarget } from "@/state/acp-queue"
+import { remoteDestination, sendTo, takesSteer, type QueueTarget } from "@/state/acp-queue"
 import { keepRoutedSend } from "@/state/routing"
 import { ChildComposerNote } from "@/components/stage/child-view"
 import { useApexStop } from "@/components/composer/stop-apex"
@@ -156,6 +156,9 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { useRestorePlans } from "@/state/restore-plan"
 import { descriptorFor } from "@/state/descriptors"
 import { XIcon, Maximize2Icon, Minimize2Icon } from "lucide-react"
+
+/** How a message goes while a turn runs: into it (`steer`), after it (`followUp`), or by stopping it (`interrupt`). */
+type SendMode = "steer" | "followUp" | "interrupt"
 
 type ComposerTextEvent = CustomEvent<string>
 type ComposerDraftEvent = CustomEvent<{
@@ -808,7 +811,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
      * `deliver` takes the message instead of the routing below; false keeps the draft. `addressee`
      * sends it from the Apex's conversation straight to that Fin, which was handed nothing yet.
      */
-    async (mode?: "steer" | "followUp", deliver?: (message: string, files: PromptAttachment[]) => Promise<boolean>, addressee?: { conversation: string; to: Addressee }, pick?: PickGuard) => {
+    async (mode?: SendMode, deliver?: (message: string, files: PromptAttachment[]) => Promise<boolean>, addressee?: { conversation: string; to: Addressee }, pick?: PickGuard) => {
       if (addressee) {
         const request = crypto.randomUUID()
         deliver = async (message, files) => Boolean(await sendDirect(addressee.conversation, addressee.to, request, message, files))
@@ -1057,11 +1060,9 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
               )
             }
           } else {
-            if (
-              mode === "steer" &&
-              liveSession?.status === "running" &&
-              acp.canSteer()
-            ) {
+            if (mode === "interrupt") {
+              ok = await acp.interruptWith(full, acpAttachments)
+            } else if (mode === "steer" && acp.canSteer()) {
               ok = await acp.steer(full, acpAttachments)
             } else {
               ok = await acp.send(full, acpAttachments)
@@ -1154,7 +1155,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
    * sends it into the running turn now, as the row's ↑ does. One that left the queue meanwhile goes as a new message,
    * as the line over the field says; one another device changed first takes these words over its own.
    */
-  const saveEdit = useCallback(async (mode?: "steer" | "followUp") => {
+  const saveEdit = useCallback(async (mode?: Exclude<SendMode, "interrupt">) => {
     const edit = queuedEditOf(ownDraftKey)
     if (!edit) return
     const standing = editStanding(edit)
@@ -1185,7 +1186,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
   }, [ownDraftKey, submitDraft])
 
   const planDecision = usePlanDecision()
-  const submit = useCallback(async (mode?: "steer" | "followUp", pick?: PickGuard) => {
+  const submit = useCallback(async (mode?: SendMode, pick?: PickGuard) => {
     if (preparingSends.current.has(draftKey)) return
     preparingSends.current.add(draftKey)
     try {
@@ -1194,7 +1195,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
         return
       }
       if (queuedEditOf(ownDraftKey)) {
-        await saveEdit(mode)
+        await saveEdit(mode === "interrupt" ? undefined : mode)
         return
       }
       // Addressed to an Apex: it goes to that Apex's conversation as the person's, and the Apex opens.
@@ -1451,7 +1452,8 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       // The send button turns while the conversation loads; Enter adds no notice of its own.
       if (enterWaitsQuietly(held)) return
       const modified = event.metaKey || event.ctrlKey
-      void submit(modified !== steerOnEnter ? "steer" : undefined)
+      // ⌥↩ is the person's "interrupt and send": the turn stops and these words start the next one.
+      void submit(event.altKey && turnRunning ? "interrupt" : modified !== steerOnEnter ? "steer" : undefined)
     }
     if (event.key === "Escape" && turnRunning) {
       event.preventDefault()
@@ -1508,9 +1510,11 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
       )
     )
   })
-  const liveWorking = useAcp(
-    (state) => activeLiveAcp(state)?.session.status === "running"
-  )
+  // Running, or starting: a steer sent while the turn starts goes to its run once it does (`takesSteer`).
+  const liveWorking = useAcp((state) => {
+    const live = activeLiveAcp(state)
+    return Boolean(live && takesSteer(live))
+  })
   const canSteer = supportsSteering && liveWorking
   const stopping = useAcp((state) => stopLabel(activeLiveAcp(state)))
   const liveThreadPath = useAcp((state) => activeAcp(state)?.threadPath)

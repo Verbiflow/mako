@@ -64,7 +64,6 @@ export { CloudSignInSync, installCloudSignIns, type CloudSignInStore } from "./c
 export { MachineAccounts } from "./machine-accounts.js"
 export type { CloudSignInPlace } from "./cloud-sign-in.js"
 export { resolveHarnessTuning } from "./harness-models.js"
-export { steerHeard, STEER_LANDS_MS } from "./live-driver.js"
 export type { AdmittedLiveDriver, AskedSuggestion, ConversationTools, DriverGoalCommand, DriverSideQuestion, GoalDelivery, GoalsCapability, ModelTraceCapability, PromptSuggestionsCapability, ProviderLiveDriver, ReviewCapability, ReviewStart, SideQuestionsCapability } from "./live-driver.js"
 export type { RecordedTurns } from "./model-trace.js"
 /** Picking a turn and finishing its trace, loaded when a trace is asked for rather than at every start. */
