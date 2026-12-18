@@ -6,7 +6,7 @@ import type { SessionPublication } from "../threads/index.js"
 import { publishedWork } from "./fin-window.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import { HISTORY_VIEW_EXPIRED, type LiveHistoryAddress, type LiveHistoryRead, type LiveHistoryChunk, type LiveHistoryCursor } from "../contracts/live-history.js"
-import { HistoryCursorError, HistoryRecords, HistoryVersions, arrayBlocks, historyCapture, historyPage, historyRange, isPartial, type FinGrant, type HistoryBlocks, type HistoryRequest, type HistoryValue } from "../contracts/history-pages.js"
+import { HISTORY_READ_EXPIRED, HistoryCursorError, HistoryRecords, HistoryVersions, arrayBlocks, historyCapture, historyPage, historyRange, isPartial, type FinGrant, type HistoryBlocks, type HistoryRequest, type HistoryValue } from "../contracts/history-pages.js"
 import type { ColdJournal } from "./live-journal.js"
 import { nativeHistoryRevision } from "./native-history.js"
 import { coveredAttachments, cutOffRequests, IMAGE_ROWS, mergedBaseSteps } from "./stream-merging.js"
@@ -15,12 +15,13 @@ import { ContentWeights } from "../contracts/residency.js"
 import type { Entry } from "@mako/sessions/entries"
 import { readOriginal, readStreamOriginal, type EntryOriginal } from "@mako/sessions/record-original"
 import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
-import { hostLog } from "../base/host-log.js"
+import { historyReading, type HistorySource, type ViewLoss } from "./owner-history-log.js"
 import { retainedPreview, toolImages } from "./tool-images.js"
 import { pagedOf, pagedWeight } from "./paged-entries.js"
 
 /** A conversation's newest views: the one its windows hold, and ones a read still in flight names. */
 const VIEWS_PER_CONVERSATION = 4
+const NATIVE_CHANGED = "The native history changed since this capture. Open the current conversation before loading earlier messages."
 /** What views keep alive beyond what memory holds of their conversations anyway. */
 const VIEW_BYTES = 128 * 1024 * 1024
 /** How long a read may go without weighing the views again; a capture always does. */
@@ -137,7 +138,7 @@ export class LiveHistoryReader {
   private readonly held?: (id: string) => LiveSnapshot | undefined
   /** The last cold view of conversation `id`'s journal file `key` was let go (`JournalReclaims.released`). */
   private readonly coldReleased?: (key: string, id: string) => void
-  private readonly gone = new Map<string, { id: string; why: string; at: number }>()
+  private readonly gone = new Map<string, { why: ViewLoss; at: number }>()
   private pruned = 0
   /** A weighing of the views a capture asked for, still to run (`pruneSoon`). */
   private pruneDue?: ReturnType<typeof setImmediate>
@@ -170,7 +171,7 @@ export class LiveHistoryReader {
    * written, and a window reading one reads the conversation again, from memory.
    */
   loaded(id: string): void {
-    for (const [token, view] of Array.from(this.views)) if (view.id === id && view.cold) this.letGo(token, view, "its conversation was read in")
+    for (const [token, view] of Array.from(this.views)) if (view.id === id && view.cold) this.letGo(token, view, "loaded")
   }
 
   /** Whether a cold view holds journal file `key`, which isn't compacted meanwhile (`JournalReclaims`). */
@@ -209,7 +210,7 @@ export class LiveHistoryReader {
 
   /** Conversation `id` was let go: its views go with it, and a window reading one reads the conversation again. */
   released(id: string): void {
-    for (const [token, view] of Array.from(this.views)) if (view.id === id) this.letGo(token, view, "its conversation was let go")
+    for (const [token, view] of Array.from(this.views)) if (view.id === id) this.letGo(token, view, "released")
   }
 
   /** The captures this reader holds of conversation `id`, newest last: what its views keep alive, for a diagnostic. */
@@ -253,7 +254,9 @@ export class LiveHistoryReader {
       if (!sameRoster(view.snapshot, snapshot)) {
         // A second reader can still ask with the previous token. Keep its cursors valid, but only
         // the new token can confirm this roster. All readers share one pinned history and journal.
-        view.prior = [token, ...view.prior ?? []].slice(0, VIEWS_PER_CONVERSATION - 1)
+        const aliases = [token, ...view.prior ?? []]
+        if (aliases.length === VIEWS_PER_CONVERSATION) this.rememberLoss(aliases.pop()!, "roster-replaced")
+        view.prior = aliases
         this.views.delete(token)
         token = randomUUID()
         view.snapshot = { ...view.snapshot, nativeAgents: snapshot.nativeAgents, fins: snapshot.fins, children: snapshot.children }
@@ -267,9 +270,22 @@ export class LiveHistoryReader {
   }
 
   async read(id: string, input: LiveHistoryRead, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, offer?: OutputOffer, published?: SessionPublication, grant?: FinGrant): Promise<LiveHistoryChunk> {
+    const remote = hostClient().startsWith(GATEWAY_CLIENT)
+    const started = performance.now()
+    const path: HistorySource = {}
     try {
-      const { frame, value } = await this.records.read(id, input, hostClient().startsWith(GATEWAY_CLIENT),
-        request => this.readValue(id, request, snapshot, coldOpen, published), grant)
+      const { frame, value } = await this.records.read(id, input, remote,
+        request => this.readValue(id, request, snapshot, coldOpen, published, path), grant)
+      if (remote && input.kind !== "part") {
+        const page = value && "blocks" in value ? value : undefined
+        const empty = !frame.data.length || value === null
+        historyReading(this, input, started, {
+          stage: "owner.read", source: path.source, outcome: empty ? "empty" : "ready",
+          reason: !frame.data.length ? "page-limit" : value === null ? "absent" : value === undefined ? "roster-only" :
+            value && "kind" in value && value.kind === "unchanged" ? "unchanged" : frame.next === null ? "single" : "multipart",
+          items: page ? page.blocks.length + (page.base?.entries.length ?? 0) : undefined,
+        })
+      }
       if (offer && input.kind === "snapshot" && input.outputs && frame.next === null && frame.data.length && frame.data.length <= 128 * 1024 &&
           value && "session" in value && "blocks" in value) {
         // Optional copies can never turn a successful history read into an error.
@@ -278,9 +294,22 @@ export class LiveHistoryReader {
       }
       return frame
     } catch (error) {
-      if (error instanceof HistoryCursorError) hostLog("history", "a read named a cursor outside its retained view", {
-        conversation: id, kind: input.kind, ...error.facts,
-      })
+      const message = error instanceof Error ? error.message : undefined
+      if (message === HISTORY_VIEW_EXPIRED && "token" in input) {
+        const gone = this.gone.get(input.token)
+        historyReading(this, input, started, {
+          stage: "owner.read", outcome: "expired",
+          reason: this.views.has(input.token) ? "wrong-view" : gone?.why ?? "unknown-view",
+          goneMs: gone && Math.max(0, Date.now() - gone.at),
+        })
+      } else if (remote || error instanceof HistoryCursorError) {
+        historyReading(this, input, started, {
+          stage: "owner.read", source: path.source, outcome: message === HISTORY_READ_EXPIRED ? "expired" : "failed",
+          reason: error instanceof HistoryCursorError ? error.facts.reason : message === HISTORY_READ_EXPIRED ? "record" :
+            message === "Other history reads are still finishing. Try this read again shortly." ? "busy" :
+            message === NATIVE_CHANGED ? "native-changed" : "read",
+        })
+      }
       throw error
     }
   }
@@ -301,7 +330,7 @@ export class LiveHistoryReader {
     return work
   }
 
-  private async readValue(id: string, input: HistoryRequest, snapshot: () => Promise<LiveSnapshot | null>, coldOpen?: ColdOpener, published?: SessionPublication): Promise<HistoryValue> {
+  private async readValue(id: string, input: HistoryRequest, snapshot: () => Promise<LiveSnapshot | null>, coldOpen: ColdOpener | undefined, published: SessionPublication | undefined, path: HistorySource): Promise<HistoryValue> {
     if (this.pruneDue) this.prunePending()
     else if (Date.now() - this.pruned > PRUNE_MS) this.pruneViews()
     let value: HistoryValue | undefined
@@ -323,6 +352,7 @@ export class LiveHistoryReader {
         cold.journal.close()
         cold = undefined
       }
+      path.source = checked ? "rechecked" : cold ? "cold" : "resident"
       const captured = checked ?? cold?.snapshot ?? await snapshot()
       if (!captured) value = null
       else {
@@ -339,16 +369,18 @@ export class LiveHistoryReader {
       const current = this.views.get(input.token)
       const prior = current ? undefined : [...this.views].find(([, view]) => view.id === id && view.prior?.includes(input.token))
       const view = current ?? prior?.[1]
-      if (!view || view.id !== id) throw this.expired(id, input.token, view)
+      if (!view || view.id !== id) throw new Error(HISTORY_VIEW_EXPIRED)
+      path.source = prior ? "prior-roster" : "retained"
       this.touchView(prior?.[0] ?? input.token, view, input.kind === "earlier" && !!input.passive)
       if (input.kind === "earlier" || input.kind === "range") {
         const before = input.kind === "earlier" ? input.before : input.to
         const base = view.snapshot.base
         if (base?.hasEarlier && before.base === base.start && before.blocks === (view.snapshot.baseCoveredBlocks ?? 0)) {
+          path.source = "native"
           const earlier = await this.nativePage?.(base.ref.path, base.start)
           if (!earlier || earlier.start + earlier.entries.length !== base.start ||
               nativeHistoryRevision(earlier) !== nativeHistoryRevision(base))
-            throw new Error("The native history changed since this capture. Open the current conversation before loading earlier messages.")
+            throw new Error(NATIVE_CHANGED)
           const { blocks, baseCoveredBlocks, baseLiveStart, requests } = view.snapshot
           const merged = await inSlices(mergedBaseSteps({ ...base, entries: [...earlier.entries, ...base.entries], start: earlier.start, hasEarlier: earlier.hasEarlier },
             blocks, baseCoveredBlocks ?? 0, baseLiveStart, { cutOff: cutOffRequests(requests) }))
@@ -439,10 +471,10 @@ export class LiveHistoryReader {
       const held = count === 0 ? this.held?.(view.id) : undefined
       if (held) this.weights.share(held, shared)
       const weight = this.weights.of(view.snapshot, shared) + (view.cold ? view.cold.chars * 2 : 0)
-      const why = count >= VIEWS_PER_CONVERSATION ? "newer views of its conversation"
+      const why = count >= VIEWS_PER_CONVERSATION ? "replaced"
         : first || held ? undefined
-        : now - view.used > IDLE_MS ? "unused for ten minutes"
-        : bytes + weight > VIEW_BYTES ? "views past their memory budget" : undefined
+        : now - view.used > IDLE_MS ? "idle"
+        : bytes + weight > VIEW_BYTES ? "memory" : undefined
       first = false
       if (why) this.letGo(key, view, why)
       else {
@@ -453,25 +485,20 @@ export class LiveHistoryReader {
     }
   }
 
-  private letGo(token: string, view: View, why: string): void {
+  private letGo(token: string, view: View, why: ViewLoss): void {
     this.views.delete(token)
     if (view.cold) {
       view.cold.close()
       if (!this.holds(view.cold.key)) this.coldReleased?.(view.cold.key, view.id)
     }
-    this.gone.set(token, { id: view.id, why, at: Date.now() })
-    if (this.gone.size > GONE_KEPT) this.gone.delete(this.gone.keys().next().value!)
+    for (const alias of view.prior ?? []) this.rememberLoss(alias, why)
+    this.rememberLoss(token, why)
   }
 
-  /** A read naming a view this host doesn't hold, said with why it went so a window that keeps asking is traceable. */
-  private expired(id: string, token: string, view: View | undefined): Error {
-    const gone = this.gone.get(token)
-    hostLog("history", "a read named a view this host doesn't hold", {
-      conversation: id,
-      why: view ? "it belongs to another conversation" : gone ? gone.why : "never held here: a host that started since, or another host",
-      ...gone && { goneMs: Date.now() - gone.at },
-    })
-    return new Error(HISTORY_VIEW_EXPIRED)
+  /** Keep only enough local evidence to explain a subsequent failed read. */
+  private rememberLoss(token: string, why: ViewLoss): void {
+    this.gone.set(token, { why, at: Date.now() })
+    if (this.gone.size > GONE_KEPT) this.gone.delete(this.gone.keys().next().value!)
   }
 
   private touchView(token: string, view: View, passive: boolean): void {
