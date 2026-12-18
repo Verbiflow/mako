@@ -171,7 +171,11 @@ async function checkWindow() {
       }
       return true
     })()`)
-    await hostEvent({ type: "live-listed", summaries: [summary] })
+    const sibling = { ...source, thread: crypto.randomUUID(), session: crypto.randomUUID(), conversation: crypto.randomUUID() }
+    const saved = { ...summary, threadId: sibling.thread, sessionId: sibling.session,
+      session: { ...session, id: sibling.conversation, title: "Review the release notes", status: "ready" },
+      rail: { ...summary.rail, source: sibling }, quietSince: Date.now() }
+    await hostEvent({ type: "live-listed", summaries: [saved, summary] })
     const group = '[data-project-section="/Users/you/api"]'
     const headings = 'document.querySelectorAll(\'[data-project-name="api"]\').length'
     await until(`${headings} === 2 && Boolean(window.confirmLink)`, "separate roots until confirmed")
@@ -189,6 +193,7 @@ async function checkWindow() {
     await until(`${headings} === 1 && Boolean(document.querySelector('${group} [data-elsewhere=device]'))`, "one heading with owner badge")
     await settle()
     assert.match(await evaluate(`document.querySelector('${group}').innerText`), /Verify the Windows build/)
+    assert.match(await evaluate(`document.querySelector('${group}').innerText`), /Review the release notes/)
     assert.doesNotMatch(await evaluate(`document.querySelector('${group} [data-folder-toggle]').innerText`), /#1|Build box/)
     // Windows can report no hover capability even as the pointer moves over the header.
     await page.debugger.sendCommand("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 })
