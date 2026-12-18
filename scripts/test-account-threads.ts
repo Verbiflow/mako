@@ -22,13 +22,14 @@ import type { Waiting } from "@mako/protocol/attention"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { z } from "zod"
-import { mkdirSync, mkdtempSync, statSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, statSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { journalOpened } from "@mako/host/conversations/journal-reclaim"
 import { listJournals } from "@mako/host/conversations/live-records"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { zstdCompressSync } from "node:zlib"
 import { MAX_EVENT_BYTES, NUMBERED_LIVE_VERSION, serveRuntime, type Payload } from "@mako/protocol"
 import { LISTED_FINS, LISTED_PER_OWNER, ListedSessionSchema, ReportedSessionSchema, rowsForLink, type ListedFin, type ListedSession, type ReportedSession, type SessionsReport } from "@mako/protocol/thread-listing"
 import { randomUUID } from "node:crypto"
@@ -2744,6 +2745,109 @@ test("review confirms exactly the selected local launches for one enrollment, on
         transport.close()
         await runtime.stop()
         metadata.db.close()
+        unlinkSync(join(root, ".codex", "state_5.sqlite"))
+      }
+    })
+    await t.test("local starts can prove two spellings of one record but never two competing records", async () => {
+      const index = codexIndex(root)
+      const db = new DatabaseSync(store.path)
+      const encoded = (origin: "catalog" | "journal") => {
+        const nativeId = randomUUID()
+        const plain = join(directory, `rollout-2026-01-01T00-00-00-${nativeId}.jsonl`)
+        const zipped = plain + ".zst"
+        const text = rollout(nativeId)
+        const [path, other]: [string, string] = origin === "journal" ? [zipped, plain] : [plain, zipped]
+        const write = (file: string) => writeFileSync(file, file === plain ? text : zstdCompressSync(Buffer.from(text)))
+        write(path)
+        const work = launch("Encoded", undefined, directory, undefined, { nativeId, path, harness: "codex" })
+        unlinkSync(path)
+        write(other)
+        if (origin === "catalog") assert.deepEqual(store.place({ ...work.ref, path: other }, store.person()), { session: work.session, thread: work.thread })
+        else store.registerJournal({ ...work.facts, bindings: [{ provider: "codex", nativeId, path: other }] }, store.person())
+        unlinkSync(other)
+        write(path)
+        index.add(nativeId, plain)
+        return { ...work, zipped }
+      }
+      try {
+        const active = encoded("catalog")
+        const earlier = encoded("journal")
+        const old = launch("Missing elsewhere")
+        const different = launch("Same ID elsewhere")
+        const elsewhere = join(directory, "elsewhere")
+        mkdirSync(elsewhere)
+        store.place({ ...old.ref, path: join(elsewhere, old.ref.nativeId + ".jsonl") }, store.person())
+        const other = join(elsewhere, different.ref.nativeId + ".jsonl")
+        writeFileSync(other, rollout(different.ref.nativeId))
+        store.place({ ...different.ref, path: other }, store.person())
+        const original = join(directory, "physical")
+        mkdirSync(original)
+        const aliased = launch("One file", undefined, original)
+        const link = join(directory, "before-link")
+        const binding = { provider: "codex", nativeId: aliased.ref.nativeId, path: join(link, aliased.ref.nativeId + ".jsonl") }
+        store.registerJournal({ ...aliased.facts, bindings: [binding] }, store.person())
+        symlinkSync(original, link, "junction")
+        const selected = [active, earlier, aliased].map(work => work.session).sort()
+        const ids = new Set<string>([active, earlier, aliased, old, different].map(work => work.facts.conversationId))
+        let interrupt: (() => void) | undefined
+        const hidden = new Set<string>()
+        const local = () => reviewDesk({ ...sources, hidden: () => hidden, summaries: () => live.filter(row => ids.has(row.session.id)),
+          waitForReview: () => { const change = interrupt; interrupt = undefined; change?.(); return undefined } })
+        const view = local()
+        const offered = async () => (await view.read())!.sessions.map(item => item.session).sort()
+        assert.deepEqual(await offered(), selected)
+        const choices = (await view.read())!.sessions.map(item => item.choice)
+        const unshared = () => assert.ok(selected.every(session => !store.publication(owner()).sessions.has(session)))
+        unshared()
+        const conflict = () => writeFileSync(active.zipped, zstdCompressSync(Buffer.from(rollout(randomUUID()))))
+        interrupt = conflict
+        assert.equal(await view.confirm(choices), false, "a second encoding appearing after provider checks invalidates the whole batch")
+        unshared()
+        assert.ok(!(await offered()).includes(active.session))
+        unlinkSync(active.zipped)
+        interrupt = () => {
+          unlinkSync(link)
+          symlinkSync(records, link, "junction")
+        }
+        assert.equal(await view.confirm(choices), false, "redirected folder alias")
+        unlinkSync(link)
+        symlinkSync(original, link, "junction")
+        hidden.add(threadArchiveKey({ kind: "file", path: realpathSync.native(active.ref.path) + ".zst" }))
+        assert.ok(!(await offered()).includes(active.session), "archive on the earlier path")
+        hidden.clear()
+        index.db.prepare("DELETE FROM threads WHERE id=?").run(active.ref.nativeId)
+        assert.ok(!(await offered()).includes(active.session), "an absent alternative needs the authoritative index row")
+        index.add(active.ref.nativeId, active.ref.path)
+        const origin = (value: string) => db.prepare("UPDATE locators SET origin=? WHERE session_id=? AND path=?")
+          .run(value, active.session, realpathSync.native(active.ref.path) + ".zst")
+        const previous = (await view.read())!.sessions.map(item => item.choice)
+        origin("journal")
+        assert.equal(await view.confirm(previous), false, "the exact locator origins must still match")
+        origin("catalog")
+        const foreign = randomUUID()
+        const refreshed = (await view.read())!.sessions.map(item => item.choice)
+        interrupt = () => { db.prepare("INSERT INTO locators VALUES (?, ?, ?, ?, ?, 'catalog')")
+          .run(foreign, active.zipped, active.ref.harness, active.ref.nativeId, active.session) }
+        assert.equal(await view.confirm(refreshed), false)
+        assert.ok(!(await offered()).includes(active.session))
+        db.prepare("DELETE FROM locators WHERE device_id=?").run(foreign)
+        unshared()
+        const reviewed = (await view.read())!.sessions.map(item => item.choice)
+        store.close()
+        store = open()
+        const restarted = local()
+        assert.equal(await restarted.confirm(reviewed), false)
+        const fresh = (await restarted.read())!.sessions
+        assert.deepEqual(fresh.map(item => item.session).sort(), selected)
+        assert.ok(await restarted.confirm(fresh.map(item => item.choice)))
+        store.close()
+        store = open()
+        assert.ok(selected.every(session => store.publication(owner()).sessions.has(session)))
+        assert.ok(selected.every(session => !store.publication(a).sessions.has(session)))
+        assert.ok([old, different].every(work => !store.publication(owner()).sessions.has(work.session)))
+      } finally {
+        index.db.close()
+        db.close()
       }
     })
   } finally {

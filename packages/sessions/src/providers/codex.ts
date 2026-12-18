@@ -42,7 +42,7 @@ import { PlainSizes, encodedRecordPath, recordEncoding, statRecord } from "../re
 import { fieldScan, statedVersion, type RecordWriterRule } from "../record-writers.js"
 import type { NativeFile, SessionProvider } from "./types.js"
 import { followCurrentCwd } from "./current-cwd.js"
-import { CodexRollouts, namedRollout, rolloutThread } from "./codex-rollouts.js"
+import { CodexRollouts, namedRollout, rolloutName, rolloutThread } from "./codex-rollouts.js"
 import { EntrySink, type TurnState } from "../entry-sink.js"
 import type { Entry } from "../entries.js"
 import { codexFork } from "./codex-fork.js"
@@ -318,6 +318,11 @@ export class CodexProvider implements SessionProvider {
         (file && file.revision !== (name ? `name:${name}` : undefined))) throw new Error("The rollout and its index disagree")
       return createHash("sha256").update(encodeRow(row)).digest("hex")
     } finally { db.close() }
+  }
+
+  reviewAlternate(path: string): string | undefined {
+    if (!rolloutName(path)) return
+    return encodedRecordPath(path, recordEncoding(path) === "plain" ? "zstd" : "plain")
   }
 
   observationPaths(path: string): string[] {

@@ -1,11 +1,17 @@
 import { lstatSync, realpathSync } from "node:fs"
-import { isAbsolute, relative, sep } from "node:path"
+import { basename, isAbsolute, normalize, relative, sep } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import { nativeFileOf, SAVED_HISTORY_READERS, type ReaderPlace, type ThreadRef } from "@mako/sessions"
 import { NativeStores, readOnlyVersion } from "@mako/sessions/read-only-sqlite"
 
+interface Locator {
+  path: string
+  alternate?: { path: string; origin: "journal" | "catalog" }
+}
+
 export interface RecordProof {
   evidence: readonly unknown[]
-  mismatch(now: ThreadRef, locator: string): "provider" | "primary" | "shared" | undefined
+  mismatch(now: ThreadRef, locator: Locator): "provider" | "primary" | "shared" | undefined
 }
 
 export function standaloneRecord(ref: ThreadRef): boolean {
@@ -37,22 +43,37 @@ export function reviewReaders(place: ReaderPlace) {
   const readers = SAVED_HISTORY_READERS.map(make => make(stores, place))
   return {
     close() { for (const reader of readers) reader.close?.() },
-    async check(ref: ThreadRef, locator: string): Promise<RecordProof | undefined> {
+    async check(ref: ThreadRef, locator: Locator): Promise<RecordProof | undefined> {
       try {
         const { path } = ref
         const owners = readers.filter(reader => reader.harness === ref.harness && reader.roots().some(root => within(root, path)))
         const reader = owners[0]
         if (!reader || owners.length !== 1 || !isAbsolute(path)) return
-        const paths = reader.observationPaths?.(path) ?? [path]
+        const paths = reader.observationPaths?.(path).slice() ?? [path]
         const primary = paths[0]
         const before = stamp(paths)
         const real = before[0]?.[0]
-        if (!primary || !real || (path !== primary && !path.startsWith(primary + "#")) ||
-          !reader.roots().some(root => within(root, path) && within(realpathSync.native(root), real)) ||
-          locator !== real + path.slice(primary.length)) return
+        if (!primary || !real || (path !== primary && !path.startsWith(primary + "#"))) return
+        const root = reader.roots().find(dir => within(dir, path) && within(realpathSync.native(dir), real))
+        if (!root) return
+        const expected = real + path.slice(primary.length)
+        if (locator.path !== expected && locator.alternate?.path !== expected) return
         // Anchor the selected row before yielding. A change during peek must
         // not be mistaken for unrelated activity in the shared index.
         const revision = reader.reviewSidecarRevision?.(ref)
+        if (locator.alternate) {
+          const other = locator.path === expected ? locator.alternate.path : locator.path
+          if (path !== primary || path.includes("#") || other.includes("#") || !isAbsolute(other) ||
+            normalize(other) !== other || !within(realpathSync.native(root), other)) return
+          // A directory alias must resolve to the same single-link file. A
+          // missing file needs an indexed, in-place change of encoding.
+          const encoding = revision !== undefined && reader.reviewAlternate?.(real) === other
+          if (!encoding && basename(other) !== basename(real)) return
+          const observed = stamp([other])[0]
+          if (encoding ? observed !== null : !isDeepStrictEqual(observed, before[0])) return
+          paths.push(other)
+          before.push(observed)
+        }
         const file = await nativeFileOf(reader, path)
         if (!file || file.locked || file.path !== path || (ref.bytes !== undefined && file.bytes !== ref.bytes) ||
           (ref.revision !== undefined && file.revision !== ref.revision)) return
@@ -66,8 +87,8 @@ export function reviewReaders(place: ReaderPlace) {
         const evidence = revision === undefined ? JSON.stringify(before) : [before[0], identities(shared), revision]
         return {
           evidence: [evidence, file, found.startedAt, found.updatedAt, found.cwd, found.title],
-          mismatch(now: ThreadRef, stored: string) {
-            if (stored !== locator || now.path !== path || now.nativeId !== found.nativeId || now.harness !== found.harness)
+          mismatch(now: ThreadRef, stored: Locator) {
+            if (!isDeepStrictEqual(stored, locator) || now.path !== path || now.nativeId !== found.nativeId || now.harness !== found.harness)
               return "provider"
             try {
               if (JSON.stringify(stamp([primary])[0]) !== primaryStamp) return "primary"
