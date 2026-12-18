@@ -152,6 +152,71 @@ async function checkWindow() {
 
   {
     await navigate(window, `${base}?mock&cloud=signed-in&invited&events&paired`)
+    await projectRail(348)
+    const chats = "C:\\Users\\someone\\Mako\\Chats"
+    const local = chats + "\\Automations"
+    const folder = "/Users/you/Mako/Chats/Automations"
+    const locals = ["Check local builds", "Triage incoming reports"].map((title, i) => ({
+      path: "/fixture/" + i, nativeId: crypto.randomUUID(), harness: "codex", cwd: i ? local.toLowerCase() : local, title,
+      threadId: crypto.randomUUID(), sessionId: crypto.randomUUID(), updatedAt: new Date().toISOString()
+    }))
+    const device = crypto.randomUUID()
+    const peers = ["Review open changes", "Prepare weekly notes"].map(title => {
+      const source = { account: "u1", device, generation: 1, conversation: crypto.randomUUID(), thread: crypto.randomUUID(), session: crypto.randomUUID() }
+      return {
+        session: { ...listed("ready").session, id: source.conversation, title, cwd: folder }, accountListed: true,
+        threadId: source.thread, sessionId: source.session, createdAt: Date.now(), revision: 1,
+        elsewhere: "Studio", rail: { project: { folder }, source },
+      }
+    })
+    await evaluate(`(async () => {
+      const { applyThreads, threads } = await import('/src/state/threads.ts')
+      const { acp } = await import('/src/state/acp.ts')
+      const { store } = await import('/src/state/session.ts')
+      const { chatFoldersStore } = await import('/src/state/chat-folders.ts')
+      const cwd = ${JSON.stringify(local)}
+      chatFoldersStore.set({ root: ${JSON.stringify(chats)} })
+      store.set({ platform: "win32" })
+      window.linksRead = 0
+      window.openedRuns = []
+      threads.view = ref => window.openedRuns.push([ref.threadId, ref.path])
+      acp.open = key => window.openedRuns.push(key)
+      window.mako.projectLink = async (request, path) => {
+        if (request.folder !== "${folder}" || path.toLowerCase() !== cwd.toLowerCase()) return null
+        window.linksRead++
+        return window.confirmRuns ? cwd : null
+      }
+      applyThreads(${JSON.stringify(locals)})
+      return true
+    })()`)
+    await hostEvent({ type: "live-listed", summaries: peers })
+    const group = '[data-project-name="Automations"]'
+    const count = `document.querySelectorAll('${group}').length`
+    await until(`${count} === 2 && window.linksRead === 1`, "unverified roots stay separate")
+    await capture("runs-apart", [group])
+    await evaluate("window.confirmRuns = true")
+    await hostEvent({ type: "project-sync-changed", conversation: peers[0].rail.source.conversation })
+    await until(`${count} === 1 && document.querySelectorAll('${group} [data-thread-row]').length === 4`, "four runs under the verified heading")
+    assert.equal(await evaluate(`document.querySelectorAll('${group} [data-elsewhere=device]').length`), 2)
+    await capture("runs-together", [group])
+    for (const item of [...locals, ...peers]) await click(group + ` [data-thread-id="${item.threadId}"]`)
+    assert.deepEqual(await evaluate("window.openedRuns"), [
+      ...locals.map(ref => [ref.threadId, ref.path]), ...peers.map(row => row.session.id),
+    ])
+    await hostEvent({ type: "live-listed", summaries: peers.map(row => ({ ...row, revision: 2 })) })
+    await evaluate("new Promise(resolve => requestIdleCallback(() => requestIdleCallback(() => resolve(true))))")
+    assert.equal(await evaluate("window.linksRead"), 2, "ordinary updates do not ask the owner again")
+
+    await click(group + ' [aria-label="New thread in Automations"]')
+    await until(`import('/src/state/run-place.ts').then(({runPlaceStore}) => runPlaceStore.get().project?.local === ${JSON.stringify(local)})`, "the Windows destination")
+    const route = await evaluate(`import('/src/state/run-place.ts').then(({runPlaceStore}) => runPlaceStore.get().project.devices[0])`)
+    assert.equal(route.folder, folder)
+    assert.equal(route.source.device, device)
+    console.log("Automations retains four Threads and both destinations")
+  }
+
+  {
+    await navigate(window, `${base}?mock&cloud=signed-in&invited&events&paired`)
     await projectRail(350)
     const folder = "D:\\Users\\someone\\.mako\\projects\\api"
     const session = { ...listed("running").session, id: crypto.randomUUID(), title: "Verify the Windows build", cwd: "D:\\Worktrees\\release" }

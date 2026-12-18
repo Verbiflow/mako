@@ -106,6 +106,35 @@ try {
   // The host may report its home through an alias while a Session holds the physical path.
   const variable = process.platform === "win32" ? "USERPROFILE" : "HOME"
   const savedHome = process.env[variable]
+  const personal = join(scratch, "Mako", "Chats", "Automations")
+  const otherRuns = join(scratch, "examples", "Automations")
+  const peerRuns = { source, folder: "D:\\Users\\someone\\Mako\\Chats\\Automations" }
+  const runs = new ProjectLinks(join(scratch, "receiver"))
+  mkdirSync(personal, { recursive: true })
+  mkdirSync(otherRuns, { recursive: true })
+  try {
+    process.env[variable] = scratch
+    const answer = await runs.identity(git, personal, true)
+    assert.ok(answer, "the host can identify its built-in folder without a checkout receipt")
+    assert.equal(await runs.identity(git, otherRuns, true), null)
+    const match = (folder: string, read: () => Promise<typeof answer | null>, known = [folder]) =>
+      runs.resolve(git, folder, peerRuns, device, read, () => known)
+    assert.equal(await match(personal, async () => answer), personal)
+    assert.equal(await match(personal, async () => null), null, "an older owner's path alone is no proof")
+    assert.equal(await match(otherRuns, async () => answer), null)
+    assert.equal(await match(personal, async () => answer, []), null)
+    assert.equal(await runs.resolve(git, personal, { source, folder: "/work/Automations" },
+      device, async () => answer, () => [personal]), null)
+    mkdirSync(join(personal, ".git"))
+    assert.equal(await match(personal, async () => answer), null, "a repository is not a personal runs folder")
+    assert.equal(await runs.identity(git, personal, true), null)
+    await assert.rejects(projectOrigins(git, personal), /original device/)
+    assert.equal(git.calls, 0)
+    assert.ok(!existsSync(join(scratch, "receiver")))
+  } finally {
+    if (savedHome === undefined) delete process.env[variable]
+    else process.env[variable] = savedHome
+  }
   const alias = join(scratch, "home-alias")
   symlinkSync(request.folder, alias, "junction")
   try {

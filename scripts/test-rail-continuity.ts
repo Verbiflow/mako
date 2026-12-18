@@ -246,3 +246,13 @@ const duplicates = ["c:/users/someone/shop", "/Users/someone/shop", "/home/someo
 assert.deepEqual([...projectHints(headings(duplicates.toReversed())).values()].sort(), ["#1", "#2", "#3"], "never show account folders")
 assert.deepEqual(projectHints(headings(duplicates)), projectHints(headings(duplicates.toReversed())))
 assert.equal(projectHints(headings(["/studio", "/docs"])).size, 0)
+
+const runs = [
+  { name: "Automations", key: "c:/users/someone/mako/chats/automations" },
+  { name: "Automations", key: "/Users/someone/Mako/Chats/Automations", remote: "Studio" },
+]
+assert.deepEqual([...projectHints(runs).values()].sort(), ["Local", "Studio"])
+const extra = { name: "Automations", key: "/work/Automations", remote: "Studio" }
+const labeled = projectHints([...runs, extra])
+assert.equal(new Set(labeled.values()).size, 3)
+assert.match(labeled.get(extra.key)!, /^Studio · /)

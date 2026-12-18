@@ -291,6 +291,14 @@ openings only a unique matching pair with one checkout in Mako’s managed proje
 An ambiguous match, unavailable source or older peer leaves separate headings. Linking does not
 prepare a checkout, transfer files or change a Thread’s permissions.
 
+Personal automation runs have a separate rule. Each desktop checks its own
+`~/Mako/Chats/Automations` against the published folder, including the physical path and
+absence of a Git marker. A live owner can confirm its built-in location in the existing
+candidate reply. Older readers reject this reply as an unknown project proof. An older
+owner, unavailable proof or unrelated folder leaves the headings separate with device
+labels. This display grouping keeps every Thread on its owner and creates no Git checkout,
+file transfer, grant or saved mapping. A new Thread can still use either original folder.
+
 The desk-only `mako:project-sync` reads or changes automatic preparation. `mako:project-hints`
 filters local receipts. The additive `project-sync-changed` notification invalidates matching
 lookups. Older desks can ignore it. Automatic preparation requires an explicit sync response

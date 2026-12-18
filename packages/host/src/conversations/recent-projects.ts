@@ -2,7 +2,7 @@ import { REQUEST_SKEW_MS } from "@mako/protocol/device-trust"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { hostLog } from "../base/host-log.js"
 import { absolutePath } from "../base/path-style.js"
-import { isProjectContainer, type ProjectPreview, type ProjectRequest } from "../contracts/synced-project.js"
+import { reservedCheckout, type ProjectPreview, type ProjectRequest } from "../contracts/synced-project.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
 
 export interface SignerWait {
@@ -114,7 +114,7 @@ export class RecentProjects {
       const { session, conversation, thread, generation, project: listed, runsOn } = row
       if (only && !only.has(conversation)) continue
       if (runsOn.kind !== "device" || runsOn.deviceId === device || !listed || row.move ||
-          row.capture || row.state === "moving" || !absolutePath(listed.folder) || isProjectContainer(listed.folder)) continue
+          row.capture || row.state === "moving" || !absolutePath(listed.folder) || reservedCheckout(listed.folder)) continue
       const activity = Math.max(Date.parse(row.activityAt), row.promptedAt ? Date.parse(row.promptedAt) : 0)
       if (!recentActivity(activity, now)) continue
       const folder = listed.folder

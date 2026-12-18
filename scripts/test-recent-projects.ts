@@ -50,14 +50,16 @@ test("activity orders exact owner projects, including a worktree's project, with
     row("/capture", 0, { capture: { path: "/elsewhere" } }), row("/future", -hour),
     row("/prompt", SYNC_WINDOW_MS + 1, { promptedAt: iso(Date.now() - 50) }), row("/app", 3 * hour), linked,
     row("/Users/someone", 1), row("C:\\Users\\someone\\", 2), row("/home/example", 3),
+    row("/Users/someone/Mako/Chats/Automations", 1), row("C:\\Users\\someone\\Mako\\Chats\\Automations", 2),
+    row("/work/Mako/Chats/Automations", 4 * hour),
   ]
   recent.update(rows, account, local)
   assert.equal(requests.length, 0, "no Git on the listing stack")
   await tick()
   for (let n = 0; n < 100; n++) recent.update(rows.map(r => ({ ...r, listedAt: iso(Date.now()), displayRevision: n })), account, local)
   for (let n = 0; n < 5; n++) await tick(500)
-  assert.deepEqual(requests.map(r => r.folder), ["/prompt", "C:\\Project", "/app", "/app"])
-  assert.deepEqual(requests.map(r => r.source.session), [rows[8]!.session, linked.session, elsewhere.session, rows[9]!.session])
+  assert.deepEqual(requests.map(r => r.folder), ["/prompt", "C:\\Project", "/app", "/app", "/work/Mako/Chats/Automations"])
+  assert.deepEqual(requests.map(r => r.source.session), [rows[8]!.session, linked.session, elsewhere.session, rows[9]!.session, rows.at(-1)!.session])
   assert.ok(requests.every(request => request.source.account === account))
 })
 

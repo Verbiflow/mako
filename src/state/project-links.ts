@@ -1,3 +1,4 @@
+import { looksLikePersonalRuns } from "@mako/host/contracts/chat-folders"
 import { worktreePathKey } from "@mako/host/contracts/worktree-paths"
 import { journalId } from "@mako/host/contracts/placed-view"
 import { getMako, hasBridge } from "@/lib/bridge"
@@ -34,7 +35,8 @@ function publish(confirmed: Connection[]) {
   projectLinks.set({ rows, paths, projects })
 }
 
-const leaf = (path: string) => workspaceName(path).toLowerCase()
+// A regular project called Automations must not make the two personal folders ambiguous.
+const candidateName = (path: string) => looksLikePersonalRuns(path) ? "Mako/Chats/Automations" : workspaceName(path).toLowerCase()
 
 /** Narrow the idle pass to plausible pairs. A name can rule out work, never prove identity. */
 function candidates(prepared: ReadonlySet<string>) {
@@ -46,7 +48,7 @@ function candidates(prepared: ReadonlySet<string>) {
   const repeated = new Set<string>()
   return {
     local(path: string) {
-      const name = leaf(path)
+      const name = candidateName(path)
       const held = locals.get(name)
       if (held === undefined) locals.set(name, path)
       else if (worktreePathKey(held) !== worktreePathKey(path)) locals.set(name, "")
@@ -62,7 +64,7 @@ function candidates(prepared: ReadonlySet<string>) {
       byPath.set(path, key)
       const held = peers.get(key)
       if (!held) {
-        const name = JSON.stringify([place.source.device, leaf(path)])
+        const name = JSON.stringify([place.source.device, candidateName(path)])
         if (names.has(name)) repeated.add(name)
         names.add(name)
         peers.set(key, { place, rows: [id] })
@@ -77,7 +79,7 @@ function candidates(prepared: ReadonlySet<string>) {
       const result: Connection[] = []
       for (const [key, item] of peers) {
         if (ambiguous.has(key) || item.place.offline) continue
-        const name = leaf(item.place.folder)
+        const name = candidateName(item.place.folder)
         const local = repeated.has(JSON.stringify([item.place.source.device, name])) ? "" : locals.get(name) ?? ""
         result.push({ local, ...item })
       }

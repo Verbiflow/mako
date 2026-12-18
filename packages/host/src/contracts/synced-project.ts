@@ -1,3 +1,4 @@
+import { looksLikePersonalRuns } from "./chat-folders.js"
 import { worktreePathKey } from "./worktree-paths.js"
 import type { ListedProjectSource } from "./live-conversations.js"
 
@@ -18,6 +19,12 @@ export function isHomePath(path: string): boolean {
 export function isProjectContainer(folder: string): boolean {
   const key = worktreePathKey(folder).replace(/\/+$/, "")
   return !key || /^[a-z]:$/.test(key) || isHomePath(key)
+}
+
+/** Older peers may offer a checkout for their personal runs. Scope this to home roots. */
+export function reservedCheckout(folder: string): boolean {
+  return isProjectContainer(folder) || (looksLikePersonalRuns(folder) &&
+    isHomePath(worktreePathKey(folder).slice(0, -"/Mako/Chats/Automations".length)))
 }
 
 /** The identity shown when the person chose a listed project. A folder alone never selects a device. */

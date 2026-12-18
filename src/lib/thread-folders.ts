@@ -1,3 +1,4 @@
+import { looksLikePersonalRuns } from "@mako/host/contracts/chat-folders"
 import { isHomePath } from "@mako/host/contracts/synced-project"
 import { workspaceName } from "@/lib/format"
 import type { ThreadRef } from "@/lib/types"
@@ -593,7 +594,7 @@ export function groupThreadFolders({
     }
     return {
       key: key || "~",
-      name: key ? (isHomePath(key) ? "Home" : workspaceName(key)) : "Other sessions",
+      name: !key ? "Other sessions" : isHomePath(key) ? "Home" : looksLikePersonalRuns(key) ? "Automations" : workspaceName(key),
       cwd: key || null,
       ...(remote && { remote }),
       rows: rows.map(({ row }) => row),
