@@ -645,14 +645,15 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
     source: (id) => moveSource(live, id),
     companions: (id) => worktreeMoves?.companions(id) ?? [],
     place: (id, cwd) => moveablePlace(git, worktrees, id, worktreeMoves?.project(id) ?? cwd),
-    // The agent asked to move and it moves now it's idle: a turn it begins while its worktree is made is waited out.
-    move: async (id, bring) => (await worktreeMove().carry(id, { lead: true, tell: true, bring, waitTurn: true })).session.id,
+    // An allowed move goes now its Thread is idle (the agent's, or the person's queued while it was busy): a turn it
+    // begins while its worktree is made is waited out.
+    move: async (id, { bring, tell, input }) => (await worktreeMove().carry(id, { lead: true, tell, bring, waitTurn: true, ...input && { input, queued: true } })).session.id,
     follow: async (id, told, lead, haste) => { await worktreeMove().carry(id, { lead: false, tell: told, after: lead, ...haste && { haste } }) },
     announce: (state) => emit({ type: "workspace-moves", moves: state }),
     tier: (id) => sessionAccessTier(live.session(id)),
     failed: (id, message) => {
       hostWarn("moves", "a workspace move failed", { conversation: id, error: message })
-      emit({ type: "notice", level: "error", message: "The agent didn't move to its own branch; it goes on where it was." })
+      emit({ type: "notice", level: "error", message: "The Thread didn't move to its own branch; it goes on where it was." })
     },
   })
   const leaves = new WorktreeLeaves({

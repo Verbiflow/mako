@@ -67,8 +67,10 @@ export interface MoveOutcome {
 
 /**
  * An agent asked, through Mako's workspace tools, to go on on its Thread's
- * own branch. Asking waits for the user; allowed, the Session and the
- * Thread's other Sessions in the same checkout move once all their turns end.
+ * own branch, or the person chose the move from the composer while the
+ * Thread was busy (`chosen`). Asking waits for the user; allowed, the Session
+ * and the Thread's other Sessions in the same checkout move once all their
+ * turns end, and the person can still call it off.
  */
 export interface WorkspaceMoveRequest {
   id: string
@@ -88,6 +90,8 @@ export interface WorkspaceMoveRequest {
   /** The Thread's other Sessions in the same checkout, which move with it. */
   companions?: number
   state: "asking" | "allowed"
+  /** The person chose this move while the Thread was busy; it is theirs, so cancelling it declines nothing the agent asked. */
+  chosen?: true
   /** Once the turns ended, what an allowed move still waits for, such as background tasks. */
   waiting?: string
 }
@@ -114,7 +118,7 @@ export interface WorkspaceMoveHold {
   companions: { id: string; title?: string }[]
   /**
    * What keeps the move from going now, as in "“Helper” is running a turn";
-   * a move chosen anyway waits for it briefly, then refuses.
+   * a move chosen anyway is queued and goes once it's done, until cancelled.
    */
   held?: string
   /** Mako is moving this Thread onto its own branch already. */

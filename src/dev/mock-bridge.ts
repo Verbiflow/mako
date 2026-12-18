@@ -3034,6 +3034,15 @@ export function installMockBridge() {
     liveFork: async (id: string, input: ForkInput) => {
       const parent = liveSnapshots.get(id)
       if (!parent) throw new Error("Missing mock source")
+      // The person's move of a Session mid-turn is queued, as the host queues it (`WorkspaceMoves.choose`): the
+      // conversation comes back as it stands, and its card above the composer cancels the move.
+      if (input.worktree && input.move && parent.session.status === "running") {
+        if (!workspaceMoves.requests.some((request) => request.conversationId === id)) {
+          workspaceMoves = { ...workspaceMoves, requests: [...workspaceMoves.requests, { id: crypto.randomUUID(), conversationId: id, harness: parent.session.harness, ...parent.session.title && { title: parent.session.title }, project: parent.session.cwd, changed: 2, state: "allowed", chosen: true }] }
+          emit({ type: "workspace-moves", moves: workspaceMoves })
+        }
+        return parent
+      }
       // A fork is a Thread of its own in its parent's place, its header naming the parent (`threadOrigin`).
       const forked = ThreadIdSchema.parse(crypto.randomUUID())
       if (parent.threadId && !input.move) origins.set(forked, { thread: forked, why: "fork", from: ThreadIdSchema.parse(parent.threadId) })

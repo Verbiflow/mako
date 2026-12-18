@@ -219,6 +219,17 @@ try {
   await assert.rejects(moveIntoWorktree(resumeThrows.deps, resumeThrows.id, resumeThrows.input, project), /the harness quit/)
   assert.ok(resumeThrows.calls.includes("changes arrived"), "nothing is left moving when the resume throws")
 
+  // A queued move (Mako carries it out once idle) waits out what the session is finishing rather than refusing after
+  // a short wait, as the person's own move chosen at once does.
+  let finished = 0
+  const finishingLong = world({ relocation: now })
+  finishingLong.deps.conversations.relocationWithin = async (_target, ms) => {
+    finished = ms
+    return now
+  }
+  assert.equal((await moveIntoWorktree(finishingLong.deps, finishingLong.id, finishingLong.input, project, false, undefined, true)).relocated, true)
+  assert.ok(finished > 60 * 60_000, `a queued move waits as long as a turn, not seconds: ${finished} ms`)
+
   const earlier = world({ relocation: now })
   const fromEarlier = await moveIntoWorktree(earlier.deps, earlier.id, { ...earlier.input, point: { kind: "run", requestId: "an earlier answer" } }, project)
   assert.equal(fromEarlier.relocated, false, "a move from an earlier answer forks there")
