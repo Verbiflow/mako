@@ -120,8 +120,9 @@ async function relocateOnceIdle(deps: ConversationMoveDeps, id: string, cwd: str
  * while the changes move, since neither needs the other. Something still
  * going on in it, such as background tasks, refuses the move after a short
  * wait rather than splitting the conversation. Otherwise, or when that resume
- * fails, as a fork from `input`'s point with its transcript, once the changes
- * have arrived, the conversation left as it was in its own folder. With no
+ * fails, as a fork from `input`'s point once the changes have arrived (the
+ * harness's own fork where it goes on elsewhere, its transcript otherwise),
+ * the conversation left as it was in its own folder. With no
  * `input`, as when it has no answer of its own yet, it moves only as itself.
  * `waitTurn`: Mako carries the move out once the conversation is idle (the
  * agent's, or the person's queued while it was busy), so what it is still
