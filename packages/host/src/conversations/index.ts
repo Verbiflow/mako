@@ -1432,9 +1432,9 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-suggest", (id: string) => conversations.suggestions?.ask(id) ?? null)
   methods.handle("mako:live-read", (id: string, request: LiveHistoryRead) => {
     const input = LiveHistoryReadSchema.parse(request)
-    return readPeerChunk(deps.peerHistory, id, input, (published, grant) =>
+    return readPeerChunk(deps.peerHistory, id, input, (published, grant, scope) =>
       history.read(id, input, () => live.windowSnapshot(id), (passive) => live.coldView(id, { passive }),
-        (view, known) => artifacts.offer(id, view, known), published, grant))
+        (view, known) => artifacts.offer(id, view, known), published, grant, scope))
   })
   methods.handle("mako:live-state", (id: string) => live.session(id) ?? null)
   methods.handle("mako:live-continue", async (id: string, bindingId: string,

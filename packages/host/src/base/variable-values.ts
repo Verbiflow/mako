@@ -45,7 +45,16 @@ export class VariableValues {
   #placed: Held[] = []
   readonly #prints: HeldPrintsWriter | null
   #redaction: HeldRedaction | null = null
+  #maskVersion = {}
   #kept: Promise<void> = Promise.resolve()
+
+  /** Opaque identity only. Never pin a superseded redactor in a display cache. */
+  maskVersion(): object { return this.#maskVersion }
+
+  #replace(redaction: HeldRedaction | null): void {
+    this.#redaction = redaction
+    this.#maskVersion = {}
+  }
 
   /**
    * `prints`: where this host keeps the prints of what it holds (`HeldPrintsWriter`), which every process that captures
@@ -86,7 +95,7 @@ export class VariableValues {
     const held = [...this.held(), ...seen]
     const pending = this.#kept.then(async () => {
       if (!prints) {
-        this.#redaction = await memoryRedaction(held)
+        this.#replace(await memoryRedaction(held))
         return
       }
       await prints.hold(held)
@@ -147,7 +156,7 @@ export class VariableValues {
     const prints = this.#prints
     if (!prints) {
       this.#kept = this.#kept.then(async () => {
-        this.#redaction = await memoryRedaction(held)
+        this.#replace(await memoryRedaction(held))
       })
       return
     }
@@ -160,7 +169,7 @@ export class VariableValues {
   async #refresh(): Promise<void> {
     if (!this.#prints) return
     const prints = await this.#prints.prints()
-    this.#redaction = prints.length ? new HeldRedaction(prints, await this.#prints.key()) : null
+    this.#replace(prints.length ? new HeldRedaction(prints, await this.#prints.key()) : null)
   }
 }
 

@@ -8,6 +8,7 @@ import { AdmissionRefusedError, PEER_REFUSALS } from "@mako/host/contracts/host-
 import { HISTORY_READ_EXPIRED } from "@mako/host/contracts/history-pages"
 import { HISTORY_VIEW_EXPIRED, LiveHistoryReadSchema, type LiveHistoryRead } from "@mako/host/contracts/live-history"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { advancePrefix } from "@mako/host/conversations/peer-history-prefix"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { readPeerChunk, type PeerHistoryAccess } from "@mako/host/conversations/peer-history-access"
 import { hostOperationHandler } from "@mako/host/transport/gateway"
@@ -42,8 +43,8 @@ function fixture(t: TestContext) {
   }
   const access = () => owner
   const reader = new LiveHistoryReader()
-  const invoke = (input: LiveHistoryRead) => readPeerChunk(access, id, input, (published, grant) =>
-    reader.read(id, input, async () => ({ ...view }), undefined, undefined, published, grant))
+  const invoke = (input: LiveHistoryRead) => readPeerChunk(access, id, input, (published, grant, scope) =>
+    reader.read(id, input, async () => ({ ...view }), undefined, undefined, published, grant, scope))
   const read = (input: LiveHistoryRead, correlation: string = randomUUID()) =>
     withHostClient("gateway:desktop:" + privateText, () => invoke(input), true, correlation)
   const earlier = () => {
@@ -213,4 +214,31 @@ test("another conversation can trigger idle pruning without replacing the select
   await assert.rejects(f.read(first), { message: HISTORY_VIEW_EXPIRED })
   assert.equal(f.lines[0]?.reason, "idle")
   assert.equal(f.lines[0]?.goneMs, 0)
+})
+
+test("a direct prefix needs the original device, enrollment and an unexpired owner view", async t => {
+  const f = fixture(t)
+  const first = await f.read({ ...head, prefix: true })
+  assert.ok(first.prefix)
+  const input = { ...head, prefix: first.prefix.token }
+  f.view.revision++
+  advancePrefix({ blocks: f.view.blocks, revision: f.view.revision - 1 }, f.view, f.view.blocks.length)
+  const second = await f.read(input)
+  assert.equal(second.prefix?.prior, first.prefix.token)
+  assert.equal((await f.read(head)).prefix, undefined)
+  assert.equal((await withHostClient("gateway:desktop:other", () => f.invoke(input))).prefix?.prior, undefined)
+  f.owner.enrollment = "other"
+  f.view.revision++
+  advancePrefix({ blocks: f.view.blocks, revision: f.view.revision - 1 }, f.view, f.view.blocks.length)
+  const changed = await f.read(input)
+  assert.ok(changed.prefix)
+  assert.equal(changed.prefix.prior, undefined)
+  f.owner.enrollment = privateText
+  f.threads.clear()
+  await assert.rejects(f.read(input), AdmissionRefusedError)
+  f.threads.add(f.thread)
+  f.reader.released(f.id)
+  f.view.revision++
+  assert.equal((await f.read(input)).prefix?.prior, undefined)
+  assert.ok(!JSON.stringify(f.lines).includes(first.prefix.token))
 })

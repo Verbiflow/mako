@@ -1,4 +1,5 @@
 import type { Json } from "@mako/protocol"
+import { writtenMaskVersion, type WrittenMask } from "../base/written-mask.js"
 import { hostWarn } from "../base/host-log.js"
 import { COPY_PAGE, copySnapshot, copyThreadPage, type CopyCapture, type CopyConversation, type CopySource } from "../contracts/copy-history.js"
 import { peerReadRefusal, type PeerRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
@@ -7,7 +8,7 @@ import { HISTORY_VIEW_EXPIRED, isHistoryExpired, olderLiveVersion, LiveHistoryCh
 import { peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-page.js"
 import { foregroundRead, PageAttempt, ReadingDiagnostics, type Retirement, type Turn } from "./peer-reading-diagnostics.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
-import { PeerReadingStore, ReadingBusy, readingId, readingRevision, sameBoundary } from "./peer-reading-store.js"
+import { PeerReadingStore, ReadingBusy, readingId, readingRevision, sameBoundary, type SavedPrefix } from "./peer-reading-store.js"
 
 export type { PeerLocation, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
 
@@ -69,6 +70,7 @@ interface Job {
   failed?: "read" | "expiredEarlier"
   recheck?: boolean
   reopened?: "earlier" | "head"
+  prefix?: SavedPrefix & { token: string; mask: WrittenMask; enrollment: string }
   latest?: Stamp
   rosterRevision?: string
 }
@@ -200,6 +202,9 @@ export class PeerReadingWindow {
     }
     job.reopened = undefined
     job.pendingHeads = undefined
+    if (!row.online || !row.busy || row.conversation !== job.row.conversation ||
+        row.live?.epoch !== live?.epoch || row.displayRevision === undefined ||
+        job.row.revision !== row.revision && row.displayRevision <= (job.row.displayRevision ?? Infinity)) job.prefix = undefined
     const previous = job.row
     job.row = row
     this.#jobs.set(id, job)
@@ -296,6 +301,7 @@ export class PeerReadingWindow {
     else this.#paused.clear()
     for (const job of this.#jobs.values()) {
       if (!job.row.online || (device && job.row.device !== device)) continue
+      job.prefix = undefined
       if (job.failed || job.running || job.earlier) {
         job.reopened = undefined
         this.#abort(job, "gap")
@@ -330,6 +336,7 @@ export class PeerReadingWindow {
     const job = this.#jobs.get(readingId(key))
     this.diagnostics.transition("refusal", job)
     if (!job) return
+    job.prefix = undefined
     this.#abort(job, "refusal")
     job.since = this.#issued
     job.failed = "read"
@@ -671,6 +678,12 @@ export class PeerReadingWindow {
       job.opened = false
       job.headRead = this.beginRead()
     }
+    const enrollment = this.#options.enrollment?.()
+    const mask = row.busy && !row.parent && !row.finPath && !row.rosterOnly && row.displayRevision !== undefined &&
+      enrollment && !job.recheck && !job.reopened ? writtenMaskVersion() : undefined
+    const prior = job.prefix
+    if (prior && (prior.mask !== mask || prior.enrollment !== enrollment)) job.prefix = undefined
+    let proof: LiveHistoryChunk["prefix"]
     let multipart = false
     const admitted = () => {
       if (controller.signal.aborted) return false
@@ -683,17 +696,24 @@ export class PeerReadingWindow {
         if (earlier?.finishing && input.kind === "part") this.#abort(job, "refresh")
         if (!admitted()) throw new Error("Peer no longer available")
         if (input.kind === "part") multipart = true
+        if (mask && input.kind === "snapshot") input = { ...input, prefix: job.prefix?.token ?? true }
         const reply = await this.#options.read(row, input, controller.signal, multipart ? undefined : attempt.correlationId ?? undefined)
         attempt.stage = "received"
         const frame = LiveHistoryChunkSchema.parse(reply)
-        const extra = frame.outputs ? Buffer.byteLength(JSON.stringify(frame.outputs)) : 0
+        if (input.kind === "snapshot" && input.prefix && !frame.outputs && frame.next === null) proof = frame.prefix
+        const extra = frame.outputs ? Buffer.byteLength(JSON.stringify(frame.outputs))
+          : proof ? Buffer.byteLength(JSON.stringify(proof)) : 0
         const bytes = Buffer.byteLength(frame.data) + extra
         attempt.frames++
         attempt.bytes += bytes
         this.#next = Math.max(this.#next, Date.now()) + Math.ceil(bytes * 1000 / BYTES_PER_SECOND)
         return frame
-      }, this.#store.requestOutputs(row, this.#options.enrollment?.()))
+      }, this.#store.requestOutputs(row, enrollment))
       if (!admitted()) return
+      if (!mask || mask !== writtenMaskVersion() || !enrollment || enrollment !== this.#options.enrollment?.()) {
+        job.prefix = undefined
+        proof = undefined
+      }
       if (!earlier && job.row !== row) {
         // A stream faster than the round trip would otherwise prevent every save.
         // Keep only verified display text under the original revision. Never confirm
@@ -707,7 +727,7 @@ export class PeerReadingWindow {
           if (!held || held.epoch && olderLiveVersion({ epoch: held.epoch, revision: held.version }, page.identity)) {
             attempt.stage = "accepted"
             attempt.result("failed", "write")
-            this.#backfill(job, this.#store.save(job.id, row, page, Date.now(), undefined, undefined, attempt.stats), live.epoch)
+            this.#backfill(job, this.#save(job, row, page, attempt, proof), live.epoch)
             attempt.stored(true)
           }
         }
@@ -719,7 +739,7 @@ export class PeerReadingWindow {
       }
       if (earlier?.finishing && (!this.#options.authorized(row) || this.#store.refusal(row)))
         return attempt.result("superseded", "scope")
-      if (page) this.#accept(job, page, attempt, job.headRead)
+      if (page) this.#accept(job, page, attempt, job.headRead, false, proof)
       else {
         attempt.result("failed", "invalid")
         job.failed = "read"
@@ -755,6 +775,7 @@ export class PeerReadingWindow {
         }
       }
     } finally {
+      if (job.failed) job.prefix = undefined
       if (earlier?.finishing && job.earlier === earlier) job.earlier = undefined
       this.#finish(job, attempt)
       job.active = undefined
@@ -791,7 +812,7 @@ export class PeerReadingWindow {
     }
   }
 
-  #accept(job: Job, page: PeerPage, attempt: PageAttempt, read?: number, foreground = false): void {
+  #accept(job: Job, page: PeerPage, attempt: PageAttempt, read?: number, foreground = false, proof?: LiveHistoryChunk["prefix"]): void {
     const { id, row } = job
     if (page.identity) {
       const { epoch, revision } = page.identity
@@ -831,8 +852,7 @@ export class PeerReadingWindow {
     }
     let saved
     try {
-      const enrollment = !job.opened && page.outputs?.length ? this.#options.enrollment?.() : undefined
-      saved = this.#store.save(id, row, page, Date.now(), job.earlier, enrollment, attempt.stats)
+      saved = this.#save(job, row, page, attempt, proof)
       attempt.stored(job.earlier?.finishing)
     }
     catch {
@@ -843,6 +863,25 @@ export class PeerReadingWindow {
     // Once overtaken, finish just this turn. Never loop over a moving tail.
     if (this.#heads.has(job)) job.earlier = undefined
     else this.#backfill(job, saved, page.identity?.epoch ?? job.earlier?.epoch)
+  }
+
+  #save(job: Job, row: PeerReadingRow, page: PeerPage, attempt: PageAttempt, proof?: LiveHistoryChunk["prefix"]) {
+    const enrollment = this.#options.enrollment?.()
+    const prior = job.prefix
+    const mask = writtenMaskVersion()
+    const token = page.next?.token
+    const confirmed = proof && token && proof.token === token && page.identity?.epoch &&
+      page.identity.revision >= (row.displayRevision ?? Infinity) && enrollment && mask && this.#options.authorized(row) && !this.#store.refusal(row)
+    const prefix = confirmed && prior && proof.prior === prior.token && prior.mask === mask && prior.enrollment === enrollment
+      ? prior : undefined
+    job.prefix = undefined
+    const outputs = job.row === row && !job.opened && page.outputs?.length ? enrollment : undefined
+    const saved = this.#store.save(job.id, row, page, Date.now(), job.earlier, outputs, attempt.stats, prefix)
+    if (confirmed && saved?.headBytes)
+      job.prefix = { stamp: saved.stamp, token, pages: saved.pages, headBytes: saved.headBytes, mask, enrollment }
+    else if (saved && prior && job.earlier?.input.token === prior.token && saved.pages === prior.pages + 1 && saved.stamp === prior.stamp)
+      job.prefix = { ...prior, pages: saved.pages }
+    return saved
   }
 
   #backfill(job: Job, saved: ReturnType<PeerReadingStore["save"]>, epoch?: string): void {

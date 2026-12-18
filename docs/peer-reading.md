@@ -281,9 +281,26 @@ saving it to the original view. It asks for no further parts or pages of that vi
 A second change, a quiet device, a gap, a withdrawal or a replacement cancels the read.
 A suspended Fin has to reacquire its newest page if live updates overtook its cursor.
 
-Each refresh resumes the saved depth only when the epoch, revision and newest display
-page still match. A longer transcript and overlapping entries cannot prove the owner
-didn't also edit an earlier message. A new revision starts over with its own newest page.
+Within one revision the same epoch and newest display page let the viewer resume
+at its saved cursor. Across revisions a busy Thread can keep earlier live pages only
+with fresh evidence from its owner. Each resident journal commit already identifies
+the first changed block. The owner carries a marker through consecutive revisions
+only while every block below the newest page remains unchanged. This takes constant
+work without reading the old pages. A direct passive snapshot can ask for that marker
+with the optional `prefix` field. Its single reply identifies the current view and,
+when verified, the prior view it covers. Neither field grants a read. Older builds
+can ignore the request or omit the answer and still exchange ordinary pages.
+
+The owner needs both views, the same desktop grant and enrollment, an unexpired
+prior view, matching identity and epoch, the same base and an unchanged page boundary.
+The viewer must have saved the entire contiguous span itself. Both ends check that
+their masking rules still match. The viewer replaces the newest page and retires
+all file references and open readers in the same transaction. Only the new token
+can continue from the verified boundary. Normal access and roster checks still apply.
+A restart, gap, hidden edit, shifted boundary after an append, missing commit, cold
+view, native page or another writer advancing the cursor costs a fresh first page.
+Identical newest text alone cannot prove that older messages stayed the same.
+
 Once updates settle, ordinary backfill can again reach the copy limit. An offline open
 shows the last saved view and may trail the last text seen live. Devices
 that never overlap online cannot exchange new text through this local cache.
@@ -366,7 +383,8 @@ transfers report total frames and bytes once. Subsequent parts keep their own ca
   followed by a new head at depth one. An earlier page saved with reason `overtaken`
   finished on its original view despite a newer listing. `sameHead` compares the newest
   display page and boundary. `revisionChanged` covers a change of epoch or revision.
-  Even identical newest pages cannot prove that older pages stayed the same.
+  A `reused` head with `revisionChanged` and depth above one means the owner
+  certified the earlier messages for that new revision.
 
 `Viewer totals` counts work across the window, including Fins, dropped observations,
 missed and renewed turns, cancellations, replacements and depth resets. A summary runs

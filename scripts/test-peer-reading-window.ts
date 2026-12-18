@@ -9,6 +9,9 @@ import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { CHILDREN_BINDING } from "@mako/host/contracts/native-agents"
 import { followHostLog, type HostLogFields } from "@mako/host/base/host-log"
 import { foregroundRead } from "@mako/host/conversations/peer-reading-diagnostics"
+import { HostStopping } from "@mako/host/base/host-stopping"
+import { advancePrefix } from "@mako/host/conversations/peer-history-prefix"
+import { changedEntryStart } from "@mako/sessions/live-content"
 import { withHostClient } from "@mako/host/base/host-client"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { PeerFinIndex, SavedFinRoutes } from "@mako/host/conversations/peer-fin-index"
@@ -2925,4 +2928,94 @@ for (const fence of ["Fin", "epoch", "unwatched", "part", "grant", "second repor
     else assert.equal(signal.aborted, true)
     allowed = true
     assert.equal((await capture(cache, row))?.snapshot.base?.total, 80)
+  })
+
+for (const change of ["head", "revision", "hidden", "untracked", "append", "base", "epoch", "unknown", "old owner",
+  "wrong token", "restart", "refused", "grant", "mask", "skipped commit", "paged", "concurrent", "gap", "expired"] as const)
+  test(`owner-certified prefix with ${change}`, async t => {
+    const advance = clock(t)
+    const path = folder(t)
+    const host = new HostStopping()
+    let mask = {}
+    host.masked = text => text
+    host.maskVersion = () => mask
+    const row = { ...listed(), busy: true as const, displayRevision: 1, live: { epoch: "first", revision: 1 } }
+    let source = snapshot(row, 521)
+    const owner = new LiveHistoryReader()
+    const calls: LiveHistoryRead[] = []
+    let grant = "one"
+    const options: PeerReadingOptions = {
+      folder: path, authorized: () => true, enrollment: () => grant,
+      read: async (key, input) => {
+        calls.push(input)
+        const request = change === "old owner" && input.kind === "snapshot" ? { ...input, prefix: undefined } : input
+        const reply = await owner.read(key.conversation, request, async () => source, undefined, undefined, undefined, undefined, "scope")
+        if (change === "wrong token" && reply.prefix?.prior) reply.prefix.token = randomUUID()
+        return reply
+      },
+    }
+    await host.run(async () => {
+      let cache = open(t, path, options)
+      cache.update(row)
+      await advance()
+      await advance(500)
+      const old = await capture(cache, row)
+      assert.equal(old?.snapshot.base?.total, 160)
+      assert.equal(calls.length, 2)
+      const file = "/tmp/example.md"
+      if (change === "head") {
+        cache.output(row, grant, file, () => row, JSON.stringify({ path: file, contents: "example", size: 7, binary: false, truncated: false,
+          generatedSha256: createHash("sha256").update("example").digest("hex") }))
+        assert.equal(cache.output(row, grant, file, () => row)?.contents, "example")
+      }
+      if (change === "restart") {
+        cache.close()
+        cache = open(t, path, options)
+      }
+      if (change === "concurrent") {
+        const store = new PeerReadingStore(path)
+        cleanup(t).defer(() => store.close())
+        const id = readingId(row)
+        const held = store.head(id)!
+        const earlier = calls[1]
+        assert.ok(earlier?.kind === "earlier")
+        const input = { ...earlier, before: { blocks: held.blocks, base: held.base } }
+        const page = await peerPage(row, input, part => owner.read(row.conversation, part, async () => source))
+        assert.ok(page && store.save(id, row, page, Date.now(), { stamp: held.stamp, input }))
+      }
+      if (change === "grant") grant = "two"
+      if (change === "mask") mask = {}
+      if (change === "gap") cache.reconnect(row.device)
+      if (change === "refused") cache.refused(row, "sharing")
+      if (change === "paged") owner.paged(row.conversation)
+      const blocks = source.blocks
+      source = { ...source, revision: 2 }
+      if (change === "base") source.baseCoveredBlocks = 1
+      if (change === "epoch") source.epoch = "second"
+      if (change === "append") source.blocks = [...blocks, { type: "text", text: "append" }]
+      if (change === "head" || change === "untracked" || change === "hidden")
+        source.blocks = blocks.with(change === "hidden" ? -81 : -1, { type: "text", text: "edited" })
+      if (change !== "untracked" && change !== "skipped commit") advancePrefix({ blocks, revision: 1 }, source, changedEntryStart(blocks, source.blocks))
+      const next = { ...row, revision: "two", displayRevision: change === "unknown" ? undefined : 2,
+        live: { epoch: source.epoch!, revision: 2 } }
+      cache.update(next)
+      await advance(change === "expired" ? 610_000 : 9500)
+      const view = await capture(cache, next)
+      const verified = change === "head" || change === "revision"
+      assert.equal(view?.snapshot.base?.total, verified ? 160 : 80)
+      assert.equal(await old.source.page(80, 1), null)
+      assert.deepEqual(calls.map(call => call.kind), ["snapshot", "earlier", "snapshot"])
+      if (verified) {
+        assert.ok(view)
+        assert.equal(cache.output(next, grant, file, () => next), undefined)
+        assert.deepEqual((await view.source.page(80, 1))?.entries, [{ type: "text", id: "440", text: "line 440" }])
+        if (change === "head") assert.deepEqual((await view.source.page(160, 1))?.entries, [{ type: "text", text: "edited" }])
+        await advance(500)
+        assert.equal((await capture(cache, next))?.snapshot.base?.total, 240)
+        const prior = calls[1], current = calls.at(-1)
+        assert.ok(prior?.kind === "earlier" && current?.kind === "earlier")
+        assert.notEqual(prior.token, current.token)
+        assert.equal(current.before.blocks, 361)
+      }
+    })
   })

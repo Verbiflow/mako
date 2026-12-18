@@ -72,6 +72,19 @@ const Head = z.lazy(() => z.object({
 }))
 type Head = z.infer<typeof Head>
 
+export interface SavedPrefix {
+  stamp: string
+  pages: number
+  headBytes: number
+}
+
+interface SavedPage {
+  stamp: string
+  pages: number
+  next?: Earlier
+  headBytes?: number
+}
+
 interface Backfill { stamp: string; input: Earlier }
 
 // Another window can have extended the same generation since dispatch.
@@ -460,7 +473,7 @@ export class PeerReadingStore {
     return used < (earlier ? FILE_BYTES / 2 : FILE_BYTES - MIB)
   }
 
-  save(id: string, row: PeerReadingRow, page: PeerPage, now: number, earlier?: Backfill, enrollment?: string, stats?: SaveStats): { stamp: string; next?: Earlier } | undefined {
+  save(id: string, row: PeerReadingRow, page: PeerPage, now: number, earlier?: Backfill, enrollment?: string, stats?: SaveStats, prefix?: SavedPrefix): SavedPage | undefined {
     function skip(reason: SaveStats["skipped"]) {
       if (stats) stats.skipped = reason
       return undefined
@@ -481,6 +494,39 @@ export class PeerReadingStore {
     if (stats && identity && held) {
       stats.sameHead = held.first === first
       stats.revisionChanged = held.version !== identity.revision || held.epoch !== identity.epoch
+    }
+    // The owner certified every earlier live block below this exact boundary.
+    // Replace only the newest row. A new stamp retires all open readers and
+    // neither explicit nor passive file references can cross this change.
+    if (prefix && first && identity?.epoch && held?.epoch === identity.epoch && identity.revision > held.version &&
+        held.stamp === prefix.stamp && held.pages === prefix.pages && held.pages > 1 && !held.complete &&
+        !page.outputs && page.next && held.base === base && held.blocks < blocks && page.entries.length === PAGE_ITEMS &&
+        held.total === PAGE_ITEMS + blocks - held.blocks && bytes <= PAGE_BYTES && held.bytes - prefix.headBytes + bytes <= COPY_BYTES) {
+      if (!this.room(false)) return skip("disk")
+      const stamp = randomUUID()
+      const size = held.bytes - prefix.headBytes + bytes
+      const bounded = !!held.bounded || size === COPY_BYTES
+      const ok = this.#write(() => {
+        const updated = this.#db.prepare(`UPDATE copies SET stamp=?, at=?, activity=?, first=?, revision=?, version=?, bytes=?, bounded=?
+          WHERE id=? AND stamp=? AND pages=? AND retired=0
+          AND NOT EXISTS (SELECT 1 FROM access.pending WHERE id=?) AND NOT EXISTS (SELECT 1 FROM refusals WHERE id=?)`)
+          .run(stamp, now, row.activity, first, readingRevision(row), identity.revision, size, Number(bounded), id, held.stamp, held.pages, id, id)
+        if (!updated.changes) return false
+        this.#db.prepare("DELETE FROM outputs WHERE id=? OR producer=?").run(id, id)
+        this.#db.prepare("UPDATE pages SET body=? WHERE id=? AND tail=0").run(body, id)
+        return true
+      })
+      if (!ok) return skip("stamp")
+      this.#receipts.delete(row.device)
+      this.#floor = 0
+      if (stats) {
+        stats.reused = true
+        stats.pages = held.pages
+        stats.entries = held.total
+        stats.complete = false
+        stats.bounded = bounded
+      }
+      return { stamp, pages: held.pages, headBytes: bytes, next: bounded ? undefined : { ...page.next, before: { blocks: held.blocks, base } } }
     }
     const previous = identity ? undefined : held
     const size = (previous?.bytes ?? 0) + bytes
@@ -550,7 +596,9 @@ export class PeerReadingStore {
       stats.complete = reuse ? !!reuse.complete : !page.next
       stats.bounded = reuse ? !!reuse.bounded : bounded
     }
-    return { stamp: version, next }
+    // A prior generation restored by another reader has no local evidence
+    // for its older pages. Only start tracking from a single fresh head.
+    return { stamp: version, next, pages: reuse?.pages ?? pages, headBytes: identity && (!reuse || reuse.pages === 1) ? bytes : undefined }
   }
 
   #incoming(row: PeerReadingRow, enrollment: string, outputs: NonNullable<PeerPage["outputs"]>, reuse?: string) {
