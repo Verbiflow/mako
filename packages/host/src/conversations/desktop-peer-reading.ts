@@ -338,19 +338,6 @@ export class DesktopPeerReading {
     }
   }
 
-  /** A listing reports only direct, current placements. It never opens a page or follows a Fin. */
-  listedRefusals(ids: readonly string[]): Map<string, PeerRefusal> {
-    const addresses = new Map<string, string>()
-    for (const id of ids) {
-      const row = this.current(id)
-      if (row && !row.parent && this.authorized(row)) addresses.set(readingId(row), id)
-    }
-    const found = new Map<string, PeerRefusal>()
-    for (const [key, reason] of this.#window.refusals([...addresses.keys()]))
-      found.set(addresses.get(key)!, reason)
-    return found
-  }
-
   denied(id: string): boolean {
     const row = this.current(id)
     return !row || !!this.#window.refusal(row)

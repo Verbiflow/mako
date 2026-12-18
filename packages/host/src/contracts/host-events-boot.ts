@@ -68,11 +68,9 @@ export interface ExternalThreadActivity {
   evidence?: "writes"
 }
 
+/** Local access changes travel only with the listing event. A verified new head sends null. */
 export type LiveListing = LiveSummary & {
   separateDraft?: true
-  /** A full listing still admits the row. Old windows ignore this optional local observation. */
-  listedRefusal?: import("./host-connection.js").PeerRefusal
-  /** An access event alone carries no listing changes. A verified new head sends null. */
   readRefusal?: import("./host-connection.js").PeerRefusal | null
   /** This host is following the stream. Only the sidebar fields changed. */
   railOnly?: true
@@ -359,7 +357,7 @@ export interface TabSnapshot {
 
 export interface BootPayload {
   archives?: ThreadArchiveSnapshot
-  live: LiveListing[]
+  live: LiveSummary[]
   /** Open tabs, in strip order. Always at least one. */
   tabs: TabSnapshot[]
   activeTabId: string

@@ -69,14 +69,6 @@ A disconnected device waits for a link event. An expired older cursor or interru
 record can reacquire the newest page once if the owner reports expiry. A renewed older
 cursor can expire again if it waits behind the entire backlog. On older turns, renewed
 cursors rotate ahead of ordinary backfill until complete or stopped by the same limits.
-
-When a newer head replaces a queued older page, the Session keeps its waiting turn.
-Only the turn number survives. The replacement needs its own validated head, token
-and local generation. These missed turns alternate with ordinary backfill so that
-frequent updates cannot keep sending a working Thread to the back of a large Shiver
-or crowd out idle Sessions. A fresh head can still be the only saved page while
-the owner is busy or many other first pages are waiting.
-
 Restart resumes a partial copy only when the epoch, revision and newest page still match.
 
 Losing an older view or multipart record leaves an authorized, revision-matched newest page

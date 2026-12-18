@@ -139,32 +139,6 @@ const window = (id: string) => {
 }
 
 {
-  const owner = { ...conversation(43, 1), elsewhere: "Studio", threadId: auditId(545), sessionId: auditId(546) }
-  const id = owner.session.id
-  const closed = { ...owner, listedRefusal: "sharing" as const }
-  const reader = new LiveHistoryReader()
-  const release = Promise.withResolvers<void>()
-  let reads = 0
-  mock.method(getMako(), "liveRead", async (asked: string, input: LiveHistoryRead) => {
-    reads++
-    await release.promise
-    return reader.read(asked, input, async () => owner)
-  })
-  listLive([closed])
-  acpStore.set({ activeKey: id })
-  const refreshing = hydrateLive(id)
-  listLive([{ ...closed, threadTitle: "Renamed while refreshing" }])
-  release.resolve()
-  assert.ok(await refreshing, "a repeated listing of a known refusal must not retire a fresh read")
-  assert.equal(window(id).readRefusal, undefined)
-  assert.equal(window(id).threadTitle, "Renamed while refreshing")
-  assert.equal(reads, 1)
-  acpStore.set({ activeKey: null })
-  unlistLive([id])
-  console.log("PASS: a repeated listing preserves a fresh owner read while the Session is renamed")
-}
-
-{
   // A listed conversation can be ahead of the owner's read even without a waiting batch. Cap this
   // fixture's stale replies so a regression cannot starve the event loop.
   const owner = conversation(7, 1)

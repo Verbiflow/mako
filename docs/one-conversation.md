@@ -301,11 +301,9 @@ When two Sessions use the same journal ID, each has its own window address. The 
 invalidates the old choice. Neither picker opens the journal or grants access.
 
 An `@` search also finds Sessions listed by another desktop in the connected account. The result shows the
-device and worktree branch. A refused Session stays visible with the reason the owner gave, even in a new
-window or after restart. Only selectable rows show “Requires device access”. A verified answer restores the
-exact row without opening it in an inactive window. A device the account says went quiet is named Offline
-and can still be picked, since linking reads nothing. A saved copy alone says nothing about the device,
-which may only be slow to answer. The chip
+device and worktree branch. A refusal (no longer shared, or moved) stays visible but cannot be picked. A device the
+account says went quiet is named Offline and can still be picked, since linking reads nothing; a saved copy alone
+says nothing about the device, which may only be slow to answer. The chip
 identifies the exact account, device, Thread, Session, conversation, generation and harness. A rename keeps
 the chip. A move requires a new pick. Neither listing, linking a project nor inserting the chip reads history.
 

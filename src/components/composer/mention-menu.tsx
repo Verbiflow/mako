@@ -178,7 +178,7 @@ export function MentionMenu({
     return matchingPeers(peers, query, localSessions).map(({ item, score }) => {
       const { id, harness, title, device, branch, blocked, status, session } = item
       const value = threadToken(harness, id)
-      const hint = [blocked ?? status, device, branch, session.slice(0, 8), !blocked && "Requires device access"].filter(Boolean).join(" · ")
+      const hint = [blocked ?? status, device, branch, session.slice(0, 8), "Requires device access"].filter(Boolean).join(" · ")
       return { score, item: { value, title, hint, blocked, inert: !!blocked,
         icon: <HarnessIcon harness={harness} className="size-3.5" /> } }
     })

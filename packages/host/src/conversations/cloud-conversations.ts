@@ -621,8 +621,6 @@ export class CloudConversations {
   readonly #copyHistory = new CopyHistory()
   /** Never broadcast passive access changes for rows no window has opened. */
   readonly #openedHistory = new WeakSet<Entry>()
-  /** A window that saw a stored refusal needs the matching recovery even if it never opened the row. */
-  readonly #shownRefusals = new WeakSet<Entry>()
   // Opening Files can precede the first history request, including after a viewer restart.
   readonly #workspaceReads = new WeakMap<Entry, { refusal?: string }>()
   /** Whether this Mac heard its account since it was last away; it was, until it reads the list at its start. */
@@ -671,8 +669,7 @@ export class CloudConversations {
         if (!entry) return
         const workspace = this.#workspaceReads.has(entry)
         if (workspace) this.#workspaceReads.set(entry, { refusal: readRefusal ? PEER_REFUSALS[readRefusal] : undefined })
-        const restored = !readRefusal && this.#shownRefusals.delete(entry)
-        if (entry.summary && (this.#openedHistory.has(entry) || workspace || restored))
+        if (entry.summary && (this.#openedHistory.has(entry) || workspace))
           options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: [{ ...this.#overview(entry.summary), readRefusal }] }))
       },
       released: (id, resumed) => {
@@ -890,25 +887,12 @@ export class CloudConversations {
   }
 
   /** At boot only a resolved route with a summary can stand in for a journal left behind by a move. */
-  summaries(local?: LiveSummary[]): LiveListing[] {
-    const remote = this.#withRefusals([...this.#entries.values()].flatMap(entry => entry.summary ? [this.#overview(entry.summary)] : []))
+  summaries(local?: LiveSummary[]): LiveSummary[] {
+    const remote = [...this.#entries.values()].flatMap(entry => entry.summary ? [this.#overview(entry.summary)] : [])
     if (!local?.length) return remote
     const served = new Set(remote.map(summary => summary.session.id))
     return [...local.filter(summary => !served.has(summary.session.id)).map(summary =>
       this.#views.split(summary.session.id, false) ? { ...summary, separateDraft: true } : summary), ...remote]
-  }
-
-  #withRefusals(listed: LiveListing[]): LiveListing[] {
-    const refusals = this.#reading?.listedRefusals(listed.map(summary => summary.session.id))
-    if (!refusals?.size) return listed
-    return listed.map(summary => {
-      const id = summary.session.id
-      const listedRefusal = refusals.get(id)
-      if (!listedRefusal) return summary
-      const entry = this.#entries.get(id)
-      if (entry) this.#shownRefusals.add(entry)
-      return { ...summary, listedRefusal }
-    })
   }
 
   /** Only the local, quiet desktop view can exceed the compact account limit. */
@@ -956,7 +940,7 @@ export class CloudConversations {
       const next = this.#overview(summary, true)
       if (wasExpanded !== this.#expanded.has(id)) changes.push(next)
     }
-    if (changes.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: this.#withRefusals(changes) }))
+    if (changes.length) this.#options.emit(encodeRuntimeEvent({ type: "live-listed", summaries: changes }))
   }
 
   /** The addressed device must itself own and publish this exact journal. Only replace

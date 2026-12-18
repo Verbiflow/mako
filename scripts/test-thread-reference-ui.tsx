@@ -435,20 +435,6 @@ assert.match(unresolved, /thread:cursor:nobody/, "a token naming nothing stays a
   assert.equal(matchingPeers(peerReferences(), "Payment", new Set())[0]?.item.blocked, "No longer shared")
   assert.equal((await prepareThreadReferences(peerToken, catalog)).get(peerToken)?.unavailable, true)
   unlistLive([id])
-  listLive([{ ...fork, listedRefusal: "placement" }])
-  const match = () => matchingPeers(peerReferences(), "Payment", new Set())[0]?.item
-  assert.equal(match()?.blocked, "Session moved", "a first listing admits a refused row")
-  listLive([{ ...fork, readRefusal: null, rail: { ...fork.rail, source: { ...source, generation: 3 } } }])
-  assert.equal(match()?.blocked, "Session moved", "another placement cannot restore access")
-  listLive([{ ...fork, readRefusal: null }])
-  assert.ok(match() && !match()?.blocked, "an inactive row recovers without opening its transcript")
-  listLive([{ ...fork, readRefusal: "sharing" }])
-  listLive([{ ...fork, rail: { ...fork.rail, source: { ...source, generation: 3 } } }])
-  assert.ok(match() && !match()?.blocked, "a replacement does not inherit the refusal")
-  unlistLive([id])
-  listLive([{ ...fork, readRefusal: "sharing" }])
-  assert.equal(match()?.blocked, "No longer shared")
-  unlistLive([id])
   // A quiet owner is said, not refused: linking reads nothing, and thread_history checks access when it reads.
   listLive([{ ...fork, quietSince: 5 }])
   const quiet = matchingPeers(peerReferences(), "Payment", new Set())[0]?.item
