@@ -241,7 +241,10 @@ placements. Only a definitive refusal before any checkout work can advance to an
 This never opens the refused Thread or redirects its messages, Files, Changes or worktree.
 
 **By project** groups a published project and its verified local checkout under the local heading.
-Each Thread keeps its device badge, worktree and destination for Files and Changes. **+** starts a
+One available Session can confirm the heading for the same device and project folder.
+Listed Threads with a saved page or a sharing refusal keep that heading but cannot confirm
+the link or use a sibling's permissions. Each Thread keeps its device badge, worktree and
+destination for Files and Changes. **+** starts a
 local draft and still offers the other device. The desk checks plausible pairs at idle. A folder name
 can narrow the search but cannot establish a match. Both desktops must confirm the current account,
 placement and the complete set of relative repository paths and origins. **Open here** saves a local
