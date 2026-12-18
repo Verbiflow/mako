@@ -229,7 +229,8 @@ physical parents have no `.git` marker. Sibling folders share parent checks duri
 Git still verifies the common directory, origin and committed HEAD before reuse. A matching origin does
 not mean two checkouts have the same branch or edits. Opening the project never pulls or switches
 branches. A new worktree uses the usual local starting point per repository, including a newer
-already-fetched upstream when the local branch is strictly behind. A project folder start uses the
+upstream when the local branch is strictly behind; the start fetches that upstream first when its last fetch is a
+minute old, waiting two seconds at most (`WorktreeStarts.forStart`). A project folder start uses the
 files already there. Neither guarantees the latest remote commit.
 
 Two simultaneous approvals for the same Session, placement and reviewed repositories share one checkout.

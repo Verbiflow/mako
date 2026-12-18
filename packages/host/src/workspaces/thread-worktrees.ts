@@ -3471,7 +3471,8 @@ export class ThreadWorktreeService {
   /** Only an omitted base may fall back to the project's usual start point. */
   private async branchPoint(repoRoot: string, start: Exclude<WorktreeFrom, { kind: "head" | "pull" }>, folder = basename(repoRoot)): Promise<Pick<WorktreeStartPoint, "commit" | "from">> {
     const ref = start.kind === "from" ? start.ref : start.kind === "branch" ? start.make?.from : undefined
-    if (ref === undefined) return this.starts.point(repoRoot, false)
+    if (ref === undefined) return this.starts.forStart(repoRoot)
+    await this.starts.fetchForStart(repoRoot, ref)
     const commit = await this.git.readOutput(repoRoot, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]).catch(() => "")
     if (!commit) throw new Error(`${ref} isn't in ${folder} anymore or doesn't name a commit. Choose a branch, tag or commit available there.`)
     return { commit, from: ref }

@@ -125,8 +125,13 @@ const placed = () => {
 }
 assert.equal((await service.startPoint(project, false))?.from, "origin/main")
 assert.equal(await service.startPoint(root, false), null, "outside Git there is nothing to start from")
+// Someone pushed, and no composer fetched since: a start (a Fin's, an automation's) fetches its upstream first, waiting
+// two seconds at most. Before, it began on whatever was fetched last.
+commit(seed, "pushed meanwhile")
+git(seed, "push", "-q", "origin", "main")
 const freshId = placed()
 const fresh = await service.prepare(freshId, project, "Newest", { kind: "newest" })
+assert.equal(git(fresh.path, "rev-parse", "HEAD"), git(origin, "rev-parse", "main"), "the start begins on what was pushed")
 assert.equal(git(fresh.path, "rev-parse", "HEAD"), git(project, "rev-parse", "origin/main"))
 const movedId = placed()
 const moved = await service.prepare(movedId, project, "Here", { kind: "head" })
@@ -199,6 +204,14 @@ const onRemoteId = placed()
 const onRemote = await service.prepare(onRemoteId, project, "Remote", { kind: "branch", branch: "origin/remote-only" })
 assert.equal(onRemote.branch, "remote-only")
 assert.equal(git(project, "rev-parse", "--abbrev-ref", "remote-only@{upstream}"), "origin/remote-only")
+
+// A start from a remote's branch that moved since it was fetched begins where it is now.
+git(seed, "switch", "-q", "remote-only")
+commit(seed, "more remote work")
+git(seed, "push", "-q", "origin", "remote-only")
+const fromRemote = await service.prepare(placed(), project, "From the remote's branch", { kind: "from", ref: "origin/remote-only" })
+assert.equal(git(fromRemote.path, "rev-parse", "HEAD"), git(origin, "rev-parse", "remote-only"), "fetched before it starts")
+git(seed, "switch", "-q", "pr-branch")
 
 // A pull request: its branch fetched from the remote, or from a fork through refs/pull.
 const onPull = await service.prepare(randomUUID(), project, "Pull", { kind: "pull", number: 6, branch: "pr-branch", cross: false })
@@ -290,14 +303,15 @@ await assert.rejects(service.update(up.path), /Commit or stash|Finish or abort t
 git(up.path, "merge", "--abort")
 
 // agents_start passes workspace.branch and workspace.base together. Each repository has its own
-// origin/main, and the checkout starting the Fin has moved on from both of them.
+// origin/main, and the checkout starting the Fin has moved on from both of them. Their remote can't be reached, so the
+// start's fetch leaves each origin/main as it is.
 const suite = join(root, "suite")
 const repositories = ["app", "api"].map((name) => {
   const repo = join(suite, name)
   git(root, "init", "-q", "-b", "main", repo)
   identify(repo)
   commit(repo, name)
-  git(repo, "remote", "add", "origin", origin)
+  git(repo, "remote", "add", "origin", join(root, "unreachable.git"))
   git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
   commit(repo, "parent")
   writeFileSync(join(repo, "parent.txt"), "unfinished\n")
