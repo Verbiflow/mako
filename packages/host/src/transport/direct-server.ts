@@ -31,7 +31,8 @@ import {
 import { ConnectionTokenError, type ConnectionPrincipal } from "@mako/protocol/connection-token"
 import { DIRECT_FRAME_BYTES, DIRECT_SEQ_BASE } from "@mako/protocol/direct-routes"
 import { LINGER_MS } from "@mako/protocol/live-tail"
-import { hostLog, hostWarn } from "../base/host-log.js"
+import { operationFields, replyFields } from "../contracts/gateway-host-calls.js"
+import { OperationLog } from "./operation-log.js"
 
 /**
  * A device's direct listener's protocol (`direct-routes.ts`): a client on the same network connects to the device's
@@ -80,6 +81,7 @@ type Connection = {
 export type DirectReadings = { connections: number; accepted: number; refused: number; calls: number; watched: number; updates: number }
 
 export class DirectServer {
+  readonly #log = new OperationLog("direct")
   readonly #options: DirectServerOptions
   readonly #wss: WebSocketServer
   readonly #connections = new Set<Connection>()
@@ -105,21 +107,21 @@ export class DirectServer {
   upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
     const refuse = (status: 401 | 403 | 404 | 503, why: string) => {
       this.#readings.refused += 1
-      hostLog("direct", "turned a connection away", { status, why, from: request.socket.remoteAddress ?? "unknown" })
+      this.#log.info("turned a connection away", { stage: "connect", route: "direct", status, outcome: "refused", reason: why })
       socket.end(`HTTP/1.1 ${status} ${STATUS_WORDS[status]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
     }
     if (this.#closed) return refuse(503, "closing")
     const url = new URL(request.url ?? "/", "https://direct")
-    if (url.pathname !== `/v1/runtimes/${encodeURIComponent(this.#options.runtimeId)}/clients`) return refuse(404, "not this runtime's route")
+    if (url.pathname !== `/v1/runtimes/${encodeURIComponent(this.#options.runtimeId)}/clients`) return refuse(404, "wrong-route")
     const token = offeredCredential(request.headers["sec-websocket-protocol"])
-    if (!token) return refuse(401, "no token")
-    if (this.#connections.size >= DIRECT_CONNECTIONS_MOST) return refuse(503, "too many connections")
+    if (!token) return refuse(401, "missing-credential")
+    if (this.#connections.size >= DIRECT_CONNECTIONS_MOST) return refuse(503, "capacity")
     void this.#options.verify(token).then((principal) => {
-      if (principal.userId !== this.#options.account()) return refuse(403, "another account's token")
-      if (this.#options.removed(principal.deviceId)) return refuse(403, "a removed device's token")
+      if (principal.userId !== this.#options.account()) return refuse(403, "account-mismatch")
+      if (this.#options.removed(principal.deviceId)) return refuse(403, "removed")
       this.#readings.accepted += 1
       this.#wss.handleUpgrade(request, socket, head, (ws) => this.#serve(ws, principal, declaredEphemeral(url), declaredLiveForm(url)))
-    }, (error) => refuse(401, error instanceof ConnectionTokenError ? error.reason : "token not checked"))
+    }, (error) => refuse(401, error instanceof ConnectionTokenError ? error.reason : "unverified"))
   }
 
   /**
@@ -148,7 +150,7 @@ export class DirectServer {
     const connection: Connection = { socket, principal, ephemeral, form, expiry: undefined, conversations: new Set() }
     this.#connections.add(connection)
     this.#expireAt(connection)
-    hostLog("direct", "a device connected directly", { device: principal.deviceId, kind: principal.deviceKind, connections: this.#connections.size })
+    this.#log.info("a device connected directly", { stage: "connect", route: "direct", outcome: "ok", connections: this.#connections.size })
     socket.on("message", (data, binary) => {
       if (binary) return this.#end(connection, 1003, "frames are text")
       const text = String(data)
@@ -199,7 +201,11 @@ export class DirectServer {
   }
 
   async #call(connection: Connection, operation: Operation): Promise<void> {
-    const refuse = (made: ReturnType<typeof problem>) => this.#send(connection, { type: "reply", reply: { v: PROTOCOL_VERSION, id: operation.id, ok: false, problem: made } })
+    const refuse = (made: ReturnType<typeof problem>) => {
+      const reply: Reply = { v: PROTOCOL_VERSION, id: operation.id, ok: false, problem: made }
+      this.#log.warn("refused operation", { ...operationFields(operation), route: "direct", stage: "receive", ...replyFields(reply) })
+      this.#send(connection, { type: "reply", reply })
+    }
     if (operation.target.kind !== "runtime" || operation.target.runtimeId !== this.#options.runtimeId)
       return refuse(problem("bad-request", `This connection is for runtime ${this.#options.runtimeId}`, operation.correlationId, "not-applied", { status: 400 }))
     // As the gateway holds it: a connection acts only as its own device, never as a runtime or the gateway itself.
@@ -219,8 +225,8 @@ export class DirectServer {
       connection.principal = principal
       this.#expireAt(connection)
       this.#send(connection, { type: "renewed", expiresAt: principal.expiresAt })
-    } catch (error) {
-      hostWarn("direct", "a renewal was refused; the connection ends", { device: connection.principal.deviceId, error: error instanceof Error ? error.message : String(error) })
+    } catch {
+      this.#log.warn("a renewal was refused", { stage: "renew", route: "direct", outcome: "refused" })
       this.#closing(connection)
     }
   }
@@ -251,7 +257,7 @@ export class DirectServer {
     if (!this.#connections.delete(connection)) return
     clearTimeout(connection.expiry)
     for (const conversation of connection.conversations) this.watchers.unwatch(conversation, connection)
-    hostLog("direct", "a direct connection ended", { device: connection.principal.deviceId, connections: this.#connections.size })
+    this.#log.info("a direct connection ended", { stage: "connect", route: "direct", outcome: "closed", connections: this.#connections.size })
   }
 
   #send(connection: Connection, frame: GatewayClientFrame): void {
@@ -297,6 +303,7 @@ type Watched<W> = { tail: LiveTail; watchers: Set<W>; linger: ReturnType<typeof 
  * whose connection dropped finds what went by meanwhile.
  */
 export class DirectWatchers<W> implements DirectSink {
+  readonly #log = new OperationLog("direct")
   readonly #runtimeId: string
   readonly #now: () => number
   readonly #watched = new Map<string, Watched<W>>()
@@ -340,7 +347,7 @@ export class DirectWatchers<W> implements DirectSink {
     if (!watched) {
       watched = { tail: new LiveTail(DIRECT_SEQ_BASE + this.#now()), watchers: new Set(), linger: undefined }
       this.#watched.set(conversation, watched)
-      hostLog("direct", "a conversation is watched directly", { conversation })
+      this.#log.info("a conversation is watched directly", { route: "direct", stage: "watch", outcome: "opened" })
     }
     clearTimeout(watched.linger)
     watched.linger = undefined

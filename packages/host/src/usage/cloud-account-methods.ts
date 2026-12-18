@@ -531,6 +531,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
    * connection was lost, joins that run rather than running again (`CarriedOperations`).
    */
   const directOperations = new CarriedOperations()
+  const handleDirect = hostOperationHandler({ route: "direct", invoke: methods.invoke.bind(methods) })
   const direct = directRoutes && new DirectRoutesHost({
     ...directRoutes,
     addressesChanged: () => cloud.addressesChanged(),
@@ -541,7 +542,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       return origin ? new URL(origin) : undefined
     },
     ownToken: () => cloud.optionalConnectionToken(),
-    handle: (operation) => directOperations.run(operation, hostOperationHandler({ invoke: (channel, args, client, history, correlationId) => methods.invoke(channel, args, client, history, correlationId) })),
+    handle: (operation) => directOperations.run(operation, handleDirect),
     sink: (sink) => sessions?.direct?.(sink),
   })
   /** Its routes follow the sign-in: on with this device's runtime, off once it's signed out or its runtime is. */

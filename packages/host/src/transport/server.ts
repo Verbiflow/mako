@@ -22,6 +22,8 @@ import { restrictPipe } from "../base/pipe-restriction.js"
 import type { SocketCall } from "../base/host-client.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { topic } from "../base/topic.js"
+import { isHostChannel } from "../contracts/host-call-inputs.js"
+import { safeCorrelation } from "../contracts/correlation.js"
 import { failedCallWords } from "./failed-calls.js"
 import { filePolicyHeaders } from "../base/file-policy.js"
 import type { SecretKeyHandover } from "../base/host-secrets.js"
@@ -333,6 +335,7 @@ export async function startWebHost(
     // An older client sends none; minting one here still ties the host's lines for this call together.
     const correlationId = CorrelationIdSchema.safeParse(request.headers[CORRELATION_HEADER]).data ?? randomUUID()
     response.setHeader(CORRELATION_HEADER, correlationId)
+    const origin = safeCorrelation(correlationId) ?? randomUUID()
     // Whether the call reached its method, which says its own failure (`FailedCalls`); one refused before it is said here.
     let reached = false
     let called = "unread"
@@ -384,14 +387,14 @@ export async function startWebHost(
         }
         // A replayed mutation is answered by its id; the line is the receipt
         // that a dropped call was settled rather than repeated.
-        if (attempt !== undefined && attempt > 1) hostLog("rpc", "replayed call", { channel, client: clientId, attempt, correlationId })
+        if (attempt !== undefined && attempt > 1) hostLog("rpc", "replayed call", { channel: isHostChannel(channel) ? channel : "unknown", attempt, correlationId: origin })
         reached = true
         const value = await invoke(
           channel,
           args,
           clientId,
           request.headers["x-mako-history"] === "1",
-          correlationId,
+          origin,
           // From a process on this computer: a Session it names counts only with that Session's proof.
           proofOf(request)
         )
@@ -402,7 +405,7 @@ export async function startWebHost(
       })
       .catch((error) => {
         if (reached && hostAnswers.heard) hostAnswers.publish({ channel: called, args: taken, refused: true })
-        if (!reached) hostWarn("rpc", "a call was refused before its method", { channel: called, client: clientId, correlationId, ...failedCallWords({ error }) })
+        if (!reached) hostWarn("rpc", "a call was refused before its method", { channel: isHostChannel(called) ? called : "unknown", correlationId: origin, ...failedCallWords({ error }) })
         if (!response.destroyed && !response.headersSent)
           response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(runtimeFailure(error)))
       })

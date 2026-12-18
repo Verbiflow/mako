@@ -1,6 +1,7 @@
-import { problemType, type Actor, type ClientSession, type Payload, type Problem, type Reply } from "@mako/protocol"
+import { problemType, type Actor, type ClientSession, type Operation, type Payload, type Problem, type Reply } from "@mako/protocol"
+import { safeCorrelation } from "./correlation.js"
 import { deferredWhenAsleep, hostCallReplay, receiptOnlyOnLoss } from "./host-call-policy.js"
-import { hostCallInput, hostOperationName, hostReplyValue, isRecoveryProblem, toHostOperation } from "./host-operations.js"
+import { hostCallInput, hostOperationName, hostOperations, hostReplyValue, isRecoveryProblem, toHostOperation } from "./host-operations.js"
 import { CloudRecoveryError, CLOUD_CALL_UNCONFIRMED_MESSAGE, CLOUD_RECONNECTING_MESSAGE, HostCallTimeoutError, OwnerUnavailableError, RuntimeDisconnectedError } from "./host-connection.js"
 import type { EncodedValue } from "./runtime-value.js"
 
@@ -12,7 +13,7 @@ export type GatewayHostCallsOptions = (
 ) & {
   actor: Actor
   history?: boolean
-  /** Every call is logged; otherwise only failures and repeats. */
+  /** Log every call. Host sessions normally fold similar calls together. */
   trace?: boolean
   /** Made ahead of a person's message, as their harness started on a Thread made ahead (`OperationEnvelope.ahead`). */
   ahead?: boolean
@@ -25,13 +26,38 @@ export type GatewayHostCallsOptions = (
 }
 
 /**
- * The lines a caller's log takes: a call lost or refused (`warn`), and a call repeated or traced (`info`). A call's
+ * A lost or refused call uses `warn`. A send, reply or repeat uses `info`. A call's
  * `outcome` is `ok`, `deferred`, or the refusal's problem type in the gateway's own word (`owner-unavailable`,
  * `unavailable`, `not-found`, …), which a caller can match as it is.
  */
 export type GatewayCallLog = {
+  /** A host session reports the actual route chosen for this attempt, including sticky retries. */
+  route?(operation: Operation): "gateway" | "direct"
   warn(message: string, fields: Record<string, string | number>): void
   info(message: string, fields: Record<string, string | number>): void
+}
+
+/** Never echo an unknown operation, even in a refusal. */
+export function operationFields(operation: Operation) {
+  const correlationId = safeCorrelation(operation.correlationId)
+  return {
+    op: hostOperations.has(operation.op) ? operation.op : "unknown",
+    ...(correlationId && { correlationId }),
+    attempt: operation.attempt,
+    target: operation.target.kind === "thread" ? "cloud" : "device",
+    ...(operation.passive && { passive: 1 }),
+  }
+}
+
+export function replyFields(reply: Reply) {
+  const outcome = reply.ok ? (reply.deferred ? "deferred" : "ok") : problemType(reply.problem)
+  return {
+    outcome,
+    ...(!reply.ok && {
+      reason: isRecoveryProblem(reply.problem) ? "recovery" : outcome,
+      delivery: reply.problem.outcome === "unknown" ? "unconfirmed" : "not-applied",
+    }),
+  }
 }
 
 type SendAttempt = (attempt: number, signal?: AbortSignal) => Promise<EncodedValue>
@@ -52,14 +78,15 @@ export type GatewayHostCalls = {
  * errors, and the same delivery state on an outage, so `invokeWithRecovery` retries by the same
  * rules on either path. A Mac's host and a browser call another host's conversations with this one piece.
  */
-export function gatewayHostCalls(session: ClientSession, options: GatewayHostCallsOptions): GatewayHostCalls {
+export function gatewayHostCalls(session: ClientSession & { operationLog?: GatewayCallLog }, options: GatewayHostCallsOptions): GatewayHostCalls {
+  const log = options.log ?? session.operationLog
   const target = "threadId" in options
     ? { kind: "thread" as const, threadId: options.threadId }
     : { kind: "runtime" as const, runtimeId: options.runtimeId }
   return {
     call(channel, args, inherited) {
       const id = crypto.randomUUID()
-      const correlationId = inherited ?? crypto.randomUUID()
+      const correlationId = safeCorrelation(inherited) ?? crypto.randomUUID()
       let input: Payload | undefined
       return async (attempt, signal) => {
         const started = Date.now()
@@ -70,22 +97,24 @@ export function gatewayHostCalls(session: ClientSession, options: GatewayHostCal
         if (options.ahead) operation.ahead = true
         if (options.passive) operation.passive = true
         if (options.refuseUnstarted) operation.whenUnstarted = "refuse"
+        const call = operationFields(operation)
         let reply: Reply
         try {
-          reply = await session.call(operation, signal)
-        } catch (error) {
-          if (signal?.aborted) {
-            options.log?.warn("read timed out", { op: operation.op, correlationId, attempt, ms: Date.now() - started })
-            throw new HostCallTimeoutError(false)
-          }
-          options.log?.warn("operation lost", { op: operation.op, correlationId, attempt, error: error instanceof Error ? error.message : "unknown" })
+          const pending = session.call(operation, signal)
+          if (log?.route) log.info("sending operation", { ...call, route: log.route(operation), stage: "send", outcome: "pending" })
+          reply = await pending
+        } catch {
+          const timeout = signal?.aborted
+          log?.warn(timeout ? "read timed out" : "operation lost", { ...call, stage: "reply", route: log.route?.(operation) ?? "gateway",
+            outcome: "lost", reason: timeout ? "timeout" : "disconnected", delivery: "unconfirmed", elapsedMs: Date.now() - started })
+          if (timeout) throw new HostCallTimeoutError(false)
           throw new RuntimeDisconnectedError(true)
         }
-        const fields = { op: hostOperationName(channel), correlationId, attempt, outcome: reply.ok ? (reply.deferred ? "deferred" : "ok") : problemType(reply.problem), ms: Date.now() - started }
+        const fields = { ...call, ...replyFields(reply), stage: "reply", route: log?.route?.(operation) ?? "gateway", elapsedMs: Date.now() - started }
         // A passive look the gateway didn't apply because nothing runs the Thread is its answer by design (its machine
         // sleeps), not a failure: its caller says what it means once, as it changes. Every other refusal is a warning.
-        if (!reply.ok && !(options.passive && passedOver(reply.problem))) options.log?.warn("operation failed", fields)
-        else if (options.trace || attempt > 1) options.log?.info("operation", fields)
+        if (!reply.ok && !(options.passive && passedOver(reply.problem))) log?.warn("operation failed", fields)
+        else if (log?.route || options.trace || attempt > 1) log?.info("operation", fields)
         // A failed Stop or delivery can also have an unknown outcome. A definite refusal keeps the
         // gateway's own explanation. Never let a missing answer turn into a refusal at the next hop.
         if (!reply.ok && reply.problem.outcome === "unknown" && problemType(reply.problem) === "failed" &&
@@ -114,8 +143,11 @@ const CLOUD_REPEAT_BACKOFF_MS = [250, 500, 1_000, 2_000, 5_000, 10_000] as const
  * as itself (`OwnerUnavailableError`): a call doesn't wake a Mac as it does a cloud Thread's machine. Anything else
  * lost is said as a reconnect the window settles by its own ids, never by repeating here.
  */
-export async function sendWithRepeats(channel: string, send: SendAttempt, how: { threadId?: string; conversationId?: string; runtime?: string | undefined; passive?: boolean; log?: GatewayCallLog }): Promise<EncodedValue> {
+export async function sendWithRepeats(channel: string, send: SendAttempt, how: { correlationId?: string; threadId?: string; conversationId?: string; runtime?: string | undefined; passive?: boolean; log?: GatewayCallLog }): Promise<EncodedValue> {
   const policy = hostCallReplay(channel)
+  const op = hostOperationName(channel)
+  const correlationId = safeCorrelation(how.correlationId)
+  const call = { op: hostOperations.has(op) ? op : "unknown", ...(correlationId && { correlationId }), target: how.runtime ? "device" : "cloud" }
   // An active read can cross a single reconnect. A passive look has its own next tick. Neither needs the
   // full delivery retry schedule of a durable, ID-settled command.
   const attempts = how.passive || policy === "never" ? 1 : policy === "read" ? 2 : 8
@@ -127,6 +159,11 @@ export async function sendWithRepeats(channel: string, send: SendAttempt, how: {
     } catch (error) {
       // A later refusal says nothing about an earlier attempt. In particular it cannot authorize a second delivery
       // through the account's offline copy of a device.
+      if (uncertain || error instanceof CloudRecoveryError) {
+        how.log?.warn("operation needs confirmation", { ...call, stage: "settle", attempt,
+          outcome: uncertain || (error instanceof CloudRecoveryError && error.unconfirmed) ? "unconfirmed" : "not-applied",
+          reason: error instanceof CloudRecoveryError ? "recovery" : "earlier-loss", elapsedMs: Math.round(performance.now() - began) })
+      }
       if (error instanceof CloudRecoveryError)
         throw new CloudRecoveryError(uncertain || error.unconfirmed, how.conversationId ?? error.conversationId)
       if (!(error instanceof RuntimeDisconnectedError)) {
@@ -138,8 +175,7 @@ export async function sendWithRepeats(channel: string, send: SendAttempt, how: {
       uncertain ||= policy !== "read" && error.unconfirmed
       const waitMs = CLOUD_REPEAT_BACKOFF_MS[Math.min(attempt - 1, CLOUD_REPEAT_BACKOFF_MS.length - 1)]!
       if (!offline && !(uncertain && receiptOnlyOnLoss.has(channel)) && attempt < attempts && performance.now() - began + waitMs < CLOUD_REPEAT_MS) {
-        const repeat = { channel, attempt, inMs: waitMs }
-        how.log?.info("a call didn't reach the Thread yet; repeating it", how.threadId ? { threadId: how.threadId, ...repeat } : repeat)
+        how.log?.info("repeating operation", { ...call, stage: "retry", attempt, outcome: uncertain ? "unconfirmed" : "waiting", waitMs })
         await new Promise((resolve) => setTimeout(resolve, waitMs))
         continue
       }
