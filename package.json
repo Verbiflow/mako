@@ -493,7 +493,7 @@
     "test:handoff-background-live": "node scripts/test-handoff-background-live.mjs",
     "test:turn-recovery-live": "npm run build:electron && node scripts/test-turn-recovery-live.mjs",
     "test:grok-modes-live": "npm run build:electron && node scripts/test-grok-modes-live.mjs",
-    "test:proposed-plans": "tsx scripts/test-proposed-plans.ts && tsx scripts/test-plan-mode.ts && tsx scripts/test-plan-builds.ts && tsx scripts/test-plan-approvals.ts",
+    "test:proposed-plans": "tsx scripts/test-proposed-plans.ts && tsx scripts/test-plan-mode.ts && tsx scripts/test-plan-builds.ts && tsx scripts/test-plan-approvals.ts && tsx scripts/test-plan-return.ts && tsx scripts/test-devin-plan-build.ts",
     "test:prompt-delivery": "esbuild scripts/test-prompt-delivery.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --loader:.png=dataurl --outfile=node_modules/.tmp/test-prompt-delivery.mjs && node --max-old-space-size=256 node_modules/.tmp/test-prompt-delivery.mjs",
     "test:send-race": "tsx scripts/test-send-race.ts && tsx --tsconfig tsconfig.app.json scripts/test-steer-outbox.ts && tsx --tsconfig tsconfig.app.json scripts/test-live-mode.ts",
     "test:durable-outbox": "tsx --tsconfig tsconfig.app.json scripts/test-durable-outbox.ts",

@@ -3,6 +3,7 @@ import { AcpUpdateDecoder } from "@mako/sessions/acp-decoder"
 import type { JsonObject } from "../contracts/json.js"
 import type { LivePermissionResponse, TokenCounts } from "../contracts/providers-acp.js"
 import type { AcpAsk, AcpPlanDecoder, AcpVendorRequest, ProviderAcpSource } from "./acp-source.js"
+import type { AccessTier } from "../contracts/access.js"
 
 /** What a plan approval asks when the agent gives it no title of its own. */
 export const PLAN_APPROVAL_TITLE = "Build the proposed plan?"
@@ -54,12 +55,13 @@ export class AcpDecoder extends AcpUpdateDecoder<AcpPlanDecoder> {
   }
 
   /**
-   * ACP's own permission request, as the desk asks it. Devin 3000.10.23 asks
+   * ACP's own permission request, as the desk asks it; `planReturn` is the tier Plan replaced, which a plan approval's
+   * build option keeps where the agent offers one for it. Devin 3000.10.23 asks
    * to build a plan with a tool call carrying only its id, so a plan approval
    * is titled and kinded here when the agent leaves them out.
    */
-  permission(request: RequestPermissionRequest): AcpAsk {
-    const plan = this.plans?.approval?.(request)
+  permission(request: RequestPermissionRequest, planReturn?: AccessTier): AcpAsk {
+    const plan = this.plans?.approval?.(request, planReturn)
     const ask: AcpAsk = {
       request: {
         title: request.toolCall.title ?? (plan ? PLAN_APPROVAL_TITLE : this.source?.permissionTitle?.(request)) ?? "The agent wants to use a tool",

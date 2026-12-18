@@ -485,7 +485,12 @@ only while plan mode is on, and clicking it turns plan mode off:
   process launched at, so a saved default there failed OpenCode's Build. Grok's access tiers are launch-only, but its Plan is
   set live, and approving a plan returns it to the launch tier
   (`current_mode_update` to `default`). Devin reports the chosen build mode
-  the same way. `npm run test:grok-modes-live` drives real Grok against a
+  the same way. Devin's Build answers with the build option that keeps the
+  tier Plan replaced (`DevinPlans.approval`, from the ACP session's
+  `planReturn`): Full access goes on at `plan_bypass`, Edits at
+  `plan_accept_edits`. From Smart or Chat, or with none known, it takes
+  `plan_accept_edits`: building needs edits, and Devin offers no build that
+  goes on at those (`scripts/test-devin-plan-build.ts`). `npm run test:grok-modes-live` drives real Grok against a
   stand-in model to check both.
 
 A setting wins when a harness declares both. Generic option menus and the
