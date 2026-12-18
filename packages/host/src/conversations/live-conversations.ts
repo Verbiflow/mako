@@ -1,6 +1,5 @@
 import { PROMPT_FILE_BYTES, type PromptUpload } from "../contracts/prompt-attachments.js"
 import { carriedPlanReturn, launchAccessChange } from "../contracts/access.js"
-import { mapLimit } from "@mako/protocol/map-limit"
 import { bindAttachments } from "./prompt-chips.js"
 import type { WaitingMessage } from "@mako/protocol/waiting"
 import type { DeviceReceipt } from "@mako/protocol/device-control"
@@ -210,9 +209,6 @@ interface PendingStop {
   attempt?: string
   result?: Promise<boolean>
 }
-
-/** How many journals a bulk read-in (`readIn`) reads side by side. */
-const READ_IN_AT_ONCE = 4
 
 export class LiveConversations {
   private readonly cancelling = new WeakMap<Resident, PendingStop>()
@@ -2421,27 +2417,27 @@ export class LiveConversations {
   }
 
   /**
-   * Reads conversations in from their journals a slice at a time
-   * (`LiveRecords.loadSliced`), `READ_IN_AT_ONCE` side by side, for work
-   * that then reads them at once: read whole as a host started, a day of
-   * Fins' journals held its loop for 4.8 s, and read one after another they
-   * held every Fin 18–20 s behind a restart. The slices themselves are read
-   * off the loop (`JournalReaders`), so a few at once cost the loop no more
-   * than one. One that can't be read is left to the read that follows, which
-   * fails as it would have. False when the host began to stop before all
-   * were read: it ends at its next step, and what was to follow doesn't.
+   * Reads conversations in from their journals a slice at a time, one after
+   * another (`LiveRecords.loadSliced`), for work that then reads them at
+   * once: read whole as a host started, a day of Fins' journals held its loop
+   * for 4.8 s. Other work runs between two journals too: a read that ends
+   * within its slice resolves without letting it, and ten small journals
+   * read back to back held the loop as long as reading them at once. One
+   * that can't be read is left to the read that follows, which fails as it
+   * would have. False when the host began to stop before all were read: it
+   * ends at its next step, and what was to follow doesn't.
    */
   async readIn(ids: Iterable<string>, label = "read conversations in for their work"): Promise<boolean> {
     const work = this.dependencies.work
     const read = async () => {
-      await mapLimit([...ids], READ_IN_AT_ONCE, async (id) => {
-        if (this.records.stopping()) return
+      for (const id of ids) {
+        if (this.records.stopping()) return false
         // A window reading a conversation goes first: a host starting read 45 Fins in while 16 windows opened, and
         // each window's journal and newest page waited behind them. Waited on only so long (`WINDOWS_FIRST_MS`).
         await this.sources.windowsDone()
         await this.records.loadSliced(id).catch(() => undefined)
         await new Promise((resolve) => setImmediate(resolve))
-      })
+      }
       return !this.records.stopping()
     }
     // Named, so the conversations it reads in are counted to it and a bulk of them says who (`LiveRecords.noteLoad`).

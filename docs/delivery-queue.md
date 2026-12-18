@@ -434,8 +434,9 @@ probe runs. That memory stays on the resident and the next wake spends it; a res
 
 A wake reads the ownership verdict beside the launch's tools and environment rather than after them, and a crash
 continuation's reconciliation (`reconcileCut`) reuses that verdict instead of probing a second time. A restart reads
-its conversations' journals and its Fins' origins four at a time (`READ_IN_AT_ONCE`, `ORIGINS_AT_ONCE`) rather than
-one after another. **Send now** on a held message tries once, now, and keeps its retry count: a refusal waits the next
+its Fins' native origins four at a time (`ORIGINS_AT_ONCE`) rather than one after another. Their journals are still
+read in one at a time: a window the person opens goes first (`windowsDone`), and four Fin journals in flight would
+share the journal readers with it (`test-windows-first.ts`). **Send now** on a held message tries once, now, and keeps its retry count: a refusal waits the next
 step. When Send now cleared the count, each press started the steps again, and twelve presses in three seconds ran
 twelve wakes that each failed at once. `test-wake-ownership.ts`, `test-native-verification-retry.ts` and
 `test-recovery-probe-scope.ts` hold these rules.
