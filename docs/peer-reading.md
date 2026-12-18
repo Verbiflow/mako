@@ -284,22 +284,30 @@ A suspended Fin has to reacquire its newest page if live updates overtook its cu
 Within one revision the same epoch and newest display page let the viewer resume
 at its saved cursor. Across revisions a busy Thread can keep earlier live pages only
 with fresh evidence from its owner. Each resident journal commit already identifies
-the first changed block. The owner carries a marker through consecutive revisions
-only while every block below the newest page remains unchanged. This takes constant
-work without reading the old pages. A direct passive snapshot can ask for that marker
-with the optional `prefix` field. Its single reply identifies the current view and,
-when verified, the prior view it covers. Neither field grants a read. Older builds
-can ignore the request or omit the answer and still exchange ordinary pages.
+the first changed block. For up to four resident views, the owner tracks the earliest
+change across every consecutive commit. This takes constant work without reading
+the old pages. A direct passive snapshot can ask for evidence with the optional
+`prefix` field. A fixed boundary uses the existing reply. When the newest page
+moves forward, the single frame can instead carry `shift`, the prior token and
+the number of displaced entries. The new token is in that same page. Neither
+field grants a read. Older builds can ignore the evidence and exchange ordinary pages.
 
 The owner needs both views, the same desktop grant and enrollment, an unexpired
-prior view, matching identity and epoch, the same base and an unchanged page boundary.
-The viewer must have saved the entire contiguous span itself. Both ends check that
-their masking rules still match. The viewer replaces the newest page and retires
-all file references and open readers in the same transaction. Only the new token
-can continue from the verified boundary. Normal access and roster checks still apply.
-A restart, gap, hidden edit, shifted boundary after an append, missing commit, cold
-view, native page or another writer advancing the cursor costs a fresh first page.
-Identical newest text alone cannot prove that older messages stayed the same.
+prior view, matching identity and epoch, and the same base. Every live block before
+the new boundary must have stayed unchanged, including entries displaced from the
+old head. The viewer checks its own contiguous span, the exact displacement of at
+most one full page and the current owner cursor. Both ends check that their masking
+rules still match. Normal access and roster checks still apply.
+
+A single transaction replaces the newest page, saves any displaced entries and
+retires all file references and open readers. Older bodies keep their physical
+positions. A writable SQLite view translates them to end-relative offsets for
+older builds after a table rename. The viewer can combine a short adjacent page
+with displaced entries or drop one oldest page to stay within the existing limits.
+Only the new token can continue from the resulting cursor. A restart across
+revisions, gap, hidden edit, missing commit, cold view, native page or another
+writer advancing the cursor costs a fresh first page. Identical newest text alone
+cannot prove that older messages stayed the same.
 
 Once updates settle, ordinary backfill can again reach the copy limit. An offline open
 shows the last saved view and may trail the last text seen live. Devices

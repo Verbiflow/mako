@@ -18,11 +18,9 @@ import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
 import { historyReading, type HistorySource, type ViewLoss } from "./owner-history-log.js"
 import { retainedPreview, toolImages } from "./tool-images.js"
 import { writtenMaskVersion, type WrittenMask } from "../base/written-mask.js"
-import { markPrefix } from "./peer-history-prefix.js"
+import { coversPrefix, markPrefix, VIEWS_PER_CONVERSATION } from "./peer-history-prefix.js"
 import { pagedOf, pagedWeight } from "./paged-entries.js"
 
-/** A conversation's newest views: the one its windows hold, and ones a read still in flight names. */
-const VIEWS_PER_CONVERSATION = 4
 const NATIVE_CHANGED = "The native history changed since this capture. Open the current conversation before loading earlier messages."
 /** What views keep alive beyond what memory holds of their conversations anyway. */
 const VIEW_BYTES = 128 * 1024 * 1024
@@ -294,7 +292,7 @@ export class LiveHistoryReader {
           !input.from && !input.outputs && !input.ifCurrent && frame.next === null && frame.data &&
           value && "session" in value && "blocks" in value) {
         const prefix = this.prefix(scope, input.prefix, value)
-        if (prefix) return { ...frame, prefix }
+        if (prefix) return { ...frame, ...prefix }
       }
       if (offer && input.kind === "snapshot" && input.outputs && frame.next === null && frame.data.length && frame.data.length <= 128 * 1024 &&
           value && "session" in value && "blocks" in value) {
@@ -326,7 +324,7 @@ export class LiveHistoryReader {
 
   // Only resident live blocks below the fresh head are covered. Native pages
   // can change independently and a cold reader has no journal change markers.
-  private prefix(scope: string, asked: string | true, head: LiveSnapshot): LiveHistoryChunk["prefix"] {
+  private prefix(scope: string, asked: string | true, head: LiveSnapshot): Pick<LiveHistoryChunk, "prefix" | "shift"> | undefined {
     const mask = writtenMaskVersion()
     const history = head.history
     const covered = head.baseCoveredBlocks ?? 0
@@ -342,14 +340,17 @@ export class LiveHistoryReader {
     const prior = asked === true ? undefined : this.views.get(asked)
     const old = prior?.snapshot
     if (prior?.prefix && old && prior.id === view.id && prior.prefix.token === asked &&
-        prior.prefix.scope === scope && prior.prefix.mask === mask && prior.prefix.mark === mark &&
+        prior.prefix.scope === scope && prior.prefix.mask === mask && coversPrefix(snapshot, prior.prefix.mark, blockStart) &&
         Date.now() - prior.used <= IDLE_MS && old.epoch === snapshot.epoch && old.revision < snapshot.revision &&
         old.threadId === snapshot.threadId && old.sessionId === snapshot.sessionId &&
         old.session.harness === snapshot.session.harness && old.session.nativeId === snapshot.session.nativeId &&
         old.base === snapshot.base && old.baseSource === snapshot.baseSource &&
-        old.baseCoveredBlocks === snapshot.baseCoveredBlocks && old.baseLiveStart === snapshot.baseLiveStart)
-      return { token, prior: asked }
-    return { token }
+        old.baseCoveredBlocks === snapshot.baseCoveredBlocks && old.baseLiveStart === snapshot.baseLiveStart) {
+      const count = blockStart - prior.prefix.mark.start
+      // Never give a fixed-boundary reader a shifted proof.
+      return count ? { shift: [asked, count] } : { prefix: { token, prior: asked } }
+    }
+    return { prefix: { token } }
   }
 
   /** Opening and paging a long journal each take a few tens of milliseconds. Give each a turn of its own. */
