@@ -6,7 +6,7 @@ import type { CloudAccountState } from "@mako/host/contracts/cloud-account"
 import type { SessionReview } from "@mako/host/contracts/sync-status"
 import { HostMethods } from "@mako/host/transport/methods"
 import { unwatchedWork } from "@mako/host/base/event-loop"
-import { startWebHost } from "@mako/host/transport/server"
+import { fixtureListener } from "./fixtures/host-listener.js"
 import { invokeRuntimeEncoded } from "@mako/host/transport/connection"
 import { withHostClient } from "@mako/host/base/host-client"
 import { hostCallSchema, type HostArguments } from "@mako/host/contracts/host-call-inputs"
@@ -2254,13 +2254,15 @@ async function reviewTransport(sources: Parameters<typeof declareSessionReview>[
   const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: value => value,
     breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
   declareSessionReview(methods, sources)
-  const socket = join(tmpdir(), randomUUID().slice(0, 8))
-  const host = await startWebHost(socket, methods.invoke.bind(methods), async () => new Response("fixture"))
+  using setup = new DisposableStack()
+  const listen = fixtureListener(sources.journalRoot, setup)
+  const socket = await listen("review", methods.invoke.bind(methods))
   const window = randomUUID()
   let mismatch: unknown
-  const unsubscribe = followHostLog(line => {
+  setup.defer(followHostLog(line => {
     if (line.scope === "sessions") mismatch = line.fields?.["changed"]
-  })
+  }))
+  const cleanup = setup.move()
   const invoke = async (channel: string, args: unknown[], client: string = window) => decodeRuntimeValue(
     await invokeRuntimeEncoded(socket, client, channel, args, 1, { history: true, correlationId: randomUUID() }))
   return {
@@ -2270,7 +2272,7 @@ async function reviewTransport(sources: Parameters<typeof declareSessionReview>[
     },
     confirm: (choices: string[], client?: string) => invoke("mako:confirm-sessions", [choices], client),
     mismatch: () => mismatch,
-    close: () => { unsubscribe(); host.close() },
+    close: () => cleanup.dispose(),
   }
 }
 
@@ -2579,6 +2581,8 @@ test("review confirms exactly the selected local launches for one enrollment, on
           const ref = batch.find(row => row.ref.path === path)?.ref
           return ref ? { ref, entries: [{ type: "text", text: "Saved answer" }], start: 0, total: truncated ? 2 : 1, hasEarlier: false } : null
         } })
+      await using running = new AsyncDisposableStack()
+      running.defer(async () => { await runtime.stop() })
       const transport = await reviewTransport({ ...sources, summaries: () => runtime.summaries(ids),
         waitForReview: async id => {
           if (id === duringReview) await runtime.historyReady(id)
@@ -2632,11 +2636,13 @@ test("review confirms exactly the selected local launches for one enrollment, on
         assert.ok(batch.every(row => store.publication(owner()).sessions.has(row.session)))
       } finally {
         transport.close()
-        await runtime.stop()
       }
     })
     await t.test("a desktop batch signs each rollout, independent of unrelated index writes", async () => {
+      using files = new DisposableStack()
       const metadata = codexIndex(root)
+      files.defer(() => unlinkSync(join(root, ".codex", "state_5.sqlite")))
+      files.defer(() => metadata.db.close())
       const batch = Array.from({ length: 12 }, (_, i) => {
         const entry = launch("Idle " + i)
         metadata.add(entry.ref.nativeId, entry.ref.path)
@@ -2652,6 +2658,8 @@ test("review confirms exactly the selected local launches for one enrollment, on
       let duringCheck: (() => void) | undefined
       let busy = false
       let moveDuringRead = false
+      await using running = new AsyncDisposableStack()
+      running.defer(async () => { await runtime.stop() })
       const transport = await reviewTransport({ ...sources,
         summaries: () => runtime.summaries(ids),
         native: () => {
@@ -2743,9 +2751,6 @@ test("review confirms exactly the selected local launches for one enrollment, on
         assert.ok(batch.every(entry => store.publication(owner()).sessions.has(entry.session)))
       } finally {
         transport.close()
-        await runtime.stop()
-        metadata.db.close()
-        unlinkSync(join(root, ".codex", "state_5.sqlite"))
       }
     })
     await t.test("local starts can prove two spellings of one record but never two competing records", async () => {
@@ -3086,8 +3091,10 @@ test("only the person can assign a split local launch across verified transfers,
     progress()
     assert.equal(await changedScope, false)
     state.device.createdAt = "1"
-    const transport = await reviewTransport(sources)
+    using files = new DisposableStack()
     const metadata = codexIndex(root)
+    files.defer(() => metadata.db.close())
+    const transport = await reviewTransport(sources)
     try {
       metadata.add(first.nativeId, first.path)
       const review = async () => {
@@ -3154,7 +3161,6 @@ test("only the person can assign a split local launch across verified transfers,
       assert.equal(await save(selected), true)
       assert.ok(advanced, "Fin progress during confirmation cannot invalidate the selection")
     } finally {
-      metadata.db.close()
       transport.close()
     }
     store.close()
@@ -3473,7 +3479,7 @@ test("a native clock change only revives a listable standalone record, never a c
   assert.equal(window.hasPath(ref.path), false)
 })
 
-test("a split move-fork proves the exact answer only after its original local launch is linked", async t => {
+test("a split move-fork proves the exact answer only after its original local launch is linked", async () => {
   const root = mkdtempSync(join(tmpdir(), "review-fork-"))
   const path = join(root, "threads.sqlite")
   const directory = join(root, ".codex", "sessions")
@@ -3561,6 +3567,12 @@ test("a split move-fork proves the exact answer only after its original local la
   const forkDB = new DatabaseSync(join(root, id + ".sqlite"))
   const hidden = new Set<string>()
   let duringCheck: (() => void) | undefined
+  using cleanup = new DisposableStack()
+  cleanup.defer(() => rmSync(root, { recursive: true, force: true }))
+  cleanup.defer(() => store.close())
+  cleanup.defer(() => index.close())
+  cleanup.defer(() => parentDB.close())
+  cleanup.defer(() => forkDB.close())
   const desk = await reviewTransport({
     store: () => store, owner, enrollment: () => "here", journalRoot: root, place: homePlace(root),
     account: () => ({ cloud: "example.com", state }), waitForReview: () => undefined, summaries: () => lines, native: () => native,
@@ -3570,14 +3582,7 @@ test("a split move-fork proves the exact answer only after its original local la
       return line.revision
     },
   })
-  t.after(() => {
-    desk.close()
-    forkDB.close()
-    parentDB.close()
-    index.close()
-    store.close()
-    rmSync(root, { recursive: true, force: true })
-  })
+  cleanup.defer(() => desk.close())
   const only = async (session: string) => {
     const rows = await desk.read()
     assert.deepEqual(rows.map(row => row.session), [session])
