@@ -45,6 +45,7 @@ const READ_FIRST = new Set([
   "integrations#what-your-cloud-sees",
   "integrations#computer-use",
   "account#devices",
+  "account#trusted-devices",
   "account#read-while-this-computer-sleeps",
   "account#sync",
   "account#agents-in-the-cloud",
@@ -148,6 +149,8 @@ const READ_FIRST = new Set([
     return found && `${found.section.id}#${found.row ? rowAnchor(found.row) : ""}`
   }
   assert.equal(landing("agents", "lid"), "general#keep-awake", "'lid' opens General at the Mac-awake choice")
+  for (const query of ["offline reading", "read while this computer sleeps", "server copies"])
+    assert.equal(landing("general", query), "account#read-while-this-computer-sleeps", "both names keep the original deep link")
   assert.equal(landing("general", "lid"), "general#keep-awake", "and stays there as it's typed")
   assert.equal(landing("general", "badge"), "general#count-on-the-app-icon", "'badge' lands on the app icon's count")
   assert.equal(landing("general", "rewind"), "maintenance#rewind-checkpoints", "a word for a setting on another page opens that page")

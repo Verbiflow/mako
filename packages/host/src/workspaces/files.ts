@@ -1,4 +1,3 @@
-import { PEER_FILES_DENIED } from "../contracts/host-connection.js"
 import { openStaged, REATTACH } from "../base/staged-attachments.js"
 import type { Git } from "@mako/git"
 import { confinedRoots, openConfined, type KeptFile } from "./confined-read.js"
@@ -24,7 +23,7 @@ import {
   resolve,
   sep,
 } from "node:path"
-import type { FileContents, FileReadPurpose, WorkspaceFile } from "../contracts/git-workspace-search.js"
+import { NO_TRANSCRIPT_COPY, withheldFile, type FileContents, type FileReadPurpose, type WorkspaceFile } from "../contracts/git-workspace-search.js"
 import { WorkspaceGit } from "../git/index.js"
 import { workspaceWrites } from "../base/workspace-writes.js"
 import { FolderIndex, type FolderIndexOptions } from "./file-index.js"
@@ -38,6 +37,7 @@ import { localWords } from "@mako/protocol/computer-words"
  * renderer. Above it the head is shown and the viewer says the rest was cut.
  */
 const FILE_VIEW_LIMIT = 2_000_000
+export class MissingWorkspaceFile extends Error {}
 type GeneratedFile = () => Promise<FileContents | undefined>
 type ConversationDataDir = () => Promise<string | string[] | undefined>
 /**
@@ -179,12 +179,19 @@ export class WorkspaceFiles {
     const output = transcript && await options.generated?.()
     if (output) return output
     const { path, absolute } = transcript ? { path: requested, absolute: requested } : await this.locate(requested, options)
+    // Check the retained name before resolving it. An arbitrary transcript link must not probe the disk.
+    let kept = options?.kept
+    if (transcript) {
+      const allowed = isAbsolute(absolute) && await kept?.(absolute)
+      if (!allowed) return withheldFile(path, NO_TRANSCRIPT_COPY)
+      kept = async real => real === absolute && allowed
+    }
     // Every remote read goes through the descriptor the owner verified.
     const roots = options?.confined && !transcript
       ? await confinedRoots([this.cwdValue, await this.git.root().catch(() => null), await options.dataDir?.()].flat()) : []
-    const confined = options?.confined && isAbsolute(absolute) ? await openConfined(absolute, roots, options.kept) : undefined
+    const confined = options?.confined && isAbsolute(absolute) ? await openConfined(absolute, roots, kept) : undefined
     if (options?.confined && !confined)
-      return { path, contents: "", size: 0, binary: false, truncated: false, withheld: transcript ? PEER_FILES_DENIED : OUTSIDE_THREAD_WORDS }
+      return withheldFile(path, transcript ? NO_TRANSCRIPT_COPY : OUTSIDE_THREAD_WORDS)
     try {
       return await this.readAt(path, confined?.real ?? absolute, options, confined?.handle, confined?.bytes)
     } finally {
@@ -365,7 +372,7 @@ export class WorkspaceFiles {
     if (found) return { absolute, path: requested }
     if (isAbsolute(requested) || requested.startsWith("~/") ||
       (relativeTo === "cwd" && (requested.startsWith("./") || requested.startsWith("../"))))
-      throw new Error(`No file at ${requested}`)
+      throw new MissingWorkspaceFile(`No file at ${requested}`)
     // Agents also write into MAKO_THREAD_DATA_DIR and cite its relative path.
     // The owner's exact artifact root, then its unchanged app/legacy root, precede the project suffix index;
     // never walk data folders or let a relative traversal select another owner.
@@ -387,7 +394,7 @@ export class WorkspaceFiles {
     if (only && matches.length === 1)
       return { absolute: await this.resolvePath(only), path: only }
     if (matches.length === 0)
-      throw new Error(`No file named ${requested} in this project`)
+      throw new MissingWorkspaceFile(`No file named ${requested} in this project`)
     const shown = matches.slice(0, 4).join(", ")
     throw new Error(
       `${matches.length} files are named ${requested} — ${shown}${matches.length > 4 ? ", and more" : ""}. Open it by its full path.`

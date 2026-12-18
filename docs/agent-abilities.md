@@ -374,6 +374,11 @@ cannot supply a path, device or account. Archived Sessions stay out of the resul
    Keep that Session's cursor for a retry. An expired view needs a fresh read. The host keeps up to 32 cursors
    for five minutes, scoped to the calling conversation, project and account. Each page checks access again.
 
+A person can attach a conversation listed by another desktop without granting the agent file access.
+For an exact attachment in the same project, `thread_history` explains when the Thread or its Apex needs
+a current file grant. It checks access again before returning any text. An unresolved project or placement
+stays ambiguous. The attachment never reads a sibling or a backup.
+
 The owner serves a retained history page (up to 80 entries, normally 192 Ki characters, at most four 256 Ki
 character frames). A passive read never wakes a sleeping machine. A paired device needs a current file grant for
 the Thread or its Apex. Hosted machines also require access to Cloud. A missing journal or an offline device can

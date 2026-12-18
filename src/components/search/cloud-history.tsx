@@ -3,14 +3,19 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { ArrowLeftIcon, XIcon } from "lucide-react"
 import { historyMatch, type CloudHistoryAnswer, type HistoryRow } from "@mako/host/contracts/cloud-history"
 import { Action, IconAction } from "@/components/ui/kit"
-import { findHistory, historyBrowser, useDiscovery, useHistoryBrowser } from "@/state/cloud-history"
+import { findHistory, historyBrowser, UNKNOWN_PROJECT, useDiscovery, useHistoryBrowser } from "@/state/cloud-history"
 import { useCloudHistory } from "@/state/cloud-account"
 import { useWindowRoutes } from "@/state/window-routes"
-import { formatRelative } from "@/lib/format"
+import { formatDay, formatRelative, formatTime } from "@/lib/format"
+import { harnessLabel, useHarnessIdentity } from "@/lib/harness-label"
 import { search } from "@/state/search"
 
+/** The line under a heading. A row titled by its project doesn't say the project twice. */
 function description(row: HistoryRow) {
-  return [row.parent && `Fin of ${row.parent}`, row.project, row.owner, row.harness, new Date(row.activity).toLocaleString(), row.session.slice(0, 8)].filter(Boolean).join(" · ")
+  return [
+    row.parent && `Fin of ${row.parent}`, row.title ? row.project : undefined, row.owner, harnessLabel(row.harness),
+    `${formatDay(row.activity)}, ${formatTime(row.activity)}`, row.session.slice(0, 8),
+  ].filter(Boolean).join(" · ")
 }
 
 function heading(row: HistoryRow) {
@@ -89,6 +94,7 @@ export function CloudHistoryPane() {
   const scroll = useRef<HTMLDivElement>(null)
   const height = useRef(0)
   const parent = parents.at(-1)
+  useHarnessIdentity()
   const query = term.trim().toLowerCase()
   const rows = list?.rows.filter(row => !query || historyMatch(row, query) || description(row).toLowerCase().includes(query))
   useLayoutEffect(() => {
@@ -143,7 +149,14 @@ export function CloudHistoryPane() {
       ) : null}
       <div ref={scroll} aria-busy={busy} className="min-h-0 flex-1 overflow-auto px-4 pb-5">
         {!selected && !parent && query && !error ? <SavedSessions key={query} surface="history" term={query} folder={folder} loaded={rows} /> : null}
-        {error ? <p role="alert" className="py-5">{error}</p> : null}
+        {error ? (
+          <div className="flex flex-col items-start gap-2 py-5">
+            <p role="alert">{error}</p>
+            {error === UNKNOWN_PROJECT
+              ? <Action tone="tonal" onClick={() => search.history()}>All projects</Action>
+              : <Action tone="tonal" disabled={busy} onClick={() => void historyBrowser.start(folder)}>Refresh</Action>}
+          </div>
+        ) : null}
         {page && selected ? (
           <div data-history-page className="mx-auto max-w-3xl space-y-4 pt-3">
             {page.earlier ? <Action tone="tonal" disabled={busy} onClick={() => {
@@ -152,7 +165,7 @@ export function CloudHistoryPane() {
             }}>Load earlier messages</Action> : null}
             {page.lines.map((line, i) => (
               <div key={page.lines.length - i} className="space-y-1">
-                <div className="text-label font-medium text-muted-foreground">{line.type === "user" ? "You" : selected.harness}</div>
+                <div className="text-label font-medium text-muted-foreground">{line.type === "user" ? "You" : harnessLabel(selected.harness)}</div>
                 <p className="select-text whitespace-pre-wrap wrap-anywhere leading-relaxed">{line.text}</p>
               </div>
             ))}

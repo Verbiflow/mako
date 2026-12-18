@@ -3,6 +3,7 @@ import { isAbsolute, join, sep } from "node:path"
 import type { Git, PreviewReader } from "@mako/git"
 import { callDigest, CarriedAuthSchema, type CarriedAuth } from "@mako/protocol/device-trust"
 import { PEER_FILES_DENIED, PEER_WORKSPACE_CHANGED as workspaceChanged } from "../contracts/host-connection.js"
+import { MISSING_FILE, withheldFile } from "../contracts/git-workspace-search.js"
 import { hostClient } from "../base/host-client.js"
 import { hostLog } from "../base/host-log.js"
 import { onWindows } from "../base/platform.js"
@@ -13,7 +14,8 @@ import type { PeerWorkspaceRead } from "../contracts/synced-project.js"
 import { checkoutOf, pathInside, plainPath, worktreePathKey } from "../contracts/worktree-paths.js"
 import { WorkspaceGit } from "../git/index.js"
 import type { ThreadStore } from "../threads/index.js"
-import { confinedRoots, openConfined, secretPath, verifyReturningWorktree, type ConversationFiles } from "../workspaces/index.js"
+import { confinedRoots, MissingWorkspaceFile, openConfined, secretPath, verifyReturningWorktree, type ConversationFiles } from "../workspaces/index.js"
+import type { PeerArtifacts } from "./peer-artifacts.js"
 import type { PeerHistoryAccess } from "./peer-history-access.js"
 import { withPublishedProject } from "./synced-project.js"
 import { captureSnapshot, snapshotArgs, snapshotChannel, type SnapshotCheck, type SnapshotPermit } from "./worktree-snapshot.js"
@@ -31,8 +33,13 @@ function folderKey(path: string) {
   return worktreePathKey(plainPath(path))
 }
 
+export function workspaceFilePath(path: string) {
+  return path.length > 0 && path.length <= 4096 && !path.startsWith("~/") && !/[:\0]/.test(path) &&
+    path.split(/[\\/]/).every(part => part && part !== ".." && part.toLowerCase() !== ".git")
+}
+
 function relativeFile(path: string) {
-  if (!path || isAbsolute(path) || /[:\0]/.test(path) || path.split(/[\\/]/).some(part => !part || part === ".." || part.toLowerCase() === ".git"))
+  if (isAbsolute(path) || !workspaceFilePath(path))
     throw new Error("Select a file in this Thread’s workspace.")
   return path
 }
@@ -66,13 +73,26 @@ function revision(ref: string) {
 }
 
 // Use the original argument schemas. Never dispatch an arbitrary inner operation on the client's active host.
-type Read = (request: PeerWorkspaceRead, git: WorkspaceGit, files: ConversationFiles) => Promise<object | string | null>
+type Read = (request: PeerWorkspaceRead, git: WorkspaceGit, files: ConversationFiles, artifacts?: PeerArtifacts) => Promise<object | string | null>
 const reads = {
   "mako:files-folders": ({ cwd, args }, _, files) => files.index(cwd).folders(...hostCallSchema("mako:files-folders").parse(args)),
   "mako:files-find": ({ cwd, args }, _, files) => files.index(cwd).find(...hostCallSchema("mako:files-find").parse(args)),
   "mako:files-grep": ({ cwd, args }, _, files) => files.index(cwd).grep(...hostCallSchema("mako:files-grep").parse(args)),
   "mako:list-files": ({ cwd }, _, files) => files.index(cwd).list(),
-  "mako:read-file": ({ cwd, args }, _, files) => files.read(cwd, relativeFile(hostCallSchema("mako:read-file").parse(args)[0]), undefined, undefined, true),
+  "mako:read-file": async ({ cwd, args, source, root }, _, files, artifacts) => {
+    const [path] = hostCallSchema("mako:read-file").parse(args)
+    if (isAbsolute(path)) {
+      if (root || !artifacts) throw changed("evidence")
+      return await artifacts.lookup(source.conversation, path, undefined, source.thread)?.() ??
+        withheldFile(path, "This Thread can’t share this file. Open it on the computer running the Thread.")
+    }
+    try {
+      return await files.read(cwd, relativeFile(path), undefined, undefined, true)
+    } catch (cause) {
+      if (cause instanceof MissingWorkspaceFile) return withheldFile(path, MISSING_FILE)
+      throw cause
+    }
+  },
   "mako:git-status": (_, git) => git.status(),
   "mako:git-select-repository": (_, git) => git.status(),
   "mako:git-diff": ({ args }, git) => git.diff(relativeFile(hostCallSchema("mako:git-diff").parse(args)[0]), readDiff),
@@ -99,6 +119,7 @@ export function peerWorkspaceRead(channel: string): channel is keyof typeof read
 interface WorkspaceOwner {
   git: Git
   files: ConversationFiles
+  artifacts?: PeerArtifacts
   store: ThreadStore
   access(): PeerHistoryAccess | undefined
   current(): Promise<boolean>
@@ -176,7 +197,7 @@ export async function readPeerWorkspace(request: PeerWorkspaceRead, proof: JsonV
     }
     const selected = root ? await git.selectRepository(cwd, root) : undefined
     if (root && selected?.root !== root) throw changed("selected root")
-    const answer = selected && (selecting || channel === "mako:git-status") ? selected : await reads[channel](request, git, owner.files)
+    const answer = selected && (selecting || channel === "mako:git-status") ? selected : await reads[channel](request, git, owner.files, owner.artifacts)
     if (channel.startsWith("mako:git-") && git.target !== cwd && !registeredRoot(git.target)) throw changed("target")
     if (JSON.stringify(members()) !== JSON.stringify(registered) || await checkout(cwd) !== before || !await owner.current() || !await allowed()) throw new Error(PEER_FILES_DENIED)
     return answer

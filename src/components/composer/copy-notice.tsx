@@ -1,4 +1,4 @@
-import { MoonIcon, RefreshCwIcon } from "lucide-react"
+import { LockIcon, MapPinOffIcon, MoonIcon, RefreshCwIcon } from "lucide-react"
 import type { ComposerNotice } from "@/extend/notices"
 import { copyAge } from "@/lib/format"
 import { quietLine } from "@/lib/quiet-device"
@@ -50,7 +50,8 @@ export function useCopyNotice(): ComposerNotice | null {
     return {
       id: "device-copy",
       tone: "attention",
-      icon: <RefreshCwIcon className="text-muted-foreground" />,
+      // A refusal is an answer, not a wait: its mark differs from the refresh one so the two never read alike.
+      icon: sharing ? <LockIcon className="text-muted-foreground" /> : <MapPinOffIcon className="text-muted-foreground" />,
       title: sharing ? `${device} isn’t sharing this Thread` : "The devices disagree about where this Thread runs",
       description: sharing ? `Open it on ${device}.` : "Check its location, then refresh.",
       detail: <p>{sharing

@@ -633,7 +633,7 @@ async function main() {
     assert.ok((await call({ action: "batch", thread: "project", sessions: [{ session: placed(idZ)!.sessionId! }] })).isError)
     assert.ok((await call({ action: "list", thread: "project", since: "yesterday" })).isError)
     assert.ok((await call({ action: "batch", thread: "project", sessions: [...selected, ...selected, ...selected] })).isError)
-    await checkProjectHistory(placed(idA)!, threads, catalog)
+    await checkProjectHistory(live.snapshot(idA)!, threads, catalog)
 
     // A grant whose binding isn't running a turn reads nothing.
     const stale = await connect(bB, idB)

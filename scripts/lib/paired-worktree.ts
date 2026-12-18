@@ -8,6 +8,7 @@ import { carry, MemoryNonceBook, newNonce, newRunnerSigner, signDeviceCall, sign
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { ProjectLinks } from "@mako/host/conversations/project-links"
 import { projectOrigins } from "@mako/host/conversations/synced-project"
+import type { PeerArtifacts } from "@mako/host/conversations/peer-artifacts"
 import { readPeerWorkspace } from "@mako/host/conversations/peer-workspace"
 import { ArtifactPreviews, ConversationFiles } from "@mako/host/workspaces/index"
 import type { JsonValue } from "@mako/host/contracts/json"
@@ -66,8 +67,8 @@ export async function pairedWorktree(root: string, row: ListedSession, device: s
       signWorkspace: async (target: string, call: { thread: string; action: string; digest: string }) =>
         carry(await signDeviceCall({ cert, grant, req: { ...call, device: target, at: Date.now(), nonce: newNonce() } }, runner)),
     },
-    read: (request: PeerWorkspaceRead, proof?: JsonValue) => readPeerWorkspace(request, proof, {
-      git, files,
+    read: (request: PeerWorkspaceRead, proof?: JsonValue, artifacts?: PeerArtifacts) => readPeerWorkspace(request, proof, {
+      git, files, artifacts,
       // SAFETY: this fixture provides only this owner's placement reads and publication.
       store: store as never,
       access,

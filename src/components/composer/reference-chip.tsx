@@ -2,6 +2,8 @@ import { capabilityToken, fileToken, threadToken } from "@/lib/mentions"
 import { isMakoServerName } from "@/lib/composer-capabilities"
 import { fileName } from "@/lib/format"
 import { skillChipTitle, skillSourceLabel, type SkillAppendixEntry } from "@/lib/skill-references"
+import { peerReference } from "@mako/host/contracts/cloud-history"
+import { usePeerReferences } from "@/state/peer-references"
 import { useReferenceName } from "@/state/reference-names"
 import { findThreadReference } from "@/lib/thread-references"
 import type { SkillDelivery } from "@/lib/types"
@@ -102,10 +104,12 @@ export function ThreadChip({
   /** The heading's title, for a reference that carried no token. */
   title?: string
 }) {
+  const remote = !!id && peerReference(id)
+  const peer = usePeerReferences(remote)?.get(id ?? "")
   const thread = useThreads((state) =>
-    harness && id ? findThreadReference(state.threads, harness, id) : undefined
+    harness && id && !remote ? findThreadReference(state.threads, harness, id) : undefined
   )
-  const label = useReferenceName(thread) ?? title
+  const label = useReferenceName(thread) ?? (peer?.harness === harness ? peer?.title : undefined) ?? title
   return (
     <span
       title={label ?? `${harness ?? "referenced"} conversation`}
@@ -201,7 +205,7 @@ export function ContextItemChip({ item, record }: { item: SentItem; record?: Att
   if (item.kind === "conversation") {
     const token = item.conversation.ref ? parseThreadToken(item.conversation.ref) : null
     return token ? (
-      <ThreadChip harness={token.harness} id={token.id} />
+      <ThreadChip harness={token.harness} id={token.id} title={item.conversation.title} />
     ) : (
       <ThreadChip harness={item.conversation.harness} title={item.conversation.title} />
     )

@@ -65,6 +65,15 @@ A new worktree’s owner includes its project and branch with the start reply so
 existing Thread immediately. If the account has already listed that Session, the listing takes precedence.
 Only a listing supplies a source for another project start. Equal folder names alone never group Threads.
 
+A harness can announce a native session before the device finishes starting it. The device lists the new
+journal under its original Thread and Session, adding the native ID once the binding is recorded. This keeps
+the selected conversation open through startup. An actual withdrawal still clears it immediately. The
+notice says only that the conversation is no longer listed here, since it can still be running on its owner.
+
+While a returning computer is still answering, a panel can refresh the selected Thread even when the
+composer is out of view. A failed history request offers a refresh. Only a desk without a history reader
+asks for an update.
+
 Signing in lets the account show shared projects and transcripts. Preparing a local checkout
 does not give the new computer control of the original. If a private checkout stops because
 this computer still needs verification, **Review trusted devices** opens its row under

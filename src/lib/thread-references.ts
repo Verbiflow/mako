@@ -1,4 +1,5 @@
-import { savedReference } from "@mako/host/contracts/cloud-history"
+import { peerReferences } from "@/state/peer-references"
+import { peerReference, savedReference } from "@mako/host/contracts/cloud-history"
 import { coldHistoryRow } from "@mako/host/contracts/thread-list"
 import { getMako } from "@/lib/bridge"
 import {
@@ -56,10 +57,21 @@ const LABEL_SEPARATOR = "\u0000"
  * label pairs in one string, so a selector over the catalog changes only when
  * a label does. `findThreadReference` decides, as it does for the send.
  */
-export function threadLabelKey(text: string, threads: ThreadRef[], loaded = true, name: (ref: ThreadRef) => string | undefined = (ref) => ref.title): string {
+export function threadLabelKey(
+  text: string,
+  threads: ThreadRef[],
+  loaded = true,
+  name: (ref: ThreadRef) => string | undefined = (ref) => ref.title,
+  peers?: ReturnType<typeof peerReferences>,
+): string {
   const pairs = new Map<string, string>()
   for (const segment of tokenize(text)) {
     if (segment.kind !== "thread" || pairs.has(segment.raw)) continue
+    if (peerReference(segment.id)) {
+      const peer = peers?.get(segment.id)
+      pairs.set(segment.raw, threadLabel(peer?.harness === segment.harness ? peer.title : "Remote conversation").replaceAll(LABEL_SEPARATOR, ""))
+      continue
+    }
     if (savedReference(segment.id)) {
       pairs.set(segment.raw, threadLabel("Saved copy · " + segment.id.slice(9, 17)))
       continue
@@ -130,7 +142,15 @@ function contextBatch(threads: ThreadRef[]): Promise<Array<ConversationContext |
   return Promise.all(threads.map((thread) => coldHistoryRow(thread) ? null : pending.get(thread)!))
 }
 
-export interface PreparedReference extends PreparedThreadReference { savedTitle?: string; unavailable?: true }
+export interface PreparedReference extends PreparedThreadReference {
+  savedTitle?: string
+  peerTitle?: string
+  unavailable?: true
+}
+
+function localToken(token: ThreadTokenUse) {
+  return !savedReference(token.id) && !peerReference(token.id)
+}
 
 export async function prepareThreadReferences(
   text: string,
@@ -138,9 +158,15 @@ export async function prepareThreadReferences(
   name?: (ref: ThreadRef) => string | undefined,
 ): Promise<Map<string, PreparedReference>> {
   const tokens = threadTokens(text)
-  const prepared: Map<string, PreparedReference> = await prepareThreadTokens(tokens.filter(token => !savedReference(token.id)), (harness, id) => findThreadReference(threads, harness, id), contextBatch)
+  const prepared: Map<string, PreparedReference> = await prepareThreadTokens(tokens.filter(localToken), (harness, id) => findThreadReference(threads, harness, id), contextBatch)
   // Only a send checks the Cloud head. A draft or a hover should never fetch a transcript.
   for (const [raw, { id, harness }] of new Map(tokens.map(token => [token.raw, token]))) {
+    if (peerReference(id)) {
+      const peer = peerReferences().get(id)
+      const ready = peer?.harness === harness && !peer.blocked
+      prepared.set(raw, { ref: raw.slice(1), context: null, ...ready ? { peerTitle: peer.title } : { unavailable: true } })
+      continue
+    }
     const row = prepared.get(raw)?.thread
     if (!savedReference(id) && !(row && coldHistoryRow(row))) continue
     const native = row?.sessionId && row.threadId ? { session: row.sessionId, thread: row.threadId } : undefined
@@ -165,7 +191,7 @@ export function prefetchThreadReferences(
   text: string,
   threads: ThreadRef[]
 ): void {
-  const local = threadTokens(text).filter(token => !savedReference(token.id))
+  const local = threadTokens(text).filter(localToken)
   if (local.length) void prepareThreadTokens(local, (harness, id) => findThreadReference(threads, harness, id), contextBatch)
 }
 

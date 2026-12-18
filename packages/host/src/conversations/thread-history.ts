@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util"
-import { savedReference, type HistoryLine } from "../contracts/cloud-history.js"
+import { peerReference, savedReference, type HistoryLine } from "../contracts/cloud-history.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { exceeds, opensTurn, PAYLOAD_LIMITS, previewLines, PROSE_LIMITS, steeredMessages, steersShown, type Thread, type ThreadPage, type ThreadRef } from "@mako/sessions"
@@ -8,7 +8,7 @@ import type { Entry } from "@mako/sessions/entries"
 import { isPartial } from "../contracts/history-pages.js"
 import type { LiveSnapshot, LiveSummary } from "../contracts/live-conversations.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
-import { BATCH_LIMIT, LIST_LIMIT, projectHistory, projectOf, type ProjectReads } from "./project-history.js"
+import { BATCH_LIMIT, LIST_LIMIT, peerHistory, projectHistory, projectOf, type ProjectReads } from "./project-history.js"
 import type { ThreadCatalog, ThreadStore } from "../threads/index.js"
 import { resumed } from "./resumed-history.js"
 import { heldReferences, rootThread, treeEdges, type HeldReference } from "./thread-tree.js"
@@ -696,22 +696,26 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
   async function scoped(conversationId: string, thread: string | undefined, search?: SearchRead): Promise<View> {
     const ref = thread?.trim().replace(/^@/, "") ?? ""
     const token = parseThreadToken(ref)
-    const savedToken = token && savedReference(token.id) ? token : undefined
-    const before = savedToken && deps.dispatchCaller?.(conversationId)
+    const textToken = token && (savedReference(token.id) || peerReference(token.id)) ? token : undefined
+    const before = textToken && deps.dispatchCaller?.(conversationId)
     // Another Thread's search reads the caller's own only for what it references: none of its history is searched.
     const own = await view(ownScope(conversationId), conversationId, search && thread ? { budget: { left: 0 } } : search)
     if (!thread) return own
     const known = own.references.find((reference) => reference.ref === ref)
-    if (savedToken) {
+    if (textToken) {
       // An exact message grant is required even within a project or Shiver. Never fall back to a native ID.
-      if (!before || !known || known.harness !== savedToken.harness || deps.archived?.(conversationId) ||
+      if (!before || !known || known.harness !== textToken.harness || deps.archived?.(conversationId) ||
           !isDeepStrictEqual(before, deps.dispatchCaller?.(conversationId))) throw missingReference()
-      const saved = await deps.saved?.(savedToken.id, savedToken.harness)
-      if (!saved?.lines.length || deps.archived?.(conversationId) || !isDeepStrictEqual(before, deps.dispatchCaller?.(conversationId)))
+      const page = peerReference(textToken.id)
+        ? await peerHistory(deps, conversationId, before, textToken.id, textToken.harness)
+        : await deps.saved?.(textToken.id, textToken.harness)
+      if (!page || deps.archived?.(conversationId) || !isDeepStrictEqual(before, deps.dispatchCaller?.(conversationId)))
         throw missingReference()
-      const part: Part = { session: 1, harness: savedToken.harness, entries: saved.lines, turns: [], baseLength: 0, inherited: 0 }
+      if ("error" in page) throw new Error(page.error)
+      if (!page.lines.length) throw missingReference()
+      const part: Part = { session: 1, harness: textToken.harness, entries: page.lines, turns: [], baseLength: 0, inherited: 0 }
       part.turns = turnsOf(part)
-      return { parts: [part], home: part, title: saved.title, references: [] }
+      return { parts: [part], home: part, title: page.title, references: [] }
     }
     const tree = kin(conversationId)
     const name = ref.replace(/^fin:/, "")
@@ -849,12 +853,12 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
         return whole === WHOLE_TREE ? searchTree(conversationId, input) : searchProject(conversationId, input)
       }
       const token = whole && parseThreadToken(whole.replace(/^@/, ""))
-      if (token && savedReference(token.id)) {
-        if (input.action === "payload" || input.action === "export") throw new Error("A saved reference offers only message text. Use turns, read or search.")
+      if (token && (savedReference(token.id) || peerReference(token.id))) {
+        if (input.action === "payload" || input.action === "export") throw new Error("This reference offers only message text. Use turns, read or search.")
         const page = await scoped(conversationId, whole)
         const result = input.action === "turns" ? index(page, input) : input.action === "search" ? await search(page, input) :
           await readTurns(page, input, async () => undefined)
-        return "Saved message text only. This may be partial. Turn numbers refer to this slice.\n" + result
+        return (peerReference(token.id) ? "Remote" : "Saved") + " message text only. This may be partial. Turn numbers refer to this slice.\n" + result
       }
       // A search reads what no host holds in memory cold, at most `SEARCH_CHARS` of it, newest first.
       const read = await scoped(conversationId, input.thread, input.action === "search" ? { budget: { left: SEARCH_CHARS }, ...searchedTurns(input.turns) } : undefined)
@@ -1085,7 +1089,7 @@ function header(view: View): string[] {
     }
   }
   if (view.references.length) {
-    lines.push("Referenced threads, readable by passing thread:")
+    lines.push("Referenced threads. Pass the exact reference as thread to check access.")
     for (const reference of view.references) lines.push(`  ${reference.ref}${reference.title ? ` "${reference.title}"` : ""}${reference.harness ? ` (${reference.harness})` : ""}`)
   }
   return lines

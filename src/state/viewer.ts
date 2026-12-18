@@ -3,7 +3,9 @@ import { createHook, createStore } from "@/state/store"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { anchorLine } from "@/lib/file-citations"
 import { causeText } from "@/lib/mend"
-import { transcriptOwner } from "./transcript-owner"
+import { OFFLINE_FILE, withheldFile } from "@mako/host/contracts/git-workspace-search"
+import { PEER_FILES_DENIED, PEER_WORKSPACE_CHANGED } from "@mako/host/contracts/host-connection"
+import { peerFile, transcriptOwner } from "./transcript-owner"
 import { acpStore } from "@/state/acp-state"
 import type { ProposedPlan } from "@mako/sessions/content"
 import type { FileContents, GitDiff } from "@/lib/types"
@@ -380,13 +382,19 @@ export const viewer = {
       // file the host found. Take its path, or the tab's header, its refresh,
       // its `@` mention and Open in your editor would all keep naming
       // something that is not on disk.
-      if (file.path !== document.path) {
+      if (file.path !== document.path && !peerFile(liveId)) {
         patch.path = file.path
         patch.title = file.path.split("/").at(-1) ?? file.path
       }
       updateDocument(document.id, patch)
     } catch (error) {
       if (!requestIsCurrent(document.id, mine)) return
+      // Show only known owner messages. A prior successful read must not hide a later refusal.
+      const reason = liveId && [PEER_FILES_DENIED, OFFLINE_FILE, PEER_WORKSPACE_CHANGED].find(words => causeText(error).endsWith(words))
+      if (reason) {
+        updateDocument(document.id, { file: withheldFile(path, reason), loading: false })
+        return
+      }
       // A tab that already shows the file keeps it: a read that fails mid-write resolves on the next one.
       updateDocument(document.id, unread(document.file !== undefined, `${document.title} wasn't read`, error))
     }
@@ -418,7 +426,7 @@ export const viewer = {
       path ?? (active?.kind === "file" ? active.path : undefined)
     if (!targetPath) return
     const targets = Object.values(state.documents).filter(
-      (document) => document.kind === "file" && document.path === targetPath
+      (document) => document.kind === "file" && document.path === targetPath && !peerFile(document.liveId)
     )
     if (targets.length === 0) return
     await Promise.all(

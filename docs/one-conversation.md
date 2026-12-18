@@ -263,6 +263,11 @@ rename, a name given at creation, an automatically generated title or the first 
 own `title` stays separate. A rename changes the listing even if no Session revision changes. Clearing a name
 publishes the fallback again.
 
+For a Session with a journal, the owner's rail takes the fallback from that journal, including after the
+Session closes. The catalog can have a longer preview of the prompt or an older title from before a harness
+switch. Both the Thread and Session IDs must match for the journal to name a catalog row. A late catalog
+refresh or a partial list of native files then leaves the name the same on both computers.
+
 The receiving desk indexes those names by Thread ID alongside the live list. Opening a reading copy keeps the
 listed name. Reconnecting refreshes it, and removing the listing drops it. There is no second copy in the local
 Thread store and no name request per row. The rail, its filter, a lone tab, the palette and notifications read
@@ -288,10 +293,24 @@ an edit leaves each Session’s saved window name on its original path.
 
 Search reads the current names alongside the desk's existing transcript catalog. The picker folds a changed name
 on demand and ranks the cached keys before drawing the results. It never reads a transcript to find a name.
-A listing on another computer can name a catalog copy, but a listing alone gives no access to a transcript.
-Only picking a reference or sending a draft that contains one requests its transcript. The picker omits rows
-that would share a token or transcript path. Sending resolves against the current catalog even after a pick.
-A removed or ambiguous reference stays unavailable.
+For local copies the picker omits rows that share a token or transcript path. Sending resolves against the
+current catalog again. A removed or ambiguous reference stays unavailable.
+
+When two Sessions use the same journal ID, each has its own window address. The project picker and
+`@` search match that address against the full listing before showing an option. A move or withdrawal
+invalidates the old choice. Neither picker opens the journal or grants access.
+
+An `@` search also finds Sessions listed by another desktop in the connected account. The result shows the
+device and worktree branch. A refusal (no longer shared, or moved) stays visible but cannot be picked. A device the
+account says went quiet is named Offline and can still be picked, since linking reads nothing; a saved copy alone
+says nothing about the device, which may only be slow to answer. The chip
+identifies the exact account, device, Thread, Session, conversation, generation and harness. A rename keeps
+the chip. A move requires a new pick. Neither listing, linking a project nor inserting the chip reads history.
+
+After the person sends the reference, `thread_history` can request the owner's latest page of message text.
+The caller needs the exact reference in its messages, the same project and current paired device access
+for its Thread or Apex. The host checks access and placement again after the owner answers. A refusal
+never falls back to a parent, sibling or backup. Tool payloads and exports stay unavailable through the chip.
 
 ### Spaces in the composer picker
 
