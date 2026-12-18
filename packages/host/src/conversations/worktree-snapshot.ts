@@ -5,6 +5,7 @@ import { basename, dirname, join, relative, sep } from "node:path"
 import { locate, type Git } from "@mako/git"
 import { CHECKPOINT_HEAVY_FOLDERS, namedLikeSecret } from "@mako/protocol/device-checkpoints"
 import { z } from "zod"
+import { WorkspaceRefusal } from "../base/workspace-log.js"
 import { looksSecret } from "../contracts/cloud-global-instructions.js"
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import type { PeerWorkspaceRead, ProjectPreview } from "../contracts/synced-project.js"
@@ -40,6 +41,14 @@ export type SnapshotManifest = z.infer<typeof snapshotManifest>
 export const snapshotArgs = z.lazy(() => z.tuple([z.string().min(1).max(128), z.string().min(1).max(1024), z.number().int().positive(), z.array(hash).max(paths * 3), z.union([z.literal("full"), z.literal("inventory"), z.string().regex(/^git:[0-9a-f]{1,2}(?::[0-9a-f]{64})?$/), hash])]))
 export type SnapshotCheck = (() => Promise<boolean>) & { history?: FileHistory; holds?: (bytes: Buffer) => boolean }
 export type SnapshotPermit = { request: PeerWorkspaceRead; grant: string; branch: string; activity: number }
+
+export function snapshotCounts({ members }: SnapshotManifest) {
+  return {
+    repositories: members.length,
+    files: members.reduce((sum, row) => sum + row.files.length, 0),
+    withheld: members.reduce((sum, row) => sum + row.withheld, 0),
+  }
+}
 
 export function sha(bytes: string | Buffer) {
   return createHash("sha256").update(bytes).digest("hex")
@@ -323,7 +332,7 @@ async function capture(git: Git, request: PeerWorkspaceRead, rows: ThreadWorktre
       files.push({ path, head: save(a), index: save(b), work: save(work) })
     }
     // An omitted edit must never reveal the previous content as today's file.
-    if (base && names.length !== files.length) throw new Error(changed)
+    if (base && names.length !== files.length) throw new WorkspaceRefusal(changed, "withheld")
     if (state && delta && names.length <= 64) history?.entries.set(root, { state, paths: delta })
     manifest.members.push({ slot, head, ...base && { base }, origin, files, withheld: names.length - files.length })
   }
@@ -342,12 +351,12 @@ export async function captureSnapshot(git: Git, device: string, request: PeerWor
   const json = JSON.stringify(first.manifest)
   if (Buffer.byteLength(json) > snapshotBytes) throw new Error(changed)
   const digest = sha(json)
-  if (!await allowed()) throw new Error(changed)
+  if (!await allowed()) throw new WorkspaceRefusal(changed, "missing-permission")
   if (phase === "inventory" || sparse?.length === 2) return { manifest: first.manifest, digest, blobs: [] }
   if (phase === "full") {
     const again = await capture(git, request, rows, branch, key, allowed)
-    if (digest !== sha(JSON.stringify(again.manifest))) throw new Error(changed)
-  } else if ((sparse?.[2] ?? phase) !== digest) throw new Error(changed)
+    if (digest !== sha(JSON.stringify(again.manifest))) throw new WorkspaceRefusal(changed, "changed")
+  } else if ((sparse?.[2] ?? phase) !== digest) throw new WorkspaceRefusal(changed, "changed")
   const held = new Set(have)
   return { manifest: first.manifest, digest, blobs: [...first.blobs].flatMap(([hash, bytes]) =>
     held.has(hash) ? [] : [{ hash, content: bytes.toString("base64") }]) }
