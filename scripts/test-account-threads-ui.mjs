@@ -303,7 +303,9 @@ async function checkWindow() {
       await settle()
       if (!index) await capture("sync-menu", ["[role=menu]"])
       await click(toggle)
-      await until(`window.syncChanges.length === ${index + 1} && !document.querySelector('${toggle}')`, "sync choice persisted")
+      // The context menu restores focus after unmounting. Reopening sooner lets that focus dismiss the next menu.
+      await until(`window.syncChanges.length === ${index + 1} && !document.querySelector('${toggle}') &&
+        document.activeElement === document.querySelector('${group} [data-folder-toggle]')`, "sync choice persisted and project regained focus")
     }
     const changes = await evaluate("window.syncChanges")
     assert.deepEqual(changes.map(change => change[1]), [false, true])
