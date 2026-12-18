@@ -43,6 +43,7 @@ export class PageAttempt {
   outcome: Outcome = "failed"
   reason?: Reason = "read"
   next?: "head" | "earlier" | "none"
+  renewal = false
   priorAsked = false
   priorReturned = false
   priorCovered = false
@@ -76,7 +77,9 @@ export class PageAttempt {
 }
 
 type Transition = "missed" | "gap" | "reconnect" | "retired" | "refusal" | "restored" | "recheck" | "deferred" | "dropped" | "busy"
-type Count = "arrivalHeads" | "overdueHeads" | "finHeads" | "priorityDispatch" |
+type Count = "restoredWait" | Reset | "resetFin" | "resetRenewal" | "resetForeground" | "expiredView" | "expiredRead" |
+  "expiredOther" | "maxExpiredWaitMs" | "expiredFin" | "renewalAdvanced" | "diskBlocked" | "diskResumed" |
+  "maxBusyHeadWaitMs" | "maxRenewedWaitMs" | "maxFinWaitMs" | "completed" | "arrivalHeads" | "overdueHeads" | "finHeads" | "priorityDispatch" |
   "bytes" | "byteMs" | "serviceMs" | "frames" | "maxHeadWaitMs" | "maxEarlierWaitMs" |
   Outcome | Transition | "queuedHead" | "queuedEarlier" | "dispatchedHead" | "dispatchedEarlier" |
   "received" | "observed" | "suppressed" | "reset" | "unchanged" | "restore" | "renewed" | "missedDispatch" |
@@ -106,6 +109,11 @@ function progress() {
 /** One set of counters per window. Keep room for a watched Thread and for failures even
  * during a large Fin restore. Never retain a job, an exception, or a transport value. */
 export class ReadingDiagnostics {
+  readonly #backlog?: (now: number) => Record<string, number>
+  constructor(backlog?: (now: number) => Record<string, number>) {
+    this.#backlog = backlog
+  }
+
   readonly #copies = new Map<string, ReturnType<typeof progress>>()
   #since = Date.now()
   #counts: Partial<Record<Count, number>> = {}
@@ -125,7 +133,7 @@ export class ReadingDiagnostics {
     this.#copies.clear()
     if (Object.keys(this.#counts).length) {
       hostLog("peer-reading", "Viewer totals", {
-        correlationId: null, op: "peer-reading", stage: "window", elapsedMs: Math.max(0, now - this.#since), ...this.#counts,
+        correlationId: null, op: "peer-reading", stage: "window", elapsedMs: Math.max(0, now - this.#since), ...this.#counts, ...this.#backlog?.(now),
       })
     }
     this.#since = now
@@ -199,6 +207,10 @@ export class ReadingDiagnostics {
       copy[turn === "head" ? "dispatchedHead" : "dispatchedEarlier"]++
       copy[wait] = Math.max(copy[wait], page.queueMs)
     }
+    if (turn === "head" && job.row.busy)
+      this.#counts.maxBusyHeadWaitMs = Math.max(this.#counts.maxBusyHeadWaitMs ?? 0, page.queueMs)
+    if (job.row.parent) this.#counts.maxFinWaitMs = Math.max(this.#counts.maxFinWaitMs ?? 0, page.queueMs)
+    if (turn === "renewed") this.#counts.maxRenewedWaitMs = Math.max(this.#counts.maxRenewedWaitMs ?? 0, page.queueMs)
     if (turn === "priority") this.count("priorityDispatch")
     if (turn === "head" && job.row.parent) this.count("finHeads")
     if (turn === "renewed") this.count("renewed")
@@ -255,6 +267,10 @@ export class ReadingDiagnostics {
         this.count("reset")
         reset = page.priorCovered ? "resetStore" : page.priorReturned ? "resetViewer" :
           page.priorAsked ? "resetUnconfirmed" : "resetUnrequested"
+        this.count(reset)
+        if (job.row.parent) this.count("resetFin")
+        if (page.renewal) this.count("resetRenewal")
+        if (page.foreground) this.count("resetForeground")
         if (copy) {
           copy.reset++
           copy[reset] = (copy[reset] ?? 0) + 1
@@ -262,7 +278,12 @@ export class ReadingDiagnostics {
       }
       if (stats.sameHead && stats.revisionChanged) this.count("revisionOnly")
     }
-    if (outcome === "expired" && reason === "exhausted") this.count("expiredAgain")
+    if (outcome === "expired") {
+      if (reason === "exhausted") this.count("expiredAgain")
+      if (job.row.parent) this.count("expiredFin")
+      this.#counts.maxExpiredWaitMs = Math.max(this.#counts.maxExpiredWaitMs ?? 0, page.queueMs)
+    }
+    if (stats.complete && !stats.reused) this.count("completed")
     if (page.page === "earlier") {
       if (stage === "accepted" || stage === "stored") this.count("acceptedEarlier")
       if (outcome === "saved") this.count("savedEarlier")
@@ -273,7 +294,7 @@ export class ReadingDiagnostics {
       stage, outcome, reason, trace: trace(job), correlationId: page.correlationId, attempt: page.attempt,
       page: page.page, next: page.next, queueMs: page.queueMs, elapsedMs: Math.max(0, Date.now() - page.started),
       frames: page.foreground ? undefined : page.frames, bytes: page.foreground ? undefined : page.bytes,
-      ...stats, resetCause: reset,
+      ...stats, resetCause: reset, renewal: page.renewal || undefined,
     })
   }
 }

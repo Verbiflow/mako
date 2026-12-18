@@ -14,6 +14,8 @@ import { changedEntryStart, reduceLiveUpdates } from "@mako/sessions/live-conten
 import { withHostClient } from "@mako/host/base/host-client"
 import { followHostLog } from "@mako/host/base/host-log"
 import { finsAsChildren } from "@mako/host/contracts/children"
+import { CopyHistory } from "@mako/host/contracts/copy-history"
+import { readHistoryParts, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { PAGE_CHARS } from "@mako/host/contracts/history-pages"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import { fromHostOperation, hostFailure, hostSuccess } from "@mako/host/contracts/host-operations"
@@ -26,7 +28,7 @@ import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { LiveRecords } from "@mako/host/conversations/live-records"
 import { residentOf, type Resident } from "@mako/host/conversations/live-runtime"
 import { isPaged } from "@mako/host/conversations/paged-entries"
-import { PeerFinIndex } from "@mako/host/conversations/peer-fin-index"
+import { PeerFinIndex, SavedFinRoutes } from "@mako/host/conversations/peer-fin-index"
 import { advancePrefix } from "@mako/host/conversations/peer-history-prefix"
 import { readingId } from "@mako/host/conversations/peer-reading-store"
 
@@ -80,19 +82,27 @@ function unevenHistory() {
 
 interface Load { quiet: number; working: number; rtt: number }
 
-function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, resident?: Resident, load?: Load) {
-  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: start })
-  const folder = mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "peer-progress-"))
-  cleanup.defer(() => rmSync(folder, { recursive: true, force: true }))
+interface Restart {
+  folder: string
+  fins: LiveSnapshot[]
+  listing: ListedSession
+  routes: Parameters<PeerFinIndex["restore"]>[0]
+  offline: boolean
+}
+
+function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, resident?: Resident, load?: Load, restart?: Restart) {
+  if (!restart) t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: start })
+  const folder = restart?.folder ?? mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR ?? tmpdir(), "peer-progress-"))
+  if (!restart) t.after(() => rmSync(folder, { recursive: true, force: true }))
   const id = parent.session.id
   const quiet = load?.quiet ?? deepFins
-  const fins = Array.from({ length: quiet + (load?.working ?? workingFins) }, (_, i) =>
+  const fins = restart?.fins ?? Array.from({ length: quiet + (load?.working ?? workingFins) }, (_, i) =>
     snapshot(i < Math.min(quiet, deepFins) ? 4_000 : i < quiet && i % 3 === 0 ? 161 : 1))
   const rows = fins.map((fin, i) => ({
-    thread: fin.threadId!, name: "Worker " + i, harness: fin.session.harness, startedAt: iso(),
+    thread: fin.threadId!, name: "Worker " + i, harness: fin.session.harness, startedAt: new Date(start).toISOString(),
     state: i < quiet ? { kind: "idle" as const } : { kind: "working" as const },
   }))
-  parent.nativeAgents = { limited: false, agents: finsAsChildren(rows).map(agent => {
+  if (!restart) parent.nativeAgents = { limited: false, agents: finsAsChildren(rows).map(agent => {
     const fin = fins.find(f => f.threadId === agent.child?.thread)!
     return { ...agent, child: { ...agent.child!, conversation: fin.session.id, session: fin.sessionId } }
   }) }
@@ -101,16 +111,25 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
     activityAt: iso(), createdAt: new Date(start).toISOString(), listedAt: iso(), displayRevision: parent.revision,
     generation: 1, runsOn: { kind: "device", deviceId: owner }, state: "working", fins: rows.slice(-LISTED_FINS),
   })
-  let row = listing()
+  let row = restart?.listing ?? listing()
   const reader = new LiveHistoryReader(undefined, undefined, undefined, target => target === id ? resident?.snapshot ?? parent : undefined)
   let heads = 0, earlier = 0, foreground = 0, live = 0
   let queued = 0, missed = 0, saved = 0, reset = 0, expired = 0
   let asked = 0, covered = 0, replaced = 0
   let streamSeen = false, superseded = 0, noProof = 0, certified = false
   let headCall: string | undefined, missedCall: string | undefined, resetCall: string | undefined
+  let earlierCall: string | undefined
+  const expirations: Record<string, number> = {}
+  const expiredQueue: number[] = [], recheckWait: number[] = []
+  let rechecking: { at: number; finReads: number } | undefined
+  let duringRecheck = 0
   let storageOnly = false
   let proofMiss = "-", proofFrom = "-", resetCause = "-"
   cleanup.defer(followHostLog(({ scope, fields }) => {
+    if (scope === "history" && fields?.stage === "owner.read" && fields.outcome === "expired") {
+      const reason = String(fields.reason)
+      expirations[reason] = (expirations[reason] ?? 0) + 1
+    }
     if (scope === "history" && headCall && fields?.correlationId === headCall && fields.storageOnly === true) storageOnly = true
     if (scope === "history" && fields?.proofFrom) proofFrom = String(fields.proofFrom)
     if (scope === "history" && fields?.proofMiss && fields.stage === "owner.read" && fields.source === "resident") {
@@ -121,7 +140,13 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
       resetCause = String(fields.resetCause)
       resetCall = String(fields.correlationId)
     }
+    if (scope === "peer-reading" && fields?.outcome === "expired" && fields.page === "earlier") {
+      expiredQueue.push(Number(fields.queueMs))
+      if (earlierCall && fields.reason === "recheck" && fields.correlationId === earlierCall)
+        rechecking = { at: Date.now(), finReads: traffic.finHeads + traffic.finEarlier }
+    }
     if (scope === "peer-reading" && fields?.stage === "window" && load) {
+      traffic.rechecks += Number(fields.recheck ?? 0)
       traffic.priority += Number(fields.priorityDispatch ?? 0)
       traffic.chargeMs += Number(fields.byteMs ?? 0)
       traffic.overdue += Number(fields.overdueHeads ?? 0)
@@ -141,10 +166,15 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
   }))
   // The operation, page, owner capture and prefix evidence are real. Only the
   // connection, grants and round trip are fixtures. All calls share one device.
-  const traffic = { calls: 0, bytes: 0, finHeads: 0, finEarlier: 0, priority: 0, chargeMs: 0, overdue: 0 }
+  const traffic = { calls: 0, rechecks: 0, bytes: 0, requestBytes: 0, openBytes: 0, finHeads: 0, finEarlier: 0, priority: 0, chargeMs: 0, overdue: 0 }
   const finWaits: number[] = []
   const pending = new Map<string, { at: number; version: number }>()
   const received = new Map<string, number>()
+  let observed: { target: string; revision: number } | undefined
+  const firstFin = new Map<string, number>()
+  const coveredPulse = new Map<string, number>()
+  const pulses: number[] = [], waits: number[] = []
+  const listedAt = Date.now()
   const session: ClientSession = {
     subscribe: unexpected, watch: unexpected,
     async call(operation) {
@@ -159,8 +189,16 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
       if (target === id && input.kind === "snapshot") {
         heads++
         headCall = operation.correlationId
+        if (rechecking) {
+          recheckWait.push(Date.now() - rechecking.at)
+          duringRecheck += traffic.finHeads + traffic.finEarlier - rechecking.finReads
+          rechecking = undefined
+        }
       }
-      if (target === id && input.kind === "earlier") earlier++
+      if (target === id && input.kind === "earlier") {
+        earlier++
+        earlierCall = operation.correlationId
+      }
       // A refused or expired read is still a reply. Throwing here would
       // simulate the device disconnecting when a competing Fin loses a view.
       const reply = await withHostClient("gateway:desktop:" + viewer, () =>
@@ -172,6 +210,7 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
         }, error => hostFailure(operation.id, operation.correlationId, runtimeFailure(error)))
       if (load) {
         traffic.calls++
+        traffic.requestBytes += Buffer.byteLength(JSON.stringify(operation))
         traffic.bytes += Buffer.byteLength(JSON.stringify(reply))
         if (target !== id && input.kind === "snapshot") traffic.finHeads++
         if (target !== id && input.kind === "earlier") traffic.finEarlier++
@@ -181,8 +220,15 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
       return reply
     },
   }
+  let offlineAttempts = 0
   const desktop = new DesktopPeerReading({
-    folder, connected: async () => ({ deviceId: viewer, session }),
+    folder, connected: async () => {
+      if (restart?.offline) {
+        offlineAttempts++
+        return unexpected()
+      }
+      return { deviceId: viewer, session }
+    },
     account: () => ({
       currentDevice: () => ({ account, device: viewer, origin: "https://example.com", revision: 1 }),
       sessionEnrollment: () => "fixture", session: unexpected, token: unexpected, gateway: unexpected, id: unexpected,
@@ -200,26 +246,57 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
   const index = new PeerFinIndex(() => {}, () => {}, desktop)
   desktop.account(account, viewer)
   desktop.devices({ current: viewer, devices: [viewer, owner].map(device => ({ id: device, kind: "desktop" })) })
+  if (restart) index.restore(restart.routes)
   function relist(pending = listing()) {
     row = pending
-    desktop.listed([row], undefined, () => false)
-    index.reconcile(account, () => row, () => true)
+    desktop.listed([row], undefined, () => !!restart?.offline)
+    index.reconcile(account, () => row, () => !restart?.offline)
   }
-  relist()
-  desktop.restored([row], true, [])
+  relist(row)
+  desktop.restored([row], true, index.suspended())
   const disk = new DatabaseSync(join(folder, "peer-reading.db"), { readOnly: true })
   cleanup.defer(() => disk.close())
   const key = readingId(desktop.current(id)!)
   const copy = disk.prepare("SELECT pages,total,blocks,version,bounded,base,complete,bytes FROM copies WHERE id=? AND retired=0")
-  const bodies = disk.prepare("SELECT sum(json_array_length(body)) AS entries FROM page_bodies WHERE id=?")
+  const bodies = disk.prepare("SELECT sum(json_array_length(body)) AS entries FROM pages WHERE id=?")
   const children = disk.prepare("SELECT count(*) AS n,sum(pages) AS pages FROM copies WHERE id<>? AND retired=0")
+  // Every working Fin starts at version one and advances once per pulse.
+  // A foreground save can cover several pulses without a passive response.
+  function measureFin(target: string) {
+    const current = desktop.current(target)
+    const version = Number(current && copy.get(readingId(current))?.version)
+    if (!version) return 0
+    if (!firstFin.has(target)) firstFin.set(target, Date.now() - listedAt)
+    const previous = coveredPulse.get(target) ?? 0
+    for (let i = previous; i < version - 1; i++) waits.push(Date.now() - pulses[i]!)
+    coveredPulse.set(target, version - 1)
+    return version
+  }
   return {
-    reader, listing, relist, key, copy, bodies, children, disk, desktop, traffic, finWaits, pending,
+    reader, listing, relist, key, copy, bodies, children, disk, desktop, traffic, finWaits, pending, fins, expirations,
+    restart(offline = false): Restart {
+      const routes = index.stored()
+      return { folder, fins, listing: row, routes: routes && SavedFinRoutes.parse(routes), offline }
+    },
+    diskWaits() {
+      const unfinished: number[] = []
+      for (const [i, fin] of fins.entries()) {
+        const version = measureFin(fin.session.id)
+        if (i >= quiet) for (const pulse of pulses.slice(Math.max(0, version - 1))) unfinished.push(Date.now() - pulse)
+      }
+      const ages = fins.map(fin => firstFin.get(fin.session.id) ?? (Date.now() - listedAt))
+      return { firstFinP95: p95(ages), firstFinPending: fins.length - firstFin.size,
+        expiredSamples: expiredQueue.length, expiredQueueP95: p95(expiredQueue), duringRecheck,
+        recheckSamples: recheckWait.length, recheckP95: p95(recheckWait), recheckPendingMs: rechecking ? Date.now() - rechecking.at : 0,
+        finInclusiveP95: p95([...waits, ...unfinished]), pulsesPending: unfinished.length, oldestFin: Math.max(0, ...unfinished) }
+    },
     checkReplies() {
+      // Foreground observations are saved on a later scheduler turn.
+      if (observed && measureFin(observed.target) >= observed.revision) observed = undefined
       for (const [target, version] of received) {
-        const current = desktop.current(target)
         const change = pending.get(target)
-        if (current && change && version >= change.version && Number(copy.get(readingId(current))?.version) >= version) {
+        if (measureFin(target) < version) continue
+        if (change && version >= change.version) {
           finWaits.push(Date.now() - change.at)
           pending.delete(target)
         }
@@ -240,7 +317,10 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
           reader.read(target, input, async () => fin, undefined, undefined, undefined, undefined, "fixture"), true, randomUUID())
         assert.equal(chunk.next, null)
         await new Promise<void>(resolve => setTimeout(resolve, load!.rtt))
-        observation.observe(encodeRuntimeValue(chunk))
+        const encoded = encodeRuntimeValue(chunk)
+        traffic.openBytes += Buffer.byteLength(JSON.stringify(encoded))
+        observation.observe(encoded)
+        observed = { target, revision: fin.revision }
         return Date.now() - started
       } finally { observation.resume?.() }
     },
@@ -252,6 +332,7 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
       }
       assert.fail("No progress within 100 simulated seconds")
     },
+    get offlineAttempts() { return offlineAttempts },
     get parent() { return parent },
     get heads() { return heads },
     get earlier() { return earlier },
@@ -268,6 +349,7 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
       advancePrefix(old, parent, old.blocks.length)
     },
     pulse() {
+      pulses.push(Date.now())
       for (let i = quiet; i < fins.length; i++) {
         const fin = fins[i] = next(fins[i]!)
         if (load && !pending.has(fin.session.id)) pending.set(fin.session.id, { at: Date.now(), version: fin.revision })
@@ -309,8 +391,8 @@ for (const label of ["passive", "stream", "late"] as const) test(`unopened histo
       const child = children.get(key)!
       console.log(`${label} ${(ms + 100) / 1000}s version=${result.version}/${parent.revision} pages=${result.pages}`,
         `entries=${result.total} left=${result.blocks} heads=${heads} earlier=${run.earlier} fins=${child.n} finPages=${child.pages}`)
-      assert.equal(result.complete, 0)
-      assert.equal(result.bounded, Number(result.pages === 64))
+      assert.equal(result.complete, Number(result.blocks === 0))
+      assert.equal(result.bounded, 0)
       assert.equal(result.total, Number(result.pages) * 80)
       assert.equal(result.total, bodies.get(key)?.entries)
       assert.equal(Number(result.blocks) + Number(result.total), parent.blocks.length)
@@ -385,7 +467,7 @@ for (const { label, captures, supersede, edit } of gaps) test(`passive depth aft
   if (after.total === 80) {
     await until(() => saved()?.total === 160)
     if (edit) {
-      const fresh = run.disk.prepare("SELECT json_extract(body, '$[40]') AS entry FROM page_bodies WHERE id=? ORDER BY tail DESC LIMIT 1")
+      const fresh = run.disk.prepare("SELECT json_extract(body, '$[40]') AS entry FROM pages WHERE id=? ORDER BY tail DESC LIMIT 1")
       assert.equal(fresh.get(run.key)?.entry, JSON.stringify(run.parent.blocks.at(-120)), "the new page must include the hidden edit")
     }
   }
@@ -482,7 +564,7 @@ for (const mode of sweeps) test(`passive history during a journal sweep (${mode}
   journal.commit(parent, previous)
   records.add(resident)
   const saved = () => run.copy.get(run.key)!
-  const pages = run.disk.prepare("SELECT body FROM page_bodies WHERE id=? ORDER BY tail DESC")
+  const pages = run.disk.prepare("SELECT body FROM pages WHERE id=? ORDER BY tail DESC")
   function verify(count = 3) {
     const rows = pages.all(run.key)
     assert.equal(rows.length, count)
@@ -661,13 +743,14 @@ for (const load of [
     if (now === 60_000) firstMinute = run.earlier
     if (now % 60_000 === 0) depth.push(total)
   }
+  const delays = run.diskWaits()
+  const headPendingMs = version < run.parent.revision ? Date.now() - start - changes[version + 1]! : 0
   const used = process.cpuUsage(cpu)
   const row = copy.get(key)!
   const fins = run.children.get(key)!
   assert.equal(row.total, run.bodies.get(key)?.entries)
   assert.equal(Number(row.blocks) + Number(row.total), run.parent.blocks.length)
-  assert.equal(row.complete, 0)
-  assert.ok(Number(row.pages) <= 64 && Number(row.bytes) <= 4 * 1024 * 1024)
+  assert.equal(row.complete, Number(row.blocks === 0))
   assert.ok(Number(fins.n) >= load.working)
   const openP95 = p95(await Promise.all(foreground))
   assert.ok(openP95 <= load.rtt + 100)
@@ -675,16 +758,203 @@ for (const load of [
   console.log("capacity " + JSON.stringify({ ...load, depth, firstMinute, first800, first2400, capped, falls, reset, expired, superseded,
     missed, saved, heads: run.heads, earlier: run.earlier, pages: row.pages, left: row.blocks, retained: row.bytes,
     ...traffic, fins: fins.n, finPages: fins.pages, finPending: run.pending.size, finP95: p95(run.finWaits),
-    openP95, headP95: p95(ages), behind: run.parent.revision - version,
+    ...delays, headPendingMs,
+    expirations: run.expirations, openP95, headP95: p95(ages), behind: run.parent.revision - version,
     cpuMs: Math.round((used.user + used.system) / 1000), peakHeapMiB: Math.ceil(peakHeap / 1024 ** 2) }))
-  if (!load.working) assert.equal(row.bounded, 1)
+  assert.equal(row.bounded, 0, "a display copy hit a storage limit despite ample shared space")
+  if (!load.working) {
+    assert.equal(row.complete, 1, "an idle history must reach its first entry")
+    assert.ok(Number(row.pages) > 64)
+    if (load.mode === "heavy") assert.ok(Number(row.bytes) > 4 * 1024 * 1024)
+  }
   if (load.mode === "interrupt") assert.equal(reset, 2, "the gap and the hidden edit must invalidate the old proof")
   else assert.equal(falls, 0)
   if (load.quiet) {
     assert.ok(first800 > 0 && first800 < 90_000 && first2400 > 0, "active history lost its share")
     assert.ok(Number(fins.n) > load.working && traffic.finEarlier > 0, "quiet Fins stalled")
     assert.ok(traffic.priority && traffic.chargeMs)
-    assert.ok(p95(run.finWaits) <= (load.rtt > 400 ? 26_000 : 15_000))
+    assert.ok(run.finWaits.length && Math.max(p95(run.finWaits), delays.finInclusiveP95) <= (load.rtt > 400 ? 26_000 : 15_000))
     if (load.mode !== "interrupt") assert.ok(p95(ages) <= 16_000)
   }
+})
+
+// A zero cursor is complete. A new tail may keep the proved earlier span,
+// but an edit outside the newest page must force a fresh generation.
+for (const edit of [false, true]) test("complete history refresh " + (edit ? "hidden edit" : "tail only"), async t => {
+  using cleanup = new DisposableStack()
+  const run = replay(t, cleanup, snapshot(4800), undefined, { quiet: 6, working: 3, rtt: 100 })
+  const saved = () => run.copy.get(run.key)
+  await run.until(() => !!saved()?.complete)
+  const before = saved()!
+  assert.equal(before.total, 4800)
+  const reads = run.earlier
+  const startPages = run.children.get(run.key)!.pages
+  run.commit(edit ? 120 : 1, true)
+  await run.until(() => saved()?.version === run.parent.revision)
+  const after = saved()!
+  assert.equal(after.total, run.bodies.get(run.key)?.entries)
+  const finPages = run.children.get(run.key)!.pages
+  if (edit) await run.until(() => Number(saved()?.total) >= 160)
+  const rows = run.disk.prepare("SELECT body FROM pages WHERE id=? ORDER BY tail LIMIT 2").all(run.key)
+  const { certified, reset, resetCause, covered, asked, foreground } = run.finish()
+  console.log(`complete edit=${edit} entries=${before.total}→${after.total} left=${after.blocks}`,
+    `priorCovered=${covered}/${asked} reset=${reset} cause=${resetCause} finPages=${startPages}→${finPages}`)
+  assert.equal(foreground, 0)
+  assert.equal(certified, !edit)
+  assert.equal(after.complete, Number(!edit))
+  assert.equal(after.total, edit ? 80 : before.total)
+  assert.equal(reset, Number(edit))
+  if (!edit) assert.equal(run.earlier, reads)
+  assert.deepEqual(rows.map(row => row.body), [
+    JSON.stringify(run.parent.blocks.slice(-80)), JSON.stringify(run.parent.blocks.slice(-160, -80)),
+  ])
+})
+
+// Read through the offline desktop and the same cursor interface as the window.
+// Compare each page in place so the test never builds a second full transcript.
+async function verifyOffline(desktop: DesktopPeerReading, source: LiveSnapshot) {
+  const id = source.session.id
+  const row = desktop.current(id)!
+  assert.equal(row.online, false)
+  const history = new CopyHistory()
+  const capture = () => desktop.capture(row, {
+    conversationId: id, harness: row.harness, createdAt: row.activity, waiting: [], waitingChanges: 0,
+  }, "fixture")
+  const call = { conversationId: id, where: "Computer", capture, retold() {} }
+  const began = performance.now()
+  const head = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, input => history.read(id, input, call))
+  const headMs = Math.round((performance.now() - began) * 10) / 10
+  assert.ok(head.copy && !head.copy.partial)
+  const base = source.base?.entries ?? []
+  let before = base.length + source.blocks.length
+  let page = head.base, cursor = head.history!.before
+  for (;;) {
+    assert.ok(page && page.entries.length > 0)
+    assert.equal(page.start + page.entries.length, before)
+    for (const [i, actual] of page.entries.entries()) {
+      const at: number = i + page.start
+      const expected: Entry | undefined = at < base.length ? base[at] : source.blocks[at - base.length]
+      assert.deepEqual(actual, expected, `offline entry ${at} changed`)
+    }
+    before = page.start
+    if (!cursor) break
+    const older = await readHistoryParts<LiveHistoryPage>({ kind: "earlier", token: head.history!.token, before: cursor },
+      input => history.read(id, input, call))
+    page = older.base
+    cursor = older.history.before
+  }
+  assert.equal(before, 0)
+  history.released(id)
+  desktop.release(id)
+  return { headMs, allMs: Math.round(performance.now() - began) }
+}
+
+const stress = process.env.MAKO_PEER_STRESS === "1"
+test("full offline history across upgrade and restart", async t => {
+  const began = performance.now(), cpu = process.cpuUsage()
+  const load = stress ? { quiet: 173, working: 13, rtt: 400 } : { quiet: 2, working: 2, rtt: 100 }
+  const source = snapshot(25_545)
+  source.blocks = source.blocks.map((_, i) => ({ type: "text", text: `Answer ${i} ` + "x".repeat(220) }))
+  source.base = { ref: { harness: "fixture", path: "base", nativeId: "base" }, start: 0, total: 1076, hasEarlier: false,
+    entries: Array.from({ length: 1076 }, (_, i) => ({ type: "user", text: "Prior " + i })) }
+
+  // Reach the legacy boundary through real page writes. Simulate the old
+  // database version and stop flag at rest. Keep the listing identical.
+  using first = new DisposableStack()
+  const old = replay(t, first, source, undefined, load)
+  for (let i = 0; i < 4000 && Number(old.copy.get(old.key)?.pages ?? 0) < 64; i++) {
+    t.mock.timers.tick(100)
+    await turn()
+  }
+  const prior = old.copy.get(old.key)!
+  assert.equal(prior.pages, 64)
+  assert.equal(prior.complete, 0)
+  const original = old.restart()
+  old.finish()
+  const db = new DatabaseSync(join(original.folder, "peer-reading.db"))
+  try {
+    db.exec("PRAGMA user_version=0")
+    assert.equal(db.prepare("UPDATE copies SET bounded=1 WHERE id=?").run(old.key).changes, 1)
+  } finally { db.close() }
+  using second = new DisposableStack()
+  const run = replay(t, second, source, undefined, load, original)
+  const { key, copy } = run
+  const held = copy.get(key)!
+  console.log(`upgrade pages=${held.pages} entries=${held.total} bytes=${held.bytes} left=${held.blocks} base=${held.base} bounded=${held.bounded}`)
+  assert.equal(held.total, prior.total)
+  assert.equal(held.bounded, 0, "the prior limit must not strand an unfinished copy")
+
+  const finished = run.disk.prepare("SELECT count(*) n FROM copies WHERE complete=1 AND bounded=0 AND retired=0")
+  const probes: Promise<number>[] = []
+  let resumed = 0, recovered = 0, edited = 0, resetAt = 0, peakHeap = 0
+  for (let ms = 0; ms < (stress ? 1_200_000 : 300_000); ms += 50) {
+    t.mock.timers.tick(50)
+    await turn()
+    run.checkReplies()
+    if (ms % 1000 === 0) peakHeap = Math.max(peakHeap, process.memoryUsage().heapUsed)
+    const head = copy.get(key)!
+    if (!edited) assert.ok(Number(head.total) >= Number(prior.total), "lost depth on restart or expiration")
+    if (!resumed && Number(head.pages) > 64) {
+      resumed = ms
+      run.reader.released(source.session.id)
+    }
+    if (resumed && !recovered && run.heads > 1 && Number(head.pages) > 66) {
+      recovered = ms
+      run.commit(4000)
+      run.relist()
+      edited = run.parent.revision
+    }
+    if (edited && !resetAt && Number(head.version) >= edited) {
+      assert.equal(head.total, 80, "an edit under the saved pages must discard the old generation")
+      resetAt = ms
+    }
+    if (resetAt && ms - resetAt < 120_000) {
+      if (ms % 10_000 === 0) run.pulse()
+      if (ms % 20_000 === 2500) probes.push(run.openFin())
+    }
+    if (ms % 1000 === 0 && resetAt && Number(finished.get()?.n) === run.fins.length + 1 && !run.diskWaits().pulsesPending) break
+  }
+  const saved = copy.get(key)!
+  const offline = run.restart(true)
+  const openP95 = p95(await Promise.all(probes))
+  const dbBytes = Number(run.disk.prepare("SELECT page_count * page_size n FROM pragma_page_count, pragma_page_size").get()?.n)
+  const delays = run.diskWaits()
+  const progress = run.finish()
+  console.log("saved " + JSON.stringify({ stress, resumed, recovered, resetAt, pages: saved.pages, entries: saved.total,
+    bytes: saved.bytes, left: saved.blocks, base: saved.base, openP95, finP95: p95(run.finWaits),
+    dbBytes, ...delays, pending: run.pending.size, elapsed: Date.now() - start, expired: progress.expired, reasons: run.expirations, reset: progress.resetCause,
+    initial: old.traffic, resumedTraffic: run.traffic }))
+  assert.ok(resumed && recovered && resetAt)
+  assert.ok(progress.expired > 0 && progress.reset > 0)
+  assert.ok(dbBytes > Number(saved.bytes) && dbBytes <= 512 * 1024 * 1024)
+  assert.equal(delays.pulsesPending, 0)
+  assert.equal(delays.firstFinPending, 0)
+  assert.equal(saved.complete, 1)
+  assert.equal(saved.bounded, 0)
+  assert.equal(saved.blocks, 0)
+  assert.equal(saved.base, 0)
+  assert.equal(saved.total, source.blocks.length + source.base.total)
+  assert.ok(Number(saved.bytes) > 4 * 1024 * 1024 && Number(saved.pages) > 64)
+  assert.ok(openP95 > 0 && openP95 <= load.rtt + 100)
+
+  using last = new DisposableStack()
+  globalThis.gc?.()
+  const heap = process.memoryUsage().heapUsed
+  const coldStart = performance.now()
+  const local = replay(t, last, run.parent, undefined, load, offline)
+  const reopenMs = Math.round((performance.now() - coldStart) * 10) / 10
+  t.mock.timers.tick(1000)
+  await turn()
+  const cold = await verifyOffline(local.desktop, run.parent)
+  const warm = await verifyOffline(local.desktop, run.parent)
+  for (const fin of run.fins) await verifyOffline(local.desktop, fin)
+  assert.equal(local.offlineAttempts, 0)
+  assert.equal(local.traffic.calls, 0)
+  local.finish()
+  globalThis.gc?.()
+  const retainedHeap = globalThis.gc ? process.memoryUsage().heapUsed - heap : null
+  const used = process.cpuUsage(cpu)
+  console.log("offline " + JSON.stringify({ reopenMs, cold, warm, retainedHeap, fins: run.fins.length, peakHeapMiB: Math.ceil(peakHeap / 1024 ** 2),
+    offlineMs: Math.round(performance.now() - coldStart), durationMs: Math.round(performance.now() - began),
+    cpuMs: Math.round((used.user + used.system) / 1000) }))
 })
