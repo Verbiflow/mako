@@ -1845,29 +1845,66 @@ programs keep under `~/.cursor/projects/*/sdk-agent-store/`.
 driver (`--live` a real turn, `--live-compaction` a real summary), and
 `packages/sessions/test/cursor-server-summary.mjs` the saved marker.
 
-Steering is a capability with a kind, not a command. `step` folds the message
-into the running turn at the agent's next step (Claude, Codex, Grok through
-`_x.ai/interject`, OpenCode, Devin); `interrupt` cancels the current step and
-continues with the message (Cursor). `hears` says when the agent hears one, as
-`npx tsx scripts/probe-steer-semantics.ts [<harness>...] [--cursor]` reads it on
-each real harness against the scripted model (Cursor on its own): a 15 s
-command steered 4 s in. Claude, OpenCode and Grok hear it once the command
+Steering is a capability with a kind, not a command. Every harness takes the
+person's steer into the running turn through its own means, and none is stopped
+for it: Claude Code as a streamed user message at priority `next` (read at the
+agent's next step; `now` would abort the step it lands in), Codex through
+`turn/steer`, Grok through `_x.ai/interject`, OpenCode as a prompt while busy,
+Devin and Antigravity as a second `session/prompt` while the first runs, Cursor
+through `Run.steer`. `step` folds the message in at the agent's next step;
+`interrupt` cancels the current step and continues with the message (Cursor).
+`hears` says when the agent hears one, as
+`npx tsx scripts/probe-steer-semantics.ts [<harness>...] [--cursor] [--lands]`
+reads it on each real harness against the scripted model (Cursor on its own): a
+15 s command steered 4 s in. Claude, OpenCode and Grok hear it once the command
 returns; Codex's command yields to the model at once and carries on; Devin
 hears it when its command hands back, which it does by itself after about 10 s;
-Cursor cuts the command short. A Stop ends the turn within 0.2 s on all six. Claude
-Code's Stop keeps its process (`keepStopped`): an `interrupt` that also drops
-what the CLI had queued (`cancel_queued`, where its `init` says
-`interrupt_cancel_queued_v1`) and a `stop_task` for each background task, so
-the next message, and the person's steer, which lands by stopping the turn,
-cost a message and not a relaunch (`bench:actions`: 16 ms where it was 300 or
-more). It closes the process, as it always did, where the CLI can't, doesn't
-answer within two seconds, or had a message queued behind the running command,
-which the CLI would otherwise let finish; `test-claude-stop.ts` holds each
+Antigravity hears it about 6 s in; Cursor cuts the command short. `--lands`
+sends the person's steer through the host and fails if Mako stopped the turn
+for it or the agent never heard it.
+
+A steer's receipt says `accepted` only once the harness took it: Claude's
+`command_lifecycle` or the step that reads it, Codex's `turn/steer` answer,
+Grok's interject, Devin's and Antigravity's second prompt answered or the turn
+going on after it (`AcpPromptTurn.steer`), Cursor's `complete_delivered`. A
+steer refused (an ACP prompt that errs or is cancelled, Cursor's
+`revert_to_followup`) comes back `not-accepted` and goes as the next message,
+with a notice saying so. Cursor holds a steer while a subagent runs (77 s in the
+`--lands` check): its receipt waits for Cursor's answer, and Mako never sends
+the words a second way while Cursor still holds them; a Stop then ends it
+`not-accepted` and the words go once, next. A steer sent while the turn is still
+starting (its message first in line while the session opens, or dispatching
+before the run answers) or while the agent waits on an approval or a question is
+held by the host (`LiveActions.turnAt`) and given to the run once it can take
+it: it is never turned into a later message for arriving early, and it never
+answers or cancels the open approval card. Its words show as steering at once.
+`test-steer-landing.ts` holds each of these with every driver against sealed
+scripted harnesses, `test-steer-outbox.ts` the desk's side, and
+`test-claude-steer-approval-live.ts` the approval case on the real CLI.
+
+Stopping for a message is the person's own gesture, "interrupt and send"
+(⌥↩ while a turn runs, `interrupt` on the steer input): the host stops the turn
+and the words start the next one. An agent's steer and a queued message's ↑
+steer natively like the person's. A turn its harness started itself (Claude Code
+woken by a background command) is steered the same way, under `HARNESS_TURN`.
+
+Every Stop has a deadline (`STOP_DEADLINE_MS`, 10 s). A harness whose cancel
+hasn't answered by then has its turn marked stopped and its process closed, so
+the queue goes on with a new start; `test-stop-deadline.ts` holds both sides of
+it. Claude Code's Stop keeps its process (`keepStopped`): it withdraws steers
+the CLI queued but hasn't read (`cancelAsyncMessage`), sends an `interrupt`
+that also drops what the CLI had queued (`cancel_queued`, where its `init` says
+`interrupt_cancel_queued_v1`), and a `stop_task` for each background task, so
+the next message costs a message and not a relaunch (`bench:actions`: 16 ms
+where it was 300 or more). Its interrupt waits 5 s, and the process closes, as
+it always did, where the CLI can't keep it, doesn't answer within two seconds,
+or kept a message queued it couldn't withdraw. `test-claude-stop.ts` holds each
 with fakes, `test-claude-stop-live.ts` on the real CLI against the scripted
-model, and `scripts/probe-claude-stop.ts` reads it on the real model. Enter steers a steerable running turn and
-Cmd/Ctrl+Enter queues; the `steerOnEnter` preference swaps them. Re-verify a
-provider's kind with a real multi-step tool task before changing it: a single
-long generation cannot distinguish step delivery from turn-end delivery.
+model, and `scripts/probe-claude-stop.ts` reads it on the real model. Enter
+steers a steerable running turn and Cmd/Ctrl+Enter queues; the `steerOnEnter`
+preference swaps them. Re-verify a provider's kind with a real multi-step tool
+task before changing it: a single long generation cannot distinguish step
+delivery from turn-end delivery.
 Each renderer and web document owns its workspace pool and git target, selected
 through async request context. Provider conversations remain shared. A preview
 must never change another window's cwd, file target, or active workspace tab.
@@ -2373,7 +2410,8 @@ between turns, the next message waking a new process; a turn still running at
 store first: a reply that had finished ends the turn completed, a failure
 kept there ends it as that failure; and `AcpStallWatch` doesn't count time
 the Mac slept as silence. A steer sent while the agent waits on an approval
-or a question is refused, so it waits in the queue for the turn's end. An
+or a question is held by the host until it's answered, then goes into the turn
+(the driver still refuses one that reaches it then). An
 agent that runs its slash commands wherever a prompt names them
 (`commandsAnywhere`: agy ran a quoted `/goal` and looped on it) is sent each
 one past the prompt's first word with a word joiner after its slash, inert,

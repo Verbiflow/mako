@@ -19,7 +19,7 @@ import { bareCommand, identifyTool } from "@mako/sessions/tool-identity"
 import { PromptQueue } from "@/components/composer/prompt-queue"
 import { useCopyLine, WAITING_PLACEHOLDER } from "@/components/composer/copy-notice"
 import { QuietDeviceLine } from "./quiet-line"
-import type { QueueTarget } from "@/state/acp-queue"
+import { takesSteer, type QueueTarget } from "@/state/acp-queue"
 import { beginQueuedEdit, cancelQueuedEdit, editStanding, endQueuedEdit, heldMessage, markQueuedEditLoaded, queuedBody, queuedEditKey, saveQueuedEdit, useEditStanding, useQueuedEdit } from "@/state/queued-edit"
 import { readDraft } from "./drafts"
 import { descriptorFor } from "@/state/descriptors"
@@ -301,7 +301,11 @@ function useSteering(): Steering {
     const steering = descriptorFor(state, harness)?.capabilities.steering
     return steering?.state === "implemented" ? steering.lands : null
   })
-  const working = useAcp((state) => activeLiveAcp(state)?.session.status === "running")
+  // Running, or starting: a steer sent while the turn starts goes to its run once it does (`takesSteer`).
+  const working = useAcp((state) => {
+    const live = activeLiveAcp(state)
+    return Boolean(live && takesSteer(live))
+  })
   return useMemo(() => ({ canSteer: lands !== null && working, lands, steer: (text, attachments, id) => acp.steer(text, attachments, id) }), [lands, working])
 }
 

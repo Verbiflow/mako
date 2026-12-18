@@ -211,29 +211,6 @@ export const threadContinuationActions = {
   },
 
   /**
-   * Interrupt and send: stop the current turn, and the message goes out on
-   * the release. One gesture — the queue machinery does the sequencing.
-   */
-  async interruptAndSend(
-    ref: ThreadRef,
-    prompt: string,
-    attachments: PromptAttachment[] = []
-  ): Promise<boolean> {
-    if (!hasBridge()) return false
-    const ok = await threadContinuationActions.reply(ref, prompt, attachments)
-    if (ok && threadsStore.get().working[ref.path]) {
-      try {
-        await getMako().abortThreadRun(ref.path)
-      } catch {
-        toast.error(
-          "The turn could not be stopped; your message remains queued"
-        )
-      }
-    }
-    return ok
-  },
-
-  /**
    * Continue a session with another harness: it is taken in as a live
    * conversation with that harness chosen, and the person's next message
    * goes there, carrying the transcript of everything so far. Nothing is

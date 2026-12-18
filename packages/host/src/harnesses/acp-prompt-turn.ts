@@ -117,10 +117,16 @@ export class AcpPromptTurn {
     let answered: PromptResponse | undefined
     const sent = this.send(async () => (answered = await prompt()), "steer")
     const taken = { taken: true } as const
+    const own = (async () => {
+      try {
+        await sent
+      } catch (error) {
+        return { refused: errorMessage({ error }) }
+      }
+      return answered?.stopReason === "cancelled" ? { refused: "The turn was stopped before the agent took it" } : taken
+    })()
     return Promise.race([
-      sent.then(
-        () => answered?.stopReason === "cancelled" ? { refused: "The turn was stopped before the agent took it" } : taken,
-        (error: unknown) => ({ refused: errorMessage({ error }) })),
+      own,
       ...earlier.map((call) => call.then(() => taken, () => taken)),
       went.then(() => taken),
     ])

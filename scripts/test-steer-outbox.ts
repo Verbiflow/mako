@@ -150,6 +150,30 @@ if (!reloaded) {
 
     assert.equal(reading.mock.callCount(), 0, "a definite busy refusal needs no snapshots")
 
+    // 3c. The turn is still starting (its message first in line while the session opens, or dispatching before the
+    // run answers): the words go as a steer for that request, which the host gives to the run once it starts, never
+    // demoted to the next message here. ⌥↩ carries `interrupt`, which only the person's gesture sets.
+    const steers: LiveActionInput[] = []
+    steering.mock.mockImplementation(async (_id: string, input: LiveActionInput) => {
+      steers.push(input)
+      return { input, digest: "fixture", bindingId: auditId(902), createdAt: 1, state: { kind: "accepted" } } satisfies LiveAction
+    })
+    for (const [status, request] of [["starting", "queued"], ["ready", "dispatching"]] as const) {
+      const starting = snapshot(true)
+      starting.session.status = status
+      starting.requests = [{ id: turn, text: "a turn starting", attachments: [], status: request }]
+      applyLiveSnapshot(starting)
+      steers.length = 0
+      asked.length = 0
+      assert.equal(await steerTo(conversation, "while it starts", [], crypto.randomUUID()), true)
+      assert.deepEqual(steers.map((input) => input.kind === "steer" && [input.requestId, input.interrupt]), [[turn, undefined]], `a steer for the ${request} request while the session is ${status}`)
+      assert.deepEqual(asked, [], "and no message of its own")
+    }
+    applyLiveSnapshot(snapshot(true))
+    steers.length = 0
+    assert.equal(await steerTo(conversation, "stop and do this", [], crypto.randomUUID(), true), true)
+    assert.deepEqual(steers.map((input) => input.kind === "steer" && input.interrupt), [true], "interrupt and send says so")
+
     // The patience timer expires independently of the original call. A late unknown answer cannot release it.
     asked.length = 0
     const delayed = Promise.withResolvers<never>()

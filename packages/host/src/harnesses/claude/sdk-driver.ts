@@ -309,7 +309,7 @@ async function keepStopped(engine: Engine, live: Live, withinMs: number): Promis
       const ended = new Promise<void>((resolve) => { live.interrupt = { ended: resolve } })
       // Mako's own steers still queued go first, so the interrupt finds nothing waiting behind the running command.
       const withdraw = live.query.cancelAsyncMessage?.bind(live.query)
-      if (withdraw) for (const uuid of [...live.unread]) if (await withdraw(uuid)) live.unread.delete(uuid)
+      if (withdraw) for (const uuid of live.unread) if (await withdraw(uuid)) live.unread.delete(uuid)
       const receipt = await live.query.interrupt({ cancelQueued: true })
       if (receipt?.still_queued.length) throw new Error("the interrupt left messages queued")
       // Its own message never started (it was still queued, and went with the rest): no turn is left to report an end.

@@ -255,15 +255,15 @@ assert.equal(composerEnterAction({ canSteer: true, steerOnEnter: false }), "queu
 assert.equal(composerEnterAction({ canSteer: false, steerOnEnter: true }), "queue")
 assert.equal(
   composerRunningPlaceholder("Claude", "steer", true),
-  "Steer Claude · ⌘↩ queues"
+  "Steer Claude · ⌘↩ queues · ⌥↩ interrupts"
 )
 assert.equal(
   composerRunningPlaceholder("Claude", "queue", true),
-  "Queue for Claude · ⌘↩ steers"
+  "Queue for Claude · ⌘↩ steers · ⌥↩ interrupts"
 )
 assert.equal(
   composerRunningPlaceholder("Grok", "queue", false),
-  "Queue for Grok"
+  "Queue for Grok · ⌥↩ interrupts"
 )
 // The composer carries no Queue/Steer control at all: the placeholder and the
 // button's icon say what Enter does, and the preference is a Settings row.
