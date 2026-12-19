@@ -128,7 +128,7 @@ try {
   assert.equal(windows.projectFolder(drive.toLowerCase().replaceAll("\\", "/") + "/Web"), repo + "/Web")
   assert.equal(windows.of(drive + "-sibling\\src"), undefined)
   if (process.platform !== "win32") assert.equal(windows.of("D" + drive.slice(1) + "\\src"), undefined)
-  if (process.platform !== "win32") {
+  {
     // Windows gives some folders in their extended spelling (`\\?\C:\…`), and a file from before kept those beside
     // their plain one. Read as one entry, its newest sighting, answered in either spelling and written back once; a name
     // Win32 reads differently with the prefix keeps it.
