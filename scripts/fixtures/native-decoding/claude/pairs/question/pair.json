@@ -1,13 +1,13 @@
 {
   "harness": "claude",
   "native": {
-    "version": "2.1.351"
+    "version": "2.1.353"
   },
   "about": "Ask me with your question tool, once, whether the release should ship on Friday or Monday, then tell me what I picked. Don't run commands. A question with two options, answered with the first, then the answer.",
   "stores": [
     {
       "reader": "claude",
-      "path": ".claude/projects/-tmp-mako-pair-project/2ec3ce64-371a-46f4-94bf-b7cb13b2180b.jsonl",
+      "path": ".claude/projects/-tmp-mako-pair-project/bf4e45e5-70b9-4d33-ac42-4e1231faf2d4.jsonl",
       "known": []
     }
   ]
