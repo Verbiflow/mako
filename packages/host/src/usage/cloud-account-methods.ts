@@ -5,7 +5,7 @@ import { decodeRuntimeValue } from "../contracts/runtime-value.js"
 import type { RetainedRequest, RetainedAnswer } from "@mako/protocol/retained-history"
 import type { GitHubDisconnect } from "../contracts/github-sign-in.js"
 import type { DesktopGitInput, DesktopGitSigner } from "./desktop-git.js"
-import { readArchive, type ArchiveSlice } from "./archive-reader.js"
+import { readArchive, tidyHistoryReads, type ArchiveSlice } from "./archive-reader.js"
 import type { ArchiveItem, ArchiveQuery, ArchiveResults, HistoryHeads, HistoryQuery, HistoryReceipt, HistoryResults, HistoryWrite } from "@mako/protocol/session-history"
 import type { WakeFacts } from "@mako/protocol/wake"
 import type { ShareAudience } from "@mako/protocol/shares"
@@ -56,6 +56,7 @@ import type { TakenKey } from "../contracts/cloud-sign-ins.js"
 import type { CloudAccountListing, CloudKeptSignIn, CloudShareOutcome, CloudSharedChain, CloudSignIn, CloudSignInChain, CloudSignInHarness, CloudSignInListing, CloudSignInsState, CloudWantedAccount } from "../contracts/cloud-sign-ins.js"
 import type { DiagnosticEvents } from "../contracts/telemetry.js"
 import type { HostEnvironment } from "../base/host-environment.js"
+import { SYNC_WINDOW_MS } from "../contracts/sync-window.js"
 import type { HostJobs, JobDemand } from "../base/host-jobs.js"
 import { hostLog } from "../base/host-log.js"
 import type { DomainSecrets } from "../base/host-secrets.js"
@@ -503,6 +504,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   let deviceRevision = 0
   let described: Promise<{ name: string; platform: string; appVersion: string }> | undefined
   const { dataRoot } = environment
+  // What this desktop read of older Threads, kept a window after it was last opened.
+  const historyReads = { folder: join(dataRoot, "history-reads"), keptFor: SYNC_WINDOW_MS }
+  if (!fixture) void tidyHistoryReads(historyReads).catch(() => undefined)
   secrets.adoptLegacy(cloudLegacyFiles(dataRoot))
   // The sign-ins reach the account through `cloud`, made next, and read nothing until they start below it.
   const sync = harnessSignIns?.({
@@ -860,7 +864,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     threadTaking: (threadId) => cloud.threadTaking(threadId),
     sessionListings: () => cloud.sessionListings(),
     retainedHistory: request => cloud.retainedHistory(request),
-    readArchive: (scope, item) => readArchive(cloud, scope, item),
+    readArchive: (scope, item) => readArchive(cloud, scope, item, historyReads),
     archivePage: query => cloud.archivePage(query),
     historyHeads: (check) => cloud.historyHeads(check),
     publishHistory: (page) => cloud.publishHistory(page),
