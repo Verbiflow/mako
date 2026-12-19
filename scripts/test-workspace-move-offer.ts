@@ -40,6 +40,11 @@ assert.equal(moveOffer("ready", { companions: [helper], held: "this session has 
 assert.deepEqual(moveOffer("ready", { companions: [], moving: true }, place), { detail: "Mako is moving this thread onto its own branch now", disabled: true })
 assert.deepEqual(moveOffer("running", { companions: [], held: "this session is running a turn" }, place), { detail: "After this answer finishes", disabled: true }, "the Session on screen says its own state first")
 assert.equal(moveOffer("unsupported", { companions: [helper] }, place).disabled, true)
+// The live Session on screen: what holds its move doesn't stop it being chosen, since the host queues it.
+assert.deepEqual(moveOffer("running", { companions: [] }, place, {}), { detail: "Moves when this answer finishes", disabled: false }, "a Session mid-answer can be moved, queued until it ends")
+assert.deepEqual(moveOffer("ready", { companions: [helper], held: "“Helper” is running a turn" }, place, {}), { detail: "“Helper” is running a turn. Moves once that's done", disabled: false })
+const waiting = { id: "queued", conversationId: auditId(1), harness: "claude", project: "/project", changed: 0, state: "allowed" as const, chosen: true as const }
+assert.deepEqual(moveOffer("running", { companions: [] }, place, { queued: waiting }), { detail: "Moves once its turns end. Cancel it above the composer", disabled: true }, "a move already queued isn't chosen twice")
 
 // When it asks.
 const lead = auditSnapshot(1, "claude")
@@ -106,4 +111,26 @@ const after = asked.length
 applyLiveSnapshot({ ...other, session: { ...other.session, status: "ready" } })
 await delay(400)
 assert.equal(asked.length, after, "a closed menu asks nothing")
-console.log("Workspace move offer: the composer names the Sessions that come along and what holds the move, asking again as turns start and end, each second while held, and not once closed")
+
+// Chosen while the Session on screen is mid-answer, the move is queued: the host answers with the conversation as it
+// stands, and the window says so, leaving it on screen and archiving nothing.
+const { toast } = await import("sonner")
+const { moveToWorktree } = await import("../src/state/thread-workspace")
+const { threadLifecycle } = await import("../src/state/thread-lifecycle")
+const running = { ...lead, session: { ...lead.session, status: "running" as const }, requests: [{ id: auditId(8), text: "Done", attachments: [], status: "completed" as const }, { id: auditId(9), text: "Still going", attachments: [], status: "dispatching" as const }] }
+applyLiveSnapshot(running)
+const forks: Parameters<ReturnType<typeof getMako>["liveFork"]>[] = []
+// The host's answer to a queued move: the conversation as it stands, in its own folder (`WorkspaceMoves.choose`).
+mock.method(getMako(), "liveFork", async (...args: Parameters<ReturnType<typeof getMako>["liveFork"]>) => {
+  forks.push(args)
+  return running
+})
+const archive = mock.method(threadLifecycle, "archive", async () => true)
+assert.equal(await moveToWorktree(0), true)
+assert.equal(forks.length, 1)
+assert.deepEqual(forks[0]?.[1].point, { kind: "run", requestId: auditId(8) }, "from the last answer, which the host brings up to date when it goes")
+const said = toast.getHistory().at(-1)
+assert.equal(said && "title" in said ? said.title : undefined, "Moves to its own branch when its turns end")
+assert.equal(acpStore.get().activeKey, lead.session.id, "the Session stays on screen")
+assert.equal(archive.mock.callCount(), 0, "and nothing is archived")
+console.log("Workspace move offer: the composer names the Sessions that come along and what holds the move, asking again as turns start and end, each second while held, and not once closed; chosen mid-answer, the move is queued and said so")

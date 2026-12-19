@@ -201,9 +201,7 @@ console.log("ready without a process hold");
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
   const opening = Promise.withResolvers<import("@mako/host/workspaces/watch-backend").WatchSubscription>()
   let starts = 0, releases = 0, closed = false
-  const service = new ThreadWorktreeService(runner, join(root, "summary-owner"), store,
-    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-    async () => { starts++; entered.resolve(); return opening.promise })
+  const service = new ThreadWorktreeService({ git: runner, root: join(root, "summary-owner"), threads: store, watch: async () => { starts++; entered.resolve(); return opening.promise } })
   const thread = store.registerJournal({ conversationId: "a0000000-0000-4000-8000-000000000001", createdAt: Date.now(), harness: "codex", bindings: [] }, { kind: "service", name: "migration" }).thread
   const head = (await git("rev-parse", "HEAD")).stdout.trim()
   store.attachWorktree({ path: root, thread, repoRoot: root, project: root, branch: "main", base: head })
@@ -234,8 +232,7 @@ console.log("ready without a process hold");
     asked++
     return scope.run(() => wedged(...args)).finally(() => { askedAtFirstSettlement ??= asked })
   }
-  const bounded = new ThreadWorktreeService(secondRunner, join(root, "summary-wedged-owner"), secondStore,
-    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, async () => { timedOutPulls++ }, port)
+  const bounded = new ThreadWorktreeService({ git: secondRunner, root: join(root, "summary-wedged-owner"), threads: secondStore, pullsChanged: async () => { timedOutPulls++ }, watch: port })
   try {
     const rows = await bounded.summaries()
     assert.equal(rows.length, 1, "a wedged watcher cannot prevent the actual summary API from answering")
@@ -253,13 +250,11 @@ console.log("ready without a process hold");
   const thirdRunner = new Git(), thirdStore = new ThreadStore(join(root, "summary.sqlite"))
   const streams: { listener: import("@mako/host/workspaces/watch-backend").WatchListener; remote: boolean; releases: number }[] = []
   let invalidations = 0
-  const terminal = new ThreadWorktreeService(thirdRunner, join(root, "summary-terminal-owner"), thirdStore,
-    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, async () => { invalidations++ },
-    async (_root, _ignore, listener, native) => {
+  const terminal = new ThreadWorktreeService({ git: thirdRunner, root: join(root, "summary-terminal-owner"), threads: thirdStore, pullsChanged: async () => { invalidations++ }, watch: async (_root, _ignore, listener, native) => {
       const stream = { listener, remote: native?.kind === "git-markers" && native.markers.includes("FETCH_HEAD"), releases: 0 }
       streams.push(stream)
       return { unsubscribe: async () => { stream.releases++ } }
-    })
+    } })
   try {
     await terminal.summaries()
     const remote = streams.find(stream => stream.remote)!
@@ -284,15 +279,13 @@ console.log("ready without a process hold");
   }
   const fourthRunner = new Git(), fourthStore = new ThreadStore(join(root, "summary.sqlite"))
   let refusedStarts = 0, refusedPullInvalidations = 0
-  const neverReady = new ThreadWorktreeService(fourthRunner, join(root, "summary-refused-owner"), fourthStore,
-    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, async () => { refusedPullInvalidations++ },
-    async (_root, _ignore, _listener, native) => {
+  const neverReady = new ThreadWorktreeService({ git: fourthRunner, root: join(root, "summary-refused-owner"), threads: fourthStore, pullsChanged: async () => { refusedPullInvalidations++ }, watch: async (_root, _ignore, _listener, native) => {
       if (native?.kind === "git-markers" && native.markers.includes("FETCH_HEAD")) {
         refusedStarts++
         throw new Error("fixture Git directory cannot be watched")
       }
       return { unsubscribe: async () => {} }
-    })
+    } })
   try {
     for (let pass = 0; pass < 3; pass++) await neverReady.summaries()
     await neverReady.settled()

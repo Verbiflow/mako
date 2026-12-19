@@ -835,9 +835,10 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
                 fork,
               ))
             : await trace.step("session-resume", () => api.watch.step("session", api.client.session.get({ sessionID: options.resume! })))
-          // A session resumed in another folder, as a Thread's move into its worktree does, goes on there: OpenCode keeps its folder on the session.
-          if (!fork && !sameFolder(session.location.directory, cwd)) {
-            await trace.step("session-resume", () => api.watch.step("session move", api.client.session.move({ sessionID: session!.id, directory: cwd })))
+          // A session resumed in another folder, as a Thread's move into its worktree does, goes on there, and so does a
+          // fork made into another folder: OpenCode keeps its folder on the session, and its fork keeps the source's.
+          if (!sameFolder(session.location.directory, cwd)) {
+            await trace.step(fork ? "session-fork" : "session-resume", () => api.watch.step("session move", api.client.session.move({ sessionID: session!.id, directory: cwd })))
             session = { ...session, location: { ...session.location, directory: cwd } }
           }
           const current = session.model ? { id: session.model.id, providerID: session.model.providerID, variant: session.model.variant } : undefined

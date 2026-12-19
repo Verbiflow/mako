@@ -143,7 +143,8 @@ function world(name: string) {
     source: (id) => moveSource(conversations, id),
     companions: (id) => thread.companions(id),
     place: async (id, cwd) => ({ project: thread.project(id) ?? cwd, changed: 3 }),
-    move: async (id) => (await thread.carry(id, { lead: true, tell: true })).session.id,
+    // As the host carries an allowed move out: the agent's, or the person's queued while the Thread was busy.
+    move: async (id, { bring, tell, input }) => (await thread.carry(id, { lead: true, tell, bring, waitTurn: true, ...input && { input, queued: true } })).session.id,
     follow: async (id, told, lead) => { await thread.carry(id, { lead: false, tell: told, after: lead }) },
     announce: () => {},
     failed: (_id, message) => failures.push(message),
@@ -237,7 +238,7 @@ try {
   assert.equal(person.conversations.session(neighbour)?.cwd, person.project, "another Thread's Session in the same checkout stays")
   assert.equal(person.conversations.session(shelved)?.cwd, person.project, "and so does an archived one")
 
-  // A companion still running a turn refuses the person's move, and nothing moves.
+  // A companion still running a turn refuses a handoff's move, and nothing moves.
   const busy = world("busy")
   const first = await busy.session("goes", busy.project, "First")
   const second = await busy.session("goes", busy.project, "Second")
@@ -277,6 +278,33 @@ try {
   assert.equal(agent.conversations.snapshot(mateEvent.to)?.session.cwd, join(agent.worktree, "web"))
   assert.ok(agent.archived.has(mate))
 
+  // The person moves a busy Thread from the composer: the move is queued, not refused, and goes when what held it is
+  // done. Chosen before a turn that completed meanwhile, it goes on from the latest answer, so the session goes as
+  // itself rather than forking from the answer it was chosen at; with nobody waiting on it, the host announces it.
+  const queued = world("queued")
+  const chooser = await queued.session("goes", queued.project, "Chooser")
+  await until(() => queued.conversations.lifecycleWork().length === 0, "the turns settled")
+  const chosenFrom = queued.conversations.snapshot(chooser)!.requests.at(-1)!
+  queued.snapshots.hold()
+  const meanwhile = randomUUID()
+  queued.conversations.submit(chooser, meanwhile, "A turn that ran while the move waited")
+  await until(() => queued.conversations.snapshot(chooser)?.requests.find((request) => request.id === meanwhile)?.status === "completed", "the later turn answered")
+  const chosenInput = { id: randomUUID(), provider: "goes", point: { kind: "run" as const, requestId: chosenFrom.id }, thread: "parent" as const, worktree: true, move: true }
+  const chosen = await queued.workspace.choose(chooser, chosenInput, (told) => queued.thread.carry(chooser, { lead: true, tell: told, input: chosenInput }))
+  assert.ok("queued" in chosen && chosen.queued.chosen, "a Thread still saving its last turn queues the person's move")
+  assert.equal(chosen.queued.waiting, "this session is saving or rewinding its workspace", "and its card says what it waits for")
+  await delay(30)
+  assert.deepEqual(queued.made, [], "nothing moves while it waits")
+  queued.snapshots.release()
+  await until(() => queued.events.length === 1, "the queued move ran once the checkpoint was saved")
+  const queuedEvent = queued.events[0]!
+  assert.deepEqual([queuedEvent.from, queuedEvent.to, queuedEvent.told], [chooser, chooser, false], "as itself, from the latest answer, its agent not told")
+  assert.ok(!queued.archived.has(chooser))
+  assert.ok(queued.said(chooser).includes("A turn that ran while the move waited"), "the turn it waited out goes with it")
+  assert.equal(queued.conversations.session(chooser)?.cwd, queued.worktree)
+  assert.deepEqual(queued.workspace.state().requests, [])
+  assert.deepEqual(queued.failures, [])
+
   // A handoff's move goes as the same session or not at all: a fork would leave the turn it paused behind. Where the
   // harness can't go on in another folder, nothing moves and nothing is archived.
   const handed = world("as-itself")
@@ -301,7 +329,7 @@ try {
   assert.ok(!staying.archived.has(stuck), "not archived")
   assert.deepEqual(staying.events, [], "and no fork was made")
 
-  for (const each of [person, busy, agent, handed, hurried, staying]) await each.conversations.stop()
+  for (const each of [person, busy, agent, queued, handed, hurried, staying]) await each.conversations.stop()
 
   // After a restart a Session is only on disk; asked about, it isn't read in, since it runs nothing.
   const reopened = new LiveConversations({
@@ -312,7 +340,7 @@ try {
   assert.deepEqual(moveSource(reopened, helper), { cwd: join(person.worktree, "web"), harness: "goes", title: "Helper", busy: false })
   assert.equal(reopened.loaded(helper), false, "the composer's question leaves it on disk")
   await reopened.stop()
-  console.log("Thread move: the person's move and an agent's each take every Session of the Thread in that checkout, as itself where its harness resumes elsewhere or it hasn't launched yet and as a fork where it can't, once the last checkpoint is saved; a busy companion refuses it, moving nothing, and the composer hears beforehand who comes along and what holds it")
+  console.log("Thread move: the person's move and an agent's each take every Session of the Thread in that checkout, as itself where its harness resumes elsewhere or it hasn't launched yet and as a fork where it can't, once the last checkpoint is saved; a busy companion refuses a handoff's move, moving nothing, while the person's is queued until it's done and goes from the latest answer; and the composer hears beforehand who comes along and what holds it")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

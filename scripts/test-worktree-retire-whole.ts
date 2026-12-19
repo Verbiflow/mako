@@ -32,7 +32,7 @@ async function nestedSources() {
   const moved = join(folder, "moved")
   await mkdir(repo, { recursive: true })
   const store = new ThreadStore(join(folder, "threads.sqlite"))
-  const service = new ThreadWorktreeService(git, folder, store)
+  const service = new ThreadWorktreeService({ git, root: folder, threads: store })
   try {
     await git.output(repo, ["init", "-q", "-b", "main"])
     await writeFile(join(repo, ".gitignore"), "notes.txt\n")
@@ -135,7 +135,7 @@ async function nestedSources() {
     })
     await assert.rejects(service.remove(third.path, "finished", new Map([[third.path, thirdCapture.checkpoint]])), /saved files/)
     uncertain.mock.restore()
-    const restarted = new ThreadWorktreeService(git, folder, store)
+    const restarted = new ThreadWorktreeService({ git, root: folder, threads: store })
     assert.equal((await restarted.restoreRetired(third.path))?.kind, "failed")
     await assert.rejects(restarted.coldCapture(third, folder), /unfinished/)
     assert.equal(await readFile(join(aside, "draft"), "utf8"), "saved")
@@ -205,7 +205,7 @@ try {
   try {
     const apex = await world.apex("codex", "full")
     const thread = ThreadIdSchema.parse(world.store.journalPlacement(apex.conversation)!.thread)
-    const service = new ThreadWorktreeService(git, join(root, "mako"), world.store)
+    const service = new ThreadWorktreeService({ git, root: join(root, "mako"), threads: world.store })
     world.store.attachWorktree(
       { path: checkout, thread, repoRoot: project, project, branch: "fin/work", base: bases.app! },
       [{ path: members.app, repoRoot: repos.app, base: bases.app! }, { path: members.api, repoRoot: repos.api, base: bases.api! }],

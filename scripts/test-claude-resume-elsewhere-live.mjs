@@ -2,7 +2,9 @@
 // worktree needs: the real `claude` CLI the Agent SDK drives, in a sealed
 // HOME, with a stand-in model. A session made in one folder resumes in
 // another under the same ID, its next turn carries the first, and Claude
-// keeps writing the one session file it started.
+// keeps writing the one session file it started. Forked into a third folder
+// (`--fork-session`, the SDK's `forkSession`), as a move into a Thread's
+// worktree makes, the fork carries the turns and is a session of that folder.
 import assert from "node:assert/strict"
 import { execFile, execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs"
@@ -36,7 +38,8 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-claude-elsewhere-")))
 const home = join(root, "home")
 const main = join(root, "main")
 const worktree = join(root, "worktree")
-for (const folder of [home, main, worktree]) mkdirSync(folder, { recursive: true })
+const forkFolder = join(root, "fork")
+for (const folder of [home, main, worktree, forkFolder]) mkdirSync(folder, { recursive: true })
 const contexts = []
 const server = createServer(async (request, response) => {
   let body = ""
@@ -52,7 +55,7 @@ const server = createServer(async (request, response) => {
   const parsed = MessagesRequest.parse(JSON.parse(body))
   const said = parsed.messages.filter((message) => message.role === "user").map((message) => message.content)
   contexts.push(said.join("\n"))
-  const word = said.at(-1)?.match(/\b(first|second)\b/)?.[1]
+  const word = said.at(-1)?.match(/\b(first|second|fork)\b/)?.[1]
   const text = word ? `Noted ${word}.` : "Title"
   const usage = { input_tokens: 10, output_tokens: 2 }
   const message = { id: "msg_1", type: "message", role: "assistant", model: parsed.model, content: [], stop_reason: null, stop_sequence: null, usage }
@@ -95,6 +98,14 @@ try {
   assert.ok(contexts.slice(before).some((context) => context.includes("first") && context.includes("second")), "the next turn carries the first folder's turns")
   assert.deepEqual(files(), saved, "Claude keeps writing the session file it started")
 
+  const forking = contexts.length
+  const forked = await run(forkFolder, ["--resume", first.session_id, "--fork-session", "Remember the word fork."])
+  assert.equal(forked.is_error, false, forked.result)
+  assert.notEqual(forked.session_id, first.session_id, "the fork is a session of its own")
+  assert.ok(contexts.slice(forking).some((context) => context.includes("first") && context.includes("second") && context.includes("fork")), "the fork's turn carries the source's turns")
+  const forkFiles = files().filter((file) => !saved.includes(file))
+  assert.deepEqual(forkFiles, [`${forkFolder.replace(/[^a-zA-Z0-9]/g, "-")}/${forked.session_id}.jsonl`], "the fork is filed under the folder it was made in")
+
   // A session Mako wrote to start a fork on Claude: resumed and answered in, it still begins with what Mako wrote.
   const thread = seedThread(main)
   const emitted = await emitClaudeSession(nativeStores, thread, { cwd: main, home, store: join(home, ".claude") })
@@ -103,7 +114,7 @@ try {
   const third = await run(main, ["--resume", emitted.sessionId, "Remember the word third."])
   assert.equal(third.is_error, false, third.result)
   assertSeedHolds("claude", thread, await claude.read(emitted.path), seed)
-  console.log("claude resume elsewhere: the same session resumed in the new folder with its turns, in its own file; a seeded session resumed still begins with its seed")
+  console.log("claude resume elsewhere: the same session resumed in the new folder with its turns, in its own file, and forked into a third folder as a session of that folder; a seeded session resumed still begins with its seed")
 } finally {
   server.close()
   rmSync(root, { recursive: true, force: true, maxRetries: 5 })

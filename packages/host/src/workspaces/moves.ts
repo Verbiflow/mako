@@ -4,6 +4,7 @@ import { dirname } from "node:path"
 import { z } from "zod"
 import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
 import { accessTierInfo, type AccessTier } from "../contracts/access.js"
+import type { ForkInput } from "../contracts/conversation-control.js"
 import type { MoveHaste, MoveShares, WorkspaceMoveAnswer, WorkspaceMoveHold, WorkspaceMoveRequest, WorkspaceMoves as WorkspaceMovesState } from "../contracts/workspace-moves.js"
 
 export interface MoveSource {
@@ -28,9 +29,11 @@ interface Deps {
   /**
    * Carry the Session onto its Thread's own branch; its turn has ended.
    * `bring`: the person chose to bring what might be its and what nobody
-   * can be named for too. Returns the conversation it goes on as there.
+   * can be named for too. `tell`: its agent asked, so it hears where it goes
+   * on. `input`: the person's own move, queued while the Thread was busy,
+   * with the fork they chose. Returns the conversation it goes on as there.
    */
-  move(conversationId: string, bring: boolean): Promise<string>
+  move(conversationId: string, how: { bring: boolean; tell: boolean; input?: ForkInput }): Promise<string>
   /**
    * Carry a companion into the worktree the move made, after `lead`, the
    * conversation the move began with as it goes on there; `told` when its
@@ -40,7 +43,7 @@ interface Deps {
   follow(conversationId: string, told: boolean, lead: string, haste?: MoveHaste): Promise<void>
   announce(state: WorkspaceMovesState): void
   failed(conversationId: string, message: string): void
-  /** How long the person's move waits for what its Sessions are finishing; 15 s unless a test says otherwise. */
+  /** How long a handoff's move (`moveNow`) waits for what its Sessions are finishing; 15 s unless a test says otherwise. */
   settleMs?: number
   /**
    * The access tier this conversation runs on. A move onto the Thread's own branch is the agent's own work: on a tier
@@ -75,11 +78,15 @@ function remembered(file: string): string[] {
  * project. The whole Thread moves: an allowed move is carried out once the
  * agent's turn and every companion's have ended, so nothing is pulled from
  * under a running turn, and the companions follow into the same worktree.
- * The person moves the Thread from the composer the same way (`moveNow`).
- * An agent that makes its own worktree instead is left to it.
+ * The person's move from the composer (`choose`) goes at once when nothing
+ * holds it, else it is queued as a request already allowed and goes the same
+ * way, until the person cancels it. An agent that makes its own worktree
+ * instead is left to it.
  */
 export class WorkspaceMoves {
   private readonly requests = new Map<string, WorkspaceMoveRequest>()
+  /** The fork each queued move of the person's goes on as (`choose`). */
+  private readonly inputs = new Map<string, ForkInput>()
   private readonly declined = new Set<string>()
   private readonly moving = new Set<string>()
   private readonly settling = new Set<() => void>()
@@ -92,7 +99,7 @@ export class WorkspaceMoves {
   }
 
   state(): WorkspaceMovesState {
-    for (const id of this.requests.keys()) if (!this.deps.source(id)) this.requests.delete(id)
+    for (const id of this.requests.keys()) if (!this.deps.source(id)) this.drop(id)
     return { requests: [...this.requests.values()], alwaysAllowed: [...this.alwaysAllowed] }
   }
 
@@ -112,23 +119,14 @@ export class WorkspaceMoves {
     if (tier && READS_ONLY.has(tier))
       throw new Error(`This Thread is on ${accessTierInfo(tier).label}, where an agent changes no files, so it doesn't move onto a branch of its own. Keep to reading here; a branch comes with access that edits, which is the person's to choose.`)
     let request = this.requests.get(conversationId)
+    // The person queued this move already; the agent asking for it too makes it the agent's, so it hears where it goes on.
+    const chosen = request?.chosen
+    if (request?.chosen) {
+      delete request.chosen
+      this.announce()
+    }
     if (!request) {
-      const place = await this.deps.place(conversationId, source.cwd)
-      if ("refused" in place) throw new Error(place.refused)
-      this.declined.delete(conversationId)
-      request = {
-        id: randomUUID(),
-        conversationId,
-        harness: source.harness,
-        project: place.project,
-        changed: place.changed,
-        state: this.deps.tier || this.alwaysAllowed.includes(place.project) ? "allowed" : "asking",
-      }
-      if (source.title) request.title = source.title
-      if (place.joins) request.joins = place.joins
-      if (place.shares) request.shares = place.shares
-      const companions = this.deps.companions(conversationId).length
-      if (companions) request.companions = companions
+      request = await this.request(conversationId, source, (project) => this.deps.tier || this.alwaysAllowed.includes(project) ? "allowed" : "asking")
       this.requests.set(conversationId, request)
       this.announce()
     }
@@ -137,7 +135,7 @@ export class WorkspaceMoves {
     const others = request.companions ?? 0
     const when = others ? `When this turn and those of this Thread's ${others === 1 ? "other Session" : `${others} other Sessions`} here end, Mako moves them all` : "When this turn ends, Mako moves the Session"
     const then = `${when} ${where}${carried}, and sends you a message there to carry on. Finish this turn now: make no further edits here, and tell the user you'll continue in the worktree.`
-    const why = this.deps.tier ? "a move onto this Thread's own branch is your own work"
+    const why = chosen ? "the user chose to move this Thread" : this.deps.tier ? "a move onto this Thread's own branch is your own work"
       : this.alwaysAllowed.includes(request.project) ? "this project lets agents move without asking" : "the user allowed it"
     return request.state === "allowed"
       ? `Allowed: ${why}. ${then}`
@@ -148,8 +146,9 @@ export class WorkspaceMoves {
     const request = [...this.requests.values()].find((candidate) => candidate.id === id)
     if (!request) return
     if (answer === "deny") {
-      this.requests.delete(request.conversationId)
-      this.declined.add(request.conversationId)
+      this.drop(request.conversationId)
+      // The person calling off their own queued move declines nothing the agent asked.
+      if (!request.chosen) this.declined.add(request.conversationId)
       this.announce()
       return
     }
@@ -180,38 +179,55 @@ export class WorkspaceMoves {
   }
 
   /**
-   * The person moved the Thread from the composer, so nothing is asked. What
-   * its Sessions are finishing, a turn or its checkpoint, gets a short wait;
-   * anything still going on then refuses the move, saying what, and nothing
-   * moves. `carry` moves this Session, `told` when its agent had asked to
-   * move; the Thread's other Sessions here follow it, as `following`.
+   * Move the Thread now, as a handoff to another place needs before it goes
+   * on, so nothing is asked or queued. What its Sessions are finishing, a
+   * turn or its checkpoint, gets a short wait; anything still going on then
+   * refuses the move, saying what, and nothing moves. `carry` moves this
+   * Session, `told` when its agent had asked to move; the Thread's other
+   * Sessions here follow it, as `following`. The person's own move is `choose`.
    */
   async moveNow<T extends { session: { id: string } }>(conversationId: string, carry: (told: boolean) => Promise<T>, haste?: MoveHaste): Promise<{ moved: T; following: Promise<void> }> {
-    const all = () => [conversationId, ...this.deps.companions(conversationId)]
-    const already = () => {
-      if (all().some((id) => this.moving.has(id))) throw new Error("Mako is already moving this Thread onto its own branch.")
-    }
-    already()
-    const held = await this.heldWithin(conversationId, all, this.deps.settleMs ?? SETTLE_MS)
+    this.already(conversationId)
+    const held = await this.heldWithin(conversationId, () => this.thread(conversationId), this.deps.settleMs ?? SETTLE_MS)
     if (held) throw new Error(`${held.charAt(0).toUpperCase()}${held.slice(1)}, so the Thread can't move onto its own branch yet. Move it once ${held.includes("; ") ? "they're" : "that's"} done.`)
-    already()
-    const [, ...companions] = all()
-    const told = this.take([conversationId, ...companions])
-    let moved: T
-    try {
-      moved = await carry(told.has(conversationId))
-    } catch (error) {
-      this.release([conversationId, ...companions])
-      throw error
-    }
-    return { moved, following: this.follow(conversationId, moved.session.id, companions, told, haste) }
+    return this.carryNow(conversationId, carry, haste)
+  }
+
+  /**
+   * The person moved the Thread from the composer, so nothing is asked. With
+   * nothing holding its Sessions it moves now, as `moveNow` does. While one
+   * runs a turn or finishes something, the move is queued instead, as a
+   * request already allowed that the person chose (`chosen`): it goes when
+   * they've all settled (`go`), as `input`, its fork, and the person calls it
+   * off with `answer(id, "deny")`. A move already queued for this Session is
+   * the one returned.
+   */
+  async choose<T extends { session: { id: string } }>(conversationId: string, input: ForkInput, carry: (told: boolean) => Promise<T>): Promise<{ moved: T; following: Promise<void> } | { queued: WorkspaceMoveRequest }> {
+    this.already(conversationId)
+    const waiting = this.requests.get(conversationId)
+    if (waiting?.state === "allowed") return { queued: waiting }
+    if (!this.held(conversationId, this.thread(conversationId), true)) return this.carryNow(conversationId, carry)
+    const source = this.deps.source(conversationId)
+    if (!source) throw new Error("Mako isn't running this conversation, so it can't move it.")
+    // An agent's request still asking is answered by the person's choice, and stays the agent's.
+    const request = waiting ?? { ...await this.request(conversationId, source, () => "allowed"), chosen: true as const }
+    // A move begun while its place was read answers this one.
+    this.already(conversationId)
+    request.state = "allowed"
+    this.requests.set(conversationId, request)
+    this.inputs.set(conversationId, input)
+    this.announce()
+    // What held it may have ended while its place was read.
+    this.go(conversationId)
+    return { queued: request }
   }
 
   /**
    * What the person's move of a Thread would meet now, for the composer to
-   * say before it's chosen: the Sessions it brings along, and what holds it
-   * as `moveNow` would refuse it. `lead` is the Session on screen, when it
-   * is live; a Thread shown in the viewer has none yet.
+   * say before it's chosen: the Sessions it brings along, and what holds it,
+   * which a move chosen anyway is queued behind (`choose`). `lead` is the
+   * Session on screen, when it is live; a Thread shown in the viewer has none
+   * yet.
    */
   hold(lead: string | undefined, companions: readonly string[]): WorkspaceMoveHold {
     const ids = lead ? [lead, ...companions] : [...companions]
@@ -249,13 +265,14 @@ export class WorkspaceMoves {
       }
       return
     }
-    this.requests.delete(conversationId)
+    const input = this.inputs.get(conversationId)
+    this.drop(conversationId)
     if (!source) {
       this.announce()
       return
     }
     const told = this.take([conversationId, ...companions])
-    void this.deps.move(conversationId, request?.bring ?? false).then(
+    void this.deps.move(conversationId, { bring: request?.bring ?? false, tell: !request?.chosen, ...input && { input } }).then(
       (lead) => this.follow(conversationId, lead, companions, told),
       (error) => {
         this.deps.failed(conversationId, error instanceof Error ? error.message : String(error))
@@ -296,12 +313,62 @@ export class WorkspaceMoves {
     return held
   }
 
-  /** Mark these Sessions as moving; their own requests are answered by this move. Returns those that had asked. */
+  /** The Session and the Thread's other Sessions in its checkout, which move with it. */
+  private thread(conversationId: string): string[] {
+    return [conversationId, ...this.deps.companions(conversationId)]
+  }
+
+  private already(conversationId: string): void {
+    if (this.thread(conversationId).some((id) => this.moving.has(id))) throw new Error("Mako is already moving this Thread onto its own branch.")
+  }
+
+  /** Move the Session now, nothing holding it, its companions following. */
+  private async carryNow<T extends { session: { id: string } }>(conversationId: string, carry: (told: boolean) => Promise<T>, haste?: MoveHaste): Promise<{ moved: T; following: Promise<void> }> {
+    this.already(conversationId)
+    const [, ...companions] = this.thread(conversationId)
+    const told = this.take([conversationId, ...companions])
+    let moved: T
+    try {
+      moved = await carry(told.has(conversationId))
+    } catch (error) {
+      this.release([conversationId, ...companions])
+      throw error
+    }
+    return { moved, following: this.follow(conversationId, moved.session.id, companions, told, haste) }
+  }
+
+  /** A new request for this Session's move, its place read, `state` from the project it moves in; the caller keeps it. */
+  private async request(conversationId: string, source: MoveSource, state: (project: string) => WorkspaceMoveRequest["state"]): Promise<WorkspaceMoveRequest> {
+    const place = await this.deps.place(conversationId, source.cwd)
+    if ("refused" in place) throw new Error(place.refused)
+    this.declined.delete(conversationId)
+    const request: WorkspaceMoveRequest = {
+      id: randomUUID(),
+      conversationId,
+      harness: source.harness,
+      project: place.project,
+      changed: place.changed,
+      state: state(place.project),
+    }
+    if (source.title) request.title = source.title
+    if (place.joins) request.joins = place.joins
+    if (place.shares) request.shares = place.shares
+    const companions = this.deps.companions(conversationId).length
+    if (companions) request.companions = companions
+    return request
+  }
+
+  private drop(conversationId: string): void {
+    this.requests.delete(conversationId)
+    this.inputs.delete(conversationId)
+  }
+
+  /** Mark these Sessions as moving; their own requests are answered by this move. Returns those whose agents had asked. */
   private take(ids: readonly string[]): Set<string> {
-    const told = new Set(ids.filter((id) => this.requests.has(id)))
+    const told = new Set(ids.filter((id) => this.requests.has(id) && !this.requests.get(id)?.chosen))
     for (const id of ids) {
       this.moving.add(id)
-      this.requests.delete(id)
+      this.drop(id)
       this.declined.delete(id)
     }
     this.announce()

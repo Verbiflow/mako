@@ -35,7 +35,7 @@ try {
   await git.output(project, ["worktree", "add", "-b", "finished", checkout])
   const store = new ThreadStore(join(root, "threads.sqlite"))
   try {
-    const service = new ThreadWorktreeService(git, root, store)
+    const service = new ThreadWorktreeService({ git, root, threads: store })
     const record: ThreadWorktree = { path: checkout, project, repoRoot: project, branch: "stale-recorded-name", base, createdAt: 1, thread }
     const refresh = (common: string) => service.retirementFetch(common)
     await writeFile(join(checkout, "source.ts"), "export {}")

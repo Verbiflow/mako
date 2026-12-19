@@ -82,7 +82,7 @@ async function scenario(name: string, options: { elsewhere: boolean; busyWhileMa
       }
       return made
     }
-  })(new Git(), join(root, `${name}-worktrees`), store)
+  })({ git: new Git(), root: join(root, `${name}-worktrees`), threads: store })
   worktrees = service
   const threadMoves = new ThreadWorktreeMoves({
     conversations: world.live,
@@ -184,7 +184,7 @@ async function leavesApexWorktree(harness: "claude" | "codex") {
   }
   const world = new AgentsWorld({ root: repo, script, elsewhere: true })
   const store = world.store
-  const worktrees = new ThreadWorktreeService(new Git(), join(root, `${name}-worktrees`), store)
+  const worktrees = new ThreadWorktreeService({ git: new Git(), root: join(root, `${name}-worktrees`), threads: store })
   const threadMoves = new ThreadWorktreeMoves({
     conversations: world.live,
     worktrees,

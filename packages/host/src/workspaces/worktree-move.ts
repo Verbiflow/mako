@@ -267,19 +267,19 @@ async function loadBlobs(git: Git, repoRoot: string, oids: Iterable<string>): Pr
 }
 
 /**
- * The main checkout as it is, files and index, as one commit kept under
- * `ref`: its tree the working files (untracked ones too, ignored ones not),
- * its second parent the index, as `git stash` keeps them. Neither the
- * checkout's files nor its index are touched.
+ * The main checkout before a move writes `paths` there, as one commit kept under `ref`: its tree the index with those
+ * files as they are on disk (one gone from disk, gone from it), its second parent the index, as `git stash` keeps them.
+ * A move writes nothing else, so nothing else needs keeping: hashing every untracked file of a large checkout held
+ * every move up for it. Neither the checkout's files nor its index are touched.
  */
-async function backUp(git: Git, repoRoot: string, head: string, ref: string, message: string): Promise<void> {
+async function backUp(git: Git, repoRoot: string, head: string, ref: string, message: string, paths: readonly string[]): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), "mako-move-index-"))
   try {
     const index = join(directory, "index")
     const real = resolve(repoRoot, await git.output(repoRoot, ["rev-parse", "--git-path", "index"]))
     await copyGitIndex(real, index).catch(() => undefined)
     const env = { GIT_INDEX_FILE: index }
-    await git.run({ cwd: repoRoot, args: ["add", "-A", "--", "."], env })
+    await git.run({ cwd: repoRoot, args: ["update-index", "--add", "--remove", "-z", "--stdin"], input: paths.map((path) => `${path}\0`).join(""), env })
     const tree = await git.text({ cwd: repoRoot, args: ["write-tree"], env })
     const staged = await git.text({ cwd: repoRoot, args: ["write-tree"] })
     const indexCommit = await git.text({ cwd: repoRoot, args: ["commit-tree", staged, "-p", head, "-m", "index before the move"], env: IDENTITY })
@@ -291,10 +291,13 @@ async function backUp(git: Git, repoRoot: string, head: string, ref: string, mes
 }
 
 /** `backUp`, unless `ref` is kept already: an adjustment finished after a restart keeps the state before its first try. */
-async function backUpOnce(git: Git, repoRoot: string, head: string, ref: string, message: string): Promise<void> {
+async function backUpOnce(git: Git, repoRoot: string, head: string, ref: string, message: string, paths: readonly string[]): Promise<void> {
   if (await git.succeeds(repoRoot, ["rev-parse", "--verify", "--quiet", ref])) return
-  await backUp(git, repoRoot, head, ref, message)
+  await backUp(git, repoRoot, head, ref, message, paths)
 }
+
+/** The main checkout's paths a repository's writes touch, its files' and its index's. */
+const touched = (main: readonly { path: string }[], index: readonly { path: string }[]) => [...new Set([...main, ...index].map(({ path }) => path))]
 
 /** Drop backups older than 14 days. */
 export async function pruneBackups(git: Git, repoRoot: string, now = Date.now()): Promise<number> {
@@ -627,6 +630,18 @@ export function moveShares(project: string, shares: readonly CheckoutShares[], w
   }
 }
 
+/**
+ * Sessions' records read back for every repository at once (`passes`), waited for `ms` at most: a pass under way for another
+ * caller is shared rather than waited out first, and one still running past the budget names its lines for the next
+ * move or card, not this one.
+ */
+async function readBackWithin(passes: readonly (Promise<unknown> | undefined)[], ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined
+  const budget = new Promise<void>((done) => { timer = setTimeout(done, ms) })
+  const reading = Promise.all(passes).then(() => undefined, () => undefined)
+  await Promise.race([reading, budget]).finally(() => clearTimeout(timer))
+}
+
 /** The repository's object format, which blob ids follow. */
 async function objectFormat(git: Git, repoRoot: string): Promise<"sha1" | "sha256"> {
   return (await git.output(repoRoot, ["rev-parse", "--show-object-format"]).catch(() => "sha1")) === "sha256" ? "sha256" : "sha1"
@@ -655,28 +670,35 @@ export async function moveByAuthor(input: MoveInput): Promise<MovePlan> {
     const settling = performance.now()
     await settledBy(ledger, input.by, members.map((member) => member.repoRoot))
     settleMs = performance.now() - settling
-    // Lines nobody is sure of stay in the main checkout either way; reading sessions' records back to name them is
-    // left to a move with time for it.
-    const reading = performance.now()
-    if (input.by === undefined) for (const { repoRoot } of members) await ledger.readBack?.(repoRoot, READ_BACK_MS)
-    readBackMs = performance.now() - reading
   }
   input.stepped?.("planning")
   // The watcher hears a write some milliseconds after it lands: a file the journal hasn't caught up with is asked again.
-  let planned: Planned[] | undefined
-  for (let attempt = 0; attempt < 4 && !planned; attempt++) {
-    if (attempt) {
-      await new Promise((resolve) => setTimeout(resolve, 150 * attempt))
-      if (ledger) await settledBy(ledger, input.by, members.map((member) => member.repoRoot))
+  const planAll = async (): Promise<Planned[] | undefined> => {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (attempt) {
+        await new Promise((resolve) => setTimeout(resolve, 150 * attempt))
+        if (ledger) await settledBy(ledger, input.by, members.map((member) => member.repoRoot))
+      }
+      const found: Planned[] = []
+      for (const member of members) {
+        if (ledger && ledger.head(member.repoRoot) !== member.base) break
+        const result = await planRepository(input, member, await objectFormat(git, member.repoRoot))
+        if (result === "stale") break
+        found.push(result)
+      }
+      if (found.length === members.length) return found
     }
-    const found: Planned[] = []
-    for (const member of members) {
-      if (ledger && ledger.head(member.repoRoot) !== member.base) break
-      const result = await planRepository(input, member, await objectFormat(git, member.repoRoot))
-      if (result === "stale") break
-      found.push(result)
-    }
-    if (found.length === members.length) planned = found
+    return undefined
+  }
+  let planned = await planAll()
+  // Lines nobody is sure of stay in the main checkout either way. Sessions' records are read back to name them only
+  // when the plan has some and the move has time for it, and then planned again; a checkout with none waits for none.
+  if (planned && ledger?.readBack && input.by === undefined && planned.some(({ shares }) => shares.uncertain.files.length || shares.unattributed.files.length || shares.likely.files.length)) {
+    const reading = performance.now()
+    const journal = ledger
+    await readBackWithin(members.map(({ repoRoot }) => journal.readBack?.(repoRoot, READ_BACK_MS)), READ_BACK_MS)
+    readBackMs = performance.now() - reading
+    planned = await planAll()
   }
   if (!planned) throw new MoveRefused("Files Mako was dividing were still changing, or its record of them was catching up with a commit, so nothing moved. Try again in a moment.")
   const planMs = performance.now() - started
@@ -719,7 +741,7 @@ export async function moveByAuthor(input: MoveInput): Promise<MovePlan> {
   for (const repository of repositories) {
     if (!repository.paths.length) continue
     repository.backup = `${BACKUP_REFS}${input.id}`
-    await backUp(git, repository.repoRoot, repository.head, repository.backup, `Mako: the main checkout before moving Thread ${input.thread} to ${input.branch}`)
+    await backUp(git, repository.repoRoot, repository.head, repository.backup, `Mako: the main checkout before moving Thread ${input.thread} to ${input.branch}`, touched(repository.paths, repository.index))
   }
   plan.outcome.backup = `${BACKUP_REFS}${input.id}`
   input.stepped?.("backed-up")
@@ -831,7 +853,7 @@ export async function rewriteInPlace(input: InPlaceInput): Promise<MovePlan> {
   for (const repository of repositories) {
     if (!repository.paths.length) continue
     repository.backup = backup
-    await backUp(git, repository.repoRoot, repository.head, backup, input.message)
+    await backUp(git, repository.repoRoot, repository.head, backup, input.message, touched(repository.paths, []))
   }
   input.stepped?.("backed-up")
   const named = repositories.flatMap((repository) => repository.paths.map((path) => relative(input.project, join(repository.repoRoot, path.path)) || path.path))
@@ -979,7 +1001,7 @@ export async function bringStayed(git: Git, ledger: MoveLedger | undefined, plan
   // The main checkout as it is now is kept too, as the move's was.
   const backup = `${BACKUP_REFS}${plan.id}-brought`
   for (const entry of writes)
-    if (entry.main.length) await backUpOnce(git, entry.plan.repoRoot, entry.plan.head, backup, `Mako: the main checkout before bringing what stayed to Thread ${plan.thread}`)
+    if (entry.main.length) await backUpOnce(git, entry.plan.repoRoot, entry.plan.head, backup, `Mako: the main checkout before bringing what stayed to Thread ${plan.thread}`, touched(entry.main, entry.index))
   await hooks.save?.({ ...plan, adjusting: { kind: "bring", ...by === "agent" && { by }, ...only && { paths: [...only] } } })
   hooks.stepped?.("bring-saved")
   await applyWrites(git, ledger, writes, bytes, false, () => hooks.stepped?.("bring-wrote"))
@@ -1082,7 +1104,7 @@ export async function putBack(git: Git, ledger: MoveLedger | undefined, plan: Mo
   }
   const backup = `${BACKUP_REFS}${plan.id}-returned`
   for (const entry of writes)
-    if (entry.main.length) await backUpOnce(git, entry.plan.repoRoot, entry.plan.head, backup, `Mako: the main checkout before putting back files Thread ${plan.thread} took`)
+    if (entry.main.length) await backUpOnce(git, entry.plan.repoRoot, entry.plan.head, backup, `Mako: the main checkout before putting back files Thread ${plan.thread} took`, touched(entry.main, entry.index))
   if (writes.some((entry) => entry.chosen.length)) await hooks.save?.({ ...plan, adjusting: { kind: "put-back", paths: [...paths], ...by === "agent" && { by } } })
   hooks.stepped?.("put-back-saved")
   await applyWrites(git, ledger, writes, bytes, false, () => hooks.stepped?.("put-back-wrote"))

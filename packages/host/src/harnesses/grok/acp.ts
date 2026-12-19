@@ -131,7 +131,7 @@ export function createGrokAcpSource(): ProviderAcpSource {
     fork: {
       kind: "native",
       point: "checkpoint",
-      via: "Grok's `x.ai/session/fork` copies the session through the turn its saved updates counted when the turn ended (`targetPromptIndex`). A turn from before Mako counted it, or a fork into another folder, goes as a transcript.",
+      via: "Grok's `x.ai/session/fork` copies the session through the turn its saved updates counted when the turn ended (`targetPromptIndex`), into the fork's folder (`newCwd`). A turn from before Mako counted it goes as a transcript.",
       checkpoint: (session) => counts.checkpoint(session),
       open: grokFork,
     },

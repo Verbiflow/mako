@@ -18,8 +18,9 @@ import {
 
 /**
  * The agent on screen asked, through Mako's workspace tools, to go on on
- * its Thread's own branch. Allowed, once or for the project, it moves with
- * the Thread's other sessions in that checkout when all their turns end; the
+ * its Thread's own branch, or the person chose the move while the Thread
+ * was busy (`chosen`). Allowed, once or for the project, it moves with the
+ * Thread's other sessions in that checkout when all their turns end; the
  * notice stays until then so the move can still be called off. A notice
  * producer (`registerNotice`).
  */
@@ -41,8 +42,9 @@ export function useWorkspaceMoveNotice(): ComposerNotice | null {
       icon: <GitBranchIcon className="text-muted-foreground" />,
       title: request.waiting ? `Waiting to move to ${target}` : `Moves to ${target} when ${request.companions ? "the thread's turns end" : "this turn ends"}`,
       description: request.waiting,
-      actions: [{ label: "Stay here", onClick: () => void workspaceMoves.answer(request.id, "deny") }],
-      data: { "data-workspace-move": "allowed" },
+      // The person's own queued move is theirs to cancel; an agent's is declined by staying.
+      actions: [{ label: request.chosen ? "Cancel move" : "Stay here", onClick: () => void workspaceMoves.answer(request.id, "deny") }],
+      data: { "data-workspace-move": request.chosen ? "queued" : "allowed" },
     }
 
   const where = request.joins

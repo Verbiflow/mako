@@ -409,7 +409,7 @@ try {
   assert.equal(owner.fork(id, forkInput).session.id, forkId)
   const elsewhere = owner.fork(id, { ...forkInput, id: randomUUID() }, "/tmp/mako-fork-worktree")
   assert.equal(elsewhere.session.cwd, "/tmp/mako-fork-worktree")
-  assert.equal(elsewhere.control?.ancestry?.nativeFork, undefined, "a native session belongs to the folder it ran in")
+  assert.equal(elsewhere.control?.ancestry?.nativeFork, undefined, "a harness without a native fork starts a fork in another folder from its transcript")
   const sourceTitle = owner.snapshot(id)?.session.title
   assert.equal(fork.session.title, sourceTitle ? `${sourceTitle} — fork` : "Fork")
   const moved = owner.fork(id, { ...forkInput, id: randomUUID(), move: true }, "/tmp/mako-fork-worktree")

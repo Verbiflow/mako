@@ -53,7 +53,7 @@ try {
   threads.registerJournal({ conversationId: conversation, createdAt: Date.now(), bindings: [], harness: "codex" }, { kind: "service", name: "migration" })
   const thread = ThreadIdSchema.parse(threads.journalPlacement(conversation)!.thread)
   threads.attachWorktree({ path: worktree, thread, repoRoot: project, project, branch: "thread/work", base })
-  const service = new ThreadWorktreeService(git, join(root, "mako"), threads)
+  const service = new ThreadWorktreeService({ git, root: join(root, "mako"), threads })
   await service.list()
 
   // Nothing named: the start point rules, as before.
@@ -71,7 +71,7 @@ try {
   await run(elsewhere, "push", "-q", "origin", "release/2")
   const kept = await service.setTarget(worktree, "release/2")
   assert.deepEqual(kept, { kept: "release/2", found: "origin" }, "found on origin, fetched")
-  assert.equal(await new ThreadWorktreeService(git, join(root, "mako"), threads).target(worktree), "release/2", "kept across a host")
+  assert.equal(await new ThreadWorktreeService({ git, root: join(root, "mako"), threads }).target(worktree), "release/2", "kept across a host")
 
   // The review and its behind count are read against it; Update merges from origin's copy.
   const review = await service.review(worktree)

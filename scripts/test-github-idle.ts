@@ -26,7 +26,7 @@ const log = join(root, "requests"), binary = join(root, "gh-fixture"), pullsFile
 const previous = process.env.GH_PATH, originalNow = Date.now
 const git = new Git(), host = new HostStopping(), store = new ThreadStore(join(root, "threads.sqlite"))
 let now = Date.now()
-const service = new ThreadWorktreeService(git, join(root, "worktrees"), store, undefined, undefined, undefined, undefined, undefined, undefined, undefined, () => true)
+const service = new ThreadWorktreeService({ git, root: join(root, "worktrees"), threads: store, pullsVisible: () => true })
 const command = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim()
 const reads: Promise<unknown>[] = []
 // What the host's log says it asked: every `gh` it ran for GitHub, the ones that never reached it included.

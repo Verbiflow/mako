@@ -1241,17 +1241,21 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
           (step) => emit({ type: "worktree-step", conversationId: options.conversationId, step })
         )
       : undefined
+    // A conversation already open (a move's, opened as it arrived) answers as it stands: its start reads nothing again.
+    const opened = Boolean(live.snapshot(options.conversationId))
+    // Mako's copy of the harness is put in place while the worktree is made, since neither needs the other. Its models
+    // are what the tuning is read against, so the start waits for it below; a failure is said there, not as it happens.
+    const copying = opened ? undefined : deps.ownCopyReady?.(harness)
+    void copying?.catch(() => undefined)
+    // A worktree whose making fails gives itself back (`ThreadWorktreeService.prepare`).
     const worktree = making && worktrees ? await worktrees.unlessSkipped(options.conversationId, making) : undefined
     if (worktree) {
       trace("worktree")
       emit({ type: "worktree-ready", conversationId: options.conversationId })
     }
     const startCwd = worktree?.cwd ?? chat ?? landed
-    // A conversation already open (a move's, opened as it arrived) answers as it stands: its start reads nothing again.
-    const opened = Boolean(live.snapshot(options.conversationId))
     try {
-      // Mako's copy first: its models are what the tuning is read against, and the start's row says how far it got.
-      if (!opened) await deps.ownCopyReady?.(harness)
+      await copying
       trace("copy")
       const device = fresh && !options.parent && deps.deviceArrivals && hostClient().startsWith(GATEWAY_CLIENT)
       const tuning = opened ? options.tuning : await profiles.resolveLaunch(harness, startCwd, options.tuning ?? remembered?.settings, device ? { fromDevice: true, account: options.account } : undefined)
@@ -1337,9 +1341,22 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   // existing clients and receipts written before this capability was named.
   methods.handle("mako:live-steer-queued", (id: string, input: Extract<LiveActionInput, { kind: "steer-queued" }>) => live.act(id, input))
   methods.handle("mako:live-action-acknowledge", (id: string, actionId: string) => live.acknowledgeAction(id, actionId))
+  /**
+   * The person's move onto the Thread's own branch (`input.move`): the conversation that goes on there, moved or
+   * forked, or, when its Thread was busy and the move is queued to go once it's done (`WorkspaceMoves.choose`), the
+   * conversation itself as it stands, still in its own folder. The desk reads that as queued; the move's card above the
+   * composer cancels it, and the `workspace-moved` event says where it went.
+   */
+  const personMove = async (id: string, input: ForkInput) => {
+    const chosen = await movers.moves.choose(id, input, (told) => worktreeMove().carry(id, { lead: true, tell: told, input }))
+    if ("moved" in chosen) return chosen.moved
+    const unmoved = live.snapshot(id)
+    if (!unmoved) throw new Error("The conversation closed before it could move onto its own branch.")
+    return unmoved
+  }
   methods.handle("mako:live-fork", async (id: string, input: ForkInput) => {
     const fork = !input.worktree ? await live.historyReady(id).then(() => live.fork(id, input))
-      : input.move ? (await movers.moves.moveNow(id, (told) => worktreeMove().carry(id, { lead: true, tell: told, input }))).moved
+      : input.move ? await personMove(id, input)
         : (await worktreeMove().move(id, input)).conversation
     telemetry.feature("thread.forked", live.session(id)?.harness)
     return fork

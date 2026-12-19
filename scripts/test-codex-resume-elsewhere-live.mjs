@@ -2,7 +2,9 @@
 // worktree needs: the real `codex app-server` in a sealed CODEX_HOME, with a
 // stand-in model. A thread started in one folder resumes in another under the
 // same ID through `thread/resume { threadId, cwd }`, its next turn carries
-// the first, and the model is told the new folder.
+// the first, and the model is told the new folder. A fork of it into a third
+// folder, as a move into a Thread's worktree makes, goes on there the same way
+// through `thread/fork { threadId, lastTurnId, cwd }`.
 import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
@@ -28,7 +30,8 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), "codex-elsewhere-")))
 const home = join(root, "codex")
 const a = join(root, "a")
 const b = join(root, "b")
-for (const folder of [home, a, b]) mkdirSync(folder, { recursive: true })
+const c = join(root, "c")
+for (const folder of [home, a, b, c]) mkdirSync(folder, { recursive: true })
 const bodies = []
 const server = createServer(async (request, res) => {
   let body = ""
@@ -100,12 +103,25 @@ try {
   const resumed = await second.request("thread/resume", { threadId, cwd: b })
   assert.equal(resumed.thread.id, threadId, "the same thread goes on")
   assert.equal(resumed.cwd ?? resumed.thread?.cwd, b)
-  await turn(second, threadId, b, "Remember the word second.")
+  const answered = await turn(second, threadId, b, "Remember the word second.")
   const sent = bodies.slice(before).join("\n")
   assert.ok(sent.includes("Remember the word first"), "the next turn carries the first folder's turns")
   assert.equal([...sent.matchAll(/<cwd>([^<]+)<\/cwd>/g)].map((match) => match[1]).at(-1), b, "the model is told the new folder")
   second.child.kill("SIGTERM")
   await new Promise((r) => second.child.once("exit", r))
+
+  // Forked into a third folder at the second answer, as Mako's driver forks (`thread/fork` with the start's `cwd`).
+  const forking = bodies.length
+  const elsewhere = await open(c)
+  const forked = await elsewhere.request("thread/fork", { threadId, lastTurnId: answered.turn.id, cwd: c })
+  assert.notEqual(forked.thread.id, threadId, "the fork is a thread of its own")
+  assert.equal(forked.cwd ?? forked.thread?.cwd, c)
+  await turn(elsewhere, forked.thread.id, c, "Remember the word fork.")
+  const forkSent = bodies.slice(forking).join("\n")
+  assert.ok(forkSent.includes("Remember the word first") && forkSent.includes("Remember the word second"), "the fork's turn carries the source's turns")
+  assert.equal([...forkSent.matchAll(/<cwd>([^<]+)<\/cwd>/g)].map((match) => match[1]).at(-1), c, "the model is told the fork's folder")
+  elsewhere.child.kill("SIGTERM")
+  await new Promise((r) => elsewhere.child.once("exit", r))
 
   // A session Mako wrote to start a fork on Codex: resumed and answered in, it still begins with what Mako wrote.
   const thread = seedThread(a)
@@ -119,7 +135,7 @@ try {
   third.child.kill("SIGTERM")
   await new Promise((r) => third.child.once("exit", r))
   assertSeedHolds("codex", thread, await codex.read(emitted.path), seed)
-  console.log("codex resume elsewhere: the same thread resumed in the new folder with its turns, told the new folder; a seeded session resumed still begins with its seed")
+  console.log("codex resume elsewhere: the same thread resumed in the new folder with its turns, told the new folder, and forked into a third folder the same way; a seeded session resumed still begins with its seed")
 } finally {
   server.close()
   rmSync(root, { recursive: true, force: true, maxRetries: 5 })
