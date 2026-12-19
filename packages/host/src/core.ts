@@ -55,6 +55,7 @@ import type { LiveSummary } from "./contracts/live-conversations.js"
 import type { Domain } from "./base/host-domains.js"
 import { workspaceLog } from "./base/workspace-log.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
+import { SyncAreas, syncArea } from "./base/sync-areas.js"
 import { ToolRefusals } from "./base/tool-refusals.js"
 import { errorMessage } from "./base/error-message.js"
 import type { PullRequest } from "./contracts/git-workspace-search.js"
@@ -77,6 +78,7 @@ import { accountCall, GATEWAY_CLIENT, hostClient, hostSocketCall, withHostClient
 import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
 import { commonDirOf } from "@mako/git"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { syncdLogPath } from "@mako/sessions/process-log"
 import { makoRecords, streamsRoot } from "@mako/sessions/record-streams"
 import { keptOutputsIn, makoViews, type ThreadRef } from "@mako/sessions"
 import { threadToken } from "@mako/sessions/thread-references"
@@ -117,7 +119,7 @@ import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, readPull, registerIssueTools, RequiredChecks, UtilityRunWhen } from "./git/index.js"
 import { ARTIFACTS_WORK, branchDiff, ConversationMedia, declareConversationMediaMethods, declareMediaMethods, declareRunArtifactMethods, deviceArtifactAccount, MachineArtifacts, machineArtifactAccount, machineArtifactPlaces, registerShowTool, RunArtifacts, TurnMedia, turnChanges, turnOf, turnWrites, unsavedPaths } from "./media/index.js"
 import { loginShell, terminalShell, type TerminalClients } from "./terminals/index.js"
-import { declareApplicationMethods, declarePlaceUpdateMethods, DeviceFollow, openLinuxHostUpdates, Updates, type Application } from "./application/index.js"
+import { declareApplicationMethods, declarePlaceUpdateMethods, declareTraceMethods, DeviceFollow, openLinuxHostUpdates, Updates, type Application } from "./application/index.js"
 import { devHostBuildDirectories } from "./base/dev-host-build.js"
 import type { HostOwner } from "./create-host.js"
 import { backgroundWork } from "./contracts/background-work.js"
@@ -1231,6 +1233,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // sends of its own watched conversations.
   const syncReadings = new SyncRecorder()
   syncReadings.ownerFrom(() => sessions.readings())
+  // Where each sync area stands (`mako:sync-areas`), from what the areas report while this host runs.
+  const syncAreas = new SyncAreas()
+  shell.stopping.signal.addEventListener("abort", syncAreas.follow(), { once: true })
+  // The account's list of Threads, as a sync area: each event heard is a success with no line; a gap is one.
+  const threadList = syncArea("thread-list", "The account's list of Threads")
+  syncReadings.listFollowed((event) => "seq" in event
+    ? threadList.heard({ seq: event.seq })
+    : threadList.outcome({ op: "follow list", outcome: "pending", reason: event.gap.why, fields: { after: event.gap.after, seq: event.gap.seq } }))
   // The publisher owns its pending-row and reconcile deadlines; the link tells it when it is served or gone.
   // The heap, watched so a host filling up says who with while it still can: an out-of-memory report has no
   // JavaScript stack. The line names what memory holds and who read it in; the whole readout goes beside the log.
@@ -4680,6 +4690,15 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   declareMcpToolMethods(methods, () => late.mcpTool)
   declareConfigProposalMethods(methods, () => late.proposalCards)
   declareAgentAskMethods(methods, () => late.agentAsks)
+  // `mako-host trace` and Diagnostics: this device's logs, and those of the person's paired desktops that are online.
+  const stopTracing = declareTraceMethods(methods, {
+    logs: [{ path: owner.logPath, source: "host" }, { path: syncdLogPath(), source: "syncd" }],
+    devices: async () => late.cloud?.devices?.(),
+    call: (device, channel, args) => devicesLink.call({ kind: "device", device: device.id, name: device.name }, channel, args),
+    trust: () => deviceTrust?.trust,
+    areas: syncAreas,
+  })
+  shell.stopping.signal.addEventListener("abort", stopTracing, { once: true })
   const application: Application = declareApplicationMethods(methods, {
     live,
     native,
