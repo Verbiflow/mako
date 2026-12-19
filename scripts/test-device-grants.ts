@@ -142,6 +142,8 @@ const pins: PlatformKey[] = [{ spki: platform.spki }, { spki: hybridPlatform.spk
 const prompts: string[] = []
 let promptAnswer: "thread" | "apex" | "deny" | undefined = "thread"
 const logged: string[] = []
+/** Each device's log lines with their fields, for the lines a call's trace is read from. */
+const traced: Array<{ id: string; message: string } & Record<string, unknown>> = []
 
 /** A device key as a build from before hybrid keys kept it: P-256 alone, in a file of its own. */
 async function legacyKey(folder: string, device: string) {
@@ -161,7 +163,10 @@ function device(id: string, name: string, on = account, pinned: readonly Platfor
     keys: new DeviceKeys({ userRoot: folder }),
     account: on.link(id),
     platform: () => pinned,
-    log: (message) => logged.push(`${id}: ${message}`),
+    log: (message, fields) => {
+      logged.push(`${id}: ${message}`)
+      traced.push({ ...fields, id, message })
+    },
     mode: () => access.protection(),
     setMode: async (mode) => void await access.setProtection(mode),
     actsAlways: () => access.actsAlways(),
@@ -576,6 +581,45 @@ try {
     assert.equal(await linux.trust.desktopGit({ ...selection, account: "other" }), undefined)
   }
 
+  // ── Paired, each device's Threads get the other's usual capabilities without asking for each Thread. The Mac knew
+  // its list before the Linux box joined, so the Linux box is `paired` there; the Linux box first read a list that
+  // already named the Mac, so the Mac is `migrated` there, as a device already paired is when this build first reads.
+  {
+    const standing = async (on: typeof mac, other: string) => (await on.trust.view()).devices.find((each) => each.id === other)?.standing
+    assert.equal((await standing(mac, linux.id))?.how, "paired")
+    assert.equal((await standing(linux, mac.id))?.how, "migrated")
+    assert.equal(await standing(mac, mac.id), undefined, "never for itself")
+    await mac.access.setProtection("enforce")
+    const paired: RemoteCaller = { thread: "paired-linux", label: "Check the build", tier: "full" }
+    const exec = { action: "exec", cmd: "fixture" }
+    const signed = async () => ({ ...paired, ...await linux.trust.callerAuth(mac.id, { thread: paired.thread, action: "exec", digest: await remoteCallDigest(paired, exec) }) })
+    const asked = prompts.length
+    const first = await signed()
+    assert.equal(first.hybrid?.grant, undefined, "no grant yet")
+    await mac.host.run("desktop:linux", first, exec, AbortSignal.timeout(5_000))
+    assert.equal(prompts.length, asked, "the person's own device isn't asked about under enforcement")
+    assert.equal((await mac.access.recent(1))[0]?.trust, "issued")
+    // The call's trace: the line the Linux box logged as it signed and the Mac's decision share one correlation id.
+    const signedLine = traced.findLast((each) => each.id === "linux" && each.message === "signed a call to another device")
+    const decided = traced.findLast((each) => each.id === "mac" && each.message === "decided a call from elsewhere")
+    assert.ok(typeof signedLine?.correlationId === "string" && decided?.correlationId === signedLine.correlationId, JSON.stringify({ signedLine, decided }))
+    assert.deepEqual([decided.outcome, decided.mode, decided.op], ["issued", "enforce", "device-trust"])
+    // The grant the Mac signed is on the account: the Linux box carries it next, and it serves.
+    await linux.trust.refresh()
+    const second = await signed()
+    assert.equal(second.hybrid?.grant?.scope.kind, "thread")
+    await mac.host.run("desktop:linux", second, exec, AbortSignal.timeout(5_000))
+    assert.equal((await mac.access.recent(1))[0]?.trust, "granted")
+    assert.equal(prompts.length, asked)
+    // The person makes the Mac ask about each of the Linux box's Threads again, in Settings › Devices; reading the
+    // list again doesn't undo it. The suite goes on asking for each Thread, as it did before pairing gave standing.
+    assert.equal((await mac.trust.act({ kind: "paired", device: linux.id, on: false })).error, undefined)
+    assert.equal(await standing(mac, linux.id), null)
+    await mac.trust.refresh()
+    assert.equal(await standing(mac, linux.id), null)
+    assert.match((await mac.trust.act({ kind: "paired", device: "other", on: true })).error ?? "", /isn't on your device list/)
+  }
+
   for (const mode of ["off", "observe", "enforce"] as const) {
     await mac.access.setProtection(mode)
     await toggle()
@@ -596,6 +640,17 @@ try {
     account.read = () => { throw new Error("offline") }
     try {
       await assert.rejects(mac.trust.refresh(), /offline/)
+      // Several readers at once (the account's word on each change, a call, Settings) share one read, logged once.
+      let reads = 0
+      account.read = () => {
+        reads += 1
+        throw new Error("offline")
+      }
+      const failed = () => logged.filter((line) => line === "mac: device trust wasn't read again").length
+      const before = failed()
+      for (const revision of [1_000_001, 1_000_002, 1_000_003]) mac.trust.heard(revision)
+      await assert.rejects(mac.trust.refresh(), /offline/)
+      assert.deepEqual([reads, failed() - before], [1, 1], "one read, one line")
       await assert.rejects(toggle(), /offline/)
       assert.deepEqual(writes, [])
       // A moment out of reach: the list the Mac verified before still names the Linux box, so its call goes ahead.

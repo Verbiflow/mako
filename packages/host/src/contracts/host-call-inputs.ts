@@ -2820,6 +2820,11 @@ const inputs = {
         z.object({ kind: z.literal("allow-again"), key: z.string() }),
         z.object({ kind: z.literal("act-always"), on: z.boolean() }),
         z.object({ kind: z.literal("ask-again"), key: z.string() }),
+        z.object({
+          kind: z.literal("paired"),
+          device: z.string(),
+          on: z.boolean(),
+        }),
         z.object({ kind: z.literal("refresh") }),
       ]),
     ]),
@@ -3267,6 +3272,7 @@ const inputs = {
             })
           ),
           displayText: z.string().optional(),
+          interrupt: z.literal(true).optional(),
         }),
         z.object({
           kind: z.literal("steer-queued"),
