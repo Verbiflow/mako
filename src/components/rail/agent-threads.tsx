@@ -1,5 +1,4 @@
 import { OlderProjectRows } from "@/components/search/cloud-history"
-import { IndexedSearchResults, OlderThreads } from "@/components/rail/indexed-threads"
 import { useCloudHistory } from "@/state/cloud-account"
 import { search } from "@/state/search"
 import { useRailProjects, setProjectHidden, togglePinnedProject } from "@/state/rail-projects"
@@ -201,7 +200,6 @@ type OrganisedRow = { key: string; at: string; thread: string | undefined; creat
 const INITIAL_TIME = Date.now()
 const NO_FOLDERS: ThreadFolder[] = []
 const NO_ROWS: ProjectRow[] = []
-const NO_THREADS: ReadonlySet<string> = new Set()
 const NO_RANKS: FolderRanks = {}
 /** How long what the rail ranks on stays still, once the catalog is ready, before it's saved for the next window. */
 const SAVE_QUIET_MS = 2_000
@@ -634,18 +632,6 @@ export function AgentThreads() {
   const results = useMemo(() => !needle ? ordered : ordered.filter(({ row, thread, key }) =>
     matchesRailSearch(needle, row, thread, rowName(row), fold.byLead.get(key))
   ), [needle, ordered, rowName, fold])
-  // What a search's own rows show, so the index's rows under them add only the rest.
-  const shownThreads = useMemo(() => new Set(results.flatMap(({ thread }) => thread ? [thread] : [])), [results])
-  // Every Thread this window lists, and the oldest time among them: the rail's Older Threads are those before it.
-  const listedThreads = useMemo(() => new Set([...all, ...liveAgents].flatMap((row) => row.threadId ? [row.threadId] : [])), [all, liveAgents])
-  const oldestListed = useMemo(() => {
-    let oldest = Number.POSITIVE_INFINITY
-    for (const ref of nativeRefs) {
-      const at = ref.updatedAt ? Date.parse(ref.updatedAt) : Number.NaN
-      if (at < oldest) oldest = at
-    }
-    return Number.isFinite(oldest) ? oldest : undefined
-  }, [nativeRefs])
   const [page, setPage] = useState({ grouping, needle, limit: RECENT_PAGE })
   const limit = page.grouping === grouping && page.needle === needle ? page.limit : RECENT_PAGE
   const recent = useMemo(() => organised ? [] : results.slice(0, limit), [organised, results, limit])
@@ -803,12 +789,7 @@ export function AgentThreads() {
           {!loaded && matched.length === 0 && unboundLiveAgents.length === 0 ? (
             <RailSkeleton />
           ) : (searchActive ? !results.length : !matched.length && !unboundLiveAgents.length) ? (
-            searchActive ? (
-              // What the rail lists matched nothing; the index holds every Thread, of any age, and their words.
-              <IndexedSearchResults needle={needle} shown={NO_THREADS} archived={grouping === "archived"} empty={
-                <p className="px-3 pt-8 text-center text-ui leading-relaxed text-faint">Nothing matches.</p>
-              } />
-            ) : filter.length > 0 || scope === "workspace" ? (
+            searchActive || filter.length > 0 || scope === "workspace" ? (
               <p className="px-3 pt-8 text-center text-ui leading-relaxed text-faint">
                 Nothing matches.
               </p>
@@ -855,7 +836,6 @@ export function AgentThreads() {
                   Show {Math.min(RECENT_PAGE, results.length - recent.length)} more
                 </button>
               ) : null}
-              {searchActive ? <IndexedSearchResults needle={needle} shown={shownThreads} archived={grouping === "archived"} /> : null}
             </div>
           ) : (
             <>
@@ -916,7 +896,6 @@ export function AgentThreads() {
               {sessions ? folderSection(sessions) : null}
             </>
           )}
-          {loaded && !searchActive && grouping !== "archived" ? <OlderThreads before={oldestListed} listed={listedThreads} /> : null}
         </div>
         <RailTip scroller={scroller} />
       </div>

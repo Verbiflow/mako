@@ -106,7 +106,7 @@ Each area's design and the reasons behind it:
   `docs/pinned-harness-builds.md`, `docs/multiple-accounts.md`: harnesses and their accounts.
 - `docs/agent-abilities.md`, `docs/oir.md`: what agents can do, and how instructions layer.
 - `docs/one-conversation.md`, `docs/delivery-queue.md`, `docs/run-events.md`, `docs/storage.md`: conversations, their
-  delivery, events and storage. `docs/thread-index.md`: finding every Thread at any age.
+  delivery, events and storage.
 - `docs/device-network.md`, `docs/direct-routes.md`, `docs/device-wake.md`, `docs/cloud-experience.md`,
   `docs/linux-device.md`, `docs/windows.md`: devices, the cloud and other platforms.
 - `docs/notifications.md`, `docs/macos-release.md`, `docs/ci-runners.md`: notifications, releases and CI.

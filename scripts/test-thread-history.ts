@@ -20,7 +20,6 @@ import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
 import { ThreadStore } from "@mako/host/threads/store"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
-import type { ThreadIndexHit } from "@mako/host/contracts/thread-index"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
@@ -365,8 +364,6 @@ async function main() {
   const binding = live.snapshot(idA)!.control!.activeBindingId
 
   const reader = new LiveHistoryReader()
-  // What the Thread index answers a project's search with, once the test sets it.
-  let indexHits: ThreadIndexHit[] | undefined
   const tools = threadHistoryTools({
     project: {
       local: (id, input) => reader.read(id, input, async () => live.loaded(id) ? live.windowSnapshot(id) : null, () => live.coldView(id, { releasing: true })),
@@ -378,7 +375,6 @@ async function main() {
     snapshot: (id) => live.historySnapshot(id),
     store: () => threads,
     archived: (id) => id === idZ,
-    threadIndex: async () => indexHits && { hits: indexHits, total: indexHits.length, ms: 0, complete: true },
     catalog,
   })
   const servers = await startConversationMcp(live, async () => ({ content: [] }), [(server, conversationId) => registerThreadHistoryTools(server, tools, conversationId)])
@@ -618,19 +614,6 @@ async function main() {
     assert.match(project, new RegExp(`^"Release notes" \\(${threadOf(idC)}\\) \\[1\\.1/text\\] reply`, "m"))
     assert.ok(project.indexOf("Worktree fix") < project.indexOf("Release notes"), "newest worked first")
     assert.doesNotMatch(project, /another project|archived/i)
-    // With the Thread index: what it ranks is read first, what it found that no turn showed is named with its words, and
-    // another project's hit is left out.
-    indexHits = [
-      { thread: threadOf(idC), title: "Release notes", activityAt: Date.now(), state: "hot" },
-      { thread: threadOf(idQ), title: "Another project", activityAt: Date.now(), state: "hot", snippet: "zephyr elsewhere" },
-      { thread: threadOf(idA), title: "Check", activityAt: Date.parse("2026-01-02T00:00:00Z"), state: "hot", snippet: "the [zephyr] notes, said long ago" },
-    ]
-    const ranked = await text({ action: "search", thread: "project", query: "zephyr" })
-    assert.ok(ranked.indexOf("Release notes") < ranked.indexOf("Worktree fix"), `what the index ranks first is read first: ${ranked}`)
-    assert.match(ranked, new RegExp(`^Also matching, by the Thread index .*\\n.*\\(${threadOf(idA)}\\) worked 2026-01-02: the \\[zephyr\\] notes, said long ago$`, "m"))
-    assert.ok(!ranked.includes(threadOf(idQ)), "another project's Thread isn't named")
-    assert.doesNotMatch(ranked, /Not read/, "no list of Threads that weren't read")
-    indexHits = undefined
     // Its refs read: a Thread of the project by its ID; another project's is refused.
     assert.match(await text({ action: "read", thread: threadOf(idC), turns: "1" }), /\[1\.1\] reply\nZEPHYR: we ship on Friday\./)
     const elsewhere = await call({ action: "read", thread: threadOf(idQ) })

@@ -18,7 +18,6 @@ import { readMessage } from "@mako/sessions/context-wire"
 import { matchesDispatch, type DispatchCaller } from "./dispatch-origin.js"
 import { access } from "./history-pages.js"
 import type { DispatchOrigin, PromptDelivery } from "../contracts/prompt-delivery.js"
-import { THREAD_INDEX_HITS, type ThreadIndexAnswer, type ThreadIndexHit, type ThreadIndexQuery } from "../contracts/thread-index.js"
 import { fieldPreview } from "./live-assets.js"
 
 /**
@@ -99,11 +98,6 @@ export interface ThreadHistoryDeps {
   store(): Pick<ThreadStore, "thread" | "sessionContents" | "edges" | "worktrees"> | null
   /** Whether the person archived a conversation's Thread: a project's search passes it over. */
   archived?(id: string): boolean
-  /**
-   * The Thread index (`docs/thread-index.md`) searched: a project's search reads the Threads it ranks first, and names
-   * each it ranked with the words that matched, though its budget runs out before their turns are read.
-   */
-  threadIndex?(query: ThreadIndexQuery): Promise<ThreadIndexAnswer | undefined>
   /** Native sessions as the catalog reads them. */
   catalog: Pick<ThreadCatalog, "list" | "ref" | "open" | "entry"> & Partial<Pick<ThreadCatalog, "nativePath" | "page" | "referenceRows" | "thread">>
   /** Identity checks available now to the caller, never copied from the Thread being read. */
@@ -752,36 +746,18 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
     return searchThreads(members, input)
   }
 
-  /**
-   * `search` over every Thread of the caller's project here, each hit under its Thread's title and ID: those the Thread
-   * index ranks for the words first, best first, then the rest newest worked first. Threads it ranked whose turns the
-   * search's budget didn't reach are still named, with the words around the match.
-   */
+  /** `search` over every Thread of the caller's project here, newest worked first, each hit under its Thread's title and ID. */
   async function searchProject(conversationId: string, input: ThreadHistoryInput): Promise<string> {
-    const listed = project(conversationId)
-    if (!listed.length) throw new Error("This Thread has no project on this device: omit thread for its own history.")
-    const ranked = await indexRanked(listed, input)
-    const first = new Set(ranked.map((hit) => hit.thread))
-    const named = new Map(listed.map((member) => [member.thread, JSON.stringify(member.title ?? "Untitled")]))
-    const members = [...ranked.map((hit) => hit.thread), ...listed.map((member) => member.thread).filter((thread) => !first.has(thread))]
-      .map((thread) => ({ thread, name: named.get(thread) ?? JSON.stringify("Untitled") }))
-    return searchThreads(members, input, { ranked, quiet: true })
-  }
-
-  /** The index's hits among the project's Threads, best first; none where there's no index or the words are a regex. */
-  async function indexRanked(listed: readonly { thread: string }[], input: ThreadHistoryInput): Promise<ThreadIndexHit[]> {
-    if (!deps.threadIndex || input.regex || !input.query?.trim()) return []
-    const answer = await deps.threadIndex({ query: input.query, limit: THREAD_INDEX_HITS }).catch(() => undefined)
-    const inProject = new Set(listed.map((member) => member.thread))
-    return answer?.hits.filter((hit) => inProject.has(hit.thread)) ?? []
+    const members = project(conversationId).map((member) => ({ thread: member.thread, name: JSON.stringify(member.title ?? "Untitled") }))
+    if (!members.length) throw new Error("This Thread has no project on this device: omit thread for its own history.")
+    return searchThreads(members, input)
   }
 
   /**
    * One search over several Threads in order, within one `SEARCH_CHARS` of what they read cold: once that's spent, the
    * Threads after it aren't opened at all, and are counted as not searched.
    */
-  async function searchThreads(members: readonly { thread: string; name: string }[], input: ThreadHistoryInput,
-    index: { ranked: readonly ThreadIndexHit[]; quiet: boolean } = { ranked: [], quiet: false }): Promise<string> {
+  async function searchThreads(members: readonly { thread: string; name: string }[], input: ThreadHistoryInput): Promise<string> {
     const pattern = searchPattern(input)
     const skip = input.offset ?? 0
     const lines: string[] = []
@@ -791,7 +767,6 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
     const unread: string[] = []
     const budget = { left: SEARCH_CHARS }
     const older: string[] = []
-    const found = new Set<string>()
     for (const { thread, name } of members) {
       if (budget.left <= 0) break
       searched += 1
@@ -803,7 +778,6 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
       }
       turns += await matches(read, input, pattern, (hit) => {
         total += 1
-        found.add(thread)
         if (total > skip && lines.length < SEARCH_HITS) lines.push(`${name} (${thread}) ${hit()}`)
       })
       for (const part of read.parts) {
@@ -815,18 +789,12 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
       await new Promise((next) => setImmediate(next))
     }
     const left = members.length - searched
-    // What the index found that no turn here showed: a Thread past the budget, or one whose history wouldn't open.
-    const indexed = skip ? [] : index.ranked.filter((hit) => !found.has(hit.thread)).slice(0, SEARCH_HITS)
-      .map((hit) => `${members.find((member) => member.thread === hit.thread)?.name ?? JSON.stringify(hit.title ?? "Untitled")} (${hit.thread}) ` +
-        `worked ${new Date(hit.activityAt).toISOString().slice(0, 10)}${hit.snippet ? `: ${hit.snippet}` : ""}`)
-    const also = indexed.length ? [`Also matching, by the Thread index (search one by its ID for its turns):`, ...indexed] : []
-    // A project's Threads that couldn't be read are many and say nothing the index didn't: only a tree's are named.
-    const missed = (unread.length && !index.quiet ? ` Not read: ${unread.join(", ")}.` : "")
+    const missed = (unread.length ? ` Not read: ${unread.join(", ")}.` : "")
       + (older.length ? ` Older history not searched: ${older.join("; ")}; search one Thread with turns to reach it.` : "")
       + (left ? ` ${plural(left, "older Thread")} not searched: search one by its ID to reach it.` : "")
-    if (!total) return [`No match for ${JSON.stringify(input.query)} across ${plural(turns, "turn")} of ${plural(searched, "Thread")}.${missed}`, ...also].join("\n")
+    if (!total) return `No match for ${JSON.stringify(input.query)} across ${plural(turns, "turn")} of ${plural(searched, "Thread")}.${missed}`
     const more = skip + lines.length < total ? ` More: offset=${skip + lines.length}.` : ""
-    return [`${plural(total, "hit")} for ${JSON.stringify(input.query)} across ${plural(searched, "Thread")}; ${skip + 1}–${skip + lines.length} shown.${more}${missed}`, ...lines, ...also].join("\n")
+    return [`${plural(total, "hit")} for ${JSON.stringify(input.query)} across ${plural(searched, "Thread")}; ${skip + 1}–${skip + lines.length} shown.${more}${missed}`, ...lines].join("\n")
   }
 
   /** Every Session of a view as a file, each the bundle a switch or a chip hands over. */

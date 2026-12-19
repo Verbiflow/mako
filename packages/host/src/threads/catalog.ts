@@ -304,8 +304,6 @@ export interface ThreadCatalog {
   rail(filter?: { cwd?: string; harness?: string }): ThreadRef[]
   /** A catalogued row by path, past the list's cap. */
   ref(path: string): ThreadRef | undefined
-  /** Every catalogued row as the reader holds it, unannotated and unsorted: what the Thread index compares. */
-  indexRows(): Iterable<ThreadRef>
   /**
    * The one row a path or a harness's session names, placed as `list` places every row, past the list's cap: what a
    * look at one Thread reads, without annotating the whole catalog as `list` does.
@@ -2015,7 +2013,6 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     },
     rail: railThreads,
     ref: catalogRef,
-    indexRows: () => daemon ? mirror.values() : (catalog?.list() ?? []),
     thread: catalogThread,
     readRef: readThreadRef,
     nativePath: nativePathForSession,
