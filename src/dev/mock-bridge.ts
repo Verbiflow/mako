@@ -4095,6 +4095,8 @@ export function installMockBridge() {
       ],
     }),
     trace: async () => ({ lines: [], devices: [{ name: "here", outcome: "read" as const, lines: 0 }], truncated: false }),
+    // The mock has no account's Thread index: Search shows other devices' Threads through `cloudHistory` instead.
+    threadIndexSearch: async () => null,
     continueReadings: async () => mockContinues.readings(),
     fileEventsService: async () => mockFileEvents,
     // `?versions` shows the first prompt of a conversation as edited once: its fork holds the second version.

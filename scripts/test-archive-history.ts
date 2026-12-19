@@ -461,7 +461,7 @@ test("a journal-backed Session whose harness file is gone is read from its journ
   const archive = [{ ...old, harness, generation: 1, kind: "journal" as const, activityAt: at(2 * SYNC_WINDOW_MS) },
     { ...native, harness, generation: 1, kind: "native" as const, activityAt: at(2 * SYNC_WINDOW_MS) }]
   const natives = new Map([listed, captured, kept, old, native].map(s => [`${harness}\n${s.nativeId}`, s.session]))
-  const journals = new Set([listed, captured, old, native].map(s => s.conversation))
+  const journals = new Set<string>([listed, captured, old, native].map(s => s.conversation))
   const scope = uploadScope(rows, { onBattery: false, lowPower: false, percent: undefined },
     (_, id) => id === kept.nativeId ? "/fixture/kept.jsonl" : undefined, now, new Map(), undefined,
     { natives, copies: "copies", originals: "originals", unlisted: [], archive,
