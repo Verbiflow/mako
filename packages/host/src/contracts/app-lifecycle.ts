@@ -62,39 +62,14 @@ export const LifecycleWorkSchema = z.lazy(() => z.object({
   lead: z.object({ id: z.string(), title: z.string() }).optional(),
 }))
 export type LifecycleWork = z.infer<typeof LifecycleWorkSchema>
-/**
- * A conversation whose turn is over and whose harness still runs processes it started (`backgroundProcesses`): a dev
- * server, a watch build. It isn't work a restart waits to finish, since a server may never finish, but the restart
- * stops it, so the person says go ahead first. `processes` names each by what it runs; `unnamed` is what its harness
- * counts without a name.
- */
-export const LifecycleBackgroundSchema = z.lazy(() => z.object({
-  id: z.string(),
-  title: z.string(),
-  provider: z.string(),
-  cwd: z.string(),
-  processes: z.array(z.object({ id: z.string(), label: z.string() })),
-  unnamed: z.number().int().nonnegative(),
-}))
-export type LifecycleBackground = z.infer<typeof LifecycleBackgroundSchema>
-/** Each background process by a key that stays while it runs: what the person's go-ahead names (`LifecycleCommand`). */
-export function backgroundKeys(background: readonly LifecycleBackground[]): string[] {
-  return background.flatMap((item) => [
-    ...item.processes.map((process) => `${item.id}\0${process.id}`),
-    ...Array.from({ length: item.unnamed }, (_, index) => `${item.id}\0#${index}`),
-  ])
-}
 export const LifecycleActionSchema = z.enum(["quit", "install", "restart"])
 export type LifecycleAction = z.infer<typeof LifecycleActionSchema>
 export const LifecycleStateSchema = z.lazy(() => z.object({
   work: z.array(LifecycleWorkSchema),
-  /** Background processes the action would stop, apart from `work`. Absent from a host before 2026-12-18, which counted them as running turns. */
-  background: z.array(LifecycleBackgroundSchema).optional(),
   revision: z.string(),
   operation: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("idle") }),
-    /** `stops`: the background processes the person let it stop (`backgroundKeys`); it waits on any other. */
-    z.object({ kind: z.literal("waiting"), action: LifecycleActionSchema, stops: z.array(z.string()).optional() }),
+    z.object({ kind: z.literal("waiting"), action: LifecycleActionSchema }),
     z.object({ kind: z.literal("stopping"), action: LifecycleActionSchema }),
     z.object({ kind: z.literal("applying"), action: LifecycleActionSchema }),
     z.object({
@@ -107,11 +82,7 @@ export const LifecycleStateSchema = z.lazy(() => z.object({
 export type LifecycleState = z.infer<typeof LifecycleStateSchema>
 export const LifecycleCommandSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("cancel") }),
-  /**
-   * `stops`: the background processes the person saw and let it stop (`backgroundKeys` of the state they read), so it
-   * waits only on turns. Without it, as from a script's `mako:relaunch`, it waits on those processes too.
-   */
-  z.object({ kind: z.literal("wait"), action: LifecycleActionSchema, stops: z.array(z.string().max(2048)).max(1024).optional() }),
+  z.object({ kind: z.literal("wait"), action: LifecycleActionSchema }),
   z.object({
     kind: z.literal("stop"),
     action: LifecycleActionSchema,

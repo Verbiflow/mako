@@ -1,7 +1,6 @@
 import type { QuietWhy } from "@mako/protocol/thread-listing"
 import { conversationWork, railDerived, threadChildren, type AcpConversation, type AcpState } from "@/state/acp-state"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
-import { onlyProcesses, processesText } from "@mako/host/contracts/background-work"
 import { agentAskOf } from "@/state/agent-asks"
 import type { ThreadPurposeKind } from "@mako/host/contracts/thread-purposes"
 import { autoContinuePending } from "@/state/prompt-delivery"
@@ -28,8 +27,6 @@ export interface AcpPresence {
   status: "starting" | "ready" | "running" | "background" | "needs-permission" | "failed" | "closed"
   /** What the session waits on while `background`. */
   background?: number
-  /** What still runs of a `ready` session's ended turn, when that's processes alone: "npm run dev" (`processesText`). */
-  processes?: string
   /** Where it runs when not on this Mac, in words ("Studio", "a cloud machine"). */
   elsewhere?: string
   /** The kind of device `elsewhere` names (`LiveSummary.elsewhereKind`): a machine's rows wear a server, a Mac's a laptop. */
@@ -88,10 +85,7 @@ function presenceOf(state: AcpState, conversation: AcpConversation): AcpPresence
   if (closed && !(conversation.accountListed && conversation.elsewhere && conversation.threadId && conversation.sessionId)) return null
   // Listed from another device and not opened here: the account's list says what its ended turn waits on.
   const listedBackground = conversation.session.connection === "hibernated" ? conversation.rail?.background : undefined
-  const held = conversationWork(state, conversation)
-  // Processes its ended turn left running (a dev server) aren't it at work: it reads ready, saying what still runs.
-  const processes = held && onlyProcesses(held) ? processesText(held) : undefined
-  const work = processes ? null : held ?? (listedBackground ? { count: listedBackground } : null)
+  const work = conversationWork(state, conversation) ?? (listedBackground ? { count: listedBackground } : null)
   const signedOut = signInPause(conversation.requests ?? [])
   const resuming = signInResuming(signedOut, conversation.requests ?? [])
   const presence: AcpPresence = {
@@ -129,7 +123,6 @@ function presenceOf(state: AcpState, conversation: AcpConversation): AcpPresence
               : conversation.session.status,
   }
   if (presence.status === "background" && work) presence.background = work.count
-  if (processes && presence.status === "ready") presence.processes = processes
   if (conversation.parent) presence.apex = conversation.parent.thread
   if (conversation.elsewhere) presence.elsewhere = conversation.elsewhere
   if (conversation.elsewhereKind) presence.elsewhereKind = conversation.elsewhereKind
@@ -210,8 +203,7 @@ function samePresence(presence: AcpPresence, candidate: AcpPresence): boolean {
     candidate.promptedAt === presence.promptedAt &&
     candidate.openElsewhere === presence.openElsewhere &&
     candidate.forkOf === presence.forkOf &&
-    candidate.background === presence.background &&
-    candidate.processes === presence.processes
+    candidate.background === presence.background
   )
 }
 

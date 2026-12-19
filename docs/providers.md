@@ -99,9 +99,7 @@ counted as the larger of the roster's active non-ambient entries and the
 provider's own level (`backgroundTasks`), which can't wedge on a missed end.
 The window shows it as an hourglass on the row and tab, a quiet line at the
 transcript's end and the Agents panel (an Apex's Overview lists it as Background work); ambient watchers are listed and never
-counted there. Work that is processes alone (a dev server, a monitor, a schedule: `backgroundProcesses`) isn't the
-Thread at work: it reads idle, saying what still runs, and a restart lists it apart (`docs/updates-and-exit.md`,
-"Processes agents leave running"). What a provider still holds that wakes it, ambient watchers such
+counted there. What a provider still holds that wakes it, ambient watchers such
 as Claude's Monitor included, is `pendingWake`: a Fin's turn that ends on it
 waits on it, and a session holding it is never hibernated (`canHibernate`),
 since closing the process ends it and nothing would wake the Fin. An entry

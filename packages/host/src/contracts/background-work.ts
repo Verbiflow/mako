@@ -1,5 +1,5 @@
 import type { LiveSessionState } from "./providers-acp.js"
-import { isActiveNativeAgent, isBackgroundProcess, isBusyAgentWork, isBusyNativeAgent, isBusyProviderWork, isProviderWork, type NativeAgent, type NativeAgentRoster, type NativeWork } from "./native-agents.js"
+import { isActiveNativeAgent, isBusyNativeAgent, isProviderWork, type NativeAgent, type NativeAgentRoster, type NativeWork } from "./native-agents.js"
 import { childGroup, childStateOf } from "./children.js"
 
 /**
@@ -110,40 +110,6 @@ export function pendingWake(session: WorkSession | undefined, roster: NativeAgen
   const named = heldWork(roster, now)
   const count = Math.max(session.backgroundTasks ?? 0, named.length)
   return count ? { count, named, unnamed: count - named.length } : null
-}
-
-/**
- * The processes a session's ended turn left running, when they are all it holds: its harness's commands, monitors and
- * schedules (`isBackgroundProcess`), and what its level counts beyond the roster's names, which can only be more of them
- * once no agent of its is at work. A dev server an agent started is the common one: the person may be using it for
- * hours, and the Thread isn't at work while it runs. Null while a turn runs, while an agent of its works, while its
- * provider isn't there to hold anything, or when it holds nothing. A Fin is a Thread of its own and counts nowhere here.
- */
-export function backgroundProcesses(session: WorkSession | undefined, roster: NativeAgentRoster | undefined): BackgroundWork | null {
-  if (!session || session.status === "running" || session.status === "starting" || !providerHolds(session)) return null
-  const agents = roster?.agents ?? []
-  if (agents.some(isBusyAgentWork)) return null
-  const named = agents.filter((agent) => isBusyProviderWork(agent) && isBackgroundProcess(agent))
-  const count = Math.max(session.backgroundTasks ?? 0, named.length)
-  return count ? { count, named, unnamed: count - named.length } : null
-}
-
-/** Whether background work is processes alone (`isBackgroundProcess`): no subagent, workflow or Fin at work among it. */
-export function onlyProcesses(work: BackgroundWork): boolean {
-  return work.named.every((agent) => !agent.child && isBackgroundProcess(agent))
-}
-
-/** One process as the person knows it: what it runs, as its harness titles it, else its command line. */
-export function processLabel(agent: Pick<NativeAgent, "title" | "detail">): string {
-  return (agent.title || agent.detail || "A background command").replace(/\s+/g, " ").trim().slice(0, 200)
-}
-
-/** "npm run dev", "npm run dev and 1 more", or "2 background processes" when none is named. */
-export function processesText(work: BackgroundWork): string {
-  const [first] = work.named
-  if (!first) return work.count === 1 ? "A background process" : `${work.count} background processes`
-  const more = work.count - 1
-  return more ? `${processLabel(first)} and ${more} more` : processLabel(first)
 }
 
 const NOUNS = {

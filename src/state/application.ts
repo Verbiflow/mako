@@ -3,7 +3,7 @@ import { getMako, hasBridge } from "@/lib/bridge"
 import { assertDraftsSaved } from "@/lib/draft-persistence"
 import { handOff } from "@/state/handoff"
 import { prefsStore, setPref } from "@/state/prefs"
-import { backgroundKeys, type LifecycleAction, type LifecycleCommand, type LifecycleState, type UpdateBuildFrom, type UpdateInstallation } from "@mako/host/contracts/app-lifecycle"
+import type { LifecycleAction, LifecycleCommand, LifecycleState, UpdateBuildFrom, UpdateInstallation } from "@mako/host/contracts/app-lifecycle"
 import { openSettings } from "@/lib/open-settings"
 import { toast } from "sonner"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
@@ -58,22 +58,8 @@ export function hasMenuBar(): boolean {
  */
 async function leave(keepAgents: boolean): Promise<void> {
   assertDraftsSaved()
-  if (!keepAgents && endsHost("quit")) await command(waitFor("quit"))
+  if (!keepAgents && hasMenuBar() && prefsStore.get().whenQuit === "quit") await command({ kind: "wait", action: "quit" })
   else await getMako().quitClient()
-}
-
-/** Whether the action ends the host, and with it every process an agent left running: Quit does only when set to quit completely. */
-function endsHost(action: LifecycleAction): boolean {
-  return action !== "quit" || (hasMenuBar() && prefsStore.get().whenQuit === "quit")
-}
-
-/**
- * Wait for turns to finish, then go ahead. The background processes the sheet showed (`LifecycleState.background`) are
- * the person's go-ahead to stop them: they read "will stop" before choosing. One started since isn't, and holds it.
- */
-function waitFor(action: LifecycleAction): LifecycleCommand {
-  const stops = backgroundKeys(applicationStore.get().lifecycle?.background ?? [])
-  return { kind: "wait", action, ...(stops.length && { stops }) }
 }
 
 /** How long the quit sheet shows every Thread in the cloud before it closes. */
@@ -140,8 +126,6 @@ export const application = {
       applicationStore.set({ lifecycle })
       if (
         lifecycle.work.length ||
-        // A dev server an agent left running would stop: the sheet says which, and the person goes ahead from it.
-        (lifecycle.background?.length && endsHost(action)) ||
         lifecycle.operation.kind === "stopping" ||
         lifecycle.operation.kind === "applying"
       ) {
@@ -163,7 +147,7 @@ export const application = {
         if (action === "quit") {
           await leave(false)
           applicationStore.set({ dialog: null })
-        } else await command(waitFor(action))
+        } else await command({ kind: "wait", action })
       } catch (error) {
         applicationStore.set({ dialog: action })
         throw error
@@ -204,7 +188,7 @@ export const application = {
     })
   },
   wait(action: LifecycleAction): Promise<void> {
-    return perform(() => command(waitFor(action)))
+    return perform(() => command({ kind: "wait", action }))
   },
   stop(action: LifecycleAction, revision: string): Promise<void> {
     return perform(() => command({ kind: "stop", action, revision }))

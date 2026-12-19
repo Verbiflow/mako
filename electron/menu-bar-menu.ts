@@ -1,4 +1,4 @@
-import { backgroundKeys, type LifecycleAction, type LifecycleBackground, type LifecycleCommand, type LifecycleState, type LifecycleWork } from "@mako/host/contracts/app-lifecycle"
+import type { LifecycleAction, LifecycleCommand, LifecycleState, LifecycleWork } from "@mako/host/contracts/app-lifecycle"
 
 /**
  * What the menu bar item says (`menu-bar.ts`), from the host's lifecycle reading alone: kept apart from Electron so
@@ -94,23 +94,21 @@ export function menuBarEntries(lifecycle: LifecycleState | null, options: { reac
   if (agents.length > MENU_BAR_AGENT_ROWS) entries.push({ kind: "more", label: `and ${agents.length - MENU_BAR_AGENT_ROWS} more…` })
   entries.push({ kind: "separator" }, { kind: "action", action: "open", label: "Open Mako", enabled: true })
   const leaving = operation.kind === "stopping" || operation.kind === "applying"
-  // A process an agent left running (a dev server) stops with the host: the item says so, and choosing it is the go-ahead.
-  const stopsLine = processesLine(lifecycle?.background ?? [])
   if (operation.kind === "waiting") {
     const words = PENDING_WORDS[operation.action]
     entries.push({ kind: "status", label: words.line }, { kind: "action", action: "cancel", label: words.cancel, enabled: true })
   } else if (leaving) entries.push({ kind: "status", label: PENDING_WORDS[operation.action].doing })
-  else if (!agents.length) entries.push({ kind: "action", action: "restart", label: "Restart Mako", ...stopsLine && { sublabel: stopsLine }, enabled: true })
+  else if (!agents.length) entries.push({ kind: "action", action: "restart", label: "Restart Mako", enabled: true })
   else if (options.alt)
     entries.push({ kind: "action", action: "restart-now", label: "Restart Mako Now", sublabel: "Turns pause and go on after it", enabled: true })
-  else entries.push({ kind: "action", action: "restart", label: "Restart Mako When Agents Finish", ...stopsLine && { sublabel: stopsLine }, enabled: true })
+  else entries.push({ kind: "action", action: "restart", label: "Restart Mako When Agents Finish", enabled: true })
   entries.push(
     { kind: "separator" },
     {
       kind: "action",
       action: "quit",
       label: "Quit Mako Completely",
-      ...(agents.length > 0 ? { sublabel: "Turns pause and go on when Mako opens" } : stopsLine && { sublabel: stopsLine }),
+      ...agents.length > 0 && { sublabel: "Turns pause and go on when Mako opens" },
       accelerator: "Command+Q",
       enabled: !leaving,
     },
@@ -124,20 +122,7 @@ export function menuBarEntries(lifecycle: LifecycleState | null, options: { reac
  * restart.
  */
 export function lifecycleCommandFor(action: "quit" | "restart-now" | "restart", lifecycle: LifecycleState | null): LifecycleCommand {
-  // The processes its item named stop too: the person read them there.
-  const stops = backgroundKeys(lifecycle?.background ?? [])
-  const wait = (lifecycleAction: LifecycleAction): LifecycleCommand => ({ kind: "wait", action: lifecycleAction, ...stops.length && { stops } })
-  if (action === "restart") return wait("restart")
+  if (action === "restart") return { kind: "wait", action: "restart" }
   const lifecycleAction = action === "quit" ? "quit" : "restart"
-  return lifecycle?.work.length ? { kind: "stop", action: lifecycleAction, revision: lifecycle.revision } : wait(lifecycleAction)
-}
-
-/** "Stops Review Studio on port 20053", "Stops vite and 2 more": the processes a restart or quit ends; undefined for none. */
-export function processesLine(background: readonly LifecycleBackground[]): string | undefined {
-  const labels = background.flatMap((item) => item.processes.map((process) => process.label))
-  const count = background.reduce((total, item) => total + item.processes.length + item.unnamed, 0)
-  if (!count) return undefined
-  const [first] = labels
-  if (!first) return `Stops ${count === 1 ? "a background process" : `${count} background processes`}`
-  return count > 1 ? `Stops ${first} and ${count - 1} more` : `Stops ${first}`
+  return lifecycle?.work.length ? { kind: "stop", action: lifecycleAction, revision: lifecycle.revision } : { kind: "wait", action: lifecycleAction }
 }

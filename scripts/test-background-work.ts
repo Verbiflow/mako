@@ -14,7 +14,7 @@ import {
   type NativeAgentObservation,
   type NativeAgentRoster,
 } from "@mako/host/contracts/native-agents"
-import { backgroundProcesses, backgroundWork, backgroundWorkText, HELD_WORK_CEILING_MS, heldWork, onlyProcesses, pendingWake, processesText, staleWork } from "@mako/host/contracts/background-work"
+import { backgroundWork, backgroundWorkText, HELD_WORK_CEILING_MS, heldWork, pendingWake, staleWork } from "@mako/host/contracts/background-work"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
@@ -208,27 +208,6 @@ function replay(capture: Captured, stopAt?: (message: SDKMessage, index: number)
   assert.equal(backgroundWorkText(counted!), "5 background tasks")
   assert.equal(backgroundWorkText(backgroundWork({ ...ready, backgroundTasks: 1 }, undefined)!), "1 background task")
   assert.equal(roster?.agents.find((agent) => agent.nativeId === "d")?.settledAt, 1, "a settled entry is stamped when it settles")
-}
-
-{
-  // Processes a turn left running (a dev server, a monitor, a schedule) are no agent at work: the Thread reads ready,
-  // saying what still runs, whatever the harness. Codex's background terminal on 2026-12-18 read as running for good.
-  const entry = (nativeId: string, work: NativeAgentObservation["work"], title = nativeId) =>
-    ({ nativeId, title, work, background: true, state: { kind: "working" as const }, bindingId: "b", provider: "p", observedAt: 1 })
-  const ready = { status: "ready" as const, connection: "connected" as const }
-  const server = observeNativeAgent(undefined, entry("exec-1", "command", "Review Studio on port 20053"))
-  const processes = backgroundProcesses({ ...ready, backgroundTasks: 1 }, server)
-  assert.deepEqual(processes && { count: processes.count, unnamed: processes.unnamed }, { count: 1, unnamed: 0 })
-  assert.equal(processesText(processes!), "Review Studio on port 20053")
-  assert.ok(onlyProcesses(backgroundWork({ ...ready, backgroundTasks: 1 }, server)!))
-  const both = observeNativeAgent(observeNativeAgent(server, entry("w", "monitor")), entry("s", "task"))
-  assert.equal(processesText(backgroundProcesses(ready, both)!), "Review Studio on port 20053 and 2 more")
-  assert.equal(processesText(backgroundProcesses({ ...ready, backgroundTasks: 2 }, undefined)!), "2 background processes", "a level with no names is processes once no agent works")
-  const withAgent = observeNativeAgent(server, entry("sub", "agent"))
-  assert.equal(backgroundProcesses(ready, withAgent), null, "an agent at work beside it is the Thread at work")
-  assert.equal(onlyProcesses(backgroundWork(ready, withAgent)!), false)
-  assert.equal(backgroundProcesses({ ...ready, status: "running" }, server), null, "a running turn is running")
-  assert.equal(backgroundProcesses({ ...ready, connection: "hibernated" }, server), null, "a gone provider holds nothing")
 }
 
 {

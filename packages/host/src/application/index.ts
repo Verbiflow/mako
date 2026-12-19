@@ -5,7 +5,6 @@ import {
   LifecycleCommandSchema,
   type LifecycleCommand,
   type LifecycleAction,
-  type LifecycleBackground,
   type LifecycleWork,
   type UpdateBuildFrom,
 } from "../contracts/app-lifecycle.js"
@@ -16,7 +15,6 @@ import type { MethodTable } from "../base/methods.js"
 import type { CrashReports } from "../base/crash.js"
 import type { WakeWatch } from "../base/wake.js"
 import type { HostJobs, JobDemand } from "../base/host-jobs.js"
-import { hostLog } from "../base/host-log.js"
 
 export { Updates, type DesktopUpdater } from "./updates.js"
 export { packagedDistribution } from "./distribution.js"
@@ -29,8 +27,6 @@ export { MAKO_BUNDLE_ID, type MAKO_GRANT_SERVICES, desktopLaunchEnvironment, hos
 /** The live conversations, as a quit, restart or install waits for and stops them. */
 export interface LiveWork {
   lifecycleWork(): LifecycleWork[]
-  /** Conversations whose turn is over and whose harness still runs processes: what the action would stop beside turns. */
-  lifecycleBackground(): LifecycleBackground[]
   /** Ends these conversations, or all of them, so the host can leave. */
   closeForExit(ids?: string[]): Promise<void>
   /** Whether Mako's exit now would cut this conversation's running turn and the next start go on with it by itself. */
@@ -109,11 +105,8 @@ export function declareApplicationMethods(methods: MethodTable, dependencies: Ap
       )
   }
   const waiting = dependencies.jobs.demand("an operation waits for work to finish")
-  const background = () => dependencies.live.lifecycleBackground()
   const lifecycle = new ApplicationLifecycle({
     work,
-    background,
-    log: (message, fields) => hostLog("lifecycle", message, fields),
     ready(action) {
       if (action === "install") updates.assertReady()
     },
@@ -150,9 +143,8 @@ export function declareApplicationMethods(methods: MethodTable, dependencies: Ap
   // An automatic update installs through the same wait as Install once agents finish, so it never stops a turn; past its
   // safe point it hands running turns to the next start instead, as Stop agents and install does.
   updates.useLifecycle({
-    // Its own build is work an install waits for, but not the person's: a turn during it is. A process an agent left
-    // running (a dev server) holds it too: nobody is there to say it may stop, and an install would end it unasked.
-    working: () => work().some((item) => item.id !== "local-build") || background().length > 0,
+    // Its own build is work an install waits for, but not the person's: a turn during it is.
+    working: () => work().some((item) => item.id !== "local-build"),
     pending: () => {
       const kind = lifecycle.snapshot().operation.kind
       return kind !== "idle" && kind !== "error"
@@ -168,8 +160,6 @@ export function declareApplicationMethods(methods: MethodTable, dependencies: Ap
     // workspace operation, a permission waiting on the person or a Thread whose person turned continuing off holds it.
     handsOff: () => {
       const items = work()
-      // Its safe point cuts turns the next start continues; nothing continues a stopped dev server.
-      if (background().length) return null
       if (items.some((item) => item.id.includes(":") || !item.stoppable || item.status !== "running" || !dependencies.live.continuesAfterExit(item.id))) return null
       return items.length
     },
