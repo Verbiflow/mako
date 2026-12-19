@@ -375,4 +375,22 @@ export interface WorktreeRetentionReport {
   repositoryFetches: number
   at: number
   checkouts: WorktreeRetirement[]
+  /** Worktrees retired and kept for their Thread's next message, newest first; absent from a host before they were listed. */
+  saved?: SavedWorktree[]
+}
+
+/** A retired worktree as Settings › Storage lists it, to bring back by hand (`mako:worktree-bring-back`). */
+export interface SavedWorktree {
+  path: string
+  thread: ThreadId
+  title?: string
+  branch?: string
+  at: number
+  /** Its repositories' checkpoints together, as kept on this Mac; 0 for one retired clean, with nothing to keep. */
+  checkpointBytes: number
+  /** Ignored entries left out because an install or a build makes them again, each with why; the first 50. */
+  leftOut: Array<{ path: string; why: string }>
+  leftOutCount: number
+  /** Every checkpoint it names is held on this Mac, so it comes back without the account. */
+  restorable: boolean
 }

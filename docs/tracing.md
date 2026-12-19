@@ -156,6 +156,7 @@ away. The areas wired so far:
 | `rules-sync` | Your rules and lessons | Each look: why it ran, what it sent, took and adopted, the folders that stay here, edits pending; held while signed out. |
 | `skills-sync` | Your skills | Each look: why it ran, and the skills it uploaded, wrote, removed and kept here. |
 | `mcp-sync` | Your MCP servers | Each look of Mako's list: what changed here and in the account, or the reason it stopped. The older list's retirement writes its own line. |
+| `worktree-retirement` | Quiet worktrees saved and removed | After each hourly pass: live, retired, restorable, retired now, blocked, deferred and bytes reclaimed, with the commonest blocker's slug as the reason. Each retirement and each restore is its own `traceOp` line (`retire worktree`, `restore worktree`) with the Thread, checkpoint bytes, bytes freed and what was left out. |
 
 An area added by its own work registers here the same way and adds a row to this table.
 

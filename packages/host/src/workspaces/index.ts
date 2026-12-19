@@ -2,8 +2,8 @@ import type { PullRequest } from "../contracts/git-workspace-search.js"
 import { RecipeRefresh } from "./setup-runs.js"
 import type { PriorityClass } from "../contracts/leases.js"
 import { AppDataRetention } from "./app-data-retention.js"
-import { ColdWorktrees, type ColdAccount } from "./cold-worktrees.js"
-import { localWords } from "@mako/protocol/computer-words"
+import { ColdWorktrees } from "./cold-worktrees.js"
+import { ColdCheckpoints, retiredCounts, savedWorktrees, type ColdAccountReader } from "./cold-checkpoint-store.js"
 import { turnOf } from "../base/poll-answers.js"
 import { ThreadScratch, threadArchived, SCRATCH_PASS_MS, threadDataAncestorsClosed } from "./thread-scratch.js"
 import { declareThreadScratchMethods } from "./thread-scratch-methods.js"
@@ -54,11 +54,11 @@ import { WatchReadings } from "./watch-readings.js"
 import { commandEnvironment, environmentTools, registerEnvironmentTools, type EnvironmentTools } from "./environment-tools.js"
 import { registerVariableTools, type ProjectVariables, type VariableAsking } from "./project-variables.js"
 import { spareInstaller } from "./spare-install.js"
-import { isSpareCheckout } from "./worktree-carry.js"
+import { isSpareCheckout, ownBytes } from "./worktree-carry.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { AppKeySchema, type AppKey } from "../contracts/thread-environments.js"
 import { pathInside } from "../contracts/worktree-paths.js"
-import { worktreeCheckout, type WorktreeSummary } from "../contracts/thread-worktrees.js"
+import { worktreeCheckout, type SavedWorktree, type WorktreeSummary } from "../contracts/thread-worktrees.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { listExternalEditors, openInExternalEditor } from "./editors.js"
 import { revealAction } from "./reveal-policy.js"
@@ -168,8 +168,10 @@ export interface Workspaces {
   threadData: ThreadScratch | null
   /** What agents left in `thread-data/<app key>` before scratch had a root of its own; Settings › Maintenance removes it. */
   appData: AppDataRetention | null
-  /** Cold Threads' worktrees, taken to the account on the cloud plan. */
+  /** Cold Threads' worktrees, kept as checkpoints on this Mac (and the account on the cloud plan). */
   cold: ColdWorktrees | null
+  /** Retired worktrees kept for their Thread's next message, as Settings lists them. */
+  saved: (() => Promise<SavedWorktree[]>) | null
   /** The recipe Mako keeps for each project, one file per repository, outside every checkout. */
   recipes: string | undefined
   /** Each checkout's last run of its recipe's refresh steps, one at a time per checkout. */
@@ -221,8 +223,8 @@ export interface WorkspacesDeps {
   retirementUsers?(path: string, thread?: ThreadId): Promise<string[]>
   archived?(conversation: string): boolean | undefined
   scratchOwner?(thread: ThreadId): { quietAt: number; finishedAt?: number } | undefined
-  /** The account, for cold Threads' worktrees (`ColdWorktrees`); none takes nothing to it. Read at each pass. */
-  coldAccount?(): (ColdAccount & { read(sha256: string, file: string): Promise<void> }) | undefined
+  /** The account, for a second copy of cold Threads' checkpoints (`ColdCheckpoints`); read at each pass. */
+  coldAccount?(): ColdAccountReader | undefined
   finished?(thread: ThreadId): number | undefined
   /** Conversations mid-turn in a worktree. */
   working(path: string): Promise<string[]>
@@ -471,7 +473,9 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   // left in their data folders before scratch had a place of its own, once it's expendable now.
   if (scratch) deps.jobs.every("retire owned Thread scratch", SCRATCH_PASS_MS, async () => { await scratch?.run(); await threadData?.run(); await appData?.run() }, { firstAfterMs: 60_000 })
   if (retention && !deps.readOnly) deps.jobs.every("retire finished Thread worktrees", WORKTREE_RETENTION_MS, async () => { await retention.run() })
-  const cold = worktrees && store && shared && retention && !deps.readOnly ? new ColdWorktrees({
+  // Checkpoints are kept on this Mac first, so a quiet Thread's worktree goes without the cloud plan, and in the account too when it can.
+  const checkpoints = shared ? new ColdCheckpoints(join(shared, "cold-checkpoints", "held"), () => deps.coldAccount?.()) : undefined
+  const cold = worktrees && store && shared && retention && checkpoints && !deps.readOnly ? new ColdWorktrees({
     root: worktrees.root,
     worktrees: () => store.worktrees(),
     settings: () => retention.settings(),
@@ -484,8 +488,11 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       return deps.retirementUsers(path)
     },
     openFiles,
-    account: () => deps.coldAccount?.(),
+    account: () => checkpoints,
     capture: (worktree, folder) => worktrees.coldCapture(worktree, folder),
+    reanchor: () => worktrees.reanchorStranded(),
+    retired: () => retiredCounts(store.retiredWorktrees(), checkpoints),
+    size: (path) => ownBytes(path),
     retire: async (path, checkpoints) => {
       const member = store.worktrees().find((row) => worktreeCheckout(row) === path)
       if (!member) throw new Error("The checkout is no longer registered.")
@@ -493,13 +500,12 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     },
     scratch: join(shared, "cold-checkpoints"),
   }) : null
-  if (worktrees && deps.coldAccount) worktrees.followColdCheckpoints(async (sha256, file) => {
-    const account = deps.coldAccount?.()
-    if (!account) throw new Error(localWords("This Mac isn't connected to the Mako cloud."))
-    await account.read(sha256, file)
-  })
-  // Hourly, a few at a time; nothing goes without the cloud plan.
-  if (cold) deps.jobs.every("take cold Threads' worktrees to the account", WORKTREE_RETENTION_MS, async () => { await cold.run() }, { firstAfterMs: 30 * 60_000 })
+  if (worktrees && checkpoints) worktrees.followColdCheckpoints((sha256, file) => checkpoints.read(sha256, file))
+  // Hourly, a few at a time. Checkpoints no retired worktree names any longer go a week after they were kept.
+  if (cold && checkpoints && store) deps.jobs.every("take cold Threads' worktrees to the account", WORKTREE_RETENTION_MS, async () => {
+    await cold.run()
+    await checkpoints.sweep(new Set(store.retiredWorktrees().flatMap((row) => (row.repositories ?? [row]).flatMap((member) => member.checkpoint ? [member.checkpoint.sha256] : []))))
+  }, { firstAfterMs: 30 * 60_000 })
   // Windows hear the summaries as they change, rather than each asking every half minute: each one as it's read
   // (`worktree-summary-changes`), and the whole list too while a window that knows only that form may be listening.
   // What no event of its own says (a pull request on GitHub) a pass of the host's says, each worktree asked of Git
@@ -541,6 +547,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     threadData,
     appData,
     cold,
+    saved: store && checkpoints ? () => savedWorktrees(store.retiredWorktrees(), checkpoints, (thread) => store.thread(thread)?.title) : null,
     where: deps.where,
     approvals: deps.approvals,
     whoseApp,
@@ -841,7 +848,7 @@ export function declareWorkspaceMethods(methods: MethodTable, { workspaces, move
     })
   )
   declareAutomationMethods(methods, automations)
-  declareWorktreeMethods(methods, workspaces.worktrees, { heads: listPullHeads, branches: listBranchPulls }, workspaces.retention)
+  declareWorktreeMethods(methods, workspaces.worktrees, { heads: listPullHeads, branches: listBranchPulls }, workspaces.retention, workspaces.saved)
   declareProjectSettingsMethods(methods, workspaces.projectSettings)
   declareThreadScratchMethods(methods, workspaces.scratch, workspaces.threadData)
   declareMoveMethods(methods, movers.moves, (target) => moveHold(live, movers.worktreeMoves, movers.moves, target), workspaces.worktrees, (conversationId, outcome) => emit({ type: "workspace-move-adjusted", conversationId, outcome }))

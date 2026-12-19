@@ -1,5 +1,5 @@
 import type { WorktreeRetention } from "./worktree-retention.js"
-import type { WorktreeRetentionSettings, WorktreeRetentionReport } from "../contracts/thread-worktrees.js"
+import type { SavedWorktree, WorktreeRestored, WorktreeRetentionSettings, WorktreeRetentionReport } from "../contracts/thread-worktrees.js"
 import type { MethodTable } from "../base/methods.js"
 import type { ThreadWorktreeService } from "./thread-worktrees.js"
 import type { GitDiff } from "../contracts/git-workspace-search.js"
@@ -15,16 +15,23 @@ interface PullLists {
 const UNAVAILABLE = "This Mako couldn't open its Thread store, so it can't keep worktrees."
 
 /** This device's Thread worktrees, removing one that has nothing uncommitted, and keeping spares of a project ready. */
-export function declareWorktreeMethods(methods: MethodTable, worktrees: ThreadWorktreeService | null, pulls: PullLists, retention: WorktreeRetention | null = null) {
-  methods.handle("mako:worktree-retention", (): Promise<WorktreeRetentionReport> => {
+export function declareWorktreeMethods(methods: MethodTable, worktrees: ThreadWorktreeService | null, pulls: PullLists, retention: WorktreeRetention | null = null, saved: (() => Promise<SavedWorktree[]>) | null = null) {
+  const report = async (): Promise<WorktreeRetentionReport> => {
     if (!retention) throw new Error(UNAVAILABLE)
-    return retention.preview()
-  })
+    const [preview, list] = await Promise.all([retention.preview(), saved?.()])
+    return { ...preview, ...(list && { saved: list }) }
+  }
+  methods.handle("mako:worktree-retention", report)
   methods.handle("mako:worktree-retention-set", async (settings: WorktreeRetentionSettings): Promise<WorktreeRetentionReport> => {
     if (!retention) throw new Error(UNAVAILABLE)
     await retention.configure(settings)
     retention.changed()
-    return retention.preview()
+    return report()
+  })
+  // A retired worktree made again now, as its Thread's next message would: on its branch, with its saved work.
+  methods.handle("mako:worktree-bring-back", async (path: string): Promise<WorktreeRestored | null> => {
+    if (!worktrees) throw new Error(UNAVAILABLE)
+    return (await worktrees.restoreRetired(path)) ?? null
   })
   methods.handle("mako:worktree-branches", async (cwd: string): Promise<WorktreeBranch[]> =>
     (await worktrees?.branches(cwd)) ?? [])
