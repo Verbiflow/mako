@@ -101,9 +101,10 @@ workspace protects its parents and children on every platform.
 ## Cold, on the cloud plan
 
 Built so far: **worktrees** (`workspaces/cold-worktrees.ts`) and **records** (`usage/cold-records.ts`, below).
-Journals are backed up to the account but stay on disk (`docs/cold-journal-safety.md`). `mako:cold-storage-status`
-reads where each stands: journals backed up and current, Sessions the account holds whole and those held back by why,
-and the quiet Sessions' last round by reason.
+Journals are backed up to the account but stay on disk (`docs/cold-journal-safety.md`). Settings › Diagnostics › Sync
+says where each part stands (`docs/tracing.md`): `journal-backups` counts journals backed up, current, behind and
+failing; `session-uploads` counts the Sessions held back by why (`unowned`, `fin`); `cold-records` counts the quiet
+Sessions' last round by reason.
 
 Each hour Mako reads the worktree registry once to find quiet checkouts and yields
 between groups of age checks. It checks up to 16 candidates for open files and

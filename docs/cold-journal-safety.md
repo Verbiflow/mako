@@ -54,7 +54,8 @@ conversation isn't asked about again for 10 minutes.
 Nothing deletes a journal. A backup makes a lost journal recoverable; it doesn't make pruning one safe yet. Pruning
 would also need a fresh comparison while excluding writers and a durable recovery reference. It would need the
 restore to run before every other reader: forks, Fins' parents, search and the agents' history tools, not only the
-four calls above. None of that is implemented. `mako:cold-storage-status` reports how many journals are backed up and
-current.
+four calls above. None of that is implemented. The `journal-backups` sync area (Settings › Diagnostics › Sync,
+`docs/tracing.md`) reports how many journals are backed up and current; each pass, restore and failed journal is one
+line under that area.
 
 Run `npx tsx --tsconfig tsconfig.scripts.json scripts/test-cold-journal.ts` for the disposable regression cases. Add `--bench` to measure a recent skip and six passes over a synthetic 5,000-turn journal. The first pass is a fresh scan after writing the fixture. It does not flush the operating system's disk cache. RSS includes the fixture generator and the test process.

@@ -132,7 +132,6 @@ const reads = [
   "mako:snapshot-budget",
   "mako:thread-scratch",
   /** Reads what each cold pass last found; writes nothing. */
-  "mako:cold-storage-status",
   /** Measures Mako's folders with `du`; writes nothing. */
   "mako:storage",
   /** Previews what each store could give back, measuring with `du`; removes nothing. */

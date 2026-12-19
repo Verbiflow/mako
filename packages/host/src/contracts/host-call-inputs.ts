@@ -2475,7 +2475,6 @@ const inputs = {
   "mako:cloud-turn-on": () => z.tuple([]),
   "mako:cloud-turn-on-check": () => z.tuple([]),
   "mako:cloud-turn-on-retry-bases": () => z.tuple([]),
-  "mako:cold-storage-status": () => z.tuple([]),
   "mako:commit-attribution": () => z.tuple([]),
   "mako:commit-attribution-set": () => z.tuple([z.object({ on: z.boolean() })]),
   "mako:compact": () => z.tuple([z.string().optional()]),
@@ -5149,7 +5148,7 @@ const inputs = {
     z.tuple([
       sharedInput10(),
       z
-        .union([z.literal("candidate"), z.literal("paired"), z.literal("sync")])
+        .union([z.literal("paired"), z.literal("candidate"), z.literal("sync")])
         .optional(),
     ]),
   "mako:project-sync": () =>
@@ -6442,7 +6441,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:cloud-turn-on", "conversations"],
   ["mako:cloud-turn-on-check", "conversations"],
   ["mako:cloud-turn-on-retry-bases", "conversations"],
-  ["mako:cold-storage-status", "usage"],
   ["mako:commit-attribution", "conversations"],
   ["mako:commit-attribution-set", "conversations"],
   ["mako:compact", "workspaces"],
