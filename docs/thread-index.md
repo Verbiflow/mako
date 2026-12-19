@@ -49,7 +49,10 @@ The sources:
 The first start reads every journal once. The index records each journal's version as it goes, so a backfill cut off
 by a quit carries on where it stopped; once all journals are read it records `backfill = done`, and searches say
 `complete: true`. On a copy of a Mac with 5,997 Threads and 753 journals, the reader read the store in 139 ms and the
-journals in about 3 s on one thread (slowest journal 347 ms, a 2.7 KB excerpt each on average); the file was 7.7 MB.
+journals in about 3 s on one thread (slowest journal 347 ms, a 2.7 KB excerpt each on average). Through the two
+workers on a busy Mac, with a 6,500-row catalog beside it, the whole first backfill took 9–16 s; the host's loop was
+held 1.3 ms at the median and 2–3.5 ms at the 99th percentile, at most 8–18 ms once. The file was 10 MB. A restart with
+the backfill done is ready in about 0.2 s and reads no journal again.
 
 The host logs one line per written batch and per backfill step under `thread-index`.
 
@@ -58,7 +61,8 @@ The host logs one line per written batch and per backfill step under `thread-ind
 Each typed word is a phrase and the last is a prefix (`ftsQuery`), all of them required. FTS5 ranks by bm25 with the
 title weighted ten times the text; the best 400 are re-ranked with recency (a 14-day half-life) and the words around
 the match come back as a snippet. A part of a word in a title and the head of a Thread ID match too, as the rail's
-search always did. Typical queries answer in 1–3 ms on the 6,000-Thread copy; one letter takes about 28 ms.
+search always did. On that copy (12,500 rows), typical queries answer in 2–6 ms; "the" takes about 16 ms. Surfaces
+ask from two characters on.
 
 When the account offers a Thread index search, the same words are asked there behind the local answer, which never
 waits for it. What it finds of other devices' Threads goes into this file, so the next keystroke has it.

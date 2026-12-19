@@ -18,11 +18,15 @@ const HELD_MS = 2_000
 /** A pause while typing before the index is asked: a word typed is one search, not six. */
 const TYPING_MS = 90
 
+/** The shortest words the index is asked for. */
+const MIN_CHARS = 2
+
 const held = new Map<string, { at: number; answer: Promise<ThreadIndexAnswer> }>()
 
 /** Threads matching `query.query`, best first; none, never an error, when the host can't say. */
 export function searchThreadIndex(query: ThreadIndexQuery): Promise<ThreadIndexAnswer> {
-  if (!hasBridge() || !query.query.trim()) return Promise.resolve(EMPTY)
+  // One letter matches most of the index and every surface already lists what it would rank first.
+  if (!hasBridge() || query.query.trim().length < MIN_CHARS) return Promise.resolve(EMPTY)
   const key = JSON.stringify(query)
   const kept = held.get(key)
   if (kept && Date.now() - kept.at < HELD_MS) return kept.answer
