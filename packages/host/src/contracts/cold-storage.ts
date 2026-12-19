@@ -1,6 +1,6 @@
 /**
  * How much of what this Mac keeps is safe in the account, and what holds the rest here (`mako:cold-storage-status`):
- * journals backed up, Sessions sent and why some aren't, quiet Sessions' records and why they stay, and cold worktrees.
+ * journals backed up, Sessions sent and why some aren't, and quiet Sessions' records and why they stay.
  * Each part is null where this host keeps none (a cloud machine, the fixture desk) or before its first pass.
  */
 export interface ColdStorageStatus {
@@ -32,13 +32,5 @@ export interface ColdStorageStatus {
     reasons: Record<string, number>
     remaining: number
     lastRound?: number
-  } | null
-  worktrees: {
-    at: number
-    candidates: number
-    deferred: number
-    attempted: number
-    retired: number
-    reasons: Record<string, number>
   } | null
 }

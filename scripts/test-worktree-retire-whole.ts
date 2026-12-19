@@ -146,49 +146,8 @@ async function nestedSources() {
   }
 }
 
-/**
- * A Fin's worktree made from its parent's worktree, which was deleted with no record kept: its recorded project is a
- * folder that's gone, though the repository's main checkout, its `.git` leads to, is here. On 2026-12-18 one Mac kept 9
- * such checkouts, 7.6 GB, each refused with "Restore the original project". It's recorded under the main checkout,
- * retired with its uncommitted work, and made again there.
- */
-async function deletedParentSource() {
-  const folder = join(root, "deleted-parent")
-  const repo = join(folder, "main"), parent = join(folder, "parent"), child = join(folder, "child")
-  await mkdir(repo, { recursive: true })
-  const store = new ThreadStore(join(folder, "threads.sqlite"))
-  const service = new ThreadWorktreeService({ git, root: folder, threads: store })
-  try {
-    await git.output(repo, ["init", "-q", "-b", "main"])
-    await writeFile(join(repo, "README.md"), "base\n")
-    await git.output(repo, ["add", "."])
-    await commit(repo, "base")
-    const base = await git.output(repo, ["rev-parse", "HEAD"])
-    await git.output(repo, ["worktree", "add", "-qb", "topic", parent])
-    const { thread } = store.registerJournal({ conversationId: randomUUID(), createdAt: Date.now(), bindings: [], harness: "codex" }, store.person())
-    await git.output(parent, ["worktree", "add", "-qb", "nested", child])
-    store.attachWorktree({ path: child, thread, repoRoot: parent, branch: "nested", project: parent, base })
-    await writeFile(join(child, "draft.md"), "uncommitted")
-    await git.output(repo, ["worktree", "remove", "--force", parent])
-    const row = () => store.worktrees().find(each => each.path === child)!
-    await assert.rejects(service.coldCapture(row(), folder), /original project/, "before, the checkout was refused for good")
-    await service.rehomeToMainCheckout(child)
-    assert.deepEqual([row().repoRoot, row().project], [repo, repo])
-    const captured = await service.coldCapture(row(), await mkdtemp(join(folder, "capture-")))
-    await service.remove(child, "finished", new Map([[child, captured.checkpoint]]))
-    assert.equal(existsSync(child), false)
-    assert.equal(store.retiredWorktrees()[0]?.repoRoot, repo, "made again from the main checkout")
-    service.followColdCheckpoints((_, target) => copyFile(captured.file, target))
-    assert.equal((await service.restoreRetired(child))?.kind, "restored")
-    assert.equal(await readFile(join(child, "draft.md"), "utf8"), "uncommitted", "its uncommitted work comes back with it")
-  } finally {
-    store.close()
-  }
-}
-
 try {
   await nestedSources()
-  await deletedParentSource()
   // ── What only a worktree holds of its ignored files ──
   {
     assert.ok(["dist/", "packages/host/dist/", "tsconfig.tsbuildinfo", "pkg/__pycache__/", "node_modules/", "x.egg-info/"].every(generatedEntry))

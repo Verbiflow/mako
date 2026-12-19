@@ -103,7 +103,7 @@ workspace protects its parents and children on every platform.
 Built so far: **worktrees** (`workspaces/cold-worktrees.ts`) and **records** (`usage/cold-records.ts`, below).
 Journals are backed up to the account but stay on disk (`docs/cold-journal-safety.md`). `mako:cold-storage-status`
 reads where each stands: journals backed up and current, Sessions the account holds whole and those held back by why,
-the quiet Sessions' last round by reason, and the cold worktree pass's candidates, retirements and reasons.
+and the quiet Sessions' last round by reason.
 
 Each hour Mako reads the worktree registry once to find quiet checkouts and yields
 between groups of age checks. It checks up to 16 candidates for open files and
@@ -135,12 +135,6 @@ next round sends the stamp back, and the catalog answers `unchanged` while it ho
 reason ("The session changed", other work first) has no stamp and is asked again. Each round ends with a log line of
 its reasons counted; a Thread whose reason changed is said with its own line, up to 40 a round. An eviction logs each
 step's time (verify, reading copy, prepare, harness, evict, scope, tidy), and yields to queued uploads before tidying.
-
-A Fin's worktree made from its parent's worktree records that worktree as its project. When the parent's was deleted
-and no worktree of this device, kept or retired, still names it, the checkout is recorded under the repository's main
-checkout, the one its own `.git` leads to, before the pass reads it (`rehomeToMainCheckout`). This needs every
-repository of the checkout, and the commit each is at, to be found there. It's then retired, and made again, there.
-A parent's worktree that was moved keeps its child refused until it's restored.
 
 A worktree goes to the account when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and the ignored files only it holds. Installs and build output are not captured; they're made again.
 

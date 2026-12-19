@@ -32,7 +32,6 @@ export interface ColdStorageParts {
   journals(): ColdStorageStatus["journals"]
   sessions(): Promise<ColdStorageStatus["sessions"]>
   coldRecords(): ColdStorageStatus["coldRecords"]
-  worktrees(): ColdStorageStatus["worktrees"]
 }
 
 /** What of this Mac's is safe in the account and what holds the rest here, in one read for Diagnostics. */
@@ -41,6 +40,5 @@ export function declareColdStorageMethods(methods: MethodTable, parts: ColdStora
     journals: parts.journals(),
     sessions: await parts.sessions(),
     coldRecords: parts.coldRecords(),
-    worktrees: parts.worktrees(),
   }))
 }

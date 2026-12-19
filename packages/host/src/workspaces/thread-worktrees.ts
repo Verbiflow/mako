@@ -2258,46 +2258,6 @@ export class ThreadWorktreeService {
     return { attached, receipts, repoRoot, checkout, home, together: [...together.values()] }
   }
 
-  /**
-   * A worktree made from another Thread's worktree outlives it: its recorded project names a folder that's gone,
-   * though the repository's main checkout, which the worktree's own `.git` leads to, is still here. It's recorded under
-   * that checkout again, its rows and its receipts, as `remakeFrom` does for a project the person moved, so it can be
-   * retired and made again there. Nothing changes while any worktree of this device, kept or retired, still names the
-   * gone folder (it was moved, and comes back as itself), or unless every repository of the checkout is found whole
-   * there, with the commit its worktree is at.
-   */
-  async rehomeToMainCheckout(path: string): Promise<void> {
-    const { together, home, checkout } = await this.made(path)
-    const gone = (await Promise.all(together.map(async member => await sourcePresent(this.git, member.repoRoot) ? undefined : member))).find(member => member !== undefined)
-    if (!gone) return
-    // A worktree of a Thread's that's kept, moved or retired, comes back as itself: only one nobody keeps is replaced.
-    const kept = (folder: string) => this.threads.worktrees().some(row => sameFolder(row.path, folder) || sameFolder(worktreeCheckout(row), folder)) || this.retiredAt(folder) !== undefined
-    if (kept(gone.repoRoot) || kept(home)) return
-    const common = (await this.git.readOutput(gone.path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).catch(() => "")).trim()
-    const main = common && basename(common) === ".git" ? dirname(common) : undefined
-    const suffix = insideCheckout(home, gone.repoRoot)
-    if (!main || suffix === undefined || sameFolder(main, gone.repoRoot) || !await sourcePresent(this.git, main)) return
-    // The project folder the old one stood for: the main checkout, or the folder holding it as the old one held its repository.
-    const project = suffix ? (relativeInFolder(dirname(main), main) === suffix ? dirname(main) : undefined) : main
-    if (!project) return
-    const moved = (folder: string) => {
-      const inside = insideCheckout(home, folder)
-      return inside === undefined ? folder : join(project, inside)
-    }
-    for (const member of together) {
-      const root = moved(member.repoRoot)
-      const head = (await this.git.readOutput(member.path, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).catch(() => "")).trim()
-      if (!head || !await sourcePresent(this.git, root) || !await this.git.succeeds(root, ["cat-file", "-e", `${head}^{commit}`])) return
-    }
-    for (const row of this.threads.worktrees())
-      if (worktreeCheckout(row) === checkout && !await sourcePresent(this.git, row.repoRoot)) this.threads.rehomeWorktree(row.path, moved(row.repoRoot), moved(row.project))
-    for (const { receipt } of await this.receipts.list()) {
-      if (receipt.path !== checkout && !membersOf(receipt).some(member => together.some(each => each.path === member.path))) continue
-      await this.receipts.save({ ...receipt, repoRoot: moved(receipt.repoRoot), source: moved(receipt.source), cwd: moved(receipt.cwd), ...(receipt.members && { members: receipt.members.map((member) => ({ ...member, repoRoot: moved(member.repoRoot) })) }) })
-    }
-    hostLog("worktrees", "a worktree whose project was another Thread's worktree is kept under its repository's main checkout", { path: checkout, from: home, to: project })
-  }
-
   /** Fresh retirement proof. The current worktree HEAD must still be its recorded branch tip. */
   /** One bounded, non-interactive fetch per common repository in a retirement pass. */
   async retirementFetch(common: string): Promise<void> {
@@ -2395,7 +2355,6 @@ export class ThreadWorktreeService {
    * worktree again at that path (`restoreRetired`) and it goes on there, on its branch, never in the main checkout.
    */
   async remove(path: string, retirement: boolean | "finished" = false, checkpoints?: ReadonlyMap<string, MoveCheckpoint>): Promise<ThreadWorktreeList> {
-    if (retirement) await this.rehomeToMainCheckout(path)
     const { attached, receipts, checkout, home, together } = await this.made(path)
     // A repository whose state the account holds whole (a cold Thread's, `cold-worktrees.ts`) goes even with work in it.
     if (checkpoints && (retirement !== "finished" || together.some((worktree) => !checkpoints.has(worktree.path))))

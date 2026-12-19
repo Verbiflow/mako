@@ -4235,7 +4235,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       return { ...history && { sessions: history.sessions, whole: history.whole }, withheld: uploads.withheld() }
     },
     coldRecords: () => coldRecords?.status() ?? null,
-    worktrees: () => workspaces.cold?.status() ?? null,
   })
   declareFootprintMethods(methods, () => ({ watching: watchReadings.reading(), rescans: late.attribution?.rescans() ?? null, journalWriter: late.attribution?.writerMemory(), attributionFailure: late.attribution?.failure() }))
   // Every launch runs Mako's own copy, its vendor's updater off; a start gets it ready first: at once when it's in place,
