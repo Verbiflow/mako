@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, readFileSync, statSync } from "node:fs"
-import { join, posix } from "node:path"
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { join, posix, relative, sep } from "node:path"
 import ts from "typescript"
+import { z } from "zod"
 
 /**
  * What one change added to the JavaScript a headless host's start loads, without building the code it started from.
@@ -95,6 +96,48 @@ function importsOf(code) {
   return found
 }
 
+const CONDITIONS = new Set(["node", "import", "module-sync", "default"])
+
+/** A package's `exports` (or one of its targets): a path, a list of fallbacks, or a map of subpaths or conditions. */
+const Target = z.lazy(() => z.union([
+  z.string().transform((path) => ({ kind: "path", path })),
+  z.array(Target).transform((list) => ({ kind: "list", list })),
+  z.record(z.string(), Target).transform((map) => ({ kind: "map", map })),
+  z.null().transform(() => ({ kind: "none" })),
+]))
+const Manifest = z.object({ main: z.string().optional(), exports: Target.optional() })
+
+/** The path a target names for an ES module import under Node. */
+function pick(target) {
+  if (target?.kind === "path") return target.path
+  if (target?.kind === "list") return target.list.map(pick).find(Boolean)
+  if (target?.kind === "map") for (const [condition, next] of Object.entries(target.map)) if (CONDITIONS.has(condition)) return pick(next)
+  return undefined
+}
+
+/**
+ * The module a package import names, as Node resolves one from an ES module: for an import only the start before the
+ * change made, so a package it no longer loads counts as left. Undefined for a builtin or anything it can't find.
+ */
+function packageModule(repo, specifier, from) {
+  const parts = specifier.split("/")
+  const name = parts.slice(0, specifier.startsWith("@") ? 2 : 1).join("/")
+  const subpath = [".", ...parts.slice(specifier.startsWith("@") ? 2 : 1)].join("/")
+  for (let dir = posix.dirname(from); ; dir = posix.dirname(dir)) {
+    const folder = join(repo, dir === "." ? "" : dir, "node_modules", name)
+    if (existsSync(join(folder, "package.json"))) {
+      const manifest = Manifest.safeParse(JSON.parse(readFileSync(join(folder, "package.json"), "utf8")))
+      if (!manifest.success) return undefined
+      const { main, exports } = manifest.data
+      const bySubpath = exports?.kind === "map" && Object.keys(exports.map).some((key) => key.startsWith("."))
+      const target = exports === undefined ? (subpath === "." ? main ?? "index.js" : subpath) : pick(bySubpath ? exports.map[subpath] : subpath === "." ? exports : undefined)
+      const file = target && join(folder, target)
+      return file && existsSync(file) ? relative(realpathSync(repo), realpathSync(file)).split(sep).join("/") : undefined
+    }
+    if (dir === "." || dir === "/") return undefined
+  }
+}
+
 /**
  * The graphs `startGrowth` takes, from a start's record (`loaded`, `imports`: `bench-host-headless.mjs`) and the
  * change from `base` to the working tree, read with Git. Each changed file's old source is compiled alone, as its
@@ -135,7 +178,7 @@ export function changeGraphs(repo, { loaded: modules, imports }, base) {
   const resolve = (node, specifier, at = node) => {
     const known = asked.get(`${node}\0${specifier}`)
     if (known) return known
-    if (!specifier.startsWith(".")) return bare.get(specifier)
+    if (!specifier.startsWith(".")) return bare.get(specifier) ?? packageModule(repo, specifier, at)
     const path = posix.normalize(posix.join(posix.dirname(at), specifier))
     return renamed.get(path) ?? path
   }
