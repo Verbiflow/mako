@@ -246,15 +246,14 @@ with `rulesForProject` (the instruction-files work builds the machine half and i
 its rules changed (`rules-changed` on the account's stream, at the revision the write made; a device skips one at or
 before the revision it last read or wrote), three seconds after an edit here (`Apexes` calls `rulesEdited`; the
 account's own change isn't sent back), when the account's link opens, and every ten minutes in case a word was
-missed. A look names each folder's project with `RulesProjects` (`tools/rules-projects.ts`), from the repository's
-own files: its `.git` (a folder, or a linked worktree's file and `commondir`), its config's `origin`, and the folder's
-place in the checkout. Each answer is kept until that config's modification time changes, so a look costs a few file
-checks per folder and never starts Git; before it sends and before it takes, it reads again only the folders of the
-projects it touched. A project folder that holds several repositories and is none itself (a Mako project folder) is
-named `<repository>/..` by the first of its members (`github.com/acme/api/..`), so the same project folder on another
-device, holding a clone of that repository, takes its rules; the member it's named by stays while it's a member, so a
-repository added later doesn't move them. A folder that is neither stays on this device, and Settings › Rules & skills
-says so under its name (`Remembered.staying`). Windows folders are one folder whatever their case or `\\?\` prefix
+missed. A look names each folder's project by the portable identity the rail groups Threads by
+(`contracts/project-identity.ts`, `ProjectIdentities`), as the account's key for it (`projectKeyOf`): read from the
+repository's own files, never by starting Git, and before it sends and before it takes it asks again only for the
+folders of the projects it touched. A project folder that holds several repositories and is none itself is named
+`<repository>/..` by the first of its members in order (`github.com/acme/api/..`), so the same project folder on
+another device, holding a clone of that repository, takes its rules. A repository added later that sorts first renames
+the folder's project: its rules and lessons stay with the folder and go to the account under the new name. A folder
+that is neither stays on this device, and Settings › Rules & skills says so under its name (`Remembered.staying`). Windows folders are one folder whatever their case or `\\?\` prefix
 (`projectPathKey`). A missing remote suspends sync for that folder without deleting its account entries. If the
 folder now names a different project, Mako keeps the old layers and lessons under `detached` in the same local file.
 Their authorship is uncertain, so the new project starts with its own account entries. Edits made there after this

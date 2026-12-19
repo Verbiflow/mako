@@ -430,7 +430,7 @@ export interface Remembered {
   titles: Record<string, string>
   /**
    * The folders whose rules and lessons stay on this device while it follows an account: neither a GitHub repository
-   * nor a project folder holding some (`RulesProjects`), so no other device can tell they're the same folder.
+   * nor a project folder holding some (`contracts/project-identity.ts`), so no other device can tell they're the same folder.
    */
   staying?: string[]
 }

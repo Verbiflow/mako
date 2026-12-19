@@ -10,7 +10,8 @@ import { MemorySchema } from "@mako/host/contracts/memory"
 import { recallAnswer } from "@mako/host/contracts/memory-recall"
 import { Apexes } from "@mako/host/conversations/apexes"
 import { RulesAccount, accountRulesRoot, type PersonRules, type RulesScope } from "@mako/host/tools/rules-account"
-import { RulesProjects } from "@mako/host/tools/rules-projects"
+import { ProjectIdentities } from "@mako/host/conversations/project-identities"
+import { projectKeyOf } from "@mako/host/contracts/project-identity"
 
 /**
  * How the person's rules and lessons reach their other devices, beyond `test-rules-account.ts`: lessons saved before
@@ -50,6 +51,11 @@ function account() {
       },
     },
   }
+}
+/** The account's key for each folder's project, as the host asks it: by the portable identity the rail groups by. */
+function identities() {
+  const known = new ProjectIdentities({ project: (folder) => folder, projectFolders: () => [] })
+  return { projectOf: async (folder: string) => projectKeyOf(await known.identity(folder)) }
 }
 async function repository(folder: string, remote: string, modified?: Date): Promise<string> {
   await mkdir(join(folder, ".git"), { recursive: true })
@@ -141,7 +147,7 @@ try {
     await new RulesAccount({
       scope: () => scope, store: elsewhere.store,
       rules: { read: () => newer.personRulesFile(), change: (change) => newer.changePersonRules(change), folders: () => [folder, repo] },
-      projectOf: new RulesProjects().projectOf, file: join(fresh, "rules-account.json"), legacy: join(fresh, "rule-layers.json"),
+      projectOf: identities().projectOf, file: join(fresh, "rules-account.json"), legacy: join(fresh, "rule-layers.json"),
     }).follow()
     assert.deepEqual(newer.personLayers(folder).memories.map((memory) => memory.id), ["still-here"], "a lesson the account removed isn't taken back from the old file")
     assert.equal(newer.personRulesFile()?.folders[repo]?.shared, undefined, "nor folder rules it removed")
@@ -158,47 +164,45 @@ try {
       for (const [member, remote] of Object.entries(members)) await repository(join(folder, member), remote)
       await mkdir(join(root, name, "notes"), { recursive: true })
       const file: PersonRules = { folders: {}, memories: [] }
-      const projects = new RulesProjects()
+      // A new reading of the folders when asked: the host reads a project folder's members again as it learns of them.
+      let projects = identities()
       const follow = new RulesAccount({
         store: shared.store,
         rules: { read: () => structuredClone(file), change: (change) => void change(file), folders: () => [folder, join(root, name, "notes")] },
-        projectOf: projects.projectOf,
+        projectOf: (folder) => projects.projectOf(folder),
         file: join(root, name, "rules-account.json"),
       })
-      return { folder, file, follow, projects }
+      return { folder, file, follow, projects: () => projects, reread: () => (projects = identities()) }
     }
     const mac = await device("mac", { web: "git@github.com:acme/web.git", api: "https://github.com/acme/api.git" })
     const pc = await device("pc", { api: "git@github.com:acme/api.git", web: "https://github.com/acme/web", docs: "https://github.com/acme/docs" })
-    assert.equal(await mac.projects.projectOf(mac.folder), "github.com/acme/api/..")
-    assert.equal(await pc.projects.projectOf(pc.folder), "github.com/acme/api/..", "the same project folder on another device, with a member more, is the same project")
-    assert.equal(await mac.projects.projectOf(join(root, "mac", "notes")), undefined, "a folder that holds no repository has none")
-    await repository(join(mac.folder, "aardvark"), "https://github.com/acme/aardvark")
-    assert.equal(await mac.projects.projectOf(mac.folder, "github.com/acme/api/.."), "github.com/acme/api/..", "a repository added later doesn't move the folder's rules")
-    await rm(join(mac.folder, "aardvark"), { recursive: true })
+    assert.equal(await mac.projects().projectOf(mac.folder), "github.com/acme/api/..")
+    assert.equal(await pc.projects().projectOf(pc.folder), "github.com/acme/api/..", "the same project folder on another device, with a member more, is the same project")
+    assert.equal(await mac.projects().projectOf(join(root, "mac", "notes")), undefined, "a folder that holds no repository has none")
 
-    // Only a folder Mako would open elsewhere as one project of several repositories is one.
+    // The portable identity decides what a project folder is: the home folder and a folder of more than twelve
+    // clones are none, and the same repositories under other names, in another order, are one.
     const home = join(root, "someone")
-    const inHome = new RulesProjects({ home })
-    for (const [name, remote] of [["dotfiles", "https://github.com/someone/dotfiles"], ["blog", "https://github.com/someone/blog"], ["api", "https://github.com/acme/api"]] as const)
+    for (const [name, remote] of [["dotfiles", "https://github.com/someone/dotfiles"], ["blog", "https://github.com/someone/blog"]] as const)
       await repository(join(home, name), remote)
-    assert.equal(await inHome.projectOf(home), undefined, "the home folder, however many clones it holds, is no project")
-    assert.equal(await inHome.projectOf(join(root, "mac", "project")), undefined, "nor a folder outside the home folder")
+    const before = process.env.HOME
+    process.env.HOME = home
+    try {
+      assert.equal(await identities().projectOf(home), undefined, "the home folder, however many clones it holds, is no project")
+    } finally {
+      process.env.HOME = before
+    }
     const code = join(home, "code")
     for (let index = 0; index < 13; index++) await repository(join(code, `clone-${index}`), `https://github.com/someone/clone-${index}`)
-    assert.equal(await inHome.projectOf(code), undefined, "a folder of more than twelve clones is a folder of projects")
-    await repository(join(home, "single", "app"), "https://github.com/acme/app")
-    assert.equal(await inHome.projectOf(join(home, "single")), undefined, "a folder around one repository isn't a project of several")
-    await repository(join(home, "mixed", "app"), "https://github.com/acme/app")
-    await repository(join(home, "mixed", "private"), "https://git.example.com/acme/private")
-    assert.equal(await inHome.projectOf(join(home, "mixed")), undefined, "one holding a repository not on GitHub can't be opened elsewhere, so isn't one")
-    // Two devices whose folders list the same repositories under other names, in another order, name it the same.
+    assert.equal(await identities().projectOf(code), undefined, "a folder of more than twelve clones is a folder of projects")
     await repository(join(home, "first", "b-web"), "https://github.com/acme/web")
     await repository(join(home, "first", "a-api"), "https://github.com/acme/api")
     await repository(join(home, "second", "z-api"), "https://github.com/acme/api")
     await repository(join(home, "second", "y-web"), "https://github.com/acme/web")
-    assert.equal(await inHome.projectOf(join(home, "first")), "github.com/acme/api/..")
-    assert.equal(await inHome.projectOf(join(home, "second")), "github.com/acme/api/..", "named by the least repository, not the folder's order or names")
-    console.log("ok  only a folder Mako opens as one project of two to twelve GitHub repositories, inside the home folder, is one")
+    const named = identities()
+    assert.equal(await named.projectOf(join(home, "first")), "github.com/acme/api/..")
+    assert.equal(await named.projectOf(join(home, "second")), "github.com/acme/api/..", "named by the first repository, not the folder's order or names")
+    console.log("ok  a project folder is what the portable identity says: never the home folder or a folder of projects")
 
     // The other device hears the account's word and looks then, without waiting for its ten-minute look.
     const heard: number[] = []
@@ -215,6 +219,16 @@ try {
     assert.equal(pc.file.folders[pc.folder]?.shared, "Both repositories ship together.")
     assert.ok(!pc.follow.stale(heard[0]) && !mac.follow.stale(heard[0]), "neither device looks again for a change it already has")
     console.log("ok  a project folder of several repositories syncs by one of them, and a write reaches another device by event")
+
+    // A repository added that sorts first renames the project folder: its rules and lessons stay with it, and go to
+    // the account under the new name.
+    await repository(join(mac.folder, "aardvark"), "https://github.com/acme/aardvark")
+    mac.reread()
+    await mac.follow.follow()
+    assert.deepEqual(mac.file.memories.map((memory) => MemorySchema.parse(memory).id), ["multi"], "the folder's lesson stays")
+    assert.equal(mac.file.detached, undefined, "nothing is set aside as another project's")
+    assert.equal(shared.rules()["shared:github.com/acme/aardvark/.."]?.value, "Both repositories ship together.", "its rules go under the folder's new name")
+    console.log("ok  a project folder renamed by a repository it gained keeps its rules and lessons")
   }
 
   // ── A folder that gains a project keeps its lessons ──
@@ -223,16 +237,18 @@ try {
     await mkdir(folder, { recursive: true })
     const file: PersonRules = { folders: {}, memories: [{ id: "early", scope: "folder", folder, topic: "Early", lesson: "Saved before the folder held a repository.", savedAt: 1_000, confirmedAt: 1_000 }] }
     const shared = account()
+    let projects = identities()
     const follow = new RulesAccount({
       store: shared.store,
       rules: { read: () => structuredClone(file), change: (change) => void change(file), folders: () => [folder] },
-      projectOf: new RulesProjects().projectOf,
+      projectOf: (asked) => projects.projectOf(asked),
       file: join(root, "gains", "rules-account.json"),
     })
     await follow.follow()
     assert.deepEqual(follow.staying(), [folder])
     await repository(join(folder, "app"), "https://github.com/acme/app")
     await repository(join(folder, "site"), "https://github.com/acme/site")
+    projects = identities()
     await follow.follow()
     assert.deepEqual(file.memories.map((memory) => MemorySchema.parse(memory).id), ["early"], "the lesson stays with its folder, never detached")
     assert.equal(file.detached, undefined)
@@ -240,9 +256,9 @@ try {
     console.log("ok  a folder that gains a project keeps its lessons and sends them")
   }
 
-  // ── Each repository's config read once until it changes; only what the look used is confirmed ──
+  // ── Only the folders of the projects a look used are asked again ──
   {
-    const projects = new RulesProjects()
+    const projects = identities()
     const folders: string[] = []
     const old = new Date(Date.now() - 60_000)
     for (let index = 0; index < 40; index++) {
@@ -255,28 +271,22 @@ try {
     const follow = new RulesAccount({
       store: account().store,
       rules: { read: () => structuredClone(file), change: (change) => void change(file), folders: () => folders },
-      projectOf: async (folder, known) => {
+      projectOf: async (folder) => {
         asked++
-        return projects.projectOf(folder, known)
+        return projects.projectOf(folder)
       },
       file: join(root, "many", "rules-account.json"),
     })
     await follow.follow()
-    assert.equal(projects.reads, 40, "the first look reads each repository's config")
     asked = 0
     await follow.follow()
-    assert.equal(projects.reads, 40, "the next reads none: no config changed")
-    assert.equal(asked, 40, "and confirms nothing: it sent and took nothing")
+    assert.equal(asked, 40, "a look asks once a folder, and confirms nothing: it sent and took nothing")
     file.folders[folders[3]!] = { shared: "One project's rule.", sharedAt: 7_000 }
     asked = 0
     await follow.follow("edit")
     assert.equal(asked, 42, "a look that sends one project's rules confirms that project's folder alone, before it sends and before it takes")
-    await writeFile(join(folders[7]!, ".git", "config"), `[remote "origin"]\n\turl = https://github.com/acme/moved\n`)
-    await follow.follow()
-    assert.equal(projects.reads, 41, "a changed config is read again, and only it")
-    assert.equal(await projects.projectOf(folders[7]!), "github.com/acme/moved")
     assert.equal(await projects.projectOf(join(folders[2]!, "src")), "github.com/acme/repo-2/src", "a folder inside a repository is named with its place in it")
-    console.log("ok  a rules look reads a repository's config only when it changed, and confirms only the folders it used")
+    console.log("ok  a rules look confirms only the folders of the projects it used")
   }
 
   // ── One Windows folder, two spellings ──

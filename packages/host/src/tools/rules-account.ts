@@ -10,14 +10,14 @@ import { syncArea } from "../base/sync-areas.js"
 import { publishFile } from "../base/published-files.js"
 import { sameFolder } from "../base/real-folders.js"
 import { MemorySchema, memoryProvenance, type Memory } from "../contracts/memory.js"
+import { isProjectFolderIdentity } from "../contracts/project-identity.js"
 import { projectPathKey } from "../contracts/worktree-paths.js"
-import { isProjectFolderKey, type RulesProjectOf } from "./rules-projects.js"
 
 /**
  * The person's rules and the lessons agents saved follow their account (`@mako/protocol/account-rules`), as their
  * skills and MCP servers do: a look runs when the account says its rules changed (`rules-changed`), a few seconds
  * after an edit here, and every ten minutes in case an event was missed; never on a turn's path, which reads
- * `rule-layers.json` as before. A project is named by its repository (`RulesProjects`), so the same rules reach its
+ * `rule-layers.json` as before. A project is named by its portable identity (`projectKeyOf`), so the same rules reach its
  * folder on every device and its cloud Threads; a project folder of several repositories is named by one of them; a
  * folder that is neither, and its lessons, stay on this device, which Settings says.
  *
@@ -74,8 +74,11 @@ export interface RulesAccountDeps {
     /** The project folders rules can be for here. */
     folders(): readonly string[]
   }
-  /** A folder's project from its GitHub remote, or undefined for one without; `known` is what the last look said. */
-  projectOf: RulesProjectOf
+  /**
+   * A folder's project, the account's key for its portable identity (`projectKeyOf`, `contracts/project-identity.ts`):
+   * a repository on GitHub, or a project folder of several named by one of them; undefined for one with neither.
+   */
+  projectOf(folder: string): Promise<ProjectKey | undefined>
   /**
    * The harnesses the person trusted a folder's project in, for those that read a project's own files only once trusted
    * (`ProviderLiveDriver.projectTrusted`): kept for its repository, so a cloud machine there reads them too. Only ever
@@ -222,7 +225,7 @@ export class RulesAccount {
     const scope = this.#deps.scope?.()
     if (!scope) return
     const project = ProjectKeySchema.safeParse(await this.#deps.projectOf(folder)).data
-    if (!project || isProjectFolderKey(project) || !this.#current(scope)) return
+    if (!project || isProjectFolderIdentity(project) || !this.#current(scope)) return
     const key = trustKey(harness, project)
     this.#deps.rules.change((file) => {
       if (file.trusted?.includes(key)) return false
@@ -285,7 +288,7 @@ export class RulesAccount {
     // One folder however it was spelled: Windows names a folder in any case, and with or without `\\?\`.
     const held = new Map<string, { folder: string; project: ProjectKey | null }>()
     for (const [folder, project] of Object.entries(state.projects)) if (!held.has(projectPathKey(folder))) held.set(projectPathKey(folder), { folder, project })
-    const projects = await this.#projects(held)
+    const projects = await this.#projects()
     if (!current()) return skip("account-changed")
     const byKey = new Map(Object.entries(projects).map(([folder, project]) => [projectPathKey(folder), project]))
     const homes = new Map<ProjectKey, string[]>()
@@ -303,8 +306,11 @@ export class RulesAccount {
         continue
       }
       // A folder that had no project and now has one (a remote added, or a project folder named by its repositories)
-      // is the same folder: its rules were never another project's, so they stay. One that named another project changed hands.
-      if (was?.project) replaced.set(folder, was.project)
+      // is the same folder: its rules were never another project's, so they stay. So is a project folder renamed by a
+      // repository it gained that sorts first: the same folder, under its new name. One that named another project
+      // changed hands.
+      const renamed = was?.project && project && isProjectFolderIdentity(was.project) && isProjectFolderIdentity(project)
+      if (was?.project && !renamed) replaced.set(folder, was.project)
       known[folder] = project
       changedBinding = true
     }
@@ -505,7 +511,7 @@ export class RulesAccount {
     if (!read) return trusted
     for (const [project, folders] of homes) {
       // Trusting a project folder isn't trusting any one repository in it.
-      if (isProjectFolderKey(project)) continue
+      if (isProjectFolderIdentity(project)) continue
       for (const harness of folders.flatMap((folder) => read(folder))) {
         const key = trustKey(harness, project)
         if (!this.#deps.scope || file.trusted?.includes(key)) trusted.set(key, true)
@@ -515,17 +521,17 @@ export class RulesAccount {
   }
 
   /**
-   * Each folder's project, read again every look: a directory can change hands between looks. `RulesProjects` keeps
-   * each answer until the repository's config changes, so this costs a few file checks, never a Git process.
+   * Each folder's project, asked every look: a directory can change hands between looks. The host's project
+   * identities answer from files they keep (`ProjectIdentities`), never a Git process.
    */
-  async #projects(held: ReadonlyMap<string, { project: ProjectKey | null }>): Promise<State["projects"]> {
+  async #projects(): Promise<State["projects"]> {
     const projects: State["projects"] = {}
     const seen = new Set<string>()
     for (const folder of this.#deps.rules.folders()) {
       const key = projectPathKey(folder)
       if (seen.has(key)) continue
       seen.add(key)
-      const project = await this.#deps.projectOf(folder, held.get(key)?.project).catch(() => undefined)
+      const project = await this.#deps.projectOf(folder).catch(() => undefined)
       projects[folder] = ProjectKeySchema.safeParse(project).data ?? null
     }
     return projects
@@ -535,7 +541,7 @@ export class RulesAccount {
   async #unchanged(projects: State["projects"], used: ReadonlySet<ProjectKey>): Promise<boolean> {
     for (const [folder, project] of Object.entries(projects)) {
       if (!project || !used.has(project)) continue
-      if ((await this.#deps.projectOf(folder, project).catch(() => undefined)) !== project) return false
+      if ((await this.#deps.projectOf(folder).catch(() => undefined)) !== project) return false
     }
     return true
   }
