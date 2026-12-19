@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.178.0"
+    "version": "0.179.0"
   },
   "about": "Start one subagent to run `echo marker-9` in the shell and report what it printed. Don't run it yourself; answer with what it reports. A subagent that runs a command and reports back: a harness that asks the person for its subagents' calls forwards them on the parent's session.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/16/rollout-2026-12-16T02-22-26-01a27ca8-7d7e-77a0-89b7-58d013cd857c.jsonl",
+      "path": ".codex/sessions/2026/12/19/rollout-2026-12-19T12-08-53-01a28e34-7963-7813-a5e3-03acec3b77ef.jsonl",
       "known": []
     }
   ]
