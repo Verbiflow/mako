@@ -1180,15 +1180,15 @@ export class CloudAccounts {
     const scope = eventScope(stored)
     this.#enrollment = scope
     this.#projectRead = undefined
-    const ask = async (preferences?: Preferences) => {
+    const ask = async (preferences: Preferences | undefined, correlationId?: string) => {
       const response = preferences
-        ? await this.#call("preferences.write", "PATCH", PREFERENCES_PATH, { preferences }, false, [404], undefined, scope)
-        : await this.#call("preferences.read", "GET", PREFERENCES_PATH, undefined, false, [404], undefined, scope)
+        ? await this.#call("preferences.write", "PATCH", PREFERENCES_PATH, { preferences }, false, [404], correlationId, scope)
+        : await this.#call("preferences.read", "GET", PREFERENCES_PATH, undefined, false, [404], correlationId, scope)
       if (response.status === 404) return undefined
       const answer = PreferencesAnswerSchema.parse(await response.json())
       return this.#enrollment === scope ? { account: scope.account, ...answer } : undefined
     }
-    this.#options.onPreferencesAccount?.({ account: scope.account, origin: scope.cloud, read: () => ask(), write: ask })
+    this.#options.onPreferencesAccount?.({ account: scope.account, origin: scope.cloud, read: (correlationId) => ask(undefined, correlationId), write: ask })
   }
 
   /** One automation registered with the account (`PUT /v1/automations`): 200, or 409 with why it wasn't. */

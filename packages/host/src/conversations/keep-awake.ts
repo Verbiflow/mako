@@ -141,7 +141,7 @@ export class KeepAwake {
   /** Counts the agents at work now and holds, or lets go, to match. One at a time, in order. */
   refresh(): Promise<void> {
     const run = this.#running.then(() => this.#refresh())
-    this.#running = run.catch((error: Error) => hostWarn("keep-awake", "keeping this Mac awake failed", { error: error.message }))
+    this.#running = run.catch((error: Error) => hostWarn("keep-awake", "keeping this device awake failed", { error: error.message }))
     return this.#running
   }
 
@@ -245,10 +245,10 @@ export class KeepAwake {
     this.#hold = hold
     if (JSON.stringify(before) === JSON.stringify(hold)) return
     if (hold.kind !== before.kind) {
-      if (hold.kind === "idle" || hold.kind === "lid") hostLog("keep-awake", "keeping this Mac awake", { agents: hold.agents, lid: hold.kind === "lid" })
-      else if (hold.kind === "low-battery") hostWarn("keep-awake", "the battery is low: this Mac may sleep while agents work", { percent: hold.percent })
-      else if (hold.kind === "failed") hostWarn("keep-awake", "nothing is held: this Mac may sleep while agents work", { agents: hold.agents })
-      else hostLog("keep-awake", "this Mac may sleep again")
+      if (hold.kind === "idle" || hold.kind === "lid") hostLog("keep-awake", "keeping this device awake", { agents: hold.agents, lid: hold.kind === "lid" })
+      else if (hold.kind === "low-battery") hostWarn("keep-awake", "the battery is low: this device may sleep while agents work", { percent: hold.percent })
+      else if (hold.kind === "failed") hostWarn("keep-awake", "nothing is held: this device may sleep while agents work", { agents: hold.agents })
+      else hostLog("keep-awake", "this device may sleep again")
     }
     void this.state().then((state) => this.#options.changed(state))
   }

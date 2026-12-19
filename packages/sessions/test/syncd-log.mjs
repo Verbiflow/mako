@@ -5,7 +5,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { connectDaemon } from "../dist/daemon.js"
-import { openProcessLog, syncdLogPath } from "../dist/process-log.js"
+import { gunzipSync } from "node:zlib"
+import { logSegments, openProcessLog, syncdLogPath } from "../dist/process-log.js"
 
 /**
  * The shared sync reader keeps a log of its own (`~/.mako/logs/syncd.log`): its start, each client, why it retires,
@@ -41,8 +42,10 @@ try {
     log.write("warn", "syncd", "client left", { error: "Authorization: Bearer sKzcq6NJOdqWVI1oHzE41OKjg4Qq url=/x?token=abc123" })
     await log.flush()
     const current = await readFile(path, "utf8")
-    const rotated = await readFile(`${path}.1`, "utf8")
-    assert.ok(current.length <= 300 && rotated.length <= 300, "the log and its one rotation stay within the bound")
+    const [oldest] = await logSegments(path)
+    assert.ok(oldest?.compressed, "rotations are compressed")
+    const rotated = gunzipSync(await readFile(oldest.file)).toString("utf8")
+    assert.ok(current.length <= 300 && rotated.length <= 300, "the log and each rotation stay within the bound")
     assert.match(current, /^2026-10-28T21:55:00.000Z warn  syncd client left error="Authorization: Bearer … url=\/x\?token=…"$/m)
     assert.doesNotMatch(current + rotated, /sKzcq6|abc123/, "no secret is written")
 

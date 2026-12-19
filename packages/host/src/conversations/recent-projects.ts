@@ -3,6 +3,7 @@ import type { ListedSession } from "@mako/protocol/thread-listing"
 import { hostLog } from "../base/host-log.js"
 import { absolutePath } from "../base/path-style.js"
 import { reservedCheckout, type ProjectPreview, type ProjectRequest } from "../contracts/synced-project.js"
+import type { ProjectAnswer } from "./project-answers.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
 
 export interface SignerWait {
@@ -17,6 +18,8 @@ interface Options {
   /** Only the initial, read-only lookup can report "retry" (temporary) or "withheld"
    * (this journal cannot speak for the project). Uncertain outcomes always stop. */
   prepare(request: ProjectRequest, current: () => boolean, signal: AbortSignal, resume?: SignerWait): Promise<Preparation>
+  /** What the owner already answered about this exact placement, kept across restarts (`ProjectAnswers`). */
+  answered?(request: ProjectRequest): ProjectAnswer | undefined
 }
 
 interface Candidate {
@@ -180,7 +183,7 @@ export class RecentProjects {
   }
 
   #eligible(row: Candidate) {
-    if (row.project.withheld?.has(row.request.source.session)) return false
+    if (row.project.withheld?.has(row.request.source.session) || this.#options.answered?.(row.request) === "refused") return false
     try {
       return this.#allowed?.(row.request) ?? true
     } catch {
@@ -289,9 +292,19 @@ export class RecentProjects {
       let row = resume ? project.attempted : project.newest
       if (!row || !this.#current(row) || (project.withheld?.size ?? 0) >= MAX_WITHHELD) continue
       if (resume && !resume.eligible()) continue
+      // Prepared before this roster started (a reconnect, a restart): nothing to ask the owner until it publishes anew.
+      if (!resume && this.#options.answered?.(row.request) === "prepared") {
+        project.attempted = row
+        continue
+      }
       if (!this.#eligible(row)) {
         if (resume) continue
         const other = this.alternative(row.request)
+        if (!other && this.#options.answered?.(row.request) === "refused") {
+          // The owner refused this placement already. A relist of the same placement is not the owner publishing again.
+          project.attempted = row
+          continue
+        }
         if (!other) {
           // Rejection can also touch disk. Yield between projects on a stale inventory.
           this.#after = Date.now() + INTERVAL_MS

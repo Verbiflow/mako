@@ -429,7 +429,9 @@ export const STEPS = [
   [1, "tsx scripts/test-host-idle.ts"],
   [2, "tsx scripts/test-host-inputs.ts"],
   [2, "tsx scripts/test-host-log.ts"],
+  [2, "tsx scripts/test-log-retention.ts"],
   [1, "tsx scripts/test-idle-app-marks.ts"],
+  [2, "tsx scripts/test-tracing.ts"],
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-incremental-projection.ts"],
   // Words for the agent (`<system-reminder>`, OpenCode's `<fork-notice>`, `<mako-…>`, `[mako · …]`) never reach the person as markup.
   [1, "tsx --tsconfig tsconfig.scripts.json scripts/test-internal-envelopes.ts"],

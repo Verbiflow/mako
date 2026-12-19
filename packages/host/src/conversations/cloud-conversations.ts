@@ -2968,6 +2968,11 @@ export class CloudConversations {
     return this.#list.sessions().values()
   }
 
+  /** Reads the account's list whole again, as after a gap; a read under way is joined (`#readList`). */
+  relist(): Promise<void> {
+    return this.#readList()
+  }
+
   /** How many messages wait in the account for a Session, as its list says. */
   listedWaiting(session: string): number {
     return this.#list.waiting(session).length

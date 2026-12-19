@@ -1046,6 +1046,27 @@ to that device's `mako:thread-return`, which takes it (section 1). A cloud machi
 what the device would refuse (a harness, its Mako, its remote) is said with its fix before the person is asked or a
 turn is handed off.
 
+### The person's own devices get their grants
+
+A device signs a grant for a Thread on one of the person's paired devices the first time that Thread acts there,
+without asking, in every protection mode (`DeviceTrustHost.check`, `#standing`). It covers the device's usual
+capabilities (commands, files, ports, the computer), never a harness's sign-ins, which are still asked about. A grant
+the person revoked and a Thread they refused stay refused. Before this, pairing gave no grants at all: every call from
+the person's other device was audited as one enforcement would refuse (`grant-missing`), so enforcement, and MCP
+sharing, which needs it, would have turned their own devices away.
+
+Each device keeps its paired devices in its `devices/trust.json` (`paired`), in step with the verified list: a device
+that joins is added as `paired`; the first read by a build that knows this adds every device already on the list as
+`migrated`; a device taken off the list goes. Settings › Devices shows each paired device's standing under Trusted
+devices, and **Ask for each Thread** turns it off for that device (`unpaired`), so its Threads ask the first time
+again; **Allow its Threads** turns it back on. Reading the list again doesn't undo the person's choice. The default
+protection mode doesn't change.
+
+Each decision logs one line, `decided a call from elsewhere` (`op: device-trust`, `stage: decide`, with the outcome,
+refusal, mode, action and Thread), and the calling device logs `signed a call to another device` as it signs. Both
+carry the same `correlationId`, a UUID each works out from the signed request's nonce (`callCorrelation`), so the two
+lines match without the call carrying anything new.
+
 ### Changing a device’s run permissions
 
 In Settings › Devices & sync, change **Run cloud Threads here** and **Accept API runs** on the device itself
@@ -1062,7 +1083,9 @@ the person's computers are still known from that list for an hour, while the dev
 is refused only after the list is read again. Changing the list (pairing, taking a device off, revoking) needs a
 read that just succeeded. Past the hour a revocation could have been missed, so calls are refused, saying the
 account hasn't been reached, until a read succeeds. Before this, one failed read turned every paired computer away
-as unknown until the account next said its trust changed. `scripts/test-device-grants.ts` covers each case. A Thread grant alone cannot change a setting. The destination writes its own API preference and advertises
+as unknown until the account next said its trust changed. Several readers at once (the account's word on each change,
+a call, Settings) share one read, and a failed read is logged once, by the read, not by each reader that waited on it.
+`scripts/test-device-grants.ts` covers each case. A Thread grant alone cannot change a setting. The destination writes its own API preference and advertises
 its own slot choice. The gateway still opens and manages individual slots.
 
 The signed call uses a new host operation (`mako:device-permission-apply`) on the existing link. Older hosts

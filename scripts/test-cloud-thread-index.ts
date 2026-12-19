@@ -9,6 +9,8 @@ import { CloudThreadIndex, declareThreadIndexMethods } from "@mako/host/conversa
 import { journalWords } from "@mako/host/conversations/journal-words"
 import type { ArchiveSource } from "@mako/host/conversations/session-report"
 import { describeThreadIndex } from "@mako/host/contracts/sync-status"
+import { SyncAreas, type SyncAreaReporter, type SyncOutcome } from "@mako/host/base/sync-areas"
+import { describeSyncArea } from "@mako/host/contracts/sync-areas"
 import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
 import { ThreadIndexWriteSchema, type ThreadIndexItem, type ThreadIndexQuery, type ThreadIndexRow, type ThreadIndexWrite } from "@mako/protocol/thread-index"
 
@@ -93,9 +95,14 @@ function fakeAccount() {
   }
 }
 
+/** A sync area that keeps nothing but what the test asks for. */
+function quietArea(reports: Partial<Pick<SyncAreaReporter, "outcome" | "stands">> = {}): SyncAreaReporter {
+  return { outcome: () => {}, stands: () => {}, heard: () => {}, op: () => ({ end: () => {} }), ...reports }
+}
+
 function device(cloud: ReturnType<typeof fakeAccount>, file: string, journals: string, words?: (paths: readonly string[]) => Promise<(string | undefined)[]>) {
   const id = randomUUID()
-  const lines: { level: string; message: string; fields: Record<string, unknown> }[] = []
+  const lines: ({ kind: "outcome" | "stands" } & SyncOutcome)[] = []
   const later: (() => void)[] = []
   let clock = 1_000_000
   const index = new CloudThreadIndex({
@@ -105,7 +112,7 @@ function device(cloud: ReturnType<typeof fakeAccount>, file: string, journals: s
     cold: (_harness, nativeId) => nativeId.startsWith("cold-"),
     journals, file, now: () => (clock += 10_000),
     ...words && { words: paths => words(paths) },
-    log: (level, message, fields) => lines.push({ level, message, fields }),
+    area: quietArea({ outcome: report => lines.push({ kind: "outcome", ...report }), stands: report => lines.push({ kind: "stands", ...report }) }),
     later: run => later.push(run),
   })
   const step = async () => {
@@ -151,15 +158,16 @@ test("every Thread goes, at any age, newest first, a batch at a time; a restart 
     assert.equal(first.text, undefined, "the journal files don't exist here, so nothing was read")
     assert.equal(cloud.rows.get(threads[1]!)?.state, "cold")
     assert.equal(cloud.rows.get(threads[2]!)?.state, "hot")
-    assert.deepEqual(a.lines.map(line => [line.message, line.fields.sent, line.fields.waiting]),
-      [["thread index published", 100, 30], ["thread index published", 30, 0]])
+    assert.deepEqual(a.lines.filter(line => line.kind === "outcome").map(line => [line.outcome, line.fields?.sent, line.pending, line.said]),
+      [["pending", 100, 30, "In the account: 100 of 130 Threads, 30 waiting"], ["ok", 30, 0, "In the account: 130 of 130 Threads"]],
+      "each publication is one line, and Diagnostics' line says how many of this Mac's Threads the account holds")
 
     const before = cloud.writes.length
     let clock = Date.now()
     const again = new CloudThreadIndex({
       account: () => ({ accountId: () => account, deviceId: async () => a.id, publishThreadIndex: async page => cloud.publish(page) }),
       project: async folder => folder === "/Users/someone/tools" ? "github.com/example/tools" : undefined,
-      cold: (_harness, nativeId) => nativeId.startsWith("cold-"), journals: root, file, now: () => (clock += 10_000), log: () => {}, later: () => {},
+      cold: (_harness, nativeId) => nativeId.startsWith("cold-"), journals: root, file, now: () => (clock += 10_000), area: quietArea(), later: () => {},
     })
     await again.update(archive)
     assert.equal(cloud.writes.length, before, "a restart remembers what the account took")
@@ -224,14 +232,35 @@ test("a Thread made on device A, older than the window, is found by its words fr
     // Device A is off from here: device B reads the account alone.
     const handlers = new Map<string, (...args: never[]) => unknown>()
     const methods = { handle: (name: string, handler: (...args: never[]) => unknown) => handlers.set(name, handler) }
-    declareThreadIndexMethods(methods as never, undefined, () => ({ accountId: () => account, threadIndexPage: async query => cloud.page(query) }))
+    declareThreadIndexMethods(methods as never, () => ({ accountId: () => account, threadIndexPage: async query => cloud.page(query) }))
     const search = handlers.get("mako:thread-index-search") as (query: object) => Promise<{ rows: ThreadIndexItem[] } | null>
     const found = await search({ text: "job object" })
     assert.deepEqual(found?.rows.map(row => [row.thread, row.title, row.device]), [[thread, "Windows startup check", a.id]])
     assert.deepEqual(found?.rows[0]?.sessions.map(item => item.conversation), [conversation], "the coordinates its reading copy opens by")
-    const status = handlers.get("mako:thread-index-status") as () => unknown
-    assert.deepEqual(status(), { total: 0, waiting: 0, off: "signed-out" })
   } finally {
     done()
+  }
+})
+
+test("Diagnostics › Sync says how many of this Mac's Threads the account holds, in the area's own words", async () => {
+  const areas = new SyncAreas()
+  const stop = areas.follow()
+  try {
+    const { root, done } = scratch()
+    try {
+      const cloud = fakeAccount()
+      const index = new CloudThreadIndex({
+        account: () => ({ accountId: () => account, deviceId: async () => randomUUID(), publishThreadIndex: async page => cloud.publish(page) }),
+        project: async () => undefined, cold: () => false, journals: root, file: join(root, "sent.json"), later: () => {},
+      })
+      await index.update([source(randomUUID(), Date.now() - 1000)])
+      const reading = areas.readings().areas.find(area => area.area === "thread-index")
+      assert.ok(reading)
+      assert.equal(describeSyncArea(reading, areas.readings().at), "In the account: 1 of 1 Thread · last done just now")
+    } finally {
+      done()
+    }
+  } finally {
+    stop()
   }
 })

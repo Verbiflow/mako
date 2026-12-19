@@ -7,6 +7,7 @@ import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
 import { historyAccess } from "@mako/host/conversations/history-access"
 import { nativeConversation, ownedSessions, ReportWindow, type ReportSources } from "@mako/host/conversations/session-report"
 import { QuietSessions } from "@mako/host/conversations/quiet-sessions"
+import { SyncAreas, type SyncOutcome } from "@mako/host/base/sync-areas"
 import { SessionUploads, uploadScope } from "@mako/host/conversations/session-uploads"
 import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
 import { readArchive } from "@mako/host/usage/archive-reader"
@@ -395,7 +396,7 @@ test("a device under review publishes after a restart, adding to the account's i
   const rows = Array.from({ length: 40 }, (_, n) => row(n))
   for (const complete of [true, false, undefined]) {
     const writes: HistoryWrite[] = []
-    const lines: { level: string; message: string; fields: Record<string, unknown> }[] = []
+    const lines: SyncOutcome[] = []
     let revision = 7
     const restarted = new QuietSessions(() => ({
       accountId: () => account, deviceId: async () => device,
@@ -404,7 +405,7 @@ test("a device under review publishes after a restart, adding to the account's i
         writes.push(HistoryWriteSchema.parse(page))
         return { revision: ++revision, held: page.rows.slice(1).map(r => r.session) }
       },
-    }), async () => undefined, Date.now, undefined, (level, message, fields) => lines.push({ level, message, fields }))
+    }), async () => undefined, Date.now, undefined, { outcome: report => lines.push(report), stands: report => lines.push(report), heard: () => {}, op: () => ({ end: () => {} }) })
     await restarted.update([], true, rows)
     const sent = writes.flatMap(page => page.rows.map(r => r.session))
     assert.deepEqual(new Set(sent), new Set(rows.map(r => r.session)), "every row reaches the account")
@@ -415,27 +416,34 @@ test("a device under review publishes after a restart, adding to the account's i
       assert.ok(writes.every(page => page.withdrawn?.length === 0 && page.first && page.last), "nothing is withdrawn under review")
       assert.equal(writes.length, 2)
     }
-    const published = lines.find(line => line.message === "inventory published")
-    assert.ok(published, "each publication is logged")
+    const published = lines.find(line => line.op === "publish inventory" && line.outcome === "ok")
+    assert.ok(published?.fields, "each publication is a line")
     assert.equal(published.fields.rows, 40)
     assert.equal(published.fields.sent, 40)
     assert.equal(published.fields.missing, 2, "the first row of each page wasn't held")
+    assert.equal(published.pending, 2, "and waits for its copy")
     assert.equal(published.fields.held, 38)
     assert.equal(published.fields.review, true)
   }
 })
 
-test("a refused publication is logged with its error", async () => {
-  const lines: { level: string; message: string; fields: Record<string, unknown> }[] = []
-  const failing = new QuietSessions(() => ({
-    accountId: () => account, deviceId: async () => device,
-    historyHeads: async () => ({ revision: 0, held: [], desktop: true }),
-    publishHistory: async () => { throw new Error("409 The history inventory changed") },
-  }), async () => undefined, Date.now, undefined, (level, message, fields) => lines.push({ level, message, fields }))
-  const row = { session: randomUUID(), thread: randomUUID(), conversation: randomUUID(), harness, nativeId: randomUUID(),
-    generation: 1, activityAt: new Date().toISOString(), kind: "journal" as const }
-  await assert.rejects(failing.update([], false, [row]))
-  assert.deepEqual(lines.map(line => [line.level, line.message, line.fields.error]), [["warn", "inventory not published", "409 The history inventory changed"]])
+test("a refused publication is a line with its error, and Diagnostics says the inventory fails", async () => {
+  const areas = new SyncAreas()
+  const stop = areas.follow()
+  try {
+    const failing = new QuietSessions(() => ({
+      accountId: () => account, deviceId: async () => device,
+      historyHeads: async () => ({ revision: 0, held: [], desktop: true }),
+      publishHistory: async () => { throw new Error("409 The history inventory changed") },
+    }), async () => undefined)
+    const row = { session: randomUUID(), thread: randomUUID(), conversation: randomUUID(), harness, nativeId: randomUUID(),
+      generation: 1, activityAt: new Date().toISOString(), kind: "journal" as const }
+    await assert.rejects(failing.update([], false, [row]))
+    const inventory = areas.readings().areas.find(area => area.area === "history-inventory")
+    assert.deepEqual([inventory?.state, inventory?.last?.op, inventory?.failing?.error], ["failing", "publish inventory", "409 The history inventory changed"])
+  } finally {
+    stop()
+  }
 })
 
 test("a journal-backed Session whose harness file is gone is read from its journal: a history copy only, never an original", () => {

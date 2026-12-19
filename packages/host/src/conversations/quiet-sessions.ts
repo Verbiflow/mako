@@ -3,7 +3,7 @@ import { projectKey } from "@mako/protocol/account-rules"
 import { HISTORY_WRITE_ROWS, ArchiveSessionSchema, type ArchiveSession } from "@mako/protocol/session-history"
 import type { ReportedSession } from "@mako/protocol/thread-listing"
 import { locateCheckout } from "../base/checkout-location.js"
-import { hostLog, hostWarn, type HostLogFields } from "../base/host-log.js"
+import { syncArea, type SyncAreaReporter } from "../base/sync-areas.js"
 import type { CloudAccount, HistoryIndex } from "../usage/index.js"
 import type { CheckoutRepositories } from "./listed-repositories.js"
 import { SWEEP_MS, type ArchiveSource } from "./session-report.js"
@@ -22,9 +22,6 @@ export async function historyProject(repositories: Pick<CheckoutRepositories, "r
 type Owner = Pick<CloudAccount, "accountId" | "sessionEnrollment" | "deviceId" | "historyHeads" | "publishHistory">
 type Inventory = Map<string, ArchiveSession>
 
-/** One line per publication, and one per refusal, so a silent inventory can't happen again. */
-export type HistoryLog = (level: "info" | "warn", message: string, fields: HostLogFields) => void
-const defaultLog: HistoryLog = (level, message, fields) => (level === "warn" ? hostWarn : hostLog)("history", message, fields)
 
 interface Publication {
   inventory: Inventory
@@ -52,10 +49,12 @@ export class QuietSessions {
   #probeDue = false
   #pending?: { account: string; rows: ReportedSession[]; archive?: ArchiveSource[]; preserve: boolean; enrollment?: string }
   #writing?: Promise<void>
-  readonly #log: HistoryLog
+  /** One line per publication, and one per refusal, so a silent inventory can't happen again (`docs/tracing.md`). */
+  readonly #area: SyncAreaReporter
 
-  constructor(account: () => Owner | undefined, project: (folder: string) => Promise<string | undefined>, now = Date.now, index?: HistoryIndex, log = defaultLog) {
-    this.#log = log
+  constructor(account: () => Owner | undefined, project: (folder: string) => Promise<string | undefined>, now = Date.now, index?: HistoryIndex,
+    area = syncArea("history-inventory", "Older Threads listed in the account")) {
+    this.#area = area
     this.#index = index
     this.#account = account
     this.#project = project
@@ -76,7 +75,7 @@ export class QuietSessions {
     if (!account) return Promise.resolve()
     this.#pending = { account, rows, archive, preserve, enrollment: this.#account()?.sessionEnrollment?.() }
     this.#writing ??= this.#drain().catch((error: unknown) => {
-      this.#log("warn", "inventory not published", { error: error instanceof Error ? error.message : String(error) })
+      this.#area.outcome({ op: "publish inventory", outcome: "failed", failure: { error } })
       throw error
     }).finally(() => { this.#writing = undefined })
     return this.#writing
@@ -132,7 +131,7 @@ export class QuietSessions {
       }
       const checked = await cloud.historyHeads({ account, device, rows: probe })
       if (!checked) {
-        if (due) this.#log("warn", "inventory not published", { reason: "the account has no history route" })
+        if (due) this.#area.stands({ op: "publish inventory", outcome: "held", reason: "no-history-route" })
         continue
       }
       if (changed()) continue
@@ -193,11 +192,12 @@ export class QuietSessions {
         this.#sent = inventory
         this.#missing = work.missing
         this.#interrupted = undefined
-        if (count) this.#log("info", "inventory published", {
+        // Rows still without a reading copy wait for one: the account shows them as gaps until it comes.
+        if (count) this.#area.outcome({ op: "publish inventory", outcome: "ok", pending: work.missing.size, fields: {
           mode: work.withdrawn ? "edit" : "replace", rows: inventory.size, sent: work.changed.length, withdrawn: removed,
           held: inventory.size - work.missing.size, missing: work.missing.size, revision: this.#revision, desktop: this.#desktop,
           ...preserve && { review: true },
-        })
+        } })
         await save()
       }
     }

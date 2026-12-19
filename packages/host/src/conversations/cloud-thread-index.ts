@@ -7,9 +7,8 @@ import { THREAD_INDEX_SESSIONS, THREAD_INDEX_TEXT_CHARS, THREAD_INDEX_TITLE_CHAR
 import { z } from "zod"
 import type { CloudAccount } from "../usage/index.js"
 import type { MethodTable } from "../base/methods.js"
-import type { HistoryLog } from "./quiet-sessions.js"
-import type { ThreadIndexStatus } from "../contracts/sync-status.js"
-import { hostLog, hostWarn } from "../base/host-log.js"
+import { describeThreadIndex, type ThreadIndexStatus } from "../contracts/sync-status.js"
+import { syncArea, type SyncAreaReporter } from "../base/sync-areas.js"
 import { journalWords, maskedWords } from "./journal-words.js"
 import type { ArchiveSource } from "./session-report.js"
 
@@ -43,12 +42,11 @@ export interface CloudThreadIndexOptions {
   file: string
   words?: typeof journalWords
   now?: () => number
-  log?: HistoryLog
+  /** What each publication reports through: its log line and Diagnostics' line (`docs/tracing.md`). */
+  area?: SyncAreaReporter
   /** Runs a later batch; the host's timer, a test's hand. */
   later?: (run: () => void, ms: number) => void
 }
-
-const defaultLog: HistoryLog = (level, message, fields) => (level === "warn" ? hostWarn : hostLog)("thread-index", message, fields)
 
 function digest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32)
@@ -65,11 +63,12 @@ interface Group {
  * This device's part of the account's Thread index (`@mako/protocol/thread-index`): a row for every Thread it owns, at
  * any age, sent when the Thread changes and withdrawn once it's gone. The rows come from the same full report as
  * the history inventory, so they cover the same Sessions the account may know: this owner's, never one under review.
- * Words are read from journals off the host's thread and masked before they leave. Every publication logs a line.
+ * Words are read from journals off the host's thread and masked before they leave. Every publication is a line, and
+ * Diagnostics › Sync says how many of this device's Threads the account holds (`syncArea`).
  */
 export class CloudThreadIndex {
   readonly #options: CloudThreadIndexOptions
-  readonly #log: HistoryLog
+  readonly #area: SyncAreaReporter
   #state?: State
   #latest?: readonly ArchiveSource[]
   #running?: Promise<void>
@@ -81,7 +80,7 @@ export class CloudThreadIndex {
 
   constructor(options: CloudThreadIndexOptions) {
     this.#options = options
-    this.#log = options.log ?? defaultLog
+    this.#area = options.area ?? syncArea("thread-index", "This Mac's Threads in the account")
   }
 
   status(): ThreadIndexStatus {
@@ -96,7 +95,7 @@ export class CloudThreadIndex {
       return this.#running
     }
     this.#running = this.#run().catch((error: unknown) => {
-      this.#log("warn", "thread index not published", { error: error instanceof Error ? error.message : String(error) })
+      this.#area.outcome({ op: "publish", outcome: "failed", failure: { error }, said: describeThreadIndex(this.#status) })
     }).finally(() => {
       this.#running = undefined
       if (this.#again) {
@@ -115,6 +114,7 @@ export class CloudThreadIndex {
     const device = account ? await cloud?.deviceId() : undefined
     if (!cloud?.publishThreadIndex || !account || !device) {
       this.#status = { ...this.#status, off: "signed-out" }
+      this.#area.stands({ op: "publish", outcome: "held", reason: "signed-out", said: describeThreadIndex(this.#status) })
       return
     }
     const state = await this.#load(digest([account, device]))
@@ -134,6 +134,7 @@ export class CloudThreadIndex {
       const receipt = await cloud.publishThreadIndex({ account, device, rows: page.map(([row]) => row), ...leaving.length && { withdrawn: leaving } })
       if (!receipt) {
         this.#status = { total: groups.size, waiting: changed.length + gone.length, off: "unsupported" }
+        this.#area.stands({ op: "publish", outcome: "held", reason: "unsupported", pending: this.#status.waiting, said: describeThreadIndex(this.#status) })
         return
       }
       const refusals = new Set(receipt.refused)
@@ -150,9 +151,11 @@ export class CloudThreadIndex {
     }
     const waiting = changed.length - batch.length + gone.length - withdrawn
     this.#status = { total: groups.size, held: state.held, waiting }
-    if (sent || refused || withdrawn) {
-      this.#log("info", "thread index published", { sent, refused, withdrawn, held: state.held ?? 0, threads: groups.size, waiting })
-    }
+    // A pass that sent something is a line; one with nothing to send says where it stands, a line only once it changed.
+    const outcome = { op: "publish", outcome: waiting ? "pending" : "ok", pending: waiting, said: describeThreadIndex(this.#status),
+      fields: { sent, refused, withdrawn, held: state.held ?? 0, threads: groups.size } } as const
+    if (sent || refused || withdrawn) this.#area.outcome(outcome)
+    else this.#area.stands(outcome)
     if (waiting > 0) this.#later(BATCH_EVERY_MS)
   }
 
@@ -262,10 +265,8 @@ export class CloudThreadIndex {
 /** A page of the account's Threads, for the desk: words or a project narrow it, `before` follows the last page. */
 export type ThreadIndexSearch = Omit<ThreadIndexQuery, "account" | "limit">
 
-/** The desk's reads of the account's Thread index, and the status line beside this Mac's sync. */
-export function declareThreadIndexMethods(methods: MethodTable, index: Pick<CloudThreadIndex, "status"> | undefined,
-  cloud: () => Pick<CloudAccount, "accountId" | "threadIndexPage"> | undefined): void {
-  methods.handle("mako:thread-index-status", (): ThreadIndexStatus => index?.status() ?? { total: 0, waiting: 0, off: "signed-out" })
+/** The desk's reads of the account's Thread index. How this Mac's part of it stands is its sync area's (`syncArea`). */
+export function declareThreadIndexMethods(methods: MethodTable, cloud: () => Pick<CloudAccount, "accountId" | "threadIndexPage"> | undefined): void {
   methods.handle("mako:thread-index-search", async (search: ThreadIndexSearch): Promise<ThreadIndexResults | null> => {
     const account = cloud()
     const id = account?.accountId?.()

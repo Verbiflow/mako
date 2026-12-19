@@ -6,6 +6,7 @@ import { BACKFILL_PROGRESS, BackfillProgressSchema } from "@mako/sessions/record
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import { SYNC_SCOPE_MOST, SYNC_TIERS, longestFailing, type CatalogSyncStatus, type SyncFailure, type SyncScope, type SyncTier } from "@mako/sessions/scoped-uploads"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import { syncArea } from "../base/sync-areas.js"
 import { LogFold } from "../base/log-fold.js"
 import type { MethodTable } from "../base/methods.js"
 import type { PowerReading } from "../base/power.js"
@@ -351,6 +352,7 @@ export class SessionUploads {
     if (text === this.#statusText) return
     this.#statusText = text
     this.#sources.statusChanged?.(status)
+    reportSending(status)
   }
 
   #logFailure(form: "copies" | "originals", failure: SyncFailure): void {
@@ -368,6 +370,20 @@ export class SessionUploads {
     if (!this.#power || now < this.#power.at || now - this.#power.at >= POWER_EVERY_MS) this.#power = { reading: await this.#sources.power(), at: now }
     return this.#power.reading
   }
+}
+
+const sending = syncArea("session-uploads", "Sessions sent to the account")
+
+/** Where this device's sending stands, said to the sync areas' registry (and the log) each time it changes. */
+function reportSending(status: SyncStatus): void {
+  if (status.state === "off") return sending.stands({ op: "send sessions", outcome: "held", reason: status.reason })
+  if (status.state === "starting") return sending.stands({ op: "send sessions", outcome: "pending", reason: "reading", fields: { sessions: status.sessions } })
+  const fields = { sessions: status.sessions, sending: status.sending, stale: status.stale, notSynced: status.notSynced ?? status.failures.length, retrying: status.retrying ?? 0 }
+  const pending = status.stale + status.sending
+  if (status.unreachableSince !== undefined) return sending.stands({ op: "send sessions", outcome: "failed", reason: "account-unreachable", pending, fields })
+  if (status.state === "failing") return sending.stands({ op: "send sessions", outcome: "failed", reason: status.failures[0]?.kind ?? "failed", pending, fields })
+  if (status.state === "paused") return sending.stands({ op: "send sessions", outcome: "held", reason: "power", pending, fields })
+  sending.stands({ op: "send sessions", outcome: status.state === "synced" ? "ok" : "pending", pending, fields })
 }
 
 /** What a person calls each listed Session, by its harness and native ID: its Thread's title, else its own. */

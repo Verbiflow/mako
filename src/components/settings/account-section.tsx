@@ -497,6 +497,7 @@ function keyView(row: CloudSignInRow): RowView {
   if (row.status === "failed") return { detail: row.problem, negative: true }
   if (row.status === "signed-out") return { detail: row.note ?? localWords("Not signed in on this Mac"), signIn: true }
   if (row.status === "offered") return { detail: localWords("Your account has a key for it from another device"), take: true }
+  if (row.elsewhere) return { chip: { tone: "neutral", label: localWords("From another device") }, detail: localWords("Machines use the sign-in another of your devices shared more recently. This one goes if it changes here.") }
   return { chip: SIGN_IN_CHIPS[row.status], detail: [row.label, lasts(row.expiresAt)].filter(Boolean).join(" · ") }
 }
 

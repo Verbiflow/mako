@@ -1,6 +1,8 @@
 import { projectLinks, useProjectLinks } from "./project-links"
 import { projectPathKey } from "@mako/host/contracts/worktree-paths"
-import { useMemo } from "react"
+import { useEffect, useMemo } from "react"
+import { toast } from "sonner"
+import { workspaceName } from "@/lib/format"
 import { threadFolderKey, type FolderMap, type ProjectRow } from "@/lib/thread-folders"
 import { railAcpStore, useRailAcp } from "@/state/acp-state"
 import { selectAcpPresence } from "@/state/acp-presence"
@@ -9,13 +11,20 @@ import { threadsStore, useThreads } from "@/state/thread-store"
 import { useWorktrees, worktreesStore } from "@/state/worktrees"
 import { PROJECT_THREADS, projectListFits } from "@mako/host/contracts/rail-choices"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { createHook } from "@/state/store"
+import { preferenceScope } from "./preference"
+import { learnProjectNames, projectNamesStore, unnamedProject } from "./project-names"
+
+const useProjectNames = createHook(projectNamesStore)
 
 /**
- * Worktree mappings tell us which folder a row belongs to here. There is no shared project ID.
- * A single Thread can move, and several Sessions can move with it. Count it once, and ignore
- * Threads filed in multiple folders. Never match by title, device name or path across desktops.
+ * How a project is known on every device, for the account's pins, hides and places. First by its repository: the
+ * token its portable name makes (`project-names.ts`), the same on every device with a clone of it. Then, for a folder
+ * with no such name, by the Threads filed in it: worktree mappings tell us which folder a row belongs to here, a single
+ * Thread can move and several Sessions can move with it, so each counts once and one filed in several folders is
+ * ignored, and two or more must agree. Never by title, device name or path across desktops.
  */
-export function projectThreads(refs: readonly ProjectRow[], live: readonly ProjectRow[], folderMap: FolderMap) {
+export function projectThreads(refs: readonly ProjectRow[], live: readonly ProjectRow[], folderMap: FolderMap, tokens: ReadonlyMap<string, string> = projectNamesStore.get().tokens) {
   const folders = new Map<string, string>()
   const collect = (row: ProjectRow) => {
     if (!row.threadId) return
@@ -28,7 +37,8 @@ export function projectThreads(refs: readonly ProjectRow[], live: readonly Proje
   live.forEach(collect)
 
   // Only an edit needs candidates. Prefer recent Threads so an old row leaving the list costs less.
-  const evidence = (path: string) => {
+  const byToken = new Map([...tokens].map(([folder, token]) => [token, folder]))
+  const threadEvidence = (path: string) => {
     const starts = new Map<string, number>()
     const remember = (row: ProjectRow) => {
       if (!row.threadId || folders.get(row.threadId) !== path) return
@@ -41,7 +51,10 @@ export function projectThreads(refs: readonly ProjectRow[], live: readonly Proje
     ids.sort((a, b) => starts.get(b)! - starts.get(a)! || a.localeCompare(b))
     return ids.length >= 2 ? ids.slice(0, PROJECT_THREADS).join(".") : undefined
   }
+  const evidence = (path: string) => tokens.get(path) ?? threadEvidence(path)
   const folder = (choice: string) => {
+    const named = byToken.get(choice)
+    if (named) return named
     let match: string | undefined
     const seen = new Set<string>()
     for (const id of new Set(choice.split("."))) {
@@ -75,6 +88,17 @@ export function currentProjects() {
   return projectThreads(threadsStore.get().threads, selectAcpPresence(railAcpStore.get()), linkedFolders(worktreesStore.get().folderMap, projectLinks.get().rows))
 }
 
+/** The folders this device's rows are filed in: each is asked its portable name once (`learnProjectNames`). */
+function rowFolders(refs: readonly ProjectRow[], live: readonly ProjectRow[], folderMap: FolderMap): Set<string> {
+  const folders = new Set<string>()
+  for (const row of [...refs, ...live]) {
+    if ("elsewhere" in row && row.elsewhere) continue
+    const folder = threadFolderKey(row, folderMap)
+    if (folder) folders.add(folder)
+  }
+  return folders
+}
+
 /** Reuse the rail's unfiltered lists. No lookup waits on the host or needs a repository scan. */
 export function useRailProjects() {
   const refs = useThreads((state) => state.threads)
@@ -87,13 +111,15 @@ export function useRailProjects() {
   const slots = usePrefs((prefs) => prefs.railProjectSlots)
   const localPins = usePrefs((prefs) => prefs.pinnedProjects)
   const localHidden = usePrefs((prefs) => prefs.hiddenProjects)
+  const tokens = useProjectNames((state) => state.tokens)
+  useEffect(() => learnProjectNames(rowFolders(refs, live, folderMap)), [refs, live, folderMap])
   return useMemo(() => {
     const pinnedProjects = localPins.map(projectHeading)
     const hiddenProjects = localHidden.map(projectHeading)
     if (!linked.size && !pins.length && !hidden.length && !slots.length) return { folderMap, pinnedProjects, hiddenProjects, slots }
-    const projects = projectThreads(refs, live, folderMap)
+    const projects = projectThreads(refs, live, folderMap, tokens)
     return { folderMap, pinnedProjects: projects.paths(pins, pinnedProjects), hiddenProjects: projects.paths(hidden, hiddenProjects), slots: projects.order(slots) }
-  }, [refs, live, linked, folderMap, pins, hidden, slots, localPins, localHidden])
+  }, [refs, live, linked, folderMap, pins, hidden, slots, localPins, localHidden, tokens])
 }
 
 function chooseProject(path: string, name: "railProjectPins" | "railHiddenProjects", chosen?: boolean) {
@@ -112,9 +138,42 @@ function chooseProject(path: string, name: "railProjectPins" | "railHiddenProjec
   }
   const evidence = projects.evidence(path)
   const next = evidence && [evidence, ...remaining]
-  if (next && projectListFits(next)) setPref(name, next)
-  else setPref(local, [path, ...prefs[local]])
+  if (next && projectListFits(next)) {
+    setPref(name, next)
+    return
+  }
+  setPref(local, [path, ...prefs[local]])
+  // A project whose remote is still being read moves to the account once it is (`promoteLocalChoices`). Otherwise the
+  // person's other devices won't have this choice: say so, and why, rather than let it look like it follows them.
+  if (!evidence && !unnamedProject(path)) return
+  const what = name === "railProjectPins" ? "Pinned" : "Hidden"
+  const why = evidence ? "Your account keeps no more project choices." : "It has no Git remote your other devices know it by."
+  console.warn(`a project choice stays on this device ${JSON.stringify({ choice: name, why })}`)
+  toast(`${what} ${workspaceName(path)} on this device only`, { description: why })
 }
+
+/**
+ * Choices kept on this device only because the project had no name yet (`project-names.ts`) move to the account once
+ * it has one, so they follow the person from then on. Only once this window knows the account's own lists.
+ */
+function promoteLocalChoices(): void {
+  if (!preferenceScope.get().generation) return
+  const { tokens } = projectNamesStore.get()
+  for (const [name, local] of [["railProjectPins", "pinnedProjects"], ["railHiddenProjects", "hiddenProjects"]] as const) {
+    const prefs = prefsStore.get()
+    const moving = prefs[local].filter((key) => tokens.has(projectHeading(key)))
+    if (!moving.length) continue
+    const projects = currentProjects()
+    const held = new Set(prefs[name].map((choice) => projects.folder(choice)))
+    const added = moving.flatMap((key) => (held.has(projectHeading(key)) ? [] : [tokens.get(projectHeading(key))!]))
+    const next = [...added, ...prefs[name]]
+    if (!projectListFits(next)) continue
+    if (added.length) setPref(name, next)
+    setPref(local, prefs[local].filter((key) => !moving.includes(key)))
+  }
+}
+projectNamesStore.subscribe(promoteLocalChoices)
+preferenceScope.subscribe(promoteLocalChoices)
 
 export function togglePinnedProject(path: string) {
   chooseProject(path, "railProjectPins")

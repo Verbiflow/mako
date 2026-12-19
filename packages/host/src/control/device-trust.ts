@@ -1,7 +1,7 @@
 import { signDesktopGit, type DesktopGitScope } from "@mako/protocol/desktop-git"
 import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { DEVICE_MCP_CHECK_PATH, type DeviceMcpCheck } from "@mako/protocol/device-control"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { dirname, join } from "node:path"
 import { z } from "zod"
 import {
@@ -166,6 +166,18 @@ export type TrustOutcome =
   | { run: true; trust: "granted" | "issued" | "unchecked" | "would-refuse" | "free" | "per-call"; cloudTool?: { sender: CloudTool; owner: string; expires: number }; grant?: Grant; refusal?: DeviceTrustRefusal; why?: string }
   | { run: false; refusal: DeviceTrustRefusal; why: string; grant?: Grant }
 
+/**
+ * The correlation id of a signed call: a UUID worked out from its request's nonce, so the line the caller logs as it
+ * signs and the line the device logs as it decides match without the call carrying anything new.
+ */
+export function callCorrelation(carried: CarriedAuth | undefined): string | undefined {
+  const nonce = (carried?.hybrid ?? carried?.auth)?.req.nonce
+  if (!nonce) return undefined
+  const hex = createHash("sha256").update(`device-call:${nonce}`).digest("hex")
+  const variant = (8 | (Number.parseInt(hex[16]!, 16) & 3)).toString(16)
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}
+
 const StateSchema = z.lazy(() => z.object({
   pin: z.object({ seq: z.number(), head: z.string() }).optional(),
   issued: z.array(GrantSchema).default([]),
@@ -175,6 +187,16 @@ const StateSchema = z.lazy(() => z.object({
   denied: z.array(z.object({ key: z.string(), until: z.number(), label: z.string().default(""), why: z.enum(["denied", "revoked"]).default("denied") })).default([]),
   /** Threads and Apexes below full access whose calls act here without asking each, until `until`: the person's "this Thread". */
   allowed: z.array(z.object({ key: z.string(), until: z.number(), label: z.string().default("") })).default([]),
+  /**
+   * The person's own paired devices whose Threads this device grants its usual capabilities without asking for each
+   * Thread (`#standing`): each device that joined the person's list, and every device already on it when a build that
+   * knows this first read the list (`pairedFrom`). Signing in again elsewhere isn't among them.
+   */
+  paired: z.array(z.object({ device: z.string(), since: z.number(), how: z.enum(["paired", "migrated"]) })).default([]),
+  /** Paired devices the person told this one to ask about each Thread again, in Settings › Devices. */
+  unpaired: z.array(z.string()).default([]),
+  /** When this device first allowed the devices already on the list; unset until it has. */
+  pairedFrom: z.number().optional(),
 }))
 type State = z.infer<typeof StateSchema>
 
@@ -309,10 +331,13 @@ export class DeviceTrustHost {
     // Without the account's word, read again at most every few seconds, however many calls ask.
     if (revision === undefined && this.#now() - this.#lastAsked < 2_000) return
     this.#lastAsked = this.#now()
-    void this.refresh().catch((error: Error) => this.#log("device trust wasn't read again", { error: error.message }))
+    void this.refresh().catch(() => undefined)
   }
 
-  /** Reads the account's device trust again, and does what it calls for here; one at a time, the last ask kept. */
+  /**
+   * Reads the account's device trust again, and does what it calls for here; one at a time, the last ask kept. Every
+   * caller during a read shares it, and a failed read is logged here once, not by each caller that waited on it.
+   */
   refresh(): Promise<void> {
     if (this.#refreshing) {
       this.#again = true
@@ -329,6 +354,7 @@ export class DeviceTrustHost {
       } catch (error) {
         // Nothing was learned: what this device verified before stands (`#current`), and it reads again soon.
         this.#unreadSince ??= this.#now()
+        this.#log("device trust wasn't read again", { op: "device-trust", stage: "read", outcome: "failed", error: error instanceof Error ? error.message : String(error), failedReads: this.#failedReads + 1 })
         this.#readSoon()
         throw error
       } finally {
@@ -407,8 +433,40 @@ export class DeviceTrustHost {
       }
       this.#workspace = { account: facts.account, local: facts.device, grants }
     }
+    if (!this.#listProblem && this.#live.get(key.id)?.device === facts.device) this.#followPaired(facts)
     await this.#pairingSteps(key, trust.pairings)
     await this.#save()
+  }
+
+  /**
+   * The person's paired devices, kept in step with the verified list: a device that joined it is allowed here, the
+   * first read after this build allows every device already on it, and a device taken off it goes. Before this,
+   * pairing set up no grants at all, so every call from the person's other device was one enforcement would refuse.
+   */
+  #followPaired(facts: TrustFacts): void {
+    const now = this.#now()
+    const listed = new Set([...this.#live.values()].map((record) => record.device).filter((device) => device !== facts.device))
+    const migrating = this.#state.pairedFrom === undefined
+    const kept = this.#state.paired.filter((each) => listed.has(each.device))
+    const known = new Set(kept.map((each) => each.device))
+    const added: string[] = []
+    for (const device of listed) {
+      if (known.has(device) || this.#state.unpaired.includes(device)) continue
+      kept.push({ device, since: now, how: migrating ? "migrated" : "paired" })
+      added.push(device)
+    }
+    const removed = this.#state.paired.length + added.length - kept.length
+    this.#state.paired = kept
+    this.#state.unpaired = this.#state.unpaired.filter((device) => listed.has(device))
+    this.#state.pairedFrom ??= now
+    if (added.length || removed)
+      this.#log("the person's paired devices act here", { op: "device-trust", outcome: "paired", added: added.join(",") || undefined, removed: removed || undefined, how: migrating ? "migrated" : "paired" })
+  }
+
+  /** Whether a paired device's Thread gets `needs` here without asking: never a harness's sign-ins. */
+  #standing(device: string, needs: DeviceCapability): boolean {
+    return needs !== "sign-ins" && USUAL_CAPS.includes(needs) && this.#state.paired.some((each) => each.device === device) &&
+      !this.#state.unpaired.includes(device) && [...this.#live.values()].some((record) => record.device === device)
   }
 
   #record(facts: TrustFacts, key: DeviceKey): KeyRecord {
@@ -538,7 +596,7 @@ export class DeviceTrustHost {
     this.#failedReads += 1
     this.#readAgain = setTimeout(() => {
       this.#readAgain = undefined
-      void this.refresh().catch((error: Error) => this.#log("device trust wasn't read again", { error: error.message }))
+      void this.refresh().catch(() => undefined)
     }, wait)
     this.#readAgain.unref?.()
   }
@@ -587,6 +645,18 @@ export class DeviceTrustHost {
    */
   async check(call: TrustCheck): Promise<TrustOutcome> {
     const mode = await this.#deps.mode()
+    const outcome = await this.#decide(call, mode)
+    if (outcome.run && outcome.trust === "unchecked") return outcome
+    // One line for each decision, matched on the calling device by its correlation id (`callCorrelation`).
+    this.#log("decided a call from elsewhere", {
+      op: "device-trust", stage: "decide", outcome: outcome.run ? outcome.trust : "refused", refusal: outcome.refusal, mode,
+      via: call.via, action: call.action, needs: call.needs, thread: call.thread, grant: outcome.grant?.id,
+      ...(callCorrelation(call.carried) && { correlationId: callCorrelation(call.carried) }),
+    })
+    return outcome
+  }
+
+  async #decide(call: TrustCheck, mode: ProtectionMode): Promise<TrustOutcome> {
     const desktop = call.via.startsWith("desktop:")
     const skipGrant = mode === "off" && !call.existingOnly && !call.deviceTool
     if (!desktop && skipGrant) return { run: true, trust: "unchecked" }
@@ -645,6 +715,17 @@ export class DeviceTrustHost {
     }
     if (verdict.ok) return { run: true, trust: verdict.grant ? "granted" : "free", ...(verdict.grant && { grant: verdict.grant }) }
     if (call.deviceTool || call.existingOnly) return { run: false, refusal: verdict.refusal, why: verdict.why }
+    // A Thread on one of the person's paired devices: this device signs its grant itself, the first time, in every mode,
+    // so a call is granted and enforcement leaves the person's own devices working. A revoked grant or a no stands.
+    if (desktop && call.needs && issuer?.kind === "device" && (verdict.refusal === "grant-missing" || verdict.refusal === "grant-expired" ||
+        verdict.refusal === "capability-missing") && this.#standing(issuer.device, call.needs)) {
+      const scope = { thread: verdict.thread ?? call.thread, ...(verdict.apex && { apex: verdict.apex }), via: call.via, label: call.label }
+      if (!this.#denied(scope)) {
+        const kept = this.#issuedFor(scope, call.needs)
+        const grant = kept ?? await this.#issue(facts, key, scope, "thread", call.needs, verdict.grant)
+        return { run: true, trust: kept ? "granted" : "issued", grant }
+      }
+    }
     if (mode === "observe") return { run: true, trust: "would-refuse", refusal: verdict.refusal, why: verdict.why, ...(verdict.grant && { grant: verdict.grant }) }
     // No grant that serves (none, one too narrow, one expired or revoked) is the one fault the person can answer.
     // A call they allowed as it is (`approve`) is answered already, and isn't asked about again.
@@ -951,7 +1032,9 @@ export class DeviceTrustHost {
       .sort((left, right) => (left.scope.kind === right.scope.kind ? right.expires - left.expires : left.scope.kind === "thread" ? -1 : 1))[0]
     // None: the target may have just granted it, so the account's grants are read again for the next call.
     if (!grant) this.heard()
-    return carry(await signDeviceCall({ cert: runner.cert, ...(grant && { grant }), req: { device: target, thread: call.thread, ...(call.apex && { apex: call.apex }), action: call.action, digest: call.digest, nonce: newNonce(), at: now } }, runner.signer))
+    const carried = carry(await signDeviceCall({ cert: runner.cert, ...(grant && { grant }), req: { device: target, thread: call.thread, ...(call.apex && { apex: call.apex }), action: call.action, digest: call.digest, nonce: newNonce(), at: now } }, runner.signer))
+    this.#log("signed a call to another device", { op: "device-trust", stage: "sign", target, action: call.action, thread: call.thread, grant: grant?.id ?? "none", correlationId: callCorrelation(carried) })
+    return carried
   }
 
   /** This device's runner and its certificate, an hour at most: hybrid when its key is, as a hybrid key certifies no other. */
@@ -1100,7 +1183,10 @@ export class DeviceTrustHost {
         revoked: revoked.has(grant.id),
         mine: id === facts.device,
       })).sort((left, right) => right.at - left.at)
-      return { id, name: id === facts.device ? facts.name : (named.get(id) ?? record?.name ?? "A device"), listed: !!record, ...(record && { posture: record.posture }), ...(record?.mldsa && { quantum: record.mldsa.posture }), you: id === facts.device, grants: own }
+      const paired = this.#state.paired.find((each) => each.device === id)
+      const standing = id === facts.device || !record ? undefined
+        : paired && !this.#state.unpaired.includes(id) ? { since: paired.since, how: paired.how } : null
+      return { id, name: id === facts.device ? facts.name : (named.get(id) ?? record?.name ?? "A device"), listed: !!record, ...(record && { posture: record.posture }), ...(record?.mldsa && { quantum: record.mldsa.posture }), you: id === facts.device, grants: own, ...(standing !== undefined && { standing }) }
     }).sort((left, right) => Number(right.you) - Number(left.you) || left.name.localeCompare(right.name))
     const pairings: DevicePairingView[] = []
     if (this.#joining) pairings.push({ id: this.#joining.id, role: "joining", ...(this.#joining.code && { code: this.#joining.code }), ...(this.#joining.by && { by: this.#joining.by }), expires: this.#joining.expires })
@@ -1131,7 +1217,7 @@ export class DeviceTrustHost {
     const error = await this.#act(act).catch((failure: Error) => failure.message).finally(() => {
       if (pairing) this.#pairingActs -= 1
     })
-    if (act.kind !== "answer" && act.kind !== "mode" && act.kind !== "act-always" && act.kind !== "ask-again") await this.refresh().catch(() => undefined)
+    if (act.kind !== "answer" && act.kind !== "mode" && act.kind !== "act-always" && act.kind !== "ask-again" && act.kind !== "paired") await this.refresh().catch(() => undefined)
     return { view: await this.view(), ...(error && { error }) }
   }
 
@@ -1156,6 +1242,14 @@ export class DeviceTrustHost {
     if (act.kind === "ask-again") {
       this.#state.allowed = this.#state.allowed.filter((each) => each.key !== act.key)
       await this.#save()
+      return undefined
+    }
+    if (act.kind === "paired") {
+      if (![...this.#live.values()].some((record) => record.device === act.device)) return "That device isn't on your device list."
+      this.#state.unpaired = act.on ? this.#state.unpaired.filter((device) => device !== act.device) : [...new Set([...this.#state.unpaired, act.device])]
+      if (act.on && !this.#state.paired.some((each) => each.device === act.device)) this.#state.paired.push({ device: act.device, since: this.#now(), how: "paired" })
+      await this.#save()
+      this.#log("a paired device's Threads", { op: "device-trust", device: act.device, outcome: act.on ? "allowed" : "ask-each" })
       return undefined
     }
     const facts = await this.#deps.account.facts()

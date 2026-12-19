@@ -4,6 +4,7 @@ import type { AgentsDiagnostics } from "@mako/host/contracts/agents"
 import type { NativeRoutingReading } from "@mako/host/contracts/native-routing"
 import type { SessionReaderHistory } from "@mako/host/contracts/session-reader"
 import type { SyncReadings } from "@mako/host/contracts/sync-readings"
+import type { SyncAreasReading } from "@mako/host/contracts/sync-areas"
 import type { MakoFootprint } from "@mako/host/contracts/mako-footprint"
 import type { ContinueReading } from "@mako/host/contracts/cloud-continues"
 import type { UnreadReport } from "@mako/host/contracts/unread-records"
@@ -44,6 +45,11 @@ export const diagnostics = {
   /** How this Mac follows its other devices' work, and how long it takes to arrive. */
   syncReadings(): Promise<SyncReadings> {
     return getMako().syncReadings()
+  },
+
+  /** Each sync area's last outcome, from the host's registry. */
+  syncAreas(): Promise<SyncAreasReading> {
+    return getMako().syncAreas()
   },
 
   /** What Mako's own processes and file watching cost this Mac now. */

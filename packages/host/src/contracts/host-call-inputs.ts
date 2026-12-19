@@ -2820,6 +2820,11 @@ const inputs = {
         z.object({ kind: z.literal("allow-again"), key: z.string() }),
         z.object({ kind: z.literal("act-always"), on: z.boolean() }),
         z.object({ kind: z.literal("ask-again"), key: z.string() }),
+        z.object({
+          kind: z.literal("paired"),
+          device: z.string(),
+          on: z.boolean(),
+        }),
         z.object({ kind: z.literal("refresh") }),
       ]),
     ]),
@@ -5143,7 +5148,7 @@ const inputs = {
     z.tuple([
       sharedInput10(),
       z
-        .union([z.literal("candidate"), z.literal("paired"), z.literal("sync")])
+        .union([z.literal("paired"), z.literal("candidate"), z.literal("sync")])
         .optional(),
     ]),
   "mako:project-sync": () =>
@@ -5688,6 +5693,7 @@ const inputs = {
       }),
     ]),
   "mako:surface-window": () => z.tuple([]),
+  "mako:sync-areas": () => z.tuple([]),
   "mako:sync-read-again": () => z.tuple([z.string(), z.string()]),
   "mako:sync-readings": () => z.tuple([]),
   "mako:sync-status": () => z.tuple([]),
@@ -5834,7 +5840,6 @@ const inputs = {
           .optional(),
       }),
     ]),
-  "mako:thread-index-status": () => z.tuple([]),
   "mako:thread-mark": () =>
     z.tuple([
       z.string(),
@@ -6011,6 +6016,41 @@ const inputs = {
         tool: z.string(),
         code: z.string().optional(),
       }),
+    ]),
+  "mako:trace": () =>
+    z.tuple([
+      z.intersection(
+        z.object({
+          id: z.string().optional(),
+          area: z.string().optional(),
+          since: z.number().optional(),
+          until: z.number().optional(),
+          limit: z.number().optional(),
+        }),
+        z.object({
+          devices: z.union([z.literal("all"), z.literal("here")]).optional(),
+        })
+      ),
+    ]),
+  "mako:trace-lines": () =>
+    z.tuple([
+      z.object({
+        id: z.string().optional(),
+        area: z.string().optional(),
+        since: z.number().optional(),
+        until: z.number().optional(),
+        limit: z.number().optional(),
+      }),
+      z
+        .union([
+          z.boolean(),
+          z.null(),
+          z.string(),
+          z.number(),
+          z.record(z.string(), z.json()),
+          z.array(z.json()),
+        ])
+        .optional(),
     ]),
   "mako:transcript-document": () =>
     z.tuple([
@@ -6798,6 +6838,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:storage-reclaim", "usage"],
   ["mako:store-formats", "threads"],
   ["mako:stream-original", "threads"],
+  ["mako:sync-areas", "application"],
   ["mako:sync-read-again", "conversations"],
   ["mako:sync-readings", "conversations"],
   ["mako:sync-status", "conversations"],
@@ -6845,7 +6886,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:thread-groups", "threads"],
   ["mako:thread-harness-check", "conversations"],
   ["mako:thread-index-search", "conversations"],
-  ["mako:thread-index-status", "conversations"],
   ["mako:thread-mark", "threads"],
   ["mako:thread-marks", "threads"],
   ["mako:thread-move", "conversations"],
@@ -6875,6 +6915,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:threads-act", "conversations"],
   ["mako:threads-move", "conversations"],
   ["mako:tool-told", "conversations"],
+  ["mako:trace", "application"],
+  ["mako:trace-lines", "application"],
   ["mako:transcript-document", "conversations"],
   ["mako:turn-wait", "conversations"],
   ["mako:unopened-conversations", "conversations"],
