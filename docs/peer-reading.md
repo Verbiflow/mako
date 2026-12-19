@@ -379,6 +379,15 @@ old head. The viewer checks its own contiguous span, the exact displacement of a
 most one full page and the current owner cursor. Both ends check that their masking
 rules still match. Normal access and roster checks still apply.
 
+A head page can hold fewer than 80 entries when long messages fill its 192 KiB
+character budget first. The store does its boundary arithmetic with the saved
+head's real entry count, so a short old head, a short new head or both keep the
+certified span. Displaced entries come from the old head and merge into the
+page behind it when they fit, or form a page of their own. Before this, the store
+required both heads to hold exactly 80 entries. A Thread of long answers reset on
+nearly every append: one Thread re-read 381 earlier pages of a 36-page copy,
+about 116 MB in under three hours.
+
 A busy same-device Fin asks for the same evidence. The viewer reads it by its
 own conversation, so the owner checks it like a Thread. Its listing has no display
 revision, so the viewer relies on the store's own check that the new head is
@@ -635,9 +644,6 @@ counts each `resetCause` in its progress line. `resetUnrequested` means no
 prior was requested. `resetViewer` means evidence came back but the viewer
 could not use it. For `resetStore` the viewer supplied evidence to the store
 but the saved span could not be reused, for example after another writer advanced it.
-The store also keeps a certified span only when the old and new head pages each
-hold all 80 entries. A head cut short by the 192 KiB character budget starts a
-fresh copy even with matching evidence, so a Thread of long messages resets.
 
 For `resetUnconfirmed`, join the page to the owner's `owner.read` by
 `correlationId`. Four of the twelve routine owner lines per reader per minute
