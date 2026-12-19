@@ -31,11 +31,9 @@ export const STEPS = [
   [20, "node scripts/test-control-on-demand.mjs"],
   // A host with no window and no project keeps no helper process (no watcher child watching, probing or reading history, no Git helper) and starts no process.
   [150, "node scripts/test-idle-helpers.mjs"],
-  // What a headless host costs before anyone uses it: what this change added to the JavaScript its start loads, its
-  // spawn to /health and the timers its idle loop runs, each within its budget (bench-host-headless.mjs measures them).
+  // What a headless host costs before anyone uses it: the JavaScript its start loads, its spawn to /health and the
+  // timers its idle loop runs, each within its budget (bench-host-headless.mjs measures them).
   [60, "node scripts/check-host-headless.mjs"],
-  // How that check judges one change's growth: 150 KB fails, 149 passes, and many small ones never add up to a failure.
-  [1, "node scripts/test-start-growth.mjs"],
   // How that check counts idle timers, on the windows CI measured: by source, the loop's watch as time worked.
   [1, "node scripts/test-idle-timers.mjs"],
   // A stop removes the host's socket and its own empty runtime folder, never a folder its socket was named in.

@@ -80,11 +80,7 @@ part, code only one use reads loads at that use: OpenCode's client at its first
 catalog read, a video poster's helper at the first video, a locally signed
 Mac's builder in `Updates.start`, the calls to another device (`RemoteControl`)
 with browser and computer use, the recipe guide's text at `recipe_guide`.
-`check:host-headless` fails one change that adds 150 KB or more to what every
-start loads, judged against the commit it started from without building that
-commit (`scripts/lib/start-growth.mjs`): an absolute budget failed again every
-few weeks as ordinary features added a few kilobytes each, while what it is for
-is the one import that puts a package or a domain into every start.
+`check:host-headless` holds what every start loads to its budget.
 `transport/` is how a host is reached: the socket server and the method table, and the wire's client end
 (`connection.ts`, and `service.ts` for where a host lives and how it starts),
 which the desktop imports by file and another host through the entry.
