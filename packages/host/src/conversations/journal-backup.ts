@@ -124,8 +124,11 @@ export function readJournalContent(path: string, conversation: string): JournalC
     if (stored && !stored.success) throw new JournalNotSettled("Its history is kept in an older layout.")
     const page = stored?.data ?? null
     const counted = (table: string) => Number(z.object({ n: z.number() }).parse(database.prepare(`SELECT count(*) AS n FROM ${table}`).get()).n)
-    const base = counted("base_entries")
-    if (base !== (page?.entryRows ?? 0)) throw new JournalNotSettled("Its history is still being written.")
+    // The reader takes exactly the page's rows and nothing past them (`baseRowSteps`): rows written ahead for a page
+    // that isn't the journal's, or past its count, are a close's to tidy and never part of the conversation.
+    const base = page?.entryRows ?? 0
+    const held = Number(z.object({ n: z.number() }).parse(database.prepare("SELECT count(*) AS n FROM base_entries WHERE id < ?").get(base)).n)
+    if (held !== base) throw new JournalNotSettled("Its history is still being written.")
     const blocks = counted("blocks")
     const binding = saved.control?.bindings.find(each => each.id === saved.control?.activeBindingId)
     const { harness, nativeId, cwd, title, settings } = saved.session
@@ -141,9 +144,9 @@ export function readJournalContent(path: string, conversation: string): JournalC
       ...saved.baseSupplied !== undefined && { baseSupplied: saved.baseSupplied },
     }
     function* frames(): Generator<Buffer> {
-      for (const [table, name] of [["base_entries", "base"], ["blocks", "block"]] as const) {
+      for (const [table, name, limit] of [["base_entries", "base", base], ["blocks", "block", blocks]] as const) {
         let index = 0
-        for (const row of database.prepare(`SELECT id, value FROM ${table} ORDER BY id`).iterate()) {
+        for (const row of database.prepare(`SELECT id, value FROM ${table} WHERE id < ? ORDER BY id`).iterate(limit)) {
           const { id, value } = ContentRow.parse(row)
           if (id !== index) throw new JournalNotSettled(`Its ${name} rows skip from ${index - 1} to ${id}.`)
           yield frame(name, index++, value)
@@ -193,16 +196,20 @@ class Chunks {
 function rowsFrom(content: JournalContent, from: number) {
   const whole = createHash("sha256")
   const prefix = createHash("sha256")
+  const tail = createHash("sha256")
   const chunks = new Chunks()
   let bytes = 0
   for (const piece of content.frames()) {
     whole.update(piece)
     const before = Math.max(0, Math.min(piece.length, from - bytes))
     if (before) prefix.update(piece.subarray(0, before))
-    if (before < piece.length) chunks.add(piece.subarray(before))
+    if (before < piece.length) {
+      chunks.add(piece.subarray(before))
+      tail.update(piece.subarray(before))
+    }
     bytes += piece.length
   }
-  return { bytes, sha256: whole.digest("hex"), prefix: from <= bytes ? prefix.digest("hex") : undefined, chunks: chunks.end().chunks }
+  return { bytes, sha256: whole.digest("hex"), prefix: from <= bytes ? prefix.digest("hex") : undefined, tail: tail.digest("hex"), chunks: chunks.end().chunks }
 }
 
 const version = (seq: number, kind: RecordVersion["kind"], size: number, digest: string | null, hashes: readonly string[], at: number): RecordVersion =>
@@ -317,9 +324,19 @@ export async function backUpJournal(input: {
     if (cancelled()) throw new Error("The backup was stopped.")
     await pushUnit(remote, conversation, { key: ROWS, role: "lines", path: null, places: null }, rowsVersions)
     await pushUnit(remote, conversation, { key: HEADER, role: "file", path: null, places: null }, headerVersions)
-    const downloaded = await downloadBackup(remote, conversation)
-    if (!downloaded) throw new Error("The account holds no backup of this journal after sending it.")
-    if (downloaded.rowsSha256 !== rows.sha256 || downloaded.rowsBytes !== rows.bytes || downloaded.headerSha256 !== headerSha)
+    // Read back from the account. An append is read from the versions it added: what precedes them is the prefix the
+    // account answered verified last time, at the same versions, which it never rewrites (`planRecordImport`).
+    const back = await unitVersions(remote, conversation)
+    const rowsHeld = back?.get(ROWS) ?? []
+    const headerHeld = back?.get(HEADER) ?? []
+    if (!rowsHeld.length || !headerHeld.length) throw new Error("The account holds no backup of this journal after sending it.")
+    const headerBack = await unitBytes(remote, headerHeld)
+    const added = appended && known ? rowsHeld.filter(each => each.seq > known.rows.seq) : undefined
+    const rowsBack = added ? await chunkBytes(remote, added.flatMap(versionChunks)) : await unitBytes(remote, rowsHeld)
+    const tailOk = added && rowsHeld.at(-1)?.seq === rowsSeq && added.every(each => each.kind === "append") &&
+      createHash("sha256").update(rowsBack).digest("hex") === rows.tail && rowsBack.length === rows.bytes - (known?.rows.bytes ?? 0)
+    const wholeOk = !added && createHash("sha256").update(rowsBack).digest("hex") === rows.sha256 && rowsBack.length === rows.bytes
+    if (!(tailOk || wholeOk) || createHash("sha256").update(headerBack).digest("hex") !== headerSha)
       throw new Error("The account's backup doesn't match the journal it was sent from.")
     return {
       state: "verified", sent, appended, bytes: rows.bytes,
@@ -367,8 +384,12 @@ async function unitVersions(remote: RecordRemote, conversation: string): Promise
 }
 
 /** A unit's current bytes, each chunk decoded and checked against its hash. */
-async function unitBytes(remote: RecordRemote, versions: readonly RecordVersion[]): Promise<Buffer> {
-  const hashes = currentVersions(versions).flatMap(versionChunks)
+function unitBytes(remote: RecordRemote, versions: readonly RecordVersion[]): Promise<Buffer> {
+  return chunkBytes(remote, currentVersions(versions).flatMap(versionChunks))
+}
+
+/** The chunks named, downloaded in order, each decoded and checked against its hash. */
+async function chunkBytes(remote: RecordRemote, hashes: readonly string[]): Promise<Buffer> {
   const pieces: Buffer[] = []
   for (let at = 0; at < hashes.length;) {
     const asked = hashes.slice(at, at + RECORD_ASK_HASHES)

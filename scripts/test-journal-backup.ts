@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync, statSync, utimesSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { DatabaseSync } from "node:sqlite"
 import { planRecordImport, type PackedChunk, type RecordBundle, type RecordHead, type RecordPushAnswer, type RecordRemote, type RecordUnit } from "@mako/protocol/records"
 import { JOURNAL_RECORDS, JournalNotSettled, backUpJournal, downloadBackup, restoreJournal, type JournalBackupState } from "@mako/host/conversations/journal-backup"
 import { JournalBackups, restoreBeforeUse, runJournalBackupJob } from "@mako/host/conversations/journal-backups"
@@ -33,7 +34,12 @@ class MemoryAccount implements RecordRemote {
     }
     return { taken: pack.length }
   }
-  async readChunks(hashes: string[]) { return hashes.flatMap(hash => this.chunks.get(hash) ?? []) }
+  /** Chunks read back, by count: what a verification downloads. */
+  read = 0
+  async readChunks(hashes: string[]) {
+    this.read += hashes.length
+    return hashes.flatMap(hash => this.chunks.get(hash) ?? [])
+  }
   async push(bundle: RecordBundle): Promise<RecordPushAnswer> {
     const key = (unit: string) => `${bundle.harness}\n${bundle.nativeId}\n${unit}`
     const plan = planRecordImport(bundle, unit => {
@@ -129,18 +135,24 @@ test("a journal goes to the account, is read back, and is sent again only when i
 test("a journal that grew sends only its new rows, as an append", async () => {
   await journalFixture(async (root, conversation, snapshot) => {
     const account = new MemoryAccount()
+    // A history of several chunks, so reading back only what was added is told from reading it all.
+    const small = read(root, conversation)
+    await write(root, { ...small, revision: small.revision + 1, blocks: [...small.blocks, { type: "text", id: "large", text: "x".repeat(300_000) }] }, small)
     const first = await backUp(root, conversation, account)
     assert.ok(first.state === "verified")
+    assert.ok(account.read >= 6, "the first backup is read back whole")
     const before = account.stored
     const previous = read(root, conversation)
     const grown: LiveSnapshot = { ...previous, revision: previous.revision + 1, blocks: [...previous.blocks, { type: "text", id: "later", text: "A later answer, after the backup" }] }
     await write(root, grown, previous)
+    account.read = 0
     const second = await backUp(root, conversation, account, first.backup)
     assert.ok(second.state === "verified")
     assert.equal(second.appended, true)
+    assert.equal(account.read, 2, "read back: the appended rows' one chunk and the header's, not the whole backup")
     assert.ok(second.backup.rows.bytes > first.backup.rows.bytes)
     assert.ok(account.stored - before < 64 * 1024, "only the new rows' chunks went")
-    assert.equal((await downloadBackup(account, conversation))?.header.rows.blocks, snapshot.blocks.length + 1)
+    assert.equal((await downloadBackup(account, conversation))?.header.rows.blocks, snapshot.blocks.length + 2)
   })
 })
 
@@ -240,5 +252,23 @@ test("a conversation whose journal was lost comes back before it's read or conti
     assert.equal(await backups.restore("8b3c6f2e-1d6a-4c55-9f0e-6a2b7c1d9e00"), false)
     assert.equal(asked.length, before)
     await records.stop()
+  })
+})
+
+test("rows written ahead past the journal's history aren't part of it: the journal backs up and restores as it reads", async () => {
+  await journalFixture(async (root, conversation) => {
+    const path = join(root, `${conversation}.sqlite`)
+    const db = new DatabaseSync(path)
+    try {
+      // As a close leaves them for its compaction to tidy (45 of one Mac's 754 journals on 2026-12-18).
+      db.prepare("INSERT INTO base_entries (id, value) VALUES (?, ?)").run(1, JSON.stringify({ type: "text", id: "ahead", text: "not the journal's" }))
+    } finally {
+      db.close()
+    }
+    const account = new MemoryAccount()
+    assert.equal((await backUp(root, conversation, account)).state, "verified")
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(`${path}${suffix}`, { force: true })
+    assert.equal(await restoreJournal({ root, conversation, remote: account }), "restored")
+    assert.deepEqual(read(root, conversation).base?.entries.map(entry => entry.id), ["prior"])
   })
 })
