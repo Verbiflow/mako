@@ -20,6 +20,7 @@ export type IndexAsk =
   | { type: "older"; query: ThreadIndexOlder }
   | { type: "hit"; thread: string }
   | { type: "at-path"; path: string }
+  | { type: "unplaced" }
   | { type: "versions"; prefix: string }
   | { type: "meta"; key: string; value?: string }
   | { type: "count" }
@@ -34,6 +35,7 @@ export interface IndexAnswers {
   older: ThreadIndexPage
   hit: IndexedThread | null
   "at-path": string | null
+  unplaced: [string, string][]
   versions: Record<string, string>
   meta: string | null
   count: number
@@ -63,6 +65,7 @@ export function answer(store: ThreadIndexStore, ask: IndexAsk): IndexValue {
     case "older": return store.older(ask.query)
     case "hit": return store.hit(ask.thread) ?? null
     case "at-path": return store.threadAt(ask.path) ?? null
+    case "unplaced": return store.unplaced()
     case "versions": return Object.fromEntries(store.textVersions(ask.prefix))
     case "meta":
       if (ask.value !== undefined) store.setMeta(ask.key, ask.value)

@@ -134,6 +134,10 @@ try {
   index.start()
   const find = (query: string) => index.search({ query, archived: "include" })
   await until(async () => (await find("ML-DSA")).complete, "the first backfill")
+  // Whole means whole: the backfill is said done only after its last excerpts are written.
+  const written = new DatabaseSync(indexPath, { readOnly: true })
+  assert.equal(Number(written.prepare("SELECT count(*) AS n FROM texts WHERE key LIKE 'journal:%'").get()?.n), 2, "every journal's excerpt, once complete")
+  written.close()
   const has = (answer: ThreadIndexAnswer, thread: string) => answer.hits.some((hit) => hit.thread === thread)
   assert.ok(has(await find("ML-DSA gateway tokens"), oldThread), "a 15-day-old Thread by its name")
   const phrase = await find("Pushed backend work at")
@@ -193,10 +197,23 @@ try {
   index.threadsChanged()
   await until(async () => !has(await find("Answer number 299"), longThread), "the merged Thread to leave")
 
-  // The catalog's row gone, its unplaced session goes too.
-  refs = []
+  // The catalog's row gone, its unplaced session goes too. (A catalog that lists nothing at all isn't trusted to
+  // have lost everything: at a host's start it hasn't listed yet.)
+  const otherRef: ThreadRef = { ...nativeRef, path: "/Users/someone/.claude/projects/p/other.jsonl", nativeId: "other", title: "Tune the parser" }
+  refs = [otherRef]
   index.catalogChanged()
   await until(async () => !has(await find("signing keys"), "session:claude:unplaced"), "the native session to leave")
+
+  // One removed while no host ran goes at the next start's first look at the catalog.
+  refs = [nativeRef, otherRef]
+  index.catalogChanged()
+  await until(async () => has(await find("signing keys"), "session:claude:unplaced"), "the native session back")
+  await index.stop()
+  refs = [otherRef]
+  index = new ThreadIndex(deps)
+  index.start()
+  await until(async () => !has(await find("signing keys"), "session:claude:unplaced") && has(await find("Tune the parser"), "session:claude:other"),
+    "a session removed while no host ran to leave")
   await index.stop()
 
   // The file is the store's alone, and a reopened store reads it as it was left.

@@ -56,8 +56,8 @@ export interface ThreadIndexDeps {
 
 /** Rows of the catalog compared in one turn of the host's loop: about a millisecond of it. */
 const CATALOG_SLICE = 1_000
-/** Rows a message to the index carries. */
-const PATCHES_PER_POST = 500
+/** Rows a message to the index carries: about 25 ms of its thread, the longest a search waits behind a write. */
+const PATCHES_PER_POST = 200
 /** How long after a change the index looks again, so a burst of changes is one look. */
 const SETTLE_MS = 1_500
 /** How often the Thread store is read again when nothing said it changed: a deletion says nothing to this host. */
@@ -148,10 +148,13 @@ export class ThreadIndex {
   /** False until the first backfill of the journals finished: a search says so (`ThreadIndexAnswer.complete`). */
   #complete = false
   #stopped = false
+  #heard = Promise.resolve()
   #catalogRunning = false
   /** Words the account's index was asked lately: one ask each, however many surfaces search them. */
   readonly #cloudAsked = new Set<string>()
   #catalogAgain = false
+  /** Whether a pass has compared the catalog with every unplaced session's row the index holds. */
+  #catalogCompared = false
 
   constructor(deps: ThreadIndexDeps) {
     this.#deps = deps
@@ -219,7 +222,12 @@ export class ThreadIndex {
     const reader = new StoppableWorker(new URL("./thread-index-reader-worker.js", import.meta.url))
     this.#reader = reader
     reader.unref()
-    reader.on("message", (message: ReaderPost) => void this.#heardReader(message))
+    // One post at a time, in order: a backfill's end is heard after its last excerpts are written, and a journal's
+    // Thread after the store reading that placed it.
+    reader.on("message", (message: ReaderPost) => {
+      this.#heard = this.#heard.then(() => this.#heardReader(message))
+        .catch((error: Error) => hostWarn("thread-index", "a reader post wasn't taken", { type: message.type, error: error.message }))
+    })
     reader.once("error", (error) => hostWarn("thread-index", "the index's reader failed", { error: errorMessage({ error }) }))
     return opened
   }
@@ -239,10 +247,10 @@ export class ThreadIndex {
     })
   }
 
-  /** Writes rows a post at a time; each post one line of the log. */
-  async #write(source: string, patches: readonly ThreadIndexPatch[]): Promise<void> {
+  /** Writes rows a post at a time, each made ready (`ready`) just before it goes; each post one line of the log. */
+  async #write(source: string, patches: readonly ThreadIndexPatch[], ready = (patch: ThreadIndexPatch) => patch): Promise<void> {
     for (let at = 0; at < patches.length; at += PATCHES_PER_POST) {
-      const batch = patches.slice(at, at + PATCHES_PER_POST)
+      const batch = patches.slice(at, at + PATCHES_PER_POST).map(ready)
       const began = performance.now()
       const changed = await this.#ask({ type: "upsert", patches: batch }).catch((error: Error) => {
         hostWarn("thread-index", "rows weren't written", { source, rows: batch.length, error: error.message })
@@ -281,8 +289,8 @@ export class ThreadIndex {
     if (message.type === "local") {
       this.#journals = new Map(message.journals)
       this.#paths = new Map(message.paths)
-      const patches = message.patches.map((patch) => ({ ...patch, title: masked(patch.title) }))
-      await this.#write("threads", patches)
+      // Masked a post at a time: a first read's thousands of titles never hold the loop at once.
+      await this.#write("threads", message.patches, (patch) => ({ ...patch, title: masked(patch.title) }))
       // The first reading after a start names every Thread: one deleted while no host ran is gone from it.
       const forget: IndexAsk | undefined = message.first ? { type: "forget-origin", origin: "local", keep: message.patches.map((patch) => patch.thread) }
         : message.gone.length ? { type: "forget", threads: message.gone } : undefined
@@ -290,7 +298,7 @@ export class ThreadIndex {
         const gone = await this.#ask(forget).catch(() => 0)
         if (gone) hostLog("thread-index", "Threads gone from the Thread store forgotten", { gone })
       }
-      hostLog("thread-index", "Thread store read", { changed: patches.length, gone: message.gone.length, journals: message.journals.length, ms: Math.round(message.ms) })
+      hostLog("thread-index", "Thread store read", { changed: message.patches.length, gone: message.gone.length, journals: message.journals.length, ms: Math.round(message.ms) })
       this.#settleLocal()
       return
     }
@@ -409,12 +417,14 @@ export class ThreadIndex {
       const removed = [...this.#catalog.keys()].filter((path) => !present.has(path))
       for (const path of removed) this.#catalog.delete(path)
       if (patches.length) await this.#write("catalog", patches)
-      const orphans = removed.flatMap((path) => this.#paths.has(path) ? [] : [path])
-      if (orphans.length) {
-        const threads = (await Promise.all(orphans.map((path) => this.#ask({ type: "at-path", path }).catch(() => null))))
+      // The first pass after a start compares with the index's own rows: a session removed while no host ran, or before
+      // this pass, is in no map here. A catalog that lists nothing yet isn't taken as one that lost everything.
+      const threads = !this.#catalogCompared && rows.length
+        ? (await this.#ask({ type: "unplaced" }).catch(() => [])).flatMap(([thread, path]) => present.has(path) ? [] : [thread])
+        : (await Promise.all(removed.flatMap((path) => this.#paths.has(path) ? [] : [this.#ask({ type: "at-path", path }).catch(() => null)])))
           .filter((thread): thread is string => thread?.startsWith("session:") ?? false)
-        if (threads.length) await this.#ask({ type: "forget", threads }).catch(() => undefined)
-      }
+      if (rows.length) this.#catalogCompared = true
+      if (threads.length) await this.#ask({ type: "forget", threads }).catch(() => undefined)
     } finally {
       this.#catalogRunning = false
       if (this.#catalogAgain) {

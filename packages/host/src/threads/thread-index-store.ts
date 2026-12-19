@@ -65,6 +65,7 @@ const ValueSchema = z.lazy(() => z.object({ value: z.string() }))
 const VersionSchema = z.lazy(() => z.object({ version: z.string() }))
 const KeyVersionSchema = z.lazy(() => z.object({ key: z.string(), version: z.string() }))
 const ThreadSchema = z.lazy(() => z.object({ thread: z.string() }))
+const UnplacedSchema = z.lazy(() => z.object({ thread: z.string(), path: z.string() }))
 const UserVersionSchema = z.lazy(() => z.object({ user_version: z.number() }))
 
 const COLUMNS = "t.id, t.thread, t.title, t.label, t.folder, t.project, t.device, t.harness, t.parent, t.created, t.activity, t.state, t.archived, t.path, t.conversation, t.origin"
@@ -273,6 +274,12 @@ export class ThreadIndexStore {
   /** The rows a source of `origin` told the index of, by Thread: what a full resync of that source compares against. */
   threadsOf(origin: ThreadIndexOrigin): Set<string> {
     return new Set(this.#sql("SELECT thread FROM threads WHERE origin = ?").all(origin).map((row) => ThreadSchema.parse(row).thread))
+  }
+
+  /** Every unplaced native session's row (`session:`), with its file. */
+  unplaced(): [string, string][] {
+    return this.#sql("SELECT thread, path FROM threads WHERE thread LIKE 'session:%' AND path IS NOT NULL").all()
+      .map((row) => UnplacedSchema.parse(row)).map((row) => [row.thread, row.path])
   }
 
   /** The Thread whose newest session is the native file at `path`. */
