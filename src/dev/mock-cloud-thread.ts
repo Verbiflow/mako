@@ -6,7 +6,8 @@ import { personPromptedAt } from "@mako/host/contracts/worked-at"
 /*
  * A Thread already in the cloud, for the desk's fixtures (`?mock&app=cloud-thread`): its folder is a cloud machine's,
  * so its shells, pull requests and editor go where it runs. `&shell=older`: its machine runs a Mako from before shells
- * there. `&copy=1`: it was moved from this Mac, which keeps a copy of its folder that opens in an editor.
+ * there. `&copy=1`: it was moved from this Mac, which keeps a copy of its folder that opens in an editor. `&peer=1`:
+ * it runs on another of the person's desktops ("Studio") instead, published to the account with its source.
  */
 
 export const CLOUD_THREAD_CONVERSATION = "c10d0c10-0001-4000-8000-00000000c10d"
@@ -17,6 +18,9 @@ export const CLOUD_THREAD_TITLE = "Retry failed charges with backoff"
 const STARTED = Date.now() - 50 * 60_000
 
 const scene = () => ("location" in globalThis ? new URLSearchParams(globalThis.location.search) : new URLSearchParams())
+
+const peer = () => scene().get("peer") === "1"
+const PEER_SOURCE = { account: "mock-account", device: "mock-studio", generation: 1, session: CLOUD_THREAD_SESSION, thread: CLOUD_THREAD_ID, conversation: CLOUD_THREAD_CONVERSATION }
 
 /** Whether the fixture is on. */
 export function cloudThreadScene(): boolean {
@@ -48,7 +52,8 @@ export function cloudThreadSnapshot(): LiveSnapshot {
     threadPath: "/mock/cloud-thread.jsonl",
     threadId: CLOUD_THREAD_ID,
     sessionId: CLOUD_THREAD_SESSION,
-    elsewhere: "a cloud machine",
+    elsewhere: peer() ? "Studio" : "a cloud machine",
+    ...(peer() && { rail: { source: PEER_SOURCE } }),
     base: null,
     permissions: [],
     requests: [request],
@@ -61,8 +66,8 @@ export function cloudThreadSnapshot(): LiveSnapshot {
 }
 
 export function cloudThreadSummary(): LiveSummary {
-  const { session, revision, createdAt, threadPath, threadId, sessionId, requests, elsewhere } = cloudThreadSnapshot()
-  return { session, revision, createdAt, threadPath, threadId, sessionId, elsewhere, threadTitle: CLOUD_THREAD_TITLE, promptedAt: personPromptedAt(requests, undefined) }
+  const { session, revision, createdAt, threadPath, threadId, sessionId, requests, elsewhere, rail } = cloudThreadSnapshot()
+  return { session, revision, createdAt, threadPath, threadId, sessionId, elsewhere, ...(rail && { rail }), threadTitle: CLOUD_THREAD_TITLE, promptedAt: personPromptedAt(requests, undefined) }
 }
 
 /** What the fixture's machine says to a shell asked of it: nothing (it opens one), or that it's from before shells. */

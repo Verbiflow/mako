@@ -111,6 +111,11 @@ listing needs no Git or transfer work. A quiet owner stays asleep. Both desktops
 access and have live keys. Only a signed, unexpired files grant for this Thread serves the read.
 A missing grant skips the work without asking. A shared place, a move, an unpublished journal or a
 project excluded on its owner cannot supply a snapshot.
+A shared place or a checkout a copy can't carry is refused in words of their own (`PEER_COPY_REFUSED`): new
+activity can't change that answer, so the viewer stops asking for that placement. A new placement (another
+folder, branch or generation) is a new entry and is asked again, and a held refusal is asked once more each
+hour in case the owner's registered worktrees changed under the same folder. Every other refusal is asked
+again with the next activity. `test-worktree-copies.ts` checks both.
 
 The optional inner operation `mako:peer-worktree-snapshot-v1` uses the existing signed
 `host.peer-workspace` JSON envelope. Older readers reject the unknown inner operation. No host

@@ -25,6 +25,22 @@ once a second. A desktop owner keeps a read folder's repositories watched (`Kept
 seconds. An owner from before that rescans every repository for each read, half a second or
 more, and a cloud machine's folder is never timed here: both keep ten seconds (`CHANGED_FLOOR_MS`).
 `test-cloud-conversations.ts` streams for a minute and expects six reads.
+The desk's own status waits 120 ms for its files' line counts and sends slower ones in a later push.
+Another device hears no such push, so the owner's answer to a peer waits up to two seconds for them
+(`PEER_COUNT_WAIT_MS`); before, a large change set reached the other desk without its added and
+removed lines. `test-peer-workspace.ts` slows counting past the desk's wait.
+Before it answers, each peer read checks every registered worktree in the folder against its main checkout
+(`verifyReturningWorktree`). Those checks, and each one's two Git lookups, run together, so a project of several
+repositories waits for its slowest check rather than one Git process after another. `test-peer-workspace.ts` slows
+those lookups and expects them to overlap.
+Nothing tells a viewer what changes on the owner with no agent working (the person's editor, a commit in a
+terminal). So while a live peer Thread's Changes or Files panel is on screen in a shown, focused window, the desk
+reads the owner's status again eight seconds after the last read ended (`followPeerWorkspace`, `PEER_REFRESH_MS`,
+mounted by `PeerWorkspaceRefresh` in the stage). Every answer starts the wait over, so a busy agent's own reads leave
+it nothing to ask; a read that changes nothing (a refusal, a read under way) arms nothing; the panel isn't mounted
+while its owner is off; and a cloud Thread's machine tells the desk of its work, so it takes no timer. An idle panel
+asks about seven times a minute, each a kept owner's tens of milliseconds. `test-peer-workspace-refresh.ts` holds the
+pacing and `npm run test:peer-workspace-ui` (`?mock&app=cloud-thread&peer=1`) counts the reads on the desk.
 
 After a checkout is removed, Mako looks up its remembered root from the session folder
 upwards. This keeps a nested repository under its own project. Windows drive paths match

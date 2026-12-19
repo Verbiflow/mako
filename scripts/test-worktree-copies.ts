@@ -6,6 +6,7 @@ import { REQUEST_SKEW_MS } from "@mako/protocol/device-trust"
 import { recentWorktree, worktreeActivity } from "@mako/host/contracts/sync-window"
 import { Git } from "@mako/git"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
+import { PEER_COPY_REFUSED, PEER_WORKSPACE_CHANGED } from "@mako/host/contracts/host-connection"
 import { SharedMovePlaceError } from "@mako/host/threads"
 import { withHostClient } from "@mako/host/base/host-client"
 import type { PeerWorkspaceRead } from "@mako/host/contracts/synced-project"
@@ -109,7 +110,8 @@ try {
   }
   const signed = { source, folder, cwd, channel: snapshotChannel, args: [grant, branch, target.activity, [], "full"] }
   shared = true
-  await assert.rejects(fetch(signed), SharedMovePlaceError)
+  // A shared worktree is refused in words the asking device keeps until the placement changes.
+  await assert.rejects(fetch(signed), { message: PEER_COPY_REFUSED })
   shared = false
   published.sessions.clear()
   await assert.rejects(fetch(signed))
@@ -351,6 +353,30 @@ try {
   await budget.listed([waiting, attempted], true, online)
   assert.equal(order.length, 17)
   budget.close()
+  // A placement the owner refuses for good is asked once, not again with each new activity, until it changes or an
+  // hour passes. A refusal that can pass is asked again with the next activity.
+  const asked: string[] = []
+  let refusal = PEER_COPY_REFUSED
+  const refusing = new WorktreeCopies({
+    folder: join(scratch, "held"), allowed: () => true, now: () => clock,
+    fetch: async request => {
+      asked.push(request.cwd)
+      throw new Error("Remote read failed: " + refusal)
+    },
+  })
+  const ask = (place: string, step: number) =>
+    refusing.listed([{ ...target, cwd: place, activity: clock - 100 + step, expires: clock + 60_000 }], true, online)
+  for (const step of [0, 1, 2]) await ask("shared", step)
+  assert.deepEqual(asked, ["shared"], "new activity doesn't ask a refused placement again")
+  await ask("own", 3)
+  assert.deepEqual(asked, ["shared", "own"], "a new placement is asked")
+  clock += 3_600_000
+  await ask("own", 0)
+  assert.deepEqual(asked, ["shared", "own", "own"], "an hour later it is asked once more")
+  refusal = PEER_WORKSPACE_CHANGED
+  for (const step of [0, 1, 2]) await ask("busy", step)
+  assert.deepEqual(asked.slice(3), ["busy", "busy", "busy"], "a refusal that can pass is asked with each new activity")
+  refusing.close()
   observed("worktree-snapshot", "capture", "refused", "unsupported-checkout")
   observed("worktree-snapshot", "capture", "refused", "changed")
   observed("worktree-copy", "verification", "failed", "incomplete")

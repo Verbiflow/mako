@@ -51,6 +51,7 @@ import { useWorkspaceFocus } from "@/components/stage/workspace-focus-context"
 import { ChildBreadcrumb } from "@/components/stage/child-view"
 import { ThreadOriginCrumb } from "@/components/stage/thread-origin"
 import { SavedWorktree } from "@/components/files/saved-worktree"
+import { PeerWorkspaceRefresh } from "@/components/stage/peer-workspace-refresh"
 import { SideRail } from "@/components/stage/side-rail"
 import { useStageLayoutWatch } from "@/components/stage/use-stage-layout-watch"
 import type { TabStage } from "@/state/stage"
@@ -379,7 +380,8 @@ const CompanionBody = memo(function CompanionBody({
   const draft = useRemoteProjectDraft()
   if (draft && focus.identity === `workspace:${draft.workspace}`)
     return <Blank icon={<LaptopIcon />} title="No checkout selected here" body="Files and changes appear when the Thread starts on its device." />
-  if (!off) return <Render />
+  // A live peer Thread's folder changes there with nothing telling this window: its panels ask again while on screen.
+  if (!off) return <>{focus.peer && focus.ready && (panel === "files" || panel === "changes") && <PeerWorkspaceRefresh />}<Render /></>
   // The same words as the notice over the composer, whose Refresh is the one action. Neither claims the device is off.
   if (why === "sharing")
     return <div data-access-closed className="h-full"><Blank icon={<LockIcon />} title={`${off} isn’t sharing this Thread`} body="Its changes and files show here once it’s shared again." action={refresh} /></div>
