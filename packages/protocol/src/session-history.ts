@@ -24,6 +24,12 @@ export const ArchiveSessionSchema = z.lazy(() => QuietSessionSchema.unwrap().ext
 export type ArchiveSession = z.infer<typeof ArchiveSessionSchema>
 export const HISTORY_DESKTOP_PATH = SESSION_HISTORY_PATH + "/desktop"
 export const HISTORY_DESKTOP_HEADER = "mako-history-desktop"
+/**
+ * On a heads answer: "1" when the device's last full inventory finished, "0" when one stopped partway. A device whose
+ * Session ownership is still under review adds to a finished inventory rather than replacing it. A header, so an
+ * older desktop's strict receipt still parses.
+ */
+export const HISTORY_COMPLETE_HEADER = "mako-history-complete"
 
 /** A device can check only its own backup heads. An empty check reads the current revision. */
 const Owner = z.strictObject({ account: z.string().min(1).max(160), device: z.uuid() })

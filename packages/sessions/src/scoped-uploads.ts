@@ -79,7 +79,11 @@ export const HistoryProgressSchema = z.lazy(() => z.object({
 export type HistoryProgress = z.infer<typeof HistoryProgressSchema>
 
 /** A Session to check the account for (`ScopedUploads.verify`). */
-export const HeldQuerySchema = z.lazy(() => z.object({ harness: z.string().min(1), nativeId: z.string().min(1), beforeMs: z.number().int().positive().optional(), background: z.literal(true).optional(), installed: z.union([z.string(), InstalledReadingSchema]).nullable().optional() }))
+/**
+ * `known`: the stamp a cold check answered last time (`ColdOutcome.stamp`); a Session whose inputs still make that stamp
+ * is answered `unchanged` without being looked at again. A daemon that doesn't know the field ignores it.
+ */
+export const HeldQuerySchema = z.lazy(() => z.object({ harness: z.string().min(1), nativeId: z.string().min(1), beforeMs: z.number().int().positive().optional(), background: z.literal(true).optional(), installed: z.union([z.string(), InstalledReadingSchema]).nullable().optional(), known: z.string().max(64).optional() }))
 export type HeldQuery = z.infer<typeof HeldQuerySchema>
 /** At most this many Sessions in one check. */
 export const HELD_QUERY_MOST = 1_000
@@ -102,7 +106,12 @@ export type HeldVerdict = z.infer<typeof HeldVerdictSchema>
  * `kept`, they stay, `why` saying why. `bytes`: what its captures stored here.
  */
 export const ColdStateSchema = z.enum(["ready", "evicted", "cold", "kept"])
-export const ColdOutcomeSchema = z.lazy(() => z.object({ harness: z.string(), nativeId: z.string(), state: ColdStateSchema, bytes: z.number().nonnegative(), why: z.string().optional() }))
+/**
+ * `stamp`: on a Session kept for a lasting reason, a digest of what that reason was read from (its newest capture, what
+ * the account holds of it, its listing, its activity, the backup owner); a check that sends it back (`HeldQuery.known`)
+ * is answered `unchanged`, kept for the same reason, while it holds. A Session kept for a passing reason has none.
+ */
+export const ColdOutcomeSchema = z.lazy(() => z.object({ harness: z.string(), nativeId: z.string(), state: ColdStateSchema, bytes: z.number().nonnegative(), why: z.string().optional(), stamp: z.string().optional(), unchanged: z.literal(true).optional() }))
 export type ColdOutcome = z.infer<typeof ColdOutcomeSchema>
 
 /**

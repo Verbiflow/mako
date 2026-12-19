@@ -9,7 +9,7 @@ import { finAskWaiting } from "../contracts/children.js"
 import type { FinAsk, NativeAgent } from "../contracts/native-agents.js"
 import type { LifecycleWork } from "../contracts/app-lifecycle.js"
 import type { CheckoutHead } from "../contracts/checkout-heads.js"
-import { projectFolder } from "../contracts/worktree-paths.js"
+import { drivePath, projectFolder } from "../contracts/worktree-paths.js"
 import { coldHistoryRow, internalReviewSession, listedAsThread } from "../contracts/thread-list.js"
 import { nativeStartedAt } from "../contracts/worked-at.js"
 import { leadSession, threadName } from "../contracts/thread-names.js"
@@ -103,6 +103,11 @@ export type ReportSources = {
    * until then, and the source starts reading it, so a later report says it.
    */
   head?(project: string): CheckoutHead | null | undefined
+  /**
+   * A project folder's identity on every device (`ProjectIdentities.peek`), as far as this host has read it: undefined
+   * or null until then (or for one with none), and the source starts reading it, so a later report says it.
+   */
+  identity?(project: string): string | null | undefined
   /**
    * A Thread worktree's origin on GitHub and the branch it pushes to, as far as this host has read them; undefined
    * until then (or for one with neither), and the source starts reading them, so a later report says them.
@@ -267,7 +272,7 @@ export function nextSyncChange(rows: readonly ReportedSession[], now: number, ti
 }
 
 export type ArchiveSource = Pick<ReportedSession, "session" | "thread" | "conversation" | "harness" | "nativeId" | "activityAt" | "generation" | "project" | "threadTitle"> &
-  Pick<ArchiveSession, "parent" | "kind"> & { localFolder?: string; readingPath?: string }
+  Pick<ArchiveSession, "parent" | "kind"> & { localFolder?: string; readingPath?: string; createdAt?: string }
 
 interface PlacedConversation {
   summary: LiveSummary
@@ -434,15 +439,19 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
   }
   // What the rail shows of a row besides its state: the project it's filed under and what that has checked out, the
   // worktree it works in, and the agents it ran in before.
-  const rail = (folder: string | undefined, worktrees: NativeRow["worktrees"], lineage: readonly string[], harness: string): Pick<ReportedSession, "project" | "worktree" | "lineage" | "repository"> => {
+  const rail = (reported: string | undefined, worktrees: NativeRow["worktrees"], lineage: readonly string[], harness: string): Pick<ReportedSession, "project" | "worktree" | "lineage" | "repository"> => {
     const fields: Pick<ReportedSession, "project" | "worktree" | "lineage" | "repository"> = {}
+    // A Windows harness can report its folder in the extended spelling (`\\?\C:\…`): the project is looked up in the
+    // plain one, as Mako recorded its worktrees.
+    const folder = reported && drivePath(reported)
     if (folder) {
       const made = sources.worktree?.(folder)
       const named = made?.project ?? projectFolder(worktrees, folder) ?? folder
       // A conversation's row carries no worktrees, and a worktree made from one since removed names a folder that's gone.
       const project = sources.origin?.(named) ?? named
       const head = sources.head?.(project)
-      fields.project = head ? { folder: project, head: listedHead(head) } : { folder: project }
+      const identity = sources.identity?.(project)
+      fields.project = { folder: project, ...head && { head: listedHead(head) }, ...identity && { identity } }
       if (made) fields.worktree = { branch: made.branch }
       const repository = made && sources.repository?.(folder)
       if (repository) fields.repository = repository

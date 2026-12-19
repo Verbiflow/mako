@@ -51,6 +51,7 @@ import { skills, useSkills } from "@/state/skills"
 import { matchingPeers, usePeerReferences } from "@/state/peer-references"
 import { useThreadTitleLookup } from "@/state/thread-titles"
 import { useThreads } from "@/state/threads"
+import { useThreadIndexSearch } from "@/state/thread-index"
 import { rowThread, useThreadGroups } from "@/state/thread-groups"
 import { useWorktrees } from "@/state/worktrees"
 import { codeOfThread, handleOfThread } from "@/lib/thread-handle"
@@ -96,6 +97,8 @@ const GOAL_WORDS = "goal objective loop until done keep going autonomous"
 const SIDE_WORDS = "btw side question aside ask while running quick"
 const REVIEW_WORDS = "review code-review diff changes branch commit findings bugs"
 /** Harness commands Mako's own rows stand in for. */
+/** Older Threads the @ menu offers from the Thread index, below what the window lists. */
+const INDEXED_MENTIONS = 6
 const MAKO_STANDS_IN = new Set(["goal", "btw", "side", "review", "code-review"])
 
 const COMMAND_ICONS = {
@@ -205,6 +208,8 @@ export function MentionMenu({
     }, 180)
     return () => { current = false; clearTimeout(timer) }
   }, [term, revision, localSessions])
+  // The Thread index reaches what the window doesn't list: a Thread of any age, by its title or what was said in it.
+  const indexed = useThreadIndexSearch(kind === "@" && query.trim().length >= 2 ? query : "", { limit: INDEXED_MENTIONS, archived: "include" })
   const typed = handleCode(query)
   const appView = useComposerAppView()
   const { files } = useWorkspaceFiles(kind === "@")
@@ -318,6 +323,22 @@ export function MentionMenu({
     ]).map(({ item }) => ({ ...item, key: item.value, indices: [] }))
     return rows.length ? [{ label: "Context", rows }] : []
   }, [appView, blockedPull, git, kind, fileMatches, remoteRows, pull, query, titleOf, transcripts, typed])
+
+  const indexGroups = useMemo<Group[]>(() => {
+    if (kind !== "@") return []
+    const shown = new Set(referenceGroups.flatMap((group) => group.rows.map((row) => row.value)))
+    const listed = new Set(transcripts.map(({ ref }) => threadToken(ref.harness, threadReferenceId(ref))))
+    const rows = indexed.hits.flatMap((hit): Row[] => {
+      if (!hit.mention) return []
+      const value = `@${hit.mention}`
+      if (shown.has(value) || listed.has(value)) return []
+      const when = new Date(hit.activityAt).toLocaleDateString()
+      return [{ value, key: value, title: hit.title ?? "Untitled Thread", indices: [],
+        hint: [hit.harness && harnessTitle(hit.harness), hit.folder && workspaceName(hit.folder), when].filter(Boolean).join(" · "),
+        icon: <HarnessIcon harness={hit.harness ?? ""} className="size-3.5" /> }]
+    })
+    return rows.length ? [{ label: "Older Threads", rows }] : []
+  }, [indexed, kind, referenceGroups, transcripts])
 
   // `#` names a pull request, any of the repository's, open, closed or merged, or an issue, open or closed.
   const pullSearch = usePullRequestSearch(kind === "#" ? query : null)
@@ -483,9 +504,9 @@ export function MentionMenu({
   }, [commands, commandsHarness, kind, leading, query])
 
   const groups = useMemo(
-    () => (capabilities ? [...makoGroup, ...commandGroup, ...capabilityGroups] : kind === "#" ? pullGroups : [...finGroups, ...apexGroups, ...referenceGroups,
+    () => (capabilities ? [...makoGroup, ...commandGroup, ...capabilityGroups] : kind === "#" ? pullGroups : [...finGroups, ...apexGroups, ...referenceGroups, ...indexGroups,
       ...saved?.term === term && saved.revision === revision && saved.rows.length ? [{ label: "Saved Cloud copies", rows: saved.rows }] : []]),
-    [capabilities, kind, makoGroup, commandGroup, capabilityGroups, pullGroups, finGroups, apexGroups, referenceGroups, saved, term, revision]
+    [capabilities, kind, makoGroup, commandGroup, capabilityGroups, pullGroups, finGroups, apexGroups, referenceGroups, indexGroups, saved, term, revision]
   )
   const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups])
 

@@ -1,6 +1,8 @@
 import type { PinTarget } from "@/lib/frozen-pins"
 import { suggestionTurn, type PromptSuggestion } from "@mako/host/contracts/prompt-suggestions"
 import { mockModelTrace } from "./mock-model-trace"
+import { mockIndexOlder, mockIndexOpen, mockIndexSearch } from "./mock-thread-index"
+import type { ThreadIndexOlder, ThreadIndexQuery } from "@mako/host/contracts/thread-index"
 import type { ProposalKind } from "@mako/host/contracts/config-proposals"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import { getMako } from "@/lib/bridge"
@@ -131,6 +133,7 @@ import { mockCheckpointChange, mockCheckpointSettings, mockCloudCheckpoints, moc
 import { openAsk } from "@mako/host/contracts/children"
 import { PORT_QUESTION, WAKE_QUESTIONS, WAKE_QUESTIONS_TITLE } from "./mock-questions"
 import type { LiveInputQuestion } from "@mako/host/contracts/live-questions"
+import { PROJECT_IDENTITY_SCENE, SIMULATOR_ELSEWHERE, projectIdentityRefs, sceneIdentity } from "./mock-project-identity"
 import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, apexThreadSpend, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
 /** What the mock host suggests after the cloud Thread's turn (`?app=cloud-thread&prompt-suggestion`). */
@@ -653,6 +656,21 @@ export function installMockBridge() {
       snapshot.elsewhere = summary.elsewhere = "build-box"
       const folder = new URLSearchParams(window.location.search).has("shared") ? "/Users/you/api" : "/home/example/store"
       snapshot.rail = summary.rail = { source, project: { folder }, worktree: { branch: "payments" } }
+    }
+    liveSnapshots.set(snapshot.session.id, snapshot)
+    acpSessions.set(snapshot.session.id, snapshot.session)
+    boot.live.push(summary)
+  }
+  // `?app=project-identity`: another device lists a Thread from its own checkout of the scene's project.
+  if (scene === PROJECT_IDENTITY_SCENE) {
+    const snapshot = cloudThreadSnapshot()
+    const summary = cloudThreadSummary()
+    if (summary.threadId && summary.sessionId) {
+      const source = { account: "u1", device: MOCK_MACHINES.online, generation: 1, conversation: summary.session.id, thread: summary.threadId, session: summary.sessionId }
+      snapshot.session.cwd = summary.session.cwd = `${SIMULATOR_ELSEWHERE}\\feat-measured-contact`
+      snapshot.session.title = summary.session.title = summary.threadTitle = "Validate the measured contact trials"
+      snapshot.elsewhere = summary.elsewhere = "Studio PC"
+      snapshot.rail = summary.rail = { source, project: { folder: SIMULATOR_ELSEWHERE, identity: "github.com/acme/simulator" } }
     }
     liveSnapshots.set(snapshot.session.id, snapshot)
     acpSessions.set(snapshot.session.id, snapshot.session)
@@ -1312,6 +1330,11 @@ export function installMockBridge() {
     },
     importThreadTitles: async () => [],
     worktrees: async () => listedWorktrees(),
+    // As the host reads them (`ProjectIdentities`): the scene's own, else a repository named for its folder, as `folderRemote` says.
+    projectIdentities: async (folders: string[]) => Object.fromEntries(folders.map((folder) => {
+      const named = sceneIdentity(folder)
+      return [folder, named !== undefined ? named : new URLSearchParams(globalThis.location?.search).get("remote") === "none" ? null : `github.com/acme/${folder.split("/").filter(Boolean).at(-1)?.toLowerCase() ?? "shop"}`]
+    })),
     chatFolders: async () => ({ root: "/Users/you/Mako/Chats", projects: [] }),
     makeChatProject: async ({ to }: { folder: string; to: string }) => ({ path: to.replace(/^~\//, "/Users/you/") }),
     checkoutHeads: async (folders: string[]) =>
@@ -2216,7 +2239,7 @@ export function installMockBridge() {
     },
     threads: async () => {
       const fixture = mockThreads()
-      const threads = scene === "rail" ? fixture.threads.map(railRef) : [...keptThreads(), ...(scene === "busy" ? busyRefs() : []), ...(scene === "apex" && !remoteApex ? [...apexRefs(), ...benchScene.refs] : []), ...(scene === "automations" ? automationRefs() : []), ...fixture.threads]
+      const threads = scene === "rail" ? fixture.threads.map(railRef) : [...keptThreads(), ...(scene === "busy" ? busyRefs() : []), ...(scene === "apex" && !remoteApex ? [...apexRefs(), ...benchScene.refs] : []), ...(scene === "automations" ? automationRefs() : []), ...(scene === PROJECT_IDENTITY_SCENE ? projectIdentityRefs() : fixture.threads)]
       if (scene === "rail" && !railRunsSent) {
         railRunsSent = true
         setTimeout(() => {
@@ -3914,6 +3937,9 @@ export function installMockBridge() {
       acpSessions.delete(id)
     },
     threadRun: async () => null,
+    threadIndexSearch: async (query: ThreadIndexQuery) => mockIndexSearch(mockThreads().threads.map(withThreadId), query),
+    threadIndexOlder: async (query: ThreadIndexOlder) => mockIndexOlder(query),
+    threadIndexOpen: async (thread: string) => mockIndexOpen(mockThreads().threads.map(withThreadId), thread),
     harnessTuning: async (harness: string, _cwd?: string, force?: boolean) => {
       // The new account's models take a discovery to list, a few seconds on a real host.
       if (force && Date.now() - (accountSwitchedAt.get(harness) ?? 0) < 5_000) await new Promise((resolve) => setTimeout(resolve, 2_500))
@@ -4090,10 +4116,13 @@ export function installMockBridge() {
         { area: "session-uploads", label: "Sessions sent to the account", state: "pending" as const, lastOkAt: Date.now() - 2 * 60_000, lastAt: Date.now() - 5_000, last: { op: "send sessions", outcome: "pending" }, pending: 3 },
         { area: "settings-sync", label: "Settings", state: "failing" as const, lastOkAt: Date.now() - 3 * 3_600_000, lastAt: Date.now() - 60_000, last: { op: "push", outcome: "failed", reason: "signed-out" }, failing: { since: Date.now() - 40 * 60_000, count: 4, reason: "signed-out", error: "The account answered 401" } },
         { area: "thread-list", label: "The account's list of Threads", state: "ok" as const, lastOkAt: Date.now() - 20_000, lastAt: Date.now() - 20_000, facts: { seq: 4182 } },
+        { area: "thread-index", label: "This Mac's Threads in the account", state: "pending" as const, lastOkAt: Date.now() - 30_000, lastAt: Date.now() - 30_000, last: { op: "publish", outcome: "pending" }, pending: 4786, said: "In the account: 1,204 of 5,990 Threads, 4,786 waiting" },
         { area: "cold-storage", label: "Cold storage", state: "held" as const, lastOkAt: Date.now() - 26 * 3_600_000, lastAt: Date.now() - 600_000, last: { op: "keep threads", outcome: "held", reason: "power" }, held: { reason: "power", since: Date.now() - 15 * 60_000 } },
       ],
     }),
     trace: async () => ({ lines: [], devices: [{ name: "here", outcome: "read" as const, lines: 0 }], truncated: false }),
+    // The mock has no account's Thread index: Search shows other devices' Threads through `cloudHistory` instead.
+    accountThreadIndex: async () => null,
     continueReadings: async () => mockContinues.readings(),
     fileEventsService: async () => mockFileEvents,
     // `?versions` shows the first prompt of a conversation as edited once: its fork holds the second version.

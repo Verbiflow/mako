@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import * as migrationForms from "../dist/live-form.js"
 import { BorrowPushSchema } from "../dist/borrow.js"
-import { SESSION_ORDER_VERSION, ADVERTISE_LINK_VERSION, LEND_LINK_VERSION, QUIET_PROJECT_LINK_VERSION, QUIET_OTHERS_LINK_VERSION, EPHEMERAL_LIVE_VERSION, PASSING_THREAD_VERSION, THREAD_MARKS_VERSION, TREE_NOTICES_LINK_VERSION, APEX_LISTED_VERSION, PROJECTLESS_BORROWER_LINK_VERSION, GRANTS_PUSH_LINK_VERSION, APEX_DESCRIPTION_VERSION, APEX_MAIL_LINK_VERSION, APEX_TREE_MOVE_LINK_VERSION, APEX_CLOUD_CONTROL_LINK_VERSION, DEVICE_CONTROL_LINK_VERSION, LOST_TURN_LINK_VERSION, DISPLAY_REVISION_VERSION, lendableAt, pushableAt, LINK_VERSION, PROTOCOL_VERSION, SUPPORTED_VERSIONS, negotiate, decodeRuntimeFrame, encodeRuntimeFrame, WireError, serveRuntime } from "../dist/index.js"
+import { SESSION_ORDER_VERSION, ADVERTISE_LINK_VERSION, LEND_LINK_VERSION, QUIET_PROJECT_LINK_VERSION, QUIET_OTHERS_LINK_VERSION, EPHEMERAL_LIVE_VERSION, PASSING_THREAD_VERSION, THREAD_MARKS_VERSION, TREE_NOTICES_LINK_VERSION, APEX_LISTED_VERSION, PROJECTLESS_BORROWER_LINK_VERSION, GRANTS_PUSH_LINK_VERSION, APEX_DESCRIPTION_VERSION, APEX_MAIL_LINK_VERSION, APEX_TREE_MOVE_LINK_VERSION, APEX_CLOUD_CONTROL_LINK_VERSION, DEVICE_CONTROL_LINK_VERSION, LOST_TURN_LINK_VERSION, DISPLAY_REVISION_VERSION, PROJECT_IDENTITY_VERSION, lendableAt, pushableAt, LINK_VERSION, PROTOCOL_VERSION, SUPPORTED_VERSIONS, negotiate, decodeRuntimeFrame, encodeRuntimeFrame, WireError, serveRuntime } from "../dist/index.js"
 import { ReportedSessionSchema, ListedSessionSchema, LISTED_PLAN_CHARS, newerApex, rowsForLink, sameListed } from "../dist/thread-listing.js"
 import { createFakeGateway } from "../dist/fake-gateway.js"
 describe("Session order and borrowing version migration", () => {
@@ -27,10 +27,21 @@ describe("Session order and borrowing version migration", () => {
     assert.equal(DEVICE_CONTROL_LINK_VERSION, 38)
     assert.equal(LOST_TURN_LINK_VERSION, 39)
     assert.equal(DISPLAY_REVISION_VERSION, 42)
-    assert.equal(LINK_VERSION, 42)
+    assert.equal(PROJECT_IDENTITY_VERSION, 43)
+    assert.equal(LINK_VERSION, 43)
     assert.equal(PROTOCOL_VERSION, 1)
     assert.equal(SUPPORTED_VERSIONS.min, 1)
-    for (const maximum of [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42]) assert.equal(negotiate(SUPPORTED_VERSIONS, { min: 1, max: maximum }), maximum)
+    for (const maximum of [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43]) assert.equal(negotiate(SUPPORTED_VERSIONS, { min: 1, max: maximum }), maximum)
+  })
+  test("a project's identity reaches only a link that knows it, and the row stands without it on one that doesn't", () => {
+    const named = { ...row, project: { folder: "/Users/someone/shop", identity: "github.com/acme/shop" } }
+    for (const version of [12, 41, 42, 43]) {
+      const listed = rowsForLink([named], version)
+      const sent = decodeRuntimeFrame(encodeRuntimeFrame({ type: "sessions", report: { listed, gone: [] } }))
+      assert.equal(sent.report.listed[0].project?.identity, version >= PROJECT_IDENTITY_VERSION ? "github.com/acme/shop" : undefined)
+      assert.equal(sent.report.listed[0].project?.folder, "/Users/someone/shop")
+    }
+    assert.equal(sameListed(named, { ...named, project: { folder: "/Users/someone/shop" } }), false, "a row that learns its identity is listed again")
   })
   test("a journal revision changes the listing at the same activity time only on a supporting link", () => {
     const edited = { ...row, displayRevision: 7 }

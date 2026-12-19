@@ -27,6 +27,8 @@ export type SyncAreaReading = {
   held?: { reason: string; since: number }
   /** A few numbers it chose to show: rows sent, bytes, devices. */
   facts?: Record<string, number | string | boolean>
+  /** Where it stands in its own words, said in place of "up to date" or "working": "In the account: 40 of 52 Threads". */
+  said?: string
 }
 
 export type SyncAreasReading = { at: number; areas: SyncAreaReading[] }
@@ -44,5 +46,7 @@ export function describeSyncArea(area: SyncAreaReading, now: number): string {
   }
   if (area.state === "held" && area.held) return [`waiting on ${area.held.reason} for ${span(now - area.held.since)}`, last, pending].filter(Boolean).join(" · ")
   if (area.state === "idle") return "nothing reported since Mako started"
+  // An area's own line says what waits itself.
+  if (area.said) return [area.said, last].join(" · ")
   return [area.state === "pending" ? "working" : "up to date", last, pending].filter(Boolean).join(" · ")
 }

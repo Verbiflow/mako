@@ -139,13 +139,23 @@ area.stands({ op: "send", outcome: "pending", pending: queue.length })          
 area.heard({ seq })                                                             // a stream's frame: recorded, no line
 ```
 
+An outcome can carry `said`: where the area stands in its own words, which Diagnostics shows in place of "up to date"
+or "working". It never goes in the log line.
+
 A success clears the failure. A `skipped` doesn't, because a pass with nothing to do doesn't mean the last fault went
 away. The areas wired so far:
 
 | Area | Label | Reports |
 | --- | --- | --- |
-| `session-uploads` | Sessions sent to the account | Each change of the sending status: held (signed out, no cloud, power), pending with what waits, ok, failed with the first failure's kind or `account-unreachable`. |
+| `session-uploads` | Sessions sent to the account | Each change of the sending status: held (signed out, no cloud, power), pending with what waits, ok, failed with the first failure's kind or `account-unreachable`. Facts count the Sessions held back for having no owner here (`unowned`, `fin`); each is a `hold session` line once. |
+| `journal-backups` | Conversation journals backed up to the account | Each pass: ok, pending with the journals behind or never backed up, held when nothing may go (`not-enrolled`, signed out), failed while a journal fails. Each restore and each failing journal is its own line with its `conversation`. |
+| `cold-records` | Quiet Sessions' records moved to the account | The check while a round runs (pending, a line when it starts or rests), each round's end with the Sessions kept counted by reason, and held while the account can't take records. Each kept Session whose reason changed, and each Thread whose records went, is a line with its `thread`. |
 | `thread-list` | The account's list of Threads | Each event heard (no line); each gap in the stream, which reads the list whole again. |
+| `history-inventory` | Older Threads listed in the account | Each publication of this device's history inventory: rows, sent, withdrawn, held, missing (each missing row waits for its reading copy), revision. A refusal fails with its error; a gateway without the route holds. |
+| `thread-index` | This Mac's Threads in the account | Each batch sent to the account's Thread index: sent, refused, withdrawn, held, threads. Its line in Diagnostics reads "In the account: X of Y Threads, Z waiting" (`said`). Held while signed out or before the account's service has the index. |
+| `rules-sync` | Your rules and lessons | Each look: why it ran, what it sent, took and adopted, the folders that stay here, edits pending; held while signed out. |
+| `skills-sync` | Your skills | Each look: why it ran, and the skills it uploaded, wrote, removed and kept here. |
+| `mcp-sync` | Your MCP servers | Each look of Mako's list: what changed here and in the account, or the reason it stopped. The older list's retirement writes its own line. |
 | `worktree-retirement` | Quiet worktrees saved and removed | After each hourly pass: live, retired, restorable, retired now, blocked, deferred and bytes reclaimed, with the commonest blocker's slug as the reason. Each retirement and each restore is its own `traceOp` line (`retire worktree`, `restore worktree`) with the Thread, checkpoint bytes, bytes freed and what was left out. |
 
 An area added by its own work registers here the same way and adds a row to this table.

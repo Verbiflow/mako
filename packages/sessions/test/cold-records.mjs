@@ -14,6 +14,8 @@ import { inSlices } from "../dist/slices.js"
 import { SessionCatalog } from "../dist/catalog.js"
 import { ClaudeProvider } from "../dist/providers/claude.js"
 import { NativeStores } from "../dist/read-only-sqlite.js"
+import { ColdOutcomeSchema, HeldQuerySchema } from "../dist/scoped-uploads.js"
+import { z } from "zod"
 
 /** Both destinations run through the normal pushes. The fixture never seeds upload or capture marks. */
 const base = "https://gw.test/v1/devices/d-1/originals"
@@ -159,6 +161,11 @@ test("retirement verifies both destinations and restores by exact identity only 
     await catalog.scan()
     for (const n of all) assert.equal(await catalog.hold(file(n)), true)
     assert.equal((await catalog.evictCold(ask(1), true))[0].state, "kept")
+    // Kept for a lasting reason (no backup owner yet): its stamp, sent back, is answered unchanged while it holds.
+    const [unowned] = await catalog.evictCold(ask(1), false)
+    assert.equal(unowned.state, "kept")
+    assert.ok(unowned.stamp, JSON.stringify(unowned))
+    assert.equal((await catalog.evictCold([{ ...ask(1)[0], known: unowned.stamp }], false))[0].unchanged, true)
     connect(catalog)
     await until(async () => {
       const { day } = (await catalog.syncStatus()).tiers
@@ -166,6 +173,8 @@ test("retirement verifies both destinations and restores by exact identity only 
     }, "both destinations")
     const ready = await catalog.evictCold(ask(...all), false)
     assert.ok(ready.every(row => row.state === "ready"), JSON.stringify(ready))
+    const [owned] = await catalog.evictCold([{ ...ask(1)[0], known: unowned.stamp }], false)
+    assert.equal(owned.state, "ready", "a Session whose backup owner came since is looked at again")
     // A second catalog can share a store even when its daemon socket is different.
     const beforeBusy = account.calls.length
     const lock = await takeLock(join(records, "cleanup.lock"))
@@ -655,4 +664,18 @@ test("one indivisible unit over the write budget stays local without limiting re
     await store.close()
     await rm(home, { recursive: true, force: true })
   }
+})
+
+test("the cold check's stamp crosses builds either way: each side reads what the other sends and drops what it doesn't know", () => {
+  // A host from before stamps asks a daemon from after: no `known`, a full look.
+  assert.equal(HeldQuerySchema.parse({ harness: "codex", nativeId: "n-1", beforeMs: 1 }).known, undefined)
+  // A daemon from before answers a host from after: no `stamp`, so the host never sends one back.
+  assert.equal(ColdOutcomeSchema.parse({ harness: "codex", nativeId: "n-1", state: "kept", bytes: 0, why: "Waiting." }).stamp, undefined)
+  // Each side's schema from before reads the new frames, dropping the fields it doesn't know.
+  const before = {
+    query: z.object({ harness: z.string().min(1), nativeId: z.string().min(1), beforeMs: z.number().int().positive().optional() }),
+    outcome: z.object({ harness: z.string(), nativeId: z.string(), state: z.enum(["ready", "evicted", "cold", "kept"]), bytes: z.number().nonnegative(), why: z.string().optional() }),
+  }
+  assert.deepEqual(before.query.parse({ harness: "codex", nativeId: "n-1", beforeMs: 1, known: "a".repeat(32) }), { harness: "codex", nativeId: "n-1", beforeMs: 1 })
+  assert.deepEqual(before.outcome.parse({ harness: "codex", nativeId: "n-1", state: "kept", bytes: 0, stamp: "a".repeat(32), unchanged: true }), { harness: "codex", nativeId: "n-1", state: "kept", bytes: 0 })
 })

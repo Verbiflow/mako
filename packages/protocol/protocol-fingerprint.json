@@ -2,9 +2,9 @@
   "link": {
     "versions": {
       "PROTOCOL_VERSION": 1,
-      "LINK_VERSION": 42
+      "LINK_VERSION": 43
     },
-    "sha256": "e0896599ea44eadad73914fbe1e91c773d35a69d93dbb081e14c01339f921316",
+    "sha256": "015fc53d2aeb53169ce95164d337cdad2a21ba5e14e8984bb73f614dba22c6ea",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -13,7 +13,7 @@
       "access-choices:AccessChoicesSchema": "038889624f4f5138",
       "access-choices:AccessChoosingSchema": "5926743918318891",
       "access-choices:AccessHarnessSchema": "9262f8e97b40b4cf",
-      "account-events:AccountEventSchema": "8dd8d995af40579b",
+      "account-events:AccountEventSchema": "872bd6d338c24b7b",
       "account-events:AccountPlaceSchema": "2e84df9a8dad5a89",
       "account-home:AccountHomeAnswerSchema": "6187c04de9673f35",
       "account-home:AccountHomeFilesSchema": "b840addad15d8a0a",
@@ -782,7 +782,7 @@
       "runtime-frames:ACTIVITY_HEARTBEAT_MS": "d55d01d0341ed0ba",
       "runtime-frames:GatewayFrameEnvelopeSchema": "558799fc3d90376e",
       "runtime-frames:LiveFormSchema": "46c58fde83864592",
-      "runtime-frames:RuntimeFrameEnvelopeSchema": "28a85099e5a42def",
+      "runtime-frames:RuntimeFrameEnvelopeSchema": "300dced5dd45d068",
       "runtime-outbox:MAX_EVENT_BYTES": "aa1e50acc912c068",
       "saves:DISK_FULL_BYTES": "510f683005588fb4",
       "saves:DISK_LOW_BYTES": "39f8d58187887b48",
@@ -800,6 +800,7 @@
       "session-history:ArchiveQuerySchema": "65e92882b0b7cbcc",
       "session-history:ArchiveResultsSchema": "310825679a7ec025",
       "session-history:ArchiveSessionSchema": "f1b49babb180a946",
+      "session-history:HISTORY_COMPLETE_HEADER": "8bfd8bf9fcf05a02",
       "session-history:HISTORY_DESKTOP_HEADER": "6671141803969f3f",
       "session-history:HISTORY_DESKTOP_PATH": "f73b93b3953c980b",
       "session-history:HISTORY_DEVICES": "e29c9c180c6279b0",
@@ -902,7 +903,22 @@
       "ssh:SSH_ACK_EVERY_BYTES": "54faea9b3eeffce2",
       "ssh:SSH_CHUNK_BYTES": "0f255ec16482c343",
       "ssh:SSH_WINDOW_BYTES": "50b4b069390c1d79",
-      "thread-listing:ArchivedThreadSchema": "2fd64bc89558fc10",
+      "thread-index:THREAD_INDEX_PATH": "8f7a7d4fd65d507f",
+      "thread-index:THREAD_INDEX_READ_ROWS": "1a6562590ef19d10",
+      "thread-index:THREAD_INDEX_SEARCH_PATH": "41ce3654dffaeb76",
+      "thread-index:THREAD_INDEX_SESSIONS": "b17ef6d19c7a5b1e",
+      "thread-index:THREAD_INDEX_SNIPPET_CHARS": "983bd614bb5afece",
+      "thread-index:THREAD_INDEX_TEXT_CHARS": "ad5f9478d603fe97",
+      "thread-index:THREAD_INDEX_TITLE_CHARS": "27badc983df1780b",
+      "thread-index:THREAD_INDEX_WRITE_ROWS": "b7a56873cd771f2c",
+      "thread-index:ThreadIndexItemSchema": "563c45ad158b5b89",
+      "thread-index:ThreadIndexQuerySchema": "9a048af49503ef0c",
+      "thread-index:ThreadIndexReceiptSchema": "8593175f4198fd41",
+      "thread-index:ThreadIndexResultsSchema": "04aa32578d0e8d97",
+      "thread-index:ThreadIndexRowSchema": "420ee706491145a4",
+      "thread-index:ThreadIndexSessionSchema": "c9d3ca0838ce4cc1",
+      "thread-index:ThreadIndexWriteSchema": "3218da63f25de063",
+      "thread-listing:ArchivedThreadSchema": "cb8e2a3c3c19f04f",
       "thread-listing:LISTED_AFTER": "f5ca38f748a1d6ea",
       "thread-listing:LISTED_ASK_OPTIONS": "e7f6c011776e8db7",
       "thread-listing:LISTED_FINS": "ad57366865126e55",
@@ -917,16 +933,16 @@
       "thread-listing:ListedFinStateSchema": "424648ab3d9f8796",
       "thread-listing:ListedHeadSchema": "c8274298b1c9537d",
       "thread-listing:ListedMoveSchema": "2a35fbe2a123bcfe",
-      "thread-listing:ListedProjectSchema": "1b2f22474327df5a",
-      "thread-listing:ListedSessionSchema": "e08d7a6a5d9cd97a",
+      "thread-listing:ListedProjectSchema": "8dc3c4c312ebf3cd",
+      "thread-listing:ListedSessionSchema": "2716fe9c315533a2",
       "thread-listing:ListedStateSchema": "a082ae33f615209f",
       "thread-listing:ListedWorkStatusSchema": "5aa834c07bedae8b",
       "thread-listing:QuietDeviceSchema": "170a28bcf5c5fe53",
       "thread-listing:QuietWhySchema": "e30a763e3b3a5a0d",
-      "thread-listing:ReportedSessionSchema": "3332fb58a067184e",
+      "thread-listing:ReportedSessionSchema": "6f3d9333dc516189",
       "thread-listing:RunsOnSchema": "44f8f23ce9bc5288",
-      "thread-listing:SessionListingsSchema": "4e612c48c5287608",
-      "thread-listing:SessionsReportSchema": "0638b295b2d29641",
+      "thread-listing:SessionListingsSchema": "493efa37035a2e13",
+      "thread-listing:SessionsReportSchema": "3a312b82ab8971af",
       "thread-taking:ThreadTakingSchema": "bd9c5f1fae468f27",
       "tree-notices:TREE_EDGES_PATH": "e0123e7153404eb3",
       "tree-notices:TREE_EDGE_LEASE_MS": "8961f1920779b168",
@@ -1002,7 +1018,7 @@
       "version:FORKS_VERSION": "4523540f1504cd17",
       "version:GRANTS_PUSH_LINK_VERSION": "c6f3ac57944a5314",
       "version:LEND_LINK_VERSION": "c2356069e9d1e79c",
-      "version:LINK_VERSION": "73475cb40a568e8d",
+      "version:LINK_VERSION": "44cb730c420480a0",
       "version:LISTING_VERSION": "4b227777d4dd1fc6",
       "version:LOST_TURN_LINK_VERSION": "0b918943df0962bc",
       "version:MEDIA_VERSION": "4e07408562bedb8b",
@@ -1012,6 +1028,7 @@
       "version:PASSING_THREAD_VERSION": "59e19706d51d39f6",
       "version:PORTS_VERSION": "7902699be42c8a8e",
       "version:PROJECTLESS_BORROWER_LINK_VERSION": "e29c9c180c6279b0",
+      "version:PROJECT_IDENTITY_VERSION": "44cb730c420480a0",
       "version:PROMPTED_VERSION": "8527a891e2241369",
       "version:PROTOCOL_VERSION": "6b86b273ff34fce1",
       "version:QUIET_OTHERS_LINK_VERSION": "5f9c4ab08cac7457",
@@ -1022,7 +1039,7 @@
       "version:SESSIONS_VERSION": "ef2d127de37b942b",
       "version:SESSION_ORDER_VERSION": "785f3ec7eb32f30b",
       "version:SSH_VERSION": "e629fa6598d73276",
-      "version:SUPPORTED_VERSIONS.max": "73475cb40a568e8d",
+      "version:SUPPORTED_VERSIONS.max": "44cb730c420480a0",
       "version:SUPPORTED_VERSIONS.min": "6b86b273ff34fce1",
       "version:THREAD_MARKS_VERSION": "35135aaa6cc23891",
       "version:TREE_NOTICES_LINK_VERSION": "624b60c58c9d8bfb",
@@ -1051,12 +1068,8 @@
     },
     "compatibleChanges": [
       {
-        "sha256": "106f006b8606403ce6bc3b799af0aa445871fbe739e4ee014155d49b87237f7b",
-        "reason": "Older desktops send the original project rows. Desktops send richer inventory only when the heads response advertises support. The optional desktop query uses a separate HTTP path. scripts/test-archive-history.ts covers both responses and scripts/test-account-threads.ts exercises legacy project publication."
-      },
-      {
-        "sha256": "e0896599ea44eadad73914fbe1e91c773d35a69d93dbb081e14c01339f921316",
-        "reason": "PreferencesAnswerSchema gains an optional rejected record. Every build reads the answer with a non-strict z.object, which drops the field unread and keeps preferences and revision (scripts/test-account-preferences.ts: an answer naming refused edits is read by a build from before the field)"
+        "sha256": "11ee64f0a3805395954f6aae7d2e7fc66a4c0ace4a5f74185f1c0731e921d1a1",
+        "reason": "rules-changed and skills-changed are new account event types: a build before them passes over an event of a type it doesn't know, never refuses it (test-cloud-account.ts, 'an unknown kind is passed over, never refused'), and keeps its ten-minute looks"
       }
     ]
   },
@@ -1270,11 +1283,11 @@
     "versions": {
       "PROTOCOL_VERSION": 37
     },
-    "sha256": "5e29a1d209c46b1493d0843e3f9aaf65b1596f045a993a5f283281412e768f22",
+    "sha256": "be7b2fcdef36b7d83e80a2cbfd7547e03172ae50b9f3d6f7a900c0e9c6c78fce",
     "keys": {
       "daemon-wire:frames.answers.CatalogSyncStatusSchema": "0853f0d7d2475690",
       "daemon-wire:frames.answers.ChildTranscriptsSchema": "f6bc93031e00a15c",
-      "daemon-wire:frames.answers.ColdOutcomeList": "dad071d9b2d9f948",
+      "daemon-wire:frames.answers.ColdOutcomeList": "b4df24fb1bb73f80",
       "daemon-wire:frames.answers.CopyPageSchema": "f8c363d86eea02ca",
       "daemon-wire:frames.answers.EntryOriginalSchema": "4dbcf26f0a1837e0",
       "daemon-wire:frames.answers.EntrySchema": "057eb18c7caa60fc",
@@ -1314,7 +1327,7 @@
       "daemon-wire:frames.ops[7]": "9cddc6a0fc516556",
       "daemon-wire:frames.ops[8]": "dcb452a982945e5e",
       "daemon-wire:frames.ops[9]": "35ff74aeea25311f",
-      "daemon-wire:frames.requests.cold-records": "b84e598f09b73c14",
+      "daemon-wire:frames.requests.cold-records": "b819b4a3de55ea1b",
       "daemon-wire:frames.requests.copies": "5bbcb8c9abbd8970",
       "daemon-wire:frames.requests.copy-page": "c406ffc4f83c9b74",
       "daemon-wire:frames.requests.originals": "5bbcb8c9abbd8970",
@@ -1323,9 +1336,14 @@
       "daemon-wire:frames.requests.send-records": "dfdc52cd607af5d8",
       "daemon-wire:frames.requests.stage-records": "4b4429c2053f6f3b",
       "daemon-wire:frames.requests.sync-scope": "1b1164abbf0cce27",
-      "daemon-wire:frames.requests.verify-held": "7cdbd1638c2db98a"
+      "daemon-wire:frames.requests.verify-held": "41ff8f43291ea1d9"
     },
-    "compatibleChanges": []
+    "compatibleChanges": [
+      {
+        "sha256": "be7b2fcdef36b7d83e80a2cbfd7547e03172ae50b9f3d6f7a900c0e9c6c78fce",
+        "reason": "The cold check's stamp fields (HeldQuery.known, ColdOutcome.stamp and unchanged) are optional, and each side's zod object drops keys it doesn't know; packages/sessions/test/cold-records.mjs, 'the cold check's stamp crosses builds either way', proves both directions."
+      }
+    ]
   },
   "terminal": {
     "versions": {

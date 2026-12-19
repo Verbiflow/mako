@@ -75,8 +75,9 @@ export function projectThreads(refs: readonly ProjectRow[], live: readonly Proje
   }
 }
 
-function linkedFolders(map: FolderMap, linked: ReadonlyMap<string, string>): FolderMap {
-  return linked.size ? Object.assign((path: string) => map(path), { linked }) : map
+/** The rail's map: the worktrees' map, with the rows another device's verified link files here and the folders of one project (`project-names.ts`). */
+function linkedFolders(map: FolderMap, linked: ReadonlyMap<string, string>, same: ReadonlyMap<string, string> = new Map()): FolderMap {
+  return linked.size || same.size ? Object.assign((path: string) => map(path), { ...linked.size && { linked }, ...same.size && { same } }) : map
 }
 
 export function projectHeading(path: string) {
@@ -85,18 +86,23 @@ export function projectHeading(path: string) {
 }
 
 export function currentProjects() {
-  return projectThreads(threadsStore.get().threads, selectAcpPresence(railAcpStore.get()), linkedFolders(worktreesStore.get().folderMap, projectLinks.get().rows))
+  return projectThreads(threadsStore.get().threads, selectAcpPresence(railAcpStore.get()), linkedFolders(worktreesStore.get().folderMap, projectLinks.get().rows, projectNamesStore.get().same))
 }
 
-/** The folders this device's rows are filed in: each is asked its portable name once (`learnProjectNames`). */
-function rowFolders(refs: readonly ProjectRow[], live: readonly ProjectRow[], folderMap: FolderMap): Set<string> {
+/**
+ * The folders the rows are filed in, before folders of one project are one (`learnProjectNames`): this device's, each
+ * asked its identity once, and other devices', with the identity their owners listed.
+ */
+function rowFolders(refs: readonly ProjectRow[], live: readonly ProjectRow[], folderMap: FolderMap): [Set<string>, Map<string, string>] {
   const folders = new Set<string>()
+  const others = new Map<string, string>()
   for (const row of [...refs, ...live]) {
-    if ("elsewhere" in row && row.elsewhere) continue
     const folder = threadFolderKey(row, folderMap)
-    if (folder) folders.add(folder)
+    if (!folder) continue
+    if (!("elsewhere" in row && row.elsewhere)) folders.add(folder)
+    else if (row.projectIdentity && !folderMap.linked?.has(row.key)) others.set(folder, row.projectIdentity)
   }
-  return folders
+  return [folders, others]
 }
 
 /** Reuse the rail's unfiltered lists. No lookup waits on the host or needs a repository scan. */
@@ -105,14 +111,16 @@ export function useRailProjects() {
   const live = useRailAcp(selectAcpPresence)
   const map = useWorktrees((state) => state.folderMap)
   const linked = useProjectLinks(state => state.rows)
-  const folderMap = useMemo(() => linkedFolders(map, linked), [map, linked])
+  const same = useProjectNames((state) => state.same)
+  const filedMap = useMemo(() => linkedFolders(map, linked), [map, linked])
+  const folderMap = useMemo(() => linkedFolders(map, linked, same), [map, linked, same])
   const pins = usePrefs((prefs) => prefs.railProjectPins)
   const hidden = usePrefs((prefs) => prefs.railHiddenProjects)
   const slots = usePrefs((prefs) => prefs.railProjectSlots)
   const localPins = usePrefs((prefs) => prefs.pinnedProjects)
   const localHidden = usePrefs((prefs) => prefs.hiddenProjects)
   const tokens = useProjectNames((state) => state.tokens)
-  useEffect(() => learnProjectNames(rowFolders(refs, live, folderMap)), [refs, live, folderMap])
+  useEffect(() => learnProjectNames(...rowFolders(refs, live, filedMap)), [refs, live, filedMap])
   return useMemo(() => {
     const pinnedProjects = localPins.map(projectHeading)
     const hiddenProjects = localHidden.map(projectHeading)

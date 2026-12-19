@@ -15,7 +15,7 @@ import { publishedWork } from "@mako/host/conversations/fin-window"
 import { declareSessionReview } from "@mako/host/conversations/session-review"
 import { splitThreadId, undoThreadSplits } from "@mako/host/threads/thread-split"
 import { ThreadStore } from "@mako/host/threads/store"
-import { QuietSessions, historyProject } from "@mako/host/conversations/quiet-sessions"
+import { QuietSessions } from "@mako/host/conversations/quiet-sessions"
 import { HistoryHeadsSchema, HistoryWriteSchema, type HistoryHeads, type HistoryWrite } from "@mako/protocol/session-history"
 import { PrincipalIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { Waiting } from "@mako/protocol/attention"
@@ -46,7 +46,7 @@ import type { ExternalThreadActivity } from "@mako/host/contracts/host-events-bo
 import type { CheckoutHead } from "@mako/host/contracts/checkout-heads"
 import { projectFolderOf, worktreeIn } from "@mako/host/contracts/worktree-paths"
 import { WorktreeOrigins } from "@mako/host/threads/worktree-origins"
-import { SessionUploadLooks, SessionUploads, sessionTitles, syncStatusOf, uploadScope, UPLOAD_BATTERY_FLOOR, type UploadLinks } from "@mako/host/conversations/session-uploads"
+import { SessionUploadLooks, SessionUploads, sessionTitles, syncStatusOf, uploadScope, UPLOAD_BATTERY_FLOOR, WITHHELD, type UploadLinks, type Withheld } from "@mako/host/conversations/session-uploads"
 import { describeSending } from "@mako/host/contracts/sync-status"
 import { followHostLog } from "@mako/host/base/host-log"
 import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
@@ -160,22 +160,6 @@ test("a Thread worked in within the week is listed whole, its older Sessions too
   assert.equal(rows.find((row) => row.conversation === "c-3")?.activityAt, new Date(NOW - 60_000).toISOString())
 })
 
-
-test("a repository and subfolder match between devices with different checkout roots", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mako-history-project-"))
-  const origin = { read: async () => ({ url: "https://github.com/example/tools" }) }
-  try {
-    for (const path of ["first", "second/other"]) {
-      const repo = join(root, path)
-      mkdirSync(join(repo, ".git"), { recursive: true })
-      mkdirSync(join(repo, "cli"))
-      assert.equal(await historyProject(origin, join(repo, "cli")), "github.com/example/tools/cli")
-      assert.equal(await historyProject(origin, repo), "github.com/example/tools")
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
 
 test("only quiet Threads enter the history inventory and an archive withdraws the row", async () => {
   const day = 86_400_000
@@ -708,6 +692,27 @@ test("a row in a worktree made from a worktree is filed under the project, live 
   } finally {
     rmSync(folder, { recursive: true, force: true })
   }
+})
+
+test("a Windows row reported in the extended spelling is listed under the project its worktree was made from", () => {
+  const main = "C:\\Users\\someone\\.mako\\projects\\shop"
+  const apex = "C:\\Users\\someone\\.mako\\worktrees\\shop-1\\feat-lab"
+  const fin = "C:\\Users\\someone\\.mako\\worktrees\\feat-lab-2\\feat-review"
+  const base = "0".repeat(40)
+  const made = [
+    { thread: ThreadIdSchema.parse("00000000-0000-4000-8000-000000000201"), path: apex, repoRoot: main.replaceAll("\\", "/"), project: main, branch: "feat/lab", base, createdAt: 0 },
+    { thread: ThreadIdSchema.parse("00000000-0000-4000-8000-000000000202"), path: fin, repoRoot: apex.replaceAll("\\", "/"), project: apex, branch: "feat/review", base, createdAt: 0 },
+  ]
+  const rows = ownedSessions({
+    ...host([summary("c-1", NOW - 1_000, { cwd: `\\\\?\\${apex}` }), summary("c-2", NOW - 2_000, { cwd: `\\\\?\\${fin}` })]),
+    worktree: (at) => {
+      const found = worktreeIn(made, at)
+      return found && { project: projectFolderOf(found, at, made), branch: found.worktree.branch }
+    },
+  })
+  const listed = (conversation: string) => rows.find((each) => each.conversation === conversation)
+  assert.deepEqual([listed("c-1")?.project, listed("c-1")?.worktree], [{ folder: main.replaceAll("\\", "/") }, { branch: "feat/lab" }])
+  assert.deepEqual(listed("c-2")?.project, { folder: main.replaceAll("\\", "/") }, "a Fin's, made from its Apex's: never its Apex's worktree, named for a branch")
 })
 
 test("an Apex's row waits on its Fin's ask that's the person's, saying what it stood at under it, and its own ask goes first", () => {
@@ -1602,6 +1607,16 @@ test("a device's Sessions go up at work first, then each Thread whole, the most 
   assert.equal(uploadScope(rows, plugged, pathOf, NOW).history, "on")
   assert.equal(uploadScope(rows, { onBattery: true, percent: 90, lowPower: false }, pathOf, NOW).history, "paused")
   assert.equal(uploadScope(rows, { ...plugged, lowPower: true }, pathOf, NOW).history, "paused")
+  // With the account's inventory, each Session it doesn't own here is held back and said with why; a Fin of a Thread
+  // older than every tier is said too, as the Codex reviewers a Thread with no recorded owner ran were.
+  const withheld: Withheld = new Map()
+  const owned = uploadScope(rows, plugged, pathOf, NOW, new Map([[uuid(150), [{ harness: "codex", nativeId: "guardian-1" }]]]), undefined,
+    { natives: new Map([["codex\nn-1", rows[0].session], ["codex\nn-6", uuid(999)]]), copies: "copies", originals: "originals", unlisted: [] }, withheld)
+  assert.deepEqual(owned.sessions.map((each) => each.nativeId), ["n-1"])
+  assert.equal(withheld.has("codex\nn-6"), false, "one another Session owns goes with that one")
+  assert.equal(withheld.get("codex\nn-2")?.why, WITHHELD.unowned)
+  assert.deepEqual(withheld.get("codex\nguardian-1"), { thread: uuid(150), why: WITHHELD.fin })
+  assert.equal(withheld.has("codex\nn-1"), false, "an owned Session is never said as held back")
 
   const said: string[] = []
   let links: UploadLinks = { state: "off", reason: "no-cloud" }
@@ -1989,12 +2004,23 @@ test("a look at this device's Sessions that failed waits out its backoff, and sa
   assert.equal(looks, 5, "stopped: no retry runs")
 })
 
-test("an account switch keeps a previous quiet inventory until the owner can be reviewed", async () => {
+test("an account switch keeps a previous quiet inventory until the owner can be reviewed, and still adds this owner's rows", async () => {
+  // Rows reach the inventory only once they're this owner's (`publication`), so adding them is safe under review.
+  // Withdrawing is not: a Session still being reviewed may yet be this owner's.
   const { rows, writes, inventory, cloud } = quietFixture(2)
-  cloud.historyHeads = async () => ({ revision: 5, held: [] })
+  let revision = 5
+  cloud.historyHeads = async () => ({ revision, held: [] })
+  cloud.publishHistory = async (page: HistoryWrite) => {
+    writes.push(HistoryWriteSchema.parse(page))
+    return { revision: ++revision, held: [] }
+  }
   await inventory.update(rows, true)
   await inventory.update([], true)
-  assert.equal(writes.length, 0)
+  assert.deepEqual(writes.map(page => page.withdrawn), [[]], "nothing is withdrawn, even once every row has gone")
+  assert.deepEqual(writes[0]?.rows.map(row => row.session).sort(), rows.map(row => row.session).sort())
+  cloud.historyHeads = async () => ({ revision, held: [], complete: false })
+  await new QuietSessions(() => cloud, async () => "github.com/example/tools", () => NOW).update(rows, true)
+  assert.equal(writes.at(-1)?.withdrawn, undefined, "only an inventory left partway is replaced whole")
 })
 
 test("an account switch keeps signed-out work local and protects prior inventories through restart and stale renewals", async () => {

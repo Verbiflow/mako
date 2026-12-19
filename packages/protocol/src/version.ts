@@ -63,9 +63,12 @@ export const PROTOCOL_VERSION = 1
  * device's cloud checkpoint was taken, as a lost machine's turn goes on (`machine-lost`), when a continue carries one
  * (`LOST_TURN_LINK_VERSION`). 40 adds device operation receipts (`DEVICE_OPERATIONS_LINK_VERSION`). 41 adds a shared MCP call
  * on a paired desktop (`DEVICE_MCP_LINK_VERSION`). 42 carries the display revision of a journal on its
- * Session row (`DISPLAY_REVISION_VERSION`). Every envelope stays at `PROTOCOL_VERSION` on every link version.
+ * Session row (`DISPLAY_REVISION_VERSION`). 43 carries the project's identity on a Session row's project
+ * (`PROJECT_IDENTITY_VERSION`), so every device files it under the same project. Every envelope stays at
+ * `PROTOCOL_VERSION` on every link version.
  */
-export const LINK_VERSION = 42
+export const LINK_VERSION = 43
+export const PROJECT_IDENTITY_VERSION = 43
 export const DISPLAY_REVISION_VERSION = 42
 export const DEVICE_MCP_LINK_VERSION = 41
 

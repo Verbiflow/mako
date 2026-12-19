@@ -459,6 +459,19 @@ const inputs = {
     z.tuple([z.string(), z.string(), z.string(), z.string().optional()]),
   "mako:account-select": () =>
     z.tuple([z.string(), z.union([z.null(), z.string()])]),
+  "mako:account-thread-index": () =>
+    z.tuple([
+      z.object({
+        device: z.string().optional(),
+        parent: z.string().optional(),
+        text: z.string().optional(),
+        since: z.number().optional(),
+        project: z.string().optional(),
+        before: z
+          .object({ activity: z.number(), thread: z.string() })
+          .optional(),
+      }),
+    ]),
   "mako:account-usage": () => z.tuple([z.string(), z.string()]),
   "mako:account-usage-places": () => z.tuple([]),
   "mako:accounts": () => z.tuple([]),
@@ -2799,8 +2812,8 @@ const inputs = {
           kind: z.literal("answer"),
           ask: z.string(),
           answer: z.union([
-            z.literal("apex"),
             z.literal("thread"),
+            z.literal("apex"),
             z.literal("deny"),
             z.literal("always"),
             z.literal("once"),
@@ -3044,7 +3057,7 @@ const inputs = {
   "mako:fork": () =>
     z.tuple([
       z.string(),
-      z.union([z.literal("at"), z.literal("before")]).optional(),
+      z.union([z.literal("before"), z.literal("at")]).optional(),
     ]),
   "mako:git-cancel-generation": () => z.tuple([z.string()]),
   "mako:git-changed-since": () => z.tuple([z.string()]),
@@ -3611,14 +3624,14 @@ const inputs = {
         id: z.string(),
         requestId: z.string(),
         expectedId: z.string(),
-        position: z.union([z.literal("after"), z.literal("before")]).optional(),
+        position: z.union([z.literal("before"), z.literal("after")]).optional(),
       }),
     ]),
   "mako:live-rewind-preview": () =>
     z.tuple([
       z.string(),
       z.string(),
-      z.union([z.literal("after"), z.literal("before")]).optional(),
+      z.union([z.literal("before"), z.literal("after")]).optional(),
     ]),
   "mako:live-rewind-recover": () => z.tuple([]),
   "mako:live-side-question": () =>
@@ -3741,8 +3754,8 @@ const inputs = {
           .optional(),
         parent: z
           .object({
-            op: z.string(),
             parent: z.string(),
+            op: z.string(),
             name: z.string(),
             role: z.union([
               z.literal("lead"),
@@ -4260,7 +4273,7 @@ const inputs = {
         ]),
         name: z.string().optional(),
         scope: z
-          .union([z.literal("thread"), z.literal("project"), z.literal("you")])
+          .union([z.literal("project"), z.literal("thread"), z.literal("you")])
           .optional(),
         command: z.string().optional(),
         args: z.array(z.string()).optional(),
@@ -5136,6 +5149,7 @@ const inputs = {
         roots: z.array(z.object({ device: z.string(), folder: z.string() })),
       }),
     ]),
+  "mako:project-identities": () => z.tuple([z.array(z.string())]),
   "mako:project-image": () => z.tuple([z.string()]),
   "mako:project-link": () => z.tuple([sharedInput10(), z.string()]),
   "mako:project-settings": () => z.tuple([z.string()]),
@@ -5179,8 +5193,8 @@ const inputs = {
       z.object({
         name: z.string(),
         scope: z.union([
-          z.literal("thread"),
           z.literal("project"),
+          z.literal("thread"),
           z.literal("personal"),
         ]),
         thread: z.string().optional(),
@@ -5199,8 +5213,8 @@ const inputs = {
       z.object({
         name: z.string(),
         scope: z.union([
-          z.literal("thread"),
           z.literal("project"),
+          z.literal("thread"),
           z.literal("personal"),
         ]),
         value: z.string(),
@@ -5610,7 +5624,7 @@ const inputs = {
         ]),
         name: z.string().optional(),
         scope: z
-          .union([z.literal("thread"), z.literal("project"), z.literal("you")])
+          .union([z.literal("project"), z.literal("thread"), z.literal("you")])
           .optional(),
         description: z.string().optional(),
         body: z.string().optional(),
@@ -5827,6 +5841,25 @@ const inputs = {
   "mako:thread-follow": () => z.tuple([z.string(), z.number()]),
   "mako:thread-groups": () => z.tuple([]),
   "mako:thread-harness-check": () => z.tuple([z.string()]),
+  "mako:thread-index-older": () =>
+    z.tuple([
+      z.object({
+        before: z.number(),
+        limit: z.number().optional(),
+        offset: z.number().optional(),
+      }),
+    ]),
+  "mako:thread-index-open": () => z.tuple([z.string()]),
+  "mako:thread-index-search": () =>
+    z.tuple([
+      z.object({
+        query: z.string(),
+        limit: z.number().optional(),
+        offset: z.number().optional(),
+        archived: z.union([z.literal("only"), z.literal("include")]).optional(),
+        topLevel: z.boolean().optional(),
+      }),
+    ]),
   "mako:thread-mark": () =>
     z.tuple([
       z.string(),
@@ -6151,8 +6184,8 @@ const inputs = {
       z.object({
         name: z.string(),
         scope: z.union([
-          z.literal("thread"),
           z.literal("project"),
+          z.literal("thread"),
           z.literal("personal"),
         ]),
         value: z.string(),
@@ -6265,6 +6298,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:account-remove", "harnesses"],
   ["mako:account-reset", "harnesses"],
   ["mako:account-select", "harnesses"],
+  ["mako:account-thread-index", "conversations"],
   ["mako:account-usage", "harnesses"],
   ["mako:account-usage-places", "usage"],
   ["mako:accounts", "harnesses"],
@@ -6736,6 +6770,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:project-create", "workspaces"],
   ["mako:project-here", "conversations"],
   ["mako:project-hints", "conversations"],
+  ["mako:project-identities", "conversations"],
   ["mako:project-image", "git"],
   ["mako:project-link", "conversations"],
   ["mako:project-settings", "workspaces"],
@@ -6873,6 +6908,9 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:thread-follow", "threads"],
   ["mako:thread-groups", "threads"],
   ["mako:thread-harness-check", "conversations"],
+  ["mako:thread-index-older", "threads"],
+  ["mako:thread-index-open", "threads"],
+  ["mako:thread-index-search", "threads"],
   ["mako:thread-mark", "threads"],
   ["mako:thread-marks", "threads"],
   ["mako:thread-move", "conversations"],
