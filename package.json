@@ -250,7 +250,6 @@
     "test:harness-release-watch": "node scripts/test-harness-release-watch.mjs",
     "test:linux-locks": "npm run -s build --workspace @mako/sessions && node scripts/test-linux-locks.mjs",
     "host:inspect": "tsx packages/host/src/mako-host.ts inspect",
-    "trace": "tsx packages/host/src/mako-host.ts trace",
     "host:budget": "npm run build:electron && node scripts/measure-host.mjs --budget",
     "test:git-ui": "node scripts/test-git-workbench-ui.mjs",
     "test:git-remote": "tsx scripts/test-git-remote.ts && tsx scripts/test-git-push.ts && tsx scripts/test-commit-attribution.ts",

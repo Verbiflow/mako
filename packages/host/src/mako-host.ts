@@ -14,7 +14,6 @@ import { enableMainCompileCache } from "./base/compile-cache.js"
 const USAGE = `Usage:
   mako-host            run the host; MAKO_DATA_ROOT for data outside the default, MAKO_WEB_SOCKET for its socket elsewhere
   mako-host inspect    what a running host has loaded and runs (mako-host inspect --help)
-  mako-host trace      every log line naming an id, or an area's, here and on your paired devices (mako-host trace --help)
   mako-host stop       ask a running host to quit through its own stop (mako-host stop --help)
   mako-host join       add this machine to your Mako account with a code (mako-host join --help)
   mako-host status     this machine's device, account and links
@@ -28,9 +27,6 @@ const [command, ...args] = process.argv.slice(2)
 if (command === "inspect") {
   const { inspectHost } = await import("./inspect.js")
   process.exitCode = await inspectHost(args)
-} else if (command === "trace") {
-  const { traceCommand } = await import("./trace-cli.js")
-  process.exitCode = await traceCommand(args)
 } else if (command === "stop") {
   const { stopHost } = await import("./stop.js")
   process.exitCode = await stopHost(args)

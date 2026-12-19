@@ -4,9 +4,7 @@ import diagnostics_channel from "node:diagnostics_channel"
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { gunzipSync } from "node:zlib"
 import { z } from "zod"
-import { logSegments } from "@mako/sessions/process-log"
 import { hostCorrelation, withHostClient } from "@mako/host/base/host-client"
 import {
   followHostLog,
@@ -48,15 +46,13 @@ try {
   const long = formatHostLogLine(new Date(0), "info", "s", "m", { text: "a".repeat(2_000) })
   assert.ok(long.length < 1_400, "an oversized field is cut, not written whole")
 
-  // Rotation: the file becomes a dated, compressed rotation once it would pass the cap (`test-log-retention.ts`).
+  // Rotation: the file becomes `.1` once it would pass the cap.
   const path = join(dir, "logs", "host.log")
   const log = openHostLog(path, { maxBytes: 200, now: () => new Date("2026-09-11T00:00:00.000Z") })
   for (let index = 0; index < 6; index += 1) log.write("info", "test", `line ${index}`, { index })
   await log.flush()
   const current = await readFile(path, "utf8")
-  const [oldest] = await logSegments(path)
-  assert.ok(oldest?.compressed, "rotated and compressed")
-  const rotated = gunzipSync(await readFile(oldest.file)).toString("utf8")
+  const rotated = await readFile(`${path}.1`, "utf8")
   assert.ok(current.length <= 200 && rotated.length <= 200)
   assert.ok(rotated.includes("line 0") && current.includes("line 5"))
   assert.equal([...current.matchAll(/^2026-09-11T00:00:00.000Z info  test line \d index=\d$/gm)].length, current.trim().split("\n").length)

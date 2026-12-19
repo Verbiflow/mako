@@ -151,15 +151,9 @@ export class SyncRecorder {
   #owner: (() => OwnerReading) | undefined
   #rows: (() => Iterable<{ promptedAt?: string }>) | undefined
   #ownerChecks: (() => OwnerCheckReading[]) | undefined
-  #listListener: ((event: { seq: number } | { gap: { after: number; seq: number; why: string } }) => void) | undefined
 
   constructor(now: () => number = Date.now) {
     this.#now = now
-  }
-
-  /** Hears the account's list stream as this recorder does: each number reached, and each gap (the sync areas' registry). */
-  listFollowed(listener: (event: { seq: number } | { gap: { after: number; seq: number; why: string } }) => void): void {
-    this.#listListener = listener
   }
 
   /** The readings of one followed stream, kept while it's among the latest followed. */
@@ -180,12 +174,10 @@ export class SyncRecorder {
   /** The account's stream reached `seq`. */
   listHeard(seq: number): void {
     this.#seq = seq
-    this.#listListener?.({ seq })
   }
 
   listGap(gap: { after: number; seq: number; why: string }): void {
     keep(this.#gaps, { at: this.#now(), ...gap }, KEPT_GAPS)
-    this.#listListener?.({ gap })
   }
 
   /** A row arrived that says when its owner changed it. */

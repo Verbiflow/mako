@@ -133,8 +133,7 @@ can all leave gaps. Never repeat an uncertain action based on a missing line.
 Test with `node --test scripts/test-trace-request.mjs`.
 
 The host keeps its own log at `<data root>/logs/host.log` (`packages/host/src/base/host-log.ts`,
-rotated at 4 MiB into compressed files kept 14 days within 96 MB, `docs/tracing.md`) because it is spawned detached
-with its stdio ignored. `npm run trace -- <id>` follows an id through it and the person's paired devices' logs.
+rotated to `.1` at 4 MiB) because it is spawned detached with its stdio ignored.
 Every provider spawn, startup step, refused setting, failed prompt and exit is one
 line; `console.warn`/`console.error` are mirrored; crash reports add a summary
 line; Settings > Diagnostics reveals the file. Lines are published on

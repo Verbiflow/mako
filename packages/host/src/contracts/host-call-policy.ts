@@ -271,24 +271,6 @@ const reads = [
   "mako:sync-status",
   /** How this device's sync goes, from memory. */
   "mako:sync-readings",
-  /** Each sync area's last outcome, from memory (`SyncAreas`). */
-  "mako:sync-areas",
-  /** Reads this device's logs, and the person's paired devices' (`mako:trace-lines`); changes nothing anywhere. */
-  "mako:trace",
-  "mako:trace-lines",
-  /**
-   * Reads that windows ask every minute or on every composer change, and that once each left a "call changed
-   * something" line: an account's usage and limits and whether it has room, the folder's app, a harness's models and
-   * tuning, an avatar, a Thread's file. None writes anything Mako keeps (`docs/tracing.md`).
-   */
-  "mako:account-usage",
-  "mako:account-cooldowns",
-  "mako:agents-account-room",
-  "mako:thread-app",
-  "mako:harness-profiles",
-  "mako:harness-tuning",
-  "mako:user-avatar",
-  "mako:read-live-file",
   /** Mako's processes from `ps`, and its file watching from memory. */
   "mako:mako-footprint",
   /** A conversation's turn media, judged by its records: asked twice, the same answers. */
