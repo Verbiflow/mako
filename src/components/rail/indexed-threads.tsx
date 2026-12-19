@@ -16,7 +16,7 @@ function place(hit: ThreadIndexHit): string | undefined {
   return hit.folder ? workspaceName(hit.folder) : undefined
 }
 
-/** One Thread from the index: its name, where it is and when it was last worked in; the words that matched under it. */
+/** One Thread from the index: its name and when it was last worked in; under it the words that matched, or where it is. */
 export function IndexedRow({ hit }: { hit: ThreadIndexHit }) {
   const where = place(hit)
   return (
@@ -27,7 +27,7 @@ export function IndexedRow({ hit }: { hit: ThreadIndexHit }) {
       data-thread-id={hit.thread}
       title={[hit.title, where, hit.state === "cold" ? "Its records come back as it opens" : undefined].filter(Boolean).join(" · ")}
       onClick={() => void openIndexedThread(hit)}
-      className={cn(ROW_SURFACE, "hover:bg-fill-hover", hit.snippet && "h-11 items-start py-1.5")}
+      className={cn(ROW_SURFACE, "hover:bg-fill-hover", (hit.snippet || where) && "h-11 items-start py-1.5")}
     >
       {hit.harness ? <HarnessIcon harness={hit.harness} className="mt-px size-3.5 shrink-0 opacity-70" /> : <span className="size-3.5 shrink-0" />}
       <span className="flex min-w-0 flex-1 flex-col">
@@ -35,9 +35,9 @@ export function IndexedRow({ hit }: { hit: ThreadIndexHit }) {
           <span className="min-w-0 flex-1 truncate text-ui text-foreground/90">{hit.title ?? "Untitled Thread"}</span>
           <span className="tabular shrink-0 text-label text-faint">{formatRelative(hit.activityAt)}</span>
         </span>
-        {hit.snippet ? <span className="truncate text-label text-faint">{hit.snippet}</span> : null}
+        {/* The second line: the words that matched, else where it is, so the name keeps the row's width. */}
+        {hit.snippet || where ? <span className="truncate text-label text-faint">{hit.snippet ?? where}</span> : null}
       </span>
-      {where && !hit.snippet ? <span className="max-w-24 shrink-0 truncate text-label text-faint">{where}</span> : null}
     </button>
   )
 }
