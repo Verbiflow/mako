@@ -1,7 +1,7 @@
 import { ProposedPlanSchema, type ProposedPlan } from "@mako/sessions/content"
 import { z } from "zod"
 import { ProjectDraftSchema, type ProjectDraft } from "./project-draft"
-import { SavedAttachmentSchema, attachmentDraftKeys, onDraftsFlush, readDraftStorage, savedAttachment, storageKey, writeDraftStorage } from "@/lib/draft-persistence"
+import { SavedAttachmentSchema, onDraftsFlush, readDraftStorage, savedAttachment, storageKey, writeDraftStorage } from "@/lib/draft-persistence"
 import type { Attachment } from "@/lib/attachments"
 import { createHook, createStore } from "@/state/store"
 
@@ -121,25 +121,6 @@ function restoredDrafts(): DraftState {
 
 export const draftsStore = createStore<DraftState>(restoredDrafts())
 export const useDrafts = createHook(draftsStore)
-
-/**
- * The key a live Session listed by this Mac's host keeps its composer's words under: its Thread's path. A Thread viewed,
- * resumed or started here keeps its words under that path, and a restart lists every Session afresh, so a listed one
- * keyed by its own ID came back empty and the words reappeared only when something reopened the Thread by its path.
- * An earlier build kept a listed Session's words under its ID. Words alone move to the path once. Files or a queued
- * edit stay under the ID, the key their chips and edit belong to, until they're sent.
- */
-export function listedDraftKey(id: string, threadPath: string | undefined): string {
-  if (!threadPath || threadPath === id) return id
-  const { drafts, queueEdits } = draftsStore.get()
-  const kept = drafts.find((draft) => draft.key === id)
-  if (queueEdits.some((edit) => edit.key === id) || attachmentDraftKeys().has(id)) return id
-  if (kept) {
-    appendRecoveredDraft(threadPath, { id: crypto.randomUUID(), key: threadPath, text: kept.text, attachments: [], plans: kept.plans })
-    putDraft(id, "", undefined, undefined, false)
-  }
-  return threadPath
-}
 
 export function projectDraftKey(cwd: string): string {
   return `project:${cwd.replace(/\/+$/, "") || "/"}`

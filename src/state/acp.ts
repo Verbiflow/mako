@@ -32,7 +32,6 @@ import { performLiveAction } from "@/state/live-actions"
 import { HARNESS_TURN } from "@mako/host/contracts/live-actions"
 import { hydrateLive, readContinuation, readLive, readLives, refreshOnOpen } from "@/state/live-recovery"
 import { letGoLive } from "@/state/live-door"
-import { listedDraftKey } from "@/state/drafts"
 import { getMako, hasBridge } from "@/lib/bridge"
 import type {
   ContextBreakdown,
@@ -320,12 +319,9 @@ export const acp = {
       claimedPaths.add(ref.path)
       void readLive(conversation.key, () => getMako().liveBind(conversation.key, ref.path))
         .catch((error) => toast.error(String(error)))
-      // Its words are the Thread's from now on (`listedDraftKey`), where a view of it by its path finds them.
-      const draftKey = conversation.draftKey === conversation.key ? listedDraftKey(conversation.key, ref.path) : conversation.draftKey
       const next = updateLive(conversation.key, (current) => ({
         ...current,
         threadPath: ref.path,
-        draftKey,
         title: ref.title ?? current.title,
         updatedAt: Date.now(),
       }))

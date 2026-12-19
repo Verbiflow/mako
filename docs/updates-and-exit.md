@@ -13,13 +13,6 @@ client (on a Mac, to the menu bar); explicit Stop closes managed agents and hold
 Do not close a window with failed draft persistence or interpret a missing
 acknowledgement as consent.
 
-A Thread's composer keeps its words under the Thread's path, however it is on screen: viewed, resumed, started, or
-a Session the host lists (`listedDraftKey` in `src/state/drafts.ts`). After a restart the Thread can open by its path
-before the host lists its Session, and the send then opens that Session. Until 2026-12-18 a listed Session kept its
-words under its own ID, so the draft was missing when the Thread opened, and a send brought it back. Words an
-earlier build kept under a Session's ID move to the path when the Session is listed. Words that come with files or a
-queued edit stay under the ID until they're sent. `scripts/test-draft-restart.ts` covers this across two processes.
-
 Before waiting for host calls to finish, shutdown cancels worktree storage scans.
 A scan stops during the directory walk or between repository reads. A partial
 report can never authorize cleanup or hold the installer open for the remaining checkouts.
