@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.178.0"
+    "version": "0.179.0"
   },
   "about": "Run `grep -q Monday notes.md` in the shell and tell me from its exit code whether notes.md mentions Monday. A shell command that exits non-zero, which the harness may report as completed.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/16/rollout-2026-12-16T02-21-42-01a27ca7-d0f3-77c0-8cbb-0ca74e5ea4cf.jsonl",
+      "path": ".codex/sessions/2026/12/19/rollout-2026-12-19T12-08-08-01a28e33-c8a9-7e42-afc0-8436faa6bdc2.jsonl",
       "known": []
     }
   ]
