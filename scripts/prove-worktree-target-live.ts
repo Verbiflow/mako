@@ -105,7 +105,7 @@ interface Run {
 
 const git = new Git()
 const threads = new ThreadStore(join(root, "threads.sqlite"))
-const worktrees = new ThreadWorktreeService({ git, root: join(root, "mako-worktrees"), threads })
+const worktrees = new ThreadWorktreeService(git, join(root, "mako-worktrees"), threads)
 const folders = new Map<string, string>()
 const cwd = (id: string) => folders.get(id)
 const never = (): never => { throw new Error("not part of this proof") }

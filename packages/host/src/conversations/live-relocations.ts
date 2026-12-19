@@ -1,6 +1,5 @@
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { nativeVerificationPending } from "../contracts/native-verification.js"
-import { resumesElsewhere } from "../harnesses/index.js"
 import type { Relocation } from "../workspaces/index.js"
 import { activeBinding, launched, type LiveAccess, type Resident } from "./live-runtime.js"
 
@@ -22,11 +21,10 @@ export class LiveRelocations {
   /**
    * Move an idle conversation to another folder: the provider sleeps and the
    * folder changes. One that hasn't launched yet just changes folder, and
-   * like any fork made in another folder, forks its source's native session
-   * there where its harness goes on in another folder (`resume.elsewhere`),
-   * and otherwise starts there from its transcript. Returns the folder it
-   * left, or undefined, with nothing changed, when it can't; the caller forks
-   * instead. `resumeMoved` proves the move.
+   * like any fork made in another folder, starts there from its transcript
+   * rather than by forking its source's native session. Returns the folder
+   * it left, or undefined, with nothing changed, when it can't; the caller
+   * forks instead. `resumeMoved` proves the move.
    */
   async relocate(id: string, cwd: string): Promise<string | undefined> {
     const resident = this.access.load(id)
@@ -38,11 +36,10 @@ export class LiveRelocations {
     if (resident.driver || resident.waking || resident.opening || resident.closing || (native && !this.access.reopens(resident))) return undefined
     const { control } = resident.snapshot
     const ancestry = control?.ancestry
-    const dropsFork = !native && control && ancestry?.nativeFork && !resumesElsewhere(this.access.dependencies.driver(ancestry.nativeFork.provider))
     resident.snapshot = {
       ...resident.snapshot,
       session: { ...resident.snapshot.session, cwd },
-      ...dropsFork && { control: { ...control, ancestry: { ...ancestry, nativeFork: undefined } } },
+      ...!native && control && ancestry?.nativeFork && { control: { ...control, ancestry: { ...ancestry, nativeFork: undefined } } },
     }
     this.access.flush(resident)
     hostLog("residency", "conversation relocated", { conversation: id, harness: resident.snapshot.session.harness, nativeId: activeBinding(resident)?.nativeId })
@@ -86,7 +83,8 @@ export class LiveRelocations {
     const to = this.access.dependencies.projectFolderOfRemoved?.(resident.snapshot.session.cwd)
     if (!to) return undefined
     const binding = activeBinding(resident)
-    if (binding?.nativeId && !resumesElsewhere(this.access.dependencies.driver(binding.provider))) return undefined
+    const driver = this.access.dependencies.driver(binding?.provider ?? "")
+    if (binding?.nativeId && (driver?.resume.kind !== "native" || !driver.resume.elsewhere)) return undefined
     return to
   }
 
@@ -158,7 +156,8 @@ export class LiveRelocations {
       // Nothing of it is stored against its folder yet, so it starts wherever it is at its first launch.
       if (resident.driver) return { kind: "never", reason: "is starting its native session" }
     } else {
-      if (!resumesElsewhere(this.access.dependencies.driver(binding.provider)))
+      const driver = this.access.dependencies.driver(binding.provider)
+      if (driver?.resume.kind !== "native" || !driver.resume.elsewhere)
         return { kind: "never", reason: `runs on ${binding.provider}, which doesn't resume a session in another folder` }
     }
     // A Fin owns another Thread and provider; pausing this one leaves it running in its own checkout.

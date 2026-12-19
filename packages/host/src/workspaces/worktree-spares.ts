@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
-import { appendFile, lstat, mkdir, open, readFile, readdir, readlink, rename, rm, stat, statfs, symlink, unlink, writeFile } from "node:fs/promises"
+import { lstat, mkdir, open, readFile, readdir, readlink, rename, rm, stat, statfs, symlink, unlink, writeFile } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, relative } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
@@ -14,20 +14,9 @@ import { PARALLEL_CHECKOUT, type Git } from "@mako/git"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { mapLimit } from "@mako/protocol/map-limit"
 
-/**
- * Enough for two new Threads in a row without waiting; the one after that waits for a refill. A project whose starts
- * lately found none ready (a Thread starting its Fins together) keeps as many more as the most that did at once (`burst`).
- */
-const SPARES_PER_PROJECT = 2
-/** Every project's first two together. */
+/** Enough for two new Threads in a row without waiting; the one after that waits for a refill. */
+export const SPARES_PER_PROJECT = 2
 const MAX_SPARES = 6
-/**
- * Every project's spares past its first two together: a project's bursts take no other project's first two, and the
- * pool's disk stays bounded.
- */
-const MAX_EXTRA_SPARES = 4
-/** Starts this close together are one burst. */
-const BURST_WINDOW_MS = 10 * 60_000
 /** A project nobody has started a worktree Thread in for a day gives its disk back. */
 const IDLE_MS = 24 * 60 * 60_000
 const MIN_FREE_BYTES = 10 * 1024 ** 3
@@ -194,8 +183,6 @@ export class WorktreeSpares {
       if (existsSync(current.path) && !(await isLink(current.path))) return current
       await rm(this.file(spare.id, "claimed"), { force: true })
     }
-    // A project that wants spares had none for this start: the next fill makes more (`burst`).
-    if (!(await this.idle(repoRoot, 0))) await this.missed(repoRoot).catch(() => {})
     return undefined
   }
 
@@ -346,13 +333,7 @@ export class WorktreeSpares {
         // Installs given up on while the machine was busy, stopped to make room, or never started by a host that stopped, go again.
         for (const spare of spares)
           if (spare.repoRoot === repoRoot && spare.state === "ready" && (!spare.install || spare.install.state === "stopped")) this.queue(spare.id, () => this.install(spare.id))
-        const held = spares.filter((spare) => spare.repoRoot === repoRoot).length
-        if (held >= SPARES_PER_PROJECT + await this.burst(repoRoot)) return
-        const counts = new Map<string, number>()
-        for (const spare of spares) counts.set(spare.repoRoot, (counts.get(spare.repoRoot) ?? 0) + 1)
-        const [firsts, extras] = [...counts.values()].reduce(([first, extra], count) =>
-          [first + Math.min(count, SPARES_PER_PROJECT), extra + Math.max(0, count - SPARES_PER_PROJECT)], [0, 0])
-        if (held < SPARES_PER_PROJECT ? firsts >= MAX_SPARES : extras >= MAX_EXTRA_SPARES) return
+        if (spares.filter((spare) => spare.repoRoot === repoRoot).length >= SPARES_PER_PROJECT || spares.length >= MAX_SPARES) return
         const space = await statfs(this.projectFolder(repoRoot)).catch(() => statfs(repoRoot))
         if (space.bavail * space.bsize < MIN_FREE_BYTES) return
         await this.prepare(repoRoot, repositories)
@@ -616,37 +597,6 @@ export class WorktreeSpares {
   private async idle(repoRoot: string, since: number, now = Date.now()): Promise<boolean> {
     const wanted = Number(await readFile(this.wantedFile(repoRoot), "utf8").catch(() => "0")) || since
     return now - wanted > IDLE_MS
-  }
-
-  /**
-   * A start found none of the project's spares ready, for `burst`: a line appended, so starts at once, in this host or
-   * another sharing the pool, are each counted.
-   */
-  private async missed(repoRoot: string): Promise<void> {
-    await mkdir(this.records, { recursive: true, mode: 0o700 })
-    await appendFile(this.missesFile(repoRoot), `${Date.now()}\n`, { mode: 0o600 })
-  }
-
-  /**
-   * The most starts of the project that found no spare within any ten minutes of the last day: how many more its next
-   * burst wants. Run by the project's fill alone, which drops what's a day old.
-   */
-  private async burst(repoRoot: string): Promise<number> {
-    const now = Date.now()
-    const file = this.missesFile(repoRoot)
-    const all = (await readFile(file, "utf8").catch(() => "")).split("\n").filter(Boolean).map(Number).filter(Number.isFinite)
-    const starts = all.filter((at) => now - at < IDLE_MS).sort((a, b) => a - b)
-    if (starts.length < all.length) await writeFileAtomically(file, starts.map((at) => `${at}\n`).join(""), { mode: 0o600 }).catch(() => {})
-    let most = 0
-    for (let first = 0, last = 0; last < starts.length; last += 1) {
-      while (starts[last]! - starts[first]! > BURST_WINDOW_MS) first += 1
-      most = Math.max(most, last - first + 1)
-    }
-    return most
-  }
-
-  private missesFile(repoRoot: string): string {
-    return join(this.records, `${basename(this.projectFolder(repoRoot))}.missed`)
   }
 
   private wantedFile(repoRoot: string): string {

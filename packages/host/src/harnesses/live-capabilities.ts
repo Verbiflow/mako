@@ -77,8 +77,3 @@ export function liveCapabilities(driver: ProviderLiveDriver): LiveCapabilities {
 export function resumes(driver: ProviderLiveDriver | undefined): boolean {
   return driver?.resume.kind === "native"
 }
-
-/** Whether the harness goes on with a session in a folder other than the one it was written in (`resume.elsewhere`). */
-export function resumesElsewhere(driver: ProviderLiveDriver | undefined): boolean {
-  return driver?.resume.kind === "native" && driver.resume.elsewhere !== undefined
-}

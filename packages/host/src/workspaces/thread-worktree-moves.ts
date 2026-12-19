@@ -155,21 +155,17 @@ export class ThreadWorktreeMoves {
    * Session it came from archived. `tell` sends its agent, which had asked
    * to move, a message to carry on there; the rest start no turn. The
    * person's own move (`input`) is announced by the window that made it,
-   * which also archives what it leaves, unless it was `queued` while the
-   * Thread was busy: then nothing waits for it, so it is announced here as an
-   * agent's is, and a fork from an answer goes on from the latest one, so the
-   * turn it waited out comes too. `bring`: the person chose to bring
+   * which also archives what it leaves. `bring`: the person chose to bring
    * what might be the Thread's and what nobody can be named for too. `asItself`: it goes as the same session or not
    * at all, never as a fork, as a handoff's paused turn needs to go on in that session. `waitTurn`: the agent asked to
    * move and this is Mako moving it, so a turn it begins while the worktree is made is waited out (`moveIntoWorktree`).
    */
-  async carry(id: string, how: { lead: boolean; tell: boolean; after?: string; input?: ForkInput; queued?: boolean; bring?: boolean; asItself?: boolean; haste?: MoveHaste; waitTurn?: boolean }): Promise<LiveSnapshot> {
+  async carry(id: string, how: { lead: boolean; tell: boolean; after?: string; input?: ForkInput; bring?: boolean; asItself?: boolean; haste?: MoveHaste; waitTurn?: boolean }): Promise<LiveSnapshot> {
     const source = this.deps.conversations.snapshot(id)
     if (!source) throw new Error("The conversation closed before it could move onto its own branch.")
     const title = source.session.title || "Untitled conversation"
     const last = source.requests.filter((request) => request.status === "completed").at(-1)
-    const chosen = how.queued && how.input?.point.kind === "run" && last ? { ...how.input, point: { kind: "run" as const, requestId: last.id } } : how.input
-    const input = chosen ?? (how.asItself || !last ? undefined : {
+    const input = how.input ?? (how.asItself || !last ? undefined : {
       id: randomUUID(),
       provider: source.session.harness,
       point: { kind: "run", requestId: last.id },
@@ -186,7 +182,7 @@ export class ThreadWorktreeMoves {
         : `“${title}” stayed in the main checkout. ${error.message}`)
     })
     const branch = this.deps.worktrees.ofConversation(conversation.session.id)?.branch
-    if (!how.input || how.queued) {
+    if (!how.input) {
       if (!relocated) this.deps.archive(id)
       const event: WorkspaceMoved = { type: "workspace-moved", from: id, to: conversation.session.id, changed: moved, told: how.tell }
       if (branch) event.branch = branch

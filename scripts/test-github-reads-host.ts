@@ -18,7 +18,7 @@ const repo = join(root, "repo"), log = join(root, "requests"), binary = join(roo
 const previous = process.env.GH_PATH
 const git = new Git()
 const store = new ThreadStore(join(root, "threads.sqlite"))
-const worktrees = new ThreadWorktreeService({ git, root: join(root, "worktrees"), threads: store })
+const worktrees = new ThreadWorktreeService(git, join(root, "worktrees"), store)
 try {
   await mkdir(repo)
   execFileSync("git", ["init", "-q", "-b", "main", repo])

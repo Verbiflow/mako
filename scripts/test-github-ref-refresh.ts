@@ -17,9 +17,9 @@ const catalog = join(root, "catalog"), calls = join(root, "calls"), binary = joi
 const previous = process.env.GH_PATH
 const git = new Git(), host = new HostStopping(), store = new ThreadStore(join(root, "threads.sqlite"))
 let invalidations = 0
-const service = new ThreadWorktreeService({ git, root: join(root, "worktrees"), threads: store, pullsVisible: () => true, pullsChanged: async cwd => {
+const service = new ThreadWorktreeService(git, join(root, "worktrees"), store, undefined, undefined, undefined, undefined, undefined, undefined, undefined, () => true, async cwd => {
   await forgetGitHubReads(cwd); invalidations++
-} })
+})
 const command = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim()
 const queryCount = async () => (await readFile(calls, "utf8")).trim().split("\n").filter(line => line === "list").length
 try {

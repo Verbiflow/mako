@@ -56,7 +56,7 @@ const records = new Map<string, Prepared>()
 const recipe = RecipeSchema.parse({ prepare: [{ command: "true", inputs: ["package-lock.json"], outputs: ["**/node_modules"], link: false }] })
 const setup: CheckoutSetup = { recipe: async () => recipe, prepared: async (checkout) => records.get(checkout) ?? { done: {} }, savePrepared: async (checkout, prepared) => { records.set(checkout, prepared) } }
 const threads = new ThreadStore(join(root, "threads.sqlite"))
-const worktrees = new ThreadWorktreeService({ git: traced, root: join(root, "worktrees"), threads, setup })
+const worktrees = new ThreadWorktreeService(traced, join(root, "worktrees"), threads, undefined, undefined, undefined, setup)
 
 const round = async (folder: string, n: number) => {
   const id = randomUUID()
@@ -165,7 +165,7 @@ try {
   assert.equal(older.executable, join(olderGit, "git"))
   process.env.PATH = path
   await assert.rejects(older.output(hooked, ["hook", "run", "--ignore-missing", "post-checkout"]), /'hook' is not a git command/, "this Git has no `git hook`")
-  const onOlder = new ThreadWorktreeService({ git: older, root: join(root, "older-worktrees"), threads, setup })
+  const onOlder = new ThreadWorktreeService(older, join(root, "older-worktrees"), threads, undefined, undefined, undefined, setup)
   const hookedId = randomUUID()
   const hookStarted = performance.now()
   const started = await Promise.race([

@@ -83,7 +83,7 @@ async function syncedProject() {
   const work = join(realpathSync(root), "Trip Worktrees")
   const store = new ThreadStore(join(root, "trip-worktrees.sqlite"))
   try {
-    const service = new ThreadWorktreeService({ git, root: work, threads: store })
+    const service = new ThreadWorktreeService(git, work, store)
     const members = projectMembers(request.folder, preview.repositories.map(row => ({ path: request.folder + "/" + row.path, url: row.remote })))
     for (const project of [destination, String.raw`D:\Projects\shop`, String.raw`\\studio\projects\shop`]) {
       const native = project === destination
@@ -166,7 +166,7 @@ async function freshStarts(base: string) {
   }()
   const placed = new PlacedCheckouts({ git: offline, projects, known: () => [] })
   const store = new ThreadStore(join(base, "fresh.sqlite"))
-  const service = new ThreadWorktreeService({ git, root: join(base, "Threads"), threads: store })
+  const service = new ThreadWorktreeService(git, join(base, "Threads"), store)
   try {
     for (const [folder, file, target] of [["Trip Project", "project.json", "Trip-Project"], ["Engine Project", "engine.json", "engine"]] as const) {
       const request = { source: { ...source, thread: target, session: target, conversation: target }, folder: "/Users/someone/" + folder }

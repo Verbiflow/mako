@@ -15,7 +15,6 @@ import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { ThreadWorktree, WorktreeReview, WorktreeSummary, WorktreeUpdate } from "@mako/host/contracts/thread-worktrees"
 import type { ThreadCheckout } from "@mako/host/workspaces/thread-worktrees"
 import type { WorkspaceMoves as WorkspaceMovesState } from "@mako/host/contracts/workspace-moves"
-import type { ForkInput } from "@mako/host/contracts/conversation-control"
 import { MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER } from "@mako/host/contracts/mcp-reach"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
 import { WorkspaceMoves, type MoveSource } from "@mako/host/workspaces/moves"
@@ -134,16 +133,13 @@ try {
   const companions = new Map<string, string[]>()
   const followers: [id: string, told: boolean, lead: string][] = []
   let holdFollow: Promise<void> | undefined
-  /** How each allowed move was carried out: whether its agent hears of it, and the person's fork when it was theirs. */
-  const carriedHow: { id: string; tell: boolean; input?: ForkInput }[] = []
   const deps = {
     file,
     source: (id: string) => sources.get(id),
     companions: (id: string) => companions.get(id) ?? [],
     place: (id: string, cwd: string) => moveablePlace(gitRunner, worktrees, id, cwd),
-    move: async (id: string, how: { bring: boolean; tell: boolean; input?: ForkInput }) => {
+    move: async (id: string) => {
       moved.push(id)
-      carriedHow.push({ id, tell: how.tell, ...how.input && { input: how.input } })
       if (id === "broken") throw new Error("prepare failed")
       return `${id} there`
     },
@@ -342,92 +338,6 @@ try {
   assert.deepEqual(followers, [], "when the Session itself can't move, none follow")
   assert.equal(now.answerFor("fails"), undefined, "and it can be moved again")
   assert.equal(now.answerFor("quiet"), undefined)
-  companions.clear()
-
-  // The person's move from the composer (`choose`): at once when nothing holds the Thread, as `moveNow`.
-  const input = (id: string): ForkInput => ({ id: randomUUID(), provider: "claude", point: { kind: "run", requestId: `${id}'s answer` }, thread: "parent", worktree: true, move: true })
-  carriedNow.length = 0
-  followers.length = 0
-  sources.set("chooser", { cwd: project, harness: "claude", title: "Chooser", busy: false })
-  sources.set("mate2", { cwd: project, harness: "codex", title: "Mate", busy: false })
-  companions.set("chooser", ["mate2"])
-  const atOnce = await now.choose("chooser", input("chooser"), carry("chooser"))
-  assert.ok("moved" in atOnce, "a Thread nothing holds moves at once")
-  await atOnce.following
-  assert.deepEqual(carriedNow, ["chooser"])
-  assert.deepEqual(followers, [["mate2", false, "chooser there"]])
-
-  // While a turn runs it is queued rather than refused: an allowed request the person chose, shown on its card.
-  carriedNow.length = 0
-  followers.length = 0
-  moved.length = 0
-  carriedHow.length = 0
-  sources.set("chooser", { ...sources.get("chooser")!, busy: true })
-  const chosenInput = input("chooser")
-  const began = Date.now()
-  const queued = await now.choose("chooser", chosenInput, carry("chooser"))
-  assert.ok(Date.now() - began < 1_000, "nothing waits for the turn")
-  assert.ok("queued" in queued, "a busy Thread's move is queued")
-  assert.deepEqual({ ...queued.queued, id: "" }, { id: "", conversationId: "chooser", harness: "claude", title: "Chooser", project, changed: 2, companions: 1, state: "allowed", chosen: true })
-  assert.deepEqual(now.state().requests.map((request) => request.conversationId), ["chooser"], "the desk hears of it")
-  assert.equal(now.answerFor("chooser"), "allowed")
-  assert.deepEqual(carriedNow, [], "nothing moved under the running turn")
-  const again = await now.choose("chooser", input("chooser"), carry("chooser"))
-  assert.ok("queued" in again && again.queued.id === queued.queued.id, "choosing again keeps the one queued move")
-
-  // A companion still finishing something holds it too, and the card says what.
-  sources.set("chooser", { ...sources.get("chooser")!, busy: false })
-  sources.set("mate2", { ...sources.get("mate2")!, waiting: "has background tasks running" })
-  now.settled("chooser")
-  assert.deepEqual(moved, [], "the turn ended but the companion is still finishing")
-  assert.equal(now.state().requests[0]?.waiting, "“Mate” has background tasks running")
-
-  // It runs once they're all done, as the person chose it: their fork, and no message to an agent that didn't ask.
-  sources.set("mate2", { ...sources.get("mate2")!, waiting: undefined })
-  now.settled("mate2")
-  await delay(0)
-  await delay(0)
-  assert.deepEqual(moved, ["chooser", "mate2 follows"], "it moves at the turn's end, its companions following")
-  assert.deepEqual(carriedHow, [{ id: "chooser", tell: false, input: chosenInput }], "with the person's fork, its agent not told")
-  assert.equal(now.state().requests.length, 0)
-  assert.equal(now.answerFor("chooser"), undefined)
-
-  // Cancelled from its card, it never runs, and the agent's status says nothing was declined.
-  moved.length = 0
-  carriedHow.length = 0
-  sources.set("chooser", { ...sources.get("chooser")!, busy: true })
-  const toCancel = await now.choose("chooser", input("chooser"), carry("chooser"))
-  assert.ok("queued" in toCancel)
-  now.answer(toCancel.queued.id, "deny")
-  assert.equal(now.state().requests.length, 0, "the card goes")
-  assert.equal(now.answerFor("chooser"), undefined, "the person calling off their own move declines nothing the agent asked")
-  sources.set("chooser", { ...sources.get("chooser")!, busy: false })
-  now.settled("chooser")
-  await delay(0)
-  assert.deepEqual(moved, [], "a cancelled move never runs")
-
-  // An agent that had asked already: the person's choice allows its request, and the agent hears where it goes on.
-  sources.set("chooser", { ...sources.get("chooser")!, busy: true })
-  await now.ask("chooser")
-  const agentAsked = now.state().requests.find((request) => request.conversationId === "chooser")!
-  assert.equal(agentAsked.state, "asking")
-  const allowed = await now.choose("chooser", input("chooser"), carry("chooser"))
-  assert.ok("queued" in allowed && allowed.queued.id === agentAsked.id && allowed.queued.state === "allowed" && !allowed.queued.chosen)
-  sources.set("chooser", { ...sources.get("chooser")!, busy: false })
-  now.settled("chooser")
-  await delay(0)
-  await delay(0)
-  assert.deepEqual(carriedHow.map(({ id, tell }) => [id, tell]), [["chooser", true]], "its agent is told, as it asked")
-  // And an agent asking for the move the person queued makes it its own, so it hears where it goes on.
-  carriedHow.length = 0
-  sources.set("chooser", { ...sources.get("chooser")!, busy: true })
-  await now.choose("chooser", input("chooser"), carry("chooser"))
-  assert.match(await now.ask("chooser"), /^Allowed: the user chose to move this Thread\./)
-  sources.set("chooser", { ...sources.get("chooser")!, busy: false })
-  now.settled("chooser")
-  await delay(0)
-  await delay(0)
-  assert.deepEqual(carriedHow.map(({ id, tell }) => [id, tell]), [["chooser", true]])
   companions.clear()
 
   await assert.rejects(moves.ask("gone"), /isn't running this conversation/)
@@ -811,7 +721,7 @@ try {
   ], "same place inside, or the main checkout's top when that folder isn't there; closed ones and a sibling folder stay out of it")
   summaries = [summary("raced", checkoutFolder)]
   assert.deepEqual(await conversationsOut.leave(checkoutFolder, join(root, "main-checkout")), ["“raced”"], "one that didn't move is named")
-  console.log("Workspace moves: ask, allow once or for the project, move at turn end with the whole Thread, a handoff's move with its short wait and refusal, the person's own move at once or queued until the turns end and cancelled from its card, decline, failure, closed conversations; worktree tools over HTTP MCP scoped to the calling conversation; a project checkout's repositories updated each on its own and merged together, every one accounted for, and reached by name for pull requests; an agent's removal of its own worktree at turn end, its conversations going on in the main checkout")
+  console.log("Workspace moves: ask, allow once or for the project, move at turn end with the whole Thread, the person's own move with its short wait and refusal, decline, failure, closed conversations; worktree tools over HTTP MCP scoped to the calling conversation; a project checkout's repositories updated each on its own and merged together, every one accounted for, and reached by name for pull requests; an agent's removal of its own worktree at turn end, its conversations going on in the main checkout")
 } finally {
   await agent.close().catch(() => {})
   grants?.close()

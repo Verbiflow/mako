@@ -18,9 +18,9 @@ const catalog = join(root, "catalog"), calls = join(root, "calls"), binary = joi
 const previous = process.env.GH_PATH, originalNow = Date.now
 const git = new Git(), host = new HostStopping(), store = new ThreadStore(join(root, "threads.sqlite"))
 let now = Date.now(), invalidations = 0
-const service = new ThreadWorktreeService({ git, root: join(root, "worktrees"), threads: store, pullsVisible: () => true, pullsChanged: async cwd => {
+const service = new ThreadWorktreeService(git, join(root, "worktrees"), store, undefined, undefined, undefined, undefined, undefined, undefined, undefined, () => true, async cwd => {
   await forgetGitHubReads(cwd); invalidations++
-} })
+})
 const command = async (cwd: string, ...args: string[]) => (await promisify(execFile)("git", args, { cwd })).stdout.trim()
 const views: { heads: readonly string[]; branches: ReadonlyMap<string, string> }[] = []
 const pulls: typeof listBranchPulls = async (cwd, heads = [], branches = new Map()) => {

@@ -1,4 +1,5 @@
 import { inSlices } from "@mako/sessions/slices"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { summaryRows, summaryTips, summaryChanges } from "./worktree-summary-rows.js"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
@@ -9,6 +10,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFil
 import { tmpdir } from "node:os"
 import { basename, dirname, join, matchesGlob, relative, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
+import { z } from "zod"
 import type { ThreadStore } from "../threads/index.js"
 import { SessionIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { WORKTREE_BRANCH_PREFIX as BRANCH_PREFIX, PROJECT_CHECKOUT_FILE, projectCheckoutText, retiredRef, worktreeCheckout, worktreeSlug, type RetiredRepository, type RetiredWork } from "../contracts/thread-worktrees.js"
@@ -21,7 +23,7 @@ import { isDeepStrictEqual } from "node:util"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import type { GitDiff } from "../contracts/git-workspace-search.js"
 import type { ThreadWorktree, ThreadWorktrees as ThreadWorktreeList, WorktreeDetail, WorktreeInventory, WorktreeLanding, WorktreeBranch, WorktreeMergeCheck, WorktreeReview, WorktreeReviewFile, WorktreeStart, WorktreeStartPoint, WorktreeStep, WorktreeBranchPull, WorktreeSummary, WorktreeSummariesHeld, WorktreeSummaryChanges, WorktreeRemoval, WorktreeUpdate, RetiredWorktree, WorktreeRestored } from "../contracts/thread-worktrees.js"
-import { inputsDigest, type PrepareStep, type Recipe } from "./thread-recipe.js"
+import { inputsDigest, type PrepareStep } from "./thread-recipe.js"
 import { checkoutStatuses, previewDiffs, projectRepositories, type CheckoutStatuses } from "../git/index.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { carryOutputs, outputNames, removeBelowAgents, withInstructionFiles, type CheckoutSetup, type OutputsCarry } from "./worktree-carry.js"
@@ -32,9 +34,7 @@ import { storedRefs, WorktreeSizes } from "./worktree-status.js"
 import { WorktreeSpares, type Spare } from "./worktree-spares.js"
 import { fetchQuietly, WorktreeStarts } from "./worktree-start.js"
 import { WorktreeTargets } from "./worktree-targets.js"
-import { ConversationIdSchema, membersOf, WorktreeReceipts, type Member, type Receipt } from "./worktree-receipts.js"
-import { WorktreeChangeMoves } from "./worktree-change-moves.js"
-import { pruneBackups, pruneEmpty, type StayedPaths, type Adjuster, type MoveLedger } from "./worktree-move.js"
+import { bringStayed, broughtSentence, MovePlanSchema, MoveOutcomeSchema, moveByAuthor, previewShares, pruneBackups, pruneEmpty, putBack, resumeMove, returnedSentence, stayedPaths, type AdjustHooks, type StayedPaths, type Adjuster, type MoveLedger, type MovePlan } from "./worktree-move.js"
 import type { MoveHaste, MoveOutcome, MoveShares } from "../contracts/workspace-moves.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { mapLimit } from "@mako/protocol/map-limit"
@@ -58,12 +58,6 @@ const UNDER_WAY: readonly (readonly [string, string])[] = [
 ]
 const MAX_REMEMBERED_CARRIES = 64
 /** Events in a burst (an agent's `git add` then commit) read the worktree once, this long after the first. */
-/**
- * How old a receipt of a start that never finished must be before the tidy gives its worktree back: well past the
- * longest a start takes (a checkout, the post-checkout hook's two minutes, the carry), so another host's start under
- * way is never taken from under it.
- */
-const UNFINISHED_START_MS = 30 * 60_000
 const SUMMARY_SETTLE_MS = 1_000
 /** A worktree whose events keep coming (an agent's own `git status` rewriting its index) is read at most this often. */
 const SUMMARY_GAP_MS = 5_000
@@ -119,6 +113,70 @@ function branchPull(pulls: readonly WorktreeBranchPull[], branch: string): Workt
   const mine = pulls.filter((pull) => pull.branch === branch || (number !== undefined && pull.number === Number(number)))
   return mine.find((pull) => pull.state === "open" || pull.state === "draft") ?? mine[0] ?? null
 }
+
+/** Built once: every list checks every receipt's name, and building a schema costs more than using one. */
+const ConversationIdSchema = z.string().uuid()
+
+const ReceiptSchema = z.lazy(() => z.object({
+  conversation: ConversationIdSchema,
+  /** The folder the Thread was started from, resolved. */
+  source: z.string(),
+  repoRoot: z.string(),
+  path: z.string(),
+  cwd: z.string(),
+  branch: z.string(),
+  base: z.string(),
+  state: z.enum(["creating", "ready"]),
+  copied: z.number().optional(),
+  tookMs: z.number().optional(),
+  /** Taken from a checkout made ahead of time. */
+  spare: z.boolean().optional(),
+  /**
+   * What moving the source checkout's uncommitted changes here did, so a
+   * repeated request answers the same: the move's id, whose plan stays while
+   * what stayed can still be brought, and what came and stayed. `stash` is a
+   * move by an earlier version that left its changes in a stash.
+   */
+  moved: z.union([z.object({ files: z.number(), id: z.string().uuid().optional(), outcome: MoveOutcomeSchema.optional() }), z.object({ stash: z.string() })]).optional(),
+  /**
+   * Written before a move plans anything, so a start cut short finds it: its
+   * saved plan finishes or undoes it, and with no plan nothing was written.
+   * `stash` is an earlier version's move through a stash.
+   */
+  moving: z.union([z.object({ id: z.string().uuid() }), z.object({ stash: z.string(), files: z.number() })]).optional(),
+  /** What the person changed in the worktree since its agent last heard, in sentences its next turn opens with. */
+  untold: z.array(z.string()).optional(),
+  /** The branch existed before the Thread: it works on it, and nothing Mako does deletes it. */
+  adopted: z.literal(true).optional(),
+  /** Where a new branch started, as a person reads it: `main`, `origin/main`, a short commit. */
+  from: z.string().optional(),
+  /**
+   * Made from a commit its start or move named (`WorktreeFrom` "from"), not the commit its source checkout is on: a
+   * move into it carries none of that checkout's changes, which were made on another commit (`wantBranch`).
+   */
+  based: z.literal(true).optional(),
+  /**
+   * A project folder holding several repositories, no repository itself:
+   * `repoRoot` is the project folder, `path` the folder mirroring it, and
+   * each repository has its worktree here, at the same place inside, on
+   * `branch`. `base` and `from` are each repository's own.
+   */
+  members: z.array(z.object({
+    repoRoot: z.string(),
+    path: z.string(),
+    base: z.string(),
+    from: z.string(),
+    /** The repository had the named branch before the Thread, as `adopted` says of a whole receipt. */
+    adopted: z.literal(true).optional(),
+  })).min(1).optional(),
+}))
+type Receipt = z.infer<typeof ReceiptSchema>
+/** One repository's worktree in a Thread's checkout. */
+type Member = { repoRoot: string; path: string; base: string; from?: string; adopted?: true }
+
+/** The worktrees a receipt made: one, or one per repository of a project folder. */
+const membersOf = (receipt: Receipt): Member[] =>
+  receipt.members ?? [{ repoRoot: receipt.repoRoot, path: receipt.path, base: receipt.base, from: receipt.from, ...(receipt.adopted && { adopted: true as const }) }]
 
 /** A Thread's checkout on this device: the folder it works in, the project folder it mirrors, and a worktree per repository. */
 export interface ThreadCheckout {
@@ -463,46 +521,6 @@ export interface PlannedCheckout {
   projectFrom?: string
 }
 
-/** What a `ThreadWorktreeService` works with; everything after `threads` has a default for a host without it. */
-export interface ThreadWorktreeDeps {
-  git: Git
-  /** Where worktrees, their receipts, spares and plans are kept. */
-  root: string
-  threads: ThreadStore
-  /** What is open inside a folder, conversations and shells. */
-  inUse?: (path: string) => Promise<string[]>
-  /** The conversations in a folder that are in the middle of a turn. */
-  working?: (path: string) => Promise<string[]>
-  /** What ends a Thread's running app with its worktree. */
-  environment?: ThreadEnvironmentEnd
-  /** The project's recipe and install records, for what a new checkout takes from the main one. */
-  setup?: CheckoutSetup
-  /** What holds a removal and moves the rest out first. Without it, anything `inUse` names holds a removal. */
-  conversations?: CheckoutConversations
-  /**
-   * Who changed what, once the journal is open: a move takes only the Thread's own changes. Without it nothing is
-   * attributed, so nothing moves unless the person brings it.
-   */
-  ledger?: () => MoveLedger | undefined
-  /**
-   * Every folder a conversation is mid-turn in, read once a summaries pass: `working` for each of a hundred worktrees
-   * would read every conversation a hundred times.
-   */
-  workingFolders?: () => Promise<string[]>
-  /** Whether a window shows pull requests now, so they're worth reading. */
-  pullsVisible?: () => boolean
-  /** A repository's pull requests changed. */
-  pullsChanged?: (repoRoot: string) => Promise<void>
-  watch?: WatchBackend
-  /**
-   * Whether a window shows a worktree now and whether a tree watch covers it: a shown worktree's landing is read ahead
-   * of the others' when the main checkout moves, and its files' events read its status.
-   */
-  looking?: WorktreeLooking
-  /** The branch the person chose for a repository's new Threads in Settings › Projects & Git. */
-  chosenBase?: (repoRoot: string) => Promise<string | undefined>
-}
-
 export class ThreadWorktreeService {
   readonly root: string
   private readonly watch: WatchBackend
@@ -521,10 +539,6 @@ export class ThreadWorktreeService {
   private readonly conversations: CheckoutConversations | undefined
   private readonly ledger: () => MoveLedger | undefined
   private readonly workingFolders: () => Promise<string[]>
-  /** Each conversation's worktree as its start left it, one file each. */
-  private readonly receipts: WorktreeReceipts
-  /** Moving a checkout's changes into a Thread's worktree, and bringing or putting back what it left. */
-  private readonly changes: WorktreeChangeMoves
   private readonly pending = new Map<string, Promise<Receipt>>()
   private readonly carrying = new Map<string, Promise<OutputsCarry>>()
   private readonly wanting = new Set<Promise<void>>()
@@ -611,6 +625,8 @@ export class ThreadWorktreeService {
   private sizesListener: (() => void) | undefined
   /** One `status` of a checkout for everyone who asks while it's read. */
   private readonly shared: CheckoutStatuses
+  /** Each receipt as last parsed, by the file's modification time and size then (`receipt`). */
+  private readonly receiptsRead = new Map<string, { stamp: string; receipt: Receipt }>()
   /** Answers fixed by the commits they were read at (`CommitAnswers`): landings, counts of commits, a commit's tree. */
   private readonly landings = new CommitAnswers<WorktreeLanding>(() => this.keep())
   private readonly counts = new CommitAnswers<number>(() => this.keep())
@@ -618,23 +634,41 @@ export class ThreadWorktreeService {
   /** What each agent's move asked of its branch (`wantBranch`), by its conversation. */
   private readonly wanted = new Map<string, WorktreeWanted>()
 
-  constructor({
-    git,
-    root,
-    threads,
-    inUse = async () => [],
-    working = async () => [],
-    environment,
-    setup,
-    conversations,
-    ledger = () => undefined,
-    workingFolders = async () => [],
-    pullsVisible = () => true,
-    pullsChanged = async () => {},
-    watch = childBackend(),
-    looking = {},
-    chosenBase = async () => undefined,
-  }: ThreadWorktreeDeps) {
+  /**
+   * `inUse` names what is open inside a folder, conversations and shells;
+   * `working`, the conversations there that are in the middle of a turn;
+   * `environment`, what ends a Thread's running app with its worktree;
+   * `setup`, the project's recipe and install records, for what a new
+   * checkout takes from the main one;
+   * `conversations`, what holds a removal and moves the rest out first.
+   * Without it, anything `inUse` names holds a removal.
+   * `ledger`, who changed what, once the journal is open: a move takes only
+   * the Thread's own changes. Without it nothing is attributed, so nothing
+   * moves unless the person brings it.
+   * `workingFolders`, every folder a conversation is mid-turn in, read once a
+   * summaries pass: `working` for each of a hundred worktrees would read every
+   * conversation a hundred times.
+   * `looking`, whether a window shows a worktree now and whether a tree watch covers it: a shown worktree's landing is
+   * read ahead of the others' when the main checkout moves, and its files' events read its status.
+   * `chosenBase`, the branch the person chose for a repository's new Threads in Settings › Projects & Git.
+   */
+  constructor(
+    git: Git,
+    root: string,
+    threads: ThreadStore,
+    inUse: (path: string) => Promise<string[]> = async () => [],
+    working: (path: string) => Promise<string[]> = async () => [],
+    environment?: ThreadEnvironmentEnd,
+    setup?: CheckoutSetup,
+    conversations?: CheckoutConversations,
+    ledger: () => MoveLedger | undefined = () => undefined,
+    workingFolders: () => Promise<string[]> = async () => [],
+    pullsVisible: () => boolean = () => true,
+    pullsChanged: (repoRoot: string) => Promise<void> = async () => {},
+    watch: WatchBackend = childBackend(),
+    looking: WorktreeLooking = {},
+    chosenBase: (repoRoot: string) => Promise<string | undefined> = async () => undefined,
+  ) {
     this.looking = looking
     this.watch = watch
     this.git = git
@@ -664,8 +698,6 @@ export class ThreadWorktreeService {
     }, chosenBase)
     this.spares = new WorktreeSpares(git, root, (repoRoot) => this.projectFolder(repoRoot), setup)
     this.targets = new WorktreeTargets(join(root, "targets.json"))
-    this.receipts = new WorktreeReceipts(root)
-    this.changes = new WorktreeChangeMoves({ git, threads, ledger, receipts: this.receipts, root, untold: this.untold, stepped: () => this.stepped })
   }
 
   /**
@@ -678,10 +710,7 @@ export class ThreadWorktreeService {
     ConversationIdSchema.parse(conversationId)
     let work = this.pending.get(conversationId)
     if (!work) {
-      // A start that fails gives back what it made: a reserved branch, a half-made checkout and a receipt left behind
-      // stay hidden from every list until the same conversation starts again, which it rarely does.
-      const made = this.create(conversationId, cwd, name, from, onStep, branch)
-      work = made.catch(() => this.giveBackUnfinished(conversationId)).then(() => made)
+      work = this.create(conversationId, cwd, name, from, onStep, branch)
       this.pending.set(conversationId, work)
       void work.finally(() => this.pending.delete(conversationId)).catch(() => {})
     }
@@ -704,8 +733,7 @@ export class ThreadWorktreeService {
     const skipped = new Promise<undefined>((resolve) => this.skips.set(conversationId, () => resolve(undefined)))
     try {
       const made = await Promise.race([making, skipped])
-      // A making that fails gives itself back (`prepare`).
-      if (!made) void making.then(() => this.abandon(conversationId)).catch(() => {})
+      if (!made) void making.then(() => this.abandon(conversationId), () => this.abandon(conversationId)).catch(() => {})
       return made
     } finally {
       this.skips.delete(conversationId)
@@ -750,7 +778,7 @@ export class ThreadWorktreeService {
    * refused; a repeated request finds its first worktree.
    */
   async prepareFork(sourceId: string, forkId: string, cwd: string, name: string | undefined): Promise<PreparedWorktree> {
-    if (!this.pending.has(forkId) && !(await this.receipts.get(forkId))) {
+    if (!this.pending.has(forkId) && !(await this.receipt(forkId))) {
       const current = this.ofConversation(sourceId)
       if (current) throw new Error(`This Thread already works in its own worktree, on ${current.branch}. Move the Session into that one instead.`)
       const source = await realpath(cwd)
@@ -860,7 +888,7 @@ export class ThreadWorktreeService {
    * way the first one started.
    */
   async joinFolder(sourceId: string, forkId: string, cwd: string): Promise<string | undefined> {
-    if (this.pending.has(forkId) || (await this.receipts.get(forkId))) return undefined
+    if (this.pending.has(forkId) || (await this.receipt(forkId))) return undefined
     const current = this.threadCheckout(sourceId)
     if (!current) return undefined
     const inside = relativeInFolder(await realpath(current.project).catch(() => current.project), await realpath(cwd).catch(() => cwd))
@@ -951,7 +979,7 @@ export class ThreadWorktreeService {
       await verifyReturningWorktree(this.git, folder, row?.repoRoot ?? folder, input.repository)
       return
     }
-    const receipt = row ? undefined : (await this.receipts.list()).find(({ receipt }) =>
+    const receipt = row ? undefined : (await this.receiptsList()).find(({ receipt }) =>
       this.threads.journalPlacement(receipt.conversation)?.thread === input.thread && membersOf(receipt).some(member => member.path === folder))?.receipt
     const made = row ?? (receipt && membersOf(receipt).find(member => member.path === folder))
     const recorded = made?.repoRoot
@@ -1024,23 +1052,14 @@ export class ThreadWorktreeService {
     await this.spares.sweep()
     await this.spares.refill()
     const repositories = new Set<string>()
-    for (const { id, receipt, savedAt } of await this.receipts.list()) {
+    for (const { id, receipt } of await this.receiptsList()) {
       for (const member of membersOf(receipt)) repositories.add(member.repoRoot)
-      if (receipt.state === "creating") {
-        // A start a host died in, or one whose give-back was refused: no Thread ever worked in it.
-        if (!this.pending.has(id) && Date.now() - savedAt > UNFINISHED_START_MS)
-          await this.abandon(id).then(
-            () => hostLog("worktrees", "gave back a worktree whose start never finished", { conversation: id, branch: receipt.branch }),
-            (error: Error) => hostLog("worktrees", "a worktree whose start never finished couldn't be given back", { conversation: id, error: error.message }),
-          )
-        continue
-      }
       if (receipt.untold?.length) this.untold.set(id, receipt.untold)
       if (receipt.moving && "id" in receipt.moving) {
-        await this.changes.finishCutShort(receipt).catch((error: Error) => hostLog("worktree-move", "a move cut short couldn't be finished", { conversation: id, error: error.message }))
+        await this.finishCutShort(receipt).catch((error: Error) => hostLog("worktree-move", "a move cut short couldn't be finished", { conversation: id, error: error.message }))
         continue
       }
-      const plan = receipt.moved && "id" in receipt.moved && receipt.moved.id ? await this.changes.readPlan(receipt.moved.id).catch(() => undefined) : undefined
+      const plan = receipt.moved && "id" in receipt.moved && receipt.moved.id ? await this.readPlan(receipt.moved.id).catch(() => undefined) : undefined
       const adjusting = plan?.adjusting
       if (!adjusting) continue
       // An agent's own call that a restart cut short: it never heard the result, so it hears it as its next turn begins.
@@ -1088,7 +1107,7 @@ export class ThreadWorktreeService {
     const attached = new Set(worktrees.map((worktree) => worktree.path))
     // Starts that failed or were cut short after their worktree was made: no Thread lists these.
     const loose = new Map<string, Omit<WorktreeDetail, "changes" | "held" | "landing" | "users" | "bytes">>()
-    for (const { receipt, createdAt } of await this.receipts.list()) {
+    for (const { receipt, createdAt } of await this.receiptsList()) {
       if (receipt.state !== "ready") continue
       for (const { path, repoRoot, base } of membersOf(receipt)) {
         if (attached.has(path) || !existsSync(join(path, ".git"))) continue
@@ -2187,7 +2206,7 @@ export class ThreadWorktreeService {
 
   /** Record a started conversation's worktree against the Thread its journal joined. */
   async attach(conversationId: string): Promise<void> {
-    const receipt = await this.receipts.get(conversationId)
+    const receipt = await this.receipt(conversationId)
     const placed = this.threads.journalPlacement(conversationId)
     if (receipt?.state !== "ready" || !placed) return
     this.threads.attachWorktree({
@@ -2206,9 +2225,12 @@ export class ThreadWorktreeService {
    */
   async list(): Promise<ThreadWorktreeList> {
     const known = new Set(this.threads.worktrees().map((worktree) => worktree.path))
+    const receipts = await readdir(this.receipts()).catch(() => [])
     const made = new Map<string, { receipt: Receipt; member: Member }>()
-    for (const id of await this.receipts.ids()) {
-      const receipt = await this.receipts.get(id).catch(() => undefined)
+    for (const file of receipts) {
+      const id = file.endsWith(".json") ? file.slice(0, -5) : ""
+      if (!ConversationIdSchema.safeParse(id).success) continue
+      const receipt = await this.receipt(id).catch(() => undefined)
       if (!receipt) continue
       const members = membersOf(receipt)
       if (receipt.state === "ready") for (const member of members) made.set(member.path, { receipt, member })
@@ -2242,7 +2264,7 @@ export class ThreadWorktreeService {
    */
   private async made(path: string) {
     const attached = this.threads.worktrees().find((candidate) => candidate.path === path)
-    const receipts = (await this.receipts.list()).filter(({ receipt }) => membersOf(receipt).some((member) => member.path === path))
+    const receipts = (await this.receiptsList()).filter(({ receipt }) => membersOf(receipt).some((member) => member.path === path))
     const members = receipts.flatMap(({ receipt }) => membersOf(receipt))
     const repoRoot = attached?.repoRoot ?? members.find((member) => member.path === path)?.repoRoot
     if (!repoRoot) throw new Error("Mako didn't make this worktree, so it won't remove it.")
@@ -2375,7 +2397,10 @@ export class ThreadWorktreeService {
         // Automatic worktree retirement never runs a project's arbitrary cleanup or deletes Thread data.
         if (!retirement) await this.environment?.discard(attached.thread, checkout)
       }
-      for (const { id } of receipts) await this.dropReceipt(id)
+      for (const { id } of receipts) {
+        this.untold.delete(id)
+        await rm(join(this.receipts(), `${id}.json`), { force: true })
+      }
     }
     if (retirement === "finished") {
       if (!attached) throw new Error("Only a Thread's own worktree is made again by itself; this checkout was kept.")
@@ -2516,9 +2541,9 @@ export class ThreadWorktreeService {
     }
     // A failed choice must leave the original retirement record intact.
     if (!retired) {
-      for (const { receipt } of await this.receipts.list()) {
+      for (const { receipt } of await this.receiptsList()) {
         if (receipt.path !== record.path) continue
-        await this.receipts.save({ ...receipt, repoRoot: moved(receipt.repoRoot), source: moved(receipt.source), cwd: moved(receipt.cwd), ...(receipt.members && { members: receipt.members.map((member) => ({ ...member, repoRoot: moved(member.repoRoot) })) }) })
+        await this.save({ ...receipt, repoRoot: moved(receipt.repoRoot), source: moved(receipt.source), cwd: moved(receipt.cwd), ...(receipt.members && { members: receipt.members.map((member) => ({ ...member, repoRoot: moved(member.repoRoot) })) }) })
       }
     }
     const made = await this.restore(rehomed)
@@ -2535,7 +2560,7 @@ export class ThreadWorktreeService {
    */
   private async goneRecord(folder: string, anyProject = false): Promise<{ kind: "found"; record: RetiredWorktree } | Extract<WorktreeRestored, { kind: "failed" }> | undefined> {
     const inside = (path: string) => insideCheckout(path, folder) !== undefined
-    const receipt = (await this.receipts.list()).find(({ receipt }) => receipt.state === "ready" && (inside(receipt.path) || membersOf(receipt).some((member) => inside(member.path))))?.receipt
+    const receipt = (await this.receiptsList()).find(({ receipt }) => receipt.state === "ready" && (inside(receipt.path) || membersOf(receipt).some((member) => inside(member.path))))?.receipt
     if (!receipt) return undefined
     const path = receipt.path
     if (receipt.members ? existsSync(join(path, PROJECT_CHECKOUT_FILE)) : await workingCheckout(this.git, path)) return undefined
@@ -2759,49 +2784,245 @@ export class ThreadWorktreeService {
 
   /**
    * Move this Thread's uncommitted work from the checkout the worktree was
-   * made from into the worktree (`WorktreeChangeMoves.moveChanges`). A
+   * made from into the worktree, which starts at the same commit: each line
+   * its last writer is the Thread, its created, deleted and renamed files,
+   * and with `bring`, what might be its and what nobody can be named for
+   * (`worktree-move.ts`). The main checkout keeps everyone else's. A
    * repeated request answers the same.
    */
-  moveChanges(conversationId: string, options: { thread?: string; bring?: boolean; haste?: MoveHaste } = {}): Promise<MoveOutcome> {
-    return this.changes.moveChanges(conversationId, options)
+  async moveChanges(conversationId: string, options: { thread?: string; bring?: boolean; haste?: MoveHaste } = {}): Promise<MoveOutcome> {
+    const receipt = await this.receipt(conversationId)
+    if (receipt?.state !== "ready") throw new Error("This conversation has no worktree to move changes into.")
+    if (receipt.moved) {
+      if ("stash" in receipt.moved) throw this.kept(receipt, receipt.moved.stash)
+      return receipt.moved.outcome ?? legacyOutcome(receipt.moved.files)
+    }
+    if (receipt.moving && "stash" in receipt.moving) {
+      // An earlier version's move through a stash was cut short: its changes are in that stash, or already here.
+      await this.save({ ...receipt, moving: undefined, moved: { stash: receipt.moving.stash } })
+      throw this.kept(receipt, receipt.moving.stash)
+    }
+    if (receipt.moving) {
+      const finished = await this.finishCutShort(receipt)
+      if (finished) return finished
+    }
+    const ledger = this.ledger()
+    // Without the journal nobody is named, so the Thread isn't needed to divide anything.
+    const thread = options.thread ?? this.threads.journalPlacement(conversationId)?.thread ?? (ledger ? undefined : "")
+    if (thread === undefined) throw new Error("Mako doesn't know this conversation's Thread, so it can't tell its changes from others'.")
+    if (receipt.based) return this.basedMove(receipt, thread)
+    const id = randomUUID()
+    await this.save({ ...receipt, moving: { id } })
+    try {
+      const plan = await moveByAuthor({
+        git: this.git,
+        ledger,
+        id,
+        thread,
+        branch: receipt.branch,
+        project: receipt.repoRoot,
+        members: membersOf(receipt),
+        bring: options.bring ?? false,
+        ...options.haste && { by: options.haste.by },
+        save: (plan) => (plan ? this.savePlan(plan) : this.dropPlan(id)),
+        log: (message, facts) => hostLog("worktree-move", message, { conversation: conversationId, ...facts }),
+        stepped: this.stepped,
+      })
+      await this.finishMove(receipt, plan)
+      return plan.outcome
+    } catch (error) {
+      await this.save({ ...receipt, moving: undefined })
+      throw error
+    }
   }
 
-  /** How the uncommitted changes of `folder`'s project divide for this conversation's Thread, as a move would take them. */
-  shares(conversationId: string, folder: string): Promise<MoveShares | undefined> {
-    return this.changes.shares(conversationId, folder)
+  /**
+   * A move into a worktree made from the base it named: what's uncommitted in the checkout it left was made on another
+   * commit, so nothing comes, and what stays is said as a move's outcome. The Thread's own changes there would be lost
+   * from its sight, so a move that finds some (made after `wantBranch` looked) is refused, its worktree given back.
+   */
+  private async basedMove(receipt: Receipt, thread: string): Promise<MoveOutcome> {
+    const shares = thread ? await this.threadShares(thread, receipt.source).catch(() => undefined) : undefined
+    const own = (shares?.thread.files ?? 0) + (shares?.likely?.files ?? 0)
+    if (own) throw new Error(`This Thread changed ${own === 1 ? "a file" : `${own} files`} in ${basename(receipt.source)} after asking to start from ${receipt.from ?? "another commit"}, made on another commit, so it didn't move. Commit them, or move without base.`)
+    const none = { files: 0, lines: 0, paths: [] }
+    const outcome: MoveOutcome = {
+      came: none,
+      stayed: { others: shares?.others ?? none, person: shares?.person ?? none, uncertain: shares?.uncertain ?? none, unattributed: shares?.unattributed ?? none },
+      split: [],
+      brought: false,
+      unstaged: [],
+    }
+    await this.save({ ...receipt, moving: undefined, moved: { files: 0, outcome } })
+    return outcome
+  }
+
+  /**
+   * How the uncommitted changes of `folder`'s project divide for this
+   * conversation's Thread, as a move would take them. The journal isn't
+   * asked to settle: this is what it has heard so far.
+   */
+  async shares(conversationId: string, folder: string): Promise<MoveShares | undefined> {
+    const thread = this.threads.journalPlacement(conversationId)?.thread
+    return thread ? this.threadShares(thread, folder) : undefined
   }
 
   /** `shares` for a Thread by its id. */
-  threadShares(thread: string, folder: string): Promise<MoveShares | undefined> {
-    return this.changes.threadShares(thread, folder)
+  async threadShares(thread: string, folder: string): Promise<MoveShares | undefined> {
+    const source = await realpath(folder).catch(() => folder)
+    const repoRoot = await this.git.output(source, ["rev-parse", "--show-toplevel"]).catch(() => "")
+    const found = repoRoot ? { roots: [repoRoot] } : await projectRepositories(this.git, source)
+    if (!("roots" in found) || !found.roots.length) return undefined
+    return previewShares(this.git, this.ledger(), repoRoot || source, found.roots, thread)
   }
 
   /** What moving changes into this conversation's worktree did; null before a move, or for one by an earlier version. */
-  moveOutcome(conversationId: string): Promise<MoveOutcome | null> {
-    return this.changes.moveOutcome(conversationId)
+  async moveOutcome(conversationId: string): Promise<MoveOutcome | null> {
+    const moved = (await this.receipt(conversationId))?.moved
+    return moved && "outcome" in moved && moved.outcome ? moved.outcome : null
   }
 
   /** A test's hook at each step of a move. */
   stepped: ((step: string) => void) | undefined
 
-  /** "Bring these" after a move (`WorktreeChangeMoves.bringStayed`). */
-  bringStayed(conversationId: string, options: { by?: Adjuster; tell?: boolean; only?: readonly string[] } = {}): Promise<{ outcome: MoveOutcome; came: string[]; left: string[] }> {
-    return this.changes.bringStayed(conversationId, options)
+  /**
+   * "Bring these" after a move: what might be the Thread's and what nobody
+   * can be named for follow it into the worktree, from where the move left
+   * them. Returns the move's outcome now, the files that came, and the files
+   * either checkout changed since, which stayed. `by: "agent"`: the Thread's
+   * agent asked with worktree_bring and reads what came in its answer, so its
+   * next turn isn't told again, unless `tell` (a restart finished it).
+   * `only`: just those that stayed, project-relative (`stayed` lists them);
+   * every one when left out, as the app's button does.
+   */
+  async bringStayed(conversationId: string, options: { by?: Adjuster; tell?: boolean; only?: readonly string[] } = {}): Promise<{ outcome: MoveOutcome; came: string[]; left: string[] }> {
+    const by = options.by ?? "person"
+    const receipt = await this.receipt(conversationId)
+    const moved = receipt?.moved && "files" in receipt.moved ? receipt.moved : undefined
+    if (!receipt || !moved?.outcome) throw new Error("This conversation's worktree has no move whose changes stayed behind.")
+    if (moved.outcome.brought) return { outcome: moved.outcome, came: [], left: [] }
+    const plan = moved.id ? await this.readPlan(moved.id) : undefined
+    if (!plan) throw new Error("Mako no longer has what this move left behind, so nothing more can come from it.")
+    const result = await bringStayed(this.git, this.ledger(), plan, receipt.repoRoot, (message, facts) => hostLog("worktree-move", message, { conversation: conversationId, ...facts }), this.adjustHooks(), by, options.only)
+    if (result.came.length) this.ledger()?.moved?.({ thread: plan.thread, kind: "bring", files: result.came.length, guessed: 0, offered: 0 })
+    await this.keepPlan(result.plan)
+    const told = result.came.length > 0 && (by === "person" || options.tell) ? broughtSentence(result.came, by) : undefined
+    await this.save(this.tell({ ...receipt, moved: { ...moved, files: result.plan.outcome.came.files, outcome: result.plan.outcome } }, told))
+    return { outcome: result.plan.outcome, came: result.came, left: result.left }
   }
 
-  /** What this conversation's move left that can still be brought, by kind; none before a move. */
-  stayed(conversationId: string): Promise<StayedPaths> {
-    return this.changes.stayed(conversationId)
+  /** What this conversation's move left that can still be brought, by kind (`stayedPaths`); none before a move. */
+  async stayed(conversationId: string): Promise<StayedPaths> {
+    const receipt = await this.receipt(conversationId)
+    const moved = receipt?.moved && "files" in receipt.moved ? receipt.moved : undefined
+    const plan = moved?.outcome && !moved.outcome.brought && moved.id ? await this.readPlan(moved.id).catch(() => undefined) : undefined
+    return receipt && plan ? stayedPaths(plan, receipt.repoRoot) : { uncertain: [], unattributed: [] }
   }
 
-  /** "Put back" after a move (`WorktreeChangeMoves.putBack`). */
-  putBack(conversationId: string, paths: readonly string[], options: { by?: Adjuster; tell?: boolean } = {}): Promise<{ outcome: MoveOutcome; returned: string[]; left: string[] }> {
-    return this.changes.putBack(conversationId, paths, options)
+  /**
+   * "Put back" after a move: `paths` (project-relative) that came go back to
+   * the main checkout as it had them, and the worktree to its base. Returns
+   * the move's outcome now, the files that went back, and the files either
+   * checkout changed since, which stayed. `by` and `tell` as `bringStayed`'s.
+   */
+  async putBack(conversationId: string, paths: readonly string[], options: { by?: Adjuster; tell?: boolean } = {}): Promise<{ outcome: MoveOutcome; returned: string[]; left: string[] }> {
+    const by = options.by ?? "person"
+    const receipt = await this.receipt(conversationId)
+    const moved = receipt?.moved && "files" in receipt.moved ? receipt.moved : undefined
+    if (!receipt || !moved?.outcome) throw new Error("This conversation's worktree has no move to put files back from.")
+    const plan = moved.id ? await this.readPlan(moved.id) : undefined
+    if (!plan) throw new Error("Mako no longer has what this move took, so its files can't be put back from here. Its backup ref still holds the main checkout as it was.")
+    const result = await putBack(this.git, this.ledger(), plan, receipt.repoRoot, paths, (message, facts) => hostLog("worktree-move", message, { conversation: conversationId, ...facts }), this.adjustHooks(), by)
+    const guessed = new Set(plan.outcome.likely?.paths ?? [])
+    if (result.returned.length) this.ledger()?.moved?.({ thread: plan.thread, kind: "put-back", files: result.returned.length, guessed: result.returned.filter((path) => guessed.has(path)).length, offered: 0 })
+    await this.keepPlan(result.plan)
+    const told = result.returned.length > 0 && (by === "person" || options.tell) ? returnedSentence(result.returned, by) : undefined
+    await this.save(this.tell({ ...receipt, moved: { ...moved, files: result.plan.outcome.came.files, outcome: result.plan.outcome } }, told))
+    return { outcome: result.plan.outcome, returned: result.returned, left: result.left }
   }
 
-  /** What the person changed in this conversation's worktree since its agent last heard, given once. */
+  /**
+   * What the person changed in this conversation's worktree since its agent
+   * last heard, for the note its next turn opens with. Given once: the
+   * receipt forgets them in the background.
+   */
   notices(conversationId: string): string[] {
-    return this.changes.notices(conversationId)
+    const lines = this.untold.get(conversationId)
+    if (!lines) return []
+    this.untold.delete(conversationId)
+    void this.receipt(conversationId)
+      .then((receipt) => receipt && this.save({ ...receipt, untold: receipt.untold?.filter((line) => !lines.includes(line)) }))
+      .catch((error: Error) => hostLog("worktree-move", "couldn't record that the agent heard", { conversation: conversationId, error: error.message }))
+    return lines
+  }
+
+  /** `receipt` with `line` added to what its agent hasn't heard. */
+  private tell(receipt: Receipt, line: string | undefined): Receipt {
+    if (!line) return receipt
+    const untold = [...(receipt.untold ?? []), line]
+    this.untold.set(receipt.conversation, untold)
+    return { ...receipt, untold }
+  }
+
+  private adjustHooks(): AdjustHooks {
+    return { save: (plan) => this.savePlan(plan), stepped: (step) => this.stepped?.(step) }
+  }
+
+  /** A move whose plan was saved, finished or undone; undefined when it never wrote its plan, so nothing was written. */
+  private async finishCutShort(receipt: Receipt): Promise<MoveOutcome | undefined> {
+    const id = receipt.moving && "id" in receipt.moving ? receipt.moving.id : undefined
+    const plan = id ? await this.readPlan(id) : undefined
+    if (!plan) {
+      await this.save({ ...receipt, moving: undefined })
+      return undefined
+    }
+    try {
+      const done = await resumeMove(this.git, this.ledger(), plan, (message, facts) => hostLog("worktree-move", message, { conversation: receipt.conversation, ...facts }))
+      await this.finishMove(receipt, done)
+      return done.outcome
+    } catch (error) {
+      await this.dropPlan(plan.id)
+      await this.save({ ...receipt, moving: undefined })
+      throw error
+    }
+  }
+
+  /** Record what the move did. */
+  private async finishMove(receipt: Receipt, plan: MovePlan): Promise<void> {
+    const { came, likely, stayed } = plan.outcome
+    this.ledger()?.moved?.({ thread: plan.thread, kind: "move", files: came.files, guessed: likely?.files ?? 0, offered: stayed.uncertain.files + stayed.unattributed.files })
+    await this.keepPlan({ ...plan, step: "done" })
+    await this.save({ ...receipt, moving: undefined, moved: { files: plan.outcome.came.files, id: plan.id, outcome: plan.outcome } })
+  }
+
+  /** A done move's plan stays only while what stayed can still be brought, or what came on timing alone put back. */
+  private async keepPlan(plan: MovePlan): Promise<void> {
+    const bringable = !plan.brought && plan.repositories.some((repository) => repository.bring.length)
+    if (bringable || plan.outcome.likely?.files) await this.savePlan(plan)
+    else await this.dropPlan(plan.id)
+  }
+
+  private kept(receipt: Receipt, stash: string, cause?: unknown): Error {
+    const where = receipt.members ? "each repository's own stash" : "the main checkout's stash"
+    return new Error(`The worktree couldn't take the changes, so they're kept in ${where} as "${stash}".`, { cause })
+  }
+
+  private plans(): string {
+    return join(this.root, "moves")
+  }
+
+  private async savePlan(plan: MovePlan): Promise<void> {
+    await mkdir(this.plans(), { recursive: true, mode: 0o700 })
+    await writeFileAtomically(join(this.plans(), `${plan.id}.json`), JSON.stringify(plan), { mode: 0o600 })
+  }
+
+  private async readPlan(id: string): Promise<MovePlan | undefined> {
+    const text = await readFile(join(this.plans(), `${id}.json`), "utf8").catch(() => null)
+    return text === null ? undefined : MovePlanSchema.parse(JSON.parse(text))
+  }
+
+  private async dropPlan(id: string): Promise<void> {
+    await rm(join(this.plans(), `${id}.json`), { force: true })
   }
 
   /**
@@ -2811,24 +3032,13 @@ export class ThreadWorktreeService {
    * lose) stays, listed in Settings as in no Thread.
    */
   async abandon(conversationId: string): Promise<void> {
-    const receipt = await this.receipts.get(conversationId)
+    const receipt = await this.receipt(conversationId)
     if (!receipt) return
     const members = membersOf(receipt)
-    // A checkout still being made was never handed to a Thread, so nothing anyone wrote is in it, and its index may be
-    // empty yet, which a status reads as every file deleted: only something running in it keeps it. Its folder may be
-    // another start's, one that chose the same branch's folder at the same moment, and then the folder and the branch are
-    // that one's: only the receipt goes.
-    const unfinished = receipt.state === "creating"
-    if (unfinished && await this.claimedElsewhere(conversationId, [receipt.path, ...members.map(({ path }) => path)])) {
-      await this.dropReceipt(conversationId)
-      return
-    }
     for (const { path } of members) {
       if (!existsSync(path)) continue
-      if ((await this.inUse(path)).length) return
-      if (unfinished) continue
       const on = await this.git.output(path, ["symbolic-ref", "-q", "--short", "HEAD"]).catch(() => "")
-      if (on !== receipt.branch || await removalBlocker(this.git, path)) return
+      if (on !== receipt.branch || (await this.inUse(path)).length || await removalBlocker(this.git, path)) return
     }
     const left: { repoRoot: string; error: string }[] = []
     for (const { repoRoot, path, base, adopted } of members) {
@@ -2842,28 +3052,8 @@ export class ThreadWorktreeService {
       hostWarn("worktrees", "an abandoned worktree's empty branch couldn't be deleted", { conversation: conversationId, branch: receipt.branch, left: left.map(({ repoRoot, error }) => `${repoRoot}: ${error}`).join("; ") })
       throw new Error(`Couldn't delete the empty branch ${receipt.branch} in ${left.map(({ repoRoot }) => basename(repoRoot)).join(" and ")}: ${left[0]!.error}`)
     }
-    await this.dropReceipt(conversationId)
-  }
-
-  private async dropReceipt(conversationId: string): Promise<void> {
     this.untold.delete(conversationId)
-    await this.receipts.drop(conversationId)
-  }
-
-  /** `abandon` of a start that failed, if it got as far as a receipt; a give-back refused now is the hourly tidy's. */
-  private async giveBackUnfinished(conversationId: string): Promise<void> {
-    const receipt = await this.receipts.get(conversationId).catch(() => undefined)
-    if (receipt?.state !== "creating") return
-    await this.abandon(conversationId).catch((error: Error) =>
-      hostWarn("worktrees", "a worktree whose start failed couldn't be given back yet", { conversation: conversationId, branch: receipt.branch, error: error.message }))
-  }
-
-  /** Whether another receipt or a Thread's worktree names one of these folders. */
-  private async claimedElsewhere(conversationId: string, paths: readonly string[]): Promise<boolean> {
-    const wanted = new Set(paths)
-    if (this.threads.worktrees().some(({ path }) => wanted.has(path))) return true
-    return (await this.receipts.list()).some(({ id, receipt }) => id !== conversationId &&
-      [receipt.path, ...membersOf(receipt).map(({ path }) => path)].some((path) => wanted.has(path)))
+    await rm(join(this.receipts(), `${conversationId}.json`), { force: true })
   }
 
   /**
@@ -2893,15 +3083,54 @@ export class ThreadWorktreeService {
     return join(this.root, `${basename(repoRoot)}-${hash}`)
   }
 
+  private receipts(): string {
+    return join(this.root, "receipts")
+  }
+
   private trash(): string {
     return join(this.root, "trash")
+  }
+
+  private async receiptsList(): Promise<{ id: string; receipt: Receipt; createdAt: number }[]> {
+    const found: { id: string; receipt: Receipt; createdAt: number }[] = []
+    for (const file of await readdir(this.receipts()).catch(() => [])) {
+      const id = file.endsWith(".json") ? file.slice(0, -5) : ""
+      const receipt = await this.receipt(id).catch(() => undefined)
+      if (!receipt) continue
+      const createdAt = await stat(join(this.receipts(), file)).then(({ birthtimeMs, mtimeMs }) => Math.round(birthtimeMs || mtimeMs), () => Date.now())
+      found.push({ id, receipt, createdAt })
+    }
+    return found
+  }
+
+  private async receipt(conversationId: string): Promise<Receipt | undefined> {
+    if (!ConversationIdSchema.safeParse(conversationId).success) return undefined
+    const file = join(this.receipts(), `${conversationId}.json`)
+    // Every list reads every receipt; one unchanged since it was parsed (another host may write one) is taken as read.
+    const stamp = await stat(file).then(({ mtimeMs, size }) => `${mtimeMs}:${size}`, () => null)
+    if (stamp === null) {
+      this.receiptsRead.delete(conversationId)
+      return undefined
+    }
+    const known = this.receiptsRead.get(conversationId)
+    if (known?.stamp === stamp) return known.receipt
+    const text = await readFile(file, "utf8").catch(() => null)
+    if (text === null) return undefined
+    const receipt = ReceiptSchema.parse(JSON.parse(text))
+    this.receiptsRead.set(conversationId, { stamp, receipt })
+    return receipt
+  }
+
+  private async save(receipt: Receipt): Promise<void> {
+    await mkdir(this.receipts(), { recursive: true, mode: 0o700 })
+    await writeFileAtomically(join(this.receipts(), `${receipt.conversation}.json`), JSON.stringify(receipt), { mode: 0o600 })
   }
 
   private async create(conversationId: string, cwd: string, name: string | undefined, from: WorktreeFrom, onStep?: (step: WorktreeStep) => void, branch?: string): Promise<Receipt> {
     const began = performance.now()
     if (!localFolderPath(cwd)) throw new Error("Choose a project folder on this computer before making a worktree.")
     const source = await realpath(cwd)
-    let receipt = await this.receipts.get(conversationId)
+    let receipt = await this.receipt(conversationId)
     if (receipt && receipt.source !== source) throw new Error("This conversation's worktree was made from another folder")
     if (receipt?.state === "ready" && existsSync(receipt.path)) return receipt
     if (receipt?.members) return this.createProject(conversationId, source, name, from, began, onStep, receipt, branch)
@@ -2936,11 +3165,9 @@ export class ThreadWorktreeService {
         started = point.from
       }
       const parent = this.projectFolder(repoRoot)
-      // A branch with its own name is the start's to make; only a `mako/` name is held by making its branch now.
-      const named = adopted ?? branch ?? made
-      const slug = named
-        ? this.freeFolder(parent, worktreeSlug(named.replace(/[/_.]+/g, " ")))
-        : await this.reserveSlug(repoRoot, parent, worktreeSlug(name), base)
+      const slug = adopted
+        ? this.freeFolder(parent, worktreeSlug(adopted.replace(/[/_.]+/g, " ")))
+        : await this.reserveSlug(repoRoot, parent, worktreeSlug((branch ?? made)?.replace(/[/_.]+/g, " ") ?? name), base)
       const path = join(parent, slug)
       const inside = relative(repoRoot, source)
       receipt = {
@@ -2949,15 +3176,15 @@ export class ThreadWorktreeService {
         repoRoot,
         path,
         cwd: inside && !inside.startsWith("..") ? join(path, inside) : path,
-        branch: named ?? `${BRANCH_PREFIX}${slug}`,
+        branch: adopted ?? branch ?? made ?? `${BRANCH_PREFIX}${slug}`,
         base,
         state: "creating",
       }
       if (adopted) receipt.adopted = true
       if (started) receipt.from = started
       if (from.kind === "from") receipt.based = true
-      branched = adopted !== undefined || !named
-      await this.receipts.save(receipt)
+      branched = adopted !== undefined || receipt.branch === `${BRANCH_PREFIX}${slug}`
+      await this.save(receipt)
     }
     onStep?.("checkout")
     let spare: Spare | undefined
@@ -2984,12 +3211,11 @@ export class ThreadWorktreeService {
     if (existed && !(await this.git.succeeds(receipt.path, ["symbolic-ref", "-q", "HEAD"])))
       await this.git.output(receipt.path, ["checkout", "-q", receipt.branch])
     const recipe = await this.setup?.recipe(receipt.path).catch(() => undefined)
-    if (spare) await this.fitSpareOutputs(receipt, spare, recipe)
     if (recipe?.carry?.length) onStep?.("carry")
     const { copied } = await this.borrowing.carry(conversationId, receipt.repoRoot, receipt.path, withInstructionFiles(recipe?.carry ?? []))
     const ready: Receipt = { ...receipt, state: "ready", copied, tookMs: Math.round(performance.now() - began) }
     if (spare) ready.spare = true
-    await this.receipts.save(ready)
+    await this.save(ready)
     this.carryOutputs(conversationId, ready.repoRoot, ready.path, recipe?.prepare ?? [])
     this.wantSpares(ready.repoRoot)
     return ready
@@ -3050,7 +3276,7 @@ export class ThreadWorktreeService {
         members: started.map(({ repoRoot, base, from, adopted }) => ({ repoRoot, base, from, adopted, path: join(path, relative(source, repoRoot)) })),
       }
       if (started.every((member) => member.adopted)) receipt.adopted = true
-      await this.receipts.save(receipt)
+      await this.save(receipt)
     }
     onStep?.("checkout")
     const { branch } = receipt
@@ -3081,12 +3307,11 @@ export class ThreadWorktreeService {
       }
     })
     const recipe = await this.setup?.recipe(receipt.path).catch(() => undefined)
-    if (spare) await this.fitSpareOutputs(receipt, spare, recipe)
     if (recipe?.carry?.length) onStep?.("carry")
     const { copied } = await this.borrowing.carry(conversationId, source, receipt.path, withInstructionFiles(recipe?.carry ?? []))
     const ready: Receipt = { ...receipt, state: "ready", copied, tookMs: Math.round(performance.now() - began) }
     if (spare) ready.spare = true
-    await this.receipts.save(ready)
+    await this.save(ready)
     this.carryOutputs(conversationId, source, ready.path, recipe?.prepare ?? [])
     this.wantSpares(source)
     return ready
@@ -3142,18 +3367,10 @@ export class ThreadWorktreeService {
     await this.spares.used(spare)
     // One taken is made again now, behind the rest of this start, not once it has finished.
     this.wantSpares(receipt.repoRoot)
-    return spare
-  }
-
-  /**
-   * A placed spare's install outputs that no longer fit what it was made for go, and their steps run again: a warmed
-   * spare obeys the current recipe as well as the current inputs. Every output's inputs are read at once.
-   */
-  private async fitSpareOutputs(receipt: Receipt, spare: Spare, recipe: Recipe | undefined): Promise<void> {
-    const digests = await Promise.all(spare.outputs.map((outputs) =>
-      Promise.all([inputsDigest(this.git, receipt.repoRoot, outputs.inputs), inputsDigest(this.git, receipt.path, outputs.inputs)])))
-    for (const [index, outputs] of spare.outputs.entries()) {
-      const [main, here] = digests[index]!
+    // A warmed spare must obey the current recipe as well as the current inputs.
+    const recipe = await this.setup?.recipe(receipt.path)
+    for (const outputs of spare.outputs) {
+      const [main, here] = await Promise.all([inputsDigest(this.git, receipt.repoRoot, outputs.inputs), inputsDigest(this.git, receipt.path, outputs.inputs)])
       const step = recipe?.prepare.find((step) => step.command === outputs.command &&
         step.inputs.length === outputs.inputs.length && step.inputs.every((input, index) => input === outputs.inputs[index]))
       let removed = false
@@ -3172,6 +3389,7 @@ export class ThreadWorktreeService {
         await this.setup!.savePrepared(receipt.path, { ...record, done })
       }
     }
+    return spare
   }
 
   private carryOutputs(conversationId: string, repoRoot: string, path: string, steps: PrepareStep[]): void {
@@ -3194,8 +3412,7 @@ export class ThreadWorktreeService {
   /** Only an omitted base may fall back to the project's usual start point. */
   private async branchPoint(repoRoot: string, start: Exclude<WorktreeFrom, { kind: "head" | "pull" }>, folder = basename(repoRoot)): Promise<Pick<WorktreeStartPoint, "commit" | "from">> {
     const ref = start.kind === "from" ? start.ref : start.kind === "branch" ? start.make?.from : undefined
-    if (ref === undefined) return this.starts.forStart(repoRoot)
-    await this.starts.fetchForStart(repoRoot, ref)
+    if (ref === undefined) return this.starts.point(repoRoot, false)
     const commit = await this.git.readOutput(repoRoot, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]).catch(() => "")
     if (!commit) throw new Error(`${ref} isn't in ${folder} anymore or doesn't name a commit. Choose a branch, tag or commit available there.`)
     return { commit, from: ref }
@@ -3335,4 +3552,10 @@ function slugCandidates(slug: string): string[] {
   const candidates = Array.from({ length: 50 }, (_, index) => index === 0 ? slug : `${slug}-${index + 1}`)
   candidates.push(`${slug}-${randomUUID().slice(0, 6)}`)
   return candidates
+}
+
+/** What a move by an earlier version told: a count of files, with no word on what stayed. */
+function legacyOutcome(files: number): MoveOutcome {
+  const none = { files: 0, lines: 0, paths: [] }
+  return { came: { files, lines: 0, paths: [] }, stayed: { others: none, person: none, uncertain: none, unattributed: none }, split: [], brought: true, unstaged: [] }
 }

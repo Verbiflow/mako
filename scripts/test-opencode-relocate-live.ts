@@ -27,8 +27,6 @@ const nativeStores = new NativeStores(false)
 // worktree needs: real OpenCode v2 through Mako's driver, in disposable
 // stores, with the free hosted model. A session made in one folder resumes in
 // another under the same ID, remembers its turns, and runs its tools there.
-// Forked into a third folder, as a move into a Thread's worktree makes, the
-// fork is moved there too (`session.move`), and remembers and runs there.
 const servers = new OpenCodeServers()
 const executable = process.env.OPENCODE_BIN_PATH ?? join(homedir(), ".opencode/bin/opencode2")
 if (!existsSync(executable)) {
@@ -44,10 +42,8 @@ for (const name of ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"
 const { first: model } = await openCodeFreeModels(executable, env, root)
 const main = join(root, "main")
 const worktree = join(root, "worktree")
-const elsewhere = join(root, "elsewhere")
 await mkdir(main)
 await mkdir(worktree)
-await mkdir(elsewhere)
 const driver = createOpenCodeDriver({ stores: nativeStores, servers, approvalRoot: async () => join(root, "approvals") })
 
 function conversation() {
@@ -99,24 +95,7 @@ try {
   assert.match(recall.prose, new RegExp(word), "it remembers its turns from the first folder")
   assert.ok(recall.output.includes(worktree), `its tools run in the new folder: ${recall.output.slice(0, 600)}`)
   assert.ok(!recall.output.includes(`${main}\\n`) && !recall.output.includes(`"${main}"`), "not in the old one")
-  const runId = moved.events.findLast((event) => event.type === "live-session" && event.session.nativeRunId)
-  assert.ok(runId?.type === "live-session" && runId.session.nativeRunId, "the turn reported its native run")
   await driver.close(moved.id)
-
-  const fork = conversation()
-  chats.push(fork.id)
-  const forked = await driver.start(elsewhere, admitted("opencode", {
-    conversationId: fork.id, emit: fork.emit, tuning: { model }, title: "Relocate", modeId: accessModeId("full"),
-    fork: { nativeId: opened.nativeId!, runId: runId.session.nativeRunId },
-  }, { env }))
-  assert.notEqual(forked.nativeId, opened.nativeId, "the fork is a session of its own")
-  const forkRecall = await turn(fork, "Use the bash tool to run exactly: pwd\nThen reply with the word I asked you to remember, and nothing else.")
-  assert.equal(forkRecall.state.lastStop, "end_turn", forkRecall.state.error)
-  assert.match(forkRecall.prose, new RegExp(word), "the fork remembers the source's turns")
-  assert.ok(forkRecall.output.includes(elsewhere), `the fork's tools run in its folder: ${forkRecall.output.slice(0, 600)}`)
-  await driver.close(fork.id)
-  const forkRecord = await new OpenCodeProvider(nativeStores, env.HOME, env).read(forked.nativePath!)
-  assert.equal(forkRecord?.ref.cwd, elsewhere, "OpenCode keeps the fork under its own folder, not its source's")
 
   // A session Mako imported to start a fork on OpenCode: resumed and answered in, it still begins with what Mako wrote.
   const thread = seedThread(main)
@@ -133,7 +112,7 @@ try {
   assert.equal(answered.state.lastStop, "end_turn", answered.state.error)
   await driver.close(seededChat.id)
   assertSeedHolds("opencode", thread, await new OpenCodeProvider(nativeStores, env.HOME, env).read(emitted.path), seed)
-  console.log("opencode relocate: resumed in the new folder under the same id, with its turns, running its tools there, and forked into a third folder the same way; a seeded session resumed still begins with its seed")
+  console.log("opencode relocate: resumed in the new folder under the same id, with its turns, running its tools there; a seeded session resumed still begins with its seed")
 } finally {
   for (const id of chats) await Promise.resolve(driver.close(id)).catch(() => {})
   await rm(root, { recursive: true, force: true }).catch(() => {})

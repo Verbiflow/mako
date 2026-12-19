@@ -2809,21 +2809,6 @@ no setting. A switch back resumes the harness's own session with the turns
 since; a fork into the same harness is that harness's own fork, and a
 harness without one declares `fork: { kind: "transcript" }`.
 
-A fork into another folder, as a move into a Thread's worktree makes when
-the conversation can't go there as itself, is also the harness's own fork
-where the harness goes on with a session in another folder
-(`resume.elsewhere`): the fork opens in the new folder from the source's
-session (`live-forks.ts`), and a fork that hasn't launched yet keeps that
-source when it moves (`LiveRelocations.relocate`). Each harness opens its
-fork in the folder it starts in: Claude's `forkSession`, Codex's
-`thread/fork` with its `cwd`, Cursor's forked agent filed under it,
-OpenCode's fork moved there with `session.move`, Devin's `forkFromStep`
-loaded there, Grok's fork copied there (`newCwd`). Any other harness starts
-the fork there from the transcript. A native fork the harness fails to open
-goes again at once from the transcript, in the same folder, rather than
-failing the fork's first message (`LiveTransfers`,
-`scripts/test-fork-into-folder.ts`).
-
 For a switch, transcript fork or merge back, `prepareLiveContext` writes a
 chronological excerpt of at most 24 KiB. It gives the first and latest
 requests, the latest steer and answer, decisions, plans and recent tool

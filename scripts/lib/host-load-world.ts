@@ -207,7 +207,7 @@ export async function makeWorld(root: string, scale: WorldScale): Promise<World>
   // Made as the host makes them, into the store the host opens: an isolated host's user root is its data root.
   const store = new ThreadStore(join(dataRoot, "threads.sqlite"))
   const runner = new Git()
-  const worktrees = new ThreadWorktreeService({ git: runner, root: join(dataRoot, "worktrees"), threads: store })
+  const worktrees = new ThreadWorktreeService(runner, join(dataRoot, "worktrees"), store)
   const checkouts: World["checkouts"] = []
   const make = async (cwd: string, name: string, fin: boolean) => {
     const conversation = randomUUID()

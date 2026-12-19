@@ -30,7 +30,6 @@ import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { HarnessDescriptor } from "../contracts/providers-acp.js"
 import type { PlaceHarnesses } from "../contracts/place-harnesses.js"
 import { placeHarnesses } from "./place-harnesses.js"
-import { resumesElsewhere } from "./live-capabilities.js"
 import { PlaceSignIns } from "./place-sign-in.js"
 import { PlaceSignInInputSchema, PlaceSignInWaitSchema, type PlaceSignInInput, type PlaceSignInStarted, type PlaceSignInWait, type PlaceSignInWaited } from "../contracts/place-sign-in.js"
 
@@ -71,7 +70,7 @@ export type { RecordedTurns } from "./model-trace.js"
 export function loadModelTrace(): Promise<typeof import("./model-trace.js")> {
   return import("./model-trace.js")
 }
-export { resumes, resumesElsewhere } from "./live-capabilities.js"
+export { resumes } from "./live-capabilities.js"
 export { nativeRoutingReadings } from "./native-routing.js"
 export { approvalAnswerDigest, approvalIntentDigest } from "./approval-evidence.js"
 export { dropUncarried, nativeHarnesses, type NativeCommand, type NativePrompt, type NativeRunOptions, type NativeRunner } from "./native-runner.js"
@@ -317,8 +316,11 @@ export function declareHarnessMethods(methods: MethodTable, { harnesses, workspa
 export async function readPlaceHarnesses(harnesses: Harnesses, signsIn: boolean): Promise<PlaceHarnesses> {
   const { host } = harnesses
   const [updates, profiles, accounts] = await Promise.all([harnesses.updates.read(false), harnesses.profiles.snapshots(), harnesses.accounts.catalog()])
-  return placeHarnesses({ harnesses: host.profiles.list().map((loader) => loader.provider), updates, profiles, accounts, signsIn,
-    resumesElsewhere: (harness) => resumesElsewhere(host.liveDrivers.get(harness)) })
+  const resumesElsewhere = (harness: string) => {
+    const resume = host.liveDrivers.get(harness)?.resume
+    return resume?.kind === "native" && resume.elsewhere !== undefined
+  }
+  return placeHarnesses({ harnesses: host.profiles.list().map((loader) => loader.provider), updates, profiles, accounts, signsIn, resumesElsewhere })
 }
 
 export { outlivedProcess, ProviderProcessOutlivedError } from "./provider-process.js"

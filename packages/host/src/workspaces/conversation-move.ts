@@ -42,19 +42,15 @@ export interface MovedConversation {
  * conversation's, is what the worktree is made of. `enter` puts the
  * conversation, under `owner`'s id, in the folder it gets; when it gives
  * nothing back, a worktree made for it is taken back and nothing moves.
- * `alongside` runs with what `enter` gave once the worktree is the Thread's,
- * at the same time as the changes move: this returns once both have settled,
- * with the changes' failure first, so neither is left running.
  */
-async function intoWorktree<T, A = undefined>(deps: ConversationMoveDeps, id: string, owner: string, project: string | undefined, bring: boolean, enter: (cwd: string) => T | undefined | Promise<T | undefined>, haste?: MoveHaste, alongside?: (entered: T) => Promise<A>): Promise<{ entered: T; moved: number; outcome?: MoveOutcome; beside?: A } | undefined> {
+async function intoWorktree<T>(deps: ConversationMoveDeps, id: string, owner: string, project: string | undefined, bring: boolean, enter: (cwd: string) => T | undefined | Promise<T | undefined>, haste?: MoveHaste): Promise<{ entered: T; moved: number; outcome?: MoveOutcome } | undefined> {
   const source = deps.conversations.snapshot(id)
   if (!source) throw new Error("Open the conversation before moving it into a worktree.")
   // A Thread has one worktree: a Session moving in once it exists joins it, and nothing moves with it.
   const joined = await deps.worktrees.joinFolder(id, owner, source.session.cwd)
   if (joined) {
     const entered = await enter(joined)
-    if (entered === undefined) return undefined
-    return { entered, moved: 0, ...alongside && { beside: await alongside(entered) } }
+    return entered === undefined ? undefined : { entered, moved: 0 }
   }
   const from = project ?? source.session.cwd
   const worktree = await deps.worktrees.prepareFork(id, owner, from, source.session.title)
@@ -71,24 +67,11 @@ async function intoWorktree<T, A = undefined>(deps: ConversationMoveDeps, id: st
     await deps.worktrees.abandon(owner).catch(() => undefined)
     return undefined
   }
-  // The conversation is there before anything moves, so a refused one leaves the checkout untouched. The worktree is
-  // the Thread's before anything starts in it, so a session resumed alongside launches with the Thread's environment
-  // (its ports and data folder are the Thread's app, found by its worktree), not a stray folder's.
-  await deps.worktrees.attach(owner)
-  const there = entered
+  // The conversation is there before anything moves, so a refused one leaves the checkout untouched.
   const thread = deps.threadOf?.(id)
-  const [moving, beside] = await Promise.allSettled([
-    deps.worktrees.moveChanges(owner, { ...thread && { thread }, bring, ...haste && { haste } }),
-    (async () => alongside?.(there))(),
-  ])
-  if (moving.status === "rejected") throw moving.reason
-  if (beside.status === "rejected") throw beside.reason
-  return { entered: there, moved: moving.value.came.files, outcome: moving.value, ...beside.value !== undefined && { beside: beside.value } }
-}
-
-/** Until when a move Mako carries out once the conversation is idle waits on it: a turn's length, or a haste's deadline. */
-function turnDeadline(haste?: MoveHaste): number {
-  return haste ? haste.by : Date.now() + TURN_MS
+  const outcome = await deps.worktrees.moveChanges(owner, { ...thread && { thread }, bring, ...haste && { haste } })
+  await deps.worktrees.attach(owner)
+  return { entered, moved: outcome.came.files, outcome }
 }
 
 /**
@@ -99,7 +82,7 @@ function turnDeadline(haste?: MoveHaste): number {
  * its Mac is going off. Undefined when it still can't go as itself.
  */
 async function relocateOnceIdle(deps: ConversationMoveDeps, id: string, cwd: string, haste?: MoveHaste): Promise<{ from: string } | undefined> {
-  const deadline = turnDeadline(haste)
+  const deadline = haste ? haste.by : Date.now() + TURN_MS
   let told = false
   for (;;) {
     const from = await deps.conversations.relocate(id, cwd)
@@ -116,18 +99,14 @@ async function relocateOnceIdle(deps: ConversationMoveDeps, id: string, cwd: str
  * Move a conversation into its Thread's worktree. As it is, when its harness
  * goes on in another folder (`resume.elsewhere`) and the move goes on from
  * its last answer: the session resumes there before this returns, once the
- * worktree is the Thread's, so it starts with the worktree's environment, and
- * while the changes move, since neither needs the other. Something still
- * going on in it, such as background tasks, refuses the move after a short
- * wait rather than splitting the conversation. Otherwise, or when that resume
- * fails, as a fork from `input`'s point once the changes have arrived (the
- * harness's own fork where it goes on elsewhere, its transcript otherwise),
- * the conversation left as it was in its own folder. With no
- * `input`, as when it has no answer of its own yet, it moves only as itself.
- * `waitTurn`: Mako carries the move out once the conversation is idle (the
- * agent's, or the person's queued while it was busy), so what it is still
- * finishing, or a turn it began while its worktree was made, is waited out
- * rather than refused or forked around.
+ * worktree is the Thread's, so it starts with the worktree's environment.
+ * Something still going on in it, such as background tasks, refuses the move
+ * rather than splitting the conversation. Otherwise, or when that resume
+ * fails, as a fork from `input`'s point with its transcript, the conversation
+ * left as it was in its own folder. With no `input`, as when it has no answer
+ * of its own yet, it moves only as itself. `waitTurn`: the agent asked to
+ * move and Mako moves it once it's idle, so a turn it began while its
+ * worktree was made is waited out rather than forked around.
  */
 export async function moveIntoWorktree(deps: ConversationMoveDeps, id: string, input: ForkInput | undefined, project?: string, bring = false, haste?: MoveHaste, waitTurn = false): Promise<MovedConversation> {
   /** Fork it into the worktree instead, since it couldn't go as itself because it `why`. */
@@ -140,7 +119,7 @@ export async function moveIntoWorktree(deps: ConversationMoveDeps, id: string, i
   }
   const last = deps.conversations.snapshot(id)?.requests.filter((request) => request.status === "completed").at(-1)
   const moves = !input || (input.move && input.point.kind === "run" && input.point.requestId === last?.id)
-  const relocation = moves ? await deps.conversations.relocationWithin(id, waitTurn ? Math.max(0, turnDeadline(haste) - Date.now()) : SETTLE_MS) : undefined
+  const relocation = moves ? await deps.conversations.relocationWithin(id, SETTLE_MS) : undefined
   if (relocation?.kind === "wait")
     throw new Error(`This session ${relocation.reason}, so it can't move onto its own branch yet. Move it once that's done.`)
   if (relocation?.kind !== "now") {
@@ -148,26 +127,26 @@ export async function moveIntoWorktree(deps: ConversationMoveDeps, id: string, i
     const forked = await fork(relocation?.reason ?? "was asked to fork", project)
     return { conversation: forked.entered, moved: forked.moved, outcome: forked.outcome, relocated: false }
   }
-  // Only a move Mako carries out once the conversation is idle waits out a turn begun meanwhile (`relocateOnceIdle`); the
-  // person's move, chosen while nothing held it, forks at once, as it always did. Made in haste as the Mac goes off, it isn't resumed here to prove it: the cloud resumes it where it goes, and if
-  // the Thread stays, its next start here does.
-  const prove = haste ? undefined : (entered: { from: string }) => deps.conversations.resumeMoved(id, entered.from)
+  // Only a move Mako makes for the agent waits out a turn begun meanwhile (`relocateOnceIdle`); the person asked for
+  // theirs now, so it forks at once, as it always did.
   const placed = await intoWorktree(deps, id, id, project, bring, async (cwd) => {
     if (waitTurn) return relocateOnceIdle(deps, id, cwd, haste)
     const from = await deps.conversations.relocate(id, cwd)
     return from === undefined ? undefined : { from }
-  }, haste, prove)
+  }, haste)
   if (!placed) {
     deps.warn("the conversation couldn't go on in its worktree as itself, so it was forked there", { conversation: id, reason: "busy before it moved" })
     const forked = await fork("got busy while its worktree was made", project)
     return { conversation: forked.entered, moved: forked.moved, outcome: forked.outcome, relocated: false }
   }
-  const refused = placed.beside
+  // Made in haste as the Mac goes off, it isn't resumed here to prove it: the cloud resumes it where it goes, and if
+  // the Thread stays, its next start here does.
+  const refused = haste ? undefined : await deps.conversations.resumeMoved(id, placed.entered.from)
   const conversation = deps.conversations.snapshot(id)
   if (!refused && conversation) return { conversation, moved: placed.moved, outcome: placed.outcome, relocated: true }
   const reason = refused ?? "The conversation closed during the move."
   deps.warn("the moved conversation didn't resume in the worktree, so it was forked there", { conversation: id, reason })
-  // The worktree is the Thread's now, so the fork joins it; the changes arrived before the refusal was read.
+  // The worktree is the Thread's now, so the fork joins it; the changes came along already.
   const forked = await fork("didn't resume there")
   return { conversation: forked.entered, moved: placed.moved, outcome: placed.outcome, relocated: false, refused: reason }
 }

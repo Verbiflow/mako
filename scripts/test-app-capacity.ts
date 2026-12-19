@@ -105,7 +105,7 @@ const setup: CheckoutSetup = {
   forgetPrepared: (checkout) => processes.forgetPrepared(checkout),
   spareInstall: spareInstaller({ git: gitRunner, processes, recipe: (checkout) => projectRecipe(gitRunner, checkout, undefined), env: (values) => ({ ...commandEnvironment(), ...values }), pressure: async () => "normal" }),
 }
-const worktrees = new ThreadWorktreeService({ git: gitRunner, root: join(root, "worktrees"), threads, inUse: async () => [], working: async () => [], setup })
+const worktrees = new ThreadWorktreeService(gitRunner, join(root, "worktrees"), threads, async () => [], async () => [], undefined, setup)
 const spareRecords = join(root, "worktrees", "spares")
 // SAFETY: the worktree service above writes every record here, with at least these fields.
 const spares = () => readdirSync(spareRecords).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(readFileSync(join(spareRecords, name), "utf8")) as {
@@ -355,7 +355,7 @@ try {
   const gatedApprovals = new RecipeApprovals(gitRunner, { read: () => gatedApproved, write: async (next) => { gatedApproved = next } })
   const gatedRecipe = (checkout: string) => projectRecipe(gitRunner, checkout, undefined, gatedApprovals)
   const gatedInstall = spareInstaller({ git: gitRunner, processes, recipe: gatedRecipe, env: (values) => ({ ...commandEnvironment(), ...values }), pressure: async () => "normal" })
-  const gatedWorktrees = new ThreadWorktreeService({ git: gitRunner, root: join(root, "gated-worktrees"), threads, inUse: async () => [], working: async () => [], setup: { ...setup, recipe: gatedRecipe, spareInstall: gatedInstall } })
+  const gatedWorktrees = new ThreadWorktreeService(gitRunner, join(root, "gated-worktrees"), threads, async () => [], async () => [], undefined, { ...setup, recipe: gatedRecipe, spareInstall: gatedInstall })
   await gatedWorktrees.prepare(randomUUID(), gated, "Gated first")
   await gatedWorktrees.settled()
   // SAFETY: the worktree service above writes every record here, with at least these fields.

@@ -176,7 +176,7 @@ function setup(name: string, options: { worktree?: boolean; branch?: string; ign
   let receiveHangs: (() => void) | undefined
   /** Set to make the claim here fail that many times: this Mac's own work, after the cloud let go. */
   let claimFails = 0
-  const worktrees = new ThreadWorktreeService({ git, root: join(folder, "Users", "ada", "mako-worktrees"), threads })
+  const worktrees = new ThreadWorktreeService(git, join(folder, "Users", "ada", "mako-worktrees"), threads)
   cloud.depart = async () => {
     const scratch = mkdtempSync(join(folder, "pack-"))
     const { checkpoint, file } = await captureMoveCheckpoint(git, machine, scratch)

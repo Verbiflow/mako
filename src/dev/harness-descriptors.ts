@@ -1316,7 +1316,7 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
       },
       "fork": {
         "state": "implemented",
-        "via": "Grok's `x.ai/session/fork` copies the session through the turn its saved updates counted when the turn ended (`targetPromptIndex`), into the fork's folder (`newCwd`). A turn from before Mako counted it goes as a transcript."
+        "via": "Grok's `x.ai/session/fork` copies the session through the turn its saved updates counted when the turn ended (`targetPromptIndex`). A turn from before Mako counted it, or a fork into another folder, goes as a transcript."
       },
       "steering": {
         "state": "implemented",

@@ -97,7 +97,7 @@ assert.ok(!trees.covers("c:/checkout/site/src"))
 await watching.unsubscribe()
 assert.ok(!trees.covers(windowsRoot))
 
-const service = (runner: Git) => new ThreadWorktreeService({ git: runner, root: worktreesRoot, threads, workingFolders: () => working(), watch: noWatch, looking: { shown: (path) => shown.has(path), heard: (path) => trees.covers(path) } })
+const service = (runner: Git) => new ThreadWorktreeService(runner, worktreesRoot, threads, undefined, undefined, undefined, undefined, undefined, undefined, () => working(), undefined, undefined, noWatch, { shown: (path) => shown.has(path), heard: (path) => trees.covers(path) })
 
 async function make(worktrees: ThreadWorktreeService, from: string, name: string) {
   const id = randomUUID()

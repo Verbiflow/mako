@@ -85,7 +85,7 @@ async function unchangedSummaryPassBudget() {
       return hash
     }
     controls.push(mock.method(runner, "readOutput", read), mock.method(runner, "idleOutput", read))
-    service = new ThreadWorktreeService({ git: runner, root: join(folder, "worktrees"), threads: store, watch: async () => ({ unsubscribe: async () => {} }) })
+    service = new ThreadWorktreeService(runner, join(folder, "worktrees"), store, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, async () => ({ unsubscribe: async () => {} }))
     const before = await service.summaries()
     assert.equal(before.length, count)
     store.renameThread({ operationId: randomUUID(), thread: threads[0]!, title: "unrelated title", actor: store.person() })
@@ -189,7 +189,7 @@ const setup: CheckoutSetup = {
     records.set(checkout, prepared)
   },
 }
-const service = (conversations?: CheckoutConversations) => new ThreadWorktreeService({ git: gitRunner, root: join(root, "worktrees"), threads, inUse: async (path) => busy.get(path) ?? [], working: async (path) => working.get(path) ?? [], setup, conversations })
+const service = (conversations?: CheckoutConversations) => new ThreadWorktreeService(gitRunner, join(root, "worktrees"), threads, async (path) => busy.get(path) ?? [], async (path) => working.get(path) ?? [], undefined, setup, conversations)
 let holding: string[] = []
 let stays: string[] = []
 const asked: string[] = []
@@ -337,13 +337,11 @@ await assert.rejects(worktrees.remove(join(root, "elsewhere")), /Mako didn't mak
 git(shop, "worktree", "remove", "--force", other.path)
 assert.deepEqual((await worktrees.list()).worktrees, [])
 
-// Spares: two checkouts of a project that starts worktree Threads, made ahead of time, and one more for the start
-// above that came before they were (`test-spare-bursts.ts`).
+// Spares: two checkouts of a project that starts worktree Threads, made ahead of time.
 const spareRecords = join(root, "worktrees", "spares")
 const spares = () => readdirSync(spareRecords).filter((name) => name.endsWith(".json")).map((name) => JSON.parse(readFileSync(join(spareRecords, name), "utf8")))
 await worktrees.settled()
-const shopSpares = spares().filter((spare) => spare.repoRoot === shop && spare.state === "ready").length
-assert.equal(shopSpares, 3, "each worktree start keeps two spares ready, and one for each that found none")
+assert.equal(spares().filter((spare) => spare.repoRoot === shop && spare.state === "ready").length, 2, "each worktree start keeps two spares ready")
 for (const spare of spares()) {
   assert.match(spare.path, /\/worktrees\/shop-[0-9a-f]{8}\/\.spare-[0-9a-f]{8}$/)
   assert.equal(git(spare.path, "status", "--porcelain"), "")
@@ -364,7 +362,7 @@ assert.doesNotMatch(git(shop, "worktree", "list", "--porcelain"), new RegExp(`wo
 await worktrees.outputs(fromSpare)
 if (process.platform === "darwin") assert.equal(existsSync(join(claimed.path, "web", "node_modules", "tiny", "index.js")), true, "the spare's cloned outputs came with it")
 await worktrees.settled()
-assert.equal(spares().filter((spare) => spare.repoRoot === shop).length, shopSpares, "the taken spare is replaced")
+assert.equal(spares().filter((spare) => spare.repoRoot === shop).length, 2, "the taken spare is replaced")
 
 // The main checkout moved on: the spare catches up to its commit.
 writeFileSync(join(shop, "web", "index.ts"), "export const moved = true\n")
@@ -416,7 +414,7 @@ assert.equal(git(left.path, "status", "--porcelain") + git(right.path, "status",
 await Promise.all(hosts.map((host) => host.settled()))
 await worktrees.want(shop)
 await worktrees.settled()
-assert.equal(spares().filter((spare) => spare.repoRoot === shop && spare.state === "ready").length, shopSpares, "one host refills while the other's lock holds")
+assert.equal(spares().filter((spare) => spare.repoRoot === shop && spare.state === "ready").length, 2, "one host refills while the other's lock holds")
 
 // A spare half-made by a host that died is given back, as is a record that isn't one; so is a project idle for a day.
 const orphan = { ...spares()[0], id: randomUUID(), state: "preparing", pid: 2 ** 22 + 7, path: join(root, "worktrees", "gone") }
@@ -424,9 +422,9 @@ writeFileSync(join(spareRecords, `${orphan.id}.json`), JSON.stringify(orphan))
 writeFileSync(join(spareRecords, `${randomUUID()}.json`), "{\"cut\":")
 await service().tidy()
 assert.equal(spares().some((spare) => spare.id === orphan.id), false)
-assert.equal(spares().length, shopSpares)
+assert.equal(spares().length, 2)
 const idle = spares().filter((spare) => spare.repoRoot === shop)
-assert.equal(idle.length, shopSpares)
+assert.equal(idle.length, 2)
 const wantedFile = readdirSync(spareRecords).find((name) => name.endsWith(".wanted"))
 assert.ok(wantedFile)
 writeFileSync(join(spareRecords, wantedFile), String(Date.now() - 25 * 60 * 60_000))
@@ -803,7 +801,7 @@ assert.equal(existsSync(join(single.path, "dist", "big.js")), false)
 // recipe. This exercises reuse deterministically rather than depending on refill timing.
 recipe = RecipeSchema.parse({ prepare: [INSTALL] })
 const withdrawnRepo = repository("withdrawn-recipe")
-const withdrawn = new ThreadWorktreeService({ git: gitRunner, root: join(root, "withdrawn-worktrees"), threads, setup })
+const withdrawn = new ThreadWorktreeService(gitRunner, join(root, "withdrawn-worktrees"), threads, undefined, undefined, undefined, setup)
 await withdrawn.prepare(randomUUID(), withdrawnRepo, "Warm the old recipe")
 await withdrawn.settled()
 recipe = undefined
@@ -1013,7 +1011,7 @@ assert.equal(git(app, "branch", "--list", stuck.branch), "", "abandoned again, t
   let installsStarted = 0
   let installing = true
   const installed = repository("installed")
-  const own = new ThreadWorktreeService({ git: gitRunner, root: join(root, "installing-worktrees"), threads, setup: {
+  const own = new ThreadWorktreeService(gitRunner, join(root, "installing-worktrees"), threads, undefined, undefined, undefined, {
     ...setup,
     spareInstall: {
       start: async () => {
@@ -1025,7 +1023,7 @@ assert.equal(git(app, "branch", "--list", stuck.branch), "", "abandoned again, t
       critical: async () => false,
       paused: (_app, work) => work(),
     },
-  } })
+  })
   const first = randomUUID()
   await own.prepare(first, installed, "Starts the spares")
   for (const deadline = Date.now() + 60_000; !installsStarted; await new Promise((resolve) => setTimeout(resolve, 50)))
@@ -1127,7 +1125,7 @@ await assert.rejects(worktrees.prepare(randomUUID(), empty, "x"), /no commits ye
   writeFileSync(join(cloned, "ignored.log"), "not tracked\n")
   const long = new Date("2001-02-03T04:05:06Z")
   utimesSync(join(cloned, "audits", "same.txt"), long, long)
-  const own = new ThreadWorktreeService({ git: gitRunner, root: join(root, "cloned-worktrees"), threads, setup })
+  const own = new ThreadWorktreeService(gitRunner, join(root, "cloned-worktrees"), threads, undefined, undefined, undefined, setup)
   await own.want(cloned)
   await own.settled()
   const id = randomUUID()
@@ -1294,7 +1292,7 @@ await assert.rejects(worktrees.prepare(randomUUID(), empty, "x"), /no commits ye
 
 // A Fin started from its Apex's worktree takes a spare of the real project: a worktree has none of its own to take.
 {
-  const own = new ThreadWorktreeService({ git: gitRunner, root: join(root, "spare-home-worktrees"), threads, setup })
+  const own = new ThreadWorktreeService(gitRunner, join(root, "spare-home-worktrees"), threads, undefined, undefined, undefined, setup)
   const lone = repository("spare-home")
   await own.want(lone)
   await own.settled()
@@ -1496,11 +1494,11 @@ await assert.rejects(worktrees.prepare(randomUUID(), empty, "x"), /no commits ye
 // Retirement concerns the checkout alone: no recipe command, app stop or Thread-data deletion.
 {
   const effects: string[] = []
-  const automatic = new ThreadWorktreeService({ git: gitRunner, root: join(root, "worktrees"), threads, inUse: async () => [], working: async () => [], environment: {
+  const automatic = new ThreadWorktreeService(gitRunner, join(root, "worktrees"), threads, async () => [], async () => [], {
     stop: async () => { effects.push("stop") },
     cleanup: async () => { effects.push("cleanup") },
     discard: async () => { effects.push("discard") },
-  } })
+  })
   const id = randomUUID()
   started(id)
   const source = repository("retirement-only")
@@ -1551,7 +1549,7 @@ await assert.rejects(worktrees.prepare(randomUUID(), empty, "x"), /no commits ye
   git(team, "commit", "-q", "-m", "a recipe from the team")
   let teamApproved: RecipeApproved = {}
   const teamApprovals = new RecipeApprovals(gitRunner, { read: () => teamApproved, write: async (next) => { teamApproved = next } })
-  const teamWorktrees = new ThreadWorktreeService({ git: gitRunner, root: join(root, "team-worktrees"), threads, inUse: async () => [], working: async () => [], setup: { ...setup, recipe: (checkout) => projectRecipe(gitRunner, checkout, undefined, teamApprovals) } })
+  const teamWorktrees = new ThreadWorktreeService(gitRunner, join(root, "team-worktrees"), threads, async () => [], async () => [], undefined, { ...setup, recipe: (checkout) => projectRecipe(gitRunner, checkout, undefined, teamApprovals) })
   const unasked = await teamWorktrees.prepare(randomUUID(), team, "Before it's approved")
   assert.equal(existsSync(join(unasked.path, ".env")), false, "nothing the waiting recipe names comes along")
   const waiting = await readProjectRecipe(gitRunner, team, undefined, teamApprovals)

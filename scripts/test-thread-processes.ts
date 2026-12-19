@@ -874,7 +874,7 @@ setInterval(() => {}, 1000)
 
   // Removing the Thread's worktree stops its app first and deletes its data after.
   let cleanedWhile: boolean | undefined
-  const worktrees = new ThreadWorktreeService({ git: gitRunner, root: join(root, "worktrees"), threads: store, inUse: async () => [], working: async () => [], environment: {
+  const worktrees = new ThreadWorktreeService(gitRunner, join(root, "worktrees"), store, async () => [], async () => [], {
     stop: async (id) => { await processes.stop(AppKeySchema.parse(id)) },
     cleanup: async (id, path) => { cleanedWhile = existsSync(join(path, "server.mjs")) && !(await processes.status(AppKeySchema.parse(id))).some((run) => run.state.kind === "running") },
     discard: async (id) => {
@@ -882,7 +882,7 @@ setInterval(() => {}, 1000)
       await processes.discard(app)
       rmSync(environments.dataDir(app), { recursive: true, force: true })
     },
-  } })
+  })
   const prepared = await worktrees.prepare(conversation, project, "Fix login")
   await worktrees.attach(conversation)
   const inWorktree = await environments.forConversation(conversation, "Fix login", prepared.cwd)

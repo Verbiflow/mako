@@ -244,7 +244,7 @@ try {
     cleanup.defer(() => world.close())
     const apex = await world.apex("codex", "full")
     const thread = ThreadIdSchema.parse(world.store.journalPlacement(apex.conversation)!.thread)
-    const service = new ThreadWorktreeService({ git, root: join(root, "worktree", "mako"), threads: world.store })
+    const service = new ThreadWorktreeService(git, join(root, "worktree", "mako"), world.store)
     const attach = () => world.store.attachWorktree({ path: worktree, thread, repoRoot: repo, project: repo, branch: "fin/labels", base })
     const retire = async () => {
       await service.remove(worktree, "finished")
@@ -345,7 +345,7 @@ try {
       },
       restoreWorktree: (_conversation, cwd) => service?.restoreRetired(cwd),
     })
-    service = new ThreadWorktreeService({ git, root: join(root, "fin", "mako"), threads: world.store })
+    service = new ThreadWorktreeService(git, join(root, "fin", "mako"), world.store)
     cleanup.defer(() => world.close())
     const apex = await world.apex("codex", "full")
     let fin = ""
@@ -365,7 +365,7 @@ try {
       // As the retention pass does once it's idle: its harness asleep, nothing running in the folder.
       await world.restart()
       // The next host's store, and its worktrees over it.
-      service = new ThreadWorktreeService({ git, root: join(root, "fin", "mako"), threads: world.store })
+      service = new ThreadWorktreeService(git, join(root, "fin", "mako"), world.store)
       await service.remove(worktree, "finished")
       await service.settled()
       assert.equal(existsSync(worktree), false)

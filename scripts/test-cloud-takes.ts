@@ -174,7 +174,7 @@ function setup(name: string, options: { bornThere?: boolean; oldCloud?: boolean;
 
   // Device B: its own store, worktrees and checkouts; it never held this Thread.
   const b = new ThreadStore(join(folder, "b.sqlite"), { now: () => clock++, realPath: (path) => path })
-  const worktrees = new ThreadWorktreeService({ git, root: join(folder, "b-home", "mako-worktrees"), threads: b })
+  const worktrees = new ThreadWorktreeService(git, join(folder, "b-home", "mako-worktrees"), b)
   const clones: string[] = []
   const captured: Array<[string, string, string]> = []
   const arrived: string[][] = []

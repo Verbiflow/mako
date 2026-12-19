@@ -40,7 +40,7 @@ const lines = (count: number, edit: Record<number, string | null> = {}) =>
 if (process.argv[2] === "child") {
   // SAFETY: the parent wrote this file from a ChildConfig just before it started this process.
   const config = JSON.parse(readFileSync(process.argv[3]!, "utf8")) as ChildConfig
-  const service = new ThreadWorktreeService({ git: runner, root: config.worktrees, threads: new ThreadStore(config.store), ledger: () => stubLedger(config) })
+  const service = new ThreadWorktreeService(runner, config.worktrees, new ThreadStore(config.store), undefined, undefined, undefined, undefined, undefined, () => stubLedger(config))
   let seen = 0
   service.stepped = (step) => {
     if (step === config.crashAt && ++seen >= config.crashCount) process.kill(process.pid, "SIGKILL")
@@ -204,7 +204,7 @@ const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : 
 /** A worktree service over the fixture's repository, its receipts beside it. */
 function service(f: Fixture, ledger: MoveLedger | null = f.ledger) {
   const store = new ThreadStore(join(f.base, "threads.sqlite"))
-  return { store, worktrees: new ThreadWorktreeService({ git: runner, root: join(f.base, "worktrees"), threads: store, ledger: () => ledger ?? undefined }) }
+  return { store, worktrees: new ThreadWorktreeService(runner, join(f.base, "worktrees"), store, undefined, undefined, undefined, undefined, undefined, () => ledger ?? undefined) }
 }
 
 test("two Threads and the person in one checkout: only T1's lines and files move", async () => {
@@ -254,14 +254,12 @@ test("two Threads and the person in one checkout: only T1's lines and files move
   assert.equal(outcome.brought, false)
   assert.equal(outcome.backup, `refs/mako/moves/${JSON.parse(readFileSync(join(f.base, "worktrees", "receipts", `${id}.json`), "utf8")).moved.id}`)
 
-  // What the move wrote is kept as it was before, files and index, the index as its second parent. Nothing else is
-  // read into it: an untracked file the move left alone (new2.ts, T2's) isn't hashed for the backup.
+  // The whole state before is kept: files, untracked ones too, and the index as its second parent.
   const backup = outcome.backup!
   assert.equal(f.git("show", `${backup}:shared.ts`) + "\n", before["shared.ts"])
   assert.equal(f.git("show", `${backup}:src/new1.ts`), "export const one = 1")
   assert.equal(f.git("show", `${backup}^2:src/new1.ts`), "export const one = 1", "the index had it staged")
   assert.equal(f.git("cat-file", "-t", `${backup}:pre.ts`), "blob")
-  assert.equal(f.git("ls-tree", "--name-only", backup, "new2.ts"), "", "an untracked file the move didn't touch isn't in it")
 
   // A repeated request answers the same and moves nothing again.
   writeFileSync(f.abs("later.ts"), "after\n")
@@ -299,7 +297,7 @@ test("the agent brings what its move left and puts back what isn't its own with 
     override threadCheckout() {
       return placed
     }
-  })({ git: runner, root: join(f.base, "worktrees"), threads: new ThreadStore(join(f.base, "threads.sqlite")), ledger: () => f.ledger })
+  })(runner, join(f.base, "worktrees"), new ThreadStore(join(f.base, "threads.sqlite")), undefined, undefined, undefined, undefined, undefined, () => f.ledger)
   const id = randomUUID()
   const made = await worktrees.prepare(id, f.repo, "Move T1", { kind: "head" })
   const outcome = await worktrees.moveChanges(id, { thread: "T1" })
@@ -588,7 +586,7 @@ test("a project folder of two repositories: one worktree per repository, each wi
     mako: (write) => tracker.mako(write),
   }
   const store = new ThreadStore(join(project, ".threads.sqlite"))
-  const worktrees = new ThreadWorktreeService({ git: runner, root: join(project, ".worktrees"), threads: store, ledger: () => ledger })
+  const worktrees = new ThreadWorktreeService(runner, join(project, ".worktrees"), store, undefined, undefined, undefined, undefined, undefined, () => ledger)
   const id = randomUUID()
   const made = await worktrees.prepare(id, project, "Both repos", { kind: "head" })
   const outcome = await worktrees.moveChanges(id, { thread: "T1" })

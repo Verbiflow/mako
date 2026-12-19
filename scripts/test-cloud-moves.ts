@@ -600,7 +600,7 @@ async function checkpointProject() {
     sh(member.repoRoot, "remote", "set-url", "origin", member.url)
     sh(member.repoRoot, "worktree", "add", "-q", "-b", "topic", member.path)
   }
-  service = new ThreadWorktreeService({ git, root: join(s.folder, "worktrees"), threads: s.threads })
+  service = new ThreadWorktreeService(git, join(s.folder, "worktrees"), s.threads)
   const thread = s.threads.journalPlacement(s.conversation)!.thread
   const base = sh(api.path, "rev-parse", "HEAD")
   s.threads.attachWorktree({ thread, path: project, repoRoot: source, project: source, base, branch: "topic" },
@@ -807,7 +807,7 @@ async function nestedCheckpointProject(inside: string) {
     sh(root, "clone", "-q", join(s.folder, "remote.git"), path)
     sh(path, "remote", "set-url", "origin", "https://github.com/example/" + name)
   }
-  service = new ThreadWorktreeService({ git, root: join(s.folder, "trees"), threads: s.threads })
+  service = new ThreadWorktreeService(git, join(s.folder, "trees"), s.threads)
   const create = async (id: string, from: string, branch: string) => {
     await service.prepare(id, from, branch, { kind: "branch", branch, make: { from: "origin/main" } })
     await service.attach(id)
