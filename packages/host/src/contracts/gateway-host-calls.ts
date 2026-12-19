@@ -104,16 +104,9 @@ export function gatewayHostCalls(session: ClientSession & { operationLog?: Gatew
           if (log?.route) log.info("sending operation", { ...call, route: log.route(operation), stage: "send", outcome: "pending" })
           reply = await pending
         } catch {
-          const elapsedMs = Date.now() - started
-          const route = log?.route?.(operation) ?? "gateway"
-          // Its caller let it go (a newer read took its place): nothing was lost, so it's no warning.
-          if (signal?.aborted && !deadlinePassed(signal)) {
-            log?.info("read cancelled", { ...call, stage: "reply", route, outcome: "skipped", reason: "cancelled", elapsedMs })
-            throw new HostCallTimeoutError(false)
-          }
           const timeout = signal?.aborted
-          log?.warn(timeout ? "read timed out" : "operation lost", { ...call, stage: "reply", route,
-            outcome: "lost", reason: timeout ? "timeout" : "disconnected", delivery: "unconfirmed", elapsedMs })
+          log?.warn(timeout ? "read timed out" : "operation lost", { ...call, stage: "reply", route: log.route?.(operation) ?? "gateway",
+            outcome: "lost", reason: timeout ? "timeout" : "disconnected", delivery: "unconfirmed", elapsedMs: Date.now() - started })
           if (timeout) throw new HostCallTimeoutError(false)
           throw new RuntimeDisconnectedError(true)
         }
@@ -131,11 +124,6 @@ export function gatewayHostCalls(session: ClientSession & { operationLog?: Gatew
       }
     },
   }
-}
-
-/** Whether an aborted call's signal ended at a deadline (`readBefore`, `AbortSignal.timeout`) rather than by its caller. */
-function deadlinePassed(signal: AbortSignal): boolean {
-  return signal.reason instanceof DOMException && signal.reason.name === "TimeoutError"
 }
 
 /** A passive call's expected refusal: unapplied, as nothing runs its target now. */
@@ -207,7 +195,7 @@ async function readBefore(send: SendAttempt, attempt: number, deadline: number):
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       reject(new HostCallTimeoutError(false))
-      controller.abort(new DOMException("The read's deadline passed", "TimeoutError"))
+      controller.abort()
     }, remaining)
   })
   try {
