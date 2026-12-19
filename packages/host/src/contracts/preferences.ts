@@ -21,9 +21,12 @@ export interface PreferencesAccount {
   readonly origin: string
   /** Files from before the origin was recorded belong only to the installed cloud. */
   readonly legacy?: boolean
-  read(): Promise<AccountPreferences | undefined>
-  /** Sends edits; answers every preference the account keeps after them. */
-  write(preferences: Preferences): Promise<AccountPreferences | undefined>
+  read(correlationId?: string): Promise<AccountPreferences | undefined>
+  /**
+   * Sends edits; answers every preference the account keeps after them, and those it refused by name (`rejected`).
+   * `correlationId` names the request in this host's log and the account's.
+   */
+  write(preferences: Preferences, correlationId?: string): Promise<AccountPreferences | undefined>
 }
 
 /** An MCP server as it follows the account: its definition with the names of what it reads, never a value. */
@@ -188,5 +191,17 @@ export function readPreference<Name extends PreferenceName>(name: Name, value: J
 /** The preferences in effect, by name: each the person's value, or absent for Mako's default. */
 export type PreferenceValues = { [Name in PreferenceName]?: PreferenceValue<Name> }
 
-/** Only the desktop uses the host's existing storage partition for its own path choices. Never an account edit. */
-export type PreferenceSnapshot = PreferenceValues & { localScope?: string }
+/** An edit the account refused, or one too large to keep that was refused where it was made: never in effect. */
+export interface PreferenceRefusal {
+  name: PreferenceName
+  /** Why, in the person's words. */
+  reason: string
+  /** The edit's ID (`PreferenceEntry.op`), so a window tells the person once per edit and the log traces it. */
+  op: string
+}
+
+/**
+ * Only the desktop uses the host's existing storage partition for its own path choices. Never an account edit.
+ * `refused`: the edits the account refused since this host started, newest last, for windows to say once each.
+ */
+export type PreferenceSnapshot = PreferenceValues & { localScope?: string; refused?: PreferenceRefusal[] }
