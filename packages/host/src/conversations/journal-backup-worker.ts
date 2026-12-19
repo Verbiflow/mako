@@ -1,7 +1,8 @@
 import { parentPort, workerData } from "node:worker_threads"
 import { recordsOverHttp } from "@mako/protocol/records-http"
 import { errorMessage } from "../base/error-message.js"
-import { JournalBackupJobSchema, runJournalBackupJob } from "./journal-backups.js"
+import { runJournalBackupJob } from "./journal-backup.js"
+import { JournalBackupJobSchema } from "./journal-backups.js"
 
 // Reading a journal, hashing and compressing its rows, and writing a restored one are seconds of work on a large
 // journal: here they hold no one's loop but this worker's.

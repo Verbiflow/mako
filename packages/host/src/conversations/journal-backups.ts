@@ -2,11 +2,10 @@ import { readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { Worker } from "node:worker_threads"
 import { z } from "zod"
-import type { RecordRemote } from "@mako/protocol/records"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { publishFile } from "../base/published-files.js"
-import { JournalBackupStateSchema, backUpJournal, restoreJournal, type JournalBackupState } from "./journal-backup.js"
+import { JournalBackupStateSchema, type JournalBackupState } from "./journal-backup-state.js"
 import { journalSignature } from "./journal-retirements.js"
 import { journalIds } from "./live-journal.js"
 
@@ -37,12 +36,6 @@ const OutcomeSchema = z.lazy(() => z.union([
   z.object({ error: z.string(), unsettled: z.literal(true).optional() }),
 ]))
 export type JournalBackupOutcome = z.infer<typeof OutcomeSchema>
-
-/** One job, wherever it runs: the worker runs it against the account's link, a test against its own account. */
-export async function runJournalBackupJob(job: JournalBackupJob, remote: RecordRemote, cancelled: () => boolean): Promise<JournalBackupOutcome> {
-  if (job.op === "restore") return { restored: await restoreJournal({ root: job.root, conversation: job.conversation, remote }) }
-  return backUpJournal({ path: job.path, conversation: job.conversation, signature: job.signature, previous: job.previous, remote, now: Date.now, cancelled })
-}
 
 /** Runs one job and answers its outcome: in a worker unless a test gives its own. */
 export type JournalBackupRunner = (job: JournalBackupJob) => Promise<JournalBackupOutcome>

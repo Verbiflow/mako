@@ -10,6 +10,8 @@ import { SessionSettingsSchema } from "@mako/sessions/settings"
 import { ThreadRefSchema } from "@mako/sessions/thread-schema"
 import { z } from "zod"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
+import { JournalBackupStateSchema, type JournalBackupState } from "./journal-backup-state.js"
+import type { JournalBackupJob, JournalBackupOutcome } from "./journal-backups.js"
 import { LiveJournal } from "./live-journal.js"
 
 /**
@@ -60,15 +62,7 @@ export const JournalBackupHeaderSchema = z.lazy(() => z.object({
 }))
 export type JournalBackupHeader = z.infer<typeof JournalBackupHeaderSchema>
 
-/** What this device last sent of one journal and read back from the account. */
-export const JournalBackupStateSchema = z.lazy(() => z.object({
-  /** The journal file's signature when it was read (`journalSignature`); a different one is read again. */
-  signature: z.string(),
-  rows: z.object({ bytes: z.number().int().nonnegative(), sha256: Digest, seq: z.number().int().min(-1) }),
-  header: z.object({ sha256: Digest, seq: z.number().int().min(-1) }),
-  verifiedAt: z.number(),
-}))
-export type JournalBackupState = z.infer<typeof JournalBackupStateSchema>
+export { JournalBackupStateSchema, type JournalBackupState } from "./journal-backup-state.js"
 
 /** A journal that can't be backed up as it stands: it stays local and is looked at again once it changes. */
 export class JournalNotSettled extends Error {
@@ -532,4 +526,10 @@ function restoredSnapshot(header: JournalBackupHeader, base: Entry[], blocks: En
       bindings: nativeId && path ? [{ id, provider: binding?.provider ?? session.harness, nativeId, path, ...session.settings && { tuning: session.settings }, coveredBlocks: blocks.length, includesBase: true }] : [],
     },
   }
+}
+
+/** One job, wherever it runs: the worker runs it against the account's link, a test against its own account. */
+export async function runJournalBackupJob(job: JournalBackupJob, remote: RecordRemote, cancelled: () => boolean): Promise<JournalBackupOutcome> {
+  if (job.op === "restore") return { restored: await restoreJournal({ root: job.root, conversation: job.conversation, remote }) }
+  return backUpJournal({ path: job.path, conversation: job.conversation, signature: job.signature, previous: job.previous, remote, now: Date.now, cancelled })
 }
