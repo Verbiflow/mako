@@ -43,6 +43,7 @@ import {
   pullItem,
   useAutomationItems,
   useCatalogItems,
+  useIndexItems,
   useCommandItems,
   useModelItems,
   useNeedsItems,
@@ -153,6 +154,7 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
   const commandItems = useCommandItems(open)
   const modelItems = useModelItems(open)
   const catalog = useCatalogItems(open && !threadsOverride)
+  const indexed = useIndexItems(open && !threadsOverride && !scope && (category === "all" || category === "threads"), term, catalog)
   const needs = useNeedsItems(open)
   const projects = useProjectItems(open)
   const automationRows = useAutomationItems(open)
@@ -165,8 +167,8 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
   // Inside a project: start a Thread there, or open its settings, above its Threads.
   const scopeRows = useMemo((): PaletteItem[] => (scope?.kind === "project" ? projectActions(scope) : []), [scope])
   const items = useMemo(
-    () => [...scopeRows, ...needs, ...(threadsOverride ?? catalog), ...projects, ...commandItems, ...settingsRows, ...automationRows, ...modelItems, ...pullRows, ...files.items],
-    [scopeRows, needs, threadsOverride, catalog, projects, commandItems, settingsRows, automationRows, modelItems, pullRows, files.items]
+    () => [...scopeRows, ...needs, ...(threadsOverride ?? catalog), ...indexed, ...projects, ...commandItems, ...settingsRows, ...automationRows, ...modelItems, ...pullRows, ...files.items],
+    [scopeRows, needs, threadsOverride, catalog, indexed, projects, commandItems, settingsRows, automationRows, modelItems, pullRows, files.items]
   )
 
   const canChooseFolder = useCanChooseFolder()
