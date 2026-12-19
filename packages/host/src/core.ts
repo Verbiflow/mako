@@ -1380,8 +1380,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   declareAccessChoiceMethods(methods, accessChoices)
   // The preferences that follow the person's account (theme, Fin settings, harness order): the account's, kept here
-  // too so this Mac works without the network, and alone on a Mac that isn't signed in. What mirrors one into a file
-  // an older Mako reads (the Fin settings, the harness order) hears every change.
+  // too so this Mac works without the network, and alone on a Mac that isn't signed in. What reads one (the Fin
+  // settings, the harness order) hears every change.
   const preferenceListeners = new Set<() => void>()
   const preferences = new PreferenceStore({
     file: join(environment.userRoot, "preferences.json"),
@@ -1686,8 +1686,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   finDefaults.offerFromFile()
   // Mako never moves work on at a limit by itself: what an older build left saying it should reads ask, here and there.
   finDefaults.retireContinue()
-  preferenceListeners.add(() => { finDefaults.retireContinue(); finDefaults.mirror(announceFinDefaults) })
-  finDefaults.mirror()
+  preferenceListeners.add(() => { finDefaults.retireContinue(); finDefaults.followAccount(announceFinDefaults) })
+  finDefaults.followAccount(() => {})
   preferencesReady = true
   void preferences.sync()
   // A machine hears no account stream: it reads the account's preferences again now and then, and as its link comes up.
@@ -3973,9 +3973,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       read: () => preferences.value("harnessOrder"),
       owner: () => preferences.owner,
       save: async (order) => void (await preferences.set("harnessOrder", order === null ? null : [...order])),
-      edit: (order, at) => preferences.edit("harnessOrder", order === null ? null : [...order], at),
       offer: (order, at) => preferences.offer("harnessOrder", order === undefined ? undefined : [...order], at),
-      onChange: (listener) => void preferenceListeners.add(listener),
     },
   })
   late.runWhen = new UtilityRunWhen(utilityWork)

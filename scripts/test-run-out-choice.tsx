@@ -19,7 +19,7 @@ const { ProducedNotice } = await import("../src/components/composer/composer-not
 const { limitBackNotice } = await import("../src/components/composer/account-notice")
 const { ModelsGroup } = await import("../src/web-client/models-settings")
 const { webPreferencesStore } = await import("../src/web-client/account-preferences")
-const { accountRunOut, RUN_OUT_TITLE, runOutPreferences, runOutWords } = await import("../src/lib/run-out-words")
+const { accountRunOut, RUN_OUT_TITLE, runOutPreference, runOutWords } = await import("../src/lib/run-out-words")
 
 function text(markup: string): string {
   return markup.replace(/<[^>]+>/g, " ").replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").replace(/ ([,.;:])/g, "$1").trim()
@@ -54,16 +54,16 @@ function text(markup: string): string {
 // The phone: the same choice, written to the account, with the switch builds before the choice read turned off so
 // they hold work too.
 {
-  assert.deepEqual(runOutPreferences("wait"), [["limits.onRunOut", "wait"], ["fins.moveOnLimit", false]])
-  assert.deepEqual(runOutPreferences("ask"), [["limits.onRunOut", "ask"], ["fins.moveOnLimit", false]])
-  assert.deepEqual(runOutPreferences("continue"), [["limits.onRunOut", "ask"], ["fins.moveOnLimit", false]], "an older build's continue is written as ask")
+  assert.equal(runOutPreference("wait"), "wait")
+  assert.equal(runOutPreference("ask"), "ask")
+  assert.equal(runOutPreference("continue"), "ask", "an older build's continue is written as ask")
   assert.equal(accountRunOut({}, new Set(), undefined), "ask", "nothing held and no Mac: ask")
   assert.equal(accountRunOut({}, new Set(), { onRunOut: "wait" }), "wait", "nothing held: the Mac's reading")
-  assert.equal(accountRunOut({ "limits.onRunOut": "wait", "fins.moveOnLimit": false }, new Set(["limits.onRunOut", "fins.moveOnLimit"]), { onRunOut: "ask" }), "wait", "the account's own choice stands over the Mac's")
-  assert.equal(accountRunOut({ "fins.moveOnLimit": true }, new Set(["fins.moveOnLimit"])), "ask", "an older build's switch turned on reads as ask")
-  // The page reads the account's choice from what it holds; what a press writes is `runOutPreferences`, above.
+  assert.equal(accountRunOut({ "limits.onRunOut": "wait" }, new Set(["limits.onRunOut"]), { onRunOut: "ask" }), "wait", "the account's own choice wins over the Mac's")
+  assert.equal(accountRunOut({ "limits.onRunOut": "continue" }, new Set(["limits.onRunOut"])), "ask", "an older build's continue reads as ask")
+  // The page reads the account's choice from what it holds; what a press writes is `runOutPreference`, above.
   const preferences = { set: async () => undefined }
-  webPreferencesStore.set({ values: { "limits.onRunOut": "wait", "fins.moveOnLimit": false }, held: new Set(["limits.onRunOut", "fins.moveOnLimit"]), read: true })
+  webPreferencesStore.set({ values: { "limits.onRunOut": "wait" }, held: new Set(["limits.onRunOut"]), read: true })
   const page = renderToStaticMarkup(<ModelsGroup preferences={preferences} />)
   assert.match(page, /role="radiogroup" aria-label="When a model runs out" data-run-out="wait"/)
   assert.match(page, /role="radio" aria-checked="true"[^>]*><span[^>]*>Wait for the reset</)
