@@ -1,13 +1,13 @@
 {
   "harness": "opencode",
   "native": {
-    "version": "2.5.1"
+    "version": "2.6.4"
   },
   "about": "What colour is the attached image? Don't run commands. A prompt that carries an image, answered without a tool.",
   "stores": [
     {
       "reader": "opencode",
-      "path": ".local/share/opencode/opencode.db#v2:ses_d9ddd9e28ffeVFMUXL3SrAiH19",
+      "path": ".local/share/opencode/opencode.db#v2:ses_d71ca2ba5ffeKDIGuERG9er7JF",
       "known": []
     }
   ]
