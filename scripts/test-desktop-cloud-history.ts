@@ -11,6 +11,7 @@ import { GATEWAY_ALLOWED } from "@mako/host/contracts/gateway-allowed"
 import type { CloudHistoryRequest } from "@mako/host/contracts/cloud-history"
 import type { CloudAccount } from "@mako/host/usage/cloud-account-methods"
 import { DesktopHistory } from "@mako/host/usage/desktop-history"
+import { JOURNAL_RECORDS } from "@mako/sessions/journal-records"
 import type { ArchiveItem, ArchiveQuery } from "@mako/protocol/session-history"
 import { ListedSessionSchema } from "@mako/protocol/thread-listing"
 
@@ -399,6 +400,24 @@ test("another device's older Thread is found by its words, opened and mentioned 
   assert.equal(await host.reference(`saved-v1:${root.session}:${"0".repeat(64)}`, root.harness), undefined, "a forged reference reads nothing")
   active.items = [{ ...root, generation: 2 }]
   assert.equal(await host.reference(mention, root.harness), undefined, "nor does one whose saved copy changed placement")
+  active.items = [root]
+  // A journal's backup is a record, never a Session: neither one the index names nor one the account holds is offered.
+  const indexed = cloud.threadIndexPage
+  assert.ok(indexed)
+  cloud.threadIndexPage = async query => {
+    const page = await indexed(query)
+    assert.ok(page)
+    return { rows: page.rows.map(row => ({ ...row, sessions: row.sessions.map(each => ({ ...each, harness: JOURNAL_RECORDS })) })) }
+  }
+  const backups = await ask(search)
+  assert.equal(backups.kind, "list")
+  assert.deepEqual(backups.rows, [], "the index's backup Sessions are skipped")
+  cloud.threadIndexPage = indexed
+  active.items = [{ ...root, harness: JOURNAL_RECORDS }]
+  const held = await ask(search)
+  assert.equal(held.kind, "list")
+  assert.deepEqual(held.rows, [], "and so is a backup the account holds under a Session's coordinates")
+  assert.equal(await host.reference(mention, JOURNAL_RECORDS), undefined)
   active.items = [root]
   // Gone from the account's list of devices, its Threads aren't offered.
   cloud.devices = async () => ({ devices: [], current: reader })

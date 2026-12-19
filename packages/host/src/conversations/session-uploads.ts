@@ -3,6 +3,7 @@ import type { SyncRecorder } from "../contracts/sync-readings.js"
 import { join } from "node:path"
 import type { ReportedSession } from "@mako/protocol/thread-listing"
 import { BACKFILL_PROGRESS, BackfillProgressSchema } from "@mako/sessions/record-backfill"
+import { isJournalRecords } from "@mako/sessions/journal-records"
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import { SYNC_SCOPE_MOST, SYNC_TIERS, longestFailing, type CatalogSyncStatus, type SyncFailure, type SyncScope, type SyncTier } from "@mako/sessions/scoped-uploads"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -95,7 +96,8 @@ export function uploadScope(
   const owned = inventory ? [...rows, ...inventory.unlisted] : rows
   for (const row of owned) {
     if (row.fins || hasOwnerRoster(row)) rosters.set(row.thread, row)
-    if (!row.nativeId) continue
+    // A journal's backup is a record in the originals, not a Session: the inventory never lists it.
+    if (!row.nativeId || isJournalRecords(row.harness)) continue
     const key = `${row.harness}\n${row.nativeId}`
     if (inventory && inventory.natives.get(key) !== row.session) continue
     const moved = Date.parse(row.activityAt)
@@ -118,7 +120,7 @@ export function uploadScope(
     const complete = roster && hasOwnerRoster(roster)
     const fins = new Map<string, FinActivity>((roster ? finActivity(roster) ?? [] : []).map(fin => [fin.thread, fin]))
     for (const { harness, nativeId } of children) {
-      if (!nativeId) continue
+      if (!nativeId || isJournalRecords(harness)) continue
       const key = `${harness}\n${nativeId}`
       if (earlier.has(key)) continue
       const ref = finOf?.(thread, harness, nativeId)
@@ -139,7 +141,7 @@ export function uploadScope(
     const known = new Set(ranked.map(row => row.key))
     const journals = new Map(owned.map(row => [row.session, row]))
     for (const { session, harness, nativeId, thread, activityAt, parent, readingPath, conversation, generation, kind } of inventory.archive) {
-      if (!nativeId) continue
+      if (!nativeId || isJournalRecords(harness)) continue
       const key = `${harness}\n${nativeId}`
       if (known.has(key) || inventory.natives.get(key) !== session) continue
       if (readingPath && !parent) {

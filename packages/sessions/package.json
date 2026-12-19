@@ -19,6 +19,7 @@
     "./slices": "./dist/slices.js",
     "./copy-reader": "./dist/copy-reader.js",
     "./folder-copy-store": "./dist/folder-copy-store.js",
+    "./journal-records": "./dist/journal-records.js",
     "./reading-copies": "./dist/reading-copies.js",
     "./scoped-uploads": "./dist/scoped-uploads.js",
     "./stream-merge": "./dist/stream-merge.js",

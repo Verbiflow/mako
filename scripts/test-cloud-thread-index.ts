@@ -9,6 +9,7 @@ import { CloudThreadIndex, searchThreadIndex } from "@mako/host/conversations/cl
 import { journalWords } from "@mako/host/conversations/journal-words"
 import type { ArchiveSource } from "@mako/host/conversations/session-report"
 import { describeThreadIndex } from "@mako/host/contracts/sync-status"
+import { JOURNAL_RECORDS } from "@mako/sessions/journal-records"
 import { SyncAreas, type SyncAreaReporter, type SyncOutcome } from "@mako/host/base/sync-areas"
 import { describeSyncArea } from "@mako/host/contracts/sync-areas"
 import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
@@ -198,6 +199,22 @@ test("a Thread is withdrawn only after two full reports without it, never on an 
     await a.update(without)
     assert.deepEqual(cloud.writes.at(-1)?.withdrawn, [leaving])
     assert.deepEqual([...cloud.rows.keys()], [kept])
+  } finally {
+    done()
+  }
+})
+
+test("a journal's backup record never makes a row or a Session of one", async () => {
+  const { root, done } = scratch()
+  try {
+    const cloud = fakeAccount()
+    const [thread, backupOnly] = [randomUUID(), randomUUID()]
+    const backup = (of: string) => source(of, Date.now(), { harness: JOURNAL_RECORDS, nativeId: randomUUID() })
+    const a = device(cloud, join(root, "sent.json"), root)
+    await a.update([source(thread, Date.now() - 1), backup(thread), backup(backupOnly)])
+    assert.deepEqual([...cloud.rows.keys()], [thread], "a Thread with only a backup has no row")
+    assert.deepEqual(cloud.rows.get(thread)?.sessions.map(session => session.harness), [harness], "and a row names only its Sessions")
+    assert.equal(cloud.rows.get(thread)?.harness, harness, "even when the backup is newer")
   } finally {
     done()
   }

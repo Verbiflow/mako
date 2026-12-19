@@ -8,6 +8,7 @@ import { recordsOverHttp } from "@mako/protocol/records-http"
 import { ArchiveItemSchema, type ArchiveItem, type ArchiveQuery } from "@mako/protocol/session-history"
 import { CopyReader, type CopyScan } from "@mako/sessions/copy-reader"
 import { FolderCopyStore } from "@mako/sessions/folder-copy-store"
+import { isJournalRecords } from "@mako/sessions/journal-records"
 import type { Entry } from "@mako/sessions/entries"
 import type { CloudAccounts } from "./cloud-account.js"
 
@@ -47,7 +48,8 @@ export function readArchive(cloud: ArchiveAccount, { account, device }: Pick<Arc
   const item = ArchiveItemSchema.parse(selection)
   const current = () => enrollment && cloud.signInEnrollment() === enrollment && cloud.accountId() === account
   const permitted = async () => {
-    if (!current() || await cloud.deviceId() !== device || !current()) return false
+    // A journal's backup is a record in the originals with no reading copy: it's never read as a Session.
+    if (isJournalRecords(item.harness) || !current() || await cloud.deviceId() !== device || !current()) return false
     const answer = await cloud.archivePage({ account, device, session: item.session })
     return current() && answer?.rows.length === 1 && !answer.partial && isDeepStrictEqual(answer.rows[0], item)
   }

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 import type { ArchiveItem, ArchiveSession, HistoryPosition } from "@mako/protocol/session-history"
 import type { ListedSession } from "@mako/protocol/thread-listing"
+import { isJournalRecords } from "@mako/sessions/journal-records"
 import { GATEWAY_CLIENT, hostClient, hostSocketCall } from "../base/host-client.js"
 import type { MethodTable } from "../base/methods.js"
 import { maskWritten } from "../base/written-mask.js"
@@ -234,7 +235,8 @@ export class DesktopHistory {
       if (items.length === 8) return
       const page = await archivePage({ ...scope, session: next })
       const item = page?.rows[0]
-      if (!valid() || !item || page.partial || page.rows.length !== 1 || item.session !== next ||
+      // A journal's backup is a record, never a Session to read, whichever device listed it.
+      if (!valid() || !item || page.partial || page.rows.length !== 1 || item.session !== next || isJournalRecords(item.harness) ||
           (items.length && (item.thread !== items.at(-1)?.parent?.thread || item.device !== items[0]!.device))) return
       items.push(item)
     }
@@ -258,7 +260,7 @@ export class DesktopHistory {
     for (const thread of page.rows) {
       if (rows.length === limit || !result.current()) break
       if (thread.device === reader || thread.activity >= cutoff || !owners.has(thread.device)) continue
-      for (const { session } of thread.sessions.slice(0, FOUND_SESSIONS)) {
+      for (const { session } of thread.sessions.filter(each => !isJournalRecords(each.harness)).slice(0, FOUND_SESSIONS)) {
         const chain = await this.#chain(context, session)
         const item = chain?.item
         const live = item && listed().get(item.session)
@@ -341,7 +343,7 @@ export class DesktopHistory {
           skip = item.session !== after
           continue
         }
-        if (!saved || item.activity >= cutoff || (surface === "rail" && item.parent)) continue
+        if (!saved || item.activity >= cutoff || (surface === "rail" && item.parent) || isJournalRecords(item.harness)) continue
         if (term && ![title, record.name, item.project, owner, item.harness, item.session, new Date(item.activity).toISOString().slice(0, 10)]
           .some(value => value?.toLowerCase().includes(term))) continue
         const chain = historyChain(saved, record)

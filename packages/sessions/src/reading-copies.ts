@@ -17,6 +17,7 @@ import { HistoryLane, HISTORY_PACE, ScopedUploads, uploadRemote, type SyncScope,
 import type { SessionView } from "./view-cache.js"
 import { ZstdFrames } from "./zstd-frames.js"
 import { FolderCopyStore } from "./folder-copy-store.js"
+import { isJournalRecords } from "./journal-records.js"
 import { COPY_FORMAT, CopyHeaderSchema, CopyReader, type CopyHeader, type CopyPage, type CopyReaderOptions, type HeldCopy, type ReadCopy } from "./copy-reader.js"
 import type { UploadBudget } from "./upload-budget.js"
 import { LinkCredential } from "./link-credential.js"
@@ -181,7 +182,13 @@ export class ReadingCopies {
   }
 
   /** The Sessions to keep copies of, most wanted first; said again as the list changes. */
-  scope(scope: SyncScope): void {
+  scope(given: SyncScope): void {
+    // A journal's backup is a record, not a Session: it never has a copy, whatever a scope lists.
+    const session = (key: string) => !isJournalRecords(key.slice(0, key.indexOf("\n")))
+    const scope: SyncScope = {
+      ...given, sessions: given.sessions.filter(each => !isJournalRecords(each.harness)),
+      ...given.inventory && { inventory: { ...given.inventory, readings: given.inventory.readings?.filter(each => session(each.key)) } },
+    }
     this.#scope = scope
     this.#windowReady = false
     this.#uploads?.scope(scope)

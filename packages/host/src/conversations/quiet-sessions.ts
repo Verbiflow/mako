@@ -2,6 +2,7 @@ import { dirname, relative, sep } from "node:path"
 import { projectKey } from "@mako/protocol/account-rules"
 import { HISTORY_WRITE_ROWS, ArchiveSessionSchema, type ArchiveSession } from "@mako/protocol/session-history"
 import type { ReportedSession } from "@mako/protocol/thread-listing"
+import { isJournalRecords } from "@mako/sessions/journal-records"
 import { locateCheckout } from "../base/checkout-location.js"
 import { syncArea, type SyncAreaReporter } from "../base/sync-areas.js"
 import type { CloudAccount, HistoryIndex } from "../usage/index.js"
@@ -210,7 +211,7 @@ export class QuietSessions {
     const projects = this.#projects
     let changed = false
     for (const { session, thread, conversation, harness, nativeId, generation, activityAt, project, kind, parent } of rows) {
-      if (!nativeId || (!project && !kind)) continue
+      if (!nativeId || (!project && !kind) || isJournalRecords(harness)) continue
       const old = prior?.get(session)
       if (project && !projects.has(project.folder)) projects.set(project.folder, await this.#project(project.folder))
       const key = project && projects.get(project.folder)

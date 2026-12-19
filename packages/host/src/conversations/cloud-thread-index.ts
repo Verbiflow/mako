@@ -3,6 +3,7 @@ import { existsSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
+import { isJournalRecords } from "@mako/sessions/journal-records"
 import { THREAD_INDEX_SESSIONS, THREAD_INDEX_TEXT_CHARS, THREAD_INDEX_TITLE_CHARS, THREAD_INDEX_WRITE_ROWS, ThreadIndexRowSchema, type ThreadIndexQuery, type ThreadIndexResults, type ThreadIndexRow, type ThreadIndexSession } from "@mako/protocol/thread-index"
 import { z } from "zod"
 import type { CloudAccount } from "../usage/index.js"
@@ -191,7 +192,8 @@ export class CloudThreadIndex {
   #groups(archive: readonly ArchiveSource[]): Map<string, Group> {
     const groups = new Map<string, Group>()
     for (const source of archive) {
-      if (!source.nativeId) continue
+      // A journal's backup is a record, not a Session: a Thread's row never names it.
+      if (!source.nativeId || isJournalRecords(source.harness)) continue
       const group = groups.get(source.thread) ?? { thread: source.thread, rows: [], activity: 0, basis: "" }
       group.rows.push(source)
       group.activity = Math.max(group.activity, Date.parse(source.activityAt) || 0)

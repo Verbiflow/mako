@@ -816,7 +816,13 @@ journal instead (`packages/sessions/src/journal-copies.ts`): the journal's base,
 its blocks after the base, with any text streamed into each, masked like every copy.
 That copy goes only through the history lane, never to originals, so it can't be restored
 or resumed. Older Mako Threads are in the history lane too: from their harness file while
-it exists, then from the journal. Originals support restoration
+it exists, then from the journal.
+
+A closed journal's own backup sits in the device's originals under the record name
+`mako-journal`, keyed by its conversation (`packages/sessions/src/journal-records.ts`). It's a
+record of Mako's, not a harness's Session. It stays in the originals' scope so it isn't pruned,
+but the inventory never lists it, it never gets a reading copy, and the Thread index never names
+it. A reader skips one another device listed, and never reads it as a Session. Originals support restoration
 and have a separate upload policy. The short-lived copies described above keep their own
 consent and expiry.
 
