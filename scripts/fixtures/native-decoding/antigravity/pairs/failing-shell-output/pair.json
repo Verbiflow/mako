@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.32"
+    "version": "1.6.1"
   },
   "about": "Run exactly this shell command once, with nothing added before or after it: `cat notes.md missing.md`. Then tell me what it printed and how it exited. A shell command that prints output and an error, then exits non-zero.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/07a5223a-816e-43cd-b4f2-1940fde1b7d9.db",
+      "path": ".gemini/mako-antigravity-key/conversations/a6a540da-50be-4bc6-9ac1-cdab29911237.db",
       "known": []
     }
   ]

@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.32"
+    "version": "1.6.1"
   },
   "about": "Run `grep -q Monday notes.md` in the shell and tell me from its exit code whether notes.md mentions Monday. A shell command that exits non-zero, which the harness may report as completed.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/e5fb75cb-37e1-485c-a9e4-ecb13027c0c4.db",
+      "path": ".gemini/mako-antigravity-key/conversations/697e5967-384d-4a3f-a5cf-3a2d9bea1702.db",
       "known": []
     }
   ]
