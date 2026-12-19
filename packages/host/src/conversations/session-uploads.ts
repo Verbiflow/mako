@@ -63,6 +63,9 @@ export type UploadSources = {
   statusChanged?(status: SyncStatus): void
 }
 
+/** Sessions newly held back said one by one in a look; past this, the counts say the rest. */
+const WITHHELD_SAID = 30
+
 type Inventory = {
   enrollment?: string
   natives: ReadonlyMap<string, string>
@@ -72,7 +75,19 @@ type Inventory = {
   archive?: readonly ArchiveSource[]
 }
 
-/** The owner ranks work before trimming the window. A Fin belongs under its parent but has its own clock. */
+/** Why a Session this device knows isn't sent to the account: the account's records hold only what its person owns here. */
+export const WITHHELD = {
+  unowned: "Its Thread has no owner recorded here: it waits for Local Sessions review.",
+  fin: "A Fin whose Session has no owner recorded here: it goes once its parent's Session is reviewed.",
+} as const
+export type WithheldReason = (typeof WITHHELD)[keyof typeof WITHHELD]
+/** The Sessions `uploadScope` left out of the account's inventory, by key, each with its Thread and why. */
+export type Withheld = Map<string, { thread: string; why: WithheldReason }>
+
+/**
+ * The owner ranks work before trimming the window. A Fin belongs under its parent but has its own clock. With
+ * `withheld`, each Session left out for its owner is said there, with why.
+ */
 export function uploadScope(
   rows: readonly ReportedSession[],
   power: PowerReading,
@@ -81,6 +96,7 @@ export function uploadScope(
   agents: ReadonlyMap<string, readonly { harness: string; nativeId?: string }[]> = new Map(),
   finOf?: FinLookup,
   inventory?: Inventory,
+  withheld?: Withheld,
 ): SyncScope {
   const threads = threadActivity(rows)
   const ranked: { key: string; at: number; moved: number; path?: string; tier?: SyncTier; thread: string; harness: string; nativeId: string }[] = []
@@ -92,7 +108,11 @@ export function uploadScope(
     if (row.fins || hasOwnerRoster(row)) rosters.set(row.thread, row)
     if (!row.nativeId) continue
     const key = `${row.harness}\n${row.nativeId}`
-    if (inventory && inventory.natives.get(key) !== row.session) continue
+    if (inventory && inventory.natives.get(key) !== row.session) {
+      // One another of Mako's Sessions owns goes with that one; only a Session no one owns here is held back.
+      if (!inventory.natives.has(key)) withheld?.set(key, { thread: row.thread, why: WITHHELD.unowned })
+      continue
+    }
     const moved = Date.parse(row.activityAt)
     const at = Date.parse(threads.get(row.thread) ?? row.activityAt)
     const tier = listed.has(row.session) ? syncTier(at, busyRow(row), now) : undefined
@@ -115,7 +135,10 @@ export function uploadScope(
       const key = `${harness}\n${nativeId}`
       if (earlier.has(key)) continue
       const ref = finOf?.(thread, harness, nativeId)
-      if (inventory && (!inventory.natives.has(key) || (finOf && inventory.natives.get(key) !== ref?.sessionId))) continue
+      if (inventory && (!inventory.natives.has(key) || (finOf && inventory.natives.get(key) !== ref?.sessionId))) {
+        if (!inventory.natives.has(key)) withheld?.set(key, { thread: ref?.threadId ?? thread, why: WITHHELD.fin })
+        continue
+      }
       const fin = ref && fins.get(ref.threadId)
       if (!fin && complete) continue
       // A legacy roster may have no activity for this child. It can follow a recent parent, never inherit busy.
@@ -165,6 +188,14 @@ export function uploadScope(
   if (!inventory) return { sessions, paused, history }
   // A claimed original can outlive its catalog row. Keep it after dated work without inventing a reading path.
   for (const key of inventory.natives.keys()) keys.add(key)
+  if (withheld) {
+    // A Fin of an older Thread, out of every tier, is still one this device holds back: said with the rest.
+    for (const [thread, children] of agents) for (const { harness, nativeId } of children) {
+      const key = nativeId && `${harness}\n${nativeId}`
+      if (key && !keys.has(key) && !withheld.has(key)) withheld.set(key, { thread, why: WITHHELD.fin })
+    }
+    for (const key of keys) withheld.delete(key)
+  }
   // Older readers must never see an unrestricted history request.
   return { sessions, paused, inventory: { ...inventory.enrollment && { enrollment: inventory.enrollment }, copies: inventory.copies, originals: inventory.originals, keys: [...keys], history, readings } }
 }
@@ -194,6 +225,8 @@ export class SessionUploads {
    * and one tried again keeps when it began (`since`), so it's logged once rather than at every try.
    */
   readonly #logged = new Set<string>()
+  /** The Sessions the last scope held back, by key, with why (`uploadScope`'s `withheld`). */
+  #withheld: Withheld = new Map()
 
   /** The last look left something undone (`needsRetry`): a throw, or links the catalog didn't take. */
   #retry = false
@@ -286,8 +319,10 @@ export class SessionUploads {
     if (looked && now >= looked.at && now < looked.until && version !== undefined && looked.rows === rows &&
         looked.power === power && looked.version === version && looked.natives === natives && looked.archive === archive &&
         (!natives || (looked.scope.inventory?.enrollment === enrollment && looked.scope.inventory?.copies === links.copies.id && looked.scope.inventory.originals === links.originals.id))) return looked.scope
+    const withheld: Withheld = new Map()
     const scope = uploadScope(rows, power, (harness, nativeId) => this.#sources.path(harness, nativeId), now, this.#sources.agents?.(), this.#sources.fins?.(),
-      natives && { natives, enrollment, copies: links.copies.id, originals: links.originals.id, unlisted: this.#sources.unlisted?.() ?? [], archive })
+      natives && { natives, enrollment, copies: links.copies.id, originals: links.originals.id, unlisted: this.#sources.unlisted?.() ?? [], archive }, withheld)
+    this.#heldBack(withheld)
     const scopeKey = JSON.stringify(scope)
     if (scopeKey !== this.#scopeKey) {
       await this.#sources.scope(scope)
@@ -300,6 +335,28 @@ export class SessionUploads {
     }
     this.#looked = version === undefined ? undefined : { at: now, until: nextSyncChange(rows, now, true), scope, rows, power, version, natives, archive }
     return scope
+  }
+
+  /** The Sessions held back from the account, counted by why: what the sync status says of them. */
+  withheld() {
+    const counts = new Map<WithheldReason, number>()
+    for (const { why } of this.#withheld.values()) counts.set(why, (counts.get(why) ?? 0) + 1)
+    return [...counts].map(([why, sessions]) => ({ why, sessions }))
+  }
+
+  /** Each Session newly held back is said once, with why; the counts are said whenever they change. */
+  #heldBack(withheld: Withheld): void {
+    const before = this.#withheld
+    this.#withheld = withheld
+    let said = 0
+    for (const [key, { thread, why }] of withheld) {
+      if (before.get(key)?.why === why) continue
+      if (said++ >= WITHHELD_SAID) continue
+      const [harness, nativeId] = key.split("\n")
+      hostLog("sync", "a Session isn't sent to the account", { harness, nativeId, thread, why })
+    }
+    const counts = JSON.stringify(this.withheld())
+    if (said || withheld.size !== before.size) hostLog("sync", "Sessions held back from the account", { sessions: withheld.size, reasons: counts, ...said > WITHHELD_SAID && { unsaid: said - WITHHELD_SAID } })
   }
 
   /** The catalog's process says a link is due or was refused (`ThreadCatalog.onLinkDue`): the links go now, renewed. */
