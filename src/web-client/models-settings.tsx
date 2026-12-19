@@ -5,7 +5,7 @@ import { harnessOrder } from "@mako/host/contracts/harness-defaults"
 import type { FinChoicesReading, RunOut } from "@mako/host/contracts/fin-tuning"
 import { modelOrder, movedEntry, sameEntry, savedModelOrder, withPin, type ModelEntry } from "@mako/host/contracts/model-order"
 import { modelByIdentity, type SettingsPreference } from "@mako/sessions/settings"
-import { accountRunOut, RUN_OUT_OPTIONS, RUN_OUT_TITLE, runOutPreferences, runOutWords } from "@/lib/run-out-words"
+import { accountRunOut, RUN_OUT_OPTIONS, RUN_OUT_TITLE, runOutPreference, runOutWords } from "@/lib/run-out-words"
 import { cn } from "@/lib/utils"
 import { useAccountList } from "./account-list"
 import { useWebPreferences, type WebPreferences } from "./account-preferences"
@@ -83,7 +83,7 @@ export function ModelsGroup({ call, preferences }: { call?: MacCall; preferences
     void preferences.set("models.defaults", next)
   }
   const setRunOut = (choice: RunOut) => {
-    for (const [name, value] of runOutPreferences(choice)) void preferences.set(name, value)
+    void preferences.set("limits.onRunOut", runOutPreference(choice))
   }
   const ready = shown.some((entry) => profiles[entry.harness]?.available)
 

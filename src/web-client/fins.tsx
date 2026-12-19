@@ -63,8 +63,8 @@ function withAccount(local: FinChoicesReading, { values, held }: WebPreferencesS
 
 /** When a plan runs out, as the account holds it (`runOutOf`), else as the Mac read it. */
 function runOutWith(local: FinChoicesReading, values: WebPreferencesState["values"], held: WebPreferencesState["held"]): Pick<FinChoicesReading, "onRunOut" | "onRunOutChosen"> {
-  if (!held.has("limits.onRunOut") && !held.has("fins.moveOnLimit")) return { onRunOut: local.onRunOut, ...(local.onRunOutChosen && { onRunOutChosen: true }) }
-  const { choice, chosen } = runOutOf(values["limits.onRunOut"], values["fins.moveOnLimit"])
+  if (!held.has("limits.onRunOut")) return { onRunOut: local.onRunOut, ...(local.onRunOutChosen && { onRunOutChosen: true }) }
+  const { choice, chosen } = runOutOf(values["limits.onRunOut"])
   return { onRunOut: choice, ...(chosen && { onRunOutChosen: true }) }
 }
 

@@ -1,17 +1,18 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { machinePreferences, machinePreferencesPath } from "@mako/host/harnesses/machine-preferences"
-import { applyPreferenceWrites, laterEdit, PreferenceWritesSchema, type Preferences, type PreferencesAnswer } from "@mako/protocol/preferences"
+import { applyPreferenceWrites, laterEdit, PreferencesAnswerSchema, PreferencesSchema, PreferenceWritesSchema, splitPreferenceWrites, type Preferences, type PreferencesAnswer } from "@mako/protocol/preferences"
+import { z } from "zod"
 import { HostMethods } from "@mako/host/transport/methods"
 import { unwatchedWork } from "@mako/host/base/event-loop"
-import { declarePreferenceMethods, PreferenceStore } from "@mako/host/harnesses/preferences"
+import { declarePreferenceMethods, PreferenceRefused, PreferenceStore } from "@mako/host/harnesses/preferences"
 import { declareFinDefaultMethods, FinDefaultsStore } from "@mako/host/harnesses/fin-defaults"
-import { readPreference, type AccountPreferences, type PreferenceValues } from "@mako/host/contracts/preferences"
+import { readPreference, type AccountPreferences, type PreferenceSnapshot, type PreferenceValues } from "@mako/host/contracts/preferences"
 import { CLOUD_SPEND_DEFAULT_CENTS, CLOUD_SPEND_MAX_CENTS } from "@mako/host/contracts/fin-tuning"
 import type { JsonValue } from "@mako/host/contracts/json"
 
@@ -271,7 +272,7 @@ test("late writes, queued checks and updates from a previous sign-in cannot chan
   assert.equal(a.held()["fins.ceiling"]?.value, 12)
 })
 
-test("a profile's Fin mirror cannot fill another account's empty model choices or role rules", async () => {
+test("one profile's Fin settings cannot fill another account's empty model choices or role rules", async () => {
   const root = scratch()
   const file = join(root, "fin-defaults.json")
   const a = account()
@@ -280,12 +281,11 @@ test("a profile's Fin mirror cannot fill another account's empty model choices o
   const first = new FinDefaultsStore(file, host)
   first.choose("codex", { model: "one" })
   first.saveRoleRules("forFins", "First account")
-  first.mirror()
   await host.sync()
   const other = store(root, b)
   const second = new FinDefaultsStore(file, other)
   second.offerFromFile()
-  second.mirror()
+  second.followAccount(() => {})
   await other.sync()
   assert.deepEqual(second.reading().chosen, {})
   assert.equal(second.reading().policy.forFins, undefined)
@@ -295,8 +295,8 @@ test("a profile's Fin mirror cannot fill another account's empty model choices o
   // Even identical host choices must supersede a pending window edit on a change of owner.
   other.bind(undefined)
   let readings = 0
-  second.mirror(() => readings++)
-  second.mirror(() => readings++)
+  second.followAccount(() => readings++)
+  second.followAccount(() => readings++)
   assert.equal(readings, 1, "one new reading for the signed-out window")
 })
 
@@ -378,152 +378,123 @@ test("a first sync settles each preference by its newest edit: this Mac's older 
   assert.equal(host.value("theme"), "light", "each preference is offered once")
 })
 
-test("Fin settings follow the account: read from it, written to it, mirrored into their file, and an older Mako's edit there sent", async () => {
+test("Fin settings follow the account: read from it and written to it; their file is offered once and never read back", async () => {
   const cloud = account()
   // Another Mac chose the rules a while ago; this Mac's file was written a moment ago by a session start (`use`).
   cloud.elsewhere("fins.forFins", "Ask before deleting", Date.now() - 86_400_000)
   const root = scratch()
   const file = join(root, "fin-defaults.json")
-  writeFileSync(file, `${JSON.stringify({ version: 1, chosen: { codex: { model: "gpt-5" } }, used: { claude: { model: "sonnet" } }, policy: { rules: [], forFins: "Small PRs" }, limit: 4, ceiling: 30 })}\n`)
+  writeFileSync(file, `${JSON.stringify({ version: 1, chosen: { codex: { model: "gpt-5" } }, used: { claude: { model: "sonnet" } }, policy: { rules: [], forFins: "Small PRs" }, limit: 4, ceiling: 30, moveOnLimit: false })}\n`)
   const announced: PreferenceValues[] = []
   const preferences = store(root, cloud, announced)
   const fins = new FinDefaultsStore(file, preferences)
   fins.offerFromFile()
   // Every Fin setting offered at once, in one write and one announcement: a write each held a new host's start 80 ms.
-  assert.deepEqual(JSON.parse(readFileSync(preferences.file(), "utf8")).offered.sort(), ["fins.ceiling", "fins.chosen", "fins.forApexes", "fins.forFins", "fins.forLeads", "fins.moveOnLimit", "fins.rules", "limits.onRunOut"])
+  assert.deepEqual(JSON.parse(readFileSync(preferences.file(), "utf8")).offered.sort(), ["fins.ceiling", "fins.chosen", "fins.forApexes", "fins.forFins", "fins.forLeads", "fins.rules", "limits.onRunOut"])
   assert.equal(announced.length, 1, "the offers are announced together")
   await preferences.sync()
   assert.deepEqual(cloud.held()["fins.chosen"]?.value, { codex: { model: "gpt-5" } }, "the file's choices fill what the account held nothing for")
   assert.equal(cloud.held()["fins.chosen"]?.at, 0, "offered at an unknown time: the file's time says nothing of when they were chosen")
   assert.equal(cloud.held()["fins.forFins"]?.value, "Ask before deleting", "never replacing a choice the account holds, however fresh the file")
   assert.equal(cloud.held()["fins.ceiling"]?.value, 30)
+  assert.equal(cloud.held()["limits.onRunOut"]?.value, "ask", "an older build's switch off, before the choice existed, is ask")
+  assert.equal(cloud.held()["fins.moveOnLimit"], undefined, "and the switch itself isn't written")
 
-  // Another device chose a ceiling later: in effect here, and the file mirrors it.
+  // Another device chose a ceiling later: in effect here; the file isn't written for it.
+  const before = readFileSync(file, "utf8")
   preferences.heard(cloud.elsewhere("fins.ceiling", 16, Date.now()), false)
-  fins.mirror()
+  let readings = 0
+  fins.followAccount(() => readings++)
+  assert.equal(readings, 1, "every window reads the Fin settings again")
   assert.equal(fins.reading().ceiling, 16)
-  assert.equal(JSON.parse(readFileSync(file, "utf8")).ceiling, 16, "the file says what's in effect, for an older Mako")
+  assert.equal(readFileSync(file, "utf8"), before, "nothing mirrored into the file")
   assert.equal(fins.reading().limit, 4, "this device's own number stays its own")
-  assert.equal(cloud.held().limit, undefined)
 
-  // A change here goes to the account, not the file first.
+  // A change here goes to the account.
   fins.saveRoleRules("forApexes", "Ask before merging")
   await preferences.sync()
   assert.equal(cloud.held()["fins.forApexes"]?.value, "Ask before merging")
-  fins.mirror()
-  assert.equal(JSON.parse(readFileSync(file, "utf8")).policy.forApexes, "Ask before merging")
 
-  // An older Mako sharing the file changes the ceiling there: its edit, at the file's time, goes to the account.
-  const stored = JSON.parse(readFileSync(file, "utf8"))
-  writeFileSync(file, `${JSON.stringify({ ...stored, ceiling: 40 })}\n`)
-  const later = Date.now() + 5
+  // Another program changes the file later: nothing is read back as an edit, whatever the file's time says.
+  writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), ceiling: 40 })}\n`)
+  const later = Date.now() + 60_000
   utimesSync(file, later / 1000, later / 1000)
-  fins.mirror()
+  fins.followAccount(() => readings++)
   await preferences.sync()
-  assert.equal(cloud.held()["fins.ceiling"]?.value, 40, "taken as the older Mako's edit")
-  assert.equal(fins.reading().ceiling, 40)
+  assert.equal(cloud.held()["fins.ceiling"]?.value, 16, "the account's stays")
+  assert.equal(fins.reading().ceiling, 16)
+  // A session start writes only what's this device's own, and keeps the rest of the file as it found it.
+  fins.use("claude", { model: "opus" })
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).ceiling, 40, "left as found for a build that reads it")
 })
 
-test("when a plan runs out: one choice on the account, with the switch older builds read written beside it", async () => {
+test("a file an older build mirrored the account into is never offered or read back, and keeps its mark", async () => {
+  const cloud = account()
+  cloud.elsewhere("fins.ceiling", 12, Date.now() - 1_000)
+  const root = scratch()
+  const file = join(root, "fin-defaults.json")
+  const mirrored = JSON.stringify({ chosen: {}, rules: { rules: [] }, ceiling: 12 })
+  writeFileSync(file, `${JSON.stringify({ version: 1, chosen: {}, used: {}, policy: { rules: [] }, ceiling: 99, preferencesMirror: mirrored, preferencesOwner: "someone" })}\n`)
+  const preferences = store(root, cloud)
+  const fins = new FinDefaultsStore(file, preferences)
+  fins.offerFromFile()
+  fins.followAccount(() => {})
+  await preferences.sync()
+  assert.equal(cloud.held()["fins.ceiling"]?.value, 12, "a ceiling that differs from the mark is no edit")
+  assert.deepEqual(cloud.writes, [], "nothing sent")
+  fins.setLimit(3)
+  const kept = JSON.parse(readFileSync(file, "utf8"))
+  assert.deepEqual([kept.preferencesMirror, kept.ceiling, kept.limit], [mirrored, 99, 3], "this device's own number changes, and nothing else")
+})
+
+test("when a plan runs out: one choice on the account, and the switch older builds read is neither written nor read", async () => {
   const cloud = account()
   const root = scratch()
   const file = join(root, "fin-defaults.json")
-  // An older build had the switch off in this Mac's file: the person chose that, so it's offered and reads as ask.
-  writeFileSync(file, `${JSON.stringify({ version: 1, chosen: {}, used: {}, policy: { rules: [] }, moveOnLimit: false })}\n`)
+  writeFileSync(file, `${JSON.stringify({ version: 1, chosen: {}, used: {}, policy: { rules: [] } })}\n`)
   const preferences = store(root, cloud)
   const fins = new FinDefaultsStore(file, preferences)
   fins.offerFromFile()
   await preferences.sync()
-  assert.equal(cloud.held()["fins.moveOnLimit"]?.value, false)
-  assert.deepEqual([fins.reading().onRunOut, fins.reading().onRunOutChosen], ["ask", true], "off before the choice existed: ask, and the question isn't asked")
-
   fins.chooseRunOut("wait")
   await preferences.sync()
   assert.equal(cloud.held()["limits.onRunOut"]?.value, "wait")
-  assert.equal(cloud.held()["fins.moveOnLimit"]?.value, false, "an older build on another Mac holds its Fins too")
-  // An older web client may still send continue: Mako never moves work by itself, so it's ask, held for older builds too.
+  // An older build on another device turns its switch on: wait stays wait here.
+  preferences.heard(cloud.elsewhere("fins.moveOnLimit", true, Date.now()), false)
+  assert.equal(fins.reading().onRunOut, "wait")
+  // An older web client may still send continue: Mako never moves work by itself, so it's ask.
   fins.chooseRunOut("continue")
   await preferences.sync()
   assert.equal(cloud.held()["limits.onRunOut"]?.value, "ask")
-  assert.equal(cloud.held()["fins.moveOnLimit"]?.value, false, "an older build on another Mac holds its work too")
-  fins.mirror()
-  assert.equal(JSON.parse(readFileSync(file, "utf8")).onRunOut, "ask", "mirrored for a host sharing the file")
-  assert.equal(JSON.parse(readFileSync(file, "utf8")).moveOnLimit, false)
-
-  // An older build on another Mac turns its switch back on: this host reads ask, and puts the switch off again.
-  preferences.heard(cloud.elsewhere("fins.moveOnLimit", null, Date.now()), false)
-  assert.equal(fins.reading().onRunOut, "ask")
-  fins.retireContinue()
-  await preferences.sync()
-  assert.equal(cloud.held()["fins.moveOnLimit"]?.value, false, "retired again")
+  assert.equal(cloud.writes.some((each) => "fins.moveOnLimit" in each), false, "the old switch is never written")
 })
 
-test("an account that still says continue, or nothing, reads ask, and is written so older builds stop moving work too", async () => {
-  for (const before of ["continue", undefined] as const) {
-    const cloud = account()
-    const root = scratch()
-    const file = join(root, "fin-defaults.json")
-    writeFileSync(file, `${JSON.stringify({ version: 1, chosen: {}, used: {}, policy: { rules: [] }, ...(before && { onRunOut: before }) })}\n`)
-    const preferences = store(root, cloud)
-    const fins = new FinDefaultsStore(file, preferences)
-    fins.offerFromFile()
-    await preferences.sync()
-    assert.equal(fins.reading().onRunOut, "ask", `${before ?? "unset"} reads ask`)
-    fins.retireContinue()
-    await preferences.sync()
-    assert.equal(cloud.held()["limits.onRunOut"]?.value, "ask")
-    assert.equal(cloud.held()["fins.moveOnLimit"]?.value, false)
-    const at = preferences.editedAt("limits.onRunOut")!
-    // Written as an edit just after the one it replaces, never as now: a later choice elsewhere still wins.
-    assert.ok(at < Date.now() - 1_000, "not the person's own edit of now")
-    fins.retireContinue()
-    assert.equal(preferences.editedAt("limits.onRunOut"), at, "done once")
-  }
-  // Wait stays wait.
+test("an account that still says continue reads ask, and is written ask once; nothing held stays nothing", async () => {
   const cloud = account()
   const root = scratch()
   const file = join(root, "fin-defaults.json")
-  writeFileSync(file, `${JSON.stringify({ version: 1, chosen: {}, used: {}, policy: { rules: [] }, onRunOut: "wait", moveOnLimit: false })}\n`)
+  writeFileSync(file, `${JSON.stringify({ version: 1, chosen: {}, used: {}, policy: { rules: [] }, onRunOut: "continue" })}\n`)
   const preferences = store(root, cloud)
   const fins = new FinDefaultsStore(file, preferences)
   fins.offerFromFile()
+  await preferences.sync()
+  assert.equal(fins.reading().onRunOut, "ask", "continue reads ask")
   fins.retireContinue()
   await preferences.sync()
-  assert.equal(fins.reading().onRunOut, "wait")
-})
-
-test("two hosts of one user (the app and a profile) sharing the files: each reads the other's mirror as a mirror, never as an edit", async () => {
-  const cloud = account()
-  const root = scratch()
-  const file = join(root, "fin-defaults.json")
-  writeFileSync(file, `${JSON.stringify({ version: 1, chosen: {}, used: {}, policy: { rules: [] }, ceiling: 20 })}\n`)
-  const appPreferences = store(root, cloud)
-  const profilePreferences = store(root, cloud)
-  const app = new FinDefaultsStore(file, appPreferences)
-  const profile = new FinDefaultsStore(file, profilePreferences)
-  app.offerFromFile()
-  await appPreferences.sync()
-  app.mirror()
-  profile.mirror()
-  // Another Mac sets the ceiling; the app's host hears it first, writes preferences.json and mirrors the file.
-  appPreferences.heard(cloud.elsewhere("fins.ceiling", 12, Date.now()), false)
-  app.mirror()
-  // The profile's host mirrors next: the file matches what a mirror wrote, so nothing is taken as an edit.
-  const writes = cloud.writes.length
-  profile.mirror()
-  await profilePreferences.sync()
-  assert.equal(cloud.writes.length, writes, "no edit sent")
-  assert.equal(cloud.held()["fins.ceiling"]?.value, 12)
-  assert.equal(JSON.parse(readFileSync(file, "utf8")).ceiling, 12, "and the file stays on what's in effect")
-  assert.equal(profile.reading().ceiling, 12)
-  // An older Mako that changes the ceiling keeps the mirror's mark as it found it: that one is an edit.
-  const stored = JSON.parse(readFileSync(file, "utf8"))
-  writeFileSync(file, `${JSON.stringify({ ...stored, ceiling: 48 })}\n`)
-  const later = Date.now() + 5
-  utimesSync(file, later / 1000, later / 1000)
-  profile.mirror()
-  await profilePreferences.sync()
-  assert.equal(cloud.held()["fins.ceiling"]?.value, 48)
+  assert.equal(cloud.held()["limits.onRunOut"]?.value, "ask")
+  const at = preferences.editedAt("limits.onRunOut")!
+  // Written as an edit just after the one it replaces, never as now: a later choice elsewhere still wins.
+  assert.ok(at < Date.now() - 1_000, "not the person's own edit of now")
+  fins.retireContinue()
+  assert.equal(preferences.editedAt("limits.onRunOut"), at, "done once")
+  // An account holding nothing isn't written: ask is already what nothing reads as.
+  const fresh = account()
+  const empty = store(scratch(), fresh)
+  const none = new FinDefaultsStore(join(scratch(), "fin-defaults.json"), empty)
+  none.retireContinue()
+  await empty.sync()
+  assert.deepEqual(fresh.writes, [])
+  assert.equal(none.reading().onRunOut, "ask")
 })
 
 test("an edit made after seeing a value wins over it, even on a device whose clock is behind", async () => {
@@ -702,4 +673,184 @@ test("clearing portable placements never restores an old path order", async () =
   await host.set("rail.projectOrder", ["/project", ":"])
   await host.set("rail.projectSlots", null)
   assert.equal(store(root, undefined).values()["rail.projectOrder"], undefined)
+})
+
+/** An account as the gateway was before per-edit refusals: one edit it can't keep refuses the whole request. */
+function refusingWhole(cloud: ReturnType<typeof account>) {
+  const write = cloud.end.write
+  cloud.end.write = async (edits: Preferences) => {
+    if (!PreferenceWritesSchema.safeParse({ preferences: edits }).success) throw new Error("Mako's cloud answered 400: The request body isn't valid")
+    return write(edits)
+  }
+}
+
+/** An account as the gateway is now: each edit read alone, the ones it can't keep refused by name, the rest kept. */
+function refusingEach(cloud: ReturnType<typeof account>, refuse: Record<string, string> = {}) {
+  const write = cloud.end.write
+  cloud.end.write = async (edits: Preferences) => {
+    const { writes, rejected } = splitPreferenceWrites({ preferences: edits })
+    for (const key of Object.keys(writes)) {
+      if (!refuse[key]) continue
+      rejected[key] = refuse[key]
+      delete writes[key]
+    }
+    const answer = await write(writes)
+    return answer && { ...answer, ...(Object.keys(rejected).length && { rejected }) }
+  }
+}
+
+/** Every line the store logged, as it logged it. */
+function logged(root: string, cloud: ReturnType<typeof account>, announced: PreferenceSnapshot[] = []) {
+  const lines: { message: string; fields: Record<string, string | number | boolean> }[] = []
+  const host = new PreferenceStore({ file: join(root, "preferences.json"), account: cloud.end, announce: (values) => announced.push(values), log: (message, fields = {}) => lines.push({ message, fields }) })
+  return { host, lines }
+}
+
+const oversized = () => Object.fromEntries(Array.from({ length: 200 }, (_, index) => [`command.${index}`, "x".repeat(100)]))
+
+test("an oversized value is refused where it's edited, with why, and the rest still sync", async () => {
+  const cloud = account()
+  refusingWhole(cloud)
+  const { host, lines } = logged(scratch(), cloud)
+  await host.set("theme", "light")
+  await assert.rejects(host.set("keybindings", oversized()), (error: Error) => {
+    assert.ok(error instanceof PreferenceRefused)
+    assert.match(error.message, /^keybindings wasn't saved: It's \d+(\.\d)? KB, and one setting holds at most 16 KB\.$/)
+    return true
+  })
+  assert.equal(host.value("keybindings"), undefined, "never in effect")
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(host.file(), "utf8")).unsent), [], "and never waiting to be sent")
+  await host.set("fins.ceiling", 9)
+  assert.equal(cloud.held()["fins.ceiling"]?.value, 9, "the next edit goes through")
+  const refusal = lines.find((line) => line.fields.outcome === "refused")
+  assert.equal(refusal?.fields.key, "keybindings")
+  assert.ok(!JSON.stringify(lines).includes("xxxx"), "no value in the log")
+})
+
+test("an oversized edit an older build left unsent is refused by itself, so an account that refuses whole requests takes the rest", async () => {
+  const cloud = account()
+  refusingWhole(cloud)
+  const root = scratch()
+  const announced: PreferenceValues[] = []
+  const { host, lines } = logged(root, cloud, announced)
+  await host.sync()
+  // An older build queued an edit the account can't keep beside an ordinary one.
+  const file = host.file()
+  const kept = JSON.parse(readFileSync(file, "utf8"))
+  const at = Date.now()
+  writeFileSync(file, JSON.stringify({ ...kept, unsent: { keybindings: { value: oversized(), at, op: "big" }, theme: { value: "light", at, op: "small" } } }))
+  const again = logged(root, cloud, announced)
+  await again.host.sync()
+  assert.equal(cloud.held().theme?.value, "light", "the rest went through")
+  assert.equal(cloud.held().keybindings, undefined)
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, "utf8")).unsent), [], "the refused edit is dropped, not resent forever")
+  assert.deepEqual(again.host.snapshot().refused?.map(({ name, op }) => [name, op]), [["keybindings", "big"]], "and said to every window")
+  assert.ok(again.lines.some((line) => line.fields.outcome === "refused" && line.fields.key === "keybindings" && line.fields.op === "big"))
+  assert.equal(lines.filter((line) => line.fields.outcome === "failed").length, 0)
+})
+
+test("the account refuses one edit by name: it's dropped and said, the others are kept, and the log names each outcome", async () => {
+  const cloud = account()
+  refusingEach(cloud, { "fins.ceiling": "The account keeps at most 64 preferences" })
+  const announced: PreferenceSnapshot[] = []
+  const { host, lines } = logged(scratch(), cloud, announced)
+  await host.sync()
+  await host.set("theme", "light")
+  await host.set("fins.ceiling", 7)
+  assert.equal(cloud.held().theme?.value, "light")
+  assert.equal(host.value("fins.ceiling"), undefined, "back to what the account holds")
+  const refused = announced.at(-1)?.refused
+  assert.deepEqual(refused?.map(({ name, reason }) => [name, reason]), [["fins.ceiling", "The account keeps at most 64 preferences"]])
+  const sent = lines.filter((line) => line.fields.outcome === "sent")
+  assert.ok(sent.every((line) => /^[0-9a-f-]{36}$/.test(String(line.fields.correlationId)) && String(line.fields.keys ?? "") !== ""))
+  const refusal = lines.find((line) => line.fields.outcome === "refused")
+  assert.equal(refusal?.fields.correlationId, sent.at(-1)?.fields.correlationId, "the refusal names the request it answered")
+  assert.equal(refusal?.fields.op, refused?.[0]?.op, "and the edit, as the window that made it knows it")
+  assert.ok(lines.some((line) => line.fields.outcome === "applied" && String(line.fields.keys).includes("theme")))
+})
+
+test("a failed request logs its own error, not another preference's state", async () => {
+  const cloud = account()
+  const { host, lines } = logged(scratch(), cloud)
+  await host.sync()
+  cloud.state.reachable = false
+  await host.set("mcp.list", {})
+  const failed = lines.find((line) => line.fields.outcome === "failed")
+  assert.equal(failed?.fields.error, "offline")
+  assert.equal(failed?.fields.keys, "mcp.list")
+})
+
+test("an edit traced across devices: the same op from the edit, through the account, to the device that heard it", async () => {
+  const cloud = account()
+  const a = logged(scratch(), cloud)
+  const b = logged(scratch(), cloud)
+  await Promise.all([a.host.sync(), b.host.sync()])
+  await a.host.set("theme", "light")
+  const op = cloud.held().theme!.op
+  b.host.heard({ account: "ana", preferences: { theme: cloud.held().theme! }, revision: cloud.revision() }, false)
+  assert.ok(a.lines.some((line) => line.fields.outcome === "edited" && line.fields.op === op))
+  assert.ok(a.lines.some((line) => line.fields.outcome === "sent" && line.fields.ops === op))
+  assert.ok(b.lines.some((line) => line.fields.outcome === "applied" && line.fields.ops === op), "the other device logs the same op")
+  // A change that skips a revision is read whole, and says so.
+  b.host.heard({ account: "ana", preferences: { theme: cloud.held().theme! }, revision: cloud.revision() + 5 }, false)
+  assert.ok(b.lines.some((line) => line.fields.outcome === "re-read"))
+  // An edit here that lost to a later one elsewhere says which won.
+  cloud.state.reachable = false
+  await a.host.set("fins.ceiling", 3)
+  cloud.state.reachable = true
+  const later = cloud.elsewhere("fins.ceiling", 5, Date.now() + 1_000)
+  await a.host.sync()
+  assert.equal(a.host.value("fins.ceiling"), 5)
+  assert.ok(a.lines.some((line) => line.fields.outcome === "conflict" && line.fields.key === "fins.ceiling" && line.fields.kept === later.preferences["fins.ceiling"]!.op))
+})
+
+test("edits the account already holds a later one of are dropped when the file is read, not resent forever", async () => {
+  const cloud = account()
+  const root = scratch()
+  const first = store(root, cloud)
+  await first.set("limits.onRunOut", "ask")
+  const file = first.file()
+  const kept = JSON.parse(readFileSync(file, "utf8"))
+  // As an older build left them: written at 1, before it had heard the account.
+  writeFileSync(file, JSON.stringify({ ...kept, unsent: { "limits.onRunOut": { value: "ask", at: 1, op: "old" }, "fins.moveOnLimit": { value: false, at: 1, op: "old2" } } }))
+  const { host, lines } = logged(root, cloud)
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(host.file(), "utf8")).unsent).length, 2)
+  assert.equal(host.value("limits.onRunOut"), "ask")
+  await host.sync()
+  assert.ok(!("limits.onRunOut" in cloud.writes.at(-1)!), "the settled one isn't sent")
+  assert.equal(cloud.held()["fins.moveOnLimit"]?.op, "old2", "one the account held nothing for still goes")
+  assert.deepEqual(JSON.parse(readFileSync(host.file(), "utf8")).unsent, {})
+  assert.ok(lines.some((line) => line.message.includes("already holds a later one") && line.fields.keys === "limits.onRunOut"))
+})
+
+test("the original shared preferences file is carried into the account's own, then removed; an older build's later edit there is carried too", async () => {
+  // The packaged cloud's account, from a build before each account had its own file.
+  const root = scratch()
+  const legacy = join(root, "preferences.json")
+  writeFileSync(legacy, JSON.stringify({ version: 1, account: "ana", revision: 0, held: { theme: { value: "dark", at: 5, op: "a" } }, unsent: { "fins.ceiling": { value: 11, at: Date.now(), op: "offline" } }, offered: [] }))
+  const cloud = account()
+  const host = store(root, cloud)
+  assert.equal(host.value("theme"), "dark", "read from the original until the account answers")
+  await host.sync()
+  assert.equal(cloud.held()["fins.ceiling"]?.value, 11, "its unsent edit was sent")
+  assert.equal(existsSync(legacy), false, "and the original is gone: an older build reads the account instead of what it held then")
+  // An older build wrote the original again, with an edit made since: carried, then removed.
+  writeFileSync(legacy, JSON.stringify({ version: 1, account: "ana", revision: 0, held: {}, unsent: { theme: { value: "light", at: Date.now() + 10, op: "older-build" } }, offered: [] }))
+  const next = store(root, cloud)
+  await next.sync()
+  assert.equal(cloud.held().theme?.value, "light")
+  assert.equal(existsSync(legacy), false)
+  // Another account's original stays for it.
+  writeFileSync(legacy, JSON.stringify({ version: 1, account: "bea", revision: 3, held: {}, unsent: {}, offered: [] }))
+  await store(root, cloud).sync()
+  assert.equal(existsSync(legacy), true)
+})
+
+/** `PreferencesAnswerSchema` as builds before `rejected` declared it. */
+const AnswerBeforeRejectedSchema = z.object({ preferences: PreferencesSchema, revision: z.number().int().nonnegative() })
+
+test("an answer naming refused edits is read by a build from before the field, which keeps the rest", () => {
+  const answer = { preferences: { theme: { value: "light", at: 5, op: "a" } }, revision: 3, rejected: { keybindings: "It's 17 KB, and one setting holds at most 16 KB" } }
+  assert.deepEqual(AnswerBeforeRejectedSchema.parse(answer), { preferences: answer.preferences, revision: 3 }, "the field is dropped unread")
+  assert.deepEqual(PreferencesAnswerSchema.parse(answer).rejected, answer.rejected)
 })

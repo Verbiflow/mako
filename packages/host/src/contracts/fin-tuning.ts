@@ -275,26 +275,22 @@ export type RunOut = z.infer<typeof RunOutSchema>
 export type RunOutChoice = Exclude<RunOut, "continue">
 
 /**
- * The choice in effect from what the account holds. Builds before the three-way choice read and write only
- * `fins.moveOnLimit` (off is false); builds before this one moved work on by themselves under `continue`. Wait holds
- * only where both say so: anything else, an older build's switch turned back on included, is ask.
+ * The choice in effect from what the account holds (`limits.onRunOut`): wait, or ask for anything else, `continue`
+ * included, which builds from before 2026-12-03 acted on by moving work themselves. `fins.moveOnLimit`, the switch
+ * builds before the three-way choice read, isn't read: every account that ran a build since holds it as false.
  */
 export interface RunOutReading {
   choice: RunOutChoice
   chosen: boolean
 }
 
-export function runOutOf(onRunOut: RunOut | undefined, moveOnLimit: boolean | undefined): RunOutReading {
-  if (moveOnLimit === false) return { choice: onRunOut === "wait" ? "wait" : "ask", chosen: true }
-  return { choice: "ask", chosen: onRunOut !== undefined && onRunOut !== "continue" }
+export function runOutOf(onRunOut: RunOut | undefined): RunOutReading {
+  return { choice: onRunOut === "wait" ? "wait" : "ask", chosen: onRunOut !== undefined && onRunOut !== "continue" }
 }
 
-/**
- * Whether what the account holds still lets a build before this one move work on by itself: `continue`, nothing, or an
- * older build's switch turned back on. Such a host writes `ask` with `fins.moveOnLimit: false` once (`FinDefaultsStore.retireContinue`).
- */
-export function movesOnByItself(onRunOut: RunOut | undefined, moveOnLimit: boolean | undefined): boolean {
-  return moveOnLimit !== false || onRunOut === undefined || onRunOut === "continue"
+/** Whether what the account holds is `continue`, which a host writes as `ask` once (`FinDefaultsStore.retireContinue`). */
+export function movesOnByItself(onRunOut: RunOut | undefined): boolean {
+  return onRunOut === "continue"
 }
 
 /**
