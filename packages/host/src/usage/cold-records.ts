@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs"
 import { z } from "zod"
 import { ColdStateSchema, type ColdOutcome, type HeldQuery } from "@mako/sessions/scoped-uploads"
 import { errorMessage } from "../base/error-message.js"
-import { hostLog, hostWarn } from "../base/host-log.js"
+import { hostWarn, logOutcome } from "../base/host-log.js"
 import { publishFile } from "../base/published-files.js"
+import { syncArea } from "../base/sync-areas.js"
 import type { ReclaimItem } from "../contracts/storage.js"
 
 /** The account verifies one Session at a time. A Thread can have many Sessions. */
@@ -17,6 +18,9 @@ const PREFIX = "cold-records:"
 const SAID_REASONS = 40
 /** The reason counted for a Thread worked in, open, or leading open Fins: it isn't asked about at all. */
 const IN_USE = "Its Thread is in use or was worked in lately."
+
+/** How the cold check stands, in Settings › Diagnostics › Sync and the log (`docs/tracing.md`). */
+const area = syncArea("cold-records", "Quiet Sessions' records moved to the account")
 
 const VerdictSchema = z.lazy(() => z.object({ thread: z.string(), state: ColdStateSchema, why: z.string().optional(), stamp: z.string().optional(), at: z.number() }))
 type Verdict = z.infer<typeof VerdictSchema>
@@ -70,16 +74,6 @@ export interface ColdRecordsDeps {
   now?(): number
 }
 
-/** What the last round found, for the storage status: Sessions by the reason they stay, and those ready to go. */
-export interface ColdRecordsStatus {
-  sessions: number
-  ready: number
-  cold: number
-  reasons: Record<string, number>
-  remaining: number
-  lastRound?: number
-}
-
 /**
  * A quiet Thread can give up verified records only under its current account. Native
  * cleanup requires a provider that also proves it can reconstruct the same Session.
@@ -130,17 +124,15 @@ export class ColdRecords {
     })).catch((error: Error) => hostWarn("storage", "the cold check's place couldn't be kept", { error: errorMessage({ error }) }))
   }
 
-  /** The Sessions the last answers left, by why they stay: what Settings and Diagnostics say of the cold tier. */
-  status(): ColdRecordsStatus {
-    const reasons: Record<string, number> = {}
+  /** The Sessions the last answers left: how many are ready to go, already in the account, and kept here. */
+  #counts() {
     let ready = 0
     let cold = 0
     for (const verdict of this.#verdicts.values()) {
       if (verdict.state === "ready") ready++
       else if (verdict.state === "cold" || verdict.state === "evicted") cold++
-      else { const why = verdict.why ?? "kept"; reasons[why] = (reasons[why] ?? 0) + 1 }
     }
-    return { sessions: this.#verdicts.size, ready, cold, reasons, remaining: this.#remaining.size, ...this.#lastRound !== undefined && { lastRound: this.#lastRound } }
+    return { sessions: this.#verdicts.size, ready, cold, kept: this.#verdicts.size - ready - cold }
   }
 
   owns(item: Pick<ReclaimItem, "id">): boolean {
@@ -220,7 +212,7 @@ export class ColdRecords {
       this.#reasons[reason] = (this.#reasons[reason] ?? 0) + 1
       if (verdict.state !== "kept" || before?.why === verdict.why) continue
       if (this.#said++ < SAID_REASONS)
-        hostLog("storage", "a quiet Session stays", { id: PREFIX + thread, harness: outcome.harness, nativeId: outcome.nativeId, why: reason })
+        logOutcome({ area: "cold-records", op: "keep session", outcome: "skipped", reason: "kept", ids: { thread, session: outcome.nativeId }, fields: { harness: outcome.harness, why: reason } })
     }
   }
 
@@ -271,7 +263,7 @@ export class ColdRecords {
       const results = await this.#deps.evict(this.#queries(sessions, beforeMs, background), true)
       const went = results.filter(each => each.state === "evicted")
       if (!went.length) return results.find(each => each.state === "kept")?.why ?? "Its records were already in the account."
-      hostLog("storage", "a cold Thread's records went to the account", { thread, sessions: went.length, bytes: went.reduce((total, each) => total + each.bytes, 0), kept: results.filter(each => each.state === "kept").length })
+      logOutcome({ area: "cold-records", op: "move records", outcome: "ok", ids: { thread }, fields: { sessions: went.length, bytes: went.reduce((total, each) => total + each.bytes, 0), kept: results.filter(each => each.state === "kept").length } })
       return true
     } catch (error) {
       return error instanceof Error ? error.message : "Its records couldn't go to the account; they stay."
@@ -326,19 +318,22 @@ export class ColdRecords {
       for (const [key, row] of [...batch].sort((a, b) => a[1].quietAt - b[1].quietAt)) {
         if (ready.has(key)) this.#waiting.push({ thread: row.thread, key })
       }
-      hostLog("storage", "checked quiet Sessions", { checked, sessions: asked.length, ready: this.#waiting.length, unchanged: found.filter(result => result.unchanged).length,
-        cold: found.filter(result => result.state === "cold").length, remaining: this.#remaining.size })
+      // A line when the check starts or rests, not each slice: the counts move every few minutes in a long round.
+      area.stands({ op: "check quiet sessions", outcome: "pending", pending: this.#remaining.size, fields: { ...this.#counts(), unchanged: found.filter(result => result.unchanged).length } })
     }
     // The round's end: why its Sessions stay, counted, so a round that frees nothing says what holds it back.
     if (!this.#remaining.size && this.#lastRound !== undefined)
-      hostLog("storage", "a round of quiet Sessions was checked", { reasons: JSON.stringify(this.#reasons), ms: this.#now() - this.#lastRound, ...this.#said > SAID_REASONS && { unsaid: this.#said - SAID_REASONS } })
+      area.outcome({ op: "check a round", outcome: "ok", durationMs: this.#now() - this.#lastRound, pending: this.#waiting.length,
+        fields: { ...this.#counts(), reasons: JSON.stringify(this.#reasons), ...this.#said > SAID_REASONS && { unsaid: this.#said - SAID_REASONS } } })
     await this.#save()
   }
 
   async #run(): Promise<number> {
-    if (await this.#deps.unavailable()) {
+    const unavailable = await this.#deps.unavailable()
+    if (unavailable) {
       this.#remaining.clear()
       this.#waiting.length = 0
+      area.stands({ op: "check quiet sessions", outcome: "held", reason: "account-unavailable", fields: { why: unavailable } })
       return 0
     }
     if (!this.#waiting.length) {
@@ -356,7 +351,7 @@ export class ColdRecords {
       const result = await this.#take(thread, [session], beforeMs, true)
       this.#verdicts.set(key, result === true ? { thread, state: "evicted", at: this.#now() } : { thread, state: "kept", why: result, at: this.#now() })
       if (result === true) went.add(thread)
-      else hostLog("storage", "a cold Thread's records stayed", { id: PREFIX + thread, why: result })
+      else logOutcome({ area: "cold-records", op: "move records", outcome: "skipped", reason: "kept", ids: { thread, session: session.nativeId }, fields: { why: result } })
     }
     await this.#save()
     return went.size

@@ -3,8 +3,9 @@ import { join } from "node:path"
 import { Worker } from "node:worker_threads"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
-import { hostLog, hostWarn } from "../base/host-log.js"
+import { hostWarn, logOutcome, traceOp } from "../base/host-log.js"
 import { publishFile } from "../base/published-files.js"
+import { syncArea } from "../base/sync-areas.js"
 import { JournalBackupStateSchema, type JournalBackupState } from "./journal-backup-state.js"
 import { journalSignature } from "./journal-retirements.js"
 import { journalIds } from "./live-journal.js"
@@ -17,6 +18,9 @@ const PASS_BYTES = 256 * 1024 * 1024
 const JOB_TIMEOUT_MS = 10 * 60_000
 /** How long a restore the account had nothing for is not asked again. */
 const MISS_MS = 10 * 60_000
+
+/** How backups stand, in Settings › Diagnostics › Sync and the log (`docs/tracing.md`). */
+const area = syncArea("journal-backups", "Conversation journals backed up to the account")
 
 /** Where the account keeps this device's records: a link as `CloudAccounts.deviceOriginals` gives it. */
 const LinkSchema = z.lazy(() => z.object({ id: z.string(), base: z.string(), authorization: z.string() }))
@@ -55,7 +59,6 @@ export interface JournalBackupStatus {
   failing: number
   /** Rows sent by the last pass, compressed. */
   sentBytes: number
-  lastPassAt?: number
   /** Why nothing is backed up: not signed in, or not enrolled. */
   off?: string
 }
@@ -91,7 +94,6 @@ export class JournalBackups {
   private readonly restoring = new Map<string, Promise<boolean>>()
   private readonly misses = new Map<string, number>()
   private readonly failing = new Map<string, string>()
-  private last: JournalBackupStatus = { journals: 0, current: 0, behind: 0, never: 0, failing: 0, sentBytes: 0 }
   private readonly cancellations = new Set<Int32Array>()
   private stopped = false
 
@@ -99,10 +101,6 @@ export class JournalBackups {
     this.deps = deps
     this.run = deps.run ?? runInWorker
     this.now = deps.now ?? Date.now
-  }
-
-  status(): JournalBackupStatus {
-    return this.last
   }
 
   /** Backs up every changed, quiet journal, newest first, up to a pass's bytes. One pass at a time. */
@@ -133,25 +131,52 @@ export class JournalBackups {
     if (statSync(this.path(id), { throwIfNoEntry: false })) return false
     const missed = this.misses.get(id)
     if (missed !== undefined && this.now() - missed < MISS_MS) return false
+    const traced = traceOp("journal-backups", "restore journal", { conversation: id })
     const link = await this.deps.link()
-    if ("off" in link) return false
+    if ("off" in link) {
+      traced.held(link.off)
+      return false
+    }
     const outcome = await this.job({ op: "restore", root: this.deps.root, conversation: id, link })
     if ("restored" in outcome) {
-      if (outcome.restored === "none") this.misses.set(id, this.now())
-      if (outcome.restored === "restored") hostLog("journal", "a missing journal came back from the account's backup", { conversation: id })
+      if (outcome.restored === "none") {
+        this.misses.set(id, this.now())
+        traced.skipped("no-backup")
+      } else if (outcome.restored === "present") traced.skipped("present")
+      else traced.ok()
       // Written again as it's restored: the next pass reads it whole and sends what differs.
       this.loaded().delete(id)
       return outcome.restored !== "none"
     }
     this.misses.set(id, this.now())
-    hostWarn("journal", "a missing journal couldn't be restored from the account's backup", { conversation: id, error: "error" in outcome ? outcome.error : "unexpected answer" })
+    traced.failed({ error: "error" in outcome ? outcome.error : "unexpected answer" }, { reason: "restore-failed" })
     return false
   }
 
   private async passNow(): Promise<JournalBackupStatus> {
+    const traced = area.op("back up journals")
+    const status = await this.passCounted().catch((error: Error) => {
+      traced.end({ outcome: "failed", reason: "pass-failed", failure: { error } })
+      throw error
+    })
+    const { off, journals, current, behind, never, failing, sentBytes } = status
+    const fields = { journals, current, behind, never, failing, sentBytes }
+    const pending = behind + never
+    if (off) traced.end({ outcome: "held", reason: off, pending, fields })
+    else if (failing) traced.end({ outcome: "failed", reason: "journal-failed", pending, fields, ...this.firstFailure && { failure: { error: this.firstFailure } } })
+    else traced.end({ outcome: pending ? "pending" : "ok", pending, fields })
+    return status
+  }
+
+  /** The first failure still failing, for the area's line: each journal's own is its own line. */
+  private get firstFailure(): string | undefined {
+    return this.failing.values().next().value
+  }
+
+  private async passCounted(): Promise<JournalBackupStatus> {
     const owned = this.deps.owned()
-    const counts: JournalBackupStatus = { journals: 0, current: 0, behind: 0, never: 0, failing: 0, sentBytes: 0, lastPassAt: this.now() }
-    if (!owned) return this.finish({ ...counts, off: "not-enrolled" })
+    const counts: JournalBackupStatus = { journals: 0, current: 0, behind: 0, never: 0, failing: 0, sentBytes: 0 }
+    if (!owned) return { ...counts, off: "not-enrolled" }
     const states = this.loaded()
     const due: { id: string; path: string; signature: string; writtenAt: number }[] = []
     for (const id of journalIds(this.deps.root)) {
@@ -171,12 +196,11 @@ export class JournalBackups {
       if (this.deps.open(id) || this.now() - writtenAt < (this.deps.quietMs ?? QUIET_MS)) continue
       due.push({ id, path, signature, writtenAt })
     }
-    if (!due.length) return this.finish(counts)
+    if (!due.length) return counts
     const link = await this.deps.link()
-    if ("off" in link) return this.finish({ ...counts, off: link.off })
+    if ("off" in link) return { ...counts, off: link.off }
     // Newest first: what the person worked on last is what they'd miss first.
     due.sort((a, b) => b.writtenAt - a.writtenAt)
-    let backedUp = 0
     for (const journal of due) {
       if (this.stopped || counts.sentBytes >= (this.deps.passBytes ?? PASS_BYTES)) break
       if (this.deps.open(journal.id)) continue
@@ -191,24 +215,17 @@ export class JournalBackups {
         if (previous) counts.behind--
         else counts.never--
         counts.current++
-        backedUp++
         continue
       }
       // Still being written by a turn: the next pass, once it settles.
       if ("unsettled" in outcome) continue
       const error = "error" in outcome ? outcome.error : "unexpected answer"
       if (this.failing.get(journal.id) !== error)
-        hostWarn("journal", "a journal couldn't be backed up to the account; the next pass tries again", { conversation: journal.id, error })
+        logOutcome({ area: "journal-backups", op: "back up journal", outcome: "failed", reason: "backup-failed", ids: { conversation: journal.id }, failure: { error } })
       this.failing.set(journal.id, error)
     }
     for (const id of this.failing.keys()) if (!owned.has(id)) this.failing.delete(id)
     counts.failing = this.failing.size
-    if (backedUp) hostLog("journal", "journals backed up to the account", { backedUp, sentBytes: counts.sentBytes, current: counts.current, journals: counts.journals })
-    return this.finish(counts)
-  }
-
-  private finish(counts: JournalBackupStatus): JournalBackupStatus {
-    this.last = counts
     return counts
   }
 
@@ -224,7 +241,7 @@ export class JournalBackups {
       if (parsed.success) read = new Map(Object.entries(parsed.data.journals))
     } catch (error) {
       // None yet: everything is read and compared with the account's holdings, which a lost file costs only time.
-      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) hostWarn("journal", "what was backed up couldn't be read; journals are compared again", { error: errorMessage({ error }) })
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) hostWarn("journal-backups", "what was backed up couldn't be read; journals are compared again", { error: errorMessage({ error }) })
     }
     this.states = read
     return read

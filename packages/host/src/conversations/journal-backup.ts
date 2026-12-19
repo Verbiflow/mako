@@ -10,7 +10,7 @@ import { SessionSettingsSchema } from "@mako/sessions/settings"
 import { ThreadRefSchema } from "@mako/sessions/thread-schema"
 import { z } from "zod"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
-import { JournalBackupStateSchema, type JournalBackupState } from "./journal-backup-state.js"
+import type { JournalBackupState } from "./journal-backup-state.js"
 import type { JournalBackupJob, JournalBackupOutcome } from "./journal-backups.js"
 import { LiveJournal } from "./live-journal.js"
 

@@ -5,7 +5,7 @@ import type { ReportedSession } from "@mako/protocol/thread-listing"
 import { BACKFILL_PROGRESS, BackfillProgressSchema } from "@mako/sessions/record-backfill"
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import { SYNC_SCOPE_MOST, SYNC_TIERS, longestFailing, type CatalogSyncStatus, type SyncFailure, type SyncScope, type SyncTier } from "@mako/sessions/scoped-uploads"
-import { hostLog, hostWarn } from "../base/host-log.js"
+import { hostLog, hostWarn, logOutcome } from "../base/host-log.js"
 import { syncArea } from "../base/sync-areas.js"
 import { LogFold } from "../base/log-fold.js"
 import type { MethodTable } from "../base/methods.js"
@@ -78,10 +78,17 @@ type Inventory = {
 
 /** Why a Session this device knows isn't sent to the account: the account's records hold only what its person owns here. */
 export const WITHHELD = {
-  unowned: "Its Thread has no owner recorded here: it waits for Local Sessions review.",
-  fin: "A Fin whose Session has no owner recorded here: it goes once its parent's Session is reviewed.",
+  /** Its Thread has no owner recorded here: it waits for Local Sessions review. */
+  unowned: "unowned",
+  /** A Fin whose Session has no owner recorded here: it goes once its parent's Session is reviewed. */
+  fin: "fin",
 } as const
 export type WithheldReason = (typeof WITHHELD)[keyof typeof WITHHELD]
+/** How many Sessions are held back from the account, by why. */
+interface HeldCounts {
+  unowned: number
+  fin: number
+}
 /** The Sessions `uploadScope` left out of the account's inventory, by key, each with its Thread and why. */
 export type Withheld = Map<string, { thread: string; why: WithheldReason }>
 
@@ -217,6 +224,8 @@ export class SessionUploads {
   #power: { reading: PowerReading; at: number } | undefined
   #status: SyncStatus = { state: "off", reason: "signed-out" }
   #statusText = JSON.stringify(this.#status)
+  /** The held-back counts last reported, so a change to them alone reaches the sending area's facts. */
+  #heldText = ""
   /** The catalog's status as it last answered: a read that fails, as one the catalog's process is too busy to answer in time, shows and hides nothing. */
   #catalog: CatalogSyncStatus | null = null
   /** The scope as last worked out, with what it was made from. */
@@ -338,11 +347,11 @@ export class SessionUploads {
     return scope
   }
 
-  /** The Sessions held back from the account, counted by why: what the sync status says of them. */
-  withheld() {
-    const counts = new Map<WithheldReason, number>()
-    for (const { why } of this.#withheld.values()) counts.set(why, (counts.get(why) ?? 0) + 1)
-    return [...counts].map(([why, sessions]) => ({ why, sessions }))
+  /** The Sessions held back from the account, counted by why: facts of the sending area. */
+  #heldCounts(): HeldCounts {
+    const counts: HeldCounts = { unowned: 0, fin: 0 }
+    for (const { why } of this.#withheld.values()) counts[why]++
+    return counts
   }
 
   /** Each Session newly held back is said once, with why; the counts are said whenever they change. */
@@ -354,10 +363,10 @@ export class SessionUploads {
       if (before.get(key)?.why === why) continue
       if (said++ >= WITHHELD_SAID) continue
       const [harness, nativeId] = key.split("\n")
-      hostLog("sync", "a Session isn't sent to the account", { harness, nativeId, thread, why })
+      logOutcome({ area: "session-uploads", op: "hold session", outcome: "held", reason: why, ids: { thread, session: nativeId }, fields: { harness } })
     }
-    const counts = JSON.stringify(this.withheld())
-    if (said || withheld.size !== before.size) hostLog("sync", "Sessions held back from the account", { sessions: withheld.size, reasons: counts, ...said > WITHHELD_SAID && { unsaid: said - WITHHELD_SAID } })
+    if (said || withheld.size !== before.size)
+      logOutcome({ area: "session-uploads", op: "hold sessions", outcome: "held", reason: "no-owner", fields: { sessions: withheld.size, ...this.#heldCounts(), ...said > WITHHELD_SAID && { unsaid: said - WITHHELD_SAID } } })
   }
 
   /** The catalog's process says a link is due or was refused (`ThreadCatalog.onLinkDue`): the links go now, renewed. */
@@ -398,10 +407,13 @@ export class SessionUploads {
   #said(status: SyncStatus): void {
     this.#status = status
     const text = JSON.stringify(status)
-    if (text === this.#statusText) return
+    const held = this.#heldCounts()
+    const heldText = JSON.stringify(held)
+    if (text === this.#statusText && heldText === this.#heldText) return
+    this.#heldText = heldText
+    if (text !== this.#statusText) this.#sources.statusChanged?.(status)
     this.#statusText = text
-    this.#sources.statusChanged?.(status)
-    reportSending(status)
+    reportSending(status, held)
   }
 
   #logFailure(form: "copies" | "originals", failure: SyncFailure): void {
@@ -424,10 +436,10 @@ export class SessionUploads {
 const sending = syncArea("session-uploads", "Sessions sent to the account")
 
 /** Where this device's sending stands, said to the sync areas' registry (and the log) each time it changes. */
-function reportSending(status: SyncStatus): void {
+function reportSending(status: SyncStatus, held: HeldCounts): void {
   if (status.state === "off") return sending.stands({ op: "send sessions", outcome: "held", reason: status.reason })
   if (status.state === "starting") return sending.stands({ op: "send sessions", outcome: "pending", reason: "reading", fields: { sessions: status.sessions } })
-  const fields = { sessions: status.sessions, sending: status.sending, stale: status.stale, notSynced: status.notSynced ?? status.failures.length, retrying: status.retrying ?? 0 }
+  const fields = { sessions: status.sessions, sending: status.sending, stale: status.stale, notSynced: status.notSynced ?? status.failures.length, retrying: status.retrying ?? 0, ...held }
   const pending = status.stale + status.sending
   if (status.unreachableSince !== undefined) return sending.stands({ op: "send sessions", outcome: "failed", reason: "account-unreachable", pending, fields })
   if (status.state === "failing") return sending.stands({ op: "send sessions", outcome: "failed", reason: status.failures[0]?.kind ?? "failed", pending, fields })

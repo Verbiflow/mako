@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 import { planRecordImport, type PackedChunk, type RecordBundle, type RecordHead, type RecordPushAnswer, type RecordRemote, type RecordUnit } from "@mako/protocol/records"
 import { JOURNAL_RECORDS, JournalNotSettled, backUpJournal, downloadBackup, restoreJournal, runJournalBackupJob, type JournalBackupState } from "@mako/host/conversations/journal-backup"
 import { JournalBackups, restoreBeforeUse } from "@mako/host/conversations/journal-backups"
+import { SyncAreas } from "@mako/host/base/sync-areas"
 import { journalSignature } from "@mako/host/conversations/journal-retirements"
 import { LiveRecords } from "@mako/host/conversations/live-records"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
@@ -224,8 +225,13 @@ test("a conversation whose journal was lost comes back before it's read or conti
         return runJournalBackupJob(job, account, () => false)
       },
     })
+    // What each pass reports to Settings › Diagnostics › Sync, as the host keeps it.
+    const areas = new SyncAreas()
+    const unfollow = areas.follow()
+    const reading = () => areas.readings().areas.find((each) => each.area === "journal-backups")
     const first = await backups.pass()
     assert.deepEqual({ journals: first.journals, current: first.current, never: first.never, failing: first.failing }, { journals: 1, current: 1, never: 0, failing: 0 })
+    assert.deepEqual([reading()?.state, reading()?.last?.op, reading()?.facts?.current, reading()?.pending], ["ok", "back up journals", 1, 0])
     assert.ok(first.sentBytes > 0)
     // Unchanged since: nothing is read or sent, and a restart remembers it (the state file).
     const again = await new JournalBackups({ ...backups["deps"], run: () => assert.fail("an unchanged journal was read again") }).pass()
@@ -243,6 +249,8 @@ test("a conversation whose journal was lost comes back before it's read or conti
     assert.ok(waiting, "a missing journal is restored before the read")
     await waiting
     assert.ok(existsSync(path))
+    assert.equal(reading()?.last?.op, "back up journals", "a restore is a line of its own, not the area's state")
+    unfollow()
     const resident = records.load(conversation)
     assert.ok(resident, "the restored conversation reads in as any saved one")
     assert.deepEqual(resident.snapshot.blocks.map(block => block.id), snapshot.blocks.map(block => block.id))

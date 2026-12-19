@@ -144,7 +144,9 @@ away. The areas wired so far:
 
 | Area | Label | Reports |
 | --- | --- | --- |
-| `session-uploads` | Sessions sent to the account | Each change of the sending status: held (signed out, no cloud, power), pending with what waits, ok, failed with the first failure's kind or `account-unreachable`. |
+| `session-uploads` | Sessions sent to the account | Each change of the sending status: held (signed out, no cloud, power), pending with what waits, ok, failed with the first failure's kind or `account-unreachable`. Facts count the Sessions held back for having no owner here (`unowned`, `fin`); each is a `hold session` line once. |
+| `journal-backups` | Conversation journals backed up to the account | Each pass: ok, pending with the journals behind or never backed up, held when nothing may go (`not-enrolled`, signed out), failed while a journal fails. Each restore and each failing journal is its own line with its `conversation`. |
+| `cold-records` | Quiet Sessions' records moved to the account | The check while a round runs (pending, a line when it starts or rests), each round's end with the Sessions kept counted by reason, and held while the account can't take records. Each kept Session whose reason changed, and each Thread whose records went, is a line with its `thread`. |
 | `thread-list` | The account's list of Threads | Each event heard (no line); each gap in the stream, which reads the list whole again. |
 
 An area added by its own work registers here the same way and adds a row to this table.
