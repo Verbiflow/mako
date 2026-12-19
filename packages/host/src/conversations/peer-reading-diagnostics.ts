@@ -84,7 +84,8 @@ type Count = "restoredWait" | Reset | NativeDecision | "resetFin" | "resetRenewa
   "bytes" | "byteMs" | "serviceMs" | "frames" | "maxHeadWaitMs" | "maxEarlierWaitMs" |
   Outcome | Transition | "queuedHead" | "queuedEarlier" | "dispatchedHead" | "dispatchedEarlier" |
   "received" | "observed" | "suppressed" | "reset" | "unchanged" | "restore" | "renewed" | "missedDispatch" |
-  "cancelled" | "acceptedEarlier" | "savedEarlier" | "replaced" | "revisionOnly" | "expiredAgain"
+  "cancelled" | "acceptedEarlier" | "savedEarlier" | "replaced" | "revisionOnly" | "expiredAgain" |
+  "priorAsked" | "priorCovered" | "priorCoveredFin"
 const MINUTE = 60_000
 const PROGRESS_LINES = 6
 const RESET_LINES = 4
@@ -217,8 +218,11 @@ export class ReadingDiagnostics {
     if (turn === "renewed") this.count("renewed")
     if (turn === "missed") this.count("missedDispatch")
     if (job.row.parent || !this.#allow(job)) return
+    // The window hands the page to the reader, which picks a direct link or the
+    // gateway later. That choice is on the reader's operation line, under the same
+    // correlationId. Claiming one here sent people looking at the wrong route.
     hostLog("peer-reading", "Viewer dispatch", {
-      op: hostOperationName("mako:live-read"), stage: "dispatched", route: "gateway", turn, ...queues,
+      op: hostOperationName("mako:live-read"), stage: "dispatched", turn, ...queues,
       trace: trace(job), correlationId: page.correlationId, attempt: page.attempt, page: page.page, queueMs: page.queueMs,
     })
   }
@@ -263,6 +267,11 @@ export class ReadingDiagnostics {
         copy.entries = stats.entries ?? 0
         copy.peakPages = Math.max(copy.peakPages, stats.pages)
       }
+    }
+    if (page.priorAsked) this.count("priorAsked")
+    if (page.priorCovered) {
+      this.count("priorCovered")
+      if (job.row.parent) this.count("priorCoveredFin")
     }
     if (stage !== "dispatched") this.count("received")
     let reset: Reset | undefined

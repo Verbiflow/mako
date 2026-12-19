@@ -5,7 +5,7 @@ import { COPY_PAGE, copySnapshot, copyThreadPage, type CopyCapture, type CopyCon
 import { peerReadRefusal, type PeerRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { HISTORY_READ_EXPIRED } from "../contracts/history-pages.js"
 import { HISTORY_VIEW_EXPIRED, isHistoryExpired, olderLiveVersion, LiveHistoryChunkSchema, type LiveHistoryChunk, type LiveHistoryRead } from "../contracts/live-history.js"
-import { maskReadingEntries, peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow } from "./peer-reading-page.js"
+import { maskReadingEntries, peerPage, peerSnapshot, type Earlier, type PeerLocation, type PeerPage, type PeerSnapshot, type PeerReadingKey, type PeerReadingRow, type PeerView } from "./peer-reading-page.js"
 import { foregroundRead, PageAttempt, ReadingDiagnostics, type Retirement, type Turn, type TurnDecision } from "./peer-reading-diagnostics.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
 import { PeerReadingStore, ReadingBusy, readingId, readingRevision, sameBoundary, type SavedPrefix } from "./peer-reading-store.js"
@@ -19,6 +19,15 @@ export interface PeerCapture extends CopyCapture {
 // The owner includes the last millisecond of the week (syncTier).
 function expiresAt(activity: number): number {
   return activity + SYNC_WINDOW_MS + 1
+}
+
+// The owner certifies a passive head only on a direct read. A listed Thread
+// needs a display revision, which an older owner omits. A same-device Fin is
+// read by its own conversation too, but its listing never carries a display
+// revision. Its own head still has to be newer within the same epoch, and a
+// nested Fin goes through its parent, which the owner can't certify.
+function certifiable(row: PeerReadingRow): boolean {
+  return !row.finPath && !row.rosterOnly && (!!row.parent || row.displayRevision !== undefined)
 }
 
 // These exceptions last only as long as the owner index reports them. Neither moves the disk clock.
@@ -87,6 +96,9 @@ interface Job {
   prefix?: SavedPrefix & { epoch: string; token: string; mask: WrittenMask; enrollment: string }
   latest?: Stamp
   rosterRevision?: string
+  // The owner view the saved head came from, while the disk still holds that head.
+  // Memory only: after a restart the first head is read in full.
+  view?: PeerView & { stamp: string }
 }
 
 /**
@@ -241,9 +253,9 @@ export class PeerReadingWindow {
     // The first stream frame can arrive after several passive pages. Keep
     // their proof for the next owner check only within the same epoch.
     const epochChanged = live ? live.epoch !== row.live?.epoch : row.live && row.live.epoch !== job.prefix?.epoch
-    if (!row.online || !row.busy || row.conversation !== job.row.conversation ||
-        epochChanged || row.displayRevision === undefined ||
-        job.row.revision !== row.revision && row.displayRevision <= (job.row.displayRevision ?? Infinity)) job.prefix = undefined
+    if (!row.online || !row.busy || row.conversation !== job.row.conversation || epochChanged || !certifiable(row) ||
+        job.row.revision !== row.revision && row.displayRevision !== undefined &&
+        row.displayRevision <= (job.row.displayRevision ?? Infinity)) job.prefix = undefined
     const previous = job.row
     job.row = row
     this.#jobs.set(id, job)
@@ -867,6 +879,7 @@ export class PeerReadingWindow {
       heads: this.#heads.size, earlier: this.#older.size, missed: this.#missed.size, renewed: this.#resuming.size, headsRead,
     })
     if (job.recheck || job.reopened && !earlier) this.diagnostics.count("recheck")
+    const named = earlier || job.recheck ? undefined : this.#unchangedFrom(job)
     const controller = new AbortController()
     job.running = controller
     if (!earlier) {
@@ -876,8 +889,7 @@ export class PeerReadingWindow {
       job.headRead = this.beginRead()
     }
     const enrollment = this.#options.enrollment?.()
-    const mask = row.busy && !row.parent && !row.finPath && !row.rosterOnly && row.displayRevision !== undefined &&
-      enrollment && !job.recheck && job.reopened !== "spent" ? writtenMaskVersion() : undefined
+    const mask = row.busy && certifiable(row) && enrollment && !job.recheck && job.reopened !== "spent" ? writtenMaskVersion() : undefined
     const prior = job.prefix
     if (prior && (prior.mask !== mask || prior.enrollment !== enrollment)) job.prefix = undefined
     let proof: PrefixProof | undefined
@@ -922,7 +934,7 @@ export class PeerReadingWindow {
         this.#bytesAt = Math.max(this.#bytesAt, attempt.started, Date.now() - PAGE_INTERVAL) + charge
         this.#next = Math.max(this.#next, this.#bytesAt)
         return frame
-      }, this.#store.requestOutputs(row, enrollment))
+      }, this.#store.requestOutputs(row, enrollment), mask ? undefined : named)
       if (!admitted()) return
       if (shift && page?.identity && page.next && page.next.token !== shift[0])
         proof = { token: page.next.token, prior: shift[0], displaced: shift[1] }
@@ -958,7 +970,8 @@ export class PeerReadingWindow {
       if (earlier?.finishing && (!this.#options.authorized(row) || this.#store.refusal(row) ||
           !row.live && (!prior || job.prefix !== prior)))
         return attempt.result("superseded", "scope")
-      if (page) this.#accept(job, page, attempt, job.headRead, false, proof)
+      if (page?.unchanged) this.#unchanged(job, page.unchanged, attempt, job.headRead)
+      else if (page) this.#accept(job, page, attempt, job.headRead, false, proof)
       else {
         attempt.result("failed", "invalid")
         job.failed = "read"
@@ -1102,6 +1115,46 @@ export class PeerReadingWindow {
     }
   }
 
+  // Only a leaf Fin's unchanged head can skip its body. A Thread's or a branch's head
+  // also carries the roster the index confirms on each listing, which "unchanged" omits.
+  // A head asking for prefix evidence can't ask this too: an owner answering a changed
+  // head gives no evidence when the same request names a current view.
+  #unchangedFrom(job: Job): PeerView | undefined {
+    const { row, view } = job
+    if (!view || !row.parent || row.branch || row.finPath || row.rosterOnly) return
+    if (row.live && olderLiveVersion(view, row.live) !== false) return
+    const held = this.#store.head(job.id)
+    if (held?.stamp === view.stamp && held.epoch === view.epoch && held.version === view.revision) return view
+    job.view = undefined
+  }
+
+  #unchanged(job: Job, view: PeerView, attempt: PageAttempt, read?: number): void {
+    const { id, row } = job
+    const latest = job.latest
+    if (latest && (olderLiveVersion(view, latest) || latest.epoch === view.epoch && latest.revision === view.revision &&
+        read !== undefined && latest.read !== undefined && read <= latest.read)) return attempt.result("superseded", "order")
+    this.confirmAccess(row)
+    job.latest = { epoch: view.epoch, revision: view.revision, read }
+    attempt.stage = "accepted"
+    job.failed = undefined
+    let saved
+    try { saved = job.view && this.#store.unchanged(id, row, job.view.stamp, view, attempt.stats) }
+    catch {
+      job.failed = "read"
+      return attempt.result("failed", "write")
+    }
+    if (!saved) {
+      // Another writer moved the saved head. Read it again in full.
+      job.view = undefined
+      this.#queueHead(job)
+      return attempt.result("skipped", "stamp")
+    }
+    this.diagnostics.count("unchanged")
+    attempt.stored()
+    if (this.#heads.has(job)) job.earlier = undefined
+    else this.#backfill(job, saved, attempt, view.epoch)
+  }
+
   // A live stamp alone proves nothing. Only promote a fresh owner-confirmed
   // continuation, or the next cursor from a successful page in that same view.
   #offer(job: Job, attempt: PageAttempt): TurnDecision {
@@ -1122,7 +1175,7 @@ export class PeerReadingWindow {
     const identity = page.identity
     const epoch = identity?.epoch
     const confirmed = proof && token && proof.token === token && epoch &&
-      identity.revision >= (row.displayRevision ?? Infinity) && enrollment && mask && this.#options.authorized(row) && !this.#store.refusal(row)
+      identity.revision >= (row.displayRevision ?? 0) && enrollment && mask && this.#options.authorized(row) && !this.#store.refusal(row)
     const prefix = confirmed && prior && proof.prior === prior.token && prior.mask === mask && prior.enrollment === enrollment
       ? { stamp: prior.stamp, pages: prior.pages, headBytes: prior.headBytes, native: prior.native,
         resident: proof.resident, displaced: proof.displaced, cursor: prior.cursor } : undefined
@@ -1131,6 +1184,7 @@ export class PeerReadingWindow {
     const outputs = job.row === row && !job.opened && page.outputs?.length ? enrollment : undefined
     const saved = this.#store.save(job.id, row, page, Date.now(), job.earlier, outputs, attempt.stats, page.identity ? prefix : prior)
     if (saved?.reclaim) this.#prune = 0
+    if (page.identity) job.view = saved && page.view ? { ...page.view, stamp: saved.stamp } : undefined
     if (confirmed && saved?.headBytes)
       job.prefix = { epoch, stamp: saved.stamp, token, pages: saved.pages, headBytes: saved.headBytes, native: saved.native, mask, enrollment,
         cursor: page.next?.before }
