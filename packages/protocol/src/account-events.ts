@@ -93,6 +93,13 @@ export const AccountEventSchema = z.lazy(() => z.discriminatedUnion("type", [
    * cloud that says these carries `pushed` (`RecipeChanges.pushed`).
    */
   z.object({ type: z.literal("recipes-changed"), repository: z.string().max(400) }),
+  /**
+   * The person's rules and lessons changed in the account (`account-rules.ts`), at the revision the write made: a device
+   * whose last read or write was before it reads them again now, rather than at its next ten-minute look.
+   */
+  z.object({ type: z.literal("rules-changed"), revision: z.number().int().positive() }),
+  /** The account's skill list changed (`PUT …/skills`), at the revision the write made: as `rules-changed`, for skills. */
+  z.object({ type: z.literal("skills-changed"), revision: z.number().int().positive() }),
 ]))
 export type AccountEvent = z.infer<typeof AccountEventSchema>
 /** An event about the account's devices, as against its Threads. */

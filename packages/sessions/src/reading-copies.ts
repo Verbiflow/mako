@@ -1,11 +1,9 @@
-import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { createHash, randomUUID } from "node:crypto"
 import { createReadStream } from "node:fs"
-import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { createInterface } from "node:readline"
 import { setImmediate as nextTurn } from "node:timers/promises"
-import { z } from "zod"
 import { recordsOverHttp } from "@mako/protocol/records-http"
 import type { ThreadRef } from "./format.js"
 import { NativeStores } from "./read-only-sqlite.js"
@@ -18,7 +16,9 @@ import { namedWork, type WorkUnderWay } from "./loop-watch.js"
 import { HistoryLane, HISTORY_PACE, ScopedUploads, uploadRemote, type SyncScope, type UploadsStatus } from "./scoped-uploads.js"
 import type { SessionView } from "./view-cache.js"
 import { ZstdFrames } from "./zstd-frames.js"
-import { COPY_FORMAT, CopyHeaderSchema, CopyManifestSchema, CopyReader, type CopyHeader, type CopyManifest, type CopyPage, type CopyReaderOptions, type CopyStore, type HeldCopy, type ReadCopy } from "./copy-reader.js"
+import { FolderCopyStore } from "./folder-copy-store.js"
+import { isJournalRecords } from "./journal-records.js"
+import { COPY_FORMAT, CopyHeaderSchema, CopyReader, type CopyHeader, type CopyPage, type CopyReaderOptions, type HeldCopy, type ReadCopy } from "./copy-reader.js"
 import type { UploadBudget } from "./upload-budget.js"
 import { LinkCredential } from "./link-credential.js"
 
@@ -37,6 +37,7 @@ import { LinkCredential } from "./link-credential.js"
  * pushes of the copies at work before it have ended, so theirs reach the account first.
  */
 export { COPY_FORMAT, CopyHeaderSchema, CopyPageSchema, parseCopy, type CopyHeader, type CopyPage, type ReadCopy } from "./copy-reader.js"
+export { FolderCopyStore } from "./folder-copy-store.js"
 
 /** How the catalog reads a Session as Mako draws it, decoding only when its view is out of date: what a copy reads of it. */
 type CopySource = { view: Pick<SessionView, "total" | "translator" | "json">; ref: ThreadRef; release?: (() => void) | undefined }
@@ -181,7 +182,13 @@ export class ReadingCopies {
   }
 
   /** The Sessions to keep copies of, most wanted first; said again as the list changes. */
-  scope(scope: SyncScope): void {
+  scope(given: SyncScope): void {
+    // A journal's backup is a record, not a Session: it never has a copy, whatever a scope lists.
+    const session = (key: string) => !isJournalRecords(key.slice(0, key.indexOf("\n")))
+    const scope: SyncScope = {
+      ...given, sessions: given.sessions.filter(each => !isJournalRecords(each.harness)),
+      ...given.inventory && { inventory: { ...given.inventory, readings: given.inventory.readings?.filter(each => session(each.key)) } },
+    }
     this.#scope = scope
     this.#windowReady = false
     this.#uploads?.scope(scope)
@@ -602,75 +609,3 @@ export class ReceivedCopies {
     return this.#reader.open(link.id, harness, nativeId)
   }
 }
-
-/**
- * What a Mac keeps of the copies it read (`CopyStore`), in a folder: each Session's manifest a JSON file by its key's
- * hash, each chunk's plain bytes a file by its hash. Written to a temporary name and renamed, so a read never meets
- * half a file; one that fails to read is a chunk to fetch again.
- */
-export class FolderCopyStore implements CopyStore {
-  readonly #folder: string
-
-  constructor(folder: string) {
-    this.#folder = folder
-  }
-
-  async manifest(key: string): Promise<CopyManifest | undefined> {
-    return (await this.#readManifest(this.#manifestFile(key)))?.manifest
-  }
-
-  async keepManifest(key: string, manifest: CopyManifest): Promise<void> {
-    await this.#write(this.#manifestFile(key), Buffer.from(JSON.stringify({ key, manifest })))
-  }
-
-  async manifests(): Promise<Array<[string, CopyManifest]>> {
-    const folder = join(this.#folder, "manifests")
-    const names = await readdir(folder).catch(() => [])
-    const read = await Promise.all(names.filter((name) => name.endsWith(".json")).map((name) => this.#readManifest(join(folder, name))))
-    return read.flatMap((each): Array<[string, CopyManifest]> => (each ? [[each.key, each.manifest]] : []))
-  }
-
-  async chunks(hashes: readonly string[]): Promise<Map<string, Uint8Array>> {
-    const found = new Map<string, Uint8Array>()
-    await Promise.all(
-      [...new Set(hashes)].map(async (hash) => {
-        const bytes = await readFile(this.#chunkFile(hash)).catch(() => null)
-        if (bytes) found.set(hash, bytes)
-      })
-    )
-    return found
-  }
-
-  async keepChunks(chunks: ReadonlyMap<string, Uint8Array>): Promise<void> {
-    await Promise.all([...chunks].map(([hash, bytes]) => this.#write(this.#chunkFile(hash), bytes)))
-  }
-
-  async forget(keys: readonly string[], chunks: readonly string[]): Promise<void> {
-    await Promise.all([...keys.map((key) => this.#manifestFile(key)), ...chunks.map((hash) => this.#chunkFile(hash))].map((file) => rm(file, { force: true })))
-  }
-
-  #manifestFile(key: string): string {
-    return join(this.#folder, "manifests", `${createHash("sha1").update(key).digest("hex")}.json`)
-  }
-
-  #chunkFile(hash: string): string {
-    return join(this.#folder, "chunks", hash.slice(0, 2), hash)
-  }
-
-  async #readManifest(file: string): Promise<{ key: string; manifest: CopyManifest } | undefined> {
-    const text = await readFile(file, "utf8").catch(() => null)
-    if (!text) return undefined
-    try {
-      return KeptManifestSchema.parse(JSON.parse(text))
-    } catch {
-      return undefined
-    }
-  }
-
-  async #write(file: string, bytes: Uint8Array): Promise<void> {
-    await mkdir(dirname(file), { recursive: true })
-    await writeFileAtomically(file, bytes)
-  }
-}
-
-const KeptManifestSchema = z.lazy(() => z.object({ key: z.string(), manifest: CopyManifestSchema }))

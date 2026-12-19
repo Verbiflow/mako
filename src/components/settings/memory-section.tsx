@@ -67,8 +67,13 @@ interface Group {
   label: string
   /** Who reads what's in it. */
   readers: string
+  /** What the person should know about where it reaches: a folder whose rules can't follow the account. */
+  note?: string
   entries: Entry[]
 }
+
+/** Why a folder's rules and lessons stay on this device, said where they're listed (`Remembered.staying`): the same words on every platform. */
+const STAYS_ON_DEVICE = "Stays on this device: this folder isn't a GitHub repository or a project folder of them, so your other devices can't tell it's the same folder."
 
 const folderName = (folder: string) => folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder
 
@@ -145,6 +150,7 @@ function MemoryGroup({ group }: { group: Group }) {
         <h3 className="truncate text-ui font-medium">{group.label}</h3>
         <span className="truncate text-label text-faint">{group.readers}</span>
       </div>
+      {group.note ? <p className="px-2 pb-1 text-label text-muted-foreground">{group.note}</p> : null}
       {group.entries.map((entry) => (
         <MemoryRow key={entry.key} entry={entry} />
       ))}
@@ -400,7 +406,8 @@ function rememberedGroups(kept: Remembered, policy: Partial<Record<RoleRules, st
     for (const memory of read.filter((each) => each.folder === folder && each.scope !== "you").sort(newest)) {
       entries.push(lessonEntry(memory, kept, memory.scope === "you-folder" ? `for you in ${name}` : `for every Thread in ${name}`))
     }
-    groups.push({ key: `folder:${folder}`, label: name, readers: folder, entries })
+    const stays = kept.staying?.includes(folder)
+    groups.push({ key: `folder:${folder}`, label: name, readers: folder, ...(stays && { note: STAYS_ON_DEVICE }), entries })
   }
 
   for (const notes of [...kept.notes].sort((left, right) => left.name.localeCompare(right.name))) groups.push(notesGroup(notes))

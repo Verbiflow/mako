@@ -101,6 +101,10 @@ workspace protects its parents and children on every platform.
 ## Cold, on the cloud plan
 
 Built so far: **worktrees** (`workspaces/cold-worktrees.ts`) and **records** (`usage/cold-records.ts`, below).
+Journals are backed up to the account but stay on disk (`docs/cold-journal-safety.md`). Settings › Diagnostics › Sync
+says where each part stands (`docs/tracing.md`): `journal-backups` counts journals backed up, current, behind and
+failing; `session-uploads` counts the Sessions held back by why (`unowned`, `fin`); `cold-records` counts the quiet
+Sessions' last round by reason.
 
 Each hour Mako reads the worktree registry once to find quiet checkouts and yields
 between groups of age checks. It checks up to 16 candidates for open files and
@@ -122,7 +126,16 @@ when many Sessions belong to one Thread. Only identifiers wait in the queue.
 The host checks current placement and activity again before the sync daemon
 verifies recovery. A recent sibling keeps the entire Thread local, even if it
 has no native ID yet. Failed checks leave the records in place and let the rest
-of the queue proceed. A restart begins a fresh round with the oldest candidates.
+of the queue proceed.
+
+The round's place, each Session's last answer and the round's reasons are kept in `<dataRoot>/cold-records.json`, so a
+restart goes on with the round it was in. A Session kept for a lasting reason (no backup owner yet, the account not
+holding its history, active, no recoverable listing) comes with a stamp of what that reason was read from: its
+newest capture, what the account holds of it, its listing, its activity on the quiet line and the backup owner. The
+next round sends the stamp back, and the catalog answers `unchanged` while it holds, without looking again. A passing
+reason ("The session changed", other work first) has no stamp and is asked again. Each round ends with a log line of
+its reasons counted; a Thread whose reason changed is said with its own line, up to 40 a round. An eviction logs each
+step's time (verify, reading copy, prepare, harness, evict, scope, tidy), and yields to queued uploads before tidying.
 
 A worktree goes to the account when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and the ignored files only it holds. Installs and build output are not captured; they're made again.
 
@@ -173,7 +186,7 @@ When a split gives that Session its own Thread, the exact receipt moves with it 
 That also applies to an empty reservation, ending an Apex and undoing a split. Regrouping Sessions
 belonging to different accounts withholds the group from both accounts.
 
-Work from before ownership was recorded, work started signed out, conflicting identities and unverified imports stay on disk pending review. The host sends only attributable changes while evidence is incomplete. It withholds replacement lists that could remove earlier entries from other devices. This does not assign old work to anyone or remove existing backups. There is no automatic import.
+Work from before ownership was recorded, work started signed out, conflicting identities and unverified imports stay on disk pending review. Each Session held back is logged once, with its Thread and why: its Thread has no owner recorded here, or it's a Fin under such a Thread. The counts by reason are logged whenever they change. The host sends only attributable changes while evidence is incomplete. It withholds replacement lists that could remove earlier entries from other devices. This does not assign old work to anyone or remove existing backups. There is no automatic import.
 
 On a connected desktop, Settings › Devices & sync › Local Sessions opens a local review. Nothing starts selected.
 An inactive local launch needs one journal and no existing owner. A Thread or Fin started here needs

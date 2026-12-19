@@ -269,6 +269,8 @@ const reads = [
   /** How this device's Sessions stand in the account, as last read. */
   "mako:review-sessions",
   "mako:sync-status",
+  /** A page of the account's Thread index; reads the account and changes nothing. */
+  "mako:account-thread-index",
   /** How this device's sync goes, from memory. */
   "mako:sync-readings",
   /** Each sync area's last outcome, from memory (`SyncAreas`). */
@@ -353,6 +355,8 @@ const reads = [
   "mako:cloud-start-plan",
   /** A folder's `origin`, read with Git; changes nothing. */
   "mako:folder-remote",
+  /** Folders' project identities, read from their Git files; changes nothing. */
+  "mako:project-identities",
   /** A device's harnesses as held there, read there or relayed to it; changes nothing. */
   "mako:place-harnesses",
   "mako:device-harnesses",

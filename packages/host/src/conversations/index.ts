@@ -6,6 +6,8 @@ import { desktopProjectSource, type ProjectSync } from "./project-sync.js"
 export { ProjectSync, publishedProject, publicationMismatch } from "./project-sync.js"
 export { ProjectAnswers } from "./project-answers.js"
 import { ProjectLinks } from "./project-links.js"
+import { ProjectIdentities } from "./project-identities.js"
+import { checkoutKey, pathInside, projectFolderOf, worktreeIn } from "../contracts/worktree-paths.js"
 import type { PromptUpload } from "../contracts/prompt-attachments.js"
 import type { JsonValue } from "../contracts/json.js"
 import { cloudFinLimits } from "./fin-capacity.js"
@@ -87,6 +89,7 @@ export { deviceNamed } from "./agent-places.js"
 import { MachineCloudFins } from "./machine-cloud-fins.js"
 export { ApiRunStarts, boundTreeOf, declareApiRunMethods, turnKey } from "./api-runs.js"
 export { RunLogs, RunLogStore, RUN_LOG_IDLE_MS, type RunLogPorts } from "./run-logs.js"
+export { JournalBackups } from "./journal-backups.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
 import { PlacedCheckouts } from "./placed-checkouts.js"
@@ -159,7 +162,8 @@ export { CloudMoves, namedUuid } from "./cloud-moves.js"
 export { CloudStartPlans } from "./cloud-start-plan.js"
 export { CloudContinues } from "./cloud-continues.js"
 export { CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, workingThreads, WorkingSet } from "./cloud-handoffs.js"
-export { QuietSessions, historyProject } from "./quiet-sessions.js"
+export { QuietSessions } from "./quiet-sessions.js"
+export { CloudThreadIndex, declareThreadIndexMethods, searchThreadIndex, type ThreadIndexSearch } from "./cloud-thread-index.js"
 export { conversationShown, finAsking, ownedSessions, ReportWindow, sessionOrderIn, REPORT_WORK, SessionPublisher, SessionReporter, withThreadNames, type ArchiveSource, type FinAsking, type ReportSources, type SessionLink } from "./session-report.js"
 export { ApexBelonging, belongingThreadsOf, filedByPerson, type BelongingThread } from "./apex-belonging.js"
 export { MovesUnderWay } from "./moves-under-way.js"
@@ -187,6 +191,7 @@ export { declareCloudControlPreviewMethods } from "./cloud-control-previews.js"
 export { threadHistoryTools, registerThreadHistoryTools, type ThreadHistoryTools } from "./thread-history.js"
 import type { ThreadHistoryTools } from "./thread-history.js"
 import { stagedWait } from "../base/live-steps.js"
+import { restoreBeforeUse } from "./journal-backups.js"
 export { Agents } from "./agents.js"
 export type { AccountApex } from "./apex-mail.js"
 export { AgentAnswerSchema, declareAgentMethods, registerAgentTools } from "./agent-tools.js"
@@ -246,6 +251,8 @@ export interface Conversations {
   projectLinks: ProjectLinks
   /** A folder's `origin` remote, undefined outside a repository or where it has none. */
   folderRemote(folder: string): Promise<string | undefined>
+  /** Each folder's project identity on every device (`project-identities.ts`): the rail, the listing and the index's. */
+  projectIdentities: ProjectIdentities
   /** What credits Mako, and no harness, on each agent commit and pull request (`commit-attribution.ts`). */
   commitAttribution: CommitAttribution
   /** A harness's id as people read it, as the registry labels it. */
@@ -270,6 +277,10 @@ export interface ConversationsDeps {
   sessionProof?(session: string): string | undefined
   /** The active account's layers and lessons, or the local files when signed out. */
   rulesRoot?(): string
+  /** The rules file changed here: the account's rules look runs soon. */
+  rulesEdited?(): void
+  /** The folders whose rules stay on this device, for Settings to say so. */
+  rulesStaying?(): readonly string[]
   /** An agent's change to a rule layer, applied or proposed as the person's switch says (`RuleProposals`). */
   ruleProposals?(): RuleProposals | undefined
   /** An agent's merge of the person's lessons, always proposed (`MemoryProposals`). */
@@ -694,6 +705,16 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   const machineFins = deps.machineNotices && !deps.cloudFinProof ? new MachineCloudFins(deps.machineNotices) : undefined
   void machineFins?.read()
   const folderRemote = (folder: string) => deps.git.output(folder, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined)
+  const projectIdentities = new ProjectIdentities({
+    project: (folder) => {
+      const made = threads.store?.worktrees() ?? []
+      const found = worktreeIn(made, folder)
+      const named = found ? projectFolderOf(found, folder, made) : folder
+      return threads.origins.projectFolder(named) ?? named
+    },
+    // A worktree of a project folder holds one checkout of each of its repositories, each with the folder as its project.
+    projectFolders: () => (threads.store?.worktrees() ?? []).flatMap((worktree) => pathInside(worktree.project, worktree.repoRoot) && checkoutKey(worktree.project) !== checkoutKey(worktree.repoRoot) ? [worktree.project] : []),
+  })
   const checkouts = new PlacedCheckouts({
     knownCheckout: deps.knownCheckout,
     desktop: deps.machineNotices ? undefined : deps.account,
@@ -874,6 +895,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.archived && { archived: deps.archived }),
       userRoot: environment.userRoot,
       rulesRoot: deps.rulesRoot,
+      ...(deps.rulesEdited && { rulesEdited: deps.rulesEdited }),
+      ...(deps.rulesStaying && { rulesStaying: deps.rulesStaying }),
       emit,
       // The name a conversation's row shows from its harness's own record (its summary), as the rail reads it.
       sessionTitle: (conversation) => {
@@ -1059,6 +1082,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     checkouts,
     projectLinks: new ProjectLinks(environment.userRoot),
     folderRemote,
+    projectIdentities,
     harnessLabel: (harness) => harnessLabel(host, harness),
     nativeRouting: () => nativeRoutingReadings(host),
     async restorePlan(path) {
@@ -1139,6 +1163,8 @@ export interface ConversationMethodsDeps {
   slotFolders?: SlotFolders
   /** On a person's device: a Thread arriving from another of the account's devices (`DeviceArrivals`). */
   deviceArrivals?: DeviceArrivals
+  /** Brings back a conversation's journal from the account's backup when its file is gone; true once it's on disk (`JournalBackups.restore`). */
+  journalRestore?(id: string): Promise<boolean>
 }
 
 const FINS_UNAVAILABLE: AgentRefused = { refused: "unavailable", why: "Fins need the Thread store, which didn't open on this host." }
@@ -1147,6 +1173,7 @@ const FINS_UNAVAILABLE: AgentRefused = { refused: "unavailable", why: "Fins need
 export function declareConversationMethods(methods: MethodTable, deps: ConversationMethodsDeps): void {
   const { conversations, profiles, threads, workspaces, movers, lifecycle, telemetry, files, emit } = deps
   const { live, runs, native, continuation, history } = conversations
+  const restored = restoreBeforeUse(live, deps.journalRestore)
   declareTranscriptMethods(methods, { snapshot: (id) => live.historySnapshot(id), openThread: (path) => threads.catalog.open(path), label: (harness) => conversations.harnessLabel(harness) })
   const { worktrees, environments } = workspaces
   const worktreeMove = () => {
@@ -1434,6 +1461,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:remote-fin", noRemoteFin)
   methods.handle("mako:live-fin", localFin)
   methods.handle("mako:live-snapshot", (id: string) => readPeerHistory(deps.peerHistory, id, async published => {
+    await restored(id)
     const snapshot = await live.refreshedSnapshot(id)
     if (!snapshot || !published) return snapshot
     return publishedWork(hostHistoryPaging() ? history.capture(snapshot) : snapshot, published)
@@ -1451,8 +1479,10 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   )
   // A window showing the Thread asks once its turn settles; one turn is asked about once, whoever asks.
   methods.handle("mako:live-suggest", (id: string) => conversations.suggestions?.ask(id) ?? null)
-  methods.handle("mako:live-read", (id: string, request: LiveHistoryRead) => {
+  methods.handle("mako:live-read", async (id: string, request: LiveHistoryRead) => {
     const input = LiveHistoryReadSchema.parse(request)
+    const restoring = restored(id)
+    if (restoring) await restoring
     return readPeerChunk(deps.peerHistory, id, input, (published, grant, scope) =>
       history.read(id, input, () => live.windowSnapshot(id), (passive) => live.coldView(id, { passive }),
         (view, known) => artifacts.offer(id, view, known), published, grant, scope))
@@ -1460,6 +1490,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-state", (id: string) => live.session(id) ?? null)
   methods.handle("mako:live-continue", async (id: string, bindingId: string,
     requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings) => {
+    const restoring = restored(id)
+    if (restoring) await restoring
     const snapshot = live.snapshot(id)
     const binding = snapshot?.control?.bindings.find((item) => item.id === bindingId)
     if (!snapshot || !binding) throw new Error("The selected native session is unavailable")
@@ -1477,6 +1509,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   // `options.actor`: Mako's own words a move carries (a wait the move ended), drawn and read as Mako's, never the
   // person's. A host that answers `mako:move-ready` with `promptActor` takes it; the device sends none to one that doesn't.
   methods.handle("mako:live-prompt", async (id: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings, options?: "queue" | { actor?: { kind: "service"; name: "turn-wait" } }, carried?: { displayText?: string; hold?: "stop" | { at: number; after: string; since?: number } }) => {
+    const restoring = restored(id)
+    if (restoring) await restoring
     const session = live.session(id)
     if (!session) throw new Error("This conversation is no longer available")
     if (options === "queue") throw new Error(copyRefusals.returned)
@@ -1658,6 +1692,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   /** A folder's Git remote, for what a new Thread's place picker says of starting it on another device. */
   methods.handle("mako:folder-remote", async (folder: string): Promise<string | null> => (await conversations.folderRemote(folder)) ?? null)
+  /** Folders' project identities, null where one has none: what the rail groups by and the account keeps choices by. */
+  methods.handle("mako:project-identities", async (folders: string[]): Promise<Record<string, string | null>> => conversations.projectIdentities.identities(folders))
   /**
    * Before a device releases a Thread: on a cloud machine, once its folder is cloned; on another device of the account
    * (`from`), once the Thread's worktree is found or made there (`DeviceArrivals.ready`).

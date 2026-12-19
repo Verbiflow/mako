@@ -690,6 +690,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     projectLink: (request: ProjectRequest, local: string) => invokeTrustedHost<string | null>("mako:project-link", request, local),
     projectHere: (request: ProjectRequest, approved?: ProjectPreview) => invokeTrustedHost<ProjectHere>("mako:project-here", request, approved),
     folderRemote: (folder: string) => invokeTrustedHost<string | null>("mako:folder-remote", folder),
+    projectIdentities: (folders: string[]) => invokeTrustedHost<Record<string, string | null>>("mako:project-identities", folders),
     deviceHarnesses: (device: string) => invokeTrustedHost<PlaceHarnesses>("mako:device-harnesses", device),
     deviceHarnessInstall: (device: string, harness: string) => invokeTrustedHost<PlaceInstall>("mako:device-harness-install", device, harness),
     deviceSignIn: (device: string, input: PlaceSignInInput) => invokeTrustedHost<PlaceSignInStarted | null>("mako:device-sign-in", device, input),
@@ -765,6 +766,9 @@ export function createMakoBridge(transport: BridgeTransport) {
     confirmSessions: (choices: string[]) => invokeTrustedHost<boolean>("mako:confirm-sessions", choices),
     syncStatus: () => invokeTrustedHost<SyncStatus>("mako:sync-status"),
     syncReadings: () => invokeTrustedHost<SyncReadings>("mako:sync-readings"),
+    /** A page of every device's Threads from the account's index, newest first; null without Mako Cloud. */
+    accountThreadIndex: (search: Omit<import("@mako/protocol/thread-index").ThreadIndexQuery, "account" | "limit">) =>
+      invokeTrustedHost<import("@mako/protocol/thread-index").ThreadIndexResults | null>("mako:account-thread-index", search),
     /** Each sync area's last outcome: when it last did its work, what waits, and what fails and why. */
     syncAreas: () => invokeTrustedHost<SyncAreasReading>("mako:sync-areas"),
     /** Every log line naming an id, or an area's, here and on the person's paired desktops, in one timeline. */

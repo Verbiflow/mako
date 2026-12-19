@@ -3,10 +3,14 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { z } from "zod"
+import { SyncAreas } from "@mako/host/base/sync-areas"
 import type { ColdOutcome, HeldQuery } from "@mako/sessions/scoped-uploads"
 import type { ReclaimItem } from "@mako/host/contracts/storage"
 import { ColdRecords, type ColdSession } from "@mako/host/usage/cold-records"
 import { MakoStorage, type StorageReclaimer } from "@mako/host/usage/storage"
+
+const ReasonCounts = z.lazy(() => z.record(z.string(), z.number()))
 
 /**
  * The cold tier's records in the host (`ColdRecords`): on the cloud plan, a Thread quiet past the hot days and not
@@ -195,4 +199,57 @@ test("a queued candidate stays local when its sibling starts work", async () => 
   await cold.run()
   assert.equal(asked.filter(a => !a.evict).length, 1)
   assert.deepEqual(asked.filter(a => a.evict).flatMap(a => a.sessions.map(s => s.nativeId)), ["old-0", "old-1", "old-2", "old-4", "old-5", "old-6"])
+})
+
+test("a restart goes on with its round, and a Session kept for a lasting reason is asked again only by its stamp", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mako-cold-round-"))
+  // What the round's end reports to Settings › Diagnostics › Sync, as the host keeps it.
+  const areas = new SyncAreas()
+  const unfollow = areas.follow()
+  const roundReasons = (): Record<string, number> => {
+    const reasons = areas.readings().areas.find((each) => each.area === "cold-records")?.facts?.reasons
+    return reasons === undefined ? {} : ReasonCounts.parse(JSON.parse(String(reasons)))
+  }
+  try {
+    const why = "Waiting for the account to hold its history."
+    const sessions: ColdSession[] = Array.from({ length: 60 }, (_, i) => ({ thread: "t-" + i, harness: "codex", nativeId: "n-" + i, path: "/fixture/" + i, updatedAt: iso(NOW - 30 * DAY) }))
+    const asked: HeldQuery[][] = []
+    let now = NOW
+    const make = () => new ColdRecords({
+      unavailable: async () => undefined, hotDays: async () => 7, sessions: () => sessions, quietAt: () => null,
+      leadsOpenFins: () => false, running: () => false, title: () => undefined,
+      evict: async (queries) => {
+        asked.push([...queries])
+        return queries.map((query): ColdOutcome => query.known === `stamp-${query.nativeId}`
+          ? { harness: query.harness, nativeId: query.nativeId, state: "kept", bytes: 0, stamp: query.known, unchanged: true }
+          : { harness: query.harness, nativeId: query.nativeId, state: "kept", bytes: 10, why, stamp: `stamp-${query.nativeId}` })
+      },
+      stateFile: join(dir, "cold-records.json"),
+      now: () => now,
+    })
+    await make().run()
+    assert.equal(asked.flat().length, 24)
+    // The host restarts mid-round: the next one goes on where it stopped, asking no Session twice.
+    const restarted = make()
+    assert.ok(restarted.due())
+    await restarted.run()
+    await restarted.run()
+    const keys = asked.flat().map((query) => query.nativeId)
+    assert.equal(keys.length, 60)
+    assert.equal(new Set(keys).size, 60)
+    assert.equal(restarted.due(), false, "the drained round, kept across the restart, rests until the hour")
+    assert.equal(roundReasons()[why], 60)
+    // The next round sends each Session's stamp back; the unchanged answers keep the reason they were kept for.
+    now += 61 * 60_000
+    const later = make()
+    assert.ok(later.due())
+    for (let round = 0; round < 3; round++) await later.run()
+    assert.ok(asked.slice(-3).flat().every((query) => query.known === `stamp-${query.nativeId}`))
+    assert.equal(roundReasons()[why], 60)
+    const reading = areas.readings().areas.find((each) => each.area === "cold-records")
+    assert.deepEqual([reading?.state, reading?.last?.op, reading?.facts?.kept], ["ok", "check a round", 60], "Diagnostics says the round's end and what it kept")
+  } finally {
+    unfollow()
+    await rm(dir, { recursive: true, force: true })
+  }
 })
