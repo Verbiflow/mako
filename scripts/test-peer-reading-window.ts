@@ -3276,6 +3276,66 @@ for (const older of [false, true])
     assert.equal((await capture(cache, current()))?.snapshot.base?.total, 242)
   })
 
+// Long agent answers fill the owner's character budget before a page reaches its
+// entry limit. A certified head used to keep the earlier pages only when both the
+// old and the new head held PAGE_ITEMS entries.
+for (const scenario of ["short old head", "short new head", "both heads short", "short head growing in place"] as const)
+  test(`a certified ${scenario} keeps the earlier pages and their exact text`, async t => {
+    const advance = clock(t)
+    const lines = viewerLog(t)
+    const root = listed()
+    const text = (id: number, size: number) => ({ type: "text" as const, id: String(id), text: String(id).padEnd(size, ".") })
+    const sized = (from: number, count: number, size: number) => Array.from({ length: count }, (_, i) => text(from + i, size))
+    // Old head: 80 entries of 2,000 characters fit; 3,000 each don't.
+    const history = scenario === "short new head" ? sized(0, 300, 2000) : sized(0, 300, 3000)
+    if (scenario === "short head growing in place") history.splice(240, 1, text(240, 150_000))
+    let source = { ...snapshot(root, 0), blocks: history }
+    const current = (): PeerReadingRow => ({ ...root, busy: true, displayRevision: source.revision, revision: String(source.revision) })
+    const calls: LiveHistoryRead[] = []
+    const heads: number[] = []
+    const owner = new LiveHistoryReader()
+    const cache = open(t, folder(t), {
+      enrollment: () => "viewer", authorized: () => true,
+      read: async (key, input) => {
+        calls.push(input)
+        const frame = await owner.read(key.conversation, input, async () => source, undefined, undefined, undefined, undefined, "grant")
+        if (input.kind === "snapshot") heads.push(peerSnapshot(current(), JSON.parse(frame.data))?.entries.length ?? 0)
+        return frame
+      },
+    })
+    const verify = async () => {
+      const view = await capture(cache, current())
+      const total = view?.snapshot.base?.total
+      assert.ok(view && total)
+      const actual: string[] = []
+      for (let end = total; end > 0;) {
+        const part = await view.source.page(end, 57)
+        assert.ok(part?.entries.length)
+        actual.unshift(...part.entries.map(entry => entry.type === "text" ? entry.text : ""))
+        end = part.start
+      }
+      assert.deepEqual(actual, source.blocks.map(block => block.type === "text" ? block.text : ""))
+    }
+    cache.update(current())
+    for (let i = 0; i < 40; i++) await advance(500)
+    await verify()
+    const added = scenario === "short old head" ? sized(300, 30, 100) : scenario === "short new head" ? sized(300, 20, 4000)
+      : scenario === "both heads short" ? sized(300, 5, 3000) : sized(300, 3, 100)
+    const previous = source
+    source = { ...previous, revision: 2, blocks: [...previous.blocks, ...added] }
+    advancePrefix(previous, source, changedEntryStart(previous.blocks, source.blocks))
+    const reads = calls.length
+    cache.update(current())
+    for (let i = 0; i < 20; i++) await advance(500)
+    const [before, after] = [heads[0]!, heads.at(-1)!]
+    assert.ok(scenario === "short new head" ? before === PAGE_ITEMS : before < PAGE_ITEMS, `old head ${before}`)
+    assert.ok(scenario === "short old head" ? after === PAGE_ITEMS : after < PAGE_ITEMS, `new head ${after}`)
+    if (scenario === "short head growing in place") assert.equal(after, before + added.length)
+    assert.deepEqual(calls.slice(reads).map(call => call.kind), ["snapshot"])
+    assert.equal(lines.filter(line => line.resetCause).length, 0)
+    await verify()
+  })
+
 test("a growing owner saves displaced messages past 64 pages and continues at the exact cursor", async t => {
   const advance = clock(t)
   const path = folder(t)
