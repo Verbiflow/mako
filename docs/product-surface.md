@@ -583,7 +583,10 @@ copy in the account. A heading that pairs another device's checkout with this on
 proved it, `state/project-links.ts`) for as long as the account lists the same Session at the same placement. An away
 owner can't prove a new pairing and isn't asked to, and a new Thread doesn't start there until it's back
 (`availableProject`). A withdrawal, a changed placement, another account or a sign-out ends the pairing at once.
-Before this, the pairing ended the moment the owner went quiet, so a restart of the Mac moved every one of its Threads
+A desk that starts while the owner is already away has no pairing to keep: rows that carry their project's identity
+still go under this device's heading of the same identity (below), which needs no proof, while starting a new Thread
+on that owner still does. One opened reads from its copy at once: the host sees the account's word that its owner is
+quiet and doesn't ask the owner first (`CloudConversations`, `#offCall`). Before this, the pairing ended the moment the owner went quiet, so a restart of the Mac moved every one of its Threads
 off this device's project headings into headings of their own, which read as the Threads vanishing.
 
 Every Thread of a project is under that project's one heading, wherever it runs, by the project's identity on every

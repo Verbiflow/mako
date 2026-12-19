@@ -3811,7 +3811,10 @@ test("a device whose Mako quits keeps every Thread listed here, marked quiet sin
   }
   const rows = [row("Fix the key sync"), row("Pick the import back up"), row("Free up disk space")]
   machine.account.sessionListings = async () => ({ sessions: rows, seq: 1 })
-  machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: myDevice! })
+  machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio", kind: "desktop" }], current: myDevice! })
+  const account = await machine.account.id()
+  machine.account.sessionEnrollment = () => myDevice!
+  machine.account.currentDevice = () => ({ account: account!, device: myDevice!, origin: "https://example.com", revision: 1 })
   let tell: ((heard: AccountListHeard | "account-changed") => void) | undefined
   machine.account.onThreadListings = (listener) => ((tell = listener), () => {})
   const at = Date.parse("2026-12-19T03:39:00.000Z")
@@ -3821,10 +3824,23 @@ test("a device whose Mako quits keeps every Thread listed here, marked quiet sin
       return { header: { copy: 1, harness, nativeId, title: "Fix the key sync", cwd: CLONE, translator: "t-1", total: 1, stamp: "n:1", at }, entries: entries.slice(0, before ?? limit), start: 0, total: 1 }
     },
   }
-  const { router, events } = conversations(machine.account, join(scratch, "quit-keeps", "conversations.json"), copies, 200)
+  // The Studio's link to the account hasn't dropped yet: any call this device made it would answer, and is counted.
+  const studioCalls: string[] = []
+  const studioRuntime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
+    runtimeId: `d-${studio}`, build: "test",
+    invoke: async (channel) => (studioCalls.push(channel), JSON.stringify({ session: { id: rows[2]!.conversation } })),
+  })
+  after(() => studioRuntime.close())
+  // As a desktop opens it (`core.ts`): with the folder its reading copies of other devices' Threads are kept in.
+  const folder = join(scratch, "quit-keeps")
+  const { router, events } = conversations(machine.account, join(folder, "conversations.json"), copies, 200, undefined, { peerFolder: folder })
   await router.start()
   const shown = () => rows.map((each) => router.summaries().find((summary) => summary.session.id === each.conversation))
   await until("listed", () => shown().every(Boolean))
+
+  // While it's there, a Thread of its opened here is read on it.
+  assert.ok((await router.route("mako:live-snapshot", [rows[2]!.conversation])).handled)
+  assert.ok(studioCalls.includes("mako:live-snapshot"), "read on the Studio while it's there")
 
   // The Studio's Mako quits: the account says so at once, and why.
   const since = "2026-12-19T03:39:59.000Z"
@@ -3833,11 +3849,17 @@ test("a device whose Mako quits keeps every Thread listed here, marked quiet sin
     "every one still listed, as the Studio's, quiet since it went and why")
   assert.equal(events.filter((event) => event.type === "live-unlisted").length, 0, "and none taken off any window's rail")
 
-  // Opened while it's away: its copy in the account answers.
+  // Opened while it's away: its copy in the account answers, its transcript and all, without asking the Studio first.
+  studioCalls.length = 0
   const opened = await router.route("mako:live-snapshot", [rows[0]!.conversation])
   assert.ok(opened.handled)
-  const snapshot = z.object({ copy: z.object({ at: z.number() }).optional(), elsewhere: z.string().optional() }).loose().parse(decodeRuntimeValue(opened.value))
+  const snapshot = z.object({
+    copy: z.object({ at: z.number() }).optional(), elsewhere: z.string().optional(),
+    base: z.object({ entries: z.array(z.object({ text: z.string() }).loose()) }).loose().nullable(),
+  }).loose().parse(decodeRuntimeValue(opened.value))
   assert.deepEqual([snapshot.copy, snapshot.elsewhere], [{ at }, "Studio"], "read from the copy the Studio keeps in the account")
+  assert.deepEqual(snapshot.base?.entries.map((entry) => entry.text), ["The key now syncs."], "with its transcript")
+  assert.deepEqual(studioCalls, [], "no call to the Studio first, nor one that waits for it")
 })
 
 test("another Mac's conversation while that Mac is off reads from the copy it keeps in the account, saying so, a page at a time; anything else is refused, saying why", async () => {

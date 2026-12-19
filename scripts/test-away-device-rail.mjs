@@ -10,7 +10,12 @@ import { atSize, capturedPage, navigate, withMotion } from "./lib/test-window.mj
  * Another device's Threads in the desk's rail while that device is away (`?app=away-device`, `mock-away-device.ts`).
  * "Studio Mac" lists four Threads from its checkout of `api`, which this device has too, so they're filed under this
  * device's `api` heading. Then the Studio goes quiet, as when its Mako quits or it sleeps: its Threads stay listed,
- * under the same heading, each marked as on a device that's away, and none of them goes anywhere. Back, nothing moves.
+ * under the same heading, each marked as on a device that's away, and none of them goes anywhere. One opened reads from
+ * its copy in the account: its transcript, with no notice that it couldn't be read. Back, nothing moves.
+ *
+ * Then a desk that starts while the Studio is already away (`&quiet`), its rows carrying their project's identity
+ * (`&identity`): nothing can prove the link, so none is asked for, and the rows go under this device's `api` by the
+ * identity both checkouts share. No new Thread can start on the Studio from that heading: that still takes its proof.
  *
  * Screenshots go to the printed directory, or to the directory given as the first argument.
  */
@@ -112,11 +117,38 @@ async function check() {
   assert.deepEqual(away.map((row) => [row.id, row.heading]), before.map((row) => [row.id, row.heading]), "away, every one stays, under the heading it was under")
   assert.ok(away.every((row) => row.away), "each marked as on a device that's away")
 
+  // One opened while the Studio is away: read from its copy in the account, its transcript and nothing else.
+  const transcript = "document.querySelector('[data-live-conversation]')?.innerText ?? ''"
+  await evaluate(`document.querySelector('[data-thread-row][data-conversation-id="${away[0].id}"]').click(), true`)
+  await until(`${transcript}.includes("Webhooks now retry five times")`, "the away Thread's transcript")
+  await wait(1_000)
+  const opened = await evaluate(transcript)
+  await capture("thread-away-opened")
+  assert.match(opened, /Retry the webhooks with exponential backoff/, "the person's message")
+  assert.doesNotMatch(opened, /Couldn.t load history|Loading history from|has no copy/, "no notice that it couldn't be read")
+  assert.equal(await evaluate("Boolean(document.querySelector('[data-copy-notice]'))"), true, "said to be read from its copy")
+
   await evaluate("window.awayScene.back(), true")
   await wait(1_500)
   const back = await studioRows()
   assert.deepEqual(back.map((row) => [row.id, row.heading]), before.map((row) => [row.id, row.heading]), "back, nothing moved")
   assert.ok(back.every((row) => !row.away))
-  console.log("Away device: its Threads stay listed under their heading, marked away, and back where they were")
+  console.log("Away device: its Threads stay listed under their heading, marked away, read from their copies, and back where they were")
+
+  // A desk that starts while the Studio is already away, its rows carrying their project's identity.
+  await navigate(window, `${base}?mock&cloud=signed-in&app=away-device&identity&quiet&theme=dark`)
+  await until(`document.querySelectorAll('[data-thread-row][data-conversation-id^="a7a70000"]').length === 4`, "the Studio's four Threads, away from the start")
+  await byProject()
+  await until(filed, "the away Studio's api filed under this device's by its identity")
+  await wait(1_500)
+  const fresh = await studioRows()
+  console.log("fresh start, away:", JSON.stringify(fresh))
+  await capture("rail-fresh-away")
+  assert.ok(fresh.length > 0 && fresh.every((row) => row.heading === "/Users/you/api" && row.away), "under this device's api, each marked away")
+  assert.deepEqual(await evaluate("window.awayScene.linkAsks"), [], "no link proof asked of a device that's away")
+  assert.equal(await evaluate("import('/src/state/project-links.ts').then(({ projectLinks }) => projectLinks.get().rows.size)"), 0, "filed by identity, not by a proved link")
+  const places = await evaluate("import('/src/state/synced-project.ts').then(({ listedProject }) => (listedProject('/Users/you/api')?.devices ?? []).map((device) => device.name))")
+  assert.ok(!places.includes("Studio Mac"), "no new Thread starts on the Studio from here without its proof")
+  console.log("Fresh start: an away device's Threads are under this device's heading by their project's identity, with no proof asked")
   clearTimeout(watchdog)
 }
