@@ -104,6 +104,11 @@ export type ReportSources = {
    */
   head?(project: string): CheckoutHead | null | undefined
   /**
+   * A project folder's identity on every device (`ProjectIdentities.peek`), as far as this host has read it: undefined
+   * or null until then (or for one with none), and the source starts reading it, so a later report says it.
+   */
+  identity?(project: string): string | null | undefined
+  /**
    * A Thread worktree's origin on GitHub and the branch it pushes to, as far as this host has read them; undefined
    * until then (or for one with neither), and the source starts reading them, so a later report says them.
    */
@@ -445,7 +450,8 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
       // A conversation's row carries no worktrees, and a worktree made from one since removed names a folder that's gone.
       const project = sources.origin?.(named) ?? named
       const head = sources.head?.(project)
-      fields.project = head ? { folder: project, head: listedHead(head) } : { folder: project }
+      const identity = sources.identity?.(project)
+      fields.project = { folder: project, ...head && { head: listedHead(head) }, ...identity && { identity } }
       if (made) fields.worktree = { branch: made.branch }
       const repository = made && sources.repository?.(folder)
       if (repository) fields.repository = repository

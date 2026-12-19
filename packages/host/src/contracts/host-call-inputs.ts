@@ -5136,6 +5136,7 @@ const inputs = {
         roots: z.array(z.object({ device: z.string(), folder: z.string() })),
       }),
     ]),
+  "mako:project-identities": () => z.tuple([z.array(z.string())]),
   "mako:project-image": () => z.tuple([z.string()]),
   "mako:project-link": () => z.tuple([sharedInput10(), z.string()]),
   "mako:project-settings": () => z.tuple([z.string()]),
@@ -5148,7 +5149,7 @@ const inputs = {
     z.tuple([
       sharedInput10(),
       z
-        .union([z.literal("candidate"), z.literal("paired"), z.literal("sync")])
+        .union([z.literal("paired"), z.literal("candidate"), z.literal("sync")])
         .optional(),
     ]),
   "mako:project-sync": () =>
@@ -6735,6 +6736,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:project-create", "workspaces"],
   ["mako:project-here", "conversations"],
   ["mako:project-hints", "conversations"],
+  ["mako:project-identities", "conversations"],
   ["mako:project-image", "git"],
   ["mako:project-link", "conversations"],
   ["mako:project-settings", "workspaces"],

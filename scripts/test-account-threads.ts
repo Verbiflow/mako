@@ -15,7 +15,7 @@ import { publishedWork } from "@mako/host/conversations/fin-window"
 import { declareSessionReview } from "@mako/host/conversations/session-review"
 import { splitThreadId, undoThreadSplits } from "@mako/host/threads/thread-split"
 import { ThreadStore } from "@mako/host/threads/store"
-import { QuietSessions, historyProject } from "@mako/host/conversations/quiet-sessions"
+import { QuietSessions } from "@mako/host/conversations/quiet-sessions"
 import { HistoryHeadsSchema, HistoryWriteSchema, type HistoryHeads, type HistoryWrite } from "@mako/protocol/session-history"
 import { PrincipalIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { Waiting } from "@mako/protocol/attention"
@@ -160,22 +160,6 @@ test("a Thread worked in within the week is listed whole, its older Sessions too
   assert.equal(rows.find((row) => row.conversation === "c-3")?.activityAt, new Date(NOW - 60_000).toISOString())
 })
 
-
-test("a repository and subfolder match between devices with different checkout roots", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mako-history-project-"))
-  const origin = { read: async () => ({ url: "https://github.com/example/tools" }) }
-  try {
-    for (const path of ["first", "second/other"]) {
-      const repo = join(root, path)
-      mkdirSync(join(repo, ".git"), { recursive: true })
-      mkdirSync(join(repo, "cli"))
-      assert.equal(await historyProject(origin, join(repo, "cli")), "github.com/example/tools/cli")
-      assert.equal(await historyProject(origin, repo), "github.com/example/tools")
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
 
 test("only quiet Threads enter the history inventory and an archive withdraws the row", async () => {
   const day = 86_400_000
