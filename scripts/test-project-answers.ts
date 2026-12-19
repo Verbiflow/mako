@@ -8,6 +8,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
 import { Git } from "@mako/git"
+import type { Json } from "@mako/protocol"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { PROJECT_SOURCE_STALE, PROJECT_SOURCE_PENDING, type ProjectRequest } from "@mako/host/contracts/synced-project"
@@ -31,7 +32,7 @@ function row(generation = 1, session = randomUUID()): ListedSession {
 }
 
 /** A desktop whose owner answers every request as `answer` does, counting reads and relists. */
-function desktop(root: string, answer: (request: ProjectRequest) => unknown, file = join(root, "answers.json")) {
+function desktop(root: string, answer: (request: ProjectRequest) => Json | undefined, file = join(root, "answers.json")) {
   const reads: ProjectRequest[] = []
   let relists = 0
   let recent: RecentProjects | undefined
@@ -49,7 +50,7 @@ function desktop(root: string, answer: (request: ProjectRequest) => unknown, fil
     current: async () => true,
     read: async request => {
       reads.push(request)
-      return answer(request) as never
+      return answer(request)
     },
     relist: async () => { relists++ },
     changed: () => {},

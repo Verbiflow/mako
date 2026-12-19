@@ -636,8 +636,14 @@ export class CloudSignInSync {
       const saved = this.#savedShared
       this.#savedShared = undefined
       if (saved && enrollment && saved.enrollment === enrollment) {
-        for (const [harness, sent] of Object.entries(saved.sent)) this.#sent.set(harness as CloudSignInHarness, sent)
-        for (const [harness, since] of Object.entries(saved.since)) this.#since.set(harness as CloudSignInHarness, since)
+        for (const [name, sent] of Object.entries(saved.sent)) {
+          const harness = CloudSignInHarnessSchema.safeParse(name)
+          if (harness.success) this.#sent.set(harness.data, sent)
+        }
+        for (const [name, since] of Object.entries(saved.since)) {
+          const harness = CloudSignInHarnessSchema.safeParse(name)
+          if (harness.success) this.#since.set(harness.data, since)
+        }
       }
       this.#accountsSent.clear()
       this.#renewedAt.clear()

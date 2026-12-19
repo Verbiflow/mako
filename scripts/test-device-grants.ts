@@ -1,3 +1,4 @@
+import type { HostLogFields } from "@mako/host/base/host-log"
 import { declareDevicePermissions, declareMachineThreadsChoice } from "@mako/host/usage/device-permissions"
 import { HostMethods } from "@mako/host/transport/methods"
 import { unwatchedWork } from "@mako/host/base/event-loop"
@@ -143,7 +144,7 @@ const prompts: string[] = []
 let promptAnswer: "thread" | "apex" | "deny" | undefined = "thread"
 const logged: string[] = []
 /** Each device's log lines with their fields, for the lines a call's trace is read from. */
-const traced: Array<{ id: string; message: string } & Record<string, unknown>> = []
+const traced: Array<{ id: string; message: string } & HostLogFields> = []
 
 /** A device key as a build from before hybrid keys kept it: P-256 alone, in a file of its own. */
 async function legacyKey(folder: string, device: string) {
@@ -602,7 +603,7 @@ try {
     // The call's trace: the line the Linux box logged as it signed and the Mac's decision share one correlation id.
     const signedLine = traced.findLast((each) => each.id === "linux" && each.message === "signed a call to another device")
     const decided = traced.findLast((each) => each.id === "mac" && each.message === "decided a call from elsewhere")
-    assert.ok(typeof signedLine?.correlationId === "string" && decided?.correlationId === signedLine.correlationId, JSON.stringify({ signedLine, decided }))
+    assert.ok(signedLine?.correlationId && decided?.correlationId === signedLine.correlationId, JSON.stringify({ signedLine, decided }))
     assert.deepEqual([decided.outcome, decided.mode, decided.op], ["issued", "enforce", "device-trust"])
     // The grant the Mac signed is on the account: the Linux box carries it next, and it serves.
     await linux.trust.refresh()

@@ -31,8 +31,8 @@ function withheld(error: Error) {
 }
 
 /** The owner's own word on this exact placement; the same request gets it again. */
-function refused(error: unknown) {
-  if (!(error instanceof Error) || error instanceof RuntimeDisconnectedError) return false
+function refused(error: Error) {
+  if (error instanceof RuntimeDisconnectedError) return false
   return peerReadRefusal(error.message) === "sharing" || definitiveProjectRefusal(error.message)
 }
 
@@ -231,7 +231,7 @@ export class ProjectSync {
           reason: pending ? "publication" : reply === null ? "opt-out" : undefined, elapsedMs: Math.round(performance.now() - started) })
         return reply
       } catch (error) {
-        const definitive = refused(error)
+        const definitive = error instanceof Error && refused(error)
         const stale = error instanceof Error && (error.message === PROJECT_SOURCE_STALE || error.message === PROJECT_SOURCE_MOVED)
         hostLog("project-sync", "asked a project's owner", { ...fields, outcome: definitive ? "refused" : "failed",
           reason: workspaceFailure({ error }), elapsedMs: Math.round(performance.now() - started) })
