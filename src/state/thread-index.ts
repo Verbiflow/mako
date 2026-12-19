@@ -1,0 +1,102 @@
+import { useEffect, useState } from "react"
+import type { ThreadIndexAnswer, ThreadIndexHit, ThreadIndexPage, ThreadIndexQuery } from "@mako/host/contracts/thread-index"
+import type { ThreadMatches } from "@/lib/types"
+import { getMako, hasBridge } from "@/lib/bridge"
+import { acp } from "@/state/acp"
+import { search } from "@/state/search"
+import { openThreadById } from "@/state/thread-sessions"
+import { threads } from "@/state/threads"
+
+/**
+ * The host's Thread index (`docs/thread-index.md`), as the window's search surfaces ask it: the rail, the palette, ⌘⇧F
+ * and @-mention. The window lists the newest Threads only; the index holds every one, so what's typed reaches a Thread
+ * of any age. Answers for the same query are shared for a moment, so surfaces asking together ask once.
+ */
+const EMPTY: ThreadIndexAnswer = { hits: [], total: 0, ms: 0, complete: false }
+/** How long a query's answer stands for another surface asking the same: the index is a few ms away anyway. */
+const HELD_MS = 2_000
+/** A pause while typing before the index is asked: a word typed is one search, not six. */
+const TYPING_MS = 90
+
+const held = new Map<string, { at: number; answer: Promise<ThreadIndexAnswer> }>()
+
+/** Threads matching `query.query`, best first; none, never an error, when the host can't say. */
+export function searchThreadIndex(query: ThreadIndexQuery): Promise<ThreadIndexAnswer> {
+  if (!hasBridge() || !query.query.trim()) return Promise.resolve(EMPTY)
+  const key = JSON.stringify(query)
+  const kept = held.get(key)
+  if (kept && Date.now() - kept.at < HELD_MS) return kept.answer
+  const answer = getMako().threadIndexSearch(query).catch(() => EMPTY)
+  held.set(key, { at: Date.now(), answer })
+  if (held.size > 64) for (const [each, { at }] of held) if (Date.now() - at >= HELD_MS) held.delete(each)
+  return answer
+}
+
+/** How Search names a conversation it found through the index, where it names one it read by its session file. */
+const INDEXED = "thread-index:"
+
+/** The index's hits as Search's conversations: each with the words that matched, opened as the index opens it. */
+export function indexedThreadMatches(hits: readonly ThreadIndexHit[]): ThreadMatches[] {
+  return hits.map((hit) => ({
+    path: `${INDEXED}${hit.thread}`, title: hit.title ?? "Untitled Thread", cwd: hit.folder ?? hit.project ?? "",
+    modified: new Date(hit.activityAt).toISOString(), lines: [{ role: "assistant", text: hit.snippet ?? hit.title ?? "" }], more: 0,
+  }))
+}
+
+/** The Thread a Search row found through the index names, if it's one. */
+export function indexedThreadOf(path: string): string | undefined {
+  return path.startsWith(INDEXED) ? path.slice(INDEXED.length) : undefined
+}
+
+/** The index's answer for what's typed, once typing pauses; the last answer stands while the next is asked. */
+export function useThreadIndexSearch(needle: string, options: Omit<ThreadIndexQuery, "query"> = {}): ThreadIndexAnswer {
+  const [answer, setAnswer] = useState<{ needle: string; answer: ThreadIndexAnswer }>({ needle: "", answer: EMPTY })
+  const { limit, offset, archived, topLevel } = options
+  useEffect(() => {
+    const query = needle.trim()
+    if (!query) return
+    let current = true
+    const timer = setTimeout(() => {
+      void searchThreadIndex({ query, ...limit !== undefined && { limit }, ...offset !== undefined && { offset }, ...archived && { archived }, ...topLevel !== undefined && { topLevel } })
+        .then((found) => { if (current) setAnswer({ needle: query, answer: found }) })
+    }, TYPING_MS)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [needle, limit, offset, archived, topLevel])
+  return needle.trim() ? answer.answer : EMPTY
+}
+
+/** The Threads older than `before` (the oldest the window lists), newest first, and how many there are. */
+export function useOlderThreads(before: number | undefined, limit: number): ThreadIndexPage {
+  const [older, setOlder] = useState<ThreadIndexPage>({ hits: [], total: 0 })
+  useEffect(() => {
+    if (!hasBridge() || before === undefined) return
+    let current = true
+    void getMako().threadIndexOlder({ before, limit }).then((found) => { if (current) setOlder(found) }).catch(() => undefined)
+    return () => { current = false }
+  }, [before, limit])
+  return older
+}
+
+/**
+ * Open a hit: as the window opens a Thread it lists, when it lists it; else by the row the host finds for it, which
+ * reads its records back just in time if they went cold; else its journal's conversation; else, for another device's
+ * Thread the account no longer lists, Cloud history, where its saved copy is read.
+ */
+export async function openIndexedThread(hit: Pick<ThreadIndexHit, "thread">): Promise<boolean> {
+  if (openThreadById(hit.thread)) return true
+  if (!hasBridge()) return false
+  const found = await getMako().threadIndexOpen(hit.thread).catch(() => ({ kind: "missing" as const }))
+  if (found.kind === "ref") {
+    await threads.view(found.ref)
+    return true
+  }
+  if (found.kind === "conversation") return acp.open(found.conversation)
+  if (found.kind === "remote") {
+    search.history()
+    return true
+  }
+  return false
+}
