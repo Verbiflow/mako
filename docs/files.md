@@ -100,6 +100,8 @@ diff or the index's changed marks from its kept status and rereads only the path
 read ran a full `git status` and counted every changed file's lines in every repository of the folder: 280 to 390 ms
 a call on a two-repository project, 12 ms kept. A repository is marked watched only once the folder's watch and its
 outside Git folder's are listening, a lost watch forgets the folder, and a read keeps it only after its access check.
+The index and the kept Git share one tree watch per folder (`sharedWatches`): two recursive watches of one folder
+cost two directory handles and buffers on a Windows owner, and two polls wherever events go quiet.
 `scripts/test-kept-git.ts` and `scripts/test-peer-workspace.ts` count the Git processes a repeated read runs.
 
 On a personal computer, signing in lets another device read the shared transcript, including
