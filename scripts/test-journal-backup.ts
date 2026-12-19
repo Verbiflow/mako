@@ -1,0 +1,192 @@
+import assert from "node:assert/strict"
+import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { test } from "node:test"
+import { planRecordImport, type PackedChunk, type RecordBundle, type RecordHead, type RecordPushAnswer, type RecordRemote, type RecordUnit } from "@mako/protocol/records"
+import { JOURNAL_RECORDS, JournalNotSettled, backUpJournal, downloadBackup, restoreJournal, type JournalBackupState } from "@mako/host/conversations/journal-backup"
+import { journalSignature } from "@mako/host/conversations/journal-retirements"
+import { LiveJournal } from "@mako/host/conversations/live-journal"
+import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import { auditSnapshot } from "./performance-audit-fixtures.js"
+
+/**
+ * Journal backups (`journal-backup.ts`): a closed journal goes to an account kept in memory by the gateway's rule, is
+ * read back before it counts, grows by appends, and comes back as a journal that reads as the one that went.
+ *
+ *   npx tsx --tsconfig tsconfig.scripts.json scripts/test-journal-backup.ts
+ */
+
+/** The gateway's records routes for one device in memory: chunks by hash, versions numbered per unit, refusals said. */
+class MemoryAccount implements RecordRemote {
+  readonly id = "https://example.com/v1/devices/fixture/originals"
+  readonly chunks = new Map<string, PackedChunk>()
+  readonly units = new Map<string, RecordUnit>()
+  stored = 0
+  async missing(hashes: string[]) { return hashes.filter(hash => !this.chunks.has(hash)) }
+  async putChunks(pack: PackedChunk[]) {
+    for (const chunk of pack) if (!this.chunks.has(chunk.hash)) {
+      this.chunks.set(chunk.hash, { ...chunk, body: Uint8Array.from(chunk.body) })
+      this.stored += chunk.body.length
+    }
+    return { taken: pack.length }
+  }
+  async readChunks(hashes: string[]) { return hashes.flatMap(hash => this.chunks.get(hash) ?? []) }
+  async push(bundle: RecordBundle): Promise<RecordPushAnswer> {
+    const key = (unit: string) => `${bundle.harness}\n${bundle.nativeId}\n${unit}`
+    const plan = planRecordImport(bundle, unit => {
+      const held = this.units.get(key(unit))
+      return held && { head: held.versions.length - 1, version: (seq: number) => held.versions[seq] }
+    })
+    for (const { unit, version } of plan.taking) {
+      const held = this.units.get(key(unit.key)) ?? { ...unit, versions: [] }
+      held.versions.push(version)
+      this.units.set(key(unit.key), held)
+    }
+    return { ok: true, versions: plan.taking.length, held: plan.held, through: plan.taking.length }
+  }
+  async pushWith(bundle: RecordBundle, chunks: PackedChunk[]) {
+    await this.putChunks(chunks)
+    return this.push(bundle)
+  }
+  async holdings(harness: string, nativeId: string) {
+    const holdings: Record<string, number> = {}
+    for (const [key, unit] of this.units) if (key.startsWith(`${harness}\n${nativeId}\n`)) holdings[unit.key] = unit.versions.length - 1
+    return { holdings, next: null }
+  }
+  async pull() { return null }
+  async head(harness: string, nativeId: string): Promise<RecordHead | null> {
+    const units = [...this.units].filter(([key]) => key.startsWith(`${harness}\n${nativeId}\n`)).map(([, unit]) => unit)
+    return units.length ? { through: units.length, units } : null
+  }
+}
+
+async function journalFixture(run: (root: string, conversation: string, snapshot: LiveSnapshot) => Promise<void>) {
+  const root = mkdtempSync(join(tmpdir(), "mako-journal-backup-"))
+  try {
+    const snapshot = auditSnapshot(3)
+    const { harness, nativeId } = snapshot.session
+    const path = join(root, "native.jsonl")
+    snapshot.session.status = "ready"
+    snapshot.session.connection = "hibernated"
+    snapshot.threadPath = path
+    snapshot.control = { activeBindingId: snapshot.session.id, bindings: [{ id: snapshot.session.id, provider: harness, nativeId, path, coveredBlocks: snapshot.blocks.length, includesBase: true }], merges: [], transfers: [] }
+    for (const request of snapshot.requests) request.status = "completed"
+    snapshot.base = { ref: { harness, nativeId: nativeId ?? "native", path }, start: 0, total: 1, hasEarlier: false, entries: [{ type: "text", id: "prior", text: "Earlier answer 🐟" }] }
+    await write(root, snapshot)
+    await run(root, snapshot.session.id, snapshot)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+async function write(root: string, snapshot: LiveSnapshot, previous?: LiveSnapshot) {
+  const journal = new LiveJournal(root, snapshot.session.id)
+  try {
+    if (!previous && snapshot.base) await journal.writeAhead(snapshot.base)
+    journal.commit(snapshot, previous, undefined, "restore")
+  } finally {
+    await journal.close()
+  }
+}
+
+function read(root: string, conversation: string): LiveSnapshot {
+  const journal = new LiveJournal(root, conversation)
+  try {
+    const snapshot = journal.read()
+    assert.ok(snapshot)
+    return snapshot
+  } finally {
+    journal.discard()
+  }
+}
+
+async function backUp(root: string, conversation: string, remote: RecordRemote, previous?: JournalBackupState) {
+  const path = join(root, `${conversation}.sqlite`)
+  return backUpJournal({ path, conversation, signature: journalSignature(path) ?? "", previous, remote, now: () => 1_750_000_000_000 })
+}
+
+test("a journal goes to the account, is read back, and is sent again only when it changes", async () => {
+  await journalFixture(async (root, conversation) => {
+    const account = new MemoryAccount()
+    const first = await backUp(root, conversation, account)
+    assert.equal(first.state, "verified")
+    assert.ok(first.state === "verified" && first.sent > 0 && !first.appended)
+    const held = await downloadBackup(account, conversation)
+    assert.ok(held)
+    assert.equal(held.header.conversation, conversation)
+    assert.equal(held.header.rows.base, 1)
+    assert.equal(held.header.rows.blocks, read(root, conversation).blocks.length)
+    assert.ok(first.state === "verified")
+    assert.deepEqual(await backUp(root, conversation, account, first.backup), { state: "unchanged" })
+    // Everything is kept under Mako's own record kind, never a harness's.
+    assert.ok([...account.units.keys()].every(key => key.startsWith(`${JOURNAL_RECORDS}\n${conversation}\n`)))
+  })
+})
+
+test("a journal that grew sends only its new rows, as an append", async () => {
+  await journalFixture(async (root, conversation, snapshot) => {
+    const account = new MemoryAccount()
+    const first = await backUp(root, conversation, account)
+    assert.ok(first.state === "verified")
+    const before = account.stored
+    const previous = read(root, conversation)
+    const grown: LiveSnapshot = { ...previous, revision: previous.revision + 1, blocks: [...previous.blocks, { type: "text", id: "later", text: "A later answer, after the backup" }] }
+    await write(root, grown, previous)
+    const second = await backUp(root, conversation, account, first.backup)
+    assert.ok(second.state === "verified")
+    assert.equal(second.appended, true)
+    assert.ok(second.backup.rows.bytes > first.backup.rows.bytes)
+    assert.ok(account.stored - before < 64 * 1024, "only the new rows' chunks went")
+    assert.equal((await downloadBackup(account, conversation))?.header.rows.blocks, snapshot.blocks.length + 1)
+  })
+})
+
+test("a missing journal comes back from its verified backup and reads as the one that went", async () => {
+  await journalFixture(async (root, conversation) => {
+    const account = new MemoryAccount()
+    const sent = await backUp(root, conversation, account)
+    assert.ok(sent.state === "verified")
+    const original = read(root, conversation)
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(join(root, `${conversation}.sqlite${suffix}`), { force: true })
+    assert.equal(await restoreJournal({ root, conversation, remote: account }), "restored")
+    assert.ok(!existsSync(join(root, ".journal-restores", conversation)), "the staging folder goes")
+    const restored = read(root, conversation)
+    assert.deepEqual(restored.blocks, original.blocks)
+    assert.deepEqual(restored.base?.entries, original.base?.entries)
+    assert.equal(restored.session.harness, original.session.harness)
+    assert.equal(restored.session.nativeId, original.session.nativeId)
+    assert.equal(restored.control?.bindings[0]?.path, original.control?.bindings[0]?.path)
+    assert.deepEqual(restored.requests, [], "requests and their proofs never left the device")
+    // The restored journal backs up again: a journal keeps entries as it decodes them, so its rows may be re-encoded.
+    const again = await backUp(root, conversation, account, sent.backup)
+    assert.ok(again.state === "verified")
+    assert.equal((await downloadBackup(account, conversation))?.header.rows.blocks, original.blocks.length)
+  })
+})
+
+test("a restore never replaces a journal on disk and never lands a backup that doesn't check", async () => {
+  await journalFixture(async (root, conversation) => {
+    const account = new MemoryAccount()
+    assert.equal(await restoreJournal({ root, conversation, remote: account }), "none")
+    assert.equal((await backUp(root, conversation, account)).state, "verified")
+    const file = join(root, `${conversation}.sqlite`)
+    const before = statSync(file).mtimeMs
+    assert.equal(await restoreJournal({ root, conversation, remote: account }), "present")
+    assert.equal(statSync(file).mtimeMs, before)
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(`${file}${suffix}`, { force: true })
+    for (const chunk of account.chunks.values()) chunk.body[chunk.body.length - 1] ^= 1
+    await assert.rejects(restoreJournal({ root, conversation, remote: account }))
+    assert.ok(!existsSync(file), "nothing lands from a backup that doesn't check")
+  })
+})
+
+test("a journal whose last turn is still being folded in waits", async () => {
+  await journalFixture(async (root, conversation) => {
+    const { DatabaseSync } = await import("node:sqlite")
+    const db = new DatabaseSync(join(root, `${conversation}.sqlite`))
+    db.prepare("INSERT INTO block_appends (block_id, sequence, value) VALUES (0, 0, '\"x\"')").run()
+    db.close()
+    await assert.rejects(backUp(root, conversation, new MemoryAccount()), JournalNotSettled)
+  })
+})
