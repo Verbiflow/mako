@@ -10,7 +10,7 @@ import { limitKind, type TurnEnd } from "../contracts/limit-cooldown.js"
 import type { OwnPrices } from "../contracts/own-prices.js"
 
 export { declareTelemetryMethods } from "./telemetry-methods.js"
-export { declareStorageMethods } from "./storage-methods.js"
+export { declareColdStorageMethods, declareStorageMethods } from "./storage-methods.js"
 export { declareFootprintMethods, readProcessTable, type ProcessRow } from "./mako-footprint.js"
 export { MakoStorage, type CollectContext, type EndedSession, type HarnessStorage, type StorageReclaimer } from "./storage.js"
 export { ColdRecords, type ColdRecordsDeps, type ColdSession } from "./cold-records.js"

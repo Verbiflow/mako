@@ -1,6 +1,7 @@
 import type { MethodTable } from "../base/methods.js"
 import { hostWarn } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
+import type { ColdStorageStatus } from "../contracts/cold-storage.js"
 import type { StorageBudgetSettings, StorageReport } from "../contracts/storage.js"
 import type { MakoStorage } from "./storage.js"
 
@@ -24,4 +25,22 @@ export function declareStorageMethods(methods: MethodTable, storage: MakoStorage
     return storage.report()
   })
   methods.handle("mako:storage-budget-set", (settings: StorageBudgetSettings): Promise<StorageReport> => storage.configureBudget(settings))
+}
+
+/** Where each part of the cold storage status is read: null where this host keeps none. */
+export interface ColdStorageParts {
+  journals(): ColdStorageStatus["journals"]
+  sessions(): Promise<ColdStorageStatus["sessions"]>
+  coldRecords(): ColdStorageStatus["coldRecords"]
+  worktrees(): ColdStorageStatus["worktrees"]
+}
+
+/** What of this Mac's is safe in the account and what holds the rest here, in one read for Diagnostics. */
+export function declareColdStorageMethods(methods: MethodTable, parts: ColdStorageParts) {
+  methods.handle("mako:cold-storage-status", async (): Promise<ColdStorageStatus> => ({
+    journals: parts.journals(),
+    sessions: await parts.sessions(),
+    coldRecords: parts.coldRecords(),
+    worktrees: parts.worktrees(),
+  }))
 }

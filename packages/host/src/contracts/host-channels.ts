@@ -183,6 +183,7 @@ export const HOST_CHANNELS = [
   "mako:cloud-turn-on",
   "mako:cloud-turn-on-check",
   "mako:cloud-turn-on-retry-bases",
+  "mako:cold-storage-status",
   "mako:commit-attribution",
   "mako:commit-attribution-set",
   "mako:compact",

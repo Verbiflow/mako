@@ -88,6 +88,17 @@ function registration(members: ThreadWorktree[], quietAt: number): string {
  * Never: a Thread worked in within the hot days, at work, leading open Fins, or of unknown state; a checkout anything
  * has open, outside the worktrees' root, or shared with another Thread; a repository too large for one checkpoint.
  */
+/** The cold worktree pass as it last went: candidates past the hot days, those it tried, retired, and why the rest stayed. */
+export interface ColdWorktreesStatus {
+  at: number
+  candidates: number
+  /** Candidates waiting out a retry after a failure. */
+  deferred: number
+  attempted: number
+  retired: number
+  reasons: Record<string, number>
+}
+
 export class ColdWorktrees {
   readonly store = "cold"
   readonly #deps: Deps
@@ -95,8 +106,15 @@ export class ColdWorktrees {
   #remaining = new Set<string>()
   // Scheduling hints only. Never cache evidence that a checkout may be removed.
   readonly #retries = new Map<string, Retry>()
+  /** What the last pass found: its candidates, what it retired, and why each checkout it tried stayed. */
+  #last?: ColdWorktreesStatus
 
   constructor(deps: Deps) { this.#deps = deps }
+
+  /** The last pass, for the storage status: undefined before the first. */
+  status(): ColdWorktreesStatus | undefined {
+    return this.#last
+  }
 
   #now(): number { return (this.#deps.now ?? Date.now)() }
 
@@ -224,11 +242,16 @@ export class ColdWorktrees {
     this.#remaining = new Set(round.slice(inspected).map(item => item.path))
     const capture = performance.now()
     let went = 0
+    const reasons: Record<string, number> = {}
     for (const candidate of batch) {
       const result = await this.#takeResult(candidate.path, candidate)
       if (result === true) went++
-      else hostLog("storage", "a cold worktree stayed", { path: candidate.path, why: result })
+      else {
+        reasons[result] = (reasons[result] ?? 0) + 1
+        hostLog("storage", "a cold worktree stayed", { path: candidate.path, why: result })
+      }
     }
+    this.#last = { at: this.#now(), candidates: candidates.length + deferred, deferred, attempted: batch.length, retired: went, reasons }
     if (rows.length) hostLog("storage", "checked quiet worktrees", {
       candidates: candidates.length + deferred, deferred, inspected, attempted: batch.length, retired: went,
       setupMs: Math.round(scan - start), scanMs: Math.round(probe - scan),
