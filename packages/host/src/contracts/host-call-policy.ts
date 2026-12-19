@@ -354,6 +354,8 @@ const reads = [
   "mako:cloud-start-plan",
   /** A folder's `origin`, read with Git; changes nothing. */
   "mako:folder-remote",
+  /** Folders' project identities, read from their Git files; changes nothing. */
+  "mako:project-identities",
   /** A device's harnesses as held there, read there or relayed to it; changes nothing. */
   "mako:place-harnesses",
   "mako:device-harnesses",

@@ -133,6 +133,7 @@ import { mockCheckpointChange, mockCheckpointSettings, mockCloudCheckpoints, moc
 import { openAsk } from "@mako/host/contracts/children"
 import { PORT_QUESTION, WAKE_QUESTIONS, WAKE_QUESTIONS_TITLE } from "./mock-questions"
 import type { LiveInputQuestion } from "@mako/host/contracts/live-questions"
+import { PROJECT_IDENTITY_SCENE, SIMULATOR_ELSEWHERE, projectIdentityRefs, sceneIdentity } from "./mock-project-identity"
 import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, apexThreadSpend, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
 /** What the mock host suggests after the cloud Thread's turn (`?app=cloud-thread&prompt-suggestion`). */
@@ -655,6 +656,21 @@ export function installMockBridge() {
       snapshot.elsewhere = summary.elsewhere = "build-box"
       const folder = new URLSearchParams(window.location.search).has("shared") ? "/Users/you/api" : "/home/example/store"
       snapshot.rail = summary.rail = { source, project: { folder }, worktree: { branch: "payments" } }
+    }
+    liveSnapshots.set(snapshot.session.id, snapshot)
+    acpSessions.set(snapshot.session.id, snapshot.session)
+    boot.live.push(summary)
+  }
+  // `?app=project-identity`: another device lists a Thread from its own checkout of the scene's project.
+  if (scene === PROJECT_IDENTITY_SCENE) {
+    const snapshot = cloudThreadSnapshot()
+    const summary = cloudThreadSummary()
+    if (summary.threadId && summary.sessionId) {
+      const source = { account: "u1", device: MOCK_MACHINES.online, generation: 1, conversation: summary.session.id, thread: summary.threadId, session: summary.sessionId }
+      snapshot.session.cwd = summary.session.cwd = `${SIMULATOR_ELSEWHERE}\\feat-measured-contact`
+      snapshot.session.title = summary.session.title = summary.threadTitle = "Validate the measured contact trials"
+      snapshot.elsewhere = summary.elsewhere = "Studio PC"
+      snapshot.rail = summary.rail = { source, project: { folder: SIMULATOR_ELSEWHERE, identity: "github.com/acme/simulator" } }
     }
     liveSnapshots.set(snapshot.session.id, snapshot)
     acpSessions.set(snapshot.session.id, snapshot.session)
@@ -1314,6 +1330,11 @@ export function installMockBridge() {
     },
     importThreadTitles: async () => [],
     worktrees: async () => listedWorktrees(),
+    // As the host reads them (`ProjectIdentities`): the scene's own, else a repository named for its folder, as `folderRemote` says.
+    projectIdentities: async (folders: string[]) => Object.fromEntries(folders.map((folder) => {
+      const named = sceneIdentity(folder)
+      return [folder, named !== undefined ? named : new URLSearchParams(globalThis.location?.search).get("remote") === "none" ? null : `github.com/acme/${folder.split("/").filter(Boolean).at(-1)?.toLowerCase() ?? "shop"}`]
+    })),
     chatFolders: async () => ({ root: "/Users/you/Mako/Chats", projects: [] }),
     makeChatProject: async ({ to }: { folder: string; to: string }) => ({ path: to.replace(/^~\//, "/Users/you/") }),
     checkoutHeads: async (folders: string[]) =>
@@ -2218,7 +2239,7 @@ export function installMockBridge() {
     },
     threads: async () => {
       const fixture = mockThreads()
-      const threads = scene === "rail" ? fixture.threads.map(railRef) : [...keptThreads(), ...(scene === "busy" ? busyRefs() : []), ...(scene === "apex" && !remoteApex ? [...apexRefs(), ...benchScene.refs] : []), ...(scene === "automations" ? automationRefs() : []), ...fixture.threads]
+      const threads = scene === "rail" ? fixture.threads.map(railRef) : [...keptThreads(), ...(scene === "busy" ? busyRefs() : []), ...(scene === "apex" && !remoteApex ? [...apexRefs(), ...benchScene.refs] : []), ...(scene === "automations" ? automationRefs() : []), ...(scene === PROJECT_IDENTITY_SCENE ? projectIdentityRefs() : fixture.threads)]
       if (scene === "rail" && !railRunsSent) {
         railRunsSent = true
         setTimeout(() => {

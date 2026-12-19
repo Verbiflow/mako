@@ -148,6 +148,9 @@ away. The areas wired so far:
 | `journal-backups` | Conversation journals backed up to the account | Each pass: ok, pending with the journals behind or never backed up, held when nothing may go (`not-enrolled`, signed out), failed while a journal fails. Each restore and each failing journal is its own line with its `conversation`. |
 | `cold-records` | Quiet Sessions' records moved to the account | The check while a round runs (pending, a line when it starts or rests), each round's end with the Sessions kept counted by reason, and held while the account can't take records. Each kept Session whose reason changed, and each Thread whose records went, is a line with its `thread`. |
 | `thread-list` | The account's list of Threads | Each event heard (no line); each gap in the stream, which reads the list whole again. |
+| `rules-sync` | Your rules and lessons | Each look: why it ran, what it sent, took and adopted, the folders that stay here, edits pending; held while signed out. |
+| `skills-sync` | Your skills | Each look: why it ran, and the skills it uploaded, wrote, removed and kept here. |
+| `mcp-sync` | Your MCP servers | Each look of Mako's list: what changed here and in the account, or the reason it stopped. The older list's retirement writes its own line. |
 
 An area added by its own work registers here the same way and adds a row to this table.
 

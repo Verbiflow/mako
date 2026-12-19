@@ -15,7 +15,7 @@ import { publishedWork } from "@mako/host/conversations/fin-window"
 import { declareSessionReview } from "@mako/host/conversations/session-review"
 import { splitThreadId, undoThreadSplits } from "@mako/host/threads/thread-split"
 import { ThreadStore } from "@mako/host/threads/store"
-import { QuietSessions, historyProject } from "@mako/host/conversations/quiet-sessions"
+import { QuietSessions } from "@mako/host/conversations/quiet-sessions"
 import { HistoryHeadsSchema, HistoryWriteSchema, type HistoryHeads, type HistoryWrite } from "@mako/protocol/session-history"
 import { PrincipalIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { Waiting } from "@mako/protocol/attention"
@@ -160,22 +160,6 @@ test("a Thread worked in within the week is listed whole, its older Sessions too
   assert.equal(rows.find((row) => row.conversation === "c-3")?.activityAt, new Date(NOW - 60_000).toISOString())
 })
 
-
-test("a repository and subfolder match between devices with different checkout roots", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mako-history-project-"))
-  const origin = { read: async () => ({ url: "https://github.com/example/tools" }) }
-  try {
-    for (const path of ["first", "second/other"]) {
-      const repo = join(root, path)
-      mkdirSync(join(repo, ".git"), { recursive: true })
-      mkdirSync(join(repo, "cli"))
-      assert.equal(await historyProject(origin, join(repo, "cli")), "github.com/example/tools/cli")
-      assert.equal(await historyProject(origin, repo), "github.com/example/tools")
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
 
 test("only quiet Threads enter the history inventory and an archive withdraws the row", async () => {
   const day = 86_400_000
@@ -708,6 +692,27 @@ test("a row in a worktree made from a worktree is filed under the project, live 
   } finally {
     rmSync(folder, { recursive: true, force: true })
   }
+})
+
+test("a Windows row reported in the extended spelling is listed under the project its worktree was made from", () => {
+  const main = "C:\\Users\\someone\\.mako\\projects\\shop"
+  const apex = "C:\\Users\\someone\\.mako\\worktrees\\shop-1\\feat-lab"
+  const fin = "C:\\Users\\someone\\.mako\\worktrees\\feat-lab-2\\feat-review"
+  const base = "0".repeat(40)
+  const made = [
+    { thread: ThreadIdSchema.parse("00000000-0000-4000-8000-000000000201"), path: apex, repoRoot: main.replaceAll("\\", "/"), project: main, branch: "feat/lab", base, createdAt: 0 },
+    { thread: ThreadIdSchema.parse("00000000-0000-4000-8000-000000000202"), path: fin, repoRoot: apex.replaceAll("\\", "/"), project: apex, branch: "feat/review", base, createdAt: 0 },
+  ]
+  const rows = ownedSessions({
+    ...host([summary("c-1", NOW - 1_000, { cwd: `\\\\?\\${apex}` }), summary("c-2", NOW - 2_000, { cwd: `\\\\?\\${fin}` })]),
+    worktree: (at) => {
+      const found = worktreeIn(made, at)
+      return found && { project: projectFolderOf(found, at, made), branch: found.worktree.branch }
+    },
+  })
+  const listed = (conversation: string) => rows.find((each) => each.conversation === conversation)
+  assert.deepEqual([listed("c-1")?.project, listed("c-1")?.worktree], [{ folder: main.replaceAll("\\", "/") }, { branch: "feat/lab" }])
+  assert.deepEqual(listed("c-2")?.project, { folder: main.replaceAll("\\", "/") }, "a Fin's, made from its Apex's: never its Apex's worktree, named for a branch")
 })
 
 test("an Apex's row waits on its Fin's ask that's the person's, saying what it stood at under it, and its own ask goes first", () => {

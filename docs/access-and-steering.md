@@ -271,13 +271,14 @@ next time another saved anything.
 
 `rail.projectPins`, `rail.hiddenProjects` and `rail.projectSlots` follow the
 account by the project's repository rather than its folder, which differs on
-each device. A folder's `origin` remote gives a portable name
-(`portableProjectName`, such as `github.com/acme/shop`; local paths, `file:`
-and loopback remotes give none), and the name is kept as an opaque token
-(`projectNameToken`) in the same evidence format the lists already use, so an
-older build keeps the entry even though it can't resolve it. A folder with no
-such remote, or one whose name two listed folders share, keeps the choice on
-this device and says so ("Pinned shop on this device only") rather than
+each device. The project's identity (`@mako/host/contracts/project-identity`:
+its repository's remote, such as `github.com/acme/shop`, or a project folder's
+first repository with `/..` after it; local paths, `file:` and loopback remotes
+give none) is kept as an opaque token (`projectNameToken`) in the same evidence
+format the lists already use, so an older build keeps the entry even though it
+can't resolve it. Folders of one identity are one heading, and the choice is
+kept for that heading. A folder with no identity keeps the choice on this
+device and says so ("Pinned shop on this device only") rather than
 dropping it silently; a choice made before the remote was read is moved to the
 account once it is (`promoteLocalChoices`).
 

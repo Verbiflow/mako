@@ -2,7 +2,7 @@ import { looksLikePersonalRuns } from "@mako/host/contracts/chat-folders"
 import { isHomePath } from "@mako/host/contracts/synced-project"
 import { workspaceName } from "@/lib/format"
 import type { ThreadRef } from "@/lib/types"
-import { projectFolder, projectPathKey, worktreePathKey } from "@mako/host/contracts/worktree-paths"
+import { drivePath, projectFolder, projectPathKey, worktreePathKey } from "@mako/host/contracts/worktree-paths"
 import { nativeStartedAt, workedAt } from "@mako/host/contracts/worked-at"
 import type { RailSortBy } from "@/state/prefs"
 import type { AcpPresence, SessionOwner } from "@/state/acp-presence"
@@ -135,6 +135,12 @@ function normalizedPath(path: string | undefined): string {
 export type FolderMap = ((path: string) => string | undefined) & {
   /** Verified display aliases by conversation. Never rewrite the workspace the row runs in. */
   linked?: ReadonlyMap<string, string>
+  /**
+   * Folder keys whose project is the same as another's (`project-names.ts`, by its identity on every device), to the
+   * one the rail lists it as: a clone or worktree this device didn't map, another device's folder, a repository inside
+   * a project folder of several. Display only, as `linked` is.
+   */
+  same?: ReadonlyMap<string, string>
 }
 
 const NO_FOLDERS: FolderMap = () => undefined
@@ -160,7 +166,8 @@ function folderPath(path: string | undefined, folderMap: FolderMap = currentFold
   }
   let folder = held.get(path)
   if (folder === undefined) {
-    folder = filedUnder(path, folderMap)
+    const filed = filedUnder(path, folderMap)
+    folder = folderMap.same?.get(filed) ?? filed
     held.set(path, folder)
   }
   return folder
@@ -203,10 +210,14 @@ export function threadFolderKey(ref: Pick<ThreadRef, "cwd" | "workspace" | "work
   }
   let key = held.get(ref)
   if (key === undefined) {
-    const folder = ref.workspace ?? ref.cwd
+    // A heading's folder only: a Windows harness can report its folder in the extended spelling (`\\?\C:\…`), which
+    // finds no worktree Mako recorded in the plain one, and filed the row under the worktree's own folder name.
+    const reported = ref.workspace ?? ref.cwd
+    const folder = reported && drivePath(reported)
     // Another computer owns this path. The local checkout at the same spelling may belong to a different project.
     const linked = ref.elsewhere && ref.key ? folderMap.linked?.get(ref.key) : undefined
-    key = linked ?? (ref.elsewhere && folder ? filedUnder(folder, NO_FOLDERS) : folderPath(projectFolder(ref.worktrees, folder) ?? folder, folderMap))
+    const filed = linked ?? (ref.elsewhere && folder ? filedUnder(folder, NO_FOLDERS) : folderPath(projectFolder(ref.worktrees, folder) ?? folder, folderMap))
+    key = folderMap.same?.get(filed) ?? filed
     held.set(ref, key)
   }
   return key
@@ -526,7 +537,8 @@ export function groupThreadFolders({
     if (present) present.push(presence)
     else liveByCwd.set(key, [presence])
   }
-  const normalizedCurrent = listedProject ? filedUnder(listedProject, NO_FOLDERS) : folderPath(currentCwd, folderMap)
+  const listedCurrent = listedProject ? filedUnder(listedProject, NO_FOLDERS) : undefined
+  const normalizedCurrent = listedCurrent === undefined ? folderPath(currentCwd, folderMap) : folderMap.same?.get(listedCurrent) ?? listedCurrent
   const currentKey =
     [...byCwd.keys()]
       .filter(

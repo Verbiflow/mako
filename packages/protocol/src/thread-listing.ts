@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { ThreadIdSchema } from "./ids.js"
 import { ContinueRepositorySchema, ListedContinueSchema } from "./continue-rows.js"
-import { APEX_DESCRIPTION_VERSION, APEX_LISTED_VERSION, ASKING_VERSION, CONTINUE_VERSION, DISPLAY_REVISION_VERSION, FINS_VERSION, FIN_STATES_VERSION, FORKS_VERSION, MOVES_VERSION, NATIVE_SESSIONS_VERSION, NUMBERED_LIVE_VERSION, PROMPTED_VERSION, RAIL_VERSION, SESSION_ORDER_VERSION, THREAD_MARKS_VERSION, WAITING_FOR_VERSION } from "./version.js"
+import { APEX_DESCRIPTION_VERSION, APEX_LISTED_VERSION, ASKING_VERSION, CONTINUE_VERSION, DISPLAY_REVISION_VERSION, FINS_VERSION, FIN_STATES_VERSION, FORKS_VERSION, MOVES_VERSION, NATIVE_SESSIONS_VERSION, NUMBERED_LIVE_VERSION, PROJECT_IDENTITY_VERSION, PROMPTED_VERSION, RAIL_VERSION, SESSION_ORDER_VERSION, THREAD_MARKS_VERSION, WAITING_FOR_VERSION } from "./version.js"
 import { WaitingMessageSchema } from "./waiting.js"
 import { WaitingForSchema } from "./attention.js"
 
@@ -66,6 +66,12 @@ export const ListedProjectSchema = z.lazy(() => z
   .object({
     folder: z.string().min(1).max(1024),
     head: ListedHeadSchema.optional(),
+    /**
+     * The project's identity on every device (`@mako/host/contracts/project-identity`, link version 43 on): its
+     * repository's remote, or a project folder's first repository with `/..` after it. Another device files the row
+     * under its own folder of the same project by it; absent while its owner hasn't read it, and for a folder with none.
+     */
+    identity: z.string().min(1).max(300).optional(),
   })
   .strict())
 export type ListedProject = z.infer<typeof ListedProjectSchema>
@@ -498,12 +504,19 @@ function finStateOf19(state: ListedFinState): ListedFinState {
 }
 
 /**
- * The rows a link of `version` takes, each with only the fields that version knows: from link version 42, every one
- * whole; from 31, a listed Apex without the rest of its description; before 6 a gateway knows neither `capture` nor `nativeId`, so a Session Mako hasn't opened isn't listed there
+ * The rows a link of `version` takes, each with only the fields that version knows: from link version 43, every one
+ * whole; from 42, without its project's identity; from 31, a listed Apex without the rest of its description; before 6 a gateway knows neither `capture` nor `nativeId`, so a Session Mako hasn't opened isn't listed there
  * and the rest go without their native IDs.
  */
-export function rowsForLink(rows: readonly ReportedSession[], version: number): ReportedSession[] {
-  if (version >= DISPLAY_REVISION_VERSION) return [...rows]
+export function rowsForLink(given: readonly ReportedSession[], version: number): ReportedSession[] {
+  if (version >= PROJECT_IDENTITY_VERSION) return [...given]
+  // Before version 43 a gateway knows no project identity: the row goes filed by its folder alone.
+  const rows = given.map((row) => {
+    if (row.project?.identity === undefined) return row
+    const { identity: _identity, ...project } = row.project
+    return { ...row, project }
+  })
+  if (version >= DISPLAY_REVISION_VERSION) return rows
   if (version >= APEX_LISTED_VERSION) {
     // Before version 34 a gateway knows a listed Apex's line alone: it goes without the rest of its description.
     return rows.map((row) => {
@@ -659,6 +672,7 @@ export function sameListed(left: ListedSession | undefined, right: ListedSession
     left.move?.to === right.move?.to &&
     left.move?.step === right.move?.step &&
     left.project?.folder === right.project?.folder &&
+    left.project?.identity === right.project?.identity &&
     sameHead(left.project?.head, right.project?.head) &&
     left.worktree?.branch === right.worktree?.branch &&
     (left.lineage ?? []).join("\0") === (right.lineage ?? []).join("\0") &&
