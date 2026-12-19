@@ -279,5 +279,5 @@ export async function searchThreadIndex(account: IndexReader | undefined, search
 
 /** The desk's reads of the account's Thread index. How this device's part of it stands is its sync area's (`syncArea`). */
 export function declareThreadIndexMethods(methods: MethodTable, cloud: () => IndexReader | undefined): void {
-  methods.handle("mako:thread-index-search", (search: ThreadIndexSearch) => searchThreadIndex(cloud(), search))
+  methods.handle("mako:account-thread-index", (search: ThreadIndexSearch) => searchThreadIndex(cloud(), search))
 }

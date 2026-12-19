@@ -599,6 +599,8 @@ hidden, collapsed and settled rows and Sessions whose folder is missing. Archive
 It matches the Thread name, each Session’s title, folder and agent, the device name and the Thread, Session
 or live conversation ID. It keeps the full Thread together. Esc restores the previous view. Reset in Filter
 and sort leaves grouping alone. Recent, Archived and rail searches start at 80 results and page by 80.
+A search also adds Threads older than the rail lists, from the Thread index (`docs/thread-index.md`), each with the
+words that matched; at the list's foot, a collapsed "Older Threads N" pages through the rest 50 at a time.
 The command palette also searches Session titles and Thread IDs. Its Recent rows rank by urgency and then
 age, and typed results by match quality with recency and prior picks as boosts. Its more button adds 60
 matches for that group. Desktop Thread ages use the rail clock there too. The palette shows the project name

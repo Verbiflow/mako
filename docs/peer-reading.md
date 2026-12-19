@@ -934,7 +934,9 @@ Each batch is one line in the `thread-index` sync area. Diagnostics › Sync rea
 account: X of Y Threads, Z waiting". Signed out, or while the account's service has no index
 yet, the area is held and says so.
 
-`mako:thread-index-search` reads a page for the desk. It takes words, a project key, a
+`mako:account-thread-index` reads a page for the desk. The local Thread index
+(`docs/thread-index.md`) asks the same words behind its own answer (`cloudSearch`), so every
+search surface finds another device's older Threads. It takes words, a project key, a
 device, a parent or a time, and follows the `next` cursor. Results are newest first and
 include each match's snippet. Words match whole words and prefixes. A page is read only
 from the reader's own account. An agent can't search the index: it reads another Thread

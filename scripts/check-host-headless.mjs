@@ -74,6 +74,9 @@ const WORKER_BYTES = {
   "conversations/journal-reclaim-worker.js": 950_000,
   "conversations/journal-words-worker.js": 950_000,
   "threads/catalog-worker.js": 3_750_000,
+  // The Thread index's file and its reader of the Thread store and journals: node:sqlite and zod, nothing of a package index.
+  "threads/thread-index-worker.js": 950_000,
+  "threads/thread-index-reader-worker.js": 950_000,
   "attribution/writer-main.js": 2_350_000,
   "attribution/journal-reader-worker.js": 1_380_000,
   "attribution/journal-collect-worker.js": 1_250_000,
