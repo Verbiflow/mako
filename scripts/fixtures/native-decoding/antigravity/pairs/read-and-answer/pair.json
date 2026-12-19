@@ -1,13 +1,13 @@
 {
   "harness": "antigravity",
   "native": {
-    "version": "1.5.32"
+    "version": "1.6.1"
   },
   "about": "What do the notes in notes.md say? Reasoning, text, a file read, then the answer.",
   "stores": [
     {
       "reader": "antigravity",
-      "path": ".gemini/mako-antigravity-key/conversations/f77aef2d-43b4-4fe8-8ffb-748e7e9a0bcf.db",
+      "path": ".gemini/mako-antigravity-key/conversations/e09ba45f-c36e-4cd2-9805-f4e00c23f6a7.db",
       "known": []
     }
   ]
