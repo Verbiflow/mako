@@ -388,6 +388,21 @@ seconds while it worked. Fins were most of that traffic: on one viewer they made
 88% of passive heads and 81% of resets. A nested Fin is still read through its
 parent with `via`, and the owner certifies no path, so it still starts again.
 
+A Fin's listing also changes whenever its parent's roster is seen again, usually
+with the same transcript. Its head used to come back in full only to be reused.
+The viewer now remembers, in memory, the owner view its saved head came from. A
+direct Fin that isn't a branch and isn't asking for prefix evidence names that view
+with `epoch` and `ifCurrent`. If the owner still holds the view at the same epoch,
+revision and roster, it answers just `unchanged` and the token. The viewer then
+takes the new listing revision without a body and continues an unfinished copy at
+its saved cursor with that view's token. A different answer is an ordinary page.
+Older owners drop the field and send the page, as before.
+Threads and branches don't ask, because their head also carries the roster the
+index confirms on each listing, which `unchanged` omits. A busy head asking for
+prefix evidence doesn't either: an owner from before this change gives no evidence
+to a changed head whose request also names a current view. After a restart, or once
+the owner lets the view go, the next head is read in full.
+
 A page can finish the visible live blocks and start the saved native history.
 The live cursor then stops at the number of blocks covered by native history,
 which can be greater than zero. The native cursor counts down separately.
@@ -582,6 +597,7 @@ Use the window totals to distinguish a queue problem from a lost view.
   same generation), `expiredAgain` (allowance spent), `completed` (newly
   finished copies), `diskBlocked` and `diskResumed`. Each interval can
   begin or end in the middle of recovery.
+- `unchanged` counts Fin heads the owner answered without a body.
 - `priorAsked` counts heads that named a saved view for the owner to
   certify, and `priorCovered` the ones whose evidence matched. `priorCoveredFin`
   is the Fin subset, since Fins get no progress line.
@@ -619,6 +635,9 @@ counts each `resetCause` in its progress line. `resetUnrequested` means no
 prior was requested. `resetViewer` means evidence came back but the viewer
 could not use it. For `resetStore` the viewer supplied evidence to the store
 but the saved span could not be reused, for example after another writer advanced it.
+The store also keeps a certified span only when the old and new head pages each
+hold all 80 entries. A head cut short by the 192 KiB character budget starts a
+fresh copy even with matching evidence, so a Thread of long messages resets.
 
 For `resetUnconfirmed`, join the page to the owner's `owner.read` by
 `correlationId`. Four of the twelve routine owner lines per reader per minute

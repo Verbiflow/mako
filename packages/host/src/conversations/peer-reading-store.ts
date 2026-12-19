@@ -13,7 +13,7 @@ import type { CopyPage } from "@mako/sessions/copy-reader"
 import { EntrySchema } from "@mako/sessions/entries"
 import { PAGE_ITEMS } from "../contracts/history-pages.js"
 import type { PeerRefusal } from "../contracts/host-connection.js"
-import type { Earlier, PeerPage, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
+import type { Earlier, PeerPage, PeerReadingKey, PeerReadingRow, PeerView } from "./peer-reading-page.js"
 
 // No owner URL, tool payload or path is retained. Only exact verified output bytes.
 const OUTPUTS = 64
@@ -662,6 +662,22 @@ export class PeerReadingStore {
       keep = JSON.stringify(entries.slice(-native.mixed))
     }
     return { end, keep, tail: end - native.mixed }
+  }
+
+  /** The owner confirmed the saved head's own view is current. Take the new listing
+   * revision without a body, and continue an unfinished copy at its saved cursor. */
+  unchanged(id: string, row: PeerReadingRow, stamp: string, view: PeerView, stats?: SaveStats): SavedPage | undefined {
+    const held = this.head(id)
+    if (stats) stats.previousPages = held?.pages ?? 0
+    if (!held || held.stamp !== stamp || held.epoch !== view.epoch || held.version !== view.revision) return
+    const written = this.#write(() => this.#db.prepare(`UPDATE copies SET revision=?, activity=? WHERE id=? AND stamp=? AND pages=? AND retired=0
+      AND NOT EXISTS (SELECT 1 FROM access.pending WHERE id=?) AND NOT EXISTS (SELECT 1 FROM refusals WHERE id=?)`)
+      .run(readingRevision(row), row.activity, id, stamp, held.pages, id, id).changes > 0)
+    if (!written) return
+    if (stats) Object.assign(stats, { sameHead: true, revisionChanged: false, reused: true, pages: held.pages, entries: held.total,
+      complete: !!held.complete, bounded: !!held.bounded })
+    return { stamp, pages: held.pages, next: held.complete || held.bounded ? undefined :
+      { kind: "earlier", token: view.token, before: { blocks: held.blocks, base: held.base } } }
   }
 
   save(id: string, row: PeerReadingRow, page: PeerPage, now: number, earlier?: Backfill, enrollment?: string, stats?: SaveStats, prefix?: SavedPrefix): SavedPage | undefined {

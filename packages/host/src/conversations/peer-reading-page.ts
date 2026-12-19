@@ -143,10 +143,19 @@ export function maskReadingEntries(entries: Entry[]): void {
 
 export type Earlier = Extract<LiveHistoryRead, { kind: "earlier" }>
 
+/** The owner view a saved head was read from. An owner still holding it can answer that nothing changed. */
+export interface PeerView { token: string; epoch: string; revision: number }
+
+const Unchanged = z.lazy(() => z.object({ kind: z.literal("unchanged"), token: z.uuid(), revision: Index, epoch: z.string() }))
+
 export interface PeerPage {
   rosterOnly?: true
   entries: Entry[]
   next?: Earlier
+  /** The owner view this head came from, kept to ask about it next time. */
+  view?: PeerView
+  /** The owner still shows exactly the view the viewer named. Nothing came but this. */
+  unchanged?: PeerView
   identity?: z.infer<typeof Identity>
   roster?: PeerLocation[]
   outputs?: Array<PageOutput & { bytes?: Buffer }>
@@ -179,9 +188,13 @@ function pageOutputs(entries: Entry[], offers: PageOutput[], complete: boolean) 
 }
 
 /** Read one passive display page, with no speculative extra parts or read of an original. */
-export async function peerPage(row: PeerReadingRow, earlier: Earlier | undefined, read: (input: LiveHistoryRead) => Promise<LiveHistoryChunk>, requestOutputs?: true | string[]): Promise<PeerPage | undefined> {
+export async function peerPage(row: PeerReadingRow, earlier: Earlier | undefined, read: (input: LiveHistoryRead) => Promise<LiveHistoryChunk>,
+  requestOutputs?: true | string[], held?: PeerView): Promise<PeerPage | undefined> {
   const outputs = !earlier && (row.finPath?.length ?? 0) <= 2 && !row.rosterOnly && !row.busy && (row.overflowAt === undefined || !!row.proof) && requestOutputs
-  let request: LiveHistoryRead = earlier ? { ...earlier, passive: "peer" } : { kind: "snapshot", passive: "peer", wide: true, ...outputs && { outputs } }
+  // An owner that still holds the saved head's view answers "unchanged" instead
+  // of sending the same page again. Older owners ignore the field and send the page.
+  const current = !earlier && held ? { epoch: held.epoch, ifCurrent: { token: held.token, revision: held.revision } } : undefined
+  let request: LiveHistoryRead = earlier ? { ...earlier, passive: "peer" } : { kind: "snapshot", passive: "peer", wide: true, ...outputs && { outputs }, ...current }
   let text = ""
   let bytes = 0
   for (let part = 0; part < PEER_PAGE_FRAMES; part++) {
@@ -195,6 +208,13 @@ export async function peerPage(row: PeerReadingRow, earlier: Earlier | undefined
     if (frame.next === null) {
       if (frame.total !== text.length) return
       const value: Json = JSON.parse(text)
+      const same = held && !earlier ? Unchanged.safeParse(value).data : undefined
+      if (same && held) {
+        // Only the exact view named can come back, never one older than the stream.
+        if (same.token !== held.token || same.epoch !== held.epoch || same.revision !== held.revision ||
+            row.live && olderLiveVersion(same, row.live) !== false) return
+        return { entries: [], unchanged: { token: same.token, epoch: same.epoch, revision: same.revision } }
+      }
       if (!earlier && RosterOnly.safeParse(value).success) {
         const identity = peerIdentity(row, value)
         const roster = identity && locations(value, row)
@@ -235,5 +255,6 @@ export function peerSnapshot(row: PeerReadingRow, value: PeerSnapshot, earlier?:
   const identity = peerIdentity(row, value)
   if (!identity) return
   const outputs = offers?.length ? pageOutputs(source, offers, !before && !blockStart && !start) : undefined
-  return { entries, next, identity, roster: locations(value, row), outputs }
+  const view = identity.epoch ? { token, epoch: identity.epoch, revision: identity.revision } : undefined
+  return { entries, next, identity, view, roster: locations(value, row), outputs }
 }

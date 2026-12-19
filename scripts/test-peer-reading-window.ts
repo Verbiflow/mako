@@ -3223,6 +3223,59 @@ for (const kind of ["Thread", "Fin"] as const)
     assert.ok(bytes - backfill.bytes < backfill.bytes)
   })
 
+// A Fin's listing changes whenever its parent's roster is seen again, mostly with
+// the same transcript. Its head used to come back in full only to be reused.
+for (const older of [false, true])
+  test(`a relisted Fin with an unchanged head ${older ? "reads it in full from an owner that ignores the view" : "gets only \"unchanged\""}`, async t => {
+    const advance = clock(t)
+    const root = listed()
+    const parent = { thread: randomUUID(), session: randomUUID(), conversation: randomUUID() }
+    let source = snapshot(root, 241)
+    let listing = 0
+    const current = (): PeerReadingRow => ({ ...root, parent, revision: String(++listing) })
+    const calls: LiveHistoryRead[] = []
+    const replies: number[] = []
+    const owner = new LiveHistoryReader()
+    const cache = open(t, folder(t), {
+      enrollment: () => "viewer", authorized: () => true,
+      read: async (key, input) => {
+        calls.push(input)
+        const request = older && input.kind === "snapshot" ? LiveHistoryReadSchema.parse({ ...input, ifCurrent: undefined, epoch: undefined }) : input
+        const frame = await owner.read(key.conversation, request, async () => source, undefined, undefined, undefined, undefined, "grant")
+        replies.push(Buffer.byteLength(frame.data))
+        return frame
+      },
+    })
+    const settle = async () => { for (let i = 0; i < 30; i++) await advance(500) }
+    const heads = () => calls.flatMap((call, i) => call.kind === "snapshot" ? [{ call, bytes: replies[i]! }] : [])
+    // The listing changes before backfill finishes: the copy has one page.
+    cache.update(current())
+    await advance()
+    cache.update(current())
+    await settle()
+    const [first, second] = heads()
+    assert.ok(first && second)
+    assert.equal(first.call.kind === "snapshot" && first.call.ifCurrent, undefined)
+    if (older) assert.ok(second.bytes > 1_000)
+    else {
+      assert.ok(second.call.kind === "snapshot" && second.call.ifCurrent?.revision === 1)
+      assert.ok(second.bytes < 200, `an unchanged head took ${second.bytes} bytes`)
+    }
+    // Backfill resumed at the saved cursor rather than starting again.
+    assert.equal(calls.filter(call => call.kind === "earlier").length, 3)
+    assert.equal((await capture(cache, current()))?.snapshot.base?.total, 241)
+    // A complete copy stays complete, and a real change still comes in full.
+    cache.update(current())
+    await settle()
+    assert.equal(heads().length, 3)
+    assert.equal(older ? heads()[2]!.bytes > 1_000 : heads()[2]!.bytes < 200, true)
+    source = { ...source, revision: 2, blocks: [...source.blocks, { type: "text", id: "241", text: "line 241" }] }
+    cache.update(current())
+    await settle()
+    assert.ok(heads()[3]!.bytes > 1_000)
+    assert.equal((await capture(cache, current()))?.snapshot.base?.total, 242)
+  })
+
 test("a growing owner saves displaced messages past 64 pages and continues at the exact cursor", async t => {
   const advance = clock(t)
   const path = folder(t)
