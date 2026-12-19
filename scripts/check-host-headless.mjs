@@ -72,6 +72,8 @@ const WORKER_BYTES = {
   "conversations/journal-reader-worker.js": 1_850_000,
   "conversations/journal-writer-worker.js": 950_000,
   "conversations/journal-reclaim-worker.js": 950_000,
+  // A closed journal's backup or restore: the journal's reader with the records' HTTP client, 1.79 MB on 2026-12-18.
+  "conversations/journal-backup-worker.js": 1_970_000,
   "threads/catalog-worker.js": 3_750_000,
   "attribution/writer-main.js": 2_350_000,
   "attribution/journal-reader-worker.js": 1_380_000,
