@@ -5148,7 +5148,7 @@ const inputs = {
     z.tuple([
       sharedInput10(),
       z
-        .union([z.literal("candidate"), z.literal("paired"), z.literal("sync")])
+        .union([z.literal("paired"), z.literal("candidate"), z.literal("sync")])
         .optional(),
     ]),
   "mako:project-sync": () =>

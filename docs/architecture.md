@@ -75,7 +75,12 @@ part of `harnesses/load.ts`. That part is the harness's description (its
 definition, capabilities, accounts and profile); the code that runs its
 sessions, its SDK and its decoder load at its first start
 (`harnesses/session-code.ts`, `DecoderLoader`), or on a cloud machine at its
-boot-time run ahead, so a host reads only the harnesses it starts.
+boot-time run ahead, so a host reads only the harnesses it starts. Inside a
+part, code only one use reads loads at that use: OpenCode's client at its first
+catalog read, a video poster's helper at the first video, a locally signed
+Mac's builder in `Updates.start`, the calls to another device (`RemoteControl`)
+with browser and computer use, the recipe guide's text at `recipe_guide`.
+`check:host-headless` holds what every start loads to its budget.
 `transport/` is how a host is reached: the socket server and the method table, and the wire's client end
 (`connection.ts`, and `service.ts` for where a host lives and how it starts),
 which the desktop imports by file and another host through the entry.
