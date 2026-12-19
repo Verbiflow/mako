@@ -83,6 +83,16 @@ assert.deepEqual(lifecycleCommandFor("quit", state([])), { kind: "wait", action:
 assert.deepEqual(lifecycleCommandFor("restart-now", busy), { kind: "stop", action: "restart", revision: "r7" })
 assert.deepEqual(lifecycleCommandFor("restart", busy), { kind: "wait", action: "restart" })
 
+// A server an agent left running isn't an agent at work: the menu says it's quiet, and its Restart and Quit name the
+// server they stop; choosing one is the go-ahead, so neither waits on it.
+const serving: LifecycleState = { ...state([]), background: [{ id: "studio", title: "Review Studio", provider: "codex", cwd: "/Users/someone/project", processes: [{ id: "exec-1", label: "Review Studio on port 20053" }], unnamed: 0 }] }
+const servingMenu = menuBarEntries(serving, { reachable: true, alt: false })
+assert.equal(labels(servingMenu)[0], "No agents working")
+assert.equal(action(servingMenu, "restart").sublabel, "Stops Review Studio on port 20053")
+assert.equal(action(servingMenu, "quit").sublabel, "Stops Review Studio on port 20053")
+assert.deepEqual(lifecycleCommandFor("restart", serving), { kind: "wait", action: "restart", stops: ["studio\0exec-1"] })
+assert.deepEqual(lifecycleCommandFor("quit", serving), { kind: "wait", action: "quit", stops: ["studio\0exec-1"] })
+
 // The icon: template PNGs at 1x and 2x, 18 points square, the working one different.
 for (const look of ["idle", "working"] as const) {
   const x1 = Buffer.from(MENU_BAR_ICONS[look].x1, "base64")

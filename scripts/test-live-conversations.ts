@@ -1618,14 +1618,30 @@ async function backgroundWorkKeepsProviderResident() {
     assert.deepEqual(closed, [ids[1]], "neither the idle timer nor warm-pool pressure retires a provider running background work")
     assert.equal(owner.snapshot(ids[0])?.session.connection, "connected")
     assert.equal(owner.residency().active, 1, "background work counts as active residency")
+    // A turn that ended on a server it left running (Codex's background terminal, as on 2026-12-18): status ready, the
+    // harness's level at 1 and the roster's command working. The Thread isn't at work, and a restart lists the server as
+    // what it would stop, apart from turns, rather than waiting on it as a running turn for good.
+    owner.observe({ type: "live-agent", id: ids[0], agent: { nativeId: "exec-1", title: "Review Studio on port 20053", detail: "npm run studio -- --port 20053", work: "command", background: true, stoppable: true, state: { kind: "working" } } })
+    assert.equal(owner.snapshot(ids[0])?.session.status, "ready")
+    assert.equal(owner.snapshot(ids[0])?.session.backgroundTasks, 1)
+    assert.deepEqual(owner.lifecycleWork(), [], "a server left running is no running turn")
+    assert.equal(owner.workOf(ids[0]), undefined, "the rail reads it as not at work")
     assert.deepEqual(
-      owner.lifecycleWork().map((work) => [work.id, work.status]),
-      [[ids[0], "running"]],
-      "an update waits for background work like a running turn"
+      owner.lifecycleBackground().map((item) => [item.id, item.processes, item.unnamed]),
+      [[ids[0], [{ id: "exec-1", label: "Review Studio on port 20053" }], 0]],
+      "a restart names the server as background work it would stop"
     )
+    // A subagent at work beside it is the Thread at work, as before.
+    owner.observe({ type: "live-agent", id: ids[0], agent: { nativeId: "sub-1", title: "Reviewer", work: "agent", state: { kind: "working" } } })
+    assert.deepEqual(owner.lifecycleWork().map((work) => [work.id, work.status]), [[ids[0], "running"]], "an agent at work still holds an update")
+    assert.deepEqual(owner.lifecycleBackground(), [], "while an agent works, its Thread is listed once, as running")
+    owner.observe({ type: "live-agent", id: ids[0], agent: { nativeId: "sub-1", title: "Reviewer", work: "agent", state: { kind: "completed" } } })
+    assert.deepEqual(owner.lifecycleWork(), [])
+    owner.observe({ type: "live-agent", id: ids[0], agent: { nativeId: "exec-1", title: "Review Studio on port 20053", work: "command", background: true, state: { kind: "completed" } } })
     report(ids[0], 0)
     await waitFor(() => closed.includes(ids[0]), "the provider did not hibernate once its background work ended")
     assert.deepEqual(owner.lifecycleWork(), [])
+    assert.deepEqual(owner.lifecycleBackground(), [])
   } finally {
     await owner.stop()
     rmSync(root, { recursive: true, force: true })

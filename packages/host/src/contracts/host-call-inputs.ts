@@ -3243,6 +3243,7 @@ const inputs = {
             z.literal("install"),
             z.literal("restart"),
           ]),
+          stops: z.array(z.string()).optional(),
         }),
         z.object({
           kind: z.literal("stop"),

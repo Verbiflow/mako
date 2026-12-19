@@ -115,19 +115,21 @@ try {
   assert.equal(recountsWork({ type: "conversation-settings" }), false)
 
   // What holds a Mac awake is what an agent does itself. A turn stopped on the person doesn't, even though it still reads
-  // running with its request dispatching; what it left running does. A Fin is a Thread of its own, counted by its own
+  // running with its request dispatching; a subagent it left running does. A process it left running (a dev server,
+  // named or only counted) doesn't, and isn't work a handoff takes. A Fin is a Thread of its own, counted by its own
   // conversation, so an Apex with an idle one open isn't working, and a handoff takes nothing of it: its Thread stays
   // with its Fins (`treeCut`). A handoff still takes the rest, what waits on the person included.
   const asking: LivePermissionRequest[] = [{ id: "p", sessionId: "s", title: "Run a command", options: [] }]
   const dispatching: WorkingSnapshot["requests"] = [{ status: "dispatching" }]
   const agent = (nativeId: string, child?: { thread: string; origin: "started" }): NativeAgent => ({ nativeId, title: nativeId, bindingId: "binding", provider: "codex", observedAt: 1, state: { kind: "working" }, ...child && { child } })
+  const server: NativeAgent = { ...agent("exec-1"), title: "npm run dev", work: "command", background: true }
   const roster = (...agents: NativeAgent[]): NativeAgentRoster => ({ agents, limited: false })
   const snapshots = new Map<string, WorkingSnapshot>([
     ["turn", { session: { harness: "codex", status: "running" }, permissions: [], requests: dispatching }],
     ["approval", { session: { harness: "codex", status: "running" }, permissions: asking, requests: dispatching }],
     ["approval-at-rest", { session: { harness: "codex", status: "ready" }, permissions: asking, requests: [] }],
-    ["approval-with-background", { session: { harness: "codex", status: "running", backgroundTasks: 1 }, permissions: asking, requests: dispatching }],
-    ["background", { session: { harness: "codex", status: "ready", backgroundTasks: 1 }, permissions: [], requests: [] }],
+    ["approval-with-background", { session: { harness: "codex", status: "running" }, permissions: asking, requests: dispatching, nativeAgents: roster(agent("background-agent")) }],
+    ["server", { session: { harness: "codex", status: "ready" }, permissions: [], requests: [], nativeAgents: roster(server) }],
     ["subagent", { session: { harness: "codex", status: "ready" }, permissions: [], requests: [], nativeAgents: roster(agent("subagent")) }],
     ["idle-fin", { session: { harness: "codex", status: "ready" }, permissions: [], requests: [], nativeAgents: roster(agent("fin", { thread: randomUUID(), origin: "started" })) }],
   ])
@@ -136,8 +138,8 @@ try {
     threads: { journalPlacement: () => ({ thread: ThreadIdSchema.parse(randomUUID()), session: SessionIdSchema.parse(randomUUID()) }), execution: () => ({ state: "here" as const }) },
     cloud: () => false,
   }
-  assert.deepEqual(workingThreads(sources).map((thread) => thread.conversationId), ["turn", "approval", "approval-at-rest", "approval-with-background", "background", "subagent"])
-  assert.deepEqual(workingThreads({ ...sources, ownWork: true }).map((thread) => thread.conversationId), ["turn", "approval-with-background", "background", "subagent"])
+  assert.deepEqual(workingThreads(sources).map((thread) => thread.conversationId), ["turn", "approval", "approval-at-rest", "approval-with-background", "subagent"])
+  assert.deepEqual(workingThreads({ ...sources, ownWork: true }).map((thread) => thread.conversationId), ["turn", "approval-with-background", "subagent"])
 
   {
     // Nothing works: no helper runs at all.
