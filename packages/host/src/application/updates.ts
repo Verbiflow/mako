@@ -1,9 +1,8 @@
 import type { Git } from "@mako/git"
 import { join } from "node:path"
 import type { UpdateBuildFrom, UpdateInstallation } from "../contracts/app-lifecycle.js"
-import { LocalUpdates } from "./local-updates.js"
+import type { LocalUpdates } from "./local-updates.js"
 import type { Writers } from "./local-update-source.js"
-import { prepareLocalInstall } from "./local-update-install.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { UpdateState } from "../contracts/automations-usage-updates.js"
 import { packagedDistribution } from "./distribution.js"
@@ -14,7 +13,7 @@ import { readFile } from "node:fs/promises"
 import { harnessBuildsFromSource, type HarnessBuilds } from "../contracts/harness-builds.js"
 import { errorMessage } from "../base/error-message.js"
 import type { LinuxHostUpdates } from "./linux-host-updates.js"
-import { autoUpdateTiming, LocalAutoUpdates, type AutoUpdateLifecycle } from "./local-auto-updates.js"
+import type { AutoUpdateLifecycle, LocalAutoUpdates } from "./local-auto-updates.js"
 import { localInstallTarget } from "./local-update-installer.js"
 import { readMachine } from "../base/machine-load.js"
 import type { LocalPlaceAnswer } from "./place-update.js"
@@ -185,9 +184,11 @@ export class Updates {
   }
 
   /** Makes the automatic update once the builder has loaded and the lifecycle is known; none without either. */
-  private startAutomatic(local: LocalUpdates): void {
+  private async startAutomatic(local: LocalUpdates): Promise<void> {
+    if (!this.lifecycle || this.auto) return
+    const { autoUpdateTiming, LocalAutoUpdates } = await import("./local-auto-updates.js")
     const lifecycle = this.lifecycle
-    if (!lifecycle || this.auto) return
+    if (!lifecycle || this.auto || this.stopped) return
     const idleSeconds = this.idleSeconds
     const auto = new LocalAutoUpdates({
       builder: local,
@@ -204,15 +205,20 @@ export class Updates {
     void auto.start().catch((error: Error) => hostWarn("updates", "the automatic update didn't start", { error: error.message }))
   }
 
-  /** A locally signed install reads where its last build got to and is ready to build the next. */
+  /**
+   * A locally signed install reads where its last build got to and is ready to build the next. Its builder loads here,
+   * on that install alone: every other host (a release's, a Linux or cloud machine's) never reads it.
+   */
   start(): void {
     const identity = this.environment.build.makoLocalSigningIdentity
     if (!this.environment.packaged || !onMac() || packagedDistribution(this.environment.appRoot) !== "local" || !identity) return
-    const local = new LocalUpdates(this.git, join(this.environment.dataRoot, "updates"), identity, () => this.installationChanged(), this.environment.build.makoBuild ?? null, this.writers ? { writers: this.writers } : {})
-    this.local = local
-    void local.load().then(() => {
+    void import("./local-updates.js").then(async ({ LocalUpdates }) => {
       if (this.stopped) return
-      this.startAutomatic(local)
+      const local = new LocalUpdates(this.git, join(this.environment.dataRoot, "updates"), identity, () => this.installationChanged(), this.environment.build.makoBuild ?? null, this.writers ? { writers: this.writers } : {})
+      this.local = local
+      await local.load()
+      if (this.stopped) return
+      void this.startAutomatic(local).catch((error: Error) => hostWarn("updates", "the automatic update didn't start", { error: error.message }))
       this.installationChanged()
       // Where the checkout stands, from what it last fetched; Settings › Maintenance fetches when it opens.
       void local.check({ fetch: false }).catch((error: Error) => hostWarn("updates", "the source checkout couldn't be read", { reason: error.message }))
@@ -276,7 +282,7 @@ export class Updates {
     this.fetchNextBuilds()
     const waiting = this.prefetched?.done
     if (waiting) await Promise.race([waiting, new Promise((resolve) => setTimeout(resolve, PREFETCH_WAIT_MS).unref())])
-    if (this.local) return prepareLocalInstall(await this.local.prepared(), join(this.environment.dataRoot, "updates/install-result.json"))
+    if (this.local) return (await import("./local-update-install.js")).prepareLocalInstall(await this.local.prepared(), join(this.environment.dataRoot, "updates/install-result.json"))
     if (this.state().status !== "ready") throw new Error("The downloaded update is no longer available.")
     const linux = this.linux
     // The swap is made before the host leaves, so one that can't be made fails the install and the host stays; a
