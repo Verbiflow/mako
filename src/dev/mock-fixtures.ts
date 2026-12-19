@@ -308,7 +308,8 @@ export function mockMcpListChange(servers: McpServerRecord[], change: McpListCha
     ...(server.transport === "stdio" ? { command: server.command, args: server.args, envNames: server.secrets, headerNames: [] } : { url: server.url, envNames: [], headerNames: server.secrets }),
     ...(server.secrets.length && { missing: server.secrets }),
     portable: true,
-    origins: [{ provider: "mako", account: "mako", scope: "user", provenance: "~/.mako/mcp-servers.json", enabled: server.enabled }],
+    // The mock answers as a signed-in device: a server added here goes to the account, and its removal reaches every device.
+    origins: [{ provider: "mako", account: "mako", scope: "user", provenance: "~/.mako/mcp-servers.json", enabled: server.enabled, everyDevice: true }],
   }
   return [...servers.filter((each) => !listed(each, change.replaces ?? server.name)), record].sort((left, right) => left.name.localeCompare(right.name))
 }

@@ -151,6 +151,9 @@ away. The areas wired so far:
 | `thread-list` | The account's list of Threads | Each event heard (no line); each gap in the stream, which reads the list whole again. |
 | `history-inventory` | Older Threads listed in the account | Each publication of this device's history inventory: rows, sent, withdrawn, held, missing (each missing row waits for its reading copy), revision. A refusal fails with its error; a gateway without the route holds. |
 | `thread-index` | This Mac's Threads in the account | Each batch sent to the account's Thread index: sent, refused, withdrawn, held, threads. Its line in Diagnostics reads "In the account: X of Y Threads, Z waiting" (`said`). Held while signed out or before the account's service has the index. |
+| `rules-sync` | Your rules and lessons | Each look: why it ran, what it sent, took and adopted, the folders that stay here, edits pending; held while signed out. |
+| `skills-sync` | Your skills | Each look: why it ran, and the skills it uploaded, wrote, removed and kept here. |
+| `mcp-sync` | Your MCP servers | Each look of Mako's list: what changed here and in the account, or the reason it stopped. The older list's retirement writes its own line. |
 
 An area added by its own work registers here the same way and adds a row to this table.
 

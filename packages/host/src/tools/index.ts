@@ -197,7 +197,7 @@ export function declareToolMethods(methods: MethodTable, { tools, control, works
     })
   )
 }
-export { accountMcpServers } from "./mcp-account.js"
+export { retireLegacyMcpServers, type LegacyMcpOutcome } from "./mcp-legacy.js"
 export { McpProxy } from "./mcp-proxy.js"
 export { SkillAccount } from "./skill-account.js"
 export { RulesAccount, accountRulesRoot } from "./rules-account.js"

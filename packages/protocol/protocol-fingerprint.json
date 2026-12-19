@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 43
     },
-    "sha256": "f164dc8605b43e947320e4cb99e6fc2fe15e9b1337a2565be720c3df09188855",
+    "sha256": "015fc53d2aeb53169ce95164d337cdad2a21ba5e14e8984bb73f614dba22c6ea",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -13,7 +13,7 @@
       "access-choices:AccessChoicesSchema": "038889624f4f5138",
       "access-choices:AccessChoosingSchema": "5926743918318891",
       "access-choices:AccessHarnessSchema": "9262f8e97b40b4cf",
-      "account-events:AccountEventSchema": "6092b90530427a15",
+      "account-events:AccountEventSchema": "872bd6d338c24b7b",
       "account-events:AccountPlaceSchema": "2e84df9a8dad5a89",
       "account-home:AccountHomeAnswerSchema": "6187c04de9673f35",
       "account-home:AccountHomeFilesSchema": "b840addad15d8a0a",
@@ -1066,7 +1066,12 @@
       "wake:WakeMediumSchema": "b4ebf49c01dad4a1",
       "wake:WakeSendAnswerSchema": "e147887a7baf014e"
     },
-    "compatibleChanges": []
+    "compatibleChanges": [
+      {
+        "sha256": "11ee64f0a3805395954f6aae7d2e7fc66a4c0ace4a5f74185f1c0731e921d1a1",
+        "reason": "rules-changed and skills-changed are new account event types: a build before them passes over an event of a type it doesn't know, never refuses it (test-cloud-account.ts, 'an unknown kind is passed over, never refused'), and keeps its ten-minute looks"
+      }
+    ]
   },
   "public-api": {
     "versions": {
