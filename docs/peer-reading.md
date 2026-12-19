@@ -800,9 +800,23 @@ either step must finish when it returns. Earlier versions can still publish quie
 rows. The optional desktop HTTP resource at `/v1/sessions/history/desktop` and a capability
 header on the heads response leave the runtime link and older readers unchanged.
 
+After a restart the owner has no record of what it sent last. While some of its Sessions
+are still under review, it adds to what the account holds and withdraws nothing, because the
+inventory leaves those Sessions out. The heads response says whether the account's last
+inventory from this device finished (`mako-history-complete`). If it didn't, the owner
+replaces it whole. Each publication is one line in the `history-inventory` sync area
+(`docs/tracing.md`), with rows sent, held, missing and any error. Before this, a restarted
+owner with Sessions under review published nothing and logged nothing.
+
 A journal row names the active harness record. A standalone native row names that record
 directly. Both read the display entries drawn from the backed record. Only those entries
-are available, so a journal can have additional local content. Originals support restoration
+are available, so a journal can have additional local content. A Mako Thread whose
+harness has removed its own file (harnesses clean up old Sessions) is copied from its
+journal instead (`packages/sessions/src/journal-copies.ts`): the journal's base, then
+its blocks after the base, with any text streamed into each, masked like every copy.
+That copy goes only through the history lane, never to originals, so it can't be restored
+or resumed. Older Mako Threads are in the history lane too: from their harness file while
+it exists, then from the journal. Originals support restoration
 and have a separate upload policy. The short-lived copies described above keep their own
 consent and expiry.
 
@@ -829,7 +843,11 @@ a path from another device never selects a folder. Use **All projects** for copi
 a repository key. The owner can be asleep. The reader needs an account connection.
 
 For a plain text search of at least two characters, Search also looks through older
-copies from this device. The project's **Older Cloud copies** button pages through
+copies from this device, then through other devices' older Threads in the account's
+Thread index (see below). Each match from another device resolves to the exact saved
+copy the account holds before it is listed. Its row shows the device and where the words
+matched. Opening it, paging back and mentioning it work the same way as for this
+device's own copies. Its device can be off. The project's **Older Cloud copies** button pages through
 the same local index, five at a time. A project match needs the exact local folder.
 The Cloud history filter searches that index twenty at a time and filters the
 account pages already open. Matching labels include the Thread name, project,
@@ -851,6 +869,12 @@ to execute. **Open local Thread** checks the saved head again and requires an ex
 local placement for the same Session. The normal local reader and resume path must
 restore any required records before a follow-up can run. Display text cannot start
 a replacement Thread, resume a harness or authorize a move.
+The desktop keeps what it reads in `history-reads/<account digest>` in its data folder. A
+Thread opened again reads only the chunks that changed. A newer version drops the
+chunks that only the older one used. A copy is dropped once nobody has opened it for the
+sync window, or earlier if it falls outside the 8 most recent or the 64 MB total
+(`CopyReaderOptions.keptFor`). Each open still asks the account for the current head first.
+The kept chunks only spare a second download of the same bytes.
 While Search stays open, the window keeps up to six message views. Returning to a view
 checks its exact account entry again without reading record chunks if it is unchanged.
 Closing Search discards the views. A changed placement, removed device or gap in account
@@ -883,6 +907,41 @@ rechecks the caller and saved Session around the read. Its `saved` callback uses
 `DesktopHistory.reference`. Concurrent reads of the same head share a bounded
 slice. Turns, read and search describe that slice only. Export and payload are unavailable.
 
+A mention of another device's copy carries the same exact reference. Each use checks it
+against the account's current item and its parents again. A forged reference, or one whose
+Session has since moved, reads nothing.
+
+### The account's Thread index
+
+Each desktop publishes one row per Thread it owns, at any age, to the account's Thread index
+(`@mako/protocol/thread-index`, `CloudThreadIndex`). A row holds the title, project key, harness,
+parent, created and last-activity times, hot or cold, and up to 16 Session coordinates. Its
+words come from up to three of the Thread's journals: its last 20 prompts and the final reply
+to each. They are read in a worker, newest first, and capped at 8,000 characters. Each text is
+masked whole before it is cut (`maskWritten`, `scrubSecrets`, then `redactSharedText`), so a
+secret that straddles the cut still matches its pattern. Nothing else in a journal is sent.
+The index stores no tool output, file contents or paths.
+
+Rows go from the same full report as the history inventory: this owner's Threads only, never
+one under review. A changed Thread is re-sent, newest first, 100 every five seconds in writes
+of 25. `thread-index-sent-v1.json` remembers what the account took, so after a restart only
+changes go. A Thread missing from two whole reports in a row is withdrawn. An empty report
+withdraws nothing. The account refuses a row when another device holds a newer one for
+that Thread. The publisher remembers the refusal and doesn't send that row again until the
+Thread changes.
+
+Each batch is one line in the `thread-index` sync area. Diagnostics › Sync reads "In the
+account: X of Y Threads, Z waiting". Signed out, or while the account's service has no index
+yet, the area is held and says so.
+
+`mako:thread-index-search` reads a page for the desk. It takes words, a project key, a
+device, a parent or a time, and follows the `next` cursor. Results are newest first and
+include each match's snippet. Words match whole words and prefixes. A page is read only
+from the reader's own account. An agent can't search the index: it reads another Thread
+only through an exact grant in its messages (`thread_history`).
+
 Run `npx tsx scripts/test-desktop-cloud-history.ts` and `npx tsx scripts/test-archive-history.ts`
-for desktop authorization and paging, `npm run test:thread-references` and
+for desktop authorization and paging, `npx tsx scripts/test-cloud-thread-index.ts` for the index,
+`node packages/sessions/test/journal-copies.mjs` and `node packages/sessions/test/history-reads.mjs`
+for journal copies and the kept reads, `npm run test:thread-references` and
 `npm run test:thread-history` for mentions, and `npm run test:account-threads-ui` for the mock desk.
