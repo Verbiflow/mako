@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { AccountEventSchema } from "@mako/protocol/account-events"
 import { type AccountRules, type AccountRulesAnswer } from "@mako/protocol/account-rules"
 import { applyPreferenceWrites } from "@mako/protocol/preferences"
+import { SyncAreas } from "@mako/host/base/sync-areas"
 import { MemorySchema } from "@mako/host/contracts/memory"
 import { recallAnswer } from "@mako/host/contracts/memory-recall"
 import { Apexes } from "@mako/host/conversations/apexes"
@@ -15,7 +16,8 @@ import { RulesProjects } from "@mako/host/tools/rules-projects"
  * How the person's rules and lessons reach their other devices, beyond `test-rules-account.ts`: lessons saved before
  * rules followed the account are taken into it and recall again; a project folder of several repositories syncs by
  * one of them; a write reaches another device on the account's word; a look reads each repository's config only when
- * it changed and confirms only the folders it used; and one Windows folder spelled two ways is one folder.
+ * it changed and confirms only the folders it used; one Windows folder spelled two ways is one folder; and each look
+ * says where it stands in Settings › Diagnostics.
  * Scratch folders, a stand-in for the account.
  */
 const root = await mkdtemp(join(tmpdir(), "mako-rules-sync-"))
@@ -118,6 +120,34 @@ try {
     }).follow()
     assert.deepEqual(other.personLayers(folder).memories, [])
     console.log("ok  on a device that followed more than one account, the older file stays where it is")
+
+    // A device whose agreement is new still reads the account before taking anything in: a lesson or folder rules
+    // another device removed from the account since stay removed, though nothing on this device recorded it.
+    const fresh = join(root, "fresh")
+    const repo = join(root, "fresh-repo")
+    await repository(repo, "https://github.com/acme/notes")
+    await mkdir(fresh, { recursive: true })
+    await writeFile(join(fresh, "rule-layers.json"), JSON.stringify({
+      version: 1,
+      folders: { [repo]: { you: "Mine for this repository.", shared: "Removed for everyone." } },
+      memories: [lesson("gone-elsewhere", "Another device forgot this one."), lesson("still-here", "Nobody forgot this one.")],
+    }))
+    const elsewhere = account()
+    await elsewhere.store.write({
+      "memory:gone-elsewhere": { value: null, at: 3_000, op: "elsewhere-1" },
+      "shared:github.com/acme/notes": { value: null, at: 3_000, op: "elsewhere-2" },
+    })
+    const newer = apexes(fresh)
+    await new RulesAccount({
+      scope: () => scope, store: elsewhere.store,
+      rules: { read: () => newer.personRulesFile(), change: (change) => newer.changePersonRules(change), folders: () => [folder, repo] },
+      projectOf: new RulesProjects().projectOf, file: join(fresh, "rules-account.json"), legacy: join(fresh, "rule-layers.json"),
+    }).follow()
+    assert.deepEqual(newer.personLayers(folder).memories.map((memory) => memory.id), ["still-here"], "a lesson the account removed isn't taken back from the old file")
+    assert.equal(newer.personRulesFile()?.folders[repo]?.shared, undefined, "nor folder rules it removed")
+    assert.equal(newer.personLayers(repo).youFolder, "Mine for this repository.", "while the person's own, still unsettled, come in")
+    assert.equal(elsewhere.rules()["memory:gone-elsewhere"]?.value, null, "and the account's removal stands")
+    console.log("ok  a removal the account holds keeps the older file from bringing a lesson or folder rules back")
   }
 
   // ── A project folder of several repositories, and the account's word ──
@@ -145,6 +175,30 @@ try {
     await repository(join(mac.folder, "aardvark"), "https://github.com/acme/aardvark")
     assert.equal(await mac.projects.projectOf(mac.folder, "github.com/acme/api/.."), "github.com/acme/api/..", "a repository added later doesn't move the folder's rules")
     await rm(join(mac.folder, "aardvark"), { recursive: true })
+
+    // Only a folder Mako would open elsewhere as one project of several repositories is one.
+    const home = join(root, "someone")
+    const inHome = new RulesProjects({ home })
+    for (const [name, remote] of [["dotfiles", "https://github.com/someone/dotfiles"], ["blog", "https://github.com/someone/blog"], ["api", "https://github.com/acme/api"]] as const)
+      await repository(join(home, name), remote)
+    assert.equal(await inHome.projectOf(home), undefined, "the home folder, however many clones it holds, is no project")
+    assert.equal(await inHome.projectOf(join(root, "mac", "project")), undefined, "nor a folder outside the home folder")
+    const code = join(home, "code")
+    for (let index = 0; index < 13; index++) await repository(join(code, `clone-${index}`), `https://github.com/someone/clone-${index}`)
+    assert.equal(await inHome.projectOf(code), undefined, "a folder of more than twelve clones is a folder of projects")
+    await repository(join(home, "single", "app"), "https://github.com/acme/app")
+    assert.equal(await inHome.projectOf(join(home, "single")), undefined, "a folder around one repository isn't a project of several")
+    await repository(join(home, "mixed", "app"), "https://github.com/acme/app")
+    await repository(join(home, "mixed", "private"), "https://git.example.com/acme/private")
+    assert.equal(await inHome.projectOf(join(home, "mixed")), undefined, "one holding a repository not on GitHub can't be opened elsewhere, so isn't one")
+    // Two devices whose folders list the same repositories under other names, in another order, name it the same.
+    await repository(join(home, "first", "b-web"), "https://github.com/acme/web")
+    await repository(join(home, "first", "a-api"), "https://github.com/acme/api")
+    await repository(join(home, "second", "z-api"), "https://github.com/acme/api")
+    await repository(join(home, "second", "y-web"), "https://github.com/acme/web")
+    assert.equal(await inHome.projectOf(join(home, "first")), "github.com/acme/api/..")
+    assert.equal(await inHome.projectOf(join(home, "second")), "github.com/acme/api/..", "named by the least repository, not the folder's order or names")
+    console.log("ok  only a folder Mako opens as one project of two to twelve GitHub repositories, inside the home folder, is one")
 
     // The other device hears the account's word and looks then, without waiting for its ten-minute look.
     const heard: number[] = []
@@ -178,6 +232,7 @@ try {
     await follow.follow()
     assert.deepEqual(follow.staying(), [folder])
     await repository(join(folder, "app"), "https://github.com/acme/app")
+    await repository(join(folder, "site"), "https://github.com/acme/site")
     await follow.follow()
     assert.deepEqual(file.memories.map((memory) => MemorySchema.parse(memory).id), ["early"], "the lesson stays with its folder, never detached")
     assert.equal(file.detached, undefined)
@@ -243,6 +298,32 @@ try {
     assert.deepEqual(asked, [spellings[0]], "asked once for the folder, however it's spelled")
     assert.deepEqual(Object.keys(JSON.parse(await readFile(path, "utf8")).projects), [spellings[0]], "bound once")
     console.log("ok  a Windows folder spelled in two cases or with \\\\?\\ is one folder")
+  }
+
+  // ── Each look reports where the rules stand, as Settings › Diagnostics reads it ──
+  {
+    const areas = new SyncAreas()
+    const stop = areas.follow()
+    const shared = account()
+    let reachable = false
+    const file: PersonRules = { folders: {}, memories: [] }
+    const follow = new RulesAccount({
+      store: { read: async () => (reachable ? shared.store.read() : Promise.reject(new Error("offline"))), write: shared.store.write },
+      rules: { read: () => structuredClone(file), change: (change) => void change(file), folders: () => [] },
+      projectOf: async () => undefined,
+      file: join(root, "areas", "rules-account.json"),
+    })
+    const rules = () => areas.readings().areas.find((area) => area.area === "rules-sync")
+    await follow.follow("event")
+    assert.equal(rules()?.state, "failing")
+    assert.equal(rules()?.failing?.reason, "account-unreachable", "a look that can't reach the account says so by its reason")
+    reachable = true
+    await follow.follow("poll")
+    assert.equal(rules()?.state, "ok", "the next look that reaches it clears the failure")
+    assert.equal(rules()?.label, "Your rules and lessons")
+    assert.equal(rules()?.facts?.why, "poll")
+    stop()
+    console.log("ok  each rules look says where the rules stand, and why it failed, in Settings › Diagnostics")
   }
 } finally {
   await rm(root, { recursive: true, force: true })
