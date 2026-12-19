@@ -3119,7 +3119,11 @@ memory, its open files and the processes under it (`--runtime helper` runs it
 under Electron's Helper as a Mac does; `--program` an installed `mako-host`).
 A preload records it (`scripts/lib/host-start-recorder.mjs`), so the host runs
 as built. `check:host-headless`, in the PR gate, holds that start to its
-budgets: the JavaScript read once it settles, its start, its idle timers,
+budgets: what one change added to the JavaScript read once it settles (150 KB
+fails; `scripts/lib/start-growth.mjs` reads the start before the change from
+the imports this start followed and the changed files' old source, so a lazy
+import made static or a package's index imported for one helper shows, and
+small features piling up never do), its start, its idle timers,
 which come only from `HostJobs` and the loop's watch while a job runs (a timer
 of its own that fires again and again is a poll outside them), how long its
 named work stays open while idle (`WORKING_S`), the file
