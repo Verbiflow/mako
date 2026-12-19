@@ -2066,6 +2066,25 @@ export class SessionCatalog {
     return createHash("sha256").update(JSON.stringify([inventory.enrollment, inventory.originals, inventory.copies, harness, nativeId])).digest("hex")
   }
 
+  /**
+   * What a lasting reason to keep a Session is read from (`ColdOutcome.stamp`): the backup owner, what the account
+   * holds of it and what this store captured, its listing and its activity, as the quiet line (`beforeMs`) reads it.
+   */
+  private coldStamp(session: HeldQuery, refs: readonly ThreadRef[], store: RecordStore): string {
+    const { harness, nativeId, beforeMs } = session
+    const quiet = (updatedAt: string | undefined) => !!beforeMs && Date.parse(updatedAt ?? "") < beforeMs
+    const listing = store.listing(harness, nativeId)
+    const listed = listing === null ? undefined : ThreadRefSchema.safeParse(JSON.parse(listing)).data
+    const head = store.captureHead(harness, nativeId)
+    return createHash("sha256").update(JSON.stringify([
+      this.coldOwner(session), store.coldMark(harness, nativeId) !== null, store.pendingCold(harness, nativeId) || store.restoringCold(harness, nativeId),
+      this.originals ? store.pushedCapture(this.originals.uploads.remote, harness, nativeId) : null,
+      head.capture, !!beforeMs && head.at >= beforeMs, store.heldStamp(harness, nativeId), listing, quiet(listed?.updatedAt),
+      this.retired.has(`${harness}\n${nativeId}`), this.undiscovered.has(harness), this.readingCopies?.verification(harness, nativeId)?.base ?? null,
+      refs.map(ref => [ref.path, ref.updatedAt ?? null, !!ref.active, !!ref.locked, quiet(ref.updatedAt)]),
+    ])).digest("hex").slice(0, 32)
+  }
+
   private async coldOne(session: HeldQuery, evict: boolean, refs: readonly ThreadRef[]): Promise<ColdOutcome> {
     const { harness, nativeId, beforeMs } = session
     const kept = (why: string, bytes = 0): ColdOutcome => ({ harness, nativeId, state: "kept", bytes, why })
@@ -2074,15 +2093,19 @@ export class SessionCatalog {
     const originals = this.originals
     if (!store || !capture || !this.recordReads || this.readOnly || this.stopped) return kept("Mako keeps no records here.")
     if (!store.capturesFound()) return kept("Mako is still indexing its records here.")
+    // A Session kept for a lasting reason is looked at again only once what that reason was read from changes.
+    const stamp = this.coldStamp(session, refs, store)
+    if (!evict && session.known === stamp) return { harness, nativeId, state: "kept", bytes: 0, stamp, unchanged: true }
+    const lasting = (why: string, bytes = 0): ColdOutcome => ({ ...kept(why, bytes), stamp })
     const owner = this.coldOwner(session)
-    if (!owner || !originals) return kept("This Session has no confirmed backup owner here.")
+    if (!owner || !originals) return lasting("This Session has no confirmed backup owner here.")
     const mark = store.coldMark(harness, nativeId)
-    if (mark?.stub && mark.stub.owner !== owner) return kept("The recovery owner changed.")
+    if (mark?.stub && mark.stub.owner !== owner) return lasting("The recovery owner changed.")
     if (mark) return { harness, nativeId, state: "cold", bytes: mark.bytes }
     if (store.pendingCold(harness, nativeId) || store.restoringCold(harness, nativeId)) return kept("A previous cleanup could not be confirmed.")
     const key = `${harness}\n${nativeId}`
     const pushedHead = store.pushedCapture(originals.uploads.remote, harness, nativeId)
-    if (!pushedHead && !this.retired.has(key)) return kept("Waiting for the account to hold its history.")
+    if (!pushedHead && !this.retired.has(key)) return lasting("Waiting for the account to hold its history.")
     const head = store.captureHead(harness, nativeId)
     const fingerprint = store.heldStamp(harness, nativeId)
     const listing = store.listing(harness, nativeId)
@@ -2090,22 +2113,22 @@ export class SessionCatalog {
     const ownerProvider = listed && this.ownerOf(listed.path)
     if (!fingerprint || !listing || !listed || listed.harness !== harness || listed.nativeId !== nativeId ||
         ownerProvider?.harness !== harness || !underHome(this.recordsHome, listed.path) || listed.copyOnly || !store.pathsOf(harness, nativeId).includes(listed.path))
-      return kept("Its records lack a recoverable listing.")
+      return lasting("Its records lack a recoverable listing.")
     const read = store.retiredAt(listed.path)
     if (!head.capture || (read ? read.stub.owner !== owner : pushedHead !== head.capture))
-      return kept("Waiting for the account to hold its history.", head.bytes)
+      return lasting("Waiting for the account to hold its history.", head.bytes)
     const [first, ...twins] = refs
     const provider = first && this.ownerOf(first.path)
     const quiet = (ref: ThreadRef) => !!beforeMs && !ref.active && !ref.locked && Date.parse(ref.updatedAt ?? "") < beforeMs
     if (!beforeMs || beforeMs > Date.now() || !quiet(listed) || !refs.every(quiet) || this.undiscovered.has(harness))
-      return kept("The session is active or its last activity is unknown.")
+      return lasting("The session is active or its last activity is unknown.")
     // Opening a retired Session pulled a fresh local capture. Let it stay warm for the same retention window.
-    if (read && (!head.at || head.at >= beforeMs)) return kept("This session was recently restored.", head.bytes)
+    if (read && (!head.at || head.at >= beforeMs)) return lasting("This session was recently restored.", head.bytes)
     if (first && (!provider || !provider.warmCold && provider.retireCold || !refs.every(ref => this.ownerOf(ref.path) === provider) || !refs.some(ref => ref.path === listed.path)))
-      return kept("The session has moved or is held by several stores.")
+      return lasting("The session has moved or is held by several stores.")
     const copies = this.readingCopies?.verification(harness, nativeId)
     if (!copies || copies.base !== this.syncScope?.inventory?.copies || copies.remote.id !== copies.base)
-      return kept("The reading copy has no confirmed destination.")
+      return lasting("The reading copy has no confirmed destination.")
     const writers = store.writers(harness, nativeId)
     const changes = store.pushState(originals.uploads.remote, harness, nativeId)?.changes
     const current = () => !this.stopped && this.originals === originals && this.coldOwner(session) === owner && copies.current() &&
@@ -2132,9 +2155,19 @@ export class SessionCatalog {
       this.coldPulls.size || this.historyUploads().busy)
     if (!available()) return kept("Other work takes priority.", head.bytes)
     const checking = () => available() && current()
+    // Each step's time, said with the eviction: which one held the daemon's loop is read from the log, not guessed.
+    const steps: Record<string, number> = {}
+    let stepAt = performance.now()
+    const step = (name: string) => {
+      const now = performance.now()
+      steps[name] = Math.round(now - stepAt)
+      stepAt = now
+    }
     const digest = await verifyCold(store, uploadRemote(originals.link), session, checking)
     if (read && read.stub.digest !== digest) return kept("The recovered history changed.")
+    step("verify")
     await checkReading(copies.remote, session, fingerprint, checking)
+    step("reading")
     if (!(await unchanged()) || !current()) return kept("The session changed.", head.bytes)
     const stub: RetiredSession = {
       harness, nativeId, capture: head.capture, fingerprint, paths: store.pathsOf(harness, nativeId),
@@ -2142,6 +2175,7 @@ export class SessionCatalog {
       stub: { listing, owner, digest, writers, native: !!provider?.retireCold || !!read?.stub.native },
     }
     if (!stub.paths.includes(listed.path) || !await store.prepareCold(stub, checking)) return kept("The session changed.", head.bytes)
+    step("prepare")
     const proven = () => current() && store.preparedCold(stub)
     if (!(await unchanged()) || !proven()) {
       await store.cancelCold(stub, read)
@@ -2155,11 +2189,17 @@ export class SessionCatalog {
         return kept("Its harness still needs the local records.", head.bytes)
       }
       provider.storeWritten?.()
+      step("harness")
     }
     if (!await store.evictCold(stub, current)) return kept("The session changed.", head.bytes)
+    step("evict")
     this.applyScope()
     this.recordRows = null
     this.orderedRefs = null
+    step("scope")
+    // The records went; what follows tidies and can wait a turn for the uploads and requests queued behind it.
+    await new Promise((resolve) => setImmediate(resolve))
+    stepAt = performance.now()
     if (!first) this.emit({ type: "updated", ref: { ...listed, locked: false, archived: true, cold: true } })
     if (provider?.retireCold) {
       for (const ref of refs) {
@@ -2172,6 +2212,8 @@ export class SessionCatalog {
     await this.dropViews(session, paths)
     await this.readingCopies?.drop(harness, nativeId)
     await this.recordReads?.drop(harness, nativeId)
+    step("tidy")
+    console.info("Session records: a cold session's records went to the account", JSON.stringify({ harness, nativeId, bytes: head.bytes, ms: steps }))
     return { harness, nativeId, state: "evicted", bytes: head.bytes }
   }
 

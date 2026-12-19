@@ -89,6 +89,7 @@ export { deviceNamed } from "./agent-places.js"
 import { MachineCloudFins } from "./machine-cloud-fins.js"
 export { ApiRunStarts, boundTreeOf, declareApiRunMethods, turnKey } from "./api-runs.js"
 export { RunLogs, RunLogStore, RUN_LOG_IDLE_MS, type RunLogPorts } from "./run-logs.js"
+export { JournalBackups } from "./journal-backups.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
 import { PlacedCheckouts } from "./placed-checkouts.js"
@@ -190,6 +191,7 @@ export { declareCloudControlPreviewMethods } from "./cloud-control-previews.js"
 export { threadHistoryTools, registerThreadHistoryTools, type ThreadHistoryTools } from "./thread-history.js"
 import type { ThreadHistoryTools } from "./thread-history.js"
 import { stagedWait } from "../base/live-steps.js"
+import { restoreBeforeUse } from "./journal-backups.js"
 export { Agents } from "./agents.js"
 export type { AccountApex } from "./apex-mail.js"
 export { AgentAnswerSchema, declareAgentMethods, registerAgentTools } from "./agent-tools.js"
@@ -1161,6 +1163,8 @@ export interface ConversationMethodsDeps {
   slotFolders?: SlotFolders
   /** On a person's device: a Thread arriving from another of the account's devices (`DeviceArrivals`). */
   deviceArrivals?: DeviceArrivals
+  /** Brings back a conversation's journal from the account's backup when its file is gone; true once it's on disk (`JournalBackups.restore`). */
+  journalRestore?(id: string): Promise<boolean>
 }
 
 const FINS_UNAVAILABLE: AgentRefused = { refused: "unavailable", why: "Fins need the Thread store, which didn't open on this host." }
@@ -1169,6 +1173,7 @@ const FINS_UNAVAILABLE: AgentRefused = { refused: "unavailable", why: "Fins need
 export function declareConversationMethods(methods: MethodTable, deps: ConversationMethodsDeps): void {
   const { conversations, profiles, threads, workspaces, movers, lifecycle, telemetry, files, emit } = deps
   const { live, runs, native, continuation, history } = conversations
+  const restored = restoreBeforeUse(live, deps.journalRestore)
   declareTranscriptMethods(methods, { snapshot: (id) => live.historySnapshot(id), openThread: (path) => threads.catalog.open(path), label: (harness) => conversations.harnessLabel(harness) })
   const { worktrees, environments } = workspaces
   const worktreeMove = () => {
@@ -1456,6 +1461,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:remote-fin", noRemoteFin)
   methods.handle("mako:live-fin", localFin)
   methods.handle("mako:live-snapshot", (id: string) => readPeerHistory(deps.peerHistory, id, async published => {
+    await restored(id)
     const snapshot = await live.refreshedSnapshot(id)
     if (!snapshot || !published) return snapshot
     return publishedWork(hostHistoryPaging() ? history.capture(snapshot) : snapshot, published)
@@ -1473,8 +1479,10 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   )
   // A window showing the Thread asks once its turn settles; one turn is asked about once, whoever asks.
   methods.handle("mako:live-suggest", (id: string) => conversations.suggestions?.ask(id) ?? null)
-  methods.handle("mako:live-read", (id: string, request: LiveHistoryRead) => {
+  methods.handle("mako:live-read", async (id: string, request: LiveHistoryRead) => {
     const input = LiveHistoryReadSchema.parse(request)
+    const restoring = restored(id)
+    if (restoring) await restoring
     return readPeerChunk(deps.peerHistory, id, input, (published, grant, scope) =>
       history.read(id, input, () => live.windowSnapshot(id), (passive) => live.coldView(id, { passive }),
         (view, known) => artifacts.offer(id, view, known), published, grant, scope))
@@ -1482,6 +1490,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-state", (id: string) => live.session(id) ?? null)
   methods.handle("mako:live-continue", async (id: string, bindingId: string,
     requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings) => {
+    const restoring = restored(id)
+    if (restoring) await restoring
     const snapshot = live.snapshot(id)
     const binding = snapshot?.control?.bindings.find((item) => item.id === bindingId)
     if (!snapshot || !binding) throw new Error("The selected native session is unavailable")
@@ -1499,6 +1509,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   // `options.actor`: Mako's own words a move carries (a wait the move ended), drawn and read as Mako's, never the
   // person's. A host that answers `mako:move-ready` with `promptActor` takes it; the device sends none to one that doesn't.
   methods.handle("mako:live-prompt", async (id: string, requestId: string, text: string, attachments?: PromptAttachment[], tuning?: SessionSettings, options?: "queue" | { actor?: { kind: "service"; name: "turn-wait" } }, carried?: { displayText?: string; hold?: "stop" | { at: number; after: string; since?: number } }) => {
+    const restoring = restored(id)
+    if (restoring) await restoring
     const session = live.session(id)
     if (!session) throw new Error("This conversation is no longer available")
     if (options === "queue") throw new Error(copyRefusals.returned)

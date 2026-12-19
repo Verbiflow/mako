@@ -2005,6 +2005,12 @@ export class LiveConversations {
     return answers
   }
 
+  /** A journal restored from the account's backup, listed now (`LiveRecords.adopt`) so it reads as any saved one. */
+  adoptRestored(id: string): void {
+    const facts = this.records.adopt(id)
+    if (facts) this.threads.registerJournals([facts])
+  }
+
   /** Saved conversations this host couldn't open as it started; their journals are kept. */
   unopened(): readonly UnopenedConversation[] {
     return this.records.unopened

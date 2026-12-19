@@ -46,7 +46,7 @@ import type { ExternalThreadActivity } from "@mako/host/contracts/host-events-bo
 import type { CheckoutHead } from "@mako/host/contracts/checkout-heads"
 import { projectFolderOf, worktreeIn } from "@mako/host/contracts/worktree-paths"
 import { WorktreeOrigins } from "@mako/host/threads/worktree-origins"
-import { SessionUploadLooks, SessionUploads, sessionTitles, syncStatusOf, uploadScope, UPLOAD_BATTERY_FLOOR, type UploadLinks } from "@mako/host/conversations/session-uploads"
+import { SessionUploadLooks, SessionUploads, sessionTitles, syncStatusOf, uploadScope, UPLOAD_BATTERY_FLOOR, WITHHELD, type UploadLinks, type Withheld } from "@mako/host/conversations/session-uploads"
 import { describeSending } from "@mako/host/contracts/sync-status"
 import { followHostLog } from "@mako/host/base/host-log"
 import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
@@ -1607,6 +1607,16 @@ test("a device's Sessions go up at work first, then each Thread whole, the most 
   assert.equal(uploadScope(rows, plugged, pathOf, NOW).history, "on")
   assert.equal(uploadScope(rows, { onBattery: true, percent: 90, lowPower: false }, pathOf, NOW).history, "paused")
   assert.equal(uploadScope(rows, { ...plugged, lowPower: true }, pathOf, NOW).history, "paused")
+  // With the account's inventory, each Session it doesn't own here is held back and said with why; a Fin of a Thread
+  // older than every tier is said too, as the Codex reviewers a Thread with no recorded owner ran were.
+  const withheld: Withheld = new Map()
+  const owned = uploadScope(rows, plugged, pathOf, NOW, new Map([[uuid(150), [{ harness: "codex", nativeId: "guardian-1" }]]]), undefined,
+    { natives: new Map([["codex\nn-1", rows[0].session], ["codex\nn-6", uuid(999)]]), copies: "copies", originals: "originals", unlisted: [] }, withheld)
+  assert.deepEqual(owned.sessions.map((each) => each.nativeId), ["n-1"])
+  assert.equal(withheld.has("codex\nn-6"), false, "one another Session owns goes with that one")
+  assert.equal(withheld.get("codex\nn-2")?.why, WITHHELD.unowned)
+  assert.deepEqual(withheld.get("codex\nguardian-1"), { thread: uuid(150), why: WITHHELD.fin })
+  assert.equal(withheld.has("codex\nn-1"), false, "an owned Session is never said as held back")
 
   const said: string[] = []
   let links: UploadLinks = { state: "off", reason: "no-cloud" }

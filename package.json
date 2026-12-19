@@ -242,7 +242,7 @@
     "test:cloud-archive-ui": "node scripts/test-cloud-archive-ui.mjs",
     "test:cloud-history": "tsx scripts/test-archive-history.ts && tsx scripts/test-desktop-cloud-history.ts && tsx scripts/test-cloud-thread-index.ts",
     "test:telemetry": "tsx scripts/test-telemetry.ts",
-    "test:host": "tsx scripts/test-host.ts && tsx scripts/test-device-cli.ts && tsx scripts/test-repeated-calls.ts && tsx scripts/test-tls-groups.ts && tsx scripts/test-heap-watch.ts && tsx scripts/test-reader-history.ts && tsx scripts/test-storage.ts && tsx scripts/test-storage-reclaim.ts && tsx scripts/test-cold-records.ts && tsx scripts/test-cold-journal.ts",
+    "test:host": "tsx scripts/test-host.ts && tsx scripts/test-device-cli.ts && tsx scripts/test-repeated-calls.ts && tsx scripts/test-tls-groups.ts && tsx scripts/test-heap-watch.ts && tsx scripts/test-reader-history.ts && tsx scripts/test-storage.ts && tsx scripts/test-storage-reclaim.ts && tsx scripts/test-cold-records.ts && tsx scripts/test-cold-journal.ts && tsx scripts/test-journal-backup.ts",
     "test:host-linux": "npm run build:control-runtime && node scripts/test-host-linux.mjs",
     "test:memory-kills": "tsx scripts/test-memory-kills.ts",
     "test:memory-kills-linux": "tsgo -b packages/host && node scripts/test-memory-kills-linux.mjs",
