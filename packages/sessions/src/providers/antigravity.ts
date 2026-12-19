@@ -1,3 +1,4 @@
+import { BinaryReader, WireType } from "@bufbuild/protobuf"
 import { existsSync, lstatSync, readdirSync } from "node:fs"
 import { readdir, readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -6,7 +7,6 @@ import { onWindows } from "../platform.js"
 import { fileURLToPath } from "node:url"
 import { z } from "zod"
 import { withoutMakoFraming, type Entry, type ThreadRef } from "../format.js"
-import { WIRE, WireReader } from "../proto-wire.js"
 import { isReplyEntry, type TurnUsage } from "../entries.js"
 import type { AttachmentContent, ToolDetail } from "../content.js"
 import { agyArtifact, agyCommandOutput, agyMcpName, agyPlanEntries, agyProxiedCall, AgySteps, agyStoredTokens, type ProtoFields } from "../harnesses/antigravity.js"
@@ -222,13 +222,13 @@ export function agyExecutorFailure(text: string): TranscriptEvent | undefined {
 function messageFields(bytes: Uint8Array): ProtoFields {
   const varints = new Map<number, number>()
   const delimited = new Map<number, Uint8Array[]>()
-  const reader = new WireReader(bytes)
+  const reader = new BinaryReader(bytes)
   while (reader.pos < reader.len) {
     const [number, type] = reader.tag()
-    if (type === WIRE.varint) {
-      const value = reader.uint64()
+    if (type === WireType.Varint) {
+      const value = Number(reader.uint64())
       if (!varints.has(number)) varints.set(number, value)
-    } else if (type === WIRE.delimited) {
+    } else if (type === WireType.LengthDelimited) {
       const value = reader.bytes()
       const values = delimited.get(number)
       if (values) values.push(value)

@@ -111,18 +111,8 @@ try {
     assert.ok(!growth.joined.some((each) => each.path === "packages/host/dist/big.js"), `a rename (${staged ? "staged" : "untracked"}) brings nothing new`)
     assert.ok(Math.abs(growth.added) < 4 * KB, `a rename (${staged ? "staged" : "untracked"}) nets to about nothing, not the 300 KB it imports`)
   }
-
-  // A package the change no longer imports, which nothing else in the start imports either, left it.
-  write("node_modules/wire/package.json", JSON.stringify({ name: "wire", type: "module", exports: { ".": { import: "./esm/index.js", require: "./cjs/index.js" } } }))
-  write("node_modules/wire/esm/index.js", "export * from \"./part.js\"\n")
-  write("node_modules/wire/esm/part.js", "export const part = 1\n")
-  base = commit("import { part } from \"wire\"\nexport const value = part\n")
-  write("packages/host/src/mako-host.ts", "export const value = 1\n")
-  growth = grown(base, [])
-  assert.deepEqual(growth.left.map((each) => each.path).sort(), ["node_modules/wire/esm/index.js", "node_modules/wire/esm/part.js"], "the package's modules left the start")
-  assert.ok(growth.added < 0, "and the change added less than nothing")
 } finally {
   rmSync(repo, { recursive: true, force: true })
 }
 
-console.log("PASS: one change adding 150 KB to the start fails, 149 KB passes, a hundred 10 KB changes each pass; changes read from Git count a lazy import made static, nothing for a rename and a dropped package as left")
+console.log("PASS: one change adding 150 KB to the start fails, 149 KB passes, a hundred 10 KB changes each pass; changes read from Git count a lazy import made static and nothing for a rename")

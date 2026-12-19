@@ -9,8 +9,7 @@ import { liveToolEntry } from "../packages/sessions/src/live-entries.ts"
 import { workDefault } from "@mako/host/contracts/harness-defaults"
 import { agyStepEntries, agyStoredCalls, AGY_STEP, AntigravityProvider, RecordStore, SessionCatalog } from "@mako/sessions"
 import { resolveSessionSettings } from "@mako/sessions/settings"
-import { BinaryReader, BinaryWriter, WireType } from "@bufbuild/protobuf"
-import { WIRE, WireReader } from "../packages/sessions/src/proto-wire.ts"
+import { BinaryWriter } from "@bufbuild/protobuf"
 import { claudeRuntime } from "@mako/host/harnesses/claude/runtime"
 import { OPENCODE_OLDEST } from "@mako/host/harnesses/opencode/version"
 import {
@@ -1137,54 +1136,5 @@ assert.throws(() => registry.register(runner), /already registered/)
 dispose()
 assert.equal(registry.get("fixture"), undefined)
 dispose()
-
-// Antigravity's stored steps are read by the sessions package's own wire reader, not @bufbuild/protobuf's: the two read
-// every message alike, fields, values, skips and errors, truncated ones included.
-{
-  assert.deepEqual(WIRE, { varint: WireType.Varint, bit64: WireType.Bit64, delimited: WireType.LengthDelimited, startGroup: WireType.StartGroup, endGroup: WireType.EndGroup, bit32: WireType.Bit32 })
-  type Reader = { pos: number; len: number; tag(): [number, number]; uint64(): number | bigint | string; bytes(): Uint8Array; skip(type: number, field: number): void }
-  const read = (reader: Reader) => {
-    const seen: unknown[] = []
-    try {
-      while (reader.pos < reader.len) {
-        const [field, type] = reader.tag()
-        if (type === WireType.Varint) seen.push([field, Number(reader.uint64())])
-        else if (type === WireType.LengthDelimited) seen.push([field, [...reader.bytes()]])
-        else {
-          reader.skip(type, field)
-          seen.push([field, type, reader.pos])
-        }
-      }
-    } catch (error) {
-      seen.push(`threw ${error instanceof Error ? error.message : String(error)}`)
-    }
-    return seen
-  }
-  let seed = 7
-  const random = (below: number) => (seed = (seed * 1103515245 + 12345) % 2 ** 31) % below
-  const varints = [0n, 1n, 127n, 128n, 300n, 2n ** 31n, 2n ** 32n - 1n, 2n ** 49n + 3n, 2n ** 53n + 1n, 2n ** 63n + 12345n, 2n ** 64n - 1n]
-  for (let message = 0; message < 400; message++) {
-    const writer = new BinaryWriter()
-    for (let field = 0; field < 1 + random(8); field++) {
-      const number = 1 + random(40)
-      switch (random(6)) {
-        case 0: writer.tag(number, WireType.Varint).uint64(varints[random(varints.length)]!.toString()); break
-        case 1: writer.tag(number, WireType.Varint).int32(-1 - random(1000)); break
-        case 2: writer.tag(number, WireType.LengthDelimited).bytes(Uint8Array.from({ length: random(300) }, () => random(256))); break
-        case 3: writer.tag(number, WireType.Bit32).fixed32(random(2 ** 31)); break
-        case 4: writer.tag(number, WireType.Bit64).fixed64(BigInt(random(2 ** 31)) * 7n); break
-        default: writer.tag(number, WireType.StartGroup).tag(number + 1, WireType.Varint).uint32(random(1000)).tag(number, WireType.EndGroup)
-      }
-    }
-    const bytes = writer.finish()
-    for (const cut of [bytes.length, random(bytes.length + 1)]) {
-      const view = bytes.subarray(0, cut)
-      assert.deepEqual(read(new WireReader(view)), read(new BinaryReader(view)), `message ${message}, cut at ${cut} of ${bytes.length}`)
-    }
-  }
-  const unended = new BinaryWriter().tag(3, WireType.StartGroup).tag(4, WireType.EndGroup).finish()
-  assert.deepEqual(read(new WireReader(unended)), read(new BinaryReader(unended)), "a group closed by another field's end tag fails alike")
-  assert.deepEqual(read(new WireReader(Uint8Array.of(0))), read(new BinaryReader(Uint8Array.of(0))), "field number 0 is refused alike")
-}
 
 console.log("Provider composition and native runner checks passed")
