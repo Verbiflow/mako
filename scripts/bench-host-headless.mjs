@@ -167,6 +167,7 @@ export async function benchHeadlessHost({ runtime = "node", program, runs = 5, s
     const idle = await snapshot("idle")
     const after = { cpu: await cpuSeconds(pid), switches: await contextSwitches(pid), threads: await threadTimes(pid) }
     const jobsAfter = await call("/health").then(({ body }) => JSON.parse(body))
+    const pathOf = (url) => url.replace(/^file:\/\//, "").replace(repo + "/", "")
     const result = {
       runtime,
       entry: entry.replace(repo + "/", ""),
@@ -174,7 +175,9 @@ export async function benchHeadlessHost({ runtime = "node", program, runs = 5, s
       platform: `${platform()}-${process.arch}`,
       start: { coldMs: starts[0], warmMs: warm, warmMedianMs: warm[Math.floor(warm.length / 2)], recordedMs: healthMs, coreReadyMs },
       modules: { health: moduleSummary(atHealth.modules, repo), settled: moduleSummary(settled.modules, repo) },
-      loaded: settled.modules.filter((module) => !module.url.startsWith("node:")).map(({ url, bytes, at }) => ({ path: url.replace(/^file:\/\//, "").replace(repo + "/", ""), bytes, at })),
+      loaded: settled.modules.filter((module) => !module.url.startsWith("node:")).map(({ url, bytes, at }) => ({ path: pathOf(url), bytes, at })),
+      // The imports the start followed, `[parent, specifier, module]` by the same paths (`start-growth.mjs` reads them).
+      imports: (settled.imports ?? []).map(([parent, specifier, url]) => [pathOf(parent), specifier, pathOf(url)]),
       domains: (info.domains ?? []).map(({ name, load, state }) => ({ name, load, state })),
       idle: {
         seconds: Math.round(idle.windowMs / 100) / 10,
