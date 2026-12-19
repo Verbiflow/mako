@@ -384,17 +384,17 @@ try {
     fins = false; open = [join(worktree, "app.ts")]
     assert.equal((await item())?.class, "keep", "an open file keeps it")
     open = []
-    account.unavailableWhy = "Cold Threads go to your Mako cloud on the cloud plan."
-    assert.equal(await item(), undefined, "without the cloud plan there's no cold tier to list")
+    account.unavailableWhy = "Saved worktrees fill their space on this Mac."
+    assert.equal(await item(), undefined, "with no room for checkpoints there's no cold tier to list")
     const offPlan = { id: `cold:${worktree}`, store: "cold" as const, path: worktree, label: "Cold work", bytes: null, class: "now" as const, reason: "" }
     assert.equal((await cold.reclaim([offPlan])).get(offPlan.id), account.unavailableWhy, "nor does anything go if asked")
     assert.equal(existsSync(join(worktree, "notes.md")), true)
     account.unavailableWhy = undefined
 
-    // The account doesn't confirm the bytes: nothing goes.
+    // The store doesn't confirm the bytes: nothing goes.
     account.lies = true
     const refused = await cold.reclaim([(await item())!])
-    assert.match(String(refused.get(`cold:${worktree}`)), /doesn't hold/)
+    assert.match(String(refused.get(`cold:${worktree}`)), /isn't held whole/)
     assert.equal(await readFile(join(worktree, "app.ts"), "utf8"), "export const app = 2\n", "the worktree stays as it was")
     account.lies = false
 
@@ -441,7 +441,7 @@ try {
     // A failed read back changes nothing and keeps the record.
     account.reads = false
     const failed = await service.restoreRetired(join(worktree, "src"))
-    assert.ok(failed?.kind === "failed" && /Mako cloud/.test(failed.why), JSON.stringify(failed))
+    assert.ok(failed?.kind === "failed" && /couldn't be brought back/.test(failed.why), JSON.stringify(failed))
     assert.equal(existsSync(join(worktree, "app.ts")), false, "nothing half made")
     assert.equal(world.store.retiredWorktrees().length, 1)
     // The failed read may have raced a writer. A readable HEAD alone mustn't spend the retirement record on retry.

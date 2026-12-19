@@ -14,6 +14,11 @@ type Repository = Pick<ThreadWorktree, "path" | "repoRoot">
 export interface ColdCapture {
   checkpoint: MoveCheckpoint
   file: string
+  /**
+   * The ignored entries the checkpoint leaves out, as Git lists them: installs, build output and caches the recipe or a
+   * build makes again, and files the main checkout or the repository already holds byte for byte.
+   */
+  leftOut: { entries: string[]; count: number }
   verify(): Promise<void>
 }
 
@@ -73,7 +78,7 @@ async function checkIgnored(path: string, entries: string[]) {
   for (const entry of entries) await visit(join(path, entry.replace(/\/$/, "")))
 }
 
-async function ignoredFiles(git: Git, { path, repoRoot }: Repository, held: HeldByRepository): Promise<string[]> {
+async function ignoredFiles(git: Git, { path, repoRoot }: Repository, held: HeldByRepository): Promise<{ own: string[]; leftOut: string[] }> {
   // A gitlink represents a commit, never the files in its working directory.
   // Git add also skips assume-unchanged and sparse entries. Keep those checkouts.
   for (const item of await listing(git, path, ["--stage", "-v"])) {
@@ -81,10 +86,12 @@ async function ignoredFiles(git: Git, { path, repoRoot }: Repository, held: Held
     if (item.startsWith("M ")) throw new MoveCheckpointError("conflicts", "Resolve the Git conflicts before retiring this checkout.")
     if (!item.startsWith("H ") || item.startsWith("H 160000 ")) throw changed()
   }
-  const entries = (await listing(git, path, ["--ignored", "--directory"])).filter(entry => !generatedEntry(entry))
+  const ignored = await listing(git, path, ["--ignored", "--directory"])
+  const entries = ignored.filter(entry => !generatedEntry(entry))
   await checkIgnored(path, entries)
   const own = await privateIgnored(path, repoRoot, entries, held)
-  return own.map(entry => ":(literal)" + entry.replace(/\/$/, ""))
+  const kept = new Set(own)
+  return { own: own.map(entry => ":(literal)" + entry.replace(/\/$/, "")), leftOut: ignored.filter(entry => !kept.has(entry)) }
 }
 
 /** One local bundle. Verification recomputes the ignored selection as well
@@ -92,12 +99,12 @@ async function ignoredFiles(git: Git, { path, repoRoot }: Repository, held: Held
 export async function captureColdRepository(git: Git, worktree: Repository, folder: string, held: HeldByRepository): Promise<ColdCapture> {
   try {
     const before = await identity(git, worktree)
-    const own = await ignoredFiles(git, worktree, held)
+    const { own, leftOut } = await ignoredFiles(git, worktree, held)
     const { checkpoint, file, trees } = await captureMoveCheckpoint(git, worktree.path, folder, MOVE_CHECKPOINT_MAX_BYTES, undefined, undefined, own)
     if (await identity(git, worktree) !== before) throw changed()
     Object.freeze(checkpoint)
     proofs.set(checkpoint, { trees, identity: before, ignored: own.join("\0") })
-    return { checkpoint, file, verify: () => verifyColdRepository(git, worktree, folder, held, checkpoint) }
+    return { checkpoint, file, leftOut: { entries: leftOut.slice(0, 200), count: leftOut.length }, verify: () => verifyColdRepository(git, worktree, folder, held, checkpoint) }
   } catch (error) {
     if (error instanceof MoveCheckpointError) throw error
     throw changed()
@@ -108,7 +115,7 @@ export async function verifyColdRepository(git: Git, worktree: Repository, folde
   try {
     const proof = proofs.get(checkpoint)
     if (!proof || await identity(git, worktree) !== proof.identity) throw changed()
-    const own = await ignoredFiles(git, worktree, held)
+    const { own } = await ignoredFiles(git, worktree, held)
     if (own.join("\0") !== proof.ignored) throw changed()
     const previous = { checkpoint, trees: proof.trees, verifyOnly: true }
     const result = await captureMoveCheckpoint(git, worktree.path, folder, MOVE_CHECKPOINT_MAX_BYTES, undefined, previous, own)
