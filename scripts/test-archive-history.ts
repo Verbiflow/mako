@@ -7,11 +7,14 @@ import { threadArchiveKey } from "@mako/host/contracts/thread-lifecycle"
 import { historyAccess } from "@mako/host/conversations/history-access"
 import { nativeConversation, ownedSessions, ReportWindow, type ReportSources } from "@mako/host/conversations/session-report"
 import { QuietSessions } from "@mako/host/conversations/quiet-sessions"
+import { SyncAreas, type SyncOutcome } from "@mako/host/base/sync-areas"
 import { SessionUploads, uploadScope } from "@mako/host/conversations/session-uploads"
 import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
 import { readArchive } from "@mako/host/usage/archive-reader"
 import { encodeChunkPack } from "@mako/protocol/records"
+import { JOURNAL_RECORDS } from "@mako/sessions/journal-records"
 import { HistoryWriteSchema, type ArchiveItem, type HistoryWrite } from "@mako/protocol/session-history"
+import { ReportedSessionSchema, type ReportedSession } from "@mako/protocol/thread-listing"
 
 const account = randomUUID()
 const device = randomUUID()
@@ -384,4 +387,137 @@ test("a working Fin never promotes its previous binding or one without a placed 
   assert.deepEqual(scope.sessions.map(row => row.nativeId), ["current"])
   assert.equal(scope.inventory?.history, "paused")
   assert.deepEqual(scope.inventory?.readings?.map(row => row.path), [earlier.readingPath])
+})
+
+test("a device under review publishes after a restart, adding to the account's inventory, and logs each publication", async () => {
+  // Every real device has native Sessions with no journal owner, so its publication stays under review. Before this
+  // was fixed, a restarted device that had published once never published again, and said nothing.
+  const row = (n: number) => ({ session: randomUUID(), thread: randomUUID(), conversation: randomUUID(), harness, nativeId: randomUUID(),
+    generation: 1, activityAt: new Date(Date.now() - SYNC_WINDOW_MS - n).toISOString(), kind: "journal" as const })
+  const rows = Array.from({ length: 40 }, (_, n) => row(n))
+  for (const complete of [true, false, undefined]) {
+    const writes: HistoryWrite[] = []
+    const lines: SyncOutcome[] = []
+    let revision = 7
+    const restarted = new QuietSessions(() => ({
+      accountId: () => account, deviceId: async () => device,
+      historyHeads: async () => ({ revision, held: [], desktop: true, ...complete !== undefined && { complete } }),
+      publishHistory: async page => {
+        writes.push(HistoryWriteSchema.parse(page))
+        return { revision: ++revision, held: page.rows.slice(1).map(r => r.session) }
+      },
+    }), async () => undefined, Date.now, undefined, { outcome: report => lines.push(report), stands: report => lines.push(report), heard: () => {}, op: () => ({ end: () => {} }) })
+    await restarted.update([], true, rows)
+    const sent = writes.flatMap(page => page.rows.map(r => r.session))
+    assert.deepEqual(new Set(sent), new Set(rows.map(r => r.session)), "every row reaches the account")
+    if (complete === false) {
+      assert.equal(writes[0]?.withdrawn, undefined, "a partial inventory is replaced whole")
+      assert.deepEqual(writes.map(page => [page.first, page.last]), [[true, false], [false, true]])
+    } else {
+      assert.ok(writes.every(page => page.withdrawn?.length === 0 && page.first && page.last), "nothing is withdrawn under review")
+      assert.equal(writes.length, 2)
+    }
+    const published = lines.find(line => line.op === "publish inventory" && line.outcome === "ok")
+    assert.ok(published?.fields, "each publication is a line")
+    assert.equal(published.fields.rows, 40)
+    assert.equal(published.fields.sent, 40)
+    assert.equal(published.fields.missing, 2, "the first row of each page wasn't held")
+    assert.equal(published.pending, 2, "and waits for its copy")
+    assert.equal(published.fields.held, 38)
+    assert.equal(published.fields.review, true)
+  }
+})
+
+test("a refused publication is a line with its error, and Diagnostics says the inventory fails", async () => {
+  const areas = new SyncAreas()
+  const stop = areas.follow()
+  try {
+    const failing = new QuietSessions(() => ({
+      accountId: () => account, deviceId: async () => device,
+      historyHeads: async () => ({ revision: 0, held: [], desktop: true }),
+      publishHistory: async () => { throw new Error("409 The history inventory changed") },
+    }), async () => undefined)
+    const row = { session: randomUUID(), thread: randomUUID(), conversation: randomUUID(), harness, nativeId: randomUUID(),
+      generation: 1, activityAt: new Date().toISOString(), kind: "journal" as const }
+    await assert.rejects(failing.update([], false, [row]))
+    const inventory = areas.readings().areas.find(area => area.area === "history-inventory")
+    assert.deepEqual([inventory?.state, inventory?.last?.op, inventory?.failing?.error], ["failing", "publish inventory", "409 The history inventory changed"])
+  } finally {
+    stop()
+  }
+})
+
+test("a journal-backed Session whose harness file is gone is read from its journal: a history copy only, never an original", () => {
+  const now = Date.now()
+  const at = (ago: number) => new Date(now - ago).toISOString()
+  const session = () => ({ session: randomUUID(), thread: randomUUID(), nativeId: randomUUID(), conversation: randomUUID() })
+  const listed = session()
+  const captured = session()
+  const kept = session()
+  const old = session()
+  const native = session()
+  const row = (s: ReturnType<typeof session>, extra: Partial<ReportedSession> = {}) => ReportedSessionSchema.parse({ ...s, harness, state: "idle", generation: 1,
+    createdAt: at(1000), activityAt: at(1000), ...extra })
+  const rows = [row(listed), row(captured, { capture: { path: "/fixture/captured.jsonl" } }), row(kept)]
+  const archive = [{ ...old, harness, generation: 1, kind: "journal" as const, activityAt: at(2 * SYNC_WINDOW_MS) },
+    { ...native, harness, generation: 1, kind: "native" as const, activityAt: at(2 * SYNC_WINDOW_MS) }]
+  const natives = new Map([listed, captured, kept, old, native].map(s => [`${harness}\n${s.nativeId}`, s.session]))
+  const journals = new Set<string>([listed, captured, old, native].map(s => s.conversation))
+  const scope = uploadScope(rows, { onBattery: false, lowPower: false, percent: undefined },
+    (_, id) => id === kept.nativeId ? "/fixture/kept.jsonl" : undefined, now, new Map(), undefined,
+    { natives, copies: "copies", originals: "originals", unlisted: [], archive,
+      journal: conversation => journals.has(conversation) ? `/fixture/journals/${conversation}.sqlite` : undefined })
+  assert.deepEqual(scope.sessions.map(s => s.path), ["/fixture/captured.jsonl", "/fixture/kept.jsonl"],
+    "a Session at work in the window sends originals only from a harness file")
+  assert.deepEqual(scope.inventory?.readings?.map(r => r.path), [`/fixture/journals/${listed.conversation}.sqlite`, `/fixture/journals/${old.conversation}.sqlite`],
+    "one in the window and one older than it are read from their journals; a captured or native-kind one never is")
+})
+
+test("a journal's backup in the originals is a record, never a Session: no inventory row, copy or read", async () => {
+  // The journal backups keep each closed journal in this device's originals under their own record name, keyed by the
+  // conversation. They stay in the originals' scope, but nothing lists, copies or reads them as Sessions.
+  const now = Date.now()
+  const at = (ago: number) => new Date(now - ago).toISOString()
+  const backup = { session: randomUUID(), thread: randomUUID(), conversation: randomUUID() }
+  const real = { session: randomUUID(), thread: randomUUID(), conversation: randomUUID(), nativeId: randomUUID() }
+  const backupKey = `${JOURNAL_RECORDS}\n${backup.conversation}`
+  const listed = [ReportedSessionSchema.parse({ ...backup, harness: JOURNAL_RECORDS, nativeId: backup.conversation, state: "idle", generation: 1,
+    createdAt: at(1000), activityAt: at(1000), capture: { path: "/fixture/backup" } })]
+  const archive = [
+    { ...backup, harness: JOURNAL_RECORDS, nativeId: backup.conversation, generation: 1, kind: "journal" as const, activityAt: at(2 * SYNC_WINDOW_MS) },
+    { ...real, harness, generation: 1, kind: "journal" as const, activityAt: at(2 * SYNC_WINDOW_MS) },
+  ]
+  const natives = new Map([[backupKey, backup.session], [`${harness}\n${real.nativeId}`, real.session]])
+  const scope = uploadScope(listed, { onBattery: false, lowPower: false, percent: undefined }, () => "/fixture/any", now,
+    new Map([[real.thread, [{ harness: JOURNAL_RECORDS, nativeId: backup.conversation }]]]), undefined,
+    { natives, copies: "copies", originals: "originals", unlisted: [], archive, journal: conversation => `/fixture/journals/${conversation}.sqlite` })
+  assert.deepEqual(scope.sessions, [], "no original is sent for it as a Session")
+  assert.deepEqual(scope.inventory?.readings?.map(r => r.key), [`${harness}\n${real.nativeId}`], "only the real Session gets a copy")
+  assert.ok(scope.inventory?.keys.includes(backupKey), "the backup stays in the originals' scope, so it isn't pruned")
+
+  const writes: HistoryWrite[] = []
+  const quiet = new QuietSessions(() => ({
+    accountId: () => account, deviceId: async () => device,
+    historyHeads: async () => ({ revision: 0, held: [], desktop: true }),
+    publishHistory: async page => {
+      writes.push(HistoryWriteSchema.parse(page))
+      return { revision: 1, held: page.rows.map(r => r.session) }
+    },
+  }), async () => undefined)
+  await quiet.update([], false, archive)
+  assert.deepEqual(writes.flatMap(page => page.rows.map(r => r.harness)), [harness], "the account's inventory never lists the backup")
+
+  let asked = 0
+  const cloud = {
+    deviceId: async () => reader, signInEnrollment: () => "fixture", accountId: () => account,
+    archivePage: async () => {
+      asked++
+      return { rows: [], partial: false, through: 1 }
+    },
+    deviceRecords: async () => ({ id: "fixture", base: "https://example.com/records", authorization: "fixture" }),
+  }
+  const listedElsewhere: ArchiveItem = { ...backup, harness: JOURNAL_RECORDS, nativeId: backup.conversation, generation: 1, kind: "journal",
+    activity: now - 2 * SYNC_WINDOW_MS, device, revision: 1, through: 1 }
+  assert.equal(await readArchive(cloud, { account, device: reader }, listedElsewhere), null, "one another device listed isn't read")
+  assert.equal(asked, 0, "and the account isn't asked for it")
 })

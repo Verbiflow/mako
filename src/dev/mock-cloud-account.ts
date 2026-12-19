@@ -1,3 +1,4 @@
+import type { CloudHistoryAnswer, CloudHistoryRequest } from "@mako/host/contracts/cloud-history"
 import type { DeviceMcpAct, DeviceMcpRow } from "@mako/host/contracts/device-mcp"
 import type { MachineSetup, MachineSetupCall, MachineSetupInput } from "@mako/host/contracts/machine-setups"
 import type { ShareAudience, ShareListing } from "@mako/protocol/shares"
@@ -263,7 +264,14 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
       return set({ status: "signing-in", url: "http://127.0.0.1:8787/sign-in?request=mock", startedAt: new Date().toISOString() })
     },
     cloudSignInCancel: async () => (account.state.status === "signing-in" ? signedOut() : account),
-    cloudHistory: async () => ({ kind: "unavailable" } as const),
+    // `?history` finds an older Thread of Studio's by its words, as the account's Thread index matches them.
+    cloudHistory: async (request: CloudHistoryRequest): Promise<CloudHistoryAnswer> => {
+      if (!new URLSearchParams(globalThis.location?.search).has("history") || request.kind !== "find" || request.term.trim().length < 2) return { kind: "unavailable" }
+      const activity = Date.now() - 34 * 86_400_000
+      return { kind: "list", partial: false, rows: [{ id: "mock-found", session: "5f0c2a9e-6d1b-4c55-9a77-3b2e8f1d4c60", activity, harness: "codex",
+        owner: others[0]?.name ?? "Studio", title: "Windows job object startup check", project: "github.com/example/mako",
+        snippet: `…kept the ${request.term.trim()} so the pid survives a restart…` }] }
+    },
     cloudDevices: async () => ({ devices: [thisMac, ...others], current: thisMac.id }),
     // Sent from this Mac, Studio answers three seconds later (its link up), or never under `wake=fail`.
     wakeDevice: async (device: string): Promise<WakeWaited> => {

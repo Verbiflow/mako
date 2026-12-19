@@ -234,6 +234,7 @@ export const WORKER_ENTRIES = [
   "conversations/journal-reader-worker.js",
   "conversations/journal-writer-worker.js",
   "conversations/journal-reclaim-worker.js",
+  "conversations/journal-words-worker.js",
   "threads/catalog-worker.js",
   "threads/thread-index-worker.js",
   "threads/thread-index-reader-worker.js",

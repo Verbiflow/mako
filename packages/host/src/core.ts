@@ -113,7 +113,7 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { RuleProposals, MemoryMerges, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, ProjectSync, ProjectAnswers, publishedProject, publicationMismatch, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, ReadingPublisher, declareReadingSettings, QuietSessions, historyAccess, conversationShown, finAsking, ownedSessions, type ArchiveSource, ReportWindow, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSessionReview, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
+import { RuleProposals, MemoryMerges, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, ProjectSync, ProjectAnswers, publishedProject, publicationMismatch, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, ReadingPublisher, declareReadingSettings, QuietSessions, CloudThreadIndex, declareThreadIndexMethods, searchThreadIndex, historyAccess, conversationShown, finAsking, ownedSessions, type ArchiveSource, ReportWindow, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSessionReview, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, retireLegacyMcpServers, type LegacyMcpOutcome, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, accountRulesRoot, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, CREDENTIAL_TEXT, type ConversationMcp, type MakoTools } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, readPull, registerIssueTools, RequiredChecks, UtilityRunWhen } from "./git/index.js"
@@ -1092,6 +1092,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // The account's key for a folder's project, the same identity the rail groups by (`ProjectIdentities`).
   const accountProject = async (folder: string) => projectKeyOf(await late.conversations?.projectIdentities.identity(folder))
   const quietSessions = new QuietSessions(() => late.cloud, accountProject, Date.now, historyIndex)
+  // Every Thread of this device, at any age, as a row of the account's index: found from any device while this one sleeps.
+  const cloudThreadIndex = deviceInventory ? new CloudThreadIndex({
+    account: () => late.cloud,
+    project: accountProject,
+    cold: (harness, nativeId) => !!reportWindow().native(harness, nativeId)?.cold,
+    journals: join(environment.dataRoot, "conversations"),
+    file: join(environment.dataRoot, "thread-index-sent-v1.json"),
+  }) : undefined
   // Replace the same Threads as the live list. The upload inventory also needs activity outside its cut.
   const unlisted = new Map<string, ReturnType<typeof ownedSessions>>()
   let archiveReadings: ArchiveSource[] = []
@@ -1167,8 +1175,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       now: Date.now,
     }, only || config.machineAgentFd !== undefined ? undefined : (quiet, archive, readings) => {
       // Keep one archive entry per Session, but back up each verified native identity it ran under.
-      archiveReadings = readings ?? []
+      // A Mako Thread's own Session, however old, is read too: from its harness's file, or its journal once that's gone.
+      archiveReadings = [...readings ?? [], ...archive?.filter(row => row.kind === "journal" && !row.parent) ?? []]
       void quietSessions.update(quiet, allowed?.review, archive).catch(() => hostWarn("history", "Older Session metadata will be checked again on the next full report."))
+      if (archive) void cloudThreadIndex?.update(archive)
     })
     // The folders a whole making asks for are the ones read again (`listing`); a few rows' making leaves them as they are.
     const rows = only ? make() : repositories.listing(make)
@@ -1294,6 +1304,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       enrollment,
       natives: () => publication().natives,
       path: (harness, nativeId) => reportWindow().path(harness, nativeId),
+      journal: (conversation) => {
+        const path = join(environment.dataRoot, "conversations", `${conversation}.sqlite`)
+        return existsSync(path) ? path : undefined
+      },
       agents: () => threads.store?.childSessions() ?? new Map(),
       fins: () => {
         const edges = threads.store?.edges()
@@ -1372,6 +1386,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     changed: () => sessions.changed(),
   })
   declareSyncMethods(methods, uploads, syncReadings)
+  declareThreadIndexMethods(methods, () => late.cloud)
   // The person's access choice per harness, which a start from any surface reads: their account's, kept here too for
   // a start without the network, and alone on a Mac that isn't signed in. A cloud machine acts for no person's account.
   const accessChoices = new AccessChoiceStore({
@@ -2038,6 +2053,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     archived: () => threads.archives.hidden(),
     placement: (conversation) => threads.store?.journalPlacement(conversation)?.thread,
     listed: () => cloudConversations?.listedRows() ?? [],
+    // Every device's Threads of any age, by their words, from the account's Thread index (`CloudThreadIndex`).
+    cloudSearch: async (text) => (await searchThreadIndex(late.cloud, { text }))?.rows ?? [],
   })
   late.threadIndex = threadIndex
   threadIndex.declare(methods)
