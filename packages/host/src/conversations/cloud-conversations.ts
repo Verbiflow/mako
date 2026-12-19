@@ -312,7 +312,7 @@ export type CloudConversationsOptions = {
    * allowed it, before a cloud Thread of it is made: its machine places them as it starts (`CloudCarriedFiles.sync`).
    */
   carried?(folder: string, why: string, repository: string): Promise<void | string>
-  /** A conversation's folder on its machine may have changed: its agent worked. At most once a `CHANGED_MS`. */
+  /** A conversation's folder on its machine may have changed: its agent worked. At most once a `CHANGED_FLOOR_MS`. */
   changed?(conversationId: string): void
   /** A turn of a conversation on cloud Thread `threadId` ended there: what follows the Thread here reads it (`CloudFollow`). */
   turnEnded?(conversationId: string, threadId: string): void
@@ -452,8 +452,13 @@ const MACHINE_WORDS = {
   waking: localWords("a call of this Mac's is waking a cloud Thread's machine"),
   awake: "a cloud Thread's machine is awake",
 } as const satisfies Record<CloudMachineState, string>
-/** A window following a cloud conversation's folder reads its Git again at most this often while its agent works. */
+/** A window following another computer's conversation reads its Git again this long after its agent's first batch. */
 const CHANGED_MS = 1_000
+/**
+ * And while that agent keeps working, at most once in this long. Every streamed batch says it worked, and a busy
+ * Thread streams without pause, while each read is a Git status of the whole checkout on its owner.
+ */
+const CHANGED_FLOOR_MS = 10_000
 /** The sessions this Mac's stores keep changed: what changed in this long is looked at together, one look at a time. */
 const NATIVE_CHANGED_MS = 250
 
@@ -527,8 +532,8 @@ export class CloudConversations {
   #offering: Promise<CloudProjectsOffer> | undefined
   /** What each conversation's agent shows on its machine, as live video through its Thread. */
   readonly controlPreviews: CloudControlPreviews
-  /** By conversation: a change to tell of, waiting out `CHANGED_MS` from the last told. */
-  readonly #changes = new Map<string, NodeJS.Timeout>()
+  /** By conversation: when a change was last told, and the next one waiting to be (`CHANGED_MS`, `CHANGED_FLOOR_MS`). */
+  readonly #changes = new Map<string, { told: number; timer?: NodeJS.Timeout }>()
   /**
    * By conversation, the requests whose end was heard, the newest few: a request's later changes (what its turn
    * changed, counted after it) restate its end, which says nothing new.
@@ -2381,7 +2386,7 @@ export class CloudConversations {
     this.#prepared.clear()
     this.#preparing.clear()
     for (const follow of this.#following.values()) follow.subscription?.close()
-    for (const timer of this.#changes.values()) clearTimeout(timer)
+    for (const { timer } of this.#changes.values()) clearTimeout(timer)
     this.#changes.clear()
     void this.#previews.close()
     this.#following.clear()
@@ -3728,16 +3733,21 @@ export class CloudConversations {
     this.#options.emit(encodeRuntimeEvent({ type: "cloud-machine-notice", conversationIds, notice: notice.data }))
   }
 
-  /** Its agent worked: a window on its folder reads it again, once a `CHANGED_MS` at most, after the last batch of a burst. */
+  /**
+   * Its agent worked: a window on its folder reads it again `CHANGED_MS` after the first batch of a burst, and no
+   * sooner than `CHANGED_FLOOR_MS` after the last time it was told. Later batches of the burst ride on the one waiting.
+   */
   #noteChange(conversationId: string): void {
     const changed = this.#options.changed
-    if (!changed || this.#changes.has(conversationId)) return
+    const held = this.#changes.get(conversationId)
+    if (!changed || held?.timer) return
+    const told = held?.told ?? -Infinity
     const timer = setTimeout(() => {
-      this.#changes.delete(conversationId)
+      this.#changes.set(conversationId, { told: Date.now() })
       changed(conversationId)
-    }, CHANGED_MS)
+    }, Math.max(CHANGED_MS, told + CHANGED_FLOOR_MS - Date.now()))
     timer.unref()
-    this.#changes.set(conversationId, timer)
+    this.#changes.set(conversationId, { told, timer })
   }
 
   /** Hears the account's list of Threads change, and reads it whole once. */

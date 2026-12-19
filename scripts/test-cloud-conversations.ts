@@ -1768,6 +1768,41 @@ test("a cloud conversation's folder is read on its machine, by its conversation:
   assert.deepEqual(changed, [first], "five batches, one change, and none for the other conversation")
 })
 
+test("a conversation whose agent never stops working tells a window on its folder once in ten seconds, not once a second", async (t) => {
+  const machine = await cloudMachine()
+  const { router, changed, events } = conversations(machine.account, join(scratch, "busy-folder", "conversations.json"))
+  const conversationId = randomUUID()
+  const started = await router.route("mako:live-start", ["claude", "/Users/me/project", { conversationId, cloud: { repository: REPOSITORY } }])
+  assert.ok(started.handled)
+  const threadId = machine.created.at(-1)!
+  const drain = () => new Promise<void>((resolve) => setImmediate(resolve))
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() })
+  let revision = 1
+  const work = async (ms: number) => {
+    for (let at = 0; at < ms; at += 250) {
+      await machine.batch(threadId, conversationId, ++revision, "running")
+      await drain()
+      t.mock.timers.tick(250)
+      await drain()
+    }
+  }
+  // A minute of streaming, four batches a second: each one says its agent worked.
+  await work(60_000)
+  assert.ok(events.filter((event) => event.type === "live-batch").length >= 240, "every batch reached the window")
+  assert.ok(changed.length >= 5 && changed.length <= 7, `a minute of work read the folder ${changed.length} times`)
+  // The minute's last change is told, then quiet past the floor: the next work is read again a second after it began.
+  t.mock.timers.tick(10_000)
+  changed.length = 0
+  t.mock.timers.tick(30_000)
+  assert.deepEqual(changed, [], "quiet tells nothing")
+  await machine.batch(threadId, conversationId, ++revision, "running")
+  await drain()
+  t.mock.timers.tick(999)
+  assert.equal(changed.length, 0)
+  t.mock.timers.tick(1)
+  assert.deepEqual(changed, [conversationId])
+})
+
 test("a cloud Thread is followed as its own work: what it logs hours on names no call, not even the one that started it", async () => {
   const machine = await cloudMachine()
   const heard: HostLogLine[] = []
