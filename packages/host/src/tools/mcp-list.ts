@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
 import { readFile } from "node:fs/promises"
+import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { z } from "zod"
 import { hostWarn } from "../base/host-log.js"
@@ -8,6 +9,7 @@ import type { Secrets } from "../base/secrets.js"
 import { McpListServerSchema } from "../contracts/config-kinds.js"
 import { MAKO_LIST_PROVIDER } from "../contracts/mcp-reach.js"
 import type { McpListChange, McpListServer } from "../contracts/mcp-skills-integrations.js"
+import { followsAccount } from "./mcp-local.js"
 import { parseMcpDefinition, type McpDiscoveredDefinition } from "./mcp-registry.js"
 
 /**
@@ -83,7 +85,6 @@ export class McpList {
       : { file: this.#local, prefix: "" }
     this.#servers = undefined
     this.#current = []
-    this.accountServers = undefined
   }
 
   /** A new enrollment of the same person also retires earlier reads and queued changes. */
@@ -124,8 +125,6 @@ export class McpList {
    * is written here, and their values never come: one that needs a value waits for it.
    */
   followed?: () => readonly McpListServer[]
-  /** Earlier harness definitions, available to eligible launches only while their owner is signed in. */
-  accountServers?: readonly McpDiscoveredDefinition[]
 
   /** Every server this list serves: its file's, then the account's it follows by names the file doesn't hold. */
   #with(own: readonly McpListServer[]): McpListServer[] {
@@ -249,7 +248,11 @@ export class McpList {
         ...(server.transport === "stdio" ? { command: server.command, args: server.args, envNames: [...server.secrets], headerNames: [] } : { url: server.url, envNames: [], headerNames: server.auth === "oauth" ? [...new Set([...server.secrets, "Authorization"])] : [...server.secrets] }),
         portable: true,
       },
-      origin: { provider: MAKO_LIST_PROVIDER, account: MAKO_LIST_PROVIDER, scope: "user", provenance: this.#scope.file, enabled: server.enabled },
+      origin: {
+        provider: MAKO_LIST_PROVIDER, account: MAKO_LIST_PROVIDER, scope: "user", provenance: this.#scope.file, enabled: server.enabled,
+        // Signed in, a server that follows the account is on every device's list, and its removal reaches them all.
+        ...(this.#scope.prefix && !this.followed && followsAccount(server, homedir()) && { everyDevice: true as const }),
+      },
     }))
   }
 

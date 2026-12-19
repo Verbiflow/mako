@@ -54,7 +54,7 @@ function MakoServerRow({ server, busy }: { server: McpServerRecord; busy: boolea
         </span>
         {listed ? (
           <>
-            <IconAction label={`Remove ${server.name}`} size="xs" disabled={busy} onClick={() => void mcp.changeList({ action: "remove", name: server.name })}>
+            <IconAction label={listed.everyDevice ? `Remove ${server.name} from every device` : `Remove ${server.name}`} size="xs" disabled={busy} onClick={() => void mcp.changeList({ action: "remove", name: server.name })}>
               <Trash2Icon />
             </IconAction>
             <Toggle label={`${listed.enabled ? "Turn off" : "Turn on"} ${server.name}`} on={listed.enabled} disabled={busy} onChange={() => void mcp.changeList({ action: "enable", name: server.name, enabled: !listed.enabled })} />
@@ -97,9 +97,9 @@ function SecretLine({ server, secret, saved, busy }: { server: string; secret: s
 }
 
 /** The list's own entry for a record: its switch is the list's origin. */
-function listServer(server: McpServerRecord): { enabled: boolean } | undefined {
+function listServer(server: McpServerRecord): { enabled: boolean; everyDevice: boolean } | undefined {
   const origin = server.origins.find((each) => each.provider === "mako")
-  return origin ? { enabled: origin.enabled !== false } : undefined
+  return origin ? { enabled: origin.enabled !== false, everyDevice: origin.everyDevice === true } : undefined
 }
 
 type Kind = "command" | "url"

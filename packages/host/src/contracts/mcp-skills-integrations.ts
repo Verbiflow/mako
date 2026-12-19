@@ -168,6 +168,8 @@ export interface McpServerOrigin {
   provenance: string
   /** Native source-local disablement; absence keeps the source's default enabled state. */
   enabled?: boolean
+  /** On Mako's list, signed in: it follows the account, so it's on every device and a removal reaches them all. */
+  everyDevice?: true
 }
 
 export interface McpServerRecord extends McpServerDefinition {
