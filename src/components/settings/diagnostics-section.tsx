@@ -21,6 +21,7 @@ import { ContinueReadout } from "@/components/settings/continue-readout"
 import type { ContinueReading } from "@mako/host/contracts/cloud-continues"
 import { syncStatus, useSyncStatus } from "@/state/sync-status"
 import type { SyncReadings } from "@mako/host/contracts/sync-readings"
+import type { SyncAreasReading } from "@mako/host/contracts/sync-areas"
 import type { MakoFootprint } from "@mako/host/contracts/mako-footprint"
 import { FootprintReadout } from "@/components/settings/footprint-readout"
 import { FileEventsReadout } from "@/components/settings/file-events-readout"
@@ -50,6 +51,7 @@ export function DiagnosticsSection() {
   const [openId, setOpenId] = useState<string>()
   const [unread, setUnread] = useState<UnreadReport | null>(null)
   const [sync, setSync] = useState<SyncReadings | null>(null)
+  const [areas, setAreas] = useState<SyncAreasReading | null>(null)
   const [footprint, setFootprint] = useState<MakoFootprint | null>(null)
   const [continues, setContinues] = useState<ContinueReading[]>([])
   const stores = useStoreFormats((state) => state.stores)
@@ -71,6 +73,7 @@ export function DiagnosticsSection() {
     void diagnostics.nativeRouting().then(setRouting).catch(() => setRouting([]))
     void diagnostics.unreadRecords().then(setUnread).catch(() => setUnread(null))
     void diagnostics.syncReadings().then(setSync).catch(() => setSync(null))
+    void diagnostics.syncAreas().then(setAreas).catch(() => setAreas(null))
     void diagnostics.footprint().then(setFootprint).catch(() => setFootprint(null))
     void loadFileEvents().catch(() => undefined)
     void diagnostics.continueReadings().then(setContinues).catch(() => setContinues([]))
@@ -182,7 +185,7 @@ export function DiagnosticsSection() {
 
       {footprint ? <FootprintReadout footprint={footprint} /> : null}
 
-      {sync ? <SyncReadout readings={sync} sending={sending} /> : null}
+      {sync ? <SyncReadout readings={sync} sending={sending} areas={areas} /> : null}
 
       <ContinueReadout readings={continues} />
 
