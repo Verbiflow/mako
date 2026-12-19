@@ -2,7 +2,7 @@ import { looksLikePersonalRuns } from "@mako/host/contracts/chat-folders"
 import { isHomePath } from "@mako/host/contracts/synced-project"
 import { workspaceName } from "@/lib/format"
 import type { ThreadRef } from "@/lib/types"
-import { projectFolder, projectPathKey, worktreePathKey } from "@mako/host/contracts/worktree-paths"
+import { drivePath, projectFolder, projectPathKey, worktreePathKey } from "@mako/host/contracts/worktree-paths"
 import { nativeStartedAt, workedAt } from "@mako/host/contracts/worked-at"
 import type { RailSortBy } from "@/state/prefs"
 import type { AcpPresence, SessionOwner } from "@/state/acp-presence"
@@ -203,7 +203,10 @@ export function threadFolderKey(ref: Pick<ThreadRef, "cwd" | "workspace" | "work
   }
   let key = held.get(ref)
   if (key === undefined) {
-    const folder = ref.workspace ?? ref.cwd
+    // A heading's folder only: a Windows harness can report its folder in the extended spelling (`\\?\C:\…`), which
+    // finds no worktree Mako recorded in the plain one, and filed the row under the worktree's own folder name.
+    const reported = ref.workspace ?? ref.cwd
+    const folder = reported && drivePath(reported)
     // Another computer owns this path. The local checkout at the same spelling may belong to a different project.
     const linked = ref.elsewhere && ref.key ? folderMap.linked?.get(ref.key) : undefined
     key = linked ?? (ref.elsewhere && folder ? filedUnder(folder, NO_FOLDERS) : folderPath(projectFolder(ref.worktrees, folder) ?? folder, folderMap))

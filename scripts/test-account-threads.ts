@@ -710,6 +710,27 @@ test("a row in a worktree made from a worktree is filed under the project, live 
   }
 })
 
+test("a Windows row reported in the extended spelling is listed under the project its worktree was made from", () => {
+  const main = "C:\\Users\\someone\\.mako\\projects\\shop"
+  const apex = "C:\\Users\\someone\\.mako\\worktrees\\shop-1\\feat-lab"
+  const fin = "C:\\Users\\someone\\.mako\\worktrees\\feat-lab-2\\feat-review"
+  const base = "0".repeat(40)
+  const made = [
+    { thread: ThreadIdSchema.parse("00000000-0000-4000-8000-000000000201"), path: apex, repoRoot: main.replaceAll("\\", "/"), project: main, branch: "feat/lab", base, createdAt: 0 },
+    { thread: ThreadIdSchema.parse("00000000-0000-4000-8000-000000000202"), path: fin, repoRoot: apex.replaceAll("\\", "/"), project: apex, branch: "feat/review", base, createdAt: 0 },
+  ]
+  const rows = ownedSessions({
+    ...host([summary("c-1", NOW - 1_000, { cwd: `\\\\?\\${apex}` }), summary("c-2", NOW - 2_000, { cwd: `\\\\?\\${fin}` })]),
+    worktree: (at) => {
+      const found = worktreeIn(made, at)
+      return found && { project: projectFolderOf(found, at, made), branch: found.worktree.branch }
+    },
+  })
+  const listed = (conversation: string) => rows.find((each) => each.conversation === conversation)
+  assert.deepEqual([listed("c-1")?.project, listed("c-1")?.worktree], [{ folder: main.replaceAll("\\", "/") }, { branch: "feat/lab" }])
+  assert.deepEqual(listed("c-2")?.project, { folder: main.replaceAll("\\", "/") }, "a Fin's, made from its Apex's: never its Apex's worktree, named for a branch")
+})
+
 test("an Apex's row waits on its Fin's ask that's the person's, saying what it stood at under it, and its own ask goes first", () => {
   const fin = ThreadIdSchema.parse("00000000-0000-4000-8000-00000000f1f1")
   const asks = finAsking({ fin, name: "push-wording", line: "Which tone? Plain or friendly?", ask: { kind: "report", id: "report:1", options: [{ label: "Plain" }, { label: "x".repeat(120) }, ...Array.from({ length: 6 }, (_, index) => ({ label: `more ${index}` }))], recommended: 7 }, more: 2 })

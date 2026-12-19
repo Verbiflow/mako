@@ -9,7 +9,7 @@ import { finAskWaiting } from "../contracts/children.js"
 import type { FinAsk, NativeAgent } from "../contracts/native-agents.js"
 import type { LifecycleWork } from "../contracts/app-lifecycle.js"
 import type { CheckoutHead } from "../contracts/checkout-heads.js"
-import { projectFolder } from "../contracts/worktree-paths.js"
+import { drivePath, projectFolder } from "../contracts/worktree-paths.js"
 import { coldHistoryRow, internalReviewSession, listedAsThread } from "../contracts/thread-list.js"
 import { nativeStartedAt } from "../contracts/worked-at.js"
 import { leadSession, threadName } from "../contracts/thread-names.js"
@@ -434,8 +434,11 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
   }
   // What the rail shows of a row besides its state: the project it's filed under and what that has checked out, the
   // worktree it works in, and the agents it ran in before.
-  const rail = (folder: string | undefined, worktrees: NativeRow["worktrees"], lineage: readonly string[], harness: string): Pick<ReportedSession, "project" | "worktree" | "lineage" | "repository"> => {
+  const rail = (reported: string | undefined, worktrees: NativeRow["worktrees"], lineage: readonly string[], harness: string): Pick<ReportedSession, "project" | "worktree" | "lineage" | "repository"> => {
     const fields: Pick<ReportedSession, "project" | "worktree" | "lineage" | "repository"> = {}
+    // A Windows harness can report its folder in the extended spelling (`\\?\C:\…`): the project is looked up in the
+    // plain one, as Mako recorded its worktrees.
+    const folder = reported && drivePath(reported)
     if (folder) {
       const made = sources.worktree?.(folder)
       const named = made?.project ?? projectFolder(worktrees, folder) ?? folder
