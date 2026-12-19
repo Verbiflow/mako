@@ -12,7 +12,7 @@ import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { PROJECT_CHECKOUT_FILE, projectCheckoutText, retiredRef, type WorktreeRestored } from "@mako/host/contracts/thread-worktrees"
 import { ThreadStore } from "@mako/host/threads/store"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
-import { generatedEntry, privateIgnored } from "@mako/host/workspaces/worktree-rebuildable"
+import { generatedEntry, keptIgnored, rebuildable } from "@mako/host/workspaces/worktree-rebuildable"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
 /**
@@ -148,19 +148,16 @@ async function nestedSources() {
 
 try {
   await nestedSources()
-  // ── What only a worktree holds of its ignored files ──
+  // ── Which ignored files may go with a worktree: only what an install or a build makes again, from an explicit list ──
   {
-    assert.ok(["dist/", "packages/host/dist/", "tsconfig.tsbuildinfo", "pkg/__pycache__/", "node_modules/", "x.egg-info/"].every(generatedEntry))
-    assert.ok(![".env.local", "notes/", "build.log", "screenshot.png"].some(generatedEntry))
-    const main = join(root, "ignored", "main"), copy = join(root, "ignored", "copy")
-    for (const folder of [main, copy]) await mkdir(join(folder, "audits"), { recursive: true })
-    for (const folder of [main, copy]) await writeFile(join(folder, ".env.local"), "TOKEN=same\n")
-    for (const folder of [main, copy]) await writeFile(join(folder, "audits", "a.md"), "same\n")
-    await writeFile(join(copy, "notes.md"), "mine alone\n")
-    await mkdir(join(copy, "dist"))
-    assert.deepEqual(await privateIgnored(copy, main, [".env.local", "audits/", "notes.md", "dist/"]), ["notes.md"], "a copy of the main checkout's and a build's output come back; the rest is the worktree's own")
-    await writeFile(join(copy, "audits", "a.md"), "changed here\n")
-    assert.deepEqual(await privateIgnored(copy, main, ["audits/"]), ["audits/"], "a folder changed in the worktree is its own")
+    assert.ok(["dist/", "packages/host/dist/", "tsconfig.tsbuildinfo", "pkg/__pycache__/", "node_modules/", "x.egg-info/", "app/.next/"].every(generatedEntry))
+    assert.ok(![".env.local", ".env", "notes/", "build.log", "screenshot.png", "local.db", ".cache/", ".turbo/", "target/", ".venv/", "recordings/"].some(generatedEntry),
+      "caches that take a long run, environments, secrets, databases and the person's files are kept")
+    assert.equal(rebuildable("node_modules/"), "installed packages")
+    assert.equal(rebuildable("dist/"), "build output")
+    assert.equal(rebuildable("vendor/bundle/", ["vendor/bundle"]), "the recipe's install", "what the recipe's install makes goes too")
+    assert.deepEqual(keptIgnored([".env.local", "audits/", "notes.md", "dist/", "node_modules/"]), [".env.local", "audits/", "notes.md"],
+      "a copy of the main checkout's .env is kept too: the main checkout can change before it comes back")
   }
 
   // ── A checkout of two repositories ──
@@ -217,10 +214,13 @@ try {
     const facts = await Promise.all(world.store.worktrees().filter((row) => row.thread === thread).map(async (row) => [row.path, (await service.retirementRepository(row, async () => {})).kept] as const))
     assert.deepEqual(Object.fromEntries(facts), { [members.app]: "remote", [members.api]: "local" })
     const appRow = world.store.worktrees().find((row) => row.path === members.app)!
-    assert.deepEqual((await service.retirementRepository(appRow, async () => {})).ignored, [], "ignored docs the repository's history holds are no one's alone")
+    assert.deepEqual((await service.retirementRepository(appRow, async () => {})).ignored, ["docs/"], "ignored docs keep a worktree from going without a checkpoint, even when history once held them")
     await writeFile(join(members.app, "notes.md"), "someone's notes\n")
-    assert.deepEqual((await service.retirementRepository(appRow, async () => {})).ignored, ["notes.md"], "an ignored file only the worktree holds keeps it")
+    assert.deepEqual((await service.retirementRepository(appRow, async () => {})).ignored, ["docs/", "notes.md"], "an ignored file only the worktree holds keeps it")
     await rm(join(members.app, "notes.md"))
+    await assert.rejects(service.remove(members.app, "finished"), /Ignored files only this worktree holds keep it/, "a retirement without a checkpoint never drops them")
+    assert.equal(existsSync(join(members.app, "docs", "private.md")), true, "and they stay")
+    await rm(join(members.app, "docs"), { recursive: true })
 
     await service.remove(members.app, "finished")
     await service.settled()

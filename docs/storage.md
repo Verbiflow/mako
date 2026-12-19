@@ -83,12 +83,26 @@ A retired worktree comes back by itself: the next message to its Thread makes it
 It returns on its branch, or at its commit if the branch was deleted.
 A checkout of several repositories comes back all or nothing.
 
-Ignored files don't hold a worktree when a build or tool makes them again:
+What an install or a build makes again is an explicit list (`workspaces/worktree-rebuildable.ts`), never a guess:
 
-- `dist`, `*.tsbuildinfo`, `__pycache__`, `target`, `.vite`, `.next` and the like;
-- any file with the same bytes as in the main checkout, such as a carried `.env`.
+- installed packages: `node_modules` anywhere in the checkout;
+- build output: `dist`, `dist-electron`, `.next`, `.nuxt`, `.svelte-kit`, `__pycache__`, `DerivedData`, `*.egg-info`,
+  `*.tsbuildinfo`, `*.pyc` and `.DS_Store`;
+- the recipe's install: the outputs its prepare steps name.
 
-Anything else ignored keeps the worktree.
+Every other ignored file is someone's: `.env` files (even one carried from the main checkout and changed since), local
+databases, notes, recordings, and caches such as `.cache`, `.turbo`, `target` or `.venv` that take a long run to make
+again. A retirement without a checkpoint refuses while one is there, and a cold retirement keeps them in its checkpoint.
+
+A Thread's quiet time is when work last moved in its conversations, as their journals record it (`journalActivity`),
+never a journal file's time: hosts rewrite journals as they open, checkpoint and migrate them. On 2026-12-18, 509 of one
+Mac's ~650 journals had been rewritten within two days, so only 27 of ~141 quiet checkouts were candidates and no
+registered scratch aged out. Worktrees and scratch read the same quiet time.
+
+A Fin made from another Thread's worktree records that worktree as its source. Once that one is gone, the Fin's
+checkout couldn't retire ("Restore the original project before retiring this checkout."). The cold pass points it at
+its repository's own main checkout first (`reanchorStranded`): only when that checkout holds its commit, and no other
+checkout or retirement still names the gone folder; its receipts move with it.
 
 A running turn reserves space for its checkpoint while capturing the files.
 Reading other journals and retiring old checkpoints can proceed independently,
@@ -98,9 +112,14 @@ until the journal retry succeeds. The budget still checks the current
 workspace holds and settlement evidence before each retirement. An active
 workspace protects its parents and children on every platform.
 
-## Cold, on the cloud plan
+## Cold
 
-Built so far: **worktrees** (`workspaces/cold-worktrees.ts`) and **records** (`usage/cold-records.ts`, below).
+Built so far: **worktrees** (`workspaces/cold-worktrees.ts`), on every plan, and **records** (`usage/cold-records.ts`,
+below), on the cloud plan.
+Journals are backed up to the account but stay on disk (`docs/cold-journal-safety.md`). Settings › Diagnostics › Sync
+says where each part stands (`docs/tracing.md`): `journal-backups` counts journals backed up, current, behind and
+failing; `session-uploads` counts the Sessions held back by why (`unowned`, `fin`); `cold-records` counts the quiet
+Sessions' last round by reason; `worktree-retirement` counts worktrees live, retired and blocked.
 
 Each hour Mako reads the worktree registry once to find quiet checkouts and yields
 between groups of age checks. It checks up to 16 candidates for open files and
@@ -122,9 +141,20 @@ when many Sessions belong to one Thread. Only identifiers wait in the queue.
 The host checks current placement and activity again before the sync daemon
 verifies recovery. A recent sibling keeps the entire Thread local, even if it
 has no native ID yet. Failed checks leave the records in place and let the rest
-of the queue proceed. A restart begins a fresh round with the oldest candidates.
+of the queue proceed.
 
-A worktree goes to the account when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and the ignored files only it holds. Installs and build output are not captured; they're made again.
+The round's place, each Session's last answer and the round's reasons are kept in `<dataRoot>/cold-records.json`, so a
+restart goes on with the round it was in. A Session kept for a lasting reason (no backup owner yet, the account not
+holding its history, active, no recoverable listing) comes with a stamp of what that reason was read from: its
+newest capture, what the account holds of it, its listing, its activity on the quiet line and the backup owner. The
+next round sends the stamp back, and the catalog answers `unchanged` while it holds, without looking again. A passing
+reason ("The session changed", other work first) has no stamp and is asked again. Each round ends with a log line of
+its reasons counted; a Thread whose reason changed is said with its own line, up to 40 a round. An eviction logs each
+step's time (verify, reading copy, prepare, harness, evict, scope, tidy), and yields to queued uploads before tidying.
+
+A worktree retires when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and every ignored file not on the rebuildable list above. A repository's checkpoint holds at most 96 MB and 20,000 ignored files; a larger one keeps the checkout. Installs and build output are not captured; they're made again, and the record lists each entry left out and why.
+
+Checkpoints are kept on this Mac (`workspaces/cold-checkpoint-store.ts`, `<shared>/cold-checkpoints/held/<sha256>.bundle`), written whole and renamed into place, and read back by hash before the checkout goes. On the cloud plan each is also sent to the account; a restore reads the local copy first and the account's when it's gone. When kept checkpoints pass 20 GiB, no more checkouts retire until some come back. One that no retired worktree names any more is deleted after seven days.
 
 The preview shares one list of open files. Before capture and again after upload, each checkout gets a fresh check of
 open files and retention settings. Explicitly kept checkouts stay local, including when you choose to keep finished Fins.
@@ -138,7 +168,9 @@ new files and private ignored files. It checks Git settings, repository identity
 or incomplete comparison keeps the checkout. Verification uses temporary Git objects and the original capture’s in-memory
 proof. It doesn’t send a second bundle. A lost reply doesn’t count as confirmation.
 
-The checkpoint is sent to `/v1/devices/<device>/originals/checkpoints/<sha256>`. The account's own size for that hash is read back, and only then is the checkout retired, kept on record with the checkpoint. The next message makes the checkout again from its branch and lays the checkpoint back. If the account can't be read, nothing is made and the record waits.
+On the cloud plan the checkpoint is also sent to `/v1/devices/<device>/originals/checkpoints/<sha256>`. The held size for that hash is read back, and only then is the checkout retired, kept on record with the checkpoint. The next message, or Bring back in Settings › Storage › Saved worktrees, makes the checkout again from its branch, lays the checkpoint back and links installs from the main checkout as a new worktree's are. If no copy can be read, nothing is made and the record waits.
+
+Restoring a fixture worktree with staged, unstaged, untracked and ignored work, and its `node_modules` linked again, took 0.5–1.2 s on this Mac (`scripts/test-worktree-retire-local.ts`, which fails past 5 s). `scripts/worktree-retire-dry-run.ts` shows what a pass would retire, keep and free, and which scratch and Thread data would go, without changing anything.
 
 Measured on staging (2026-12-01; a test account with the cloud, a device joined to it, real uploads and downloads):
 
@@ -173,7 +205,7 @@ When a split gives that Session its own Thread, the exact receipt moves with it 
 That also applies to an empty reservation, ending an Apex and undoing a split. Regrouping Sessions
 belonging to different accounts withholds the group from both accounts.
 
-Work from before ownership was recorded, work started signed out, conflicting identities and unverified imports stay on disk pending review. The host sends only attributable changes while evidence is incomplete. It withholds replacement lists that could remove earlier entries from other devices. This does not assign old work to anyone or remove existing backups. There is no automatic import.
+Work from before ownership was recorded, work started signed out, conflicting identities and unverified imports stay on disk pending review. Each Session held back is logged once, with its Thread and why: its Thread has no owner recorded here, or it's a Fin under such a Thread. The counts by reason are logged whenever they change. The host sends only attributable changes while evidence is incomplete. It withholds replacement lists that could remove earlier entries from other devices. This does not assign old work to anyone or remove existing backups. There is no automatic import.
 
 On a connected desktop, Settings › Devices & sync › Local Sessions opens a local review. Nothing starts selected.
 An inactive local launch needs one journal and no existing owner. A Thread or Fin started here needs

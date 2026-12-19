@@ -241,43 +241,8 @@ export class LiveRecords {
     const journals: JournalFacts[] = []
     for (const id of journalIds(dependencies.root)) {
       try {
-        const read = dependencies.listed?.get(id) ?? listed(dependencies.root, id)
-        if ("error" in read) throw new Error(read.error)
-        {
-          const { found } = read
-          if (found) {
-            const { ancestry, threadSession, unsettled, cut, nativeBindings, pin, lastMoved, ...summary } = found
-            if (unsettled) this.unsettled.add(id)
-            if (cut) this.cutAtRest.add(id)
-            if (ancestry) this.forks.set(id, { parentId: ancestry.parentId, point: ancestry.point, createdAt: summary.createdAt, ...ancestry.firstRequest && { firstRequest: ancestry.firstRequest } })
-            dependencies.memory?.rememberBindings(id, nativeBindings, summary.createdAt)
-            backfillMemory(dependencies.memory, dependencies.root, id, summary.session)
-            journals.push({
-              conversationId: id,
-              createdAt: summary.createdAt,
-              harness: summary.session.harness,
-              threadPath: summary.threadPath,
-              bindings: nativeBindings,
-              ancestry,
-              session: threadSession ? SessionIdSchema.parse(threadSession) : undefined,
-            })
-            this.recover(id, pin, lastMoved, {
-              ...summary,
-              session: {
-                ...summary.session,
-                status:
-                  summary.session.status === "closed"
-                    ? "closed"
-                    : summary.session.status === "ready"
-                      ? "ready"
-                      : "failed",
-                connection: "disconnected",
-                error:
-                  "The previous provider connection ended. Its saved output is available.",
-              },
-            })
-          }
-        }
+        const facts = this.list(id, dependencies.listed?.get(id) ?? listed(dependencies.root, id))
+        if (facts) journals.push(facts)
       } catch (error) {
         // Kept for recovery, and said where the person looks (`unopened`) rather than as a toast at every start.
         hostWarn("live", "a saved conversation couldn't be opened; its journal is kept", { conversation: id, error: errorMessage({ error }) })
@@ -285,6 +250,52 @@ export class LiveRecords {
       }
     }
     return journals
+  }
+
+  /**
+   * Lists a journal that came onto disk after `open`: one restored from the account's backup
+   * (`JournalBackups.restore`). A conversation already listed or in memory stays as it is.
+   */
+  adopt(id: string): JournalFacts | undefined {
+    if (this.residents.has(id) || this.recovered.has(id)) return undefined
+    return this.list(id, listed(this.dependencies.root, id))
+  }
+
+  private list(id: string, read: ReturnType<typeof listed>): JournalFacts | undefined {
+    const { dependencies } = this
+    if ("error" in read) throw new Error(read.error)
+    const { found } = read
+    if (!found) return undefined
+    const { ancestry, threadSession, unsettled, cut, nativeBindings, pin, lastMoved, ...summary } = found
+    if (unsettled) this.unsettled.add(id)
+    if (cut) this.cutAtRest.add(id)
+    if (ancestry) this.forks.set(id, { parentId: ancestry.parentId, point: ancestry.point, createdAt: summary.createdAt, ...ancestry.firstRequest && { firstRequest: ancestry.firstRequest } })
+    dependencies.memory?.rememberBindings(id, nativeBindings, summary.createdAt)
+    backfillMemory(dependencies.memory, dependencies.root, id, summary.session)
+    this.recover(id, pin, lastMoved, {
+      ...summary,
+      session: {
+        ...summary.session,
+        status:
+          summary.session.status === "closed"
+            ? "closed"
+            : summary.session.status === "ready"
+              ? "ready"
+              : "failed",
+        connection: "disconnected",
+        error:
+          "The previous provider connection ended. Its saved output is available.",
+      },
+    })
+    return {
+      conversationId: id,
+      createdAt: summary.createdAt,
+      harness: summary.session.harness,
+      threadPath: summary.threadPath,
+      bindings: nativeBindings,
+      ancestry,
+      session: threadSession ? SessionIdSchema.parse(threadSession) : undefined,
+    }
   }
 
   /** A conversation in memory; never reads one in. */
