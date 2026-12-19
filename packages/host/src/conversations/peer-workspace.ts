@@ -206,9 +206,10 @@ async function readPublishedWorkspace(request: PeerWorkspaceRead, proof: JsonVal
     for (const row of registered) {
       if (row.thread !== place || !pathInside(checkoutOf(row), cwd) ||
           !linkableLocalFolder(row.path, onWindows()) || !linkableLocalFolder(row.repoRoot, onWindows())) throw changed("worktree-placement")
-      try { await verifyReturningWorktree(owner.git, row.path, row.repoRoot) }
-      catch (cause) { throw changed("worktree-registration", cause) }
     }
+    // Every read checks every member, so the checks run together: a project's read waits for its slowest, not their sum.
+    await Promise.all(registered.map(row => verifyReturningWorktree(owner.git, row.path, row.repoRoot)))
+      .catch((cause: unknown) => { throw changed("worktree-registration", cause) })
     const registeredRoot = (path: string) => !registered.length || registered.some(row => checkoutKey(row.path) === checkoutKey(path))
     if (root && !registeredRoot(root)) throw changed("registered-root")
     // The reader hears no later push with the counts a slow status went without, so it waits for them here.
