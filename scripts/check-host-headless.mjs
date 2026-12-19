@@ -75,6 +75,9 @@ const WORKER_BYTES = {
   // A closed journal's backup or restore: the journal's reader with the records' HTTP client, 1.79 MB on 2026-12-18.
   "conversations/journal-backup-worker.js": 1_970_000,
   "threads/catalog-worker.js": 3_750_000,
+  // The Thread index's file and its reader of the Thread store and journals: node:sqlite and zod, nothing of a package index.
+  "threads/thread-index-worker.js": 950_000,
+  "threads/thread-index-reader-worker.js": 950_000,
   "attribution/writer-main.js": 2_350_000,
   "attribution/journal-reader-worker.js": 1_380_000,
   "attribution/journal-collect-worker.js": 1_250_000,

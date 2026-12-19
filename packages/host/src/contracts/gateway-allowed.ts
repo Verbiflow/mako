@@ -185,6 +185,9 @@ const ALLOWED: readonly string[] = [
   "mako:place-update",
   // Its Mako and update state, only read (`DeviceFollow`).
   "mako:place-version",
+  // A paired desktop's trace reading this device's logs (`declareTraceMethods`): refused unless its call carries that
+  // desktop's signature for this very query, and read-only.
+  "mako:trace-lines",
   // A harness installed here and not signed in, signed in from the device the person is at (`PlaceSignIns`): its own
   // sign-in runs here, only its page and what the person pastes back travel, and nothing reads or sends a token. A
   // cloud machine refuses it: its harnesses run on the account's sign-ins.

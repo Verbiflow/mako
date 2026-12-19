@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 42
     },
-    "sha256": "4a1e466c758db136850b29cbdd502cdf585b923c6b9fc38e4ee87d7937fa6a4e",
+    "sha256": "e0896599ea44eadad73914fbe1e91c773d35a69d93dbb081e14c01339f921316",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -699,8 +699,10 @@
       "preferences:PREFERENCE_VALUE_BYTES": "ca902d4a8acbdea1",
       "preferences:PreferenceEntrySchema": "bfb81a56436dab32",
       "preferences:PreferenceKeySchema": "58c6f220696c2351",
+      "preferences:PreferenceRejectionsSchema": "004b2ad4dbbc3b68",
+      "preferences:PreferenceWritesBodySchema": "fa2d578833347fc9",
       "preferences:PreferenceWritesSchema": "1039da14d8783bf4",
-      "preferences:PreferencesAnswerSchema": "737b13c1b35ec78e",
+      "preferences:PreferencesAnswerSchema": "364c459c8ee14519",
       "preferences:PreferencesSchema": "799df315dfe261a0",
       "recipes:RECIPE_REASON_MAX": "0604cd3138feed20",
       "recipes:RECIPE_WIRE_BYTES": "0f255ec16482c343",
@@ -1051,6 +1053,10 @@
       {
         "sha256": "106f006b8606403ce6bc3b799af0aa445871fbe739e4ee014155d49b87237f7b",
         "reason": "Older desktops send the original project rows. Desktops send richer inventory only when the heads response advertises support. The optional desktop query uses a separate HTTP path. scripts/test-archive-history.ts covers both responses and scripts/test-account-threads.ts exercises legacy project publication."
+      },
+      {
+        "sha256": "e0896599ea44eadad73914fbe1e91c773d35a69d93dbb081e14c01339f921316",
+        "reason": "PreferencesAnswerSchema gains an optional rejected record. Every build reads the answer with a non-strict z.object, which drops the field unread and keeps preferences and revision (scripts/test-account-preferences.ts: an answer naming refused edits is read by a build from before the field)"
       }
     ]
   },

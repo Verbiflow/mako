@@ -75,12 +75,8 @@ export interface HarnessOrderPreference {
   owner(): string
   /** The person's edit here (null: back to Mako's order). */
   save(order: readonly string[] | null): Promise<void>
-  /** Another program's edit, made at `at`: kept if it's later than the one in effect. Whether it was. */
-  edit(order: readonly string[] | null, at: number): boolean
   /** What this Mac kept before the account kept it, edited at `at`: offered once. */
   offer(order: readonly string[] | undefined, at: number): void
-  /** Called whenever the order in effect may have changed. */
-  onChange(listener: () => void): void
 }
 
 const UtilityChoiceSchema = z.lazy(() => z.tuple([z.enum(UTILITY_TASKS), z.string().min(1).max(400)]))
@@ -188,7 +184,7 @@ export function installGitIpc(methods: MethodTable, context: GitIpcContext): voi
     if (order) await order.save(parsed.length ? parsed : null)
     else await models.saveHarnessOrder(parsed)
   })
-  if (order) mirrorHarnessOrder(models, order)
+  if (order) offerHarnessOrder(models, order)
   methods.handle(
     "mako:utility-model-catalog",
     (input: UtilityCatalogInput) => catalog.list(input)
@@ -258,30 +254,12 @@ export function openUtilityModels({ dataRoot, appData }: Pick<HostEnvironment, "
 }
 
 /**
- * The harness order follows the account (`HarnessOrderPreference`); the choices file mirrors it for an older Mako that
- * reads it there, marked as the mirror's (`orderMirror`). What the file kept before is offered once, at 0: when it was
- * chosen isn't known, so it only fills an account that holds none. An order that differs from what the last mirror
- * wrote, by any host of this user, was changed by another program (an older Mako, which keeps the mark as it found it):
- * that's its edit, made when the file changed, and it goes to the account.
+ * The harness order follows the account (`HarnessOrderPreference`). What the choices file kept before the account did
+ * is offered once, at 0: when it was chosen isn't known, so it only fills an account that holds none. A file a build
+ * from before this one wrote the account's order into isn't offered or read again, and nothing is written to it.
  */
-function mirrorHarnessOrder(models: UtilityModelStore, order: HarnessOrderPreference): void {
-  let mirroring = Promise.resolve()
-  const mirror = async () => {
-    const owner = order.owner()
-    const { order: kept, mirrored, owner: writtenBy } = await models.harnessOrderMirror()
-    if (order.owner() !== owner) return
-    const said = JSON.stringify(kept)
-    if (mirrored === undefined) order.offer(kept.length ? kept : undefined, 0)
-    else if (writtenBy === owner && said !== mirrored) {
-      const at = await models.choicesEdited() ?? Date.now()
-      if (order.owner() !== owner || order.edit(kept.length ? kept : null, at)) return
-    }
-    const want = order.read() ?? []
-    if (writtenBy !== owner || said !== mirrored || JSON.stringify(want) !== said) await models.mirrorHarnessOrder(want, owner)
-  }
-  const again = () => {
-    mirroring = mirroring.then(mirror).catch((error: Error) => hostWarn("utility-models", "the harness order wasn't mirrored into its file", { error: error.message }))
-  }
-  order.onChange(again)
-  again()
+function offerHarnessOrder(models: UtilityModelStore, order: HarnessOrderPreference): void {
+  void models.harnessOrderKept().then(({ order: kept, mirrored }) => {
+    if (!mirrored) order.offer(kept.length ? kept : undefined, 0)
+  }).catch((error: Error) => hostWarn("utility-models", "the harness order this Mac kept wasn't offered to the account", { error: error.message }))
 }

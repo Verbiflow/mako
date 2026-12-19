@@ -92,6 +92,7 @@ Each area's design and the reasons behind it:
 - `docs/browser-and-computer-control.md`: @mako/control, browsers agents drive, computer use.
 - `docs/renderer-loading.md`: the desk scheme, code cache and first paint.
 - `docs/development.md`: lint, disk space, and running and checking the UI.
+- `docs/tracing.md`: following a request across devices, log retention and volume, one line per outcome, sync status.
 - `docs/files.md`: the Files view, its index, and watching.
 - `docs/secrets.md`: the sealed secret store and its keys.
 - `docs/git.md`: @mako/git, worktrees, attribution, Changes and pull requests.
@@ -105,7 +106,7 @@ Each area's design and the reasons behind it:
   `docs/pinned-harness-builds.md`, `docs/multiple-accounts.md`: harnesses and their accounts.
 - `docs/agent-abilities.md`, `docs/oir.md`: what agents can do, and how instructions layer.
 - `docs/one-conversation.md`, `docs/delivery-queue.md`, `docs/run-events.md`, `docs/storage.md`: conversations, their
-  delivery, events and storage.
+  delivery, events and storage. `docs/thread-index.md`: finding every Thread at any age.
 - `docs/device-network.md`, `docs/direct-routes.md`, `docs/device-wake.md`, `docs/cloud-experience.md`,
   `docs/linux-device.md`, `docs/windows.md`: devices, the cloud and other platforms.
 - `docs/notifications.md`, `docs/macos-release.md`, `docs/ci-runners.md`: notifications, releases and CI.

@@ -1,6 +1,8 @@
 import type { PinTarget } from "@/lib/frozen-pins"
 import { suggestionTurn, type PromptSuggestion } from "@mako/host/contracts/prompt-suggestions"
 import { mockModelTrace } from "./mock-model-trace"
+import { mockIndexOlder, mockIndexOpen, mockIndexSearch } from "./mock-thread-index"
+import type { ThreadIndexOlder, ThreadIndexQuery } from "@mako/host/contracts/thread-index"
 import type { ProposalKind } from "@mako/host/contracts/config-proposals"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import { getMako } from "@/lib/bridge"
@@ -3914,6 +3916,9 @@ export function installMockBridge() {
       acpSessions.delete(id)
     },
     threadRun: async () => null,
+    threadIndexSearch: async (query: ThreadIndexQuery) => mockIndexSearch(mockThreads().threads.map(withThreadId), query),
+    threadIndexOlder: async (query: ThreadIndexOlder) => mockIndexOlder(query),
+    threadIndexOpen: async (thread: string) => mockIndexOpen(mockThreads().threads.map(withThreadId), thread),
     harnessTuning: async (harness: string, _cwd?: string, force?: boolean) => {
       // The new account's models take a discovery to list, a few seconds on a real host.
       if (force && Date.now() - (accountSwitchedAt.get(harness) ?? 0) < 5_000) await new Promise((resolve) => setTimeout(resolve, 2_500))
@@ -4083,6 +4088,17 @@ export function installMockBridge() {
         ],
       },
     }),
+    // One area of each state, so Diagnostics › Sync shows how each reads.
+    syncAreas: async () => ({
+      at: Date.now(),
+      areas: [
+        { area: "session-uploads", label: "Sessions sent to the account", state: "pending" as const, lastOkAt: Date.now() - 2 * 60_000, lastAt: Date.now() - 5_000, last: { op: "send sessions", outcome: "pending" }, pending: 3 },
+        { area: "settings-sync", label: "Settings", state: "failing" as const, lastOkAt: Date.now() - 3 * 3_600_000, lastAt: Date.now() - 60_000, last: { op: "push", outcome: "failed", reason: "signed-out" }, failing: { since: Date.now() - 40 * 60_000, count: 4, reason: "signed-out", error: "The account answered 401" } },
+        { area: "thread-list", label: "The account's list of Threads", state: "ok" as const, lastOkAt: Date.now() - 20_000, lastAt: Date.now() - 20_000, facts: { seq: 4182 } },
+        { area: "cold-storage", label: "Cold storage", state: "held" as const, lastOkAt: Date.now() - 26 * 3_600_000, lastAt: Date.now() - 600_000, last: { op: "keep threads", outcome: "held", reason: "power" }, held: { reason: "power", since: Date.now() - 15 * 60_000 } },
+      ],
+    }),
+    trace: async () => ({ lines: [], devices: [{ name: "here", outcome: "read" as const, lines: 0 }], truncated: false }),
     continueReadings: async () => mockContinues.readings(),
     fileEventsService: async () => mockFileEvents,
     // `?versions` shows the first prompt of a conversation as edited once: its fork holds the second version.

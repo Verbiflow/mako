@@ -682,38 +682,80 @@ prefsStore.subscribe(() => {
   }
 })
 
+/**
+ * Each window's preferences live in one shared `localStorage` record, which every window of this origin reads at start
+ * and writes as the person changes something. A window writes only the fields it changed, over the record as storage
+ * holds it now, and takes every field another window changed from its `storage` event: so a window that has been open
+ * a while never writes its older copy of a field over a newer one it didn't touch. It used to write its whole copy on
+ * any change while taking only seven fields from the others, and a setting changed in one window reverted the next
+ * time another saved anything.
+ *
+ * On the desktop, the account's preferences (`FOLLOWED`) are the host's, and the rail's path lists are kept per account
+ * (`mako.rail.paths.<scope>`): neither is this record's. The rail's account placements are never read from it.
+ */
+const NOT_KEPT = new Set<keyof Prefs>(["railProjectSlots", "railHiddenProjects", "railProjectPins", "railPins"])
+const notThisRecords = (key: keyof Prefs) => NOT_KEPT.has(key) || (desktop && (key in accountDefaults || key in localPaths(defaults)))
+/** Every field `parsePrefs` reads, the optional ones too, so a new one is kept without being listed here. */
+const KEPT = fieldsOf(parsePrefs({}) ?? defaults).filter((key) => !notThisRecords(key))
+const said = (value: Prefs[keyof Prefs]) => JSON.stringify(value) ?? "undefined"
+/** Each kept field as this window last read it from the record or wrote it there. */
+const known = new Map<keyof Prefs, string>(KEPT.map((key) => [key, said(initial[key])]))
+const MIGRATED = { railScopeMigrated: true, railOrganiseMigrated: true, openCodeProviderDefaultMigrated: true, harnessDefaultsReset: true }
+
+/** The record as storage holds it now; with none yet (a first start, or one before this key), this window's whole copy. */
+function storedRecord(): JsonObject {
+  try {
+    const raw = localStorage.getItem(KEY)
+    const parsed: JsonValue = raw ? JSON.parse(raw) : null
+    if (isJsonObject(parsed)) return parsed
+  } catch {
+    // A damaged record is replaced by this window's copy below.
+  }
+  const whole: JsonValue = JSON.parse(JSON.stringify({ ...prefsStore.get(), ...accountDefaults, ...(desktop && localPaths(initial)) }))
+  return isJsonObject(whole) ? whole : {}
+}
+
+function fieldsOf(prefs: Prefs): (keyof Prefs)[] {
+  // SAFETY: `prefs` is a `Prefs` that `parsePrefs` built with exactly its fields, so each key it has is one.
+  return Object.keys(prefs) as (keyof Prefs)[]
+}
+
 let queued = false
-let receiving = false
 globalThis.window?.addEventListener?.("storage", (event) => {
   if (event.key !== KEY || !event.newValue) return
+  let next: Prefs | null
   try {
-    const value: JsonValue = JSON.parse(event.newValue)
-    const next = parsePrefs(value)
-    if (!next) return
-    receiving = true
-    prefsStore.set({ providerModes: next.providerModes, ...(!desktop && { providerSettings: next.providerSettings }), settingsOverrides: next.settingsOverrides, modelSettings: next.modelSettings, dismissedRecoveryRequests: next.dismissedRecoveryRequests, quitWithAgents: next.quitWithAgents, whenQuit: next.whenQuit })
+    next = parsePrefs(JSON.parse(event.newValue))
   } catch {
     return
-  } finally {
-    receiving = false
   }
+  if (!next) return
+  const changed: Partial<Prefs> = {}
+  for (const key of KEPT) {
+    const value = said(next[key])
+    if (value === known.get(key)) continue
+    known.set(key, value)
+    Object.assign(changed, { [key]: next[key] })
+  }
+  if (Object.keys(changed).length) prefsStore.set(changed)
 })
 prefsStore.subscribe(() => {
-  if (queued || receiving) return
+  if (queued) return
   queued = true
   queueMicrotask(() => {
     queued = false
+    const prefs = prefsStore.get()
+    const changed = KEPT.filter((key) => said(prefs[key]) !== known.get(key))
+    if (!changed.length) return
     try {
-      const stored = {
-        ...prefsStore.get(),
-        ...accountDefaults,
-        ...(desktop && localPaths(initial)),
-        railScopeMigrated: true,
-        railOrganiseMigrated: true,
-        openCodeProviderDefaultMigrated: true,
-        harnessDefaultsReset: true,
+      const record = storedRecord()
+      for (const key of changed) {
+        known.set(key, said(prefs[key]))
+        const value = said(prefs[key])
+        if (value === "undefined") delete record[key]
+        else record[key] = JSON.parse(value) satisfies JsonValue
       }
-      localStorage.setItem(KEY, JSON.stringify(stored))
+      localStorage.setItem(KEY, JSON.stringify({ ...record, ...MIGRATED }))
     } catch {
       // A full or disabled store is not worth interrupting the session for.
     }

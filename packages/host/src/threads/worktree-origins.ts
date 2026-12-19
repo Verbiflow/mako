@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path"
 import { z } from "zod"
 import type { LinkedCheckout } from "../contracts/checkout-heads.js"
 import { PROJECT_CHECKOUT_FILE } from "../contracts/thread-worktrees.js"
-import { checkoutKey, checkoutSuffix, nearestCheckout, projectEnd, spelledLike } from "../contracts/worktree-paths.js"
+import { checkoutKey, checkoutSuffix, drivePath, nearestCheckout, projectEnd, spelledLike } from "../contracts/worktree-paths.js"
 import { gitDirPointer, pointedCheckout } from "../base/checkout-location.js"
 import { JsonObjectSchema, JsonValueSchema, jsonStoreAccess, unknownFields, type JsonObject } from "@mako/sessions/store-format"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
@@ -92,9 +92,12 @@ function parseRemembered(text: string | null): Map<string, Remembered> {
   }
   const file = RememberedFileSchema.safeParse(parsed)
   if (!file.success) return found
-  for (const [path, value] of Object.entries(file.data.worktrees)) {
+  for (const [spelled, value] of Object.entries(file.data.worktrees)) {
     const entry = RememberedSchema.safeParse(value)
-    if (entry.success) found.set(path, { repoRoot: entry.data.repoRoot, seenAt: entry.data.seenAt })
+    if (!entry.success) continue
+    // A file from before kept a Windows folder under both spellings: one entry, its newest sighting.
+    const path = drivePath(spelled)
+    if ((found.get(path)?.seenAt ?? -1) < entry.data.seenAt) found.set(path, { repoRoot: drivePath(entry.data.repoRoot), seenAt: entry.data.seenAt })
   }
   return found
 }
@@ -137,8 +140,13 @@ export class WorktreeOrigins {
     if (!prior || this.remembered.get(prior)!.seenAt < this.remembered.get(path)!.seenAt) this.roots.set(key, path)
   }
 
-  /** The worktree holding `folder`, or undefined for a main checkout, no repository, or a folder never known as a worktree. */
-  of(folder: string): LinkedCheckout | undefined {
+  /**
+   * The worktree holding `folder`, or undefined for a main checkout, no repository, or a folder never known as a
+   * worktree. A Windows folder in its extended spelling (`\\?\C:\…`) is read, kept and answered in its plain one
+   * (`drivePath`), so one folder is never remembered twice.
+   */
+  of(spelled: string): LinkedCheckout | undefined {
+    const folder = drivePath(spelled)
     const linked = this.madeFrom(folder)
     if (!linked) return undefined
     let mirrors = linked.mirrors
@@ -154,7 +162,8 @@ export class WorktreeOrigins {
   }
 
   /** The same folder in the project, when `folder` is in a worktree or was in one that's since gone. */
-  projectFolder(folder: string): string | undefined {
+  projectFolder(spelled: string): string | undefined {
+    const folder = drivePath(spelled)
     const linked = this.of(folder)
     return linked && `${linked.repoRoot}${checkoutSuffix(linked.path, folder)}`
   }
@@ -175,7 +184,8 @@ export class WorktreeOrigins {
   }
 
   /** The same folder in the project a since-removed worktree was made from, when `folder` was in one and that folder is there. */
-  projectFolderOfRemoved(folder: string): string | undefined {
+  projectFolderOfRemoved(spelled: string): string | undefined {
+    const folder = drivePath(spelled)
     if (isDirectory(folder)) return undefined
     const linked = this.of(folder)
     if (!linked) return undefined
@@ -243,7 +253,8 @@ export class WorktreeOrigins {
     return claude ? { path: claude[0], repoRoot: claude[1] } : null
   }
 
-  private remember(linked: LinkedCheckout): void {
+  private remember(found: LinkedCheckout): void {
+    const linked = { path: drivePath(found.path), repoRoot: drivePath(found.repoRoot) }
     const before = this.remembered.get(linked.path)
     const now = Date.now()
     if (before?.repoRoot === linked.repoRoot && now - before.seenAt < RESIGHT_MS) return

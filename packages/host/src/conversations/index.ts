@@ -3,7 +3,8 @@ import { WorkspaceLog } from "../base/workspace-log.js"
 import { readPeerWorkspace, type WorkspacePermission } from "./peer-workspace.js"
 import type { PeerWorkspaceRead, ProjectPreview, ProjectRequest, ProjectSyncScope, SavedWorktreeReply, SavedWorktreeRequest } from "../contracts/synced-project.js"
 import { desktopProjectSource, type ProjectSync } from "./project-sync.js"
-export { ProjectSync, publishedProject } from "./project-sync.js"
+export { ProjectSync, publishedProject, publicationMismatch } from "./project-sync.js"
+export { ProjectAnswers } from "./project-answers.js"
 import { ProjectLinks } from "./project-links.js"
 import type { PromptUpload } from "../contracts/prompt-attachments.js"
 import type { JsonValue } from "../contracts/json.js"
@@ -1661,7 +1662,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const proof = await sync.source(request).catch(() => undefined)
     if (!proof) return null
     return conversations.projectLinks.resolve(project.git, local, proof,
-      () => project.destination(proof), mode => project.read(proof, mode), project.folders).catch(() => null)
+      () => project.destination(proof), mode => sync.ask(proof, mode, true), project.folders).catch(() => null)
   })
   methods.handle("mako:project-here", async (request: ProjectRequest, approved?: ProjectPreview) => {
     if (!project || !sync || !desktopOnly()) throw new Error("Reconnect the project’s device to check its repositories.")

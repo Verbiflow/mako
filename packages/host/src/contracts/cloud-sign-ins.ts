@@ -157,6 +157,11 @@ export type CloudSignInRow = {
   label: string | null
   expiresAt: string | null
   sentAt?: string
+  /**
+   * When another device shared the sign-in Mako Cloud runs on for this harness: newer than the one here, so it stays.
+   * This device sends its own again once its sign-in changes.
+   */
+  elsewhere?: string
   /** Why it failed, in words for people. */
   problem?: string
   /** Signed out for the cloud only: the sign-in this Mac has stays here, said in words for people, and what goes instead. */

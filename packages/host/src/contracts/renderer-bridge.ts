@@ -1,4 +1,5 @@
 import type { CloudHistoryAnswer, CloudHistoryRequest } from "./cloud-history.js"
+import type { ThreadIndexAnswer, ThreadIndexOlder, ThreadIndexOpen, ThreadIndexPage, ThreadIndexQuery } from "./thread-index.js"
 import type { ProjectHere, ProjectPreview, ProjectRequest, ProjectSyncScope, SavedWorktreeReply, SavedWorktreeRequest } from "./synced-project.js"
 import type { DeviceMcpAct, DeviceMcpRow } from "./device-mcp.js"
 import type { WakeFacts, WakeWaited } from "@mako/protocol/wake"
@@ -114,6 +115,8 @@ import type { ProviderConnection, ProviderConnectionAction } from "./provider-co
 import type { CloudAccount, CloudBrowserSession, CloudDevice } from "./cloud-account.js"
 import type { SyncStatus } from "./sync-status.js"
 import type { SyncReadings } from "./sync-readings.js"
+import type { SyncAreasReading } from "./sync-areas.js"
+import type { TraceAnswer, TraceRequest } from "./log-trace.js"
 import type { MakoFootprint } from "./mako-footprint.js"
 import type { FileEventsService } from "./file-events-service.js"
 import type { McpSignIns } from "./mcp-sign-ins.js"
@@ -502,6 +505,12 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<ThreadRef | null>("mako:thread-remember-mode", path, modeId),
     threadRun: (path: string) =>
       invokeTrustedHost<ThreadRunState | null>("mako:thread-run", path),
+    /** Every Thread at any age, by its name and what was said in it (`ThreadIndex`). */
+    threadIndexSearch: (query: ThreadIndexQuery) => invokeTrustedHost<ThreadIndexAnswer>("mako:thread-index-search", query),
+    /** The Threads older than the oldest a window lists, newest first: the rail's "Older Threads". */
+    threadIndexOlder: (query: ThreadIndexOlder) => invokeTrustedHost<ThreadIndexPage>("mako:thread-index-older", query),
+    /** How to open a hit the window doesn't list. */
+    threadIndexOpen: (thread: string) => invokeTrustedHost<ThreadIndexOpen>("mako:thread-index-open", thread),
     harnessTuning: (harness: string, cwd?: string, force?: boolean) =>
       invokeTrustedHost<HarnessProfile>(
         "mako:harness-tuning",
@@ -756,6 +765,10 @@ export function createMakoBridge(transport: BridgeTransport) {
     confirmSessions: (choices: string[]) => invokeTrustedHost<boolean>("mako:confirm-sessions", choices),
     syncStatus: () => invokeTrustedHost<SyncStatus>("mako:sync-status"),
     syncReadings: () => invokeTrustedHost<SyncReadings>("mako:sync-readings"),
+    /** Each sync area's last outcome: when it last did its work, what waits, and what fails and why. */
+    syncAreas: () => invokeTrustedHost<SyncAreasReading>("mako:sync-areas"),
+    /** Every log line naming an id, or an area's, here and on the person's paired desktops, in one timeline. */
+    trace: (request: TraceRequest) => invokeTrustedHost<TraceAnswer>("mako:trace", request),
     /** Reads a Session this Mac couldn't read into its records again, now: whether it was read. */
     syncReadAgain: (harness: string, nativeId: string) => invokeTrustedHost<boolean>("mako:sync-read-again", harness, nativeId),
     /** What Mako itself costs this Mac now: its processes, its file watching and its rescans, for Diagnostics. */

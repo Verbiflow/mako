@@ -29,6 +29,8 @@ import { currentThreadTabs, railRowTimes } from "@/state/thread-sessions"
 import { openInPane } from "@/state/session-panes"
 import { desktop } from "@/state/desktop"
 import { fieldsOf, type GlyphName, type PaletteIcon, type PaletteItem } from "@/components/palette/palette-search"
+import type { ThreadIndexHit } from "@mako/host/contracts/thread-index"
+import { openIndexedThread, useThreadIndexSearch } from "@/state/thread-index"
 
 /**
  * Where the palette's rows come from: the desk's commands, models and the agent's own commands; every Thread and Fin
@@ -268,6 +270,37 @@ export function useCatalogItems(open: boolean): PaletteItem[] {
   const name = useThreadTitleLookup()
   const live = useRailAcp((state) => open ? selectAcpPresence(state) : undefined)
   return useMemo(() => (open ? catalogItems(refs, archives, name, live) : []), [open, refs, archives, name, live])
+}
+
+/** A Thread from the index, for a query: its name, then the words of it that matched, which it's found by too. */
+export function indexedThreadItem(hit: ThreadIndexHit): PaletteItem {
+  const title = hit.title ?? "Untitled Thread"
+  const where = hit.state === "remote" ? "another device" : hit.folder ? workspaceName(hit.folder) : undefined
+  return {
+    id: `thread:${hit.thread}`,
+    group: hit.parent ? "fins" : "threads",
+    title,
+    fields: fieldsOf(title, where, hit.snippet, hit.thread),
+    primary: 1,
+    meta: [where, hit.harness ? harnessLabel(hit.harness) : undefined, hit.snippet].filter(Boolean).join(" · "),
+    at: hit.activityAt,
+    icon: hit.parent ? { kind: "fin", harness: hit.harness ?? "codex", state: "idle" } : { kind: "thread", harness: hit.harness ?? "codex", state: "idle" },
+    queryOnly: true,
+    run: () => void openIndexedThread(hit),
+  }
+}
+
+/**
+ * The index's Threads for what's typed, past the rail's list and by what was said in them: those the window lists
+ * stay the catalog's rows (`listed`), which know their status.
+ */
+export function useIndexItems(open: boolean, term: string, listed: readonly PaletteItem[]): PaletteItem[] {
+  const answer = useThreadIndexSearch(open && term.length >= 2 ? term : "", { limit: 40 })
+  return useMemo(() => {
+    if (!answer.hits.length) return []
+    const known = new Set(listed.map((item) => item.id))
+    return answer.hits.map(indexedThreadItem).filter((item) => !known.has(item.id))
+  }, [answer, listed])
 }
 
 /** What waits on the person, as the Inbox lists it: each opens where it's answered. */

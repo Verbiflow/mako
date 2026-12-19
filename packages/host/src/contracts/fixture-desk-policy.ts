@@ -20,6 +20,8 @@ const fixtureReads = [
   "mako:sync-status",
   /** Answers from memory: a fixture desk follows nothing. */
   "mako:sync-readings",
+  /** Answers from memory: a fixture desk reports no sync area. */
+  "mako:sync-areas",
   /** Answers from memory: a fixture desk listens on no network, so it says no direct route. */
   "mako:direct-routes",
   "mako:direct-routes-reading",
@@ -63,6 +65,10 @@ const fixtureReads = [
   "mako:rule-layers",
   "mako:remembered",
   "mako:thread-titles",
+  /** Read from the profile's own Thread index file, which its host fills from the read-only stores. */
+  "mako:thread-index-search",
+  "mako:thread-index-older",
+  "mako:thread-index-open",
   "mako:worktrees",
   /** Reads and watches HEAD files; runs no git. Finds worktrees made outside Mako. */
   "mako:checkout-heads",

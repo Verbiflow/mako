@@ -55,6 +55,7 @@ import type { LiveSummary } from "./contracts/live-conversations.js"
 import type { Domain } from "./base/host-domains.js"
 import { workspaceLog } from "./base/workspace-log.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
+import { SyncAreas, syncArea } from "./base/sync-areas.js"
 import { ToolRefusals } from "./base/tool-refusals.js"
 import { errorMessage } from "./base/error-message.js"
 import type { PullRequest } from "./contracts/git-workspace-search.js"
@@ -77,6 +78,7 @@ import { accountCall, GATEWAY_CLIENT, hostClient, hostSocketCall, withHostClient
 import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
 import { commonDirOf } from "@mako/git"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { syncdLogPath } from "@mako/sessions/process-log"
 import { makoRecords, streamsRoot } from "@mako/sessions/record-streams"
 import { keptOutputsIn, makoViews, type ThreadRef } from "@mako/sessions"
 import { threadToken } from "@mako/sessions/thread-references"
@@ -100,7 +102,7 @@ import { readLoginPath } from "./base/login-path.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
 import type { KeepAwakeSettings } from "./contracts/keep-awake.js"
 import type { LifecycleWork } from "./contracts/app-lifecycle.js"
-import { conversationNamed, doneEndsAtWork, turnCarrier, openThreads, declareThreadMethods, declareUnreadRecordMethods, IssueLinks, ISSUE_WATCH_EVERY_MS, ThreadTitler, type ThreadStore } from "./threads/index.js"
+import { conversationNamed, doneEndsAtWork, turnCarrier, openThreads, declareThreadMethods, declareUnreadRecordMethods, IssueLinks, ISSUE_WATCH_EVERY_MS, ThreadTitler, ThreadIndex, type ThreadStore } from "./threads/index.js"
 import type { Control, ControlService } from "./control/index.js"
 import type { SimulatorAgent, SimulatorCaller, SimulatorsListed } from "./contracts/simulators.js"
 import type { JsonObject } from "./contracts/json.js"
@@ -111,13 +113,13 @@ import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { RuleProposals, MemoryMerges, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, ProjectSync, publishedProject, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, ReadingPublisher, declareReadingSettings, QuietSessions, historyAccess, historyProject, conversationShown, finAsking, ownedSessions, type ArchiveSource, ReportWindow, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSessionReview, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed, JournalBackups } from "./conversations/index.js"
+import { RuleProposals, MemoryMerges, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, ProjectSync, ProjectAnswers, publishedProject, publicationMismatch, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, ReadingPublisher, declareReadingSettings, QuietSessions, historyAccess, historyProject, conversationShown, finAsking, ownedSessions, type ArchiveSource, ReportWindow, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSessionReview, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, type ThreadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed, JournalBackups } from "./conversations/index.js"
 import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods, McpSignIns, declareMcpSignInMethods, accountMcpServers, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, accountRulesRoot, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, CREDENTIAL_TEXT, type ConversationMcp, type MakoTools } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, readPull, registerIssueTools, RequiredChecks, UtilityRunWhen } from "./git/index.js"
 import { ARTIFACTS_WORK, branchDiff, ConversationMedia, declareConversationMediaMethods, declareMediaMethods, declareRunArtifactMethods, deviceArtifactAccount, MachineArtifacts, machineArtifactAccount, machineArtifactPlaces, registerShowTool, RunArtifacts, TurnMedia, turnChanges, turnOf, turnWrites, unsavedPaths } from "./media/index.js"
 import { loginShell, terminalShell, type TerminalClients } from "./terminals/index.js"
-import { declareApplicationMethods, declarePlaceUpdateMethods, DeviceFollow, openLinuxHostUpdates, Updates, type Application } from "./application/index.js"
+import { declareApplicationMethods, declarePlaceUpdateMethods, declareTraceMethods, DeviceFollow, openLinuxHostUpdates, Updates, type Application } from "./application/index.js"
 import { devHostBuildDirectories } from "./base/dev-host-build.js"
 import type { HostOwner } from "./create-host.js"
 import { backgroundWork } from "./contracts/background-work.js"
@@ -133,6 +135,8 @@ const HELD_WAKES_AFTER_START_MS = 2_000
 const WARM_AFTER_READY_MS = 1_000
 /** A project whose checkout this host couldn't read, or let go of, is asked about again at most this often. */
 const HEAD_ASK_AGAIN_MS = 60_000
+/** How long after the core opens the Thread index starts reading: its first look stays out of the window's first answers. */
+const THREAD_INDEX_START_MS = 3_000
 /**
  * How long attribution's read of the catalog stands with nothing said to move it (`cataloguedRows`): a safety net, not a
  * refresh. Rows the catalog moves are put in place, placements move it, and a folder's worktree origin is read once and
@@ -300,6 +304,8 @@ function stepTimer() {
 /** Parts of the core built further down `openCore`; reached before then only through `?.`, by a caller that came early. */
 interface LateParts {
   conversations?: Conversations
+  /** Every Thread at any age, which every search surface asks (`ThreadIndex`). */
+  threadIndex?: ThreadIndex
   /** Mako's own harness builds (`PinnedBuilds`), on a host that runs them. */
   pinnedBuilds?: PinnedBuilds
   /** What tells the account this place's usage (`UsageDigestUpload`). */
@@ -561,6 +567,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // A conversation another device watches goes to it as it changes (`SessionPublisher`), and its row, a Session
     // archived here or a Thread renamed here changes what every device lists.
     late.sessions?.own(event)
+    late.threadIndex?.heard(event)
     // A batch of a public API run's tree here goes into the run's log in the account, as a cloud run's machine's does.
     late.runLogs?.own(event)
     // The account and the agents' sign-ins say each change here; turning the cloud on reads them again then.
@@ -1231,6 +1238,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // sends of its own watched conversations.
   const syncReadings = new SyncRecorder()
   syncReadings.ownerFrom(() => sessions.readings())
+  // Where each sync area stands (`mako:sync-areas`), from what the areas report while this host runs.
+  const syncAreas = new SyncAreas()
+  shell.stopping.signal.addEventListener("abort", syncAreas.follow(), { once: true })
+  // The account's list of Threads, as a sync area: each event heard is a success with no line; a gap is one.
+  const threadList = syncArea("thread-list", "The account's list of Threads")
+  syncReadings.listFollowed((event) => "seq" in event
+    ? threadList.heard({ seq: event.seq })
+    : threadList.outcome({ op: "follow list", outcome: "pending", reason: event.gap.why, fields: { after: event.gap.after, seq: event.gap.seq } }))
   // The publisher owns its pending-row and reconcile deadlines; the link tells it when it is served or gone.
   // The heap, watched so a host filling up says who with while it still can: an out-of-memory report has no
   // JavaScript stack. The line names what memory holds and who read it in; the whole readout goes beside the log.
@@ -1380,8 +1395,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   declareAccessChoiceMethods(methods, accessChoices)
   // The preferences that follow the person's account (theme, Fin settings, harness order): the account's, kept here
-  // too so this Mac works without the network, and alone on a Mac that isn't signed in. What mirrors one into a file
-  // an older Mako reads (the Fin settings, the harness order) hears every change.
+  // too so this Mac works without the network, and alone on a Mac that isn't signed in. What reads one (the Fin
+  // settings, the harness order) hears every change.
   const preferenceListeners = new Set<() => void>()
   const preferences = new PreferenceStore({
     file: join(environment.userRoot, "preferences.json"),
@@ -1686,8 +1701,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   finDefaults.offerFromFile()
   // Mako never moves work on at a limit by itself: what an older build left saying it should reads ask, here and there.
   finDefaults.retireContinue()
-  preferenceListeners.add(() => { finDefaults.retireContinue(); finDefaults.mirror(announceFinDefaults) })
-  finDefaults.mirror()
+  preferenceListeners.add(() => { finDefaults.retireContinue(); finDefaults.followAccount(announceFinDefaults) })
+  finDefaults.followAccount(() => {})
   preferencesReady = true
   void preferences.sync()
   // A machine hears no account stream: it reads the account's preferences again now and then, and as its link comes up.
@@ -1949,6 +1964,24 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     void following.changed()
   }
   void cloudConversations?.start().catch((error: Error) => hostWarn("cloud-conversations", "couldn't follow the cloud conversations", { error: error.message }))
+  // Every Thread this device has heard of, at any age, for every search surface (`docs/thread-index.md`). Its two
+  // workers read the journals and the Thread store and answer searches; it starts once the window's first answers are out.
+  const threadIndex = new ThreadIndex({
+    path: join(environment.dataRoot, "thread-index.sqlite"),
+    ...threads.store && { store: threads.store.path },
+    journals: join(environment.dataRoot, "conversations"),
+    device: () => threads.store?.deviceId,
+    catalogRows: () => catalog.indexRows(),
+    catalogRef: (path) => catalog.thread({ path }),
+    archived: () => threads.archives.hidden(),
+    placement: (conversation) => threads.store?.journalPlacement(conversation)?.thread,
+    listed: () => cloudConversations?.listedRows() ?? [],
+  })
+  late.threadIndex = threadIndex
+  threadIndex.declare(methods)
+  setTimeout(() => threadIndex.start(), THREAD_INDEX_START_MS).unref()
+  late.cloud?.onThreadListings?.(() => threadIndex.listingChanged())
+  shell.stopping.signal.addEventListener("abort", () => void threadIndex.stop(), { once: true })
   const workspaceSettled = () => late.conversations?.live.workspaceSettled()
   workspaces.refresh.settled = workspaceSettled
   const movePending = (id: string) => {
@@ -2175,6 +2208,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // A turn's start reaches the account at once: a continue while this Mac is off goes on with it (`CloudCheckpoints.started`).
     turnStarted: (id) => {
       late.checkpoints?.started(id)
+      // Its prompt is searchable as the turn runs, not only once it ends.
+      late.threadIndex?.journalChanged(id)
       linkMentionedIssues(id)
       // A Thread's first turn is titled from its first message as it runs, not after it.
       late.titles?.turnStarted(id)
@@ -2191,6 +2226,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       late.checkpoints?.ended(id)
       late.runArtifacts?.turnEnded(id)
       late.titles?.turnEnded(id)
+      late.threadIndex?.journalChanged(id)
       workspaces.worktrees?.turnEnded(cwd)
       workspaces.retention?.changed()
       workspaces.scratch?.changed()
@@ -3749,6 +3785,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     cold: (id) => live.coldSearch(id),
     store: () => threads.store,
     archived: (id) => late.archivedHere?.(id) ?? false,
+    threadIndex: async (query) => late.threadIndex?.search(query),
     catalog: threads.catalog,
     dispatchCaller: (caller) => {
       if (cloudMachine || apiRunOfConversation(caller) || !late.cloud?.accountHeard?.() || late.archivedHere?.(caller)) return
@@ -3973,9 +4010,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       read: () => preferences.value("harnessOrder"),
       owner: () => preferences.owner,
       save: async (order) => void (await preferences.set("harnessOrder", order === null ? null : [...order])),
-      edit: (order, at) => preferences.edit("harnessOrder", order === null ? null : [...order], at),
       offer: (order, at) => preferences.offer("harnessOrder", order === undefined ? undefined : [...order], at),
-      onChange: (listener) => void preferenceListeners.add(listener),
     },
   })
   late.runWhen = new UtilityRunWhen(utilityWork)
@@ -4558,6 +4593,15 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       account: () => late.cloud?.sessionAccount?.()?.state,
       watch: recent => cloudConversations.watchRecentProjects(recent),
       changed: conversation => emit({ type: "project-sync-changed", conversation }),
+      relist: () => cloudConversations.relist(),
+      mismatch: async (request, cwd) => {
+        const device = await late.cloud?.deviceId()
+        const why = publicationMismatch(request, late.cloud?.accountId?.(), device, sessions.listed(), cwd)
+        // The account still lists what this device no longer publishes: the account trails this device, not the reader.
+        const held = why === "unlisted" && [...cloudConversations.listedRows()].some(row => row.session === request.source.session &&
+          row.runsOn.kind === "device" && row.runsOn.deviceId === device && row.generation === request.source.generation)
+        return held ? "unlisted-account-lists" : why
+      },
       git,
       destination: request => cloudConversations.projectDevice(request),
       folders: () => {
@@ -4573,7 +4617,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         const device = await late.cloud?.deviceId()
         return publishedProject(request, late.cloud?.accountId?.(), device, sessions.listed(), cwd)
       },
-    }, opened.projectLinks, opened.checkouts)
+    }, opened.projectLinks, opened.checkouts, new ProjectAnswers(join(environment.userRoot, "project-links", "answers.json")))
     late.projectSync = sync
     sync.refresh()
     shell.stopping.signal.addEventListener("abort", () => { delete late.projectSync; sync.close() }, { once: true })
@@ -4708,6 +4752,15 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   declareMcpToolMethods(methods, () => late.mcpTool)
   declareConfigProposalMethods(methods, () => late.proposalCards)
   declareAgentAskMethods(methods, () => late.agentAsks)
+  // `mako-host trace` and Diagnostics: this device's logs, and those of the person's paired desktops that are online.
+  const stopTracing = declareTraceMethods(methods, {
+    logs: [{ path: owner.logPath, source: "host" }, { path: syncdLogPath(), source: "syncd" }],
+    devices: async () => late.cloud?.devices?.(),
+    call: (device, channel, args) => devicesLink.call({ kind: "device", device: device.id, name: device.name }, channel, args),
+    trust: () => deviceTrust?.trust,
+    areas: syncAreas,
+  })
+  shell.stopping.signal.addEventListener("abort", stopTracing, { once: true })
   const application: Application = declareApplicationMethods(methods, {
     live,
     native,
