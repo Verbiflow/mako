@@ -401,7 +401,11 @@ export class LiveHistoryReader {
     const mask = writtenMaskVersion()
     const history = head.history
     if (!mask) return miss("mask")
-    if (!history?.before || !head.epoch || history.blockStart <= (head.baseCoveredBlocks ?? 0)) return miss("boundary")
+    if (!history?.before || !head.epoch) return miss("boundary")
+    // A newest page that still reaches into the native base has no visible live
+    // block beneath it. Only the unchanged resident base can stand under it.
+    const overBase = history.blockStart <= (head.baseCoveredBlocks ?? 0)
+    if (overBase && !head.base) return miss("boundary")
     const { token, blockStart } = history
     const view = this.views.get(token)
     if (!view || view.id !== head.session.id || view.snapshot.revision !== head.revision) return miss("current")
@@ -450,6 +454,7 @@ export class LiveHistoryReader {
     if (reason) return gap(reason)
     if (loss) path.proofFrom = loss.why
     if (old.storageOnly) path.storageOnly = true
+    if (overBase && (old.extended || old.mark.baseChanged)) return gap("base")
     const count = blockStart - old.mark.start
     // Never give a fixed-boundary reader a shifted proof.
     const result: Pick<LiveHistoryChunk, "prefix" | "shift" | "resident"> =

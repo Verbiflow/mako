@@ -715,6 +715,7 @@ export const HOST_CHANNELS = [
   "mako:workspace-moves",
   "mako:worktree-ahead",
   "mako:worktree-branches",
+  "mako:worktree-bring-back",
   "mako:worktree-inventory",
   "mako:worktree-merge",
   "mako:worktree-pulls",

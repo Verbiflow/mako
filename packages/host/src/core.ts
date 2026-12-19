@@ -109,7 +109,7 @@ import type { JsonObject } from "./contracts/json.js"
 import type { ApexFinCall } from "@mako/protocol/apex-cloud"
 import type { Json } from "@mako/protocol"
 import { agentCallTrust, MachineRunner, openDeviceTrust, relayedTrust, declareDeviceTrustMethods, remoteCallDigest, type AccountDevice, type RemoteCaller } from "./control/load.js"
-import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions, RemoteControl, SimulatorTools, controlLine, controlLoad, controlVideoMedia, machineDeviceReach, reconcileDeviceCalls, Vault, type RemoteControlDeps } from "./control/load.js"
+import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions, SimulatorTools, controlLine, controlLoad, controlVideoMedia, machineDeviceReach, reconcileDeviceCalls, Vault, type RemoteControl, type RemoteControlDeps } from "./control/load.js"
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
@@ -3971,7 +3971,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       await new Promise<void>((resolve) => setImmediate(resolve))
       await load()
     }
-    const { openControl, declareControlMethods } = await import("./control/index.js")
+    const { openControl, declareControlMethods, RemoteControl } = await import("./control/index.js")
     const opened = openControl({ ...config, sessions: controlSessions, simulatorTools,
       ...(mcpProxy && !cloudMachine && !fixtureDesk && { deviceMcp: mcpProxy.deviceTools() }),
       ...(deviceTrust && { deviceTrust, deviceAnswers: secrets.deviceAnswers }), ...(deviceWake && { wakePeer: async (device: string) => void await deviceWake.send(device) }), ...(cloudMachine && shell.machineDesktop && { desktopOnDemand: shell.machineDesktop }) }, machine, shell.jobs, emit, () => late.updates?.desktopChanged(), simulatorAgent, {
