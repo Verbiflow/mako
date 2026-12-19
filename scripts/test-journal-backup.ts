@@ -1,11 +1,13 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, statSync, utimesSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { planRecordImport, type PackedChunk, type RecordBundle, type RecordHead, type RecordPushAnswer, type RecordRemote, type RecordUnit } from "@mako/protocol/records"
 import { JOURNAL_RECORDS, JournalNotSettled, backUpJournal, downloadBackup, restoreJournal, type JournalBackupState } from "@mako/host/conversations/journal-backup"
+import { JournalBackups, restoreBeforeUse, runJournalBackupJob } from "@mako/host/conversations/journal-backups"
 import { journalSignature } from "@mako/host/conversations/journal-retirements"
+import { LiveRecords } from "@mako/host/conversations/live-records"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { auditSnapshot } from "./performance-audit-fixtures.js"
@@ -188,5 +190,55 @@ test("a journal whose last turn is still being folded in waits", async () => {
     db.prepare("INSERT INTO block_appends (block_id, sequence, value) VALUES (0, 0, '\"x\"')").run()
     db.close()
     await assert.rejects(backUp(root, conversation, new MemoryAccount()), JournalNotSettled)
+  })
+})
+
+test("a conversation whose journal was lost comes back before it's read or continued", async () => {
+  await journalFixture(async (root, conversation, snapshot) => {
+    const account = new MemoryAccount()
+    const path = join(root, `${conversation}.sqlite`)
+    const hourAgo = new Date(Date.now() - 60 * 60_000)
+    utimesSync(path, hourAgo, hourAgo)
+    const asked: string[] = []
+    const backups = new JournalBackups({
+      root,
+      stateFile: join(root, "journal-backups.json"),
+      owned: () => new Set([conversation]),
+      open: () => false,
+      link: async () => ({ id: account.id, base: account.id, authorization: "Bearer fixture" }),
+      run: (job) => {
+        asked.push(job.op)
+        return runJournalBackupJob(job, account, () => false)
+      },
+    })
+    const first = await backups.pass()
+    assert.deepEqual({ journals: first.journals, current: first.current, never: first.never, failing: first.failing }, { journals: 1, current: 1, never: 0, failing: 0 })
+    assert.ok(first.sentBytes > 0)
+    // Unchanged since: nothing is read or sent, and a restart remembers it (the state file).
+    const again = await new JournalBackups({ ...backups["deps"], run: () => assert.fail("an unchanged journal was read again") }).pass()
+    assert.equal(again.current, 1)
+    assert.equal(again.sentBytes, 0)
+
+    for (const suffix of ["", "-wal", "-shm"]) rmSync(`${path}${suffix}`, { force: true })
+    const records = new LiveRecords({ root, appPath: root, driver: () => undefined, history: async () => null, emit() {} }, {
+      busy: () => false, flush() {}, storageFailed() { assert.fail("fixture storage failed") }, loaded() {}, compact() {},
+    })
+    assert.deepEqual(records.open(), [])
+    const live = { session: (id: string) => records.session(id), adoptRestored: (id: string) => { records.adopt(id) } }
+    const restored = restoreBeforeUse(live, (id) => backups.restore(id))
+    const waiting = restored(conversation)
+    assert.ok(waiting, "a missing journal is restored before the read")
+    await waiting
+    assert.ok(existsSync(path))
+    const resident = records.load(conversation)
+    assert.ok(resident, "the restored conversation reads in as any saved one")
+    assert.deepEqual(resident.snapshot.blocks.map(block => block.id), snapshot.blocks.map(block => block.id))
+    assert.equal(resident.snapshot.session.nativeId, snapshot.session.nativeId)
+    // Once it's here, a read goes on at once; an unowned conversation never asks the account.
+    assert.equal(restored(conversation), undefined)
+    const before = asked.length
+    assert.equal(await backups.restore("8b3c6f2e-1d6a-4c55-9f0e-6a2b7c1d9e00"), false)
+    assert.equal(asked.length, before)
+    await records.stop()
   })
 })

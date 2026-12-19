@@ -70,7 +70,9 @@ export const JournalBackupStateSchema = z.object({
 export type JournalBackupState = z.infer<typeof JournalBackupStateSchema>
 
 /** A journal that can't be backed up as it stands: it stays local and is looked at again once it changes. */
-export class JournalNotSettled extends Error {}
+export class JournalNotSettled extends Error {
+  override name = "JournalNotSettled"
+}
 
 const MetadataFields = z.object({
   session: SessionFields.extend({ id: z.string() }),
@@ -126,12 +128,13 @@ export function readJournalContent(path: string, conversation: string): JournalC
     if (base !== (page?.entryRows ?? 0)) throw new JournalNotSettled("Its history is still being written.")
     const blocks = counted("blocks")
     const binding = saved.control?.bindings.find(each => each.id === saved.control?.activeBindingId)
-    const { id: _id, ...session } = saved.session
+    const { harness, nativeId, cwd, title, settings } = saved.session
+    const session = { harness, cwd, ...nativeId !== undefined && { nativeId }, ...title !== undefined && { title }, ...settings !== undefined && { settings } }
     const header: Omit<JournalBackupHeader, "rows"> = {
       version: 1, conversation, createdAt: saved.createdAt, session,
       ...saved.threadPath !== undefined && { threadPath: saved.threadPath },
       ...binding?.nativeId && binding.path && { binding: { provider: binding.provider, nativeId: binding.nativeId, path: binding.path } },
-      base: page && (({ entryRows: _rows, ...fields }) => fields)(page),
+      base: page && BasePageFields.parse(page),
       ...saved.baseSource && { baseSource: { harness: saved.baseSource.harness, nativeId: saved.baseSource.nativeId, path: saved.baseSource.path } },
       ...saved.baseCoveredBlocks !== undefined && { baseCoveredBlocks: saved.baseCoveredBlocks },
       ...saved.baseLiveStart !== undefined && { baseLiveStart: saved.baseLiveStart },
@@ -244,8 +247,12 @@ async function pushUnit(remote: RecordRemote, conversation: string, unit: Omit<R
 
 /** The account holds versions of this backup that this device didn't send or doesn't remember sending. */
 export class JournalBackupConflict extends Error {
-  constructor(readonly unit: string, readonly head: number) {
+  readonly unit: string
+  readonly head: number
+  constructor(unit: string, head: number) {
     super(`The account's backup of ${unit} went on elsewhere, at version ${head}.`)
+    this.unit = unit
+    this.head = head
   }
 }
 
@@ -286,7 +293,10 @@ export async function backUpJournal(input: {
     headerChunks.add(headerBytes)
     headerChunks.end()
     const headerSha = createHash("sha256").update(headerBytes).digest("hex")
-    let sent = await sendChunks(remote, [...rows.chunks, ...headerChunks.chunks], cancelled)
+    // Written again without new rows (compacted, or opened and closed): the account holds the versions verified last.
+    if (known && appended && rows.bytes === known.rows.bytes && known.header.sha256 === headerSha)
+      return { state: "verified", sent: 0, appended, bytes: rows.bytes, backup: { ...known, signature, verifiedAt: now() } }
+    const sent = await sendChunks(remote, [...rows.chunks, ...headerChunks.chunks], cancelled)
     const at = now()
     let rowsSeq = held.rows
     const rowsVersions: RecordVersion[] = []
@@ -392,8 +402,9 @@ export async function downloadBackup(remote: RecordRemote, conversation: string)
 }
 
 /** The frames of a rows stream, checked to be whole and in order. */
-export function parseFrames(rows: Buffer): { base: string[]; blocks: string[] } {
-  const out = { base: [] as string[], blocks: [] as string[] }
+export function parseFrames(rows: Buffer) {
+  const base: string[] = []
+  const blocks: string[] = []
   let at = 0
   while (at < rows.length) {
     const newline = rows.indexOf(0x0a, at)
@@ -404,12 +415,12 @@ export function parseFrames(rows: Buffer): { base: string[]; blocks: string[] } 
     const start = newline + 1
     const end = start + Number(length)
     if (end + 1 > rows.length || rows[end] !== 0x0a) throw new Error("A backup frame runs past its length.")
-    const list = table === "base" ? out.base : out.blocks
-    if (Number(index) !== list.length || (table === "base" && out.blocks.length)) throw new Error("The backup's rows are out of order.")
+    const list = table === "base" ? base : blocks
+    if (Number(index) !== list.length || (table === "base" && blocks.length)) throw new Error("The backup's rows are out of order.")
     list.push(rows.subarray(start, end).toString("utf8"))
     at = end + 1
   }
-  return out
+  return { base, blocks }
 }
 
 const entries = (rows: readonly string[]): Entry[] => rows.map(row => EntrySchema.parse(JSON.parse(row)))
