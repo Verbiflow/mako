@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { SyncAreas } from "@mako/host/base/sync-areas"
 import { SkillAccount, type SkillAccountStore } from "@mako/host/tools/skill-account"
 import type { AccountSkill, AccountSkillList } from "@mako/host/contracts/account-skills"
 import type { SkillRecord, SkillRegistrySnapshot, SkillSyncTarget } from "@mako/host/contracts/mcp-skills-integrations"
@@ -13,6 +14,8 @@ import type { SkillRecord, SkillRegistrySnapshot, SkillSyncTarget } from "@mako/
  * for the account and for Settings' sync.
  */
 const root = await mkdtemp(join(tmpdir(), "mako-skill-account-"))
+const areas = new SyncAreas()
+const keeping = areas.follow()
 try {
   let list: AccountSkillList = { skills: [], revision: 0 }
   const files = new Map<string, Uint8Array>()
@@ -111,6 +114,43 @@ try {
   await third.follow(snapshot([madeHere, ownBoth]))
   assert.deepEqual(copied, ["claude:agents:made-here"], "a harness's own copy of the name is never replaced")
   console.log("ok  a skill made on this device reaches the harnesses that don't read ~/.agents/skills, once, never over their own")
+
+  // A device whose older record names every skill it had, as both "had here" and "in the account": none of them was
+  // ever sent, because a name it had already seen was taken to be the account's. Each one the account lacks goes up
+  // once; then a removal another device makes stands.
+  list = { skills: [], revision: list.revision }
+  const fourthRoot = join(root, "fourth", ".claude", "skills")
+  const kept = await skillAt(fourthRoot, "kept-skill")
+  const other = await skillAt(fourthRoot, "other-skill")
+  await mkdir(join(root, "fourth"), { recursive: true })
+  await writeFile(join(root, "fourth", "skill-account.json"), JSON.stringify({ version: 1, names: ["kept-skill", "other-skill"], spread: [] }))
+  const fourth = device("fourth", () => snapshot([]))
+  await fourth.follow(snapshot([record("kept-skill", kept), record("other-skill", other)]))
+  assert.deepEqual((await store.list())?.skills.map((skill) => skill.name), ["kept-skill", "other-skill"], "skills this device saw but never sent go up")
+  const listed = (await store.list())!
+  assert.ok(await store.write(listed.skills.filter((skill) => skill.name !== "other-skill"), listed.revision), "another device removes one")
+  await fourth.follow(snapshot([record("kept-skill", kept), record("other-skill", other)]))
+  assert.deepEqual((await store.list())?.skills.map((skill) => skill.name), ["kept-skill"], "a removal another device made stands")
+  console.log("ok  skills a device saw but never sent go up once, and a removal elsewhere still stands")
+
+  // The same device following another account: what it agreed with the first says nothing of the second's list.
+  let owner = "cloud first"
+  const switching = new SkillAccount({ store, sync: { preview: async (_snapshot, skillId, target) => ({ skillId, target, action: "add" as const, summary: "" }), apply: async () => {} }, discover: async () => snapshot([]), agentsRoot: join(root, "fifth", ".agents", "skills"), file: join(root, "fifth", "skill-account.json"), owner: () => owner })
+  const fifth = await skillAt(join(root, "fifth", ".claude", "skills"), "fifth-skill")
+  await switching.follow(snapshot([record("fifth-skill", fifth)]))
+  const firstList = (await store.list())!
+  list = { skills: [], revision: firstList.revision + 1 }
+  owner = "cloud second"
+  await switching.follow(snapshot([record("fifth-skill", fifth)]))
+  assert.deepEqual((await store.list())?.skills.map((skill) => skill.name), ["fifth-skill"], "another account's list gets this device's skills too")
+  assert.ok(switching.stale(list.revision + 1) && !switching.stale(list.revision), "an event at the revision just read or written needs no look")
+  console.log("ok  following another account sends this device's skills to it")
+
+  const skills = areas.readings().areas.find((area) => area.area === "skills-sync")
+  assert.equal(skills?.label, "Your skills")
+  assert.ok(skills?.lastOkAt, "each look says where the skills stand in Settings › Diagnostics")
+  console.log("ok  each skills look reports to the sync areas")
 } finally {
+  keeping()
   await rm(root, { recursive: true, force: true })
 }

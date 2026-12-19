@@ -69,6 +69,17 @@ const settled = (held: Preferences, unsent: Preferences): Preferences =>
   Object.fromEntries(Object.entries(unsent).filter(([key, entry]) => !sameEntry(held[key], entry) && laterEdit(entry, held[key])))
 
 /** Names, and their edits' IDs, as one log field each: never a value. */
+/**
+ * What a failed sync is, for the log: its class, and its code or HTTP status where it carries one. Never its message,
+ * which can quote a preference's value (an MCP server's definition).
+ */
+const SyncFailureCodeSchema = z.lazy(() => z.object({ code: z.union([z.string(), z.number()]).optional(), status: z.number().optional() }).loose())
+function failureFields(error: Error) {
+  const said = SyncFailureCodeSchema.safeParse(error).data
+  const code = said?.code ?? said?.status
+  return { reason: code === undefined ? "account-unreachable" : String(code).slice(0, 40), errorClass: error.name.slice(0, 40) }
+}
+
 const named = (preferences: Preferences) => ({ keys: Object.keys(preferences).join(","), ops: Object.values(preferences).map((entry) => entry.op).join(",") })
 
 /**
@@ -332,7 +343,7 @@ export class PreferenceStore {
       return this.#sync(account)
     }).catch((error: Error) => {
       if (account !== this.#account) return
-      this.#deps.log?.("the account's preferences couldn't be read or written; kept here until the next sync", { outcome: "failed", error: error.message, ...named(this.#read().unsent) })
+      this.#deps.log?.("the account's preferences couldn't be read or written; kept here until the next sync", { outcome: "failed", ...failureFields(error), ...named(this.#read().unsent) })
     })
     return this.#syncing
   }

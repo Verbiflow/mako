@@ -146,6 +146,9 @@ away. The areas wired so far:
 | --- | --- | --- |
 | `session-uploads` | Sessions sent to the account | Each change of the sending status: held (signed out, no cloud, power), pending with what waits, ok, failed with the first failure's kind or `account-unreachable`. |
 | `thread-list` | The account's list of Threads | Each event heard (no line); each gap in the stream, which reads the list whole again. |
+| `rules-sync` | Your rules and lessons | Each look: why it ran, what it sent, took and adopted, the folders that stay here, edits pending; held while signed out. |
+| `skills-sync` | Your skills | Each look: why it ran, and the skills it uploaded, wrote, removed and kept here. |
+| `mcp-sync` | Your MCP servers | Each look of Mako's list: what changed here and in the account, or the reason it stopped. The older list's retirement writes its own line. |
 
 An area added by its own work registers here the same way and adds a row to this table.
 

@@ -350,6 +350,11 @@ export interface CloudAccount {
    * unheard (none: a gap, a new link, another account); returns how to stop.
    */
   onRecipesChanged?(listener: (repository?: string) => void): () => void
+  /**
+   * Hears the account say the person's rules or skills changed (`rules-changed`, `skills-changed`, at the revision the
+   * change made), or that it may have unsaid one (no revision: a gap, a new link, another account); returns how to stop.
+   */
+  onFollowedChanged?(listener: (what: "rules" | "skills", revision?: number) => void): () => void
   /** Whether the account's link is open and heard from within a ping: what the account says reaches this Mac now. */
   accountHeard?(): boolean
   /** The account's link tried now if it isn't heard, rather than at its next backoff step: whether it opened (`CloudLink.reach`). */
@@ -526,6 +531,13 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   const automationListeners = new Set<() => void>()
   const runtimeListeners = new Set<() => void>()
   const recipeListeners = new Set<(repository?: string) => void>()
+  const followedListeners = new Set<(what: "rules" | "skills", revision?: number) => void>()
+  const followedUnsaid = () => {
+    for (const listener of followedListeners) {
+      listener("rules")
+      listener("skills")
+    }
+  }
   /**
    * Each operation another device ran here directly, by its ID: its repeat through the gateway, after its direct
    * connection was lost, joins that run rather than running again (`CarriedOperations`).
@@ -586,6 +598,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
         void sync?.check()
         for (const listener of threadListeners) listener("account-changed")
         for (const listener of recipeListeners) listener()
+        followedUnsaid()
         // A grant or a revoke of the cloud changes the Fin limits with no word on the stream (a reading without the
         // cloud says nothing more until then): read them again.
         void Promise.resolve().then(() => cloud.heardFinLimits())
@@ -642,6 +655,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
         for (const listener of recipeListeners) listener(event.repository)
         return
       }
+      if (event.type === "rules-changed" || event.type === "skills-changed") {
+        for (const listener of followedListeners) listener(event.type === "rules-changed" ? "rules" : "skills", event.revision)
+        return
+      }
       hostLog("cloud", "account event", { seq: heard.seq, type: event.type, mine: heard.mine })
       emit({ type: "cloud-account-event", seq: heard.seq, at: heard.at, event, mine: heard.mine })
     },
@@ -656,6 +673,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       sync?.heard?.()
       deviceTrust?.()?.heard()
       for (const listener of recipeListeners) listener()
+      followedUnsaid()
     },
     onAccountLinked: () => {
       deviceRevision++
@@ -665,6 +683,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       cloud.heardFinLimits()
       sync?.heard?.()
       for (const listener of recipeListeners) listener()
+      followedUnsaid()
       for (const listener of threadListeners) listener("linked")
       // What the account fired or offered while its link was down is read now, not at the next poll.
       for (const listener of automationListeners) listener()
@@ -960,6 +979,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     onRecipesChanged: (listener) => {
       recipeListeners.add(listener)
       return () => recipeListeners.delete(listener)
+    },
+    onFollowedChanged: (listener) => {
+      followedListeners.add(listener)
+      return () => followedListeners.delete(listener)
     },
     leaving: (why) => cloud.leaving(why),
     accountHeard: () => cloud.accountHeard(),

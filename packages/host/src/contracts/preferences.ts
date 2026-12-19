@@ -145,7 +145,11 @@ export const PREFERENCE_SCHEMAS = {
   "rail.nav": z.strictObject({ search: z.boolean(), inbox: z.boolean(), pulls: z.boolean(), automations: z.boolean(), setup: z.boolean() }),
   /** Settings › Keyboard: each command's chord the person set, by command ID; a command not named keeps Mako's. */
   keybindings: z.record(z.string().min(1).max(120), z.string().max(120)).refine((map) => Object.keys(map).length <= 300),
-  /** The MCP servers that carry no secret, from every harness's user scope (`tools/mcp-account.ts`). */
+  /**
+   * Retired (2026-12-18): the MCP servers older builds shared from every harness's user scope. Nothing reads it; each
+   * device clears it once and removes the copies it installed that can't run there (`tools/mcp-legacy.ts`). Kept here
+   * so that clearing it is a valid edit.
+   */
   "mcp.servers": z.array(AccountMcpServerSchema).max(64),
   /**
    * Mako's own MCP list (`tools/mcp-list-account.ts`): each server by its name, the later edit winning (`at`), a removal

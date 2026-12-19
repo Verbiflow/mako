@@ -311,6 +311,8 @@ export function mockApexes(emit: (event: HostEvent) => void): Pick<MakoBridge, "
         return [{ thread: apex.thread, name: apex.name, deliberate: true, ...(apex.folder && { folder: apex.folder }), ...(kept.apex && { rules: kept.apex, rulesAt: now - 26 * 3_600_000 }), ...(kept["apex-fins"] && { finRules: kept["apex-fins"], finRulesAt: now - 3 * 86_400_000 }) }]
       }),
       titles: MEMORY_TITLES,
+      // The mock reads its folder as no GitHub repository, so Settings says its rules and lessons stay on this device.
+      staying: [APEX_CWD],
     }),
     putMemory: async (memory) => {
       layers = { ...layers, memories: [...layers.memories.filter((each) => each.id !== memory.id), memory] }

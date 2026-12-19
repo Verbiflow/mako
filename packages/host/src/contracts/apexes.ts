@@ -428,6 +428,11 @@ export interface Remembered {
   notes: KeptNotes[]
   /** The title of each Thread a lesson names as its saver (`Memory.by`), where it's still known. */
   titles: Record<string, string>
+  /**
+   * The folders whose rules and lessons stay on this device while it follows an account: neither a GitHub repository
+   * nor a project folder holding some (`contracts/project-identity.ts`), so no other device can tell they're the same folder.
+   */
+  staying?: string[]
 }
 
 /** Each layer's standing line by its name (`RULE_LAYER_LINES`), where it has something to say. */
