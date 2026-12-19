@@ -13,7 +13,7 @@ import type { HarnessVersions } from "../../contracts/harness-versions.js"
  */
 export const OPENCODE_VERSIONS = {
   oldest: "2.0.0",
-  tested: "2.5.1",
+  tested: "2.6.4",
   interchangeable: {
     from: "2.2.2",
     through: "2.5.1",
