@@ -598,7 +598,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // A window's first answer (`mako:boot`) waits for its first tab's watch, which waited for this child to start once the
   // core had loaded: it starts now, beside the core's load. A host no window opens lets it go in half a minute.
   if (config.machineAgentFd === undefined) watchChild.warm()
-  const conversationFiles = new ConversationFiles(git, previews, (root, changed, gone, dropped) => watchTree(git, watchBackend, root, changed, gone, dropped))
+  const conversationFiles = new ConversationFiles(git, previews, (root, changed, gone, dropped) => watchTree(git, watchBackend, root, changed, gone, dropped),
+    (folder, changed) => watchOutsideGitDir(folder, changed, watchBackend))
   // On while an agent works here (a turn, an approval or question waiting, background work) or this Mac serves another
   // place's: what keeps the Mac awake, readies Threads to move and hands them off on sleep looks only then.
   // The person's messages that name issues link their Thread to them as the turn they started runs (`IssueLinks`).

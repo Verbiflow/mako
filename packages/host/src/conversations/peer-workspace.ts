@@ -210,6 +210,8 @@ async function readPublishedWorkspace(request: PeerWorkspaceRead, proof: JsonVal
     const registeredRoot = (path: string) => !registered.length || registered.some(row => checkoutKey(row.path) === checkoutKey(path))
     if (root && !registeredRoot(root)) throw changed("registered-root")
     const git = new WorkspaceGit(owner.git, cwd)
+    // Each read's WorkspaceGit is new; the repositories it opens are shared and stay watched between reads.
+    if (channel.startsWith("mako:git-")) owner.files.keepGit(cwd)
     // A folder inside an unrelated parent repository must not expose its ancestor's files.
     const repository = await owner.git.openRepository(cwd)
     if (repository && checkoutKey(repository.root) !== checkoutKey(cwd)) throw changed("repository-boundary")
