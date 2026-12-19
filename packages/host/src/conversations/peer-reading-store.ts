@@ -13,7 +13,7 @@ import type { CopyPage } from "@mako/sessions/copy-reader"
 import { EntrySchema } from "@mako/sessions/entries"
 import { PAGE_ITEMS } from "../contracts/history-pages.js"
 import type { PeerRefusal } from "../contracts/host-connection.js"
-import type { Earlier, PeerPage, PeerReadingKey, PeerReadingRow } from "./peer-reading-page.js"
+import type { Earlier, PeerPage, PeerReadingKey, PeerReadingRow, PeerView } from "./peer-reading-page.js"
 
 // No owner URL, tool payload or path is retained. Only exact verified output bytes.
 const OUTPUTS = 64
@@ -593,24 +593,25 @@ export class PeerReadingStore {
 
   // Read just the old head and, when it fits, the adjacent short page. The
   // owner has proved every displaced entry immutable at this new revision.
-  #shift(id: string, held: Head, count: number, bytes: number, clipping: boolean, native?: NativeTail) {
-    const first = Stored.parse(this.#db.prepare("SELECT tail,body FROM page_bodies WHERE id=? ORDER BY tail LIMIT 1").get(id))
-    if (!first) return
+  // Positions count from the newest entry, so the old head's older end is the
+  // fixed point: displaced entries end there and the new head ends where they begin.
+  #shift(id: string, held: Head, first: NonNullable<z.infer<typeof Stored>>, size: number, count: number, bytes: number, clipping: boolean, native?: NativeTail) {
     const entries = Entries.parse(JSON.parse(first.body))
-    if (entries.length !== PAGE_ITEMS) return
+    const above = entries.length
+    if (count > above) return
     const moved = entries.slice(0, count)
-    const origin = first.tail - count
-    const tail = origin + PAGE_ITEMS
+    const tail = first.tail + above - count
+    const origin = tail - size
     let body = JSON.stringify(moved)
     let pages = held.pages + 1
-    let total = held.total + count
+    let total = held.total - above + size + count
     let blocks = held.blocks
     let base = held.base
     if (!clipping && held.pages > 1 + (native?.pages ?? 0)) {
       const third = held.pages > 2 ? this.#db.prepare("SELECT tail FROM page_bodies WHERE id=? ORDER BY tail LIMIT 1 OFFSET 2").get(id) : undefined
-      const length = Number(third?.tail ?? first.tail + held.total) - first.tail - PAGE_ITEMS
+      const length = Number(third?.tail ?? first.tail + held.total) - first.tail - above
       if (length + count <= PAGE_ITEMS) {
-        const second = Stored.parse(this.#db.prepare("SELECT tail,body FROM page_bodies WHERE id=? AND tail=?").get(id, first.tail + PAGE_ITEMS))
+        const second = Stored.parse(this.#db.prepare("SELECT tail,body FROM page_bodies WHERE id=? AND tail=?").get(id, first.tail + above))
         if (!second) return
         const previous = Entries.parse(JSON.parse(second.body))
         if (previous.length !== length) return
@@ -629,7 +630,7 @@ export class PeerReadingStore {
       // Invert the oldest page using its actual split. Once a copy is
       // complete the stored cursor is zero even when the live floor isn't.
       const last = Stored.parse(this.#db.prepare("SELECT tail,body FROM page_bodies WHERE id=? AND tail<? ORDER BY tail DESC LIMIT 1").get(id, first.tail + held.total))
-      if (!last || last.tail <= first.tail + (merge ? PAGE_ITEMS : 0)) return
+      if (!last || last.tail <= first.tail + (merge ? above : 0)) return
       const removed = Entries.parse(JSON.parse(last.body)).length
       if (last.tail + removed !== first.tail + held.total) return
       drop = last.tail
@@ -645,7 +646,7 @@ export class PeerReadingStore {
       pages--
     }
     if (Buffer.byteLength(body) > PAGE_BYTES) return
-    return { origin, tail, body, pages, total, blocks, base, bytes, merge, drop, native }
+    return { origin, tail, body, pages, total, blocks, base, bytes, merge, drop, native, through: first.tail + (merge ? above : 0) }
   }
 
   // A live proof never vouches for catalog reads. Keep the live part of a
@@ -662,6 +663,22 @@ export class PeerReadingStore {
       keep = JSON.stringify(entries.slice(-native.mixed))
     }
     return { end, keep, tail: end - native.mixed }
+  }
+
+  /** The owner confirmed the saved head's own view is current. Take the new listing
+   * revision without a body, and continue an unfinished copy at its saved cursor. */
+  unchanged(id: string, row: PeerReadingRow, stamp: string, view: PeerView, stats?: SaveStats): SavedPage | undefined {
+    const held = this.head(id)
+    if (stats) stats.previousPages = held?.pages ?? 0
+    if (!held || held.stamp !== stamp || held.epoch !== view.epoch || held.version !== view.revision) return
+    const written = this.#write(() => this.#db.prepare(`UPDATE copies SET revision=?, activity=? WHERE id=? AND stamp=? AND pages=? AND retired=0
+      AND NOT EXISTS (SELECT 1 FROM access.pending WHERE id=?) AND NOT EXISTS (SELECT 1 FROM refusals WHERE id=?)`)
+      .run(readingRevision(row), row.activity, id, stamp, held.pages, id, id).changes > 0)
+    if (!written) return
+    if (stats) Object.assign(stats, { sameHead: true, revisionChanged: false, reused: true, pages: held.pages, entries: held.total,
+      complete: !!held.complete, bounded: !!held.bounded })
+    return { stamp, pages: held.pages, next: held.complete || held.bounded ? undefined :
+      { kind: "earlier", token: view.token, before: { blocks: held.blocks, base: held.base } } }
   }
 
   save(id: string, row: PeerReadingRow, page: PeerPage, now: number, earlier?: Backfill, enrollment?: string, stats?: SaveStats, prefix?: SavedPrefix): SavedPage | undefined {
@@ -691,15 +708,19 @@ export class PeerReadingStore {
     // neither explicit nor passive file references can cross this change.
     const count = prefix?.displaced ?? 0
     const tailInfo = prefix?.native
+    // Either head can hold fewer than PAGE_ITEMS entries when long messages fill
+    // the owner's character budget first. Count the saved head's own entries.
+    const top = prefix && first && identity?.epoch && held?.epoch === identity.epoch && identity.revision > held.version &&
+      held.stamp === prefix.stamp && held.pages === prefix.pages && (held.pages > 1 || count > 0) && !page.outputs && page.next
+      ? Stored.parse(this.#db.prepare("SELECT tail,body FROM page_bodies WHERE id=? ORDER BY tail LIMIT 1").get(id)) : undefined
+    const above = top ? Entries.parse(JSON.parse(top.body)).length : 0
     // Native rows replace the covered live prefix. The saved total counts
     // display entries, while blocks is an absolute journal coordinate.
-    const boundary = PAGE_ITEMS + blocks - count - (held?.total ?? 0) + (tailInfo?.entries ?? 0)
-    if (prefix && first && identity?.epoch && held?.epoch === identity.epoch && identity.revision > held.version &&
-        held.stamp === prefix.stamp && held.pages === prefix.pages && (held.pages > 1 || count > 0) &&
-        !page.outputs && page.next && held.base + (tailInfo?.entries ?? 0) === base &&
+    const boundary = above + blocks - count - (held?.total ?? 0) + (tailInfo?.entries ?? 0)
+    if (top && prefix && first && identity?.epoch && held && page.next && held.base + (tailInfo?.entries ?? 0) === base &&
         boundary === (tailInfo?.floor ?? held.blocks) && (held.complete || held.blocks === boundary) &&
-        boundary >= 0 && boundary < blocks && page.entries.length === PAGE_ITEMS &&
-        count >= 0 && count <= PAGE_ITEMS && bytes <= PAGE_BYTES) {
+        boundary >= 0 && boundary < blocks && page.entries.length > 0 &&
+        count >= 0 && count <= above && bytes <= PAGE_BYTES) {
       if (!this.room(false)) return skip("disk")
       const native = tailInfo && prefix.resident?.[0] === boundary && prefix.resident[1] <= held.base ? tailInfo : undefined
       const clip = tailInfo && !native ? this.#clip(id, held, tailInfo) : undefined
@@ -711,10 +732,10 @@ export class PeerReadingStore {
         span.bytes -= tailInfo.bytes - Buffer.byteLength(clip.keep ?? "")
       }
       const replaced = span.bytes - prefix.headBytes + bytes
-      const shift = count ? this.#shift(id, span, count, replaced, !!clip, native) : undefined
+      const shift = count ? this.#shift(id, span, top, page.entries.length, count, replaced, !!clip, native) : undefined
       if ((shift || !count) && (!tailInfo || native || clip)) {
         const stamp = randomUUID()
-        const { pages, total } = shift ?? span
+        const { pages, total } = shift ?? { pages: span.pages, total: span.total - above + page.entries.length }
         const size = shift?.bytes ?? replaced
         const complete = !clip && !!held.complete && shift?.drop === undefined
         const bounded = !clip && !!held.bounded && shift?.drop === undefined
@@ -732,11 +753,13 @@ export class PeerReadingStore {
             this.#db.prepare("INSERT OR REPLACE INTO discarded VALUES(?,?)").run(id, clip.end)
           }
           if (shift) {
-            this.#db.prepare("DELETE FROM page_bodies WHERE id=? AND tail<=?").run(id, shift.origin + count + (shift.merge ? PAGE_ITEMS : 0))
+            this.#db.prepare("DELETE FROM page_bodies WHERE id=? AND tail<=?").run(id, shift.through)
             if (shift.drop !== undefined) this.#db.prepare("DELETE FROM page_bodies WHERE id=? AND tail=?").run(id, shift.drop)
             this.#db.prepare("INSERT INTO page_bodies VALUES(?,?,?),(?,?,?)").run(id, shift.origin, body, id, shift.tail, shift.body)
           } else {
-            this.#db.prepare("UPDATE page_bodies SET body=? WHERE id=? AND tail=(SELECT min(tail) FROM page_bodies WHERE id=?)").run(body, id, id)
+            // The new head starts where the old one did. Its older end stays put, so a
+            // head of a different length moves its own position, never another page's.
+            this.#db.prepare("UPDATE page_bodies SET tail=?, body=? WHERE id=? AND tail=?").run(top.tail + above - page.entries.length, body, id, top.tail)
           }
           return true
         })

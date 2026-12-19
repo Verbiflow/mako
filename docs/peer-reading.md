@@ -379,6 +379,15 @@ old head. The viewer checks its own contiguous span, the exact displacement of a
 most one full page and the current owner cursor. Both ends check that their masking
 rules still match. Normal access and roster checks still apply.
 
+A head page can hold fewer than 80 entries when long messages fill its 192 KiB
+character budget first. The store does its boundary arithmetic with the saved
+head's real entry count, so a short old head, a short new head or both keep the
+certified span. Displaced entries come from the old head and merge into the
+page behind it when they fit, or form a page of their own. Before this, the store
+required both heads to hold exactly 80 entries. A Thread of long answers reset on
+nearly every append: one Thread re-read 381 earlier pages of a 36-page copy,
+about 116 MB in under three hours.
+
 A busy same-device Fin asks for the same evidence. The viewer reads it by its
 own conversation, so the owner checks it like a Thread. Its listing has no display
 revision, so the viewer relies on the store's own check that the new head is
@@ -387,6 +396,21 @@ Fin started a fresh copy and read every earlier page again, about every ten
 seconds while it worked. Fins were most of that traffic: on one viewer they made
 88% of passive heads and 81% of resets. A nested Fin is still read through its
 parent with `via`, and the owner certifies no path, so it still starts again.
+
+A Fin's listing also changes whenever its parent's roster is seen again, usually
+with the same transcript. Its head used to come back in full only to be reused.
+The viewer now remembers, in memory, the owner view its saved head came from. A
+direct Fin that isn't a branch and isn't asking for prefix evidence names that view
+with `epoch` and `ifCurrent`. If the owner still holds the view at the same epoch,
+revision and roster, it answers just `unchanged` and the token. The viewer then
+takes the new listing revision without a body and continues an unfinished copy at
+its saved cursor with that view's token. A different answer is an ordinary page.
+Older owners drop the field and send the page, as before.
+Threads and branches don't ask, because their head also carries the roster the
+index confirms on each listing, which `unchanged` omits. A busy head asking for
+prefix evidence doesn't either: an owner from before this change gives no evidence
+to a changed head whose request also names a current view. After a restart, or once
+the owner lets the view go, the next head is read in full.
 
 A page can finish the visible live blocks and start the saved native history.
 The live cursor then stops at the number of blocks covered by native history,
@@ -582,6 +606,7 @@ Use the window totals to distinguish a queue problem from a lost view.
   same generation), `expiredAgain` (allowance spent), `completed` (newly
   finished copies), `diskBlocked` and `diskResumed`. Each interval can
   begin or end in the middle of recovery.
+- `unchanged` counts Fin heads the owner answered without a body.
 - `priorAsked` counts heads that named a saved view for the owner to
   certify, and `priorCovered` the ones whose evidence matched. `priorCoveredFin`
   is the Fin subset, since Fins get no progress line.
