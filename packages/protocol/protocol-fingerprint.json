@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 42
     },
-    "sha256": "4a1e466c758db136850b29cbdd502cdf585b923c6b9fc38e4ee87d7937fa6a4e",
+    "sha256": "fcd3bc124dd059f1a06e5f8d00b9baeed27a38b0fd80a781aa6d64022070eecc",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -13,7 +13,7 @@
       "access-choices:AccessChoicesSchema": "038889624f4f5138",
       "access-choices:AccessChoosingSchema": "5926743918318891",
       "access-choices:AccessHarnessSchema": "9262f8e97b40b4cf",
-      "account-events:AccountEventSchema": "8dd8d995af40579b",
+      "account-events:AccountEventSchema": "e730cdd7c1d832b9",
       "account-events:AccountPlaceSchema": "2e84df9a8dad5a89",
       "account-home:AccountHomeAnswerSchema": "6187c04de9673f35",
       "account-home:AccountHomeFilesSchema": "b840addad15d8a0a",
@@ -1051,6 +1051,10 @@
       {
         "sha256": "106f006b8606403ce6bc3b799af0aa445871fbe739e4ee014155d49b87237f7b",
         "reason": "Older desktops send the original project rows. Desktops send richer inventory only when the heads response advertises support. The optional desktop query uses a separate HTTP path. scripts/test-archive-history.ts covers both responses and scripts/test-account-threads.ts exercises legacy project publication."
+      },
+      {
+        "sha256": "fcd3bc124dd059f1a06e5f8d00b9baeed27a38b0fd80a781aa6d64022070eecc",
+        "reason": "rules-changed and skills-changed are new account event types: a build before them passes over an event of a type it doesn't know, never refuses it (test-cloud-account.ts, 'an unknown kind is passed over, never refused'), and keeps its ten-minute looks"
       }
     ]
   },
