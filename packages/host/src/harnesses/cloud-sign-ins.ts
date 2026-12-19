@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { isApiKeyAccount } from "./api-key-accounts.js"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -6,6 +6,7 @@ import { z } from "zod"
 import { childProcessEnv } from "../base/child-environment.js"
 import { publishFile } from "../base/published-files.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import { withCorrelation } from "../base/host-client.js"
 import {
   CloudSignInHarnessSchema,
   CloudSignInSchema,
@@ -177,6 +178,16 @@ const ChoiceSchema = z.lazy(() => z.union([
     declined: z.array(z.string()).optional(),
     /** Harnesses whose key this Mac took from the account: one gone here since was removed by the person. */
     keysTaken: z.array(z.string()).optional(),
+    /**
+     * For the enrollment that sent them: each sign-in this device sent, by fingerprint, and since when each harness has
+     * had the sign-in it has here. A restart sends nothing that didn't change, and another device's sign-in shared
+     * after this one appeared here is newer, so it stays.
+     */
+    shared: z.object({
+      enrollment: z.string(),
+      sent: z.record(z.string(), z.object({ fingerprint: z.string(), at: z.string() })).default({}),
+      since: z.record(z.string(), z.object({ fingerprint: z.string(), at: z.string() })).default({}),
+    }).optional(),
   }),
   // Version 1 shared access only; a choice of "off" then was a choice about that, so it isn't carried over.
   z.object({ version: z.literal(1), sharing: z.boolean() }).transform(({ sharing }) => ({ version: 2 as const, sharing: sharing ? true : undefined, inStep: {} })),
@@ -184,6 +195,7 @@ const ChoiceSchema = z.lazy(() => z.union([
 type InStep = { token: string; at: string }
 
 type Sent = { fingerprint: string; at: string }
+type Shared = { enrollment: string; sent: Record<string, Sent>; since: Record<string, Sent> }
 
 /**
  * Keeps Mako Cloud holding the sign-in each harness on this Mac runs under. Sharing is on unless the person turns it
@@ -220,6 +232,16 @@ export class CloudSignInSync {
   #keysTaken = new Set<string>()
   #state: CloudSignInsState = { sharing: true, harnesses: [] }
   readonly #sent = new Map<CloudSignInHarness, Sent>()
+  /** Since when each harness has had the sign-in it has here, by fingerprint: what tells a newer sign-in from an older one. */
+  readonly #since = new Map<CloudSignInHarness, Sent>()
+  /** What the choice file kept of `#sent` and `#since`, taken up by the first check of the same enrollment. */
+  #savedShared: Shared | undefined
+  /** When the cloud's list this check uses was read: a sign-in sent after it isn't gone from it. */
+  #listedNowAt = 0
+  /** Each harness's sign-in work, one at a time: two reads of one harness never both send. */
+  readonly #harnessTurns = new Map<CloudSignInHarness, Promise<unknown>>()
+  /** Another device's newer sign-in kept for each harness, by when it was shared: said once in the log, not every minute. */
+  readonly #keptElsewhere = new Map<CloudSignInHarness, string>()
   /** What was last sent of each account a machine asked for, by `harness:account`. */
   readonly #accountsSent = new Map<string, string>()
   /** By harness, or by `harness:account` for an account a machine asked for. */
@@ -328,6 +350,7 @@ export class CloudSignInSync {
         this.#inStep = choice.inStep
         this.#declined = new Set("declined" in choice ? (choice.declined ?? []) : [])
         this.#keysTaken = new Set("keysTaken" in choice ? (choice.keysTaken ?? []) : [])
+        if ("shared" in choice) this.#savedShared = choice.shared
       },
       () => undefined,
     )
@@ -580,6 +603,9 @@ export class CloudSignInSync {
     if (this.#accessOnly) choice.accessOnly = true
     if (this.#declined.size) choice.declined = [...this.#declined].sort()
     if (this.#keysTaken.size) choice.keysTaken = [...this.#keysTaken].sort()
+    const enrollment = this.#checkedEnrollment
+    if (enrollment && (this.#sent.size || this.#since.size))
+      choice.shared = { enrollment, sent: Object.fromEntries(this.#sent), since: Object.fromEntries(this.#since) }
     const text = JSON.stringify(choice)
     // A slow earlier write must never undo a newer choice on restart.
     this.#saving = this.#saving.catch(() => undefined).then(() => publishFile(this.#choicePath, text, { mode: 0o600, dirMode: 0o700 }))
@@ -605,6 +631,20 @@ export class CloudSignInSync {
       this.#listedHeld = undefined
       this.#listedNow = undefined
       this.#sent.clear()
+      this.#since.clear()
+      // A restart of the same enrollment takes up what it sent: an unchanged sign-in isn't sent again.
+      const saved = this.#savedShared
+      this.#savedShared = undefined
+      if (saved && enrollment && saved.enrollment === enrollment) {
+        for (const [name, sent] of Object.entries(saved.sent)) {
+          const harness = CloudSignInHarnessSchema.safeParse(name)
+          if (harness.success) this.#sent.set(harness.data, sent)
+        }
+        for (const [name, since] of Object.entries(saved.since)) {
+          const harness = CloudSignInHarnessSchema.safeParse(name)
+          if (harness.success) this.#since.set(harness.data, since)
+        }
+      }
       this.#accountsSent.clear()
       this.#renewedAt.clear()
     }
@@ -634,7 +674,7 @@ export class CloudSignInSync {
     // What this Mac sent before it last started, so a harness signed out meanwhile is removed there too.
     const mine = new Set<CloudSignInHarness>(send && !this.#sent.size ? (listed?.signIns ?? []).filter((listing) => listing.mine).map((listing) => listing.harness) : [])
     const kept = new Map((listed?.kept ?? []).map((signIn) => [signIn.harness, signIn]))
-    const choiceNow = () => JSON.stringify([this.#inStep, [...this.#declined].sort(), [...this.#keysTaken].sort()])
+    const choiceNow = () => JSON.stringify([this.#inStep, [...this.#declined].sort(), [...this.#keysTaken].sort(), [...this.#sent], [...this.#since]])
     const inStepBefore = choiceNow()
     this.#behind = false
     const harnesses = await Promise.all(
@@ -643,9 +683,9 @@ export class CloudSignInSync {
         const adapter = capability.cloudSignIn
         if (!harness.success || !adapter) return []
         const read = adapter.mirror && adapter.chain && !this.#accessOnly
-          ? this.#mirror(harness.data, { chain: adapter.chain.bind(adapter), mirror: adapter.mirror }, send, kept.get(harness.data), mine.has(harness.data))
-          : this.#sync(harness.data, send, mine.has(harness.data))
-        return [read]
+          ? () => this.#mirror(harness.data, { chain: adapter.chain!.bind(adapter), mirror: adapter.mirror! }, send, kept.get(harness.data), mine.has(harness.data))
+          : () => this.#sync(harness.data, send, mine.has(harness.data))
+        return [this.#inTurn(harness.data, read)]
       }),
     )
     if (!this.#sameCheck()) return this.current()
@@ -672,6 +712,16 @@ export class CloudSignInSync {
     return this.#state
   }
 
+  /** Runs one harness's sign-in work after any still under way for it. */
+  #inTurn<Result>(harness: CloudSignInHarness, work: () => Promise<Result>): Promise<Result> {
+    const turn = (this.#harnessTurns.get(harness) ?? Promise.resolve()).catch(() => undefined).then(work)
+    this.#harnessTurns.set(harness, turn)
+    void turn.finally(() => {
+      if (this.#harnessTurns.get(harness) === turn) this.#harnessTurns.delete(harness)
+    }).catch(() => undefined)
+    return turn
+  }
+
   /**
    * What the cloud holds; a read that fails leaves the rows without it rather than failing them. A cloud that says each
    * change to it is read again only once one may have come (`heard`, `#listedStale`) or past `LISTED_SAFETY_MS`; any
@@ -679,10 +729,15 @@ export class CloudSignInSync {
    */
   async #listed(): Promise<CloudSignInsListed | undefined> {
     const held = this.#listedHeld
-    if (held && !held.stale && Date.now() - held.at < LISTED_SAFETY_MS) return held.listed
+    if (held && !held.stale && Date.now() - held.at < LISTED_SAFETY_MS) {
+      this.#listedNowAt = held.at
+      return held.listed
+    }
     const asked = this.#listedAsked
     try {
+      const at = Date.now()
       const listed = await this.#store.list()
+      this.#listedNowAt = at
       // A word heard while the read was on its way may be of a change after it was answered: read again next time.
       this.#listedHeld = listed.revision === undefined ? undefined : { listed, at: Date.now(), stale: this.#listedAsked !== asked }
       return listed
@@ -1011,15 +1066,32 @@ export class CloudSignInSync {
       const row: CloudSignInRow = { harness, status: send ? "sent" : "waiting", label, expiresAt: signIn.expiresAt }
       if (!send) return row
       const fingerprint = credentialFingerprint([JSON.stringify(signIn)])
+      const seen = this.#since.get(harness)
+      const since = seen?.fingerprint === fingerprint ? seen : { fingerprint, at: new Date().toISOString() }
+      this.#since.set(harness, since)
       let sent = this.#sent.get(harness)
-      // Gone from the cloud though this Mac sent it (the device that saved it last was removed, or signed out of Mako):
-      // sent again, so the account's machines never wait for a sign-in a device of the account still has.
-      const gone = this.#listedNow !== undefined && !this.#listedNow.signIns.some((listing) => listing.harness === harness)
+      const listing = this.#listedNow?.signIns.find((each) => each.harness === harness)
+      // The account keeps one sign-in per harness. Another device's, shared after this one appeared here, is the newer:
+      // the account's machines keep running on it, and this device's older one never replaces it at a restart.
+      if (listing && !listing.mine && Date.parse(listing.savedAt) >= Date.parse(since.at)) {
+        if (sent) this.#sent.delete(harness)
+        if (this.#keptElsewhere.get(harness) !== listing.savedAt) hostLog("cloud", "kept another device's newer sign-in", { op: "sign-in-share", harness, outcome: "skipped", reason: "newer-elsewhere",
+          fingerprint: fingerprint.slice(0, 8), since: since.at, theirs: listing.savedAt })
+        this.#keptElsewhere.set(harness, listing.savedAt)
+        return { ...row, elsewhere: listing.savedAt }
+      }
+      this.#keptElsewhere.delete(harness)
+      // Gone from the cloud though this device sent it (the device that saved it last was removed, or signed out of
+      // Mako): sent again, so the account's machines never wait for a sign-in a device of the account still has. Only
+      // a list read after the send can say so.
+      const gone = this.#listedNow !== undefined && !listing && (!sent || this.#listedNowAt > Date.parse(sent.at))
       if (sent?.fingerprint !== fingerprint || gone) {
-        await this.#store.put(signIn)
+        const correlationId = randomUUID()
+        await withCorrelation(correlationId, () => this.#store.put(signIn))
         sent = { fingerprint, at: new Date().toISOString() }
         this.#sent.set(harness, sent)
-        hostLog("cloud", "shared a sign-in", { harness, lapses: signIn.expiresAt ?? "never" })
+        hostLog("cloud", "shared a sign-in", { op: "sign-in-share", harness, outcome: "ok", reason: gone ? "gone" : listing?.mine ? "changed" : listing ? "newer-here" : "first",
+          fingerprint: fingerprint.slice(0, 8), since: since.at, lapses: signIn.expiresAt ?? "never", correlationId })
       }
       return { ...row, sentAt: sent.at }
     } catch (error) {

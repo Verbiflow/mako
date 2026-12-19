@@ -67,7 +67,12 @@ export type DeviceTrustView = {
   key?: { id: string; posture: KeyPosture; quantum?: KeyPosture; listed: boolean }
   /** Why this device can't read the list it pinned, when it can't: kept to the side, never acted on. */
   listProblem?: string
-  devices: Array<{ id: string; name: string; listed: boolean; posture?: KeyPosture; quantum?: KeyPosture; you: boolean; grants: DeviceGrantView[] }>
+  /**
+   * `standing`, for another device on the list: since when its Threads get this device's usual capabilities without
+   * asking for each Thread (`paired` at its pairing, `migrated` for a device already paired), or null when the person
+   * made this device ask for each of its Threads again.
+   */
+  devices: Array<{ id: string; name: string; listed: boolean; posture?: KeyPosture; quantum?: KeyPosture; you: boolean; grants: DeviceGrantView[]; standing?: { since: number; how: "paired" | "migrated" } | null }>
   asks: DeviceGrantAskView[]
   /** Threads and Apexes refused here for now: said no to, or their grant revoked. Allowing one again lets it ask. */
   refused: Array<{ key: string; label: string; why: "denied" | "revoked"; until: number }>
@@ -94,6 +99,8 @@ export const DeviceTrustActSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("act-always"), on: z.boolean() }).strict(),
   /** A Thread or Apex allowed below full access asks before each call again. */
   z.object({ kind: z.literal("ask-again"), key: z.string().min(1).max(400) }).strict(),
+  /** A paired device's Threads get this device's usual capabilities without asking for each Thread, or ask again. */
+  z.object({ kind: z.literal("paired"), device: z.string().min(1).max(200), on: z.boolean() }).strict(),
   z.object({ kind: z.literal("refresh") }).strict(),
 ]))
 export type DeviceTrustAct = z.infer<typeof DeviceTrustActSchema>

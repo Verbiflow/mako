@@ -49,3 +49,12 @@ export function hostSocketCall(): SocketCall | undefined { return clients.getSto
 export function withHostClient<Result>(id: string, run: () => Result, history = false, correlationId?: string, socket?: SocketCall): Result {
   return clients.run({ id, history, correlationId, ...(socket && { socket }) }, run)
 }
+
+/**
+ * Runs `run` under a correlation ID, the call's own if it has one: every line it logs, and every call it sends to
+ * another device (`placeLink`), carries the same ID, so one request is followed end to end on both devices.
+ */
+export function withCorrelation<Result>(correlationId: string, run: () => Result): Result {
+  const held = clients.getStore()
+  return clients.run({ id: held?.id ?? "app", history: held?.history ?? false, correlationId, ...(held?.socket && { socket: held.socket }) }, run)
+}
