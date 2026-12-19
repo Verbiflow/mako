@@ -31,7 +31,7 @@ import { createFakeGateway, type FakeGatewayOptions } from "@mako/protocol/fake-
 import { Git } from "@mako/git"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import type { PlaceCheckout } from "@mako/host/contracts/place-checkout"
-import { CloudConversations, folderRepository, type CloudConversationsOptions, type CloudCopies } from "@mako/host/conversations/cloud-conversations"
+import { changedFloor, CloudConversations, folderRepository, type CloudConversationsOptions, type CloudCopies } from "@mako/host/conversations/cloud-conversations"
 import { readMessage, writeMessage } from "@mako/sessions/context-wire"
 import { stageBytes } from "@mako/host/workspaces/staging"
 import { localStageRead, openStaged } from "@mako/host/base/staged-attachments"
@@ -1801,6 +1801,13 @@ test("a conversation whose agent never stops working tells a window on its folde
   assert.equal(changed.length, 0)
   t.mock.timers.tick(1)
   assert.deepEqual(changed, [conversationId])
+})
+
+test("a desktop that answers a status in tens of milliseconds is read again within three seconds of its agent's work; a slow or unread one keeps ten", () => {
+  assert.equal(changedFloor(undefined), 10_000, "a folder never read keeps the floor a full rescan needs")
+  assert.equal(changedFloor(12), 3_000, "a kept folder's owner")
+  assert.equal(changedFloor(450), 4_500)
+  assert.equal(changedFloor(1_500), 10_000, "an owner that rescans every repository for each read")
 })
 
 test("a cloud Thread is followed as its own work: what it logs hours on names no call, not even the one that started it", async () => {

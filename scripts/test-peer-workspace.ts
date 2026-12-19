@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process"
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { Git } from "@mako/git"
+import { Git, Repository } from "@mako/git"
 import { followHostLog } from "@mako/host/base/host-log"
 import { withHostClient } from "@mako/host/base/host-client"
 import { readPeerWorkspace } from "@mako/host/conversations/peer-workspace"
@@ -114,6 +114,37 @@ async function verifyWorkspace(scratch: string) {
       assert.match(JSON.stringify(selected), /branch-1/)
       assert.match(JSON.stringify(selected), /"path":"new"/)
       assert.match(JSON.stringify(await read("mako:git-diff", ["work"], { root: second })), /dirty/)
+      // Counting lines past the desk's 120 ms wait: the desk hears them in a later push, a peer never does.
+      const lineCounts = Repository.prototype.lineCounts
+      Repository.prototype.lineCounts = async function (status) {
+        await new Promise(resolve => setTimeout(resolve, 300))
+        return lineCounts.call(this, status)
+      }
+      try {
+        const counted = JSON.stringify(await read("mako:git-status", [], { root: second }))
+        assert.match(counted, /"path":"work"[^}]*"insertions":1/, "a slow count still reaches the other device")
+      } finally {
+        Repository.prototype.lineCounts = lineCounts
+      }
+      // A read checks each registered worktree against its main checkout. With a slow Git, those checks run together.
+      const run = git.run.bind(git)
+      const mains = new Set(rows.map(row => row.repoRoot))
+      const spans: Array<[number, number]> = []
+      git.run = async options => {
+        if (!mains.has(options.cwd) || options.args[0] !== "rev-parse") return run(options)
+        const began = performance.now()
+        await new Promise(resolve => setTimeout(resolve, 100))
+        return run(options).finally(() => spans.push([began, performance.now()]))
+      }
+      try {
+        const checked = performance.now()
+        await read("mako:git-status")
+        console.log("Status with slow worktree checks", { ms: Math.round(performance.now() - checked) })
+      } finally {
+        git.run = run
+      }
+      assert.equal(spans.length, 2)
+      assert.ok(spans[0]![0] < spans[1]![1] && spans[1]![0] < spans[0]![1], "the repositories' checks overlap")
       console.log("two worktrees, two repositories, tree, file, selection and diff", Math.round(performance.now() - start), "ms")
       assert.doesNotMatch(JSON.stringify(await read("mako:read-file", [linkedFile]).catch(() => null)), /only in first/)
       await assert.rejects(read("mako:read-file", ["../one/outside.txt"]))

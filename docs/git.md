@@ -17,11 +17,30 @@ for a new Thread still describes where it will start.
 
 While a paired Session's agent works, every batch it streams says its folder may have changed,
 and the window reads the owner's status again (`CloudConversations` `#noteChange`, `changed`).
-That read is a whole `git status` on the owner, a second or more on a large checkout. It
-happens a second after a burst begins and at most once every ten seconds while the agent keeps
-streaming (`CHANGED_FLOOR_MS`). A busy Thread streams without pause, so without the floor a
-window open on it asked its owner once a second.
+It happens a second after a burst begins and then at most once a floor while the agent keeps
+streaming: ten times the last status read took, between three and ten seconds (`changedFloor`).
+A busy Thread streams without pause, so without the floor a window open on it asked its owner
+once a second. A desktop owner keeps a read folder's repositories watched (`KeptGit`,
+`docs/files.md`) and answers in tens of milliseconds, so its Changes follow within about four
+seconds. An owner from before that rescans every repository for each read, half a second or
+more, and a cloud machine's folder is never timed here: both keep ten seconds (`CHANGED_FLOOR_MS`).
 `test-cloud-conversations.ts` streams for a minute and expects six reads.
+The desk's own status waits 120 ms for its files' line counts and sends slower ones in a later push.
+Another device hears no such push, so the owner's answer to a peer waits up to two seconds for them
+(`PEER_COUNT_WAIT_MS`); before, a large change set reached the other desk without its added and
+removed lines. `test-peer-workspace.ts` slows counting past the desk's wait.
+Before it answers, each peer read checks every registered worktree in the folder against its main checkout
+(`verifyReturningWorktree`). Those checks, and each one's two Git lookups, run together, so a project of several
+repositories waits for its slowest check rather than one Git process after another. `test-peer-workspace.ts` slows
+those lookups and expects them to overlap.
+Nothing tells a viewer what changes on the owner with no agent working (the person's editor, a commit in a
+terminal). So while a live peer Thread's Changes or Files panel is on screen in a shown, focused window, the desk
+reads the owner's status again eight seconds after the last read ended (`followPeerWorkspace`, `PEER_REFRESH_MS`,
+mounted by `PeerWorkspaceRefresh` in the stage). Every answer starts the wait over, so a busy agent's own reads leave
+it nothing to ask; a read that changes nothing (a refusal, a read under way) arms nothing; the panel isn't mounted
+while its owner is off; and a cloud Thread's machine tells the desk of its work, so it takes no timer. An idle panel
+asks about seven times a minute, each a kept owner's tens of milliseconds. `test-peer-workspace-refresh.ts` holds the
+pacing and `npm run test:peer-workspace-ui` (`?mock&app=cloud-thread&peer=1`) counts the reads on the desk.
 
 After a checkout is removed, Mako looks up its remembered root from the session folder
 upwards. This keeps a nested repository under its own project. Windows drive paths match

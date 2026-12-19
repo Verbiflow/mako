@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 import type { Git } from "@mako/git"
 import { WorkspaceLog, workspaceFailure, WorkspaceRefusal } from "../base/workspace-log.js"
+import { PEER_COPY_REFUSED } from "../contracts/host-connection.js"
 import type { ListedProjectSource } from "../contracts/live-conversations.js"
 import type { ProjectLinks } from "./project-links.js"
 import type { PeerWorkspaceRead } from "../contracts/synced-project.js"
@@ -72,7 +73,8 @@ export class WorktreeCopies {
   readonly #now: () => number
   readonly #pins = new Map<string, number>()
   readonly #wanted = new Map<string, WorktreeTarget>()
-  readonly #attempted = new Map<string, number | "deferred">()
+  // "held": the owner refused this placement for good. A new placement is a new id, and each hour asks once more.
+  readonly #attempted = new Map<string, number | "deferred" | "held">()
   // At most one observation per admitted placement. A desk that opened during
   // receipt verification gets a fresh read when it completes, without polling.
   readonly #observed = new Map<string, "waiting" | "shown">()
@@ -229,12 +231,12 @@ export class WorktreeCopies {
       if (now >= this.#hour + 3_600_000) {
         this.#hour = now
         this.#spent = 0
-        // Only unattempted work becomes due again. A lost reply is still an attempt.
-        for (const [id, stamp] of this.#attempted) if (stamp === "deferred") this.#attempted.delete(id)
+        // Only unattempted or held work becomes due again. A lost reply is still an attempt.
+        for (const [id, stamp] of this.#attempted) if (stamp === "deferred" || stamp === "held") this.#attempted.delete(id)
       }
       const item = [...this.#wanted].find(([id, target]) => {
         const stamp = this.#attempted.get(id)
-        return stamp !== "deferred" && stamp !== this.#stamp(target) && !this.#pins.has(id)
+        return stamp !== "deferred" && stamp !== "held" && stamp !== this.#stamp(target) && !this.#pins.has(id)
       })
       if (!item) return
       const [id, target] = item
@@ -357,6 +359,8 @@ export class WorktreeCopies {
         this.#log.note("worktree-copy", stage, "ok", counts.withheld ? "withheld" : undefined,
           { started, attempt, ...counts, blobs: blobs.length, reused: hashes.size - blobs.length })
       } catch (error) {
+        // New activity can't change this refusal, so the queue stops asking until the placement changes.
+        if (error instanceof Error && error.message.endsWith(PEER_COPY_REFUSED)) this.#attempted.set(id, "held")
         // A refused, incomplete or stale reply cannot replace the previous snapshot.
         this.#log.note("worktree-copy", stage, "failed", workspaceFailure({ error },
           stage === "verification" || stage === "inventory" ? "unverified" : "unavailable"), { started, attempt })

@@ -90,6 +90,12 @@ export class AdmissionRefusedError extends Error {}
 
 export const PEER_WORKSPACE_CHANGED = "The remote workspace changed. Reopen the Thread from the sidebar."
 export const PEER_FILES_DENIED = "Check file access in Settings → Devices on the computer running this Thread."
+/**
+ * The owner won't save this worktree for another device while the Thread stays where it is: it shares its worktree,
+ * or the checkout is not one a copy can carry. Asking again changes nothing until the placement does, so a device
+ * holds the answer. Older owners send `PEER_WORKSPACE_CHANGED` instead, and older devices just try again later.
+ */
+export const PEER_COPY_REFUSED = "This Thread's worktree can't be saved on another device where it is now."
 
 /** Older owners and Electron return just the refusal sentence. Never infer a loss of sharing from a timeout. */
 export const PEER_REFUSALS = {

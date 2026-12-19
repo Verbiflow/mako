@@ -319,7 +319,8 @@ async function verifyCreatedCheckout(created: CreatedCheckout, index: string): P
 /** Read Git afresh. An independent clone can have the exact contents of the worktree that left. */
 export async function verifyReturningWorktree(git: Git, checkout: string, repoRoot: string, origin?: string, created?: CreatedCheckout): Promise<void> {
   const changed = new MoveCheckpointError("mismatch", "Restore the original worktree before returning the Thread.")
-  const work = await locate(git, checkout)
+  // The main checkout is found alongside the worktree, not after it: each is a Git process.
+  const [work, main] = await Promise.all([locate(git, checkout), checkout === repoRoot ? undefined : locate(git, repoRoot)])
   if (!work || !sameFolder(work.root, checkout)) throw changed
   if (created) await verifyCreatedCheckout(created, join(work.gitDir, "index"))
   if (origin) {
@@ -332,7 +333,6 @@ export async function verifyReturningWorktree(git: Git, checkout: string, repoRo
     return
   }
   if (sameFolder(work.gitDir, work.commonDir)) throw changed
-  const main = await locate(git, repoRoot)
   const link = await readFile(join(work.gitDir, "gitdir"), "utf8").catch(() => "")
   if (!main || !sameFolder(main.root, repoRoot) || !sameFolder(main.commonDir, work.commonDir) ||
       !link || !sameFolder(resolve(work.gitDir, link.trimEnd()), join(checkout, ".git"))) throw changed

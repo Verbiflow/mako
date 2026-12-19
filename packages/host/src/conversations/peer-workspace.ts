@@ -2,7 +2,7 @@ import { lstat, stat } from "node:fs/promises"
 import { isAbsolute, join, sep } from "node:path"
 import type { Git, PreviewReader } from "@mako/git"
 import { callDigest, CarriedAuthSchema, type CarriedAuth } from "@mako/protocol/device-trust"
-import { PEER_FILES_DENIED, PEER_WORKSPACE_CHANGED as workspaceChanged } from "../contracts/host-connection.js"
+import { PEER_COPY_REFUSED, PEER_FILES_DENIED, PEER_WORKSPACE_CHANGED as workspaceChanged } from "../contracts/host-connection.js"
 import { MISSING_FILE, withheldFile } from "../contracts/git-workspace-search.js"
 import { hostClient } from "../base/host-client.js"
 import { workspaceLog, workspaceFailure, WorkspaceRefusal, type WorkspaceReason } from "../base/workspace-log.js"
@@ -21,6 +21,8 @@ import { withPublishedProject } from "./synced-project.js"
 import { captureSnapshot, snapshotArgs, snapshotChannel, snapshotCounts, type SnapshotCheck, type SnapshotPermit } from "./worktree-snapshot.js"
 
 export { workspaceChanged }
+/** How long a peer's status waits for its files' line counts: the desk's 120 ms, then a push, is too short for it. */
+const PEER_COUNT_WAIT_MS = 2_000
 const capturing = new WeakSet<Git>()
 export type WorkspacePermission = (device: string, thread: string, digest: string, proof?: CarriedAuth, snapshot?: SnapshotPermit) => Promise<SnapshotCheck>
 
@@ -178,13 +180,16 @@ async function readPublishedWorkspace(request: PeerWorkspaceRead, proof: JsonVal
     const members = () => owner.store.worktrees().filter(row => pathInside(cwd, row.path))
     const registered = members()
     if (channel === snapshotChannel) {
-      if (place !== source.thread) throw changed("shared-place")
-      if (root !== undefined || !registered.length || registered.length > 8) throw changed("unsupported-checkout")
+      // These answers hold until the Thread's placement changes, and the asking device keeps them that long.
+      const refused = (reason: "shared-place" | "unsupported-checkout") => new WorkspaceRefusal(PEER_COPY_REFUSED, reason)
+      if (place !== source.thread) throw refused("shared-place")
+      if (root !== undefined || !registered.length || registered.length > 8) throw refused("unsupported-checkout")
       const paths = registered.map(row => row.path)
       const check = async () => {
-        owner.store.assertMovePlace(source.thread, paths)
+        try { owner.store.assertMovePlace(source.thread, paths) }
+        catch (error) { throw error instanceof SharedMovePlaceError ? refused("shared-place") : error }
         if (!registered.every(row => row.thread === place && linkableLocalFolder(row.repoRoot, onWindows()) && linkableLocalFolder(row.path, onWindows())))
-          throw new WorkspaceRefusal(PEER_FILES_DENIED, "unsupported-checkout")
+          throw refused("unsupported-checkout")
         if (JSON.stringify(members()) !== JSON.stringify(registered) || await checkout(cwd) !== before || !await owner.current())
           throw new WorkspaceRefusal(PEER_FILES_DENIED, "stale-placement")
         return allowed()
@@ -204,12 +209,14 @@ async function readPublishedWorkspace(request: PeerWorkspaceRead, proof: JsonVal
     for (const row of registered) {
       if (row.thread !== place || !pathInside(checkoutOf(row), cwd) ||
           !linkableLocalFolder(row.path, onWindows()) || !linkableLocalFolder(row.repoRoot, onWindows())) throw changed("worktree-placement")
-      try { await verifyReturningWorktree(owner.git, row.path, row.repoRoot) }
-      catch (cause) { throw changed("worktree-registration", cause) }
     }
+    // Every read checks every member, so the checks run together: a project's read waits for its slowest, not their sum.
+    await Promise.all(registered.map(row => verifyReturningWorktree(owner.git, row.path, row.repoRoot)))
+      .catch((cause: unknown) => { throw changed("worktree-registration", cause) })
     const registeredRoot = (path: string) => !registered.length || registered.some(row => checkoutKey(row.path) === checkoutKey(path))
     if (root && !registeredRoot(root)) throw changed("registered-root")
-    const git = new WorkspaceGit(owner.git, cwd)
+    // The reader hears no later push with the counts a slow status went without, so it waits for them here.
+    const git = new WorkspaceGit(owner.git, cwd, undefined, PEER_COUNT_WAIT_MS)
     // Each read's WorkspaceGit is new; the repositories it opens are shared and stay watched between reads.
     if (channel.startsWith("mako:git-")) owner.files.keepGit(cwd)
     // A folder inside an unrelated parent repository must not expose its ancestor's files.
