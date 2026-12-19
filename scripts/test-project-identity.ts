@@ -1,15 +1,12 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { projectKey } from "@mako/protocol/account-rules"
 import { ReportedSessionSchema, rowsForLink, type ReportedSession } from "@mako/protocol/thread-listing"
 import { PROJECT_IDENTITY_VERSION } from "@mako/protocol"
-import { isProjectFolderIdentity, portableProjectName, PROJECT_FOLDER_RECORDS, projectFolderIdentity, projectIdentityName, projectKeyOf, repositoryIdentity, type ProjectFolderRecords } from "@mako/host/contracts/project-identity"
-import { fittedProjectFolders, settleProjectFolder } from "@mako/host/contracts/project-folders"
-import { PREFERENCE_SCHEMAS } from "@mako/host/contracts/preferences"
-import { preferenceJsonProblem } from "@mako/protocol/preferences"
+import { isProjectFolderIdentity, portableProjectName, projectFolderIdentity, projectKeyOf, repositoryIdentity } from "@mako/host/contracts/project-identity"
 import { ProjectIdentities } from "@mako/host/conversations/project-identities"
 import type { ThreadRef } from "../src/lib/types"
 import type { AcpPresence } from "../src/state/acp-presence"
@@ -32,7 +29,7 @@ Object.assign(globalThis, {
     mako: { projectIdentities: async (folders: string[]) => Object.fromEntries(folders.map((folder) => [folder, identities.get(folder) ?? null])) },
   },
 })
-const { CLOUD_COPIES, groupThreadFolders, orderThreadFolders, threadFolderKey, withCloudProjects } = await import("../src/lib/thread-folders")
+const { groupThreadFolders, threadFolderKey } = await import("../src/lib/thread-folders")
 const { learnProjectNames, projectNamesStore } = await import("../src/state/project-names")
 
 test("every spelling of a repository's remote is one project, and a remote only this device reaches is none", () => {
@@ -119,139 +116,8 @@ test("the host names a folder's project from its Git files, wherever the folder 
     assert.equal(projects.peek(made), "github.com/acme/shop")
     const fresh = new ProjectIdentities({ project: (folder) => folder, projectFolders: () => [platform] })
     assert.equal(await fresh.identity(join(platform, "mako-backend")), "github.com/acme/mako/..", "a project folder this device's worktrees were made from is known before it's asked about")
-    // What reaches each: the project's key, then a repository's own, which what the account kept before (an MCP
-    // server, a rule) is under, so it still reaches the repository's Threads in the project folder.
-    assert.deepEqual(await projects.keys(join(platform, "mako-backend")), ["github.com/acme/mako/..", "github.com/acme/mako-backend"])
-    assert.deepEqual(await projects.keys(join(projectTree, "mako-backend")), ["github.com/acme/mako/..", "github.com/acme/mako-backend"], "and its checkout in a project worktree")
-    assert.deepEqual(await projects.keys(platform), ["github.com/acme/mako/.."], "the project folder itself was never a repository's")
-    assert.deepEqual(await projects.keys(clone), ["github.com/acme/mako"])
-    assert.deepEqual(await projects.keys(join(root, "nowhere")), [])
     // The account's key, which the Thread index files a cloud copy under and the rail's Older Cloud copies ask by.
     assert.equal(projectKeyOf(answers[join(platform, "mako-backend")] ?? undefined), projectKeyOf(answers[platform] ?? undefined))
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
-
-test("a project folder keeps the identity the account recorded: a repository added first, a device holding a subset or a superset", () => {
-  const [api, docs, ui, web] = ["github.com/acme/api", "github.com/acme/aaa-docs", "github.com/acme/ui", "github.com/acme/web"]
-  const first = settleProjectFolder({}, [ui, api], "platform", 1)
-  assert.deepEqual(first, { identity: `${api}/..`, record: { members: [api, ui], name: "platform", at: 1 } }, "a new project folder is named as before, and recorded")
-  const records: ProjectFolderRecords = { [first!.identity]: first!.record! }
-  assert.ok(PREFERENCE_SCHEMAS["projects.folders"].safeParse(records).success, "as the account keeps it")
-
-  const added = settleProjectFolder(records, [docs, api, ui], "platform", 2)
-  assert.equal(added?.identity, `${api}/..`, "a repository added that sorts first doesn't rename the project")
-  assert.deepEqual(added?.record?.members, [docs, api, ui], "and the project records it")
-  assert.deepEqual(settleProjectFolder(records, [ui], "checkout", 2), { identity: `${api}/..` }, "a device holding only some of its repositories, in a folder of another name, has the same project")
-  assert.equal(settleProjectFolder(records, [ui, api, web], "platform", 2)?.identity, `${api}/..`, "so does one holding more")
-  assert.equal(settleProjectFolder({ [`${api}/..`]: { members: [api, docs, ui, web], at: 1 } }, [ui], "platform", 2)?.identity, `${api}/..`, "and one whose folder lost a repository")
-  assert.equal(settleProjectFolder(records, [ui, web], "platform", 2)?.identity, `${api}/..`, "half of its repositories, in a folder of its name, is the project too")
-
-  // Two projects that share one library are two: a folder with half of another's repositories and another name is new.
-  const admin = "github.com/acme/admin"
-  const shared = settleProjectFolder(records, [admin, ui], "admin", 3)
-  assert.deepEqual(shared, { identity: `${admin}/..`, record: { members: [admin, ui], name: "admin", at: 3 } })
-  records[shared!.identity] = shared!.record!
-  assert.equal(settleProjectFolder(records, [ui], "admin", 4)?.identity, `${admin}/..`, "its library alone, in a folder of its name, is that project")
-  assert.equal(settleProjectFolder(records, [ui], "elsewhere", 4)?.identity, `${api}/..`, "and otherwise the project recorded first")
-
-  // A folder that overlaps both: the one it shares most with, then the one first seen in a folder of its name, then the
-  // one recorded first. Neither project changes: a repository the other holds isn't added.
-  assert.deepEqual(settleProjectFolder(records, [api, admin, ui], "bridge", 5), { identity: `${api}/..` })
-  assert.deepEqual(settleProjectFolder(records, [api, admin, ui], "admin", 5), { identity: `${admin}/..` })
-  records[`${api}/..`] = added!.record!
-  assert.deepEqual(settleProjectFolder(records, [docs, api, admin, ui], "admin", 5), { identity: `${api}/..` }, "sharing more outweighs the name, and the other project's repository isn't added")
-
-  // A new project whose first repository already names another is named by its next one.
-  assert.equal(settleProjectFolder(records, [api, "github.com/acme/zed"], "other", 6)?.identity, "github.com/acme/zed/..")
-  assert.equal(settleProjectFolder(records, [], "empty", 7), undefined)
-})
-
-test("the recorded project folders always fit one preference: the oldest no folder here is named by go first", () => {
-  // Long identities with all the repositories a record keeps: a few dozen of them pass the account's 16 KB.
-  const long = (project: number, member: number) => `github.com/${"acme".repeat(20)}/project-${project}-repository-${member}-${"x".repeat(120)}`
-  const recordOf = (project: number) => ({ members: Array.from({ length: 24 }, (_, member) => long(project, member)).sort(), name: `project-${project}`, at: 1_000 + project })
-  const many: ProjectFolderRecords = Object.fromEntries(Array.from({ length: 40 }, (_, project) => [`${long(project, 0)}/..`, recordOf(project)]))
-  assert.ok(preferenceJsonProblem(JSON.stringify(many)), "unfitted, the account would refuse it")
-  const here = new Set([`${long(0, 0)}/..`, `${long(39, 0)}/..`])
-  const fitted = fittedProjectFolders(many, here)!
-  assert.equal(preferenceJsonProblem(JSON.stringify(fitted)), undefined, "fitted, it's one the account keeps")
-  assert.ok(PREFERENCE_SCHEMAS["projects.folders"].safeParse(fitted).success)
-  assert.ok([...here].every((identity) => identity in fitted), "the oldest, named by a folder here, stays")
-  const kept = Object.keys(fitted).filter((identity) => !here.has(identity)).map((identity) => fitted[identity]!.at)
-  const dropped = Object.keys(many).filter((identity) => !(identity in fitted)).map((identity) => many[identity]!.at)
-  assert.ok(dropped.length && Math.max(...dropped) < Math.min(...kept), "the oldest of the rest went first")
-  assert.deepEqual(fittedProjectFolders({ a: { members: ["github.com/acme/a"], at: 1 } }, new Set()), { a: { members: ["github.com/acme/a"], at: 1 } }, "what fits is left as it is")
-  const counted = Object.fromEntries(Array.from({ length: PROJECT_FOLDER_RECORDS + 1 }, (_, index) => [`github.com/acme/r${index}/..`, { members: [`github.com/acme/r${index}`], at: index }]))
-  assert.deepEqual(Object.keys(fittedProjectFolders(counted, new Set())!).length, PROJECT_FOLDER_RECORDS, "and at most as many as it records")
-  assert.equal(fittedProjectFolders(many, new Set(Object.keys(many))), undefined, "those named here that don't fit on their own: nothing is written")
-})
-
-test("a project folder's identity is the account's on every device, and each answer is read again when its files change", async () => {
-  const root = mkdtempSync(join(tmpdir(), "mako-project-identity-"))
-  try {
-    let now = 1_000
-    const book: ProjectFolderRecords = {}
-    const writes: string[] = []
-    const recorded = { read: () => book, record: (identity: string, record: ProjectFolderRecords[string]) => { book[identity] = record; writes.push(identity) } }
-    const later = (folder: string) => {
-      now += 5_000
-      utimesSync(folder, now / 1000, now / 1000)
-    }
-    const platform = join(root, "platform")
-    repository(join(platform, "mako"), "https://github.com/acme/mako")
-    repository(join(platform, "mako-backend"), "https://github.com/acme/mako-backend")
-    const here = new ProjectIdentities({ project: (folder) => folder, projectFolders: () => [], recorded, now: () => now })
-    assert.equal(await here.identity(platform), "github.com/acme/mako/..")
-    assert.deepEqual(writes, ["github.com/acme/mako/.."], "a new project folder is recorded")
-
-    // A repository that sorts first is cloned into it: read again by its folder's stamp, the identity stays.
-    repository(join(platform, "aardvark"), "https://github.com/acme/aardvark")
-    assert.equal(here.peek(platform), "github.com/acme/mako/..")
-    later(platform)
-    assert.equal(await here.identity(platform), "github.com/acme/mako/..", "a repository added that sorts first renames nothing")
-    assert.deepEqual(book["github.com/acme/mako/.."]?.members, ["github.com/acme/aardvark", "github.com/acme/mako", "github.com/acme/mako-backend"])
-
-    // Another device holds some of its repositories in a folder of another name, and another holds them all and one more.
-    const subset = join(root, "other-device", "work")
-    repository(join(subset, "mako-backend"), "git@github.com:acme/mako-backend.git")
-    const superset = join(root, "third-device", "platform")
-    for (const name of ["aardvark", "mako", "mako-backend", "web"]) repository(join(superset, name), `https://github.com/acme/${name}`)
-    const there = new ProjectIdentities({ project: (folder) => folder, projectFolders: () => [], recorded: { read: () => book }, now: () => now })
-    assert.equal(await there.identity(subset), "github.com/acme/mako/..", "a device holding a subset")
-    assert.equal(await there.identity(join(subset, "mako-backend")), "github.com/acme/mako/..", "and its repository in it")
-    assert.equal(await there.identity(superset), "github.com/acme/mako/..", "a device holding a superset")
-
-    // A repository's remote changes: its answer is read again from its config, at most every two seconds.
-    const clone = join(root, "code", "shop")
-    repository(clone, "https://github.com/acme/shop")
-    assert.equal(await here.identity(clone), "github.com/acme/shop")
-    writeFileSync(join(clone, ".git", "config"), `[core]\n\tbare = false\n[remote "origin"]\n\turl = https://github.com/acme/storefront\n`)
-    now += 1_000
-    assert.equal(await here.identity(clone), "github.com/acme/shop", "an answer checked under two seconds ago stands")
-    now += 1_500
-    assert.equal(await here.identity(clone), "github.com/acme/storefront", "then a changed config is read again")
-
-    // A repository removed from the project folder: read again, and the project keeps its identity.
-    rmSync(join(platform, "mako"), { recursive: true })
-    later(platform)
-    assert.equal(await here.identity(platform), "github.com/acme/mako/..", "a repository removed renames nothing")
-    rmSync(join(platform, "mako-backend"), { recursive: true })
-    rmSync(join(platform, "aardvark"), { recursive: true })
-    later(platform)
-    assert.equal(await here.identity(platform), undefined, "a folder holding no repository is no project")
-
-    // The account's records change (another device recorded first): every answer is read again.
-    const fresh = join(root, "fresh")
-    repository(join(fresh, "api"), "https://github.com/acme/api")
-    repository(join(fresh, "tools"), "https://github.com/acme/tools")
-    const device = new ProjectIdentities({ project: (folder) => folder, projectFolders: () => [], recorded: { read: () => book }, now: () => now })
-    assert.equal(await device.identity(fresh), "github.com/acme/api/..")
-    book["github.com/acme/tools/.."] = { members: ["github.com/acme/api", "github.com/acme/tools"], at: 1 }
-    device.recordsChanged()
-    assert.equal(device.peek(fresh), "github.com/acme/api/..", "what's kept stands while it's read again")
-    assert.equal(await device.identity(fresh), "github.com/acme/tools/..", "and then it's the account's")
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -300,38 +166,4 @@ test("the rail lists each project once: its checkouts here and there, its worktr
   assert.ok(focused.find((folder) => folder.name === "shop")?.current)
   assert.equal(folders.find((folder) => folder.name === "tools")?.remote, "Studio PC", "one only another device has stays that device's")
   assert.ok(tokens.has(shop) && tokens.has(platform) && !tokens.has(home), "the account keeps a project's pin by its identity; Home has none")
-})
-
-test("a heading of another device's worktree says its project's name, and a project with only Cloud copies gets a heading of its own", async () => {
-  assert.equal(projectIdentityName("github.com/acme/tools"), "tools")
-  assert.equal(projectIdentityName("github.com/acme/mono/web"), "web", "a project inside a repository is its folder's")
-  assert.equal(projectIdentityName("github.com/acme/mako/.."), undefined, "a project folder keeps its own folder's name")
-  const shop = "/Users/someone/shop"
-  identities.set(shop, "github.com/acme/shop")
-  const refs: ThreadRef[] = [{ harness: "codex", nativeId: "main", path: "/p/main.jsonl", title: "main", cwd: shop, updatedAt: "2026-12-18T09:00:00.000Z" }]
-  // Studio PC's Thread runs in a worktree Mako made there, its folder named for the branch.
-  const worktree = "C:\\Users\\someone\\.mako\\worktrees\\tools-9f8e\\fix-login"
-  const live: AcpPresence[] = [{ key: "there", harness: "claude", cwd: worktree, workspace: worktree, projectIdentity: "github.com/acme/tools", elsewhere: "Studio PC", status: "ready", createdAt: Date.UTC(2026, 11, 18, 8) }]
-  const filed = () => undefined
-  learnProjectNames(new Set(refs.map((each) => threadFolderKey(each, filed))), new Map(live.map((each) => [threadFolderKey(each, filed), each.projectIdentity!])))
-  for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0))
-  const { same, names, identities: headings } = projectNamesStore.get()
-  const folders = groupThreadFolders({ refs, live, pinnedThreads: [], pinnedFolders: [], sortBy: "recent", folderMap: Object.assign((): undefined => undefined, { same, names }) })
-  assert.deepEqual(folders.map((folder) => folder.name).sort(), ["shop", "tools"], "never the branch's folder, fix-login")
-
-  // This device's older Threads of Tools, of Docs (cloned here once, gone since) and of a scratch folder are only Cloud copies.
-  const day = (n: number) => Date.UTC(2026, 10, n)
-  const cloud = [
-    { id: "project:github.com/acme/tools", name: "tools", project: "github.com/acme/tools", activity: day(20) },
-    { id: "project:github.com/acme/docs", name: "docs", project: "github.com/acme/docs", activity: day(10) },
-    { id: "folder:5f2c", name: "scratch", activity: day(1) },
-  ]
-  const shown = orderThreadFolders(withCloudProjects(folders, cloud, headings), {}, "recent")
-  assert.deepEqual(shown.map((folder) => [folder.name, folder.remote ?? "here", folder.cloud ?? null]), [
-    ["shop", "here", null],
-    ["tools", "Studio PC", "project:github.com/acme/tools"],
-    ["docs", CLOUD_COPIES, "project:github.com/acme/docs"],
-    ["scratch", CLOUD_COPIES, "folder:5f2c"],
-  ], "Tools' heading offers its Cloud copies; Docs and the scratch folder get headings of their own, after the rest")
-  assert.deepEqual(shown.filter((folder) => folder.cloud && !folder.rows.length).map((folder) => folder.cwd), [null, null], "a Cloud copies heading has no folder to start a Thread in")
 })

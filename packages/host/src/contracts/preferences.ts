@@ -10,7 +10,6 @@ import { ApexPlacesSchema } from "./apex-places.js"
 import { McpListServerSchema } from "./config-kinds.js"
 import { OwnPricesSchema } from "./own-prices.js"
 import { AppearanceSchema, SavedThemesSchema } from "./appearance.js"
-import { PROJECT_FOLDER_RECORD_MEMBERS, PROJECT_FOLDER_RECORDS } from "./project-identity.js"
 
 /** An authenticated answer, labeled before it leaves the enrollment that received it. */
 export type AccountPreferences = PreferencesAnswer & { account: string }
@@ -144,16 +143,6 @@ export const PREFERENCE_SCHEMAS = {
   "rail.sortBy": z.enum(RAIL_SORTS),
   "rail.harnesses": z.array(z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/)).max(64),
   "rail.nav": z.strictObject({ search: z.boolean(), inbox: z.boolean(), pulls: z.boolean(), automations: z.boolean(), setup: z.boolean() }),
-  /**
-   * The project folders of several repositories the account has seen, by the identity each was first named by
-   * (`ProjectFolderRecords`, `settleProjectFolder`): so a project folder keeps one identity on every device and when it
-   * gains or loses a repository. Each device adds what it finds; none removes one.
-   */
-  "projects.folders": z.record(z.string().min(1).max(300), z.object({
-    members: z.array(z.string().min(1).max(300)).min(1).max(PROJECT_FOLDER_RECORD_MEMBERS),
-    name: z.string().min(1).max(255).optional(),
-    at: z.number().int().nonnegative(),
-  })).refine((map) => Object.keys(map).length <= PROJECT_FOLDER_RECORDS),
   /** Settings › Keyboard: each command's chord the person set, by command ID; a command not named keeps Mako's. */
   keybindings: z.record(z.string().min(1).max(120), z.string().max(120)).refine((map) => Object.keys(map).length <= 300),
   /**
@@ -184,12 +173,6 @@ export const PREFERENCE_SCHEMAS = {
 } as const
 
 export type PreferenceName = keyof typeof PREFERENCE_SCHEMAS
-
-/**
- * Preferences the host writes on its own, never as the person's edit: one the account refuses is logged, and never said
- * to a window (`PreferenceRefusal`), since the person did nothing to make it.
- */
-export const UNSAID_PREFERENCES: readonly PreferenceName[] = ["projects.folders"]
 
 /** Where the account keeps the person's standing rules for each role (`ROLE_RULES`). */
 export const ROLE_PREFERENCE = { forFins: "fins.forFins", forLeads: "fins.forLeads", forApexes: "fins.forApexes" } as const satisfies Record<RoleRules, PreferenceName>

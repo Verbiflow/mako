@@ -1,5 +1,5 @@
 import { projectNameToken } from "@mako/host/contracts/rail-choices"
-import { projectIdentityName, type ProjectIdentity } from "@mako/host/contracts/project-identity"
+import type { ProjectIdentity } from "@mako/host/contracts/project-identity"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { createStore } from "@/state/store"
 
@@ -19,16 +19,9 @@ export interface ProjectNames {
   tokens: ReadonlyMap<string, string>
   /** Folder key → the heading folder key of the same project, for each folder listed under another's heading. */
   same: ReadonlyMap<string, string>
-  /** Heading folder key → its project's identity. */
-  identities: ReadonlyMap<string, ProjectIdentity>
-  /**
-   * Heading folder key → what the heading says, for a project with no folder of this device's: its identity's name
-   * (`projectIdentityName`), since another device's folder can be a worktree named for its branch.
-   */
-  names: ReadonlyMap<string, string>
 }
 
-export const projectNamesStore = createStore<ProjectNames>({ tokens: new Map(), same: new Map(), identities: new Map(), names: new Map() })
+export const projectNamesStore = createStore<ProjectNames>({ tokens: new Map(), same: new Map() })
 
 /** Folder key → its identity; null where it has none or it's being read. Undefined while it hasn't been asked about. */
 const named = new Map<string, ProjectIdentity | null>()
@@ -85,20 +78,15 @@ function publish(): void {
   for (const [folder, identity] of elsewhere) if (!listed.has(folder)) add(folder, identity, false)
   const tokens = new Map<string, string>()
   const same = new Map<string, string>()
-  const identities = new Map<string, ProjectIdentity>()
-  const names = new Map<string, string>()
   for (const [identity, folders] of projects) {
     const head = heading(folders)
     for (const { folder } of folders) if (folder !== head) same.set(folder, head)
-    identities.set(head, identity)
-    const name = folders.some(({ here }) => here) ? undefined : projectIdentityName(identity)
-    if (name) names.set(head, name)
     const token = tokenOf.get(identity)
     if (token) tokens.set(head, token)
   }
   const held = projectNamesStore.get()
-  if (sameMap(held.tokens, tokens) && sameMap(held.same, same) && sameMap(held.identities, identities) && sameMap(held.names, names)) return
-  projectNamesStore.set({ tokens, same, identities, names })
+  if (sameMap(held.tokens, tokens) && sameMap(held.same, same)) return
+  projectNamesStore.set({ tokens, same })
 }
 
 function sameMap(left: ReadonlyMap<string, string>, right: ReadonlyMap<string, string>): boolean {

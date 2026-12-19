@@ -116,7 +116,7 @@ interface World {
 }
 
 let worlds = 0
-function makeWorld(open: string[], options: { relays?: boolean; repository?: boolean; key?: () => string; name?: string; user?: UserAutomations; routes?: AutomationRoutes; stopped?: string[]; state?: string; account?: FakeAccount } = {}): World {
+function makeWorld(open: string[], options: { relays?: boolean; repository?: boolean; name?: string; user?: UserAutomations; routes?: AutomationRoutes; stopped?: string[]; state?: string; account?: FakeAccount } = {}): World {
   worlds += 1
   const name = options.name
   const store = new AutomationStore(join(scratch, options.state ?? `state-${worlds}`))
@@ -165,7 +165,7 @@ function makeWorld(open: string[], options: { relays?: boolean; repository?: boo
     api: () => account.api,
     automations,
     store,
-    repository: async () => (options.repository === false ? undefined : { key: options.key?.() ?? KEY, repository: { url: "https://github.com/acme/app", branch: "main" } }),
+    repository: async () => (options.repository === false ? undefined : { key: KEY, repository: { url: "https://github.com/acme/app", branch: "main" } }),
     retryMs: 3_600_000,
     pullOffered: async (run) => void pulls.push(run),
     ...(name && { device: async () => ({ id: MAC, name }) }),
@@ -236,20 +236,6 @@ await test("the account's word that runs changed is one of its events", () => {
 })
 
 /* ------------------------------------------------------------------ registration */
-
-await test("registration: a project whose key changes (its repository now files under a project folder) moves its registration once, never doubled", async () => {
-  const folder = await project([onRelease])
-  let key = KEY
-  const w = makeWorld([folder], { key: () => key })
-  await turnOn(w, folder, "on-release")
-  await w.cloud.sync()
-  assert.deepEqual([...w.account.registered.keys()], [`${KEY}\0on-release`])
-  key = `${KEY}/..`
-  await w.cloud.sync()
-  assert.deepEqual([...w.account.registered.keys()], [`${KEY}/..\0on-release`], "the old key's is taken back and the new one's registered")
-  await w.cloud.sync()
-  assert.deepEqual([...w.account.registered.keys()], [`${KEY}/..\0on-release`], "and asked again, nothing changes")
-})
 
 await test("registration: turned on, it's registered and its cloud triggers go live; refused, its row says why; off, it's taken back", async () => {
   const folder = await project([onRelease, nightly, { id: "local", name: "Local", prompt: brief, triggers: [{ kind: "commit" }] }])

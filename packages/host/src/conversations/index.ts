@@ -6,7 +6,7 @@ import { desktopProjectSource, type ProjectSync } from "./project-sync.js"
 export { ProjectSync, publishedProject, publicationMismatch } from "./project-sync.js"
 export { ProjectAnswers } from "./project-answers.js"
 import { ProjectLinks } from "./project-links.js"
-import { ProjectIdentities, type ProjectFolderBook } from "./project-identities.js"
+import { ProjectIdentities } from "./project-identities.js"
 import { checkoutKey, pathInside, projectFolderOf, worktreeIn } from "../contracts/worktree-paths.js"
 import type { PromptUpload } from "../contracts/prompt-attachments.js"
 import type { JsonValue } from "../contracts/json.js"
@@ -273,8 +273,6 @@ export interface Conversations {
 }
 
 export interface ConversationsDeps {
-  /** The project folders the account recorded, which keep their identities on every device (`ProjectIdentities`). */
-  recordedProjectFolders?: ProjectFolderBook
   /** The proof a Session's agent is started with (`MAKO_SESSION_PROOF`, `SessionProofs`); none where no key is kept. */
   sessionProof?(session: string): string | undefined
   /** The active account's layers and lessons, or the local files when signed out. */
@@ -716,7 +714,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     },
     // A worktree of a project folder holds one checkout of each of its repositories, each with the folder as its project.
     projectFolders: () => (threads.store?.worktrees() ?? []).flatMap((worktree) => pathInside(worktree.project, worktree.repoRoot) && checkoutKey(worktree.project) !== checkoutKey(worktree.repoRoot) ? [worktree.project] : []),
-    ...deps.recordedProjectFolders && { recorded: deps.recordedProjectFolders },
   })
   const checkouts = new PlacedCheckouts({
     knownCheckout: deps.knownCheckout,

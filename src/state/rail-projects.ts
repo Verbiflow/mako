@@ -13,14 +13,9 @@ import { PROJECT_THREADS, projectListFits } from "@mako/host/contracts/rail-choi
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { createHook } from "@/state/store"
 import { preferenceScope } from "./preference"
-import { learnProjectNames, projectNamesStore, unnamedProject, type ProjectNames } from "./project-names"
+import { learnProjectNames, projectNamesStore, unnamedProject } from "./project-names"
 
 const useProjectNames = createHook(projectNamesStore)
-
-/** Each rail heading's project identity, by its folder key (`project-names.ts`). */
-export function useProjectIdentities() {
-  return useProjectNames((state) => state.identities)
-}
 
 /**
  * How a project is known on every device, for the account's pins, hides and places. First by its repository: the
@@ -81,12 +76,8 @@ export function projectThreads(refs: readonly ProjectRow[], live: readonly Proje
 }
 
 /** The rail's map: the worktrees' map, with the rows another device's verified link files here and the folders of one project (`project-names.ts`). */
-function linkedFolders(map: FolderMap, linked: ReadonlyMap<string, string>, names?: Pick<ProjectNames, "same" | "names">): FolderMap {
-  const same = names?.same ?? new Map<string, string>()
-  const named = names?.names ?? new Map<string, string>()
-  return linked.size || same.size || named.size
-    ? Object.assign((path: string) => map(path), { ...linked.size && { linked }, ...same.size && { same }, ...named.size && { names: named } })
-    : map
+function linkedFolders(map: FolderMap, linked: ReadonlyMap<string, string>, same: ReadonlyMap<string, string> = new Map()): FolderMap {
+  return linked.size || same.size ? Object.assign((path: string) => map(path), { ...linked.size && { linked }, ...same.size && { same } }) : map
 }
 
 export function projectHeading(path: string) {
@@ -95,7 +86,7 @@ export function projectHeading(path: string) {
 }
 
 export function currentProjects() {
-  return projectThreads(threadsStore.get().threads, selectAcpPresence(railAcpStore.get()), linkedFolders(worktreesStore.get().folderMap, projectLinks.get().rows, projectNamesStore.get()))
+  return projectThreads(threadsStore.get().threads, selectAcpPresence(railAcpStore.get()), linkedFolders(worktreesStore.get().folderMap, projectLinks.get().rows, projectNamesStore.get().same))
 }
 
 /**
@@ -121,9 +112,8 @@ export function useRailProjects() {
   const map = useWorktrees((state) => state.folderMap)
   const linked = useProjectLinks(state => state.rows)
   const same = useProjectNames((state) => state.same)
-  const names = useProjectNames((state) => state.names)
   const filedMap = useMemo(() => linkedFolders(map, linked), [map, linked])
-  const folderMap = useMemo(() => linkedFolders(map, linked, { same, names }), [map, linked, same, names])
+  const folderMap = useMemo(() => linkedFolders(map, linked, same), [map, linked, same])
   const pins = usePrefs((prefs) => prefs.railProjectPins)
   const hidden = usePrefs((prefs) => prefs.railHiddenProjects)
   const slots = usePrefs((prefs) => prefs.railProjectSlots)

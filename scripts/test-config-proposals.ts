@@ -44,7 +44,7 @@ try {
 
   // ── A server on Mako's list ──
   const projects = new Map([[join(root, "app"), "github.com/acme/app"], [join(root, "site"), "github.com/acme/site"]])
-  const list = new McpList(join(root, "mcp-servers.json"), memorySecrets(), async (folder) => { const project = projects.get(folder); return project ? [project] : [] })
+  const list = new McpList(join(root, "mcp-servers.json"), memorySecrets(), async (folder) => projects.get(folder))
   const servers = new McpProposals({ list, store: new ProposalFile(join(root, "proposals", "mcp.json"), McpProposalSchema), proposals: deps })
   cards.add("mcp", { ready: () => servers.ready(), view: (proposal) => servers.view(proposal) })
   const linear = { name: "linear", enabled: true, secrets: ["Authorization"], transport: "http" as const, url: "https://mcp.linear.app/mcp" }

@@ -1,8 +1,4 @@
-import type { CloudHistoryAnswer, CloudHistoryRequest, CloudProject, HistoryRow } from "@mako/host/contracts/cloud-history"
-import { useEffect, useState } from "react"
-import type { ThreadFolder } from "@/lib/thread-folders"
-import { useCloudHistory } from "@/state/cloud-account"
-import { useWindowRoutes } from "@/state/window-routes"
+import type { CloudHistoryAnswer, CloudHistoryRequest, HistoryRow } from "@mako/host/contracts/cloud-history"
 import { getMako } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
 
@@ -13,34 +9,6 @@ export const useDiscovery = createHook(discovery)
 export async function findHistory(request: Find) {
   const answer = await getMako().cloudHistory?.(request).catch(() => undefined)
   return answer?.kind === "list" ? answer : undefined
-}
-
-/** The projects with Cloud copies and no folder among the rail's `folders` (`CloudProject`). */
-export async function cloudProjects(folders: string[]) {
-  const answer = await getMako().cloudHistory?.({ kind: "projects", folders }).catch(() => undefined)
-  return answer?.kind === "projects" ? answer.projects : undefined
-}
-
-const NO_PROJECTS: readonly CloudProject[] = []
-
-/**
- * The projects with Cloud copies of this device's older Threads and no folder among the rail's `folders` here, each for a
- * heading of its own (`withCloudProjects`), read again as Cloud history changes. The last answer stays while the next
- * is read, so a heading doesn't blink as the rail changes.
- */
-export function useCloudProjects(folders: readonly ThreadFolder[], on: boolean): readonly CloudProject[] {
-  const cloud = useCloudHistory()
-  const routed = useWindowRoutes(state => state.routes !== null)
-  const revision = useDiscovery(s => s.revision)
-  const asked = on && cloud && !routed ? folders.flatMap(folder => folder.cwd && !folder.remote ? [folder.cwd] : []).join("\n") : undefined
-  const [found, setFound] = useState<readonly CloudProject[]>(NO_PROJECTS)
-  useEffect(() => {
-    if (asked === undefined) return
-    let current = true
-    void cloudProjects(asked ? asked.split("\n") : []).then(projects => { if (current && projects) setFound(projects) })
-    return () => { current = false }
-  }, [asked, revision])
-  return asked === undefined ? NO_PROJECTS : found
 }
 
 type List = Extract<CloudHistoryAnswer, { kind: "list" }>

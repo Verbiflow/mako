@@ -48,7 +48,7 @@ const checkout = join(root, "app")
 await mkdir(checkout)
 const conversation = "11111111-1111-4111-8111-111111111111"
 const secrets = memorySecrets()
-const list = new McpList(join(root, "mcp-servers.json"), secrets, async () => ["github.com/acme/app"])
+const list = new McpList(join(root, "mcp-servers.json"), secrets, async () => "github.com/acme/app")
 // The account's list as the machine read it: a server with no value, one that needs one, a project's, a local folder's
 // (never followed), and a removal.
 let account: AccountMcpList = {

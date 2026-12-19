@@ -10,10 +10,9 @@ import { ProjectKeySchema, type ProjectKey } from "@mako/protocol/account-rules"
  *   (`github.com/acme/shop`), then the folder inside it, if any (`github.com/acme/shop/web`): https and ssh spellings,
  *   with or without `.git`, in any case, are one project.
  * - A project folder of several repositories, which is no repository itself (Mako's project folders, whose worktrees
- *   hold a checkout of each), is named when first seen by the first of its repositories in order of their identities,
- *   with `/..` after it (`github.com/acme/api/..`): the folder that holds a clone of that repository. The account
- *   records it, so it keeps that name when it gains or loses a repository and on a device holding only some of them
- *   (`settleProjectFolder`, `contracts/project-folders.ts`). A Thread in any of its repositories, in one of its worktrees, on any device, files under it.
+ *   hold a checkout of each), is named by the first of its repositories in order of their identities, with `/..`
+ *   after it (`github.com/acme/api/..`): the folder that holds a clone of that repository. A Thread in any of its
+ *   repositories, in one of its worktrees, on any device, files under it.
  * - A folder that is neither (no remote, a remote only this device reaches, the home folder, a folder of more
  *   repositories than a project holds) has none, and stays a project of this device alone.
  */
@@ -23,7 +22,7 @@ export type ProjectIdentity = string
 export const PROJECT_FOLDER_REPOSITORIES = 12
 
 /** What a project folder's identity ends with, after the repository that names it. */
-export const FOLDER_OF = "/.."
+const FOLDER_OF = "/.."
 
 /**
  * A repository's identity from its remote (`git remote get-url origin`). None for a remote only this device reaches (a
@@ -78,38 +77,9 @@ export function projectFolderIdentity(repositories: readonly (ProjectIdentity | 
   return `${named[0]}${FOLDER_OF}`
 }
 
-/**
- * A project folder's identity as the account recorded it (`projects.folders`), so the project keeps it on every device
- * and over time: the repositories its folders held (`members`, their identities, sorted), the name of the folder it was
- * first seen in, and when it was first recorded.
- */
-export interface ProjectFolderRecord {
-  members: ProjectIdentity[]
-  name?: string
-  at: number
-}
-
-/** The account's recorded project folders, by identity. */
-export type ProjectFolderRecords = Record<ProjectIdentity, ProjectFolderRecord>
-
-/** The most repositories one record keeps: a project's folders over time, beyond the twelve one folder holds. */
-export const PROJECT_FOLDER_RECORD_MEMBERS = 2 * PROJECT_FOLDER_REPOSITORIES
-
-/** The most project folders the account records (`fittedProjectFolders`, `contracts/project-folders.ts`). */
-export const PROJECT_FOLDER_RECORDS = 64
-
 /** Whether an identity names a project folder of several repositories, not a repository. */
 export function isProjectFolderIdentity(identity: ProjectIdentity): boolean {
   return identity.endsWith(FOLDER_OF)
-}
-
-/**
- * What a heading calls a project it has no folder of this device's for: its repository's name, or the folder inside it
- * (`shop` for `github.com/acme/shop`, `web` for `github.com/acme/mono/web`), never a branch's or worktree's folder. A
- * project folder's identity names only its first repository, so it says none and the folder's own name stays.
- */
-export function projectIdentityName(identity: ProjectIdentity): string | undefined {
-  return isProjectFolderIdentity(identity) ? undefined : identity.split("/").at(-1) || undefined
 }
 
 /**

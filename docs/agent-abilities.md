@@ -250,13 +250,9 @@ missed. A look names each folder's project by the portable identity the rail gro
 (`contracts/project-identity.ts`, `ProjectIdentities`), as the account's key for it (`projectKeyOf`): read from the
 repository's own files, never by starting Git, and before it sends and before it takes it asks again only for the
 folders of the projects it touched. A project folder that holds several repositories and is none itself is named
-`<repository>/..` by the first of its members in order when first seen (`github.com/acme/api/..`), and the account
-records that name (`projects.folders`), so the same project folder on another device, holding all of its repositories,
-some or more, takes its rules, and a repository added later that sorts first renames nothing (`settleProjectFolder`).
-A key sent before it was recorded can still change once to the recorded one: a project-folder key that becomes another
-is the same folder renamed, and its rules and lessons stay with it and go to the account under the new name. So does a
-repository's folder whose key was the repository's own before it filed under a project folder (`earlierOf`,
-`ProjectIdentities.keys`); what the account kept under the repository's key stays there for a clone of it. A folder
+`<repository>/..` by the first of its members in order (`github.com/acme/api/..`), so the same project folder on
+another device, holding a clone of that repository, takes its rules. A repository added later that sorts first renames
+the folder's project: its rules and lessons stay with the folder and go to the account under the new name. A folder
 that is neither stays on this device, and Settings › Rules & skills says so under its name (`Remembered.staying`). Windows folders are one folder whatever their case or `\\?\` prefix
 (`projectPathKey`). A missing remote suspends sync for that folder without deleting its account entries. If the
 folder now names a different project, Mako keeps the old layers and lessons under `detached` in the same local file.

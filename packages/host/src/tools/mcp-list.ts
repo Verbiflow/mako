@@ -37,11 +37,8 @@ export function mcpListPath(userRoot: string): string {
   return join(userRoot, "mcp-servers.json")
 }
 
-/**
- * A folder's project as a server's `project` names it, first the key a new server is kept under (its project's key, or
- * its own path without one), then the keys it was known by before that still reach it (`ProjectIdentities.keys`).
- */
-export type McpProjectOf = (folder: string) => Promise<readonly string[]>
+/** A folder's project as a server's `project` names it: its repository's key, or its own path without a GitHub remote. */
+export type McpProjectOf = (folder: string) => Promise<string | undefined>
 
 export class McpList {
   readonly #local: string
@@ -49,8 +46,8 @@ export class McpList {
   readonly #secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend">
   readonly #projectOf: McpProjectOf | undefined
   /** Each folder's project as last read, for what a launch's grant is handed without waiting: read once a folder. */
-  readonly #projects = new Map<string, Promise<readonly string[]>>()
-  readonly #projectsNow = new Map<string, readonly string[]>()
+  readonly #projects = new Map<string, Promise<string | undefined>>()
+  readonly #projectsNow = new Map<string, string | undefined>()
   #servers: Promise<McpListServer[]> | undefined
   /** The list as last read, for what a launch's grant is handed without waiting. */
   #current: McpListServer[] = []
@@ -99,38 +96,22 @@ export class McpList {
     if (this.#scope !== enrollment) throw new Error("The MCP account changed.")
   }
 
-  /** `folder`'s project, the key a server added for it is kept under: read once and kept. */
-  async project(folder: string): Promise<string | undefined> {
-    return (await this.#keys(folder))[0]
-  }
-
-  /** Every key that reaches `folder`'s project (`McpProjectOf`), read once and kept. */
-  #keys(folder: string): Promise<readonly string[]> {
+  /** `folder`'s project, read once and kept: a project's servers reach only the Threads there. */
+  project(folder: string): Promise<string | undefined> {
     let read = this.#projects.get(folder)
     if (!read) {
-      read = (this.#projectOf?.(folder) ?? Promise.resolve([])).catch(() => []).then((keys) => {
-        this.#projectsNow.set(folder, keys)
-        return keys
+      read = (this.#projectOf?.(folder) ?? Promise.resolve(undefined)).catch(() => undefined).then((key) => {
+        this.#projectsNow.set(folder, key)
+        return key
       })
       this.#projects.set(folder, read)
     }
     return read
   }
 
-  /**
-   * Whether a server reaches Threads whose folder's project has `keys`: every server without a project, and a project's
-   * own there, under its key or one it was known by before (a repository's own, before it filed under a project folder
-   * of several). A server kept by a folder's path, as a project folder was before it had a portable identity, reaches
-   * where that folder's project is now (its project read beforehand, `#readKeptPaths`).
-   */
-  #reaches(server: McpListServer, keys: readonly string[]): boolean {
-    if (server.project === undefined || keys.includes(server.project)) return true
-    return keys.length > 0 && keptByPath(server.project) && this.#projectsNow.get(server.project)?.[0] === keys[0]
-  }
-
-  /** The project of each folder a server is kept by, so `#reaches` can say whether it's the one a Thread's is now. */
-  async #readKeptPaths(servers: readonly McpListServer[]): Promise<void> {
-    await Promise.all(servers.flatMap((server) => server.project !== undefined && keptByPath(server.project) ? [this.#keys(server.project)] : []))
+  /** Whether a server reaches Threads in `folder`: every server without a project, and a project's own there. */
+  #reaches(server: McpListServer, project: string | undefined): boolean {
+    return server.project === undefined || server.project === project
   }
 
   /** Where a server's sign-in is kept (`McpOAuth`): its name, under this list's own prefix. */
@@ -198,8 +179,8 @@ export class McpList {
    * and for that folder's project where a server names one (as its discovery last read the folder's project).
    */
   served(cwd?: string): McpListServer[] {
-    const keys = cwd === undefined ? [] : this.#projectsNow.get(cwd) ?? []
-    return this.#with(this.#current).filter((server) => server.enabled && throughMako(server) && this.#missingNow(server).length === 0 && this.#reaches(server, keys))
+    const project = cwd === undefined ? undefined : this.#projectsNow.get(cwd)
+    return this.#with(this.#current).filter((server) => server.enabled && throughMako(server) && this.#missingNow(server).length === 0 && this.#reaches(server, project))
   }
 
   /**
@@ -257,10 +238,9 @@ export class McpList {
       hostWarn("tools", "Mako's MCP server list wasn't read")
       return this.#with([])
     })
-    const keys = cwd !== undefined && servers.some((server) => server.project !== undefined) ? await this.#keys(cwd) : []
-    if (keys.length) await this.#readKeptPaths(servers)
+    const project = cwd !== undefined && servers.some((server) => server.project !== undefined) ? await this.project(cwd) : undefined
     this.checkEnrollment(scope)
-    return servers.filter((server) => cwd === undefined || this.#reaches(server, keys)).map((server) => ({
+    return servers.filter((server) => cwd === undefined || this.#reaches(server, project)).map((server) => ({
       definition: {
         name: server.name,
         transport: server.transport,
@@ -373,9 +353,4 @@ function applyChange(servers: McpListServer[], change: McpListChange): McpListSe
   if (server.name !== replaced && servers.some((each) => each.name === server.name)) throw new Error(`Mako's list has a server named ${server.name} already.`)
   const at = servers.findIndex((each) => each.name === replaced)
   return at < 0 ? [...servers, server].sort((left, right) => left.name.localeCompare(right.name)) : servers.map((each, index) => (index === at ? server : each))
-}
-
-/** A server's project given as a folder's path (`/…`, `C:\…`) rather than a portable key (`github.com/…`). */
-function keptByPath(project: string): boolean {
-  return project.startsWith("/") || /^[A-Za-z]:[\\/]/.test(project)
 }

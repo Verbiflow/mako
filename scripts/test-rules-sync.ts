@@ -231,37 +231,6 @@ try {
     console.log("ok  a project folder renamed by a repository it gained keeps its rules and lessons")
   }
 
-  // ── A repository's folder that files under a project folder of several keeps its rules ──
-  {
-    // Before, a repository inside a project folder was keyed by its own remote; once this device knows the project
-    // folder, it's the project's. Its rules are the same folder's under the project's key, never another project's, and
-    // what the account kept under the repository's stays there for a clone of it on its own.
-    const shared = account()
-    const platform = join(root, "member", "platform")
-    const web = join(platform, "web")
-    await repository(web, "https://github.com/acme/web")
-    await repository(join(platform, "api"), "https://github.com/acme/api")
-    const file: PersonRules = { folders: { [web]: { shared: "Ship the web app behind the API.", sharedAt: 1_000 } }, memories: [] }
-    let known = new ProjectIdentities({ project: (folder) => folder, projectFolders: () => [] })
-    const follow = new RulesAccount({
-      store: shared.store,
-      rules: { read: () => structuredClone(file), change: (change) => void change(file), folders: () => [web] },
-      projectOf: async (folder) => projectKeyOf(await known.identity(folder)),
-      earlierOf: async (folder) => (await known.keys(folder)).slice(1).flatMap((key) => projectKeyOf(key) ?? []),
-      file: join(root, "member", "rules-account.json"),
-    })
-    await follow.follow()
-    assert.equal(shared.rules()["shared:github.com/acme/web"]?.value, "Ship the web app behind the API.", "first kept by the repository's key")
-    known = new ProjectIdentities({ project: (folder) => folder, projectFolders: () => [platform] })
-    assert.deepEqual(await known.keys(web), ["github.com/acme/api/..", "github.com/acme/web"])
-    await follow.follow()
-    assert.equal(file.detached, undefined, "nothing is set aside as another project's")
-    assert.equal(file.folders[web]?.shared, "Ship the web app behind the API.", "the folder keeps its rules")
-    assert.equal(shared.rules()["shared:github.com/acme/api/.."]?.value, "Ship the web app behind the API.", "and they go up under the project's key")
-    assert.equal(shared.rules()["shared:github.com/acme/web"]?.value, "Ship the web app behind the API.", "while the repository's stay for a clone of it")
-    console.log("ok  a repository's folder that files under a project folder keeps its rules under the project's key")
-  }
-
   // ── A folder that gains a project keeps its lessons ──
   {
     const folder = join(root, "gains", "project")

@@ -24,15 +24,14 @@ function heading(row: HistoryRow) {
 
 const railLink = "flex h-7 w-full items-center pl-2.5 text-left text-label text-faint hover:bg-fill-hover hover:text-muted-foreground"
 
-/** A heading's older Cloud copies: of its `folder`'s project, or of a `cloud` project it has no folder for. */
-export function OlderProjectRows({ folder, cloud: project }: { folder?: string; cloud?: string }) {
+export function OlderProjectRows({ folder }: { folder: string }) {
   const cloud = useCloudHistory()
   const routed = useWindowRoutes(state => state.routes !== null)
   const [shown, setShown] = useState(false)
   if (!cloud || routed) return null
   return shown ? (
     <>
-      <SavedSessions surface="rail" term="" folder={folder} cloud={project} />
+      <SavedSessions surface="rail" term="" folder={folder} />
       <button type="button" className={railLink} onClick={() => setShown(false)}>Hide older copies</button>
     </>
   ) : <button type="button" data-older-project className={railLink} onClick={() => setShown(true)}>Older Cloud copies</button>
@@ -40,11 +39,10 @@ export function OlderProjectRows({ folder, cloud: project }: { folder?: string; 
 
 type List = Extract<CloudHistoryAnswer, { kind: "list" }>
 
-export function SavedSessions({ surface, term, folder, cloud, loaded }: {
+export function SavedSessions({ surface, term, folder, loaded }: {
   surface: "rail" | "search" | "history"
   term: string
   folder?: string
-  cloud?: string
   loaded?: HistoryRow[]
 }) {
   const revision = useDiscovery(s => s.revision)
@@ -59,12 +57,12 @@ export function SavedSessions({ surface, term, folder, cloud, loaded }: {
   useEffect(() => {
     let current = true
     const load = async () => {
-      const list = await findHistory({ kind: "find", term, folder, cloud, after, surface })
+      const list = await findHistory({ kind: "find", term, folder, after, surface })
       if (current) setPage({ revision, list })
     }
     const timer = setTimeout(() => void load(), rail ? 0 : 180)
     return () => { current = false; clearTimeout(timer) }
-  }, [surface, term, folder, cloud, after, revision, rail])
+  }, [surface, term, folder, after, revision, rail])
   if (page?.revision !== revision) return null
   const rows = page.list?.rows.filter(row => !loaded?.some(other => other.session === row.session))
   const next = page.list?.next
