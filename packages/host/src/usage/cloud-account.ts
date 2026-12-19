@@ -1,6 +1,7 @@
 import { RETAINED_HISTORY_PATH, RetainedAnswerSchema, type RetainedRequest } from "@mako/protocol/retained-history"
 import { DESKTOP_GIT_READ, DESKTOP_PROJECT_READ, DesktopGitReadSchema, DesktopProjectRequestSchema } from "@mako/protocol/desktop-git"
 import { desktopGitRead, type DesktopGitInput, type DesktopGitSigner } from "./desktop-git.js"
+import { THREAD_INDEX_PATH, THREAD_INDEX_SEARCH_PATH, ThreadIndexQuerySchema, ThreadIndexReceiptSchema, ThreadIndexResultsSchema, ThreadIndexWriteSchema, type ThreadIndexQuery, type ThreadIndexReceipt, type ThreadIndexResults, type ThreadIndexWrite } from "@mako/protocol/thread-index"
 import { HISTORY_COMPLETE_HEADER, HISTORY_DESKTOP_HEADER, HISTORY_DESKTOP_PATH, ArchiveResultsSchema, type ArchiveQuery, SESSION_HISTORY_PATH, HistoryReceiptSchema, HistoryResultsSchema, type HistoryHeads, type HistoryReceipt, type HistoryQuery, type HistoryResults, type HistoryWrite } from "@mako/protocol/session-history"
 import { WakeFactsSchema, type WakeFacts } from "@mako/protocol/wake"
 import { API_RUN_BOUND_PATH, API_RUN_HANDED_PATH, API_RUN_LOG_GENERATION, ApiRunBoundAnswerSchema, ApiRunBoundAskSchema, ApiRunHandedAnswerSchema, ApiRunHandedSchema, type ApiRunBoundAnswer, type ApiRunBoundAsk, type ApiRunHanded, type ApiRunHandedAnswer } from "@mako/protocol/device-runs"
@@ -850,6 +851,18 @@ export class CloudAccounts {
   async publishHistory(page: HistoryWrite): Promise<HistoryReceipt> {
     const response = await this.#call("sessions.list", "PUT", SESSION_HISTORY_PATH, page)
     return HistoryReceiptSchema.parse(await response.json())
+  }
+
+  /** This device's Threads for the account's index (`@mako/protocol/thread-index`); undefined from a cloud without it. */
+  async publishThreadIndex(page: ThreadIndexWrite): Promise<ThreadIndexReceipt | undefined> {
+    const response = await this.#call("sessions.list", "PUT", THREAD_INDEX_PATH, ThreadIndexWriteSchema.parse(page), false, [404])
+    return response.status === 404 ? undefined : ThreadIndexReceiptSchema.parse(await response.json())
+  }
+
+  /** A page of every device's Threads, newest first, by words or narrowed; undefined from a cloud without the index. */
+  async threadIndexPage(query: ThreadIndexQuery): Promise<ThreadIndexResults | undefined> {
+    const response = await this.#call("sessions.list", "POST", THREAD_INDEX_SEARCH_PATH, ThreadIndexQuerySchema.parse(query), false, [404])
+    return response.status === 404 ? undefined : ThreadIndexResultsSchema.parse(await response.json())
   }
 
   async historyPage(query: HistoryQuery): Promise<HistoryResults | undefined> {

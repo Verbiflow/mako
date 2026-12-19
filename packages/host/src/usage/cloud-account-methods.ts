@@ -1,4 +1,5 @@
 import { declareDevicePermissions, type PermissionTrust } from "./device-permissions.js"
+import type { ThreadIndexQuery, ThreadIndexReceipt, ThreadIndexResults, ThreadIndexWrite } from "@mako/protocol/thread-index"
 import { SlotsSettingSchema } from "./device-slots.js"
 import { decodeRuntimeValue } from "../contracts/runtime-value.js"
 import type { RetainedRequest, RetainedAnswer } from "@mako/protocol/retained-history"
@@ -243,6 +244,8 @@ export interface CloudAccount {
   historyHeads?(check: HistoryHeads): Promise<(HistoryReceipt & { desktop?: boolean; complete?: boolean }) | undefined>
   publishHistory?(page: HistoryWrite): Promise<HistoryReceipt>
   historyPage?(query: HistoryQuery): Promise<HistoryResults | undefined>
+  publishThreadIndex?(page: ThreadIndexWrite): Promise<ThreadIndexReceipt | undefined>
+  threadIndexPage?(query: ThreadIndexQuery): Promise<ThreadIndexResults | undefined>
   /** Tells the account's list what changed of this host's Sessions (`SessionPublisher`); called on a tick. */
   reportSessions?(): void
   /** A watched conversation's update went out: a silent runtime link is probed (`CloudAccount.liveSent`). */
@@ -862,6 +865,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     historyHeads: (check) => cloud.historyHeads(check),
     publishHistory: (page) => cloud.publishHistory(page),
     historyPage: (query) => cloud.historyPage(query),
+    publishThreadIndex: (page) => cloud.publishThreadIndex(page),
+    threadIndexPage: (query) => cloud.threadIndexPage(query),
     waitMessage: (session, id, input) => cloud.waitMessage(session, id, input),
     editWaiting: (session, id, expectedText, text) => cloud.editWaiting(session, id, expectedText, text),
     unwaitMessage: (session, id) => cloud.unwaitMessage(session, id),

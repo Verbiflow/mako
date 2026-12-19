@@ -267,7 +267,7 @@ export function nextSyncChange(rows: readonly ReportedSession[], now: number, ti
 }
 
 export type ArchiveSource = Pick<ReportedSession, "session" | "thread" | "conversation" | "harness" | "nativeId" | "activityAt" | "generation" | "project" | "threadTitle"> &
-  Pick<ArchiveSession, "parent" | "kind"> & { localFolder?: string; readingPath?: string }
+  Pick<ArchiveSession, "parent" | "kind"> & { localFolder?: string; readingPath?: string; createdAt?: string }
 
 interface PlacedConversation {
   summary: LiveSummary

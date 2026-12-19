@@ -72,6 +72,7 @@ const WORKER_BYTES = {
   "conversations/journal-reader-worker.js": 1_850_000,
   "conversations/journal-writer-worker.js": 950_000,
   "conversations/journal-reclaim-worker.js": 950_000,
+  "conversations/journal-words-worker.js": 950_000,
   "threads/catalog-worker.js": 3_750_000,
   "attribution/writer-main.js": 2_350_000,
   "attribution/journal-reader-worker.js": 1_380_000,

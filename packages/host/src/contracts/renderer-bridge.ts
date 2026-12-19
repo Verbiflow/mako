@@ -756,6 +756,11 @@ export function createMakoBridge(transport: BridgeTransport) {
     confirmSessions: (choices: string[]) => invokeTrustedHost<boolean>("mako:confirm-sessions", choices),
     syncStatus: () => invokeTrustedHost<SyncStatus>("mako:sync-status"),
     syncReadings: () => invokeTrustedHost<SyncReadings>("mako:sync-readings"),
+    /** How many of this Mac's Threads the account's index holds: the status line under sync. */
+    threadIndexStatus: () => invokeTrustedHost<import("./sync-status.js").ThreadIndexStatus>("mako:thread-index-status"),
+    /** A page of every device's Threads from the account's index, newest first; null without Mako Cloud. */
+    threadIndexSearch: (search: Omit<import("@mako/protocol/thread-index").ThreadIndexQuery, "account" | "limit">) =>
+      invokeTrustedHost<import("@mako/protocol/thread-index").ThreadIndexResults | null>("mako:thread-index-search", search),
     /** Reads a Session this Mac couldn't read into its records again, now: whether it was read. */
     syncReadAgain: (harness: string, nativeId: string) => invokeTrustedHost<boolean>("mako:sync-read-again", harness, nativeId),
     /** What Mako itself costs this Mac now: its processes, its file watching and its rescans, for Diagnostics. */

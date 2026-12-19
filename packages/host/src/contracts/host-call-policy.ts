@@ -260,6 +260,10 @@ const reads = [
   /** How this device's Sessions stand in the account, as last read. */
   "mako:review-sessions",
   "mako:sync-status",
+  /** How many of this device's Threads the account's index holds, from memory. */
+  "mako:thread-index-status",
+  /** A page of the account's Thread index; reads the account and changes nothing. */
+  "mako:thread-index-search",
   /** How this device's sync goes, from memory. */
   "mako:sync-readings",
   /** Mako's processes from `ps`, and its file watching from memory. */

@@ -645,6 +645,8 @@ export const HOST_CHANNELS = [
   "mako:thread-follow",
   "mako:thread-groups",
   "mako:thread-harness-check",
+  "mako:thread-index-search",
+  "mako:thread-index-status",
   "mako:thread-mark",
   "mako:thread-marks",
   "mako:thread-move",

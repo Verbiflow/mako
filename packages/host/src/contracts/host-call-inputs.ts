@@ -3267,6 +3267,7 @@ const inputs = {
             })
           ),
           displayText: z.string().optional(),
+          interrupt: z.literal(true).optional(),
         }),
         z.object({
           kind: z.literal("steer-queued"),
@@ -5820,6 +5821,20 @@ const inputs = {
   "mako:thread-follow": () => z.tuple([z.string(), z.number()]),
   "mako:thread-groups": () => z.tuple([]),
   "mako:thread-harness-check": () => z.tuple([z.string()]),
+  "mako:thread-index-search": () =>
+    z.tuple([
+      z.object({
+        device: z.string().optional(),
+        parent: z.string().optional(),
+        text: z.string().optional(),
+        since: z.number().optional(),
+        project: z.string().optional(),
+        before: z
+          .object({ activity: z.number(), thread: z.string() })
+          .optional(),
+      }),
+    ]),
+  "mako:thread-index-status": () => z.tuple([]),
   "mako:thread-mark": () =>
     z.tuple([
       z.string(),
@@ -6829,6 +6844,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:thread-follow", "threads"],
   ["mako:thread-groups", "threads"],
   ["mako:thread-harness-check", "conversations"],
+  ["mako:thread-index-search", "conversations"],
+  ["mako:thread-index-status", "conversations"],
   ["mako:thread-mark", "threads"],
   ["mako:thread-marks", "threads"],
   ["mako:thread-move", "conversations"],
