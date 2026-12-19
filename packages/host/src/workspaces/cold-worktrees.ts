@@ -22,7 +22,7 @@ const PASS_PROBES = 16
 export interface ColdAccount {
   /** Why no checkout can go now (the store is full); undefined when one can. */
   unavailable(): Promise<string | undefined>
-  /** `leftOut`: the ignored entries the checkpoint leaves for the recipe or a build to make again. */
+  /** `leftOut`: the ignored entries the checkpoint leaves out because an install or a build makes them again. */
   send(checkpoint: MoveCheckpoint, file: string, leftOut?: ColdCapture["leftOut"]): Promise<void>
   /** The size held for that hash, read back; null when none is held whole. */
   heldBytes(sha256: string): Promise<number | null>

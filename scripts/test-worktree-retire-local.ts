@@ -11,7 +11,8 @@ import { ColdCheckpoints } from "@mako/host/workspaces/cold-checkpoint-store"
 import { ColdWorktrees } from "@mako/host/workspaces/cold-worktrees"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
 import { RecipeSchema } from "@mako/host/workspaces/thread-recipe"
-import type { CheckoutSetup, Prepared } from "@mako/host/workspaces/worktree-carry"
+import type { CheckoutSetup } from "@mako/host/workspaces/worktree-carry"
+import type { Prepared } from "@mako/host/workspaces/thread-processes"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
 /**
@@ -42,7 +43,7 @@ async function project(name: string): Promise<{ project: string; base: string }>
   const at = join(root, name)
   await mkdir(join(at, "node_modules", "pkg"), { recursive: true })
   await git.output(at, ["init", "-q", "-b", "main"])
-  await writeFile(join(at, ".gitignore"), "node_modules/\ndist/\n.env\n.env.local\n")
+  await writeFile(join(at, ".gitignore"), "node_modules/\ndist/\n.env\n.env.local\n.cache/\n")
   await writeFile(join(at, "app.ts"), "export const app = 1\n")
   await writeFile(join(at, "package-lock.json"), "{}\n")
   await git.output(at, ["add", "."])
@@ -91,6 +92,13 @@ async function strandedSource() {
     assert.equal((await before.reclaim([item!])).get(item!.id), "Restore the original project before retiring this checkout.", "the cause: its recorded source is gone")
     assert.equal(existsSync(child), true)
 
+    // While a row still names the gone folder, it comes back with that checkout; nothing moves.
+    const other = await world.apex("codex", "full")
+    const owner = ThreadIdSchema.parse(world.store.journalPlacement(other.conversation)!.thread)
+    world.store.attachWorktree({ path: parent, thread: owner, repoRoot: main, project: main, branch: "apex/parent", base })
+    assert.equal(await service.reanchorStranded(), 0, "a source some row still names isn't stranded")
+    world.store.detachWorktree(parent)
+
     assert.equal(await service.reanchorStranded(), 1)
     const [row] = world.store.worktrees()
     assert.equal(row?.repoRoot, main, "it goes on from the repository's own checkout")
@@ -117,7 +125,9 @@ async function localRoundTrip() {
   await writeFile(join(worktree, "app.ts"), "export const app = 2\n")
   await writeFile(join(worktree, "untracked.ts"), "export const untracked = 1\n")
   await writeFile(join(worktree, ".env.local"), "ONLY_HERE=1\n")
-  await writeFile(join(worktree, ".env"), "TOKEN=from-main\n")
+  await writeFile(join(worktree, ".env"), "TOKEN=changed-here\n")
+  await mkdir(join(worktree, ".cache"))
+  await writeFile(join(worktree, ".cache", "long-run.bin"), "an hour of work\n")
   await mkdir(join(worktree, "node_modules", "pkg"), { recursive: true })
   await writeFile(join(worktree, "node_modules", "pkg", "index.js"), "module.exports = 1\n")
   await mkdir(join(worktree, "dist"))
@@ -151,7 +161,8 @@ async function localRoundTrip() {
     const sha256 = record?.checkpoint?.sha256
     assert.ok(sha256 && await store.heldBytes(sha256), "kept on this Mac, by its hash")
     const [about] = (await store.held()).filter((each) => each.checkpoint.sha256 === sha256)
-    assert.deepEqual(about?.leftOut?.entries.toSorted(), [".env", "dist/", "node_modules/"], "what the recipe or a build makes again is listed, not kept")
+    assert.deepEqual(about?.leftOut?.entries.toSorted((a, b) => a.path.localeCompare(b.path)), [{ path: "dist/", why: "build output" }, { path: "node_modules/", why: "installed packages" }],
+      "only what an install or a build makes again is left out, each listed with why")
 
     const started = performance.now()
     const back = await service.restoreRetired(worktree)
@@ -163,7 +174,8 @@ async function localRoundTrip() {
     assert.equal(await readFile(join(worktree, "app.ts"), "utf8"), "export const app = 2\n", "the unstaged change")
     assert.equal(await readFile(join(worktree, "untracked.ts"), "utf8"), "export const untracked = 1\n", "the untracked file")
     assert.equal(await readFile(join(worktree, ".env.local"), "utf8"), "ONLY_HERE=1\n", "the ignored file only it held")
-    assert.equal(await readFile(join(worktree, ".env"), "utf8"), "TOKEN=from-main\n", "the recipe's carry came again from the main checkout")
+    assert.equal(await readFile(join(worktree, ".env"), "utf8"), "TOKEN=changed-here\n", "an ignored .env comes back as it was, not as the main checkout's")
+    assert.equal(await readFile(join(worktree, ".cache", "long-run.bin"), "utf8"), "an hour of work\n", "a cache that takes a long run to fill is kept")
     assert.equal(existsSync(join(worktree, "dist")), false, "build output is made again, not carried")
     assert.ok(lstatSync(join(worktree, "node_modules", "pkg")).isSymbolicLink(), "installed packages are linked from the main checkout, entry by entry")
     assert.match(back.note, /linked from the main checkout/)

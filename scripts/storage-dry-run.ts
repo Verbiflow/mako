@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { promisify } from "node:util"
 import { z } from "zod"
-import { privateIgnored } from "@mako/host/workspaces/worktree-rebuildable"
+import { keptIgnored } from "@mako/host/workspaces/worktree-rebuildable"
 
 /*
  * What Mako's storage model would free on this Mac, read only: nothing is written, removed or locked. Each store's
@@ -71,14 +71,6 @@ async function newestWrite(path: string, limit = 20_000): Promise<number> {
 }
 
 const git = async (cwd: string, ...args: string[]) => (await run("git", ["--no-optional-locks", "-C", cwd, ...args], { maxBuffer: 64 * 1024 * 1024 })).stdout.trim()
-/** Which of `files` the repository holds as objects: hashed without writing (`hash-object` with no `-w`), then looked up. */
-const heldBy = (cwd: string) => async (files: readonly string[]): Promise<ReadonlySet<string>> => {
-  if (!files.length) return new Set()
-  const hashes = (await git(cwd, "hash-object", "--no-filters", "--", ...files)).split("\n")
-  const present = new Set(execFileSync("git", ["--no-optional-locks", "-C", cwd, "cat-file", "--batch-check=%(objectname)"], { input: `${hashes.join("\n")}\n`, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\n"))
-  return new Set(files.filter((_, index) => present.has(hashes[index] ?? "")))
-}
-
 // ── Threads: what each is, and when it was last worked in ──
 const threads = open(join(userRoot, "threads.sqlite"))
 const archives = open(join(dataRoot, "thread-archives.sqlite"))
@@ -175,7 +167,7 @@ for (const [path, checkout] of checkouts) {
     const landing = summaries[repo.path]?.summary?.landing?.kind
     if (!onRemote && head !== repo.base && landing !== "merged" && landing !== "empty") localOnly = true
     const entries = (await git(repo.path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")).split("\0").filter(Boolean)
-    if ((await privateIgnored(repo.path, repo.repoRoot, entries, heldBy(repo.path))).length) { held = "Ignored files only it holds."; break }
+    if (keptIgnored(entries).length) { held = "Ignored files an install or a build doesn't make again."; break }
   }
   const { thread } = checkout
   const quiet = quietDays(thread) >= WORKTREE_QUIET_DAYS && (await newestWrite(path, 50_000)) < now - WORKTREE_QUIET_DAYS * DAY

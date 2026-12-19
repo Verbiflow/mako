@@ -254,7 +254,7 @@ async function projectCheckout() {
     const captured = await service.coldCapture(row, directory)
     const moved = join(root, "moved")
     await git.output(row.repoRoot, ["worktree", "move", app, moved])
-    const verify = (checkpoint: MoveCheckpoint) => verifyColdRepository(git, { ...row, path: moved }, directory, async () => new Set(), checkpoint)
+    const verify = (checkpoint: MoveCheckpoint) => verifyColdRepository(git, { ...row, path: moved }, directory, [], checkpoint)
     await verify(captured.checkpoint)
     await assert.rejects(verify({ ...captured.checkpoint }), /couldn't be checked/)
     await writeFile(join(moved, "notes.md"), "late")

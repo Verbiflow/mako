@@ -8,17 +8,21 @@ import { MOVE_CHECKPOINT_MAX_BYTES, type MoveCheckpoint } from "@mako/protocol/m
 import { PROJECT_CHECKOUT_FILE, projectCheckoutText, type ThreadWorktree } from "../contracts/thread-worktrees.js"
 import { copyBytes } from "./cloud-carry-read.js"
 import { captureMoveCheckpoint, MoveCheckpointError, verifyReturningWorktree, type CheckpointTrees } from "./move-checkpoint.js"
-import { generatedEntry, privateIgnored, type HeldByRepository } from "./worktree-rebuildable.js"
+import { rebuildable, type Rebuildable } from "./worktree-rebuildable.js"
 
 type Repository = Pick<ThreadWorktree, "path" | "repoRoot">
+/** What a checkpoint left out, at most `LEFT_OUT_LISTED` of them by name, and how many in all. */
+export interface ColdLeftOut {
+  entries: Array<{ path: string; why: Rebuildable }>
+  count: number
+}
+const LEFT_OUT_LISTED = 200
+const tooLarge = () => new MoveCheckpointError("too-large", "This checkout's ignored files exceed the checkpoint size limit. It stays local.")
 export interface ColdCapture {
   checkpoint: MoveCheckpoint
   file: string
-  /**
-   * The ignored entries the checkpoint leaves out, as Git lists them: installs, build output and caches the recipe or a
-   * build makes again, and files the main checkout or the repository already holds byte for byte.
-   */
-  leftOut: { entries: string[]; count: number }
+  /** The ignored entries the checkpoint leaves out, as Git lists them, each with why an install or a build makes it again. */
+  leftOut: ColdLeftOut
   verify(): Promise<void>
 }
 
@@ -57,12 +61,12 @@ async function listing(git: Git, path: string, flags: string[]): Promise<string[
   return entries.slice(0, -1)
 }
 
-// An ignored folder can be a checkout of its own. Bound the comparison
-// before privateIgnored expands folders, and never follow directory links.
+// An ignored folder can be a checkout of its own. Bound what's kept before
+// the checkpoint takes it, and never follow directory links.
 async function checkIgnored(path: string, entries: string[]) {
-  let left = 2000, bytes = MOVE_CHECKPOINT_MAX_BYTES
+  let left = 20_000, bytes = MOVE_CHECKPOINT_MAX_BYTES
   const visit = async (file: string): Promise<void> => {
-    if (--left < 0) throw changed()
+    if (--left < 0) throw tooLarge()
     const info = await lstat(file)
     if (info.isDirectory()) {
       for await (const entry of await opendir(file)) {
@@ -72,13 +76,14 @@ async function checkIgnored(path: string, entries: string[]) {
     } else {
       if (!info.isSymbolicLink() && !info.isFile()) throw changed()
       bytes -= info.size
-      if (bytes < 0) throw changed()
+      if (bytes < 0) throw tooLarge()
     }
   }
   for (const entry of entries) await visit(join(path, entry.replace(/\/$/, "")))
 }
 
-async function ignoredFiles(git: Git, { path, repoRoot }: Repository, held: HeldByRepository): Promise<{ own: string[]; leftOut: string[] }> {
+/** Every ignored entry an install or a build doesn't make again is kept (`rebuildable`); the rest is left out, with why. */
+async function ignoredFiles(git: Git, { path }: Repository, outputs: readonly string[]): Promise<{ own: string[]; leftOut: ColdLeftOut["entries"] }> {
   // A gitlink represents a commit, never the files in its working directory.
   // Git add also skips assume-unchanged and sparse entries. Keep those checkouts.
   for (const item of await listing(git, path, ["--stage", "-v"])) {
@@ -86,36 +91,38 @@ async function ignoredFiles(git: Git, { path, repoRoot }: Repository, held: Held
     if (item.startsWith("M ")) throw new MoveCheckpointError("conflicts", "Resolve the Git conflicts before retiring this checkout.")
     if (!item.startsWith("H ") || item.startsWith("H 160000 ")) throw changed()
   }
-  const ignored = await listing(git, path, ["--ignored", "--directory"])
-  const entries = ignored.filter(entry => !generatedEntry(entry))
-  await checkIgnored(path, entries)
-  const own = await privateIgnored(path, repoRoot, entries, held)
-  const kept = new Set(own)
-  return { own: own.map(entry => ":(literal)" + entry.replace(/\/$/, "")), leftOut: ignored.filter(entry => !kept.has(entry)) }
+  const own: string[] = [], leftOut: ColdLeftOut["entries"] = []
+  for (const entry of await listing(git, path, ["--ignored", "--directory"])) {
+    const why = rebuildable(entry, outputs)
+    if (why) leftOut.push({ path: entry, why })
+    else own.push(entry)
+  }
+  await checkIgnored(path, own)
+  return { own: own.map(entry => ":(literal)" + entry.replace(/\/$/, "")), leftOut }
 }
 
 /** One local bundle. Verification recomputes the ignored selection as well
  * as Git's trees, without updating the live index or publishing another copy. */
-export async function captureColdRepository(git: Git, worktree: Repository, folder: string, held: HeldByRepository): Promise<ColdCapture> {
+export async function captureColdRepository(git: Git, worktree: Repository, folder: string, outputs: readonly string[]): Promise<ColdCapture> {
   try {
     const before = await identity(git, worktree)
-    const { own, leftOut } = await ignoredFiles(git, worktree, held)
+    const { own, leftOut } = await ignoredFiles(git, worktree, outputs)
     const { checkpoint, file, trees } = await captureMoveCheckpoint(git, worktree.path, folder, MOVE_CHECKPOINT_MAX_BYTES, undefined, undefined, own)
     if (await identity(git, worktree) !== before) throw changed()
     Object.freeze(checkpoint)
     proofs.set(checkpoint, { trees, identity: before, ignored: own.join("\0") })
-    return { checkpoint, file, leftOut: { entries: leftOut.slice(0, 200), count: leftOut.length }, verify: () => verifyColdRepository(git, worktree, folder, held, checkpoint) }
+    return { checkpoint, file, leftOut: { entries: leftOut.slice(0, LEFT_OUT_LISTED), count: leftOut.length }, verify: () => verifyColdRepository(git, worktree, folder, outputs, checkpoint) }
   } catch (error) {
     if (error instanceof MoveCheckpointError) throw error
     throw changed()
   }
 }
 
-export async function verifyColdRepository(git: Git, worktree: Repository, folder: string, held: HeldByRepository, checkpoint: MoveCheckpoint): Promise<void> {
+export async function verifyColdRepository(git: Git, worktree: Repository, folder: string, outputs: readonly string[], checkpoint: MoveCheckpoint): Promise<void> {
   try {
     const proof = proofs.get(checkpoint)
     if (!proof || await identity(git, worktree) !== proof.identity) throw changed()
-    const { own } = await ignoredFiles(git, worktree, held)
+    const { own } = await ignoredFiles(git, worktree, outputs)
     if (own.join("\0") !== proof.ignored) throw changed()
     const previous = { checkpoint, trees: proof.trees, verifyOnly: true }
     const result = await captureMoveCheckpoint(git, worktree.path, folder, MOVE_CHECKPOINT_MAX_BYTES, undefined, previous, own)

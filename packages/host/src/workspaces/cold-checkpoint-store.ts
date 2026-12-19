@@ -7,8 +7,9 @@ import { z } from "zod"
 import { MoveCheckpointSchema, type MoveCheckpoint } from "@mako/protocol/moves"
 import { hostLog } from "../base/host-log.js"
 import type { ColdAccount } from "./cold-worktrees.js"
+import { REBUILDABLE } from "./worktree-rebuildable.js"
 import type { ColdCapture } from "./cold-worktree-checkpoint.js"
-import type { RetiredWorktree } from "../contracts/thread-worktrees.js"
+import type { RetiredWorktree, SavedWorktree } from "../contracts/thread-worktrees.js"
 
 /** The account as cold checkpoints reach it, with the read a restore needs. */
 export type ColdAccountReader = ColdAccount & { read(sha256: string, file: string): Promise<void> }
@@ -21,7 +22,7 @@ const UNNAMED_KEPT_MS = 7 * 86_400_000
 const AboutSchema = z.object({
   checkpoint: MoveCheckpointSchema,
   at: z.number(),
-  leftOut: z.object({ entries: z.array(z.string()), count: z.number().int().nonnegative() }).optional(),
+  leftOut: z.object({ entries: z.array(z.object({ path: z.string(), why: z.enum(REBUILDABLE) })), count: z.number().int().nonnegative() }).optional(),
 })
 export type HeldCheckpoint = z.infer<typeof AboutSchema>
 
@@ -156,6 +157,24 @@ export class ColdCheckpoints implements ColdAccount {
     }
     return went
   }
+}
+
+/** Retired worktrees as Settings lists them, newest first, with what this Mac holds of each. */
+export async function savedWorktrees(rows: readonly RetiredWorktree[], store: ColdCheckpoints, title: (thread: RetiredWorktree["thread"]) => string | undefined): Promise<SavedWorktree[]> {
+  const held = new Map((await store.held()).map((about) => [about.checkpoint.sha256, about]))
+  return rows.map((row) => {
+    const members = row.repositories ?? [row]
+    const checkpoints = members.flatMap((member) => member.checkpoint ? [member.checkpoint] : [])
+    const name = title(row.thread)
+    const branch = members[0]?.branch ?? row.recorded
+    return {
+      path: row.path, thread: row.thread, at: row.at, ...(name && { title: name }), ...(branch && { branch }),
+      checkpointBytes: checkpoints.reduce((sum, checkpoint) => sum + checkpoint.bytes, 0),
+      leftOut: checkpoints.flatMap((checkpoint) => held.get(checkpoint.sha256)?.leftOut?.entries ?? []).slice(0, 50),
+      leftOutCount: checkpoints.reduce((sum, checkpoint) => sum + (held.get(checkpoint.sha256)?.leftOut?.count ?? 0), 0),
+      restorable: checkpoints.every((checkpoint) => held.has(checkpoint.sha256)),
+    }
+  }).sort((a, b) => b.at - a.at)
 }
 
 /** Retired worktrees on record, and how many can come back from this Mac alone: each checkpoint they name is held here. */
