@@ -504,6 +504,7 @@ export const HOST_CHANNELS = [
   "mako:project-create",
   "mako:project-here",
   "mako:project-hints",
+  "mako:project-identities",
   "mako:project-image",
   "mako:project-link",
   "mako:project-settings",

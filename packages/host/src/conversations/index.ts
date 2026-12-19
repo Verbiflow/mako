@@ -6,6 +6,8 @@ import { desktopProjectSource, type ProjectSync } from "./project-sync.js"
 export { ProjectSync, publishedProject, publicationMismatch } from "./project-sync.js"
 export { ProjectAnswers } from "./project-answers.js"
 import { ProjectLinks } from "./project-links.js"
+import { ProjectIdentities } from "./project-identities.js"
+import { checkoutKey, pathInside, projectFolderOf, worktreeIn } from "../contracts/worktree-paths.js"
 import type { PromptUpload } from "../contracts/prompt-attachments.js"
 import type { JsonValue } from "../contracts/json.js"
 import { cloudFinLimits } from "./fin-capacity.js"
@@ -159,7 +161,7 @@ export { CloudMoves, namedUuid } from "./cloud-moves.js"
 export { CloudStartPlans } from "./cloud-start-plan.js"
 export { CloudContinues } from "./cloud-continues.js"
 export { CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, workingThreads, WorkingSet } from "./cloud-handoffs.js"
-export { QuietSessions, historyProject } from "./quiet-sessions.js"
+export { QuietSessions } from "./quiet-sessions.js"
 export { CloudThreadIndex, declareThreadIndexMethods, searchThreadIndex, type ThreadIndexSearch } from "./cloud-thread-index.js"
 export { conversationShown, finAsking, ownedSessions, ReportWindow, sessionOrderIn, REPORT_WORK, SessionPublisher, SessionReporter, withThreadNames, type ArchiveSource, type FinAsking, type ReportSources, type SessionLink } from "./session-report.js"
 export { ApexBelonging, belongingThreadsOf, filedByPerson, type BelongingThread } from "./apex-belonging.js"
@@ -247,6 +249,8 @@ export interface Conversations {
   projectLinks: ProjectLinks
   /** A folder's `origin` remote, undefined outside a repository or where it has none. */
   folderRemote(folder: string): Promise<string | undefined>
+  /** Each folder's project identity on every device (`project-identities.ts`): the rail, the listing and the index's. */
+  projectIdentities: ProjectIdentities
   /** What credits Mako, and no harness, on each agent commit and pull request (`commit-attribution.ts`). */
   commitAttribution: CommitAttribution
   /** A harness's id as people read it, as the registry labels it. */
@@ -695,6 +699,16 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   const machineFins = deps.machineNotices && !deps.cloudFinProof ? new MachineCloudFins(deps.machineNotices) : undefined
   void machineFins?.read()
   const folderRemote = (folder: string) => deps.git.output(folder, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined)
+  const projectIdentities = new ProjectIdentities({
+    project: (folder) => {
+      const made = threads.store?.worktrees() ?? []
+      const found = worktreeIn(made, folder)
+      const named = found ? projectFolderOf(found, folder, made) : folder
+      return threads.origins.projectFolder(named) ?? named
+    },
+    // A worktree of a project folder holds one checkout of each of its repositories, each with the folder as its project.
+    projectFolders: () => (threads.store?.worktrees() ?? []).flatMap((worktree) => pathInside(worktree.project, worktree.repoRoot) && checkoutKey(worktree.project) !== checkoutKey(worktree.repoRoot) ? [worktree.project] : []),
+  })
   const checkouts = new PlacedCheckouts({
     knownCheckout: deps.knownCheckout,
     desktop: deps.machineNotices ? undefined : deps.account,
@@ -1060,6 +1074,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     checkouts,
     projectLinks: new ProjectLinks(environment.userRoot),
     folderRemote,
+    projectIdentities,
     harnessLabel: (harness) => harnessLabel(host, harness),
     nativeRouting: () => nativeRoutingReadings(host),
     async restorePlan(path) {
@@ -1659,6 +1674,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   /** A folder's Git remote, for what a new Thread's place picker says of starting it on another device. */
   methods.handle("mako:folder-remote", async (folder: string): Promise<string | null> => (await conversations.folderRemote(folder)) ?? null)
+  /** Folders' project identities, null where one has none: what the rail groups by and the account keeps choices by. */
+  methods.handle("mako:project-identities", async (folders: string[]): Promise<Record<string, string | null>> => conversations.projectIdentities.identities(folders))
   /**
    * Before a device releases a Thread: on a cloud machine, once its folder is cloned; on another device of the account
    * (`from`), once the Thread's worktree is found or made there (`DeviceArrivals.ready`).
