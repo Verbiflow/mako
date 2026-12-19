@@ -4161,6 +4161,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     title: (thread) => { const id = ThreadIdSchema.safeParse(thread); return id.success ? store?.thread(id.data)?.title : undefined },
     installed: harness => installedReading(harnesses.updates.restoreRuntime(harness)),
     evict: (sessions, evict) => catalog.evictCold(sessions, evict),
+    stateFile: join(environment.dataRoot, "cold-records.json"),
   })
   // Spread recovery checks over time. Avoid large reads on battery or during a power-saving session.
   if (coldRecords) shell.jobs.every("take cold Threads' records to the account", 2 * 60_000, async () => {

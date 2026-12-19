@@ -1264,11 +1264,11 @@
     "versions": {
       "PROTOCOL_VERSION": 37
     },
-    "sha256": "5e29a1d209c46b1493d0843e3f9aaf65b1596f045a993a5f283281412e768f22",
+    "sha256": "be7b2fcdef36b7d83e80a2cbfd7547e03172ae50b9f3d6f7a900c0e9c6c78fce",
     "keys": {
       "daemon-wire:frames.answers.CatalogSyncStatusSchema": "0853f0d7d2475690",
       "daemon-wire:frames.answers.ChildTranscriptsSchema": "f6bc93031e00a15c",
-      "daemon-wire:frames.answers.ColdOutcomeList": "dad071d9b2d9f948",
+      "daemon-wire:frames.answers.ColdOutcomeList": "b4df24fb1bb73f80",
       "daemon-wire:frames.answers.CopyPageSchema": "f8c363d86eea02ca",
       "daemon-wire:frames.answers.EntryOriginalSchema": "4dbcf26f0a1837e0",
       "daemon-wire:frames.answers.EntrySchema": "057eb18c7caa60fc",
@@ -1308,7 +1308,7 @@
       "daemon-wire:frames.ops[7]": "9cddc6a0fc516556",
       "daemon-wire:frames.ops[8]": "dcb452a982945e5e",
       "daemon-wire:frames.ops[9]": "35ff74aeea25311f",
-      "daemon-wire:frames.requests.cold-records": "b84e598f09b73c14",
+      "daemon-wire:frames.requests.cold-records": "b819b4a3de55ea1b",
       "daemon-wire:frames.requests.copies": "5bbcb8c9abbd8970",
       "daemon-wire:frames.requests.copy-page": "c406ffc4f83c9b74",
       "daemon-wire:frames.requests.originals": "5bbcb8c9abbd8970",
@@ -1317,9 +1317,14 @@
       "daemon-wire:frames.requests.send-records": "dfdc52cd607af5d8",
       "daemon-wire:frames.requests.stage-records": "4b4429c2053f6f3b",
       "daemon-wire:frames.requests.sync-scope": "1b1164abbf0cce27",
-      "daemon-wire:frames.requests.verify-held": "7cdbd1638c2db98a"
+      "daemon-wire:frames.requests.verify-held": "41ff8f43291ea1d9"
     },
-    "compatibleChanges": []
+    "compatibleChanges": [
+      {
+        "sha256": "be7b2fcdef36b7d83e80a2cbfd7547e03172ae50b9f3d6f7a900c0e9c6c78fce",
+        "reason": "The cold check's stamp fields (HeldQuery.known, ColdOutcome.stamp and unchanged) are optional, and each side's zod object drops keys it doesn't know; packages/sessions/test/cold-records.mjs, 'the cold check's stamp crosses builds either way', proves both directions."
+      }
+    ]
   },
   "terminal": {
     "versions": {
