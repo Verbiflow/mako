@@ -4,6 +4,7 @@ import {
   CheckIcon,
   Clock3Icon,
   CloudIcon,
+  RotateCcwIcon,
   CloudUploadIcon,
   ShieldCheckIcon,
   SquareIcon,
@@ -15,7 +16,7 @@ import { MakoTile } from "@/components/ui/mako-mark"
 import { application, useApplication } from "@/state/application"
 import { useCloudMoves } from "@/state/cloud-moves"
 import { useHandOff } from "@/state/handoff"
-import type { LifecycleState, LifecycleWork } from "@mako/host/contracts/app-lifecycle"
+import type { LifecycleBackground, LifecycleState, LifecycleWork } from "@mako/host/contracts/app-lifecycle"
 import { finsWord } from "@mako/host/contracts/agents"
 import type { HandOffCandidate, HandOffResult, ThreadMoveStep } from "@mako/host/contracts/cloud-threads"
 import { localWords } from "@mako/protocol/computer-words"
@@ -86,6 +87,21 @@ const statusLabels = {
   finishing: "Finishing up",
 } satisfies Record<LifecycleWork["status"], string>
 
+/** Each background process the action would stop, by what it runs, with the Thread that started it. */
+function processRows(background: readonly LifecycleBackground[]): { key: string; label: string; item: LifecycleBackground }[] {
+  return background.flatMap((item) => [
+    ...item.processes.map((process) => ({ key: `${item.id}:${process.id}`, label: process.label, item })),
+    ...(item.unnamed ? [{ key: `${item.id}:unnamed`, label: item.unnamed === 1 ? "A background process" : `${item.unnamed} background processes`, item }] : []),
+  ])
+}
+
+/** "Review Studio on port 20053 will stop.", "vite and 2 more background processes will stop." */
+function processesSentence(rows: readonly { label: string }[]): string {
+  const [first] = rows
+  if (!first) return ""
+  return rows.length === 1 ? `${first.label} will stop.` : `${first.label} and ${rows.length - 1} more background ${rows.length === 2 ? "process" : "processes"} will stop.`
+}
+
 /** The sheet takes no choice while a choice is under way, or while the host is stopping or applying one. */
 function isLocked(busy: boolean, error: string | null, lifecycle: LifecycleState | null): boolean {
   return busy || (!error && (lifecycle?.operation.kind === "applying" || lifecycle?.operation.kind === "stopping"))
@@ -151,6 +167,10 @@ export function ApplicationSheet({ safeAction }: { safeAction?: RefObject<HTMLBu
   const installing = action === "install"
   const work = lifecycle?.work ?? []
   const rows = byApex(work)
+  // Processes agents left running (a dev server), listed apart from turns: a restart or an install stops them; Quit's
+  // first choice keeps them running with Mako in the menu bar, and its last stops them.
+  const processes = processRows(lifecycle?.background ?? [])
+  const onlyProcesses = !work.length && processes.length > 0
   const byConversation = new Map((candidates ?? []).map((candidate) => [candidate.conversationId, candidate]))
   const results = new Map((running?.results ?? []).map((result) => [result.conversationId, result]))
   // The cloud is on and at least one Thread at work can go: the sheet offers to hand them over.
@@ -164,10 +184,10 @@ export function ApplicationSheet({ safeAction }: { safeAction?: RefObject<HTMLBu
       ? "Install your update?"
       : "Restart Mako?"
   const primary = quitting
-    ? "Quit and keep agents running"
+    ? onlyProcesses ? `Quit and keep ${processes.length === 1 ? "it" : "them"} running` : "Quit and keep agents running"
     : installing
-      ? "Install when agents finish"
-      : "Restart when agents finish"
+      ? onlyProcesses ? "Install now" : "Install when agents finish"
+      : onlyProcesses ? "Restart now" : "Restart when agents finish"
   const destructive = quitting
     ? "Stop agents and quit"
     : installing
@@ -199,8 +219,10 @@ export function ApplicationSheet({ safeAction }: { safeAction?: RefObject<HTMLBu
                 : stayed.length
                   ? localWords(`${results.size - stayed.length} went to the cloud. ${stayed.length === 1 ? "One stayed" : `${stayed.length} stayed`} on this Mac, still working: keep ${stayed.length === 1 ? "it" : "them"} running here, or stop ${stayed.length === 1 ? "it" : "them"}.`)
                   : work.length
-                    ? `${work.length} ${work.length === 1 ? "operation is" : "operations are"} still active. ${quitting ? (canHandOff ? localWords(`Keep ${work.length === 1 ? "it" : "them"} working on this Mac, or hand ${work.length === 1 ? "it" : "them"} to the cloud so ${work.length === 1 ? "it goes" : "they go"} on while it's off.`) : `Close the window without stopping ${work.length === 1 ? "its" : "their"} work.`) : `Your update can wait. No need to interrupt ${work.length === 1 ? "its" : "their"} work.`}`
-                    : "No agents are working. Your saved conversations will be here when you return."}
+                    ? `${work.length} ${work.length === 1 ? "operation is" : "operations are"} still active. ${quitting ? (canHandOff ? localWords(`Keep ${work.length === 1 ? "it" : "them"} working on this Mac, or hand ${work.length === 1 ? "it" : "them"} to the cloud so ${work.length === 1 ? "it goes" : "they go"} on while it's off.`) : `Close the window without stopping ${work.length === 1 ? "its" : "their"} work.`) : `Your update can wait. No need to interrupt ${work.length === 1 ? "its" : "their"} work.`}${processes.length && !quitting ? ` ${processesSentence(processes)}` : ""}`
+                    : onlyProcesses
+                      ? `No agents are working. ${processesSentence(processes)}${quitting ? " Keep it running with Mako in the menu bar, or stop it and quit." : ""}`
+                      : "No agents are working. Your saved conversations will be here when you return."}
           </p>
         </div>
         {work.length > 0 && (
@@ -276,6 +298,30 @@ export function ApplicationSheet({ safeAction }: { safeAction?: RefObject<HTMLBu
             </ul>
           </div>
         )}
+        {processes.length > 0 && (
+          <div data-background-processes={processes.length} className={`mx-6 overflow-hidden bg-raised${work.length ? " mt-2" : ""}`}>
+            <div className="flex items-center justify-between px-3 py-2 text-label text-faint">
+              <span>Left running by agents</span>
+              <span>{processes.length === 1 ? "1 process" : `${processes.length} processes`}</span>
+            </div>
+            <ul className="max-h-40 overflow-y-auto overscroll-contain px-3">
+              {processes.slice(0, 100).map((row) => (
+                <li key={row.key} data-background-process className="contain-turn flex items-center gap-3 py-3">
+                  <span className="mx-1 size-1.5 shrink-0 rounded-full bg-foreground/25" aria-hidden />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-ui" title={row.label}>
+                      {row.label}
+                    </p>
+                    <p className="mt-0.5 truncate text-label text-faint" title={row.item.cwd}>
+                      {[row.item.title, row.item.cwd.split(/[\\/]/).filter(Boolean).at(-1)].filter(Boolean).join(" · ")}
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-label text-muted-foreground">{quitting ? "Running" : "Will stop"}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <div className="flex items-start gap-2 px-6 py-4 text-label leading-relaxed text-muted-foreground">
           <ShieldCheckIcon className="mt-0.5 size-3.5 shrink-0" />
           <p>
@@ -306,7 +352,7 @@ export function ApplicationSheet({ safeAction }: { safeAction?: RefObject<HTMLBu
               else if (action) void application.wait(action)
             }}
           >
-            {quitting ? <ArrowUpRightIcon /> : <Clock3Icon />}
+            {quitting ? <ArrowUpRightIcon /> : onlyProcesses ? <RotateCcwIcon /> : <Clock3Icon />}
             {locked && !handingOff ? "Preparing safely…" : stayed.length ? `Quit and keep ${stayed.length === 1 ? "it" : "them"} running here` : primary}
           </Action>
           {canHandOff && !stayed.length && (
@@ -331,20 +377,22 @@ export function ApplicationSheet({ safeAction }: { safeAction?: RefObject<HTMLBu
             <Action size="md" disabled={locked} onClick={application.dismiss}>
               {quitting ? "Cancel" : "Not now"}
             </Action>
-            <Action
-              tone="danger"
-              size="md"
-              disabled={
-                locked || !lifecycle || work.some((item) => !item.stoppable)
-              }
-              onClick={() => {
-                if (action && lifecycle)
-                  void application.stop(action, lifecycle.revision)
-              }}
-            >
-              <SquareIcon />
-              {destructive}
-            </Action>
+            {(work.length > 0 || (quitting && onlyProcesses)) && (
+              <Action
+                tone="danger"
+                size="md"
+                disabled={
+                  locked || !lifecycle || work.some((item) => !item.stoppable)
+                }
+                onClick={() => {
+                  if (action && lifecycle)
+                    void application.stop(action, lifecycle.revision)
+                }}
+              >
+                <SquareIcon />
+                {onlyProcesses ? `Stop ${processes.length === 1 ? "it" : "them"} and quit` : destructive}
+              </Action>
+            )}
           </div>
           {work.some((item) => !item.stoppable) && (
             <p className="px-1 text-label leading-relaxed text-faint">

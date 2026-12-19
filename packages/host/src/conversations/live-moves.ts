@@ -2,7 +2,8 @@ import { AdmissionRefusedError } from "../contracts/host-connection.js"
 import type { FinDeparture } from "../contracts/agents.js"
 import type { ContextTransfer, ConversationControl } from "../contracts/conversation-control.js"
 import { pendingQuestion } from "../contracts/live-questions.js"
-import { isBusyNativeAgent, isBusyProviderWork } from "../contracts/native-agents.js"
+import { isBusyAgentWork, isBusyNativeAgent } from "../contracts/native-agents.js"
+import { backgroundProcesses, processesText } from "../contracts/background-work.js"
 import {
   executionRefusal,
   type ClaimReceipt,
@@ -367,8 +368,11 @@ export class LiveMoves {
     if ((control.questions ?? []).some((question) => pendingQuestion(question, control, snapshot.requests)))
       return "is waiting for an answer"
     if (resident.autoContinue) return "is about to continue a dropped turn"
+    if ((snapshot.nativeAgents?.agents ?? []).some(isBusyAgentWork)) return "has subagents running"
+    // A move ends the processes its provider holds, so it waits for the person to stop them, named, rather than cutting them.
+    const processes = backgroundProcesses(snapshot.session, snapshot.nativeAgents)
+    if (processes) return `has ${processesText(processes)} running in the background`
     if (snapshot.session.backgroundTasks) return "has background tasks running"
-    if ((snapshot.nativeAgents?.agents ?? []).some(isBusyProviderWork)) return "has subagents running"
     // A Fin that hasn't ended, wherever it runs and whether or not it's at work: a move's plan says so first, with how
     // many and what clears it (`treeCut`); this holds a release for one started since. Read from their engine as they
     // stand now, never from the roster this conversation holds: only its Thread's newest Session hears its Fins move

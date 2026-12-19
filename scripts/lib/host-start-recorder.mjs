@@ -12,6 +12,8 @@ import { BroadcastChannel, isMainThread, threadId } from "node:worker_threads"
  *
  * - every module the thread loads (ES modules and `require` alike, through `registerHooks`): its URL, its source's
  *   bytes, when it loaded and how long reading it took;
+ * - every import the thread resolved, as `[parent, specifier, url]`: the edges its start actually followed, static
+ *   and dynamic, which `check-host-headless.mjs` reads to tell what one change brought into the start;
  * - every callback the thread's loop runs, by kind of resource (`async_hooks`), counted between two marks, and for
  *   timers and immediates the place in the host that made them, so an idle window names what woke it.
  * - every file event a watch the thread made (`fs.watch`) hears, by the folder watched and the name heard.
@@ -25,7 +27,21 @@ const file = process.env.MAKO_START_RECORD
 if (file) {
   const origin = performance.timeOrigin
   const modules = []
+  const imports = []
+  const resolved = new Set()
   registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const result = nextResolve(specifier, context)
+      const parent = context.parentURL
+      if (parent?.startsWith("file:") && result.url.startsWith("file:")) {
+        const key = `${parent}\0${specifier}`
+        if (!resolved.has(key)) {
+          resolved.add(key)
+          imports.push([parent, specifier, result.url])
+        }
+      }
+      return result
+    },
     load(url, context, nextLoad) {
       const began = performance.now()
       const result = nextLoad(url, context)
@@ -120,6 +136,7 @@ if (file) {
       windowMs: Math.round(performance.now() - windowFrom),
       memory: { rss: memory.rss, heapUsed: memory.heapUsed, heapTotal: memory.heapTotal, external: memory.external, arrayBuffers: memory.arrayBuffers, heapLimit: heap.heap_size_limit },
       modules,
+      imports,
       callbacks: Object.fromEntries([...byType].sort((a, b) => b[1] - a[1])),
       sites: Object.fromEntries([...bySite].sort((a, b) => b[1] - a[1])),
       watchEvents: Object.fromEntries([...watchEvents].sort((a, b) => b[1] - a[1])),

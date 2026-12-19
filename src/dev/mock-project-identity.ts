@@ -1,3 +1,4 @@
+import type { CloudHistoryAnswer, CloudHistoryRequest, HistoryRow } from "@mako/host/contracts/cloud-history"
 import type { ThreadRef } from "@/lib/types"
 
 /**
@@ -5,13 +6,50 @@ import type { ThreadRef } from "@/lib/types"
  * `simulator` has its main checkout, a worktree this device has no record of (a folder named for its branch), a Git
  * worktree a harness made, and a Thread another device lists from its own checkout (added in `mock-bridge.ts`).
  * `platform` is a project folder of two repositories, with a Thread in the folder and one in a repository inside it;
- * `mako` is a clone of one of those repositories on its own, which stays its own project.
+ * `mako` is a clone of one of those repositories on its own, which stays its own project. `tools` is only on another
+ * device, in a worktree named for its branch. With `&cloud=signed-in&invited`, `docs` (cloned here once) and a
+ * scratch folder have only Cloud copies of this device's older Threads, each under a heading of its own.
  */
 export const PROJECT_IDENTITY_SCENE = "project-identity"
 
 const home = "/Users/you"
 export const SIMULATOR = `${home}/simulator`
 export const SIMULATOR_ELSEWHERE = "C:\\Users\\someone\\.mako\\projects\\simulator"
+const TOOLS_WORKTREE = "C:\\Users\\someone\\.mako\\worktrees\\tools-9f8e\\fix-login"
+
+/** A Thread Studio PC lists, with its project's identity; `own` gives it IDs of its own, past the fixture's. */
+interface ElsewhereRow {
+  cwd: string
+  folder: string
+  identity: string
+  title: string
+  own?: { conversation: string; nativeId: string; thread: string; session: string }
+}
+
+export const ELSEWHERE_ROWS: readonly ElsewhereRow[] = [
+  { cwd: `${SIMULATOR_ELSEWHERE}\\feat-measured-contact`, folder: SIMULATOR_ELSEWHERE, identity: "github.com/acme/simulator", title: "Validate the measured contact trials" },
+  {
+    cwd: TOOLS_WORKTREE, folder: TOOLS_WORKTREE, identity: "github.com/acme/tools", title: "Fix the login retry",
+    own: { conversation: "pi-tools", nativeId: "019a0000-0000-7000-8000-00000000700d", thread: "7001d000-8000-4000-8000-000000000001", session: "7001d000-8000-4000-8000-000000000002" },
+  },
+]
+
+const DAY = 86_400_000
+/** This device's older Threads, as Cloud copies only: of Docs, cloned here once, and of a scratch folder with no remote. */
+const CLOUD_COPIES = [
+  { id: "project:github.com/acme/docs", name: "docs", project: "github.com/acme/docs", rows: ["Rewrite the setup guide", "Fix the broken links"] },
+  { id: "folder:5f2c", name: "scratch", rows: ["Try the parser idea"] },
+]
+
+/** The scene's Cloud history: the projects with only Cloud copies, and each one's copies. */
+export async function projectIdentityCloudHistory(request: CloudHistoryRequest): Promise<CloudHistoryAnswer> {
+  const activity = Date.now() - 40 * DAY
+  if (request.kind === "projects") return { kind: "projects", projects: CLOUD_COPIES.map(({ id, name, project }, i) => ({ id, name, ...project && { project }, activity: activity - i * DAY })) }
+  if (request.kind !== "find") return { kind: "unavailable" }
+  const copies = CLOUD_COPIES.find((project) => project.id === request.cloud)?.rows ?? []
+  const rows: HistoryRow[] = copies.map((title, i) => ({ id: `${request.cloud}-${i}`, session: `copy-${i}`, activity: activity - i * DAY, harness: "codex", owner: "This Mac", title }))
+  return { kind: "list", rows, partial: false }
+}
 
 /** Each folder's identity, as the host reads it from its Git files (`ProjectIdentities`). */
 const IDENTITIES = new Map<string, string | null>([

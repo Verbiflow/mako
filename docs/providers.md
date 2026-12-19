@@ -99,7 +99,9 @@ counted as the larger of the roster's active non-ambient entries and the
 provider's own level (`backgroundTasks`), which can't wedge on a missed end.
 The window shows it as an hourglass on the row and tab, a quiet line at the
 transcript's end and the Agents panel (an Apex's Overview lists it as Background work); ambient watchers are listed and never
-counted there. What a provider still holds that wakes it, ambient watchers such
+counted there. Work that is processes alone (a dev server, a monitor, a schedule: `backgroundProcesses`) isn't the
+Thread at work: it reads idle, saying what still runs, and a restart lists it apart (`docs/updates-and-exit.md`,
+"Processes agents leave running"). What a provider still holds that wakes it, ambient watchers such
 as Claude's Monitor included, is `pendingWake`: a Fin's turn that ends on it
 waits on it, and a session holding it is never hibernated (`canHibernate`),
 since closing the process ends it and nothing would wake the Fin. An entry
@@ -3117,7 +3119,11 @@ memory, its open files and the processes under it (`--runtime helper` runs it
 under Electron's Helper as a Mac does; `--program` an installed `mako-host`).
 A preload records it (`scripts/lib/host-start-recorder.mjs`), so the host runs
 as built. `check:host-headless`, in the PR gate, holds that start to its
-budgets: the JavaScript read once it settles, its start, its idle timers,
+budgets: what one change added to the JavaScript read once it settles (150 KB
+fails; `scripts/lib/start-growth.mjs` reads the start before the change from
+the imports this start followed and the changed files' old source, so a lazy
+import made static or a package's index imported for one helper shows, and
+small features piling up never do), its start, its idle timers,
 which come only from `HostJobs` and the loop's watch while a job runs (a timer
 of its own that fires again and again is a poll outside them), how long its
 named work stays open while idle (`WORKING_S`), the file

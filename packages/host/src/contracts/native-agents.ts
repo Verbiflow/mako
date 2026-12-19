@@ -252,6 +252,18 @@ export function isProviderWork(agent: NativeAgentObservation): boolean {
 export function isBusyProviderWork(agent: NativeAgentObservation): boolean {
   return isBusyNativeAgent(agent) && isProviderWork(agent)
 }
+/**
+ * A process the harness keeps running rather than an agent at work: a command (a dev server, a watch build), a monitor
+ * on one, or a standing schedule. Its turn is over, and nothing it does spends the model; it ends with the provider's
+ * process. A subagent or a workflow is agent work, and an entry that names no kind is a subagent (`NativeWorkSchema`).
+ */
+export function isBackgroundProcess(agent: NativeAgentObservation): boolean {
+  return agent.work === "command" || agent.work === "monitor" || agent.work === "task"
+}
+/** Busy provider work that is an agent at work, never a process it left running (`isBackgroundProcess`). */
+export function isBusyAgentWork(agent: NativeAgentObservation): boolean {
+  return isBusyProviderWork(agent) && !isBackgroundProcess(agent)
+}
 export const NativeAgentSchema = NativeAgentObservationSchema.extend({
   bindingId: z.string(),
   provider: z.string(),

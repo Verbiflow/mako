@@ -1,4 +1,5 @@
 import type { PinTarget } from "@/lib/frozen-pins"
+import type { LifecycleBackground, LifecycleState, LifecycleWork } from "@mako/host/contracts/app-lifecycle"
 import { suggestionTurn, type PromptSuggestion } from "@mako/host/contracts/prompt-suggestions"
 import { mockModelTrace } from "./mock-model-trace"
 import { mockIndexOlder, mockIndexOpen, mockIndexSearch } from "./mock-thread-index"
@@ -133,7 +134,7 @@ import { mockCheckpointChange, mockCheckpointSettings, mockCloudCheckpoints, moc
 import { openAsk } from "@mako/host/contracts/children"
 import { PORT_QUESTION, WAKE_QUESTIONS, WAKE_QUESTIONS_TITLE } from "./mock-questions"
 import type { LiveInputQuestion } from "@mako/host/contracts/live-questions"
-import { PROJECT_IDENTITY_SCENE, SIMULATOR_ELSEWHERE, projectIdentityRefs, sceneIdentity } from "./mock-project-identity"
+import { ELSEWHERE_ROWS, PROJECT_IDENTITY_SCENE, projectIdentityCloudHistory, projectIdentityRefs, sceneIdentity } from "./mock-project-identity"
 import { AWAY_DEVICE_SCENE, AWAY_FOLDER, AWAY_LOCAL, awayDeviceRefs, awayDeviceSummaries } from "./mock-away-device"
 import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, apexThreadSpend, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
@@ -405,6 +406,18 @@ const MOCK_NOTIFICATION_PERMISSION = MOCK_NOTIFICATIONS === "blocked" ? "denied"
 const mockDeviceStarts: Array<{ device: string; harness: string; cwd: string; worktree: boolean; cloud: boolean; tuning?: unknown; account?: string }> = []
 Object.assign(globalThis, { __mockDeviceStarts: mockDeviceStarts })
 
+/**
+ * What Restart would wait for or stop (`?lifecycle=`): `background`, a server an agent left running with nothing at work;
+ * `turn-and-background`, the same beside a running turn. Absent, nothing.
+ */
+function mockLifecycle(kind: string | null): LifecycleState {
+  const server: LifecycleBackground = { id: "mock-studio", title: "Review the release candidate", provider: "codex", cwd: "/Users/someone/projects/review-studio", processes: [{ id: "exec-3d5c5855", label: "Review Studio on port 20053" }], unnamed: 0 }
+  const turn: LifecycleWork = { id: "mock-turn", token: "mock-turn", title: "Tidy the release notes", provider: "claude", cwd: "/Users/someone/projects/mako", status: "running", stoppable: true }
+  if (kind === "background") return { work: [], background: [server], revision: "fixture", operation: { kind: "idle" } }
+  if (kind === "turn-and-background") return { work: [turn], background: [server], revision: "fixture", operation: { kind: "idle" } }
+  return { work: [], revision: "fixture", operation: { kind: "idle" } }
+}
+
 async function mockTurnMedia(checks: readonly unknown[]) {
   return checks.map(() => ({ kind: "dropped" as const, reason: "The browser mock has no filesystem" }))
 }
@@ -662,20 +675,29 @@ export function installMockBridge() {
     acpSessions.set(snapshot.session.id, snapshot.session)
     boot.live.push(summary)
   }
-  // `?app=project-identity`: another device lists a Thread from its own checkout of the scene's project.
+  // `?app=project-identity`: another device lists a Thread from its own checkout of the scene's project, and one from
+  // a worktree of a project this device has no clone of, its folder named for the branch.
   if (scene === PROJECT_IDENTITY_SCENE) {
-    const snapshot = cloudThreadSnapshot()
-    const summary = cloudThreadSummary()
-    if (summary.threadId && summary.sessionId) {
-      const source = { account: "u1", device: MOCK_MACHINES.online, generation: 1, conversation: summary.session.id, thread: summary.threadId, session: summary.sessionId }
-      snapshot.session.cwd = summary.session.cwd = `${SIMULATOR_ELSEWHERE}\\feat-measured-contact`
-      snapshot.session.title = summary.session.title = summary.threadTitle = "Validate the measured contact trials"
-      snapshot.elsewhere = summary.elsewhere = "Studio PC"
-      snapshot.rail = summary.rail = { source, project: { folder: SIMULATOR_ELSEWHERE, identity: "github.com/acme/simulator" } }
+    for (const there of ELSEWHERE_ROWS) {
+      const snapshot = cloudThreadSnapshot()
+      const summary = cloudThreadSummary()
+      if (there.own) {
+        snapshot.session = summary.session = { ...snapshot.session, id: there.own.conversation, nativeId: there.own.nativeId }
+        snapshot.threadId = summary.threadId = there.own.thread
+        snapshot.sessionId = summary.sessionId = there.own.session
+        snapshot.threadPath = summary.threadPath = `/mock/project-identity/${there.own.conversation}.jsonl`
+      }
+      if (summary.threadId && summary.sessionId) {
+        const source = { account: "u1", device: MOCK_MACHINES.online, generation: 1, conversation: summary.session.id, thread: summary.threadId, session: summary.sessionId }
+        snapshot.session.cwd = summary.session.cwd = there.cwd
+        snapshot.session.title = summary.session.title = summary.threadTitle = there.title
+        snapshot.elsewhere = summary.elsewhere = "Studio PC"
+        snapshot.rail = summary.rail = { source, project: { folder: there.folder, identity: there.identity } }
+      }
+      liveSnapshots.set(snapshot.session.id, snapshot)
+      acpSessions.set(snapshot.session.id, snapshot.session)
+      boot.live.push(summary)
     }
-    liveSnapshots.set(snapshot.session.id, snapshot)
-    acpSessions.set(snapshot.session.id, snapshot.session)
-    boot.live.push(summary)
   }
   if (scene === AWAY_DEVICE_SCENE) {
     boot.live.push(...awayDeviceSummaries())
@@ -2356,6 +2378,7 @@ export function installMockBridge() {
     },
     threadContexts: mockThreadContexts,
     ...mockCloudAccount(emit, (conversation) => liveSnapshots.get(conversation)?.session.title ?? acpSessions.get(conversation)?.title),
+    ...scene === PROJECT_IDENTITY_SCENE && { cloudHistory: projectIdentityCloudHistory },
     ...mockSimulators(emit),
     ...mockCarriedFiles(),
     ...mockGlobalInstructions(),
@@ -4041,16 +4064,8 @@ export function installMockBridge() {
       queueMicrotask(() => listener({ type: "connection", state: "ready" }))
       return () => terminalListeners.delete(listener)
     },
-    lifecycleState: async () => ({
-      work: [],
-      revision: "fixture",
-      operation: { kind: "idle" as const },
-    }),
-    lifecycleCommand: async () => ({
-      work: [],
-      revision: "fixture",
-      operation: { kind: "idle" as const },
-    }),
+    lifecycleState: async () => mockLifecycle(params.get("lifecycle")),
+    lifecycleCommand: async () => mockLifecycle(params.get("lifecycle")),
     quitClient: async () => {},
     reconnectHost: async () => {},
     checkoutUpdate: async () => ({ kind: "idle" }),

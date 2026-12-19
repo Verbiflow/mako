@@ -2418,9 +2418,11 @@ const inputs = {
             z.literal("mention"),
           ]),
           folder: z.string().optional(),
+          cloud: z.string().optional(),
           term: z.string(),
           after: z.string().optional(),
         }),
+        z.object({ kind: z.literal("projects"), folders: z.array(z.string()) }),
         z.object({
           kind: z.literal("reference"),
           id: z.string(),
@@ -3243,6 +3245,7 @@ const inputs = {
             z.literal("install"),
             z.literal("restart"),
           ]),
+          stops: z.array(z.string()).optional(),
         }),
         z.object({
           kind: z.literal("stop"),

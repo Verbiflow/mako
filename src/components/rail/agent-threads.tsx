@@ -1,8 +1,9 @@
 import { OlderProjectRows } from "@/components/search/cloud-history"
+import { useCloudProjects } from "@/state/cloud-history"
 import { IndexedSearchResults, OlderThreads } from "@/components/rail/indexed-threads"
 import { useCloudHistory } from "@/state/cloud-account"
 import { search } from "@/state/search"
-import { useRailProjects, setProjectHidden, togglePinnedProject } from "@/state/rail-projects"
+import { useProjectIdentities, useRailProjects, setProjectHidden, togglePinnedProject } from "@/state/rail-projects"
 import { pinnedRowKeys } from "@/state/rail-pins"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { threadName } from "@mako/host/contracts/thread-names"
@@ -42,6 +43,7 @@ import {
   listedThreadFolders,
   localScratchOnly,
   orderThreadFolders,
+  withCloudProjects,
   showsInRecent,
   stableThreadRanks,
   threadBelongsToWorkspace,
@@ -549,7 +551,11 @@ export function AgentThreads() {
         : NO_FOLDERS,
     [byProject, cwd, listedProject, shownRefs, countedLive, shownTimes, rowName, fold, pinned, pinnedProjects, priorities, shownRanks, sortBy, threadActivity, folderMap]
   )
-  const hints = useMemo(() => projectHints(grouped), [grouped])
+  // Projects with only Cloud copies of this device's older Threads get a heading too (`withCloudProjects`).
+  const identities = useProjectIdentities()
+  const cloudProjects = useCloudProjects(grouped, byProject)
+  const railFolders = useMemo(() => withCloudProjects(grouped, cloudProjects, identities), [grouped, cloudProjects, identities])
+  const hints = useMemo(() => projectHints(railFolders), [railFolders])
   // A folder sits by when you last worked there, on any device: every Session counts, a Thread's folded ones too, so
   // agent output never moves one and every device puts them in the same order.
   const workedRanks = useMemo(
@@ -588,8 +594,8 @@ export function AgentThreads() {
     return () => clearTimeout(save)
   }, [loaded, unfiltered, workedRanks])
   const folders = useMemo(
-    () => orderThreadFolders(grouped, hold?.folderRanks ? heldFolderRanks(hold.folderRanks, folderRanks) : folderRanks, sortBy),
-    [grouped, hold, folderRanks, sortBy]
+    () => orderThreadFolders(railFolders, hold?.folderRanks ? heldFolderRanks(hold.folderRanks, folderRanks) : folderRanks, sortBy),
+    [railFolders, hold, folderRanks, sortBy]
   )
   // Open for this reveal only (`reveal.open`); the person's stored choice for the folder is left as it was.
   const revealedOpen = reveal?.open ? reveal.key : null
@@ -1564,6 +1570,7 @@ const FolderSection = memo(function FolderSection({
             </button>
           ) : null}
           {!more && project?.current && !hidden && !project.remote ? <OlderProjectRows key={project.cwd} folder={project.cwd} /> : null}
+          {!more && folder.cloud && !hidden ? <OlderProjectRows key={folder.cloud} cloud={folder.cloud} /> : null}
           {folded ? (
             <button
               type="button"

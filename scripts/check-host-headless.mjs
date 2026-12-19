@@ -1,13 +1,17 @@
 import { benchHeadlessHost, describe, WORKER_ENTRIES, workerGraphs } from "./bench-host-headless.mjs"
 import { idleTimers } from "./lib/idle-timers.mjs"
+import { changeGraphs, describeGrowth, GROWTH_LIMIT, growthBase, startGrowth } from "./lib/start-growth.mjs"
 
 /**
  * What a headless host costs before anyone uses it, held to budgets: the twin of check-desk-start-set.mjs for the
  * host a Linux machine or a cloud machine runs as `mako-host`, with no window, no account and no harness
  * (`bench-host-headless.mjs` measures it). It fails when
  *
- * - the JavaScript the host's main thread has loaded once its start settles passes `MODULE_BYTES`: a module the host
- *   needs only for some use (a desktop's, a harness's, a window's) joined what every start loads;
+ * - one change adds `GROWTH_LIMIT` (150 KB) or more to the JavaScript the host's main thread has loaded once its start
+ *   settles: a module the host needs only for some use (a desktop's, a harness's, a window's) joined what every start
+ *   loads. The change is judged against the commit it started from, without building that commit
+ *   (`lib/start-growth.mjs`): many small changes never fail, however much they add up to, where an absolute budget
+ *   failed whichever ordinary change crossed it (16.022 MB in December 2026);
  * - its spawn to `/health`, the median of warm starts, passes `START_MS`;
  * - its loop, idle, runs more than `IDLE_TIMERS_PER_S` timers a second, or a timer outside its recurring jobs
  *   (`IDLE_TIMERS`: `HostJobs` and the watch on its loop while one runs) fires more than `STRAY_FIRES` times: a
@@ -27,16 +31,10 @@ import { idleTimers } from "./lib/idle-timers.mjs"
  * A runner's speed varies by several times between runs, so the start's budget is several times what CI measures and
  * fails only on a clear regression; the bytes and the timers are counts, the same on any machine.
  *
- *   node scripts/check-host-headless.mjs     needs a built checkout (`npm run build:electron`)
+ *   node scripts/check-host-headless.mjs     needs a built checkout (`npm run build:electron`); the change is from
+ *                                            where the branch left main, main's previous commit in CI, or
+ *                                            MAKO_START_BASE=<commit>
  */
-/**
- * 15.3 MB on 2026-12-06, on a Mac and on Linux alike, once harnesses load their session code at its first use (15.7
- * before); a Mac's Helper loads browser and computer use besides, for its window. 16.02 MB from 2026-12-11: the
- * journal reads a message waiting for the keychain, and how older builds read that wait, as it opens (`retry-cause.ts`).
- * 16.022 MB from 2026-12-11: the control SDK's client, which every start loads, holds `handle.steps()` and a locator's
- * `scroll()`; the steps' runner itself loads at its first use (`packages/control/src/control/batch.ts`).
- */
-const MODULE_BYTES = 16_022_000
 const START_MS = 1_500
 /**
  * 9 to 11 timers in 30 s on main on 2026-12-10, by source: 0.30 to 0.37 a second. The failures that day were the watch's
@@ -102,9 +100,18 @@ const result = await benchHeadlessHost({ runs: 5, settleS: 15, idleS: 30 })
 console.log(describe(result))
 const failures = []
 const bytes = result.modules.settled.bytes
-if (bytes > MODULE_BYTES) {
-  const largest = Object.entries(result.modules.settled.hostDomains).slice(0, 5).map(([domain, each]) => `${domain} ${Math.round(each.bytes / 1024)} KB`)
-  failures.push(`The headless host loads ${bytes.toLocaleString("en-US")} bytes of JavaScript by the time its start settles, past its ${MODULE_BYTES.toLocaleString("en-US")}. Find what joined it (a static import of something only some uses need: load it where it's used, as control/load.ts and the heavy packages do), or raise MODULE_BYTES in scripts/check-host-headless.mjs if every start needs it. Its largest domains: ${largest.join(", ")}.`)
+const repo = new URL("..", import.meta.url).pathname.replace(/\/$/, "")
+const base = growthBase(repo)
+let growthLine
+if (!base) {
+  // CI checks out main's previous commit beside this one (`fetch-depth: 2`); a check there without it judges nothing.
+  if (process.env.GITHUB_ACTIONS) failures.push("The change's starting commit isn't in this checkout, so what it added to the start can't be told: check out main's previous commit too (fetch-depth: 2), or name it in MAKO_START_BASE.")
+  else growthLine = "no starting commit to judge the change against"
+} else {
+  const graphs = changeGraphs(repo, result, base)
+  const growth = startGrowth(graphs)
+  growthLine = `${growth.added >= 0 ? "+" : ""}${Math.round(growth.added / 1024)} KB since ${base.slice(0, 10)} of ${Math.round(GROWTH_LIMIT / 1024)} KB`
+  if (growth.fails) failures.push(describeGrowth(growth, base))
 }
 if (result.start.warmMedianMs > START_MS)
   failures.push(`The headless host answered /health ${result.start.warmMedianMs} ms after its spawn (warm median), past its ${START_MS}. What it reads before it listens is packages/host/src/host-main.ts's static imports (check-host-start-set.mjs lists them).`)
@@ -135,4 +142,4 @@ for (const [entry, graph] of Object.entries(workers)) {
 }
 for (const failure of failures) console.error(failure)
 if (failures.length) process.exit(1)
-console.log(`headless host: ${bytes.toLocaleString("en-US")} bytes of ${MODULE_BYTES.toLocaleString("en-US")} loaded, /health in ${result.start.warmMedianMs} ms of ${START_MS}, ${fired.toFixed(2)} idle timers a second of ${IDLE_TIMERS_PER_S}, ${working} s working of ${WORKING_S}, ${result.idle.fileEventsPerMinute} file events a minute of ${FILE_EVENTS_PER_MINUTE}, ${result.handles.total} descriptors of ${OPEN_FILES}, ${result.children.ownMb} MB of ${FOOTPRINT_MB}`)
+console.log(`headless host: ${bytes.toLocaleString("en-US")} bytes loaded (${growthLine}), /health in ${result.start.warmMedianMs} ms of ${START_MS}, ${fired.toFixed(2)} idle timers a second of ${IDLE_TIMERS_PER_S}, ${working} s working of ${WORKING_S}, ${result.idle.fileEventsPerMinute} file events a minute of ${FILE_EVENTS_PER_MINUTE}, ${result.handles.total} descriptors of ${OPEN_FILES}, ${result.children.ownMb} MB of ${FOOTPRINT_MB}`)

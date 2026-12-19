@@ -769,6 +769,18 @@ test("the account refuses one edit by name: it's dropped and said, the others ar
   assert.ok(lines.some((line) => line.fields.outcome === "applied" && String(line.fields.keys).includes("theme")))
 })
 
+test("a preference the host writes on its own that the account refuses is logged, never said to a window", async () => {
+  const cloud = account()
+  refusingEach(cloud, { "projects.folders": "The account keeps at most 64 preferences" })
+  const announced: PreferenceSnapshot[] = []
+  const { host, lines } = logged(scratch(), cloud, announced)
+  await host.sync()
+  await host.set("projects.folders", { "github.com/acme/api/..": { members: ["github.com/acme/api"], at: 1 } })
+  assert.equal(host.value("projects.folders"), undefined, "it never took effect")
+  assert.deepEqual(announced.flatMap((values) => values.refused ?? []), [], "and no window is told")
+  assert.ok(lines.some((line) => line.fields.outcome === "refused" && line.fields.key === "projects.folders"), "the log says it")
+})
+
 test("a failed request logs its own failure, by class and reason, never its message or another preference's state", async () => {
   const cloud = account()
   const { host, lines } = logged(scratch(), cloud)
