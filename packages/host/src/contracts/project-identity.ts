@@ -10,9 +10,10 @@ import { ProjectKeySchema, type ProjectKey } from "@mako/protocol/account-rules"
  *   (`github.com/acme/shop`), then the folder inside it, if any (`github.com/acme/shop/web`): https and ssh spellings,
  *   with or without `.git`, in any case, are one project.
  * - A project folder of several repositories, which is no repository itself (Mako's project folders, whose worktrees
- *   hold a checkout of each), is named by the first of its repositories in order of their identities, with `/..`
- *   after it (`github.com/acme/api/..`): the folder that holds a clone of that repository. A Thread in any of its
- *   repositories, in one of its worktrees, on any device, files under it.
+ *   hold a checkout of each), is named when first seen by the first of its repositories in order of their identities,
+ *   with `/..` after it (`github.com/acme/api/..`): the folder that holds a clone of that repository. The account
+ *   records it, so it keeps that name when it gains or loses a repository and on a device holding only some of them
+ *   (`settleProjectFolder`). A Thread in any of its repositories, in one of its worktrees, on any device, files under it.
  * - A folder that is neither (no remote, a remote only this device reaches, the home folder, a folder of more
  *   repositories than a project holds) has none, and stays a project of this device alone.
  */
@@ -75,6 +76,75 @@ export function projectFolderIdentity(repositories: readonly (ProjectIdentity | 
   const named = [...new Set(repositories.filter((identity): identity is ProjectIdentity => !!identity && !isProjectFolderIdentity(identity)))].sort()
   if (!named.length || repositories.length > PROJECT_FOLDER_REPOSITORIES) return undefined
   return `${named[0]}${FOLDER_OF}`
+}
+
+/**
+ * A project folder's identity as the account recorded it (`projects.folders`), so the project keeps it on every device
+ * and over time: the repositories its folders held (`members`, their identities, sorted), the name of the folder it was
+ * first seen in, and when it was first recorded.
+ */
+export interface ProjectFolderRecord {
+  members: ProjectIdentity[]
+  name?: string
+  at: number
+}
+
+/** The account's recorded project folders, by identity. */
+export type ProjectFolderRecords = Record<ProjectIdentity, ProjectFolderRecord>
+
+/** The most repositories one record keeps: a project's folders over time, beyond the twelve one folder holds. */
+export const PROJECT_FOLDER_RECORD_MEMBERS = 2 * PROJECT_FOLDER_REPOSITORIES
+
+/**
+ * The most project folders the account records. A new one past it, or past what one preference holds, goes unrecorded
+ * and is named as before; those recorded keep their names.
+ */
+export const PROJECT_FOLDER_RECORDS = 64
+
+/** A project folder's identity, and its record as the account should hold it now (none: as it holds it). */
+export interface SettledProjectFolder {
+  identity: ProjectIdentity
+  record?: ProjectFolderRecord
+}
+
+/**
+ * A project folder's identity, sticky across devices and over time (`ProjectFolderRecords`). A recorded project takes
+ * the folder when they share a repository and either the folder's repositories are mostly its, or most of its are the
+ * folder's (more than half of the smaller set), or the folder has the name the project was first seen in. So a
+ * repository added that sorts first, a device holding a subset or a superset, and a member removed all keep the
+ * identity; and two projects that share one library repository stay two.
+ *
+ * Several recorded projects can take one folder (it overlaps each): the one it shares the most repositories with wins,
+ * then the one first seen in a folder of its name, then the one recorded first, then the identity that sorts first, so
+ * every device holding the same folder agrees. The others are left as they are: a project gains the folder's
+ * repositories that no other recorded project holds, and records never merge or rename.
+ *
+ * A folder no recorded project takes is a new project, named as before (`projectFolderIdentity`) by its first
+ * repository not already naming a recorded one; one whose every repository names one joins the project it shares the
+ * most with. None when the folder holds no repository with an identity, or more than a project does.
+ */
+export function settleProjectFolder(records: ProjectFolderRecords, repositories: readonly (ProjectIdentity | undefined)[], name: string | undefined, at: number): SettledProjectFolder | undefined {
+  if (!projectFolderIdentity(repositories)) return undefined
+  const members = [...new Set(repositories.filter((identity): identity is ProjectIdentity => !!identity && !isProjectFolderIdentity(identity)))].sort()
+  const named = name?.toLowerCase()
+  const candidates = Object.entries(records).flatMap(([identity, record]) => {
+    const shared = members.filter((member) => record.members.includes(member)).length
+    const sameName = !!named && record.name?.toLowerCase() === named
+    return shared ? [{ identity, record, shared, sameName, takes: 2 * shared > Math.min(members.length, record.members.length) || sameName }] : []
+  }).sort((left, right) => right.shared - left.shared || Number(right.sameName) - Number(left.sameName) || left.record.at - right.record.at || (left.identity < right.identity ? -1 : 1))
+  const best = candidates.find((candidate) => candidate.takes)
+  if (best) {
+    const others = new Set(Object.entries(records).flatMap(([identity, record]) => (identity === best.identity ? [] : record.members)))
+    const gained = members.filter((member) => !best.record.members.includes(member) && !others.has(member))
+    if (!gained.length || best.record.members.length + gained.length > PROJECT_FOLDER_RECORD_MEMBERS) return { identity: best.identity }
+    return { identity: best.identity, record: { ...best.record, members: [...best.record.members, ...gained].sort() } }
+  }
+  const free = members.find((member) => !Object.hasOwn(records, `${member}${FOLDER_OF}`))
+  if (free) {
+    const identity = `${free}${FOLDER_OF}`
+    return Object.keys(records).length < PROJECT_FOLDER_RECORDS ? { identity, record: { members, ...name && { name }, at } } : { identity }
+  }
+  return { identity: candidates[0]?.identity ?? `${members[0]}${FOLDER_OF}` }
 }
 
 /** Whether an identity names a project folder of several repositories, not a repository. */

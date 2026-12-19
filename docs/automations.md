@@ -100,7 +100,9 @@ off anywhere, by the person or by an agent they allowed, sets it for all of them
 
 - **The project key** is the GitHub one (the project's identity, `accountProject`, as the rail groups by), `user:` for
   the person's own, or `device:<device>/<hash of the folder>` for a folder with no GitHub repository: it's on that
-  device alone and still has its switch everywhere.
+  device alone and still has its switch everywhere. A key that changes (a repository that now files under a project
+  folder of several) moves the registration once: the old key's is unregistered and the new one's registered, so it's
+  never doubled.
 - **The latest decision stands** (`switchStands`). What a device had before it first shared (`kept`) yields to any
   decision, and where two devices kept different ones, on stands: an automation that ran somewhere goes on running until
   the person says otherwise. A shipped default that turns itself on for a new install (`default`) never replaces anything,

@@ -80,6 +80,11 @@ export interface RulesAccountDeps {
    */
   projectOf(folder: string): Promise<ProjectKey | undefined>
   /**
+   * The keys a folder's project was known by before its key (`ProjectIdentities.keys`): a repository's own, before it
+   * filed under a project folder of several. A folder whose key was one of them is the same folder renamed.
+   */
+  earlierOf?(folder: string): Promise<readonly ProjectKey[]>
+  /**
    * The harnesses the person trusted a folder's project in, for those that read a project's own files only once trusted
    * (`ProviderLiveDriver.projectTrusted`): kept for its repository, so a cloud machine there reads them too. Only ever
    * added from a device: trust the account holds is never written into a harness here.
@@ -205,6 +210,8 @@ export class RulesAccount {
   #revision = -1
   /** The folders whose rules stay on this device, as the last look found them. */
   #staying: readonly string[] = []
+  /** Each folder's earlier keys, as the last look read them (`earlierOf`). */
+  readonly #earlier = new Map<string, readonly ProjectKey[]>()
 
   constructor(deps: RulesAccountDeps) {
     this.#deps = deps
@@ -306,10 +313,13 @@ export class RulesAccount {
         continue
       }
       // A folder that had no project and now has one (a remote added, or a project folder named by its repositories)
-      // is the same folder: its rules were never another project's, so they stay. So is a project folder renamed by a
-      // repository it gained that sorts first: the same folder, under its new name. One that named another project
-      // changed hands.
-      const renamed = was?.project && project && isProjectFolderIdentity(was.project) && isProjectFolderIdentity(project)
+      // is the same folder: its rules were never another project's, so they stay. So is a project folder whose key
+      // became another project folder's: one named before the account recorded its identity (`settleProjectFolder`)
+      // takes the recorded name once, the same folder under it. So is a repository's folder that now files under a
+      // project folder of several, its key one it was known by before (`earlierOf`): its rules go up under the project's
+      // key, and what the account kept under the repository's stays for a clone of it on its own. One that named
+      // another project changed hands.
+      const renamed = was?.project && project && ((isProjectFolderIdentity(was.project) && isProjectFolderIdentity(project)) || this.#earlier.get(folder)?.includes(was.project))
       if (was?.project && !renamed) replaced.set(folder, was.project)
       known[folder] = project
       changedBinding = true
@@ -533,6 +543,7 @@ export class RulesAccount {
       seen.add(key)
       const project = await this.#deps.projectOf(folder).catch(() => undefined)
       projects[folder] = ProjectKeySchema.safeParse(project).data ?? null
+      this.#earlier.set(folder, (await this.#deps.earlierOf?.(folder).catch(() => undefined)) ?? [])
     }
     return projects
   }

@@ -68,17 +68,23 @@ try {
 
   // A project folder of several repositories was kept by its path before it had a portable identity. A server kept so
   // still reaches its Threads, in the folder or any of its repositories, now that they're named by the identity.
-  const identities = new Map([["/Users/someone/platform", "github.com/acme/api/.."], ["/Users/someone/platform/web", "github.com/acme/api/.."], ["/Users/someone/shop", "github.com/acme/shop"]])
-  const scoped = new McpList(join(root, "scoped.json"), memorySecrets(), async (folder) => identities.get(folder))
+  // A repository of it is reached by the project's key, then by its own, which a server was kept by before it filed
+  // under the project folder (`ProjectIdentities.keys`); a clone of that repository on its own has its own only.
+  const identities = new Map([["/Users/someone/platform", ["github.com/acme/api/.."]], ["/Users/someone/platform/web", ["github.com/acme/api/..", "github.com/acme/web"]], ["/Users/someone/shop", ["github.com/acme/shop"]], ["/Users/someone/code/web", ["github.com/acme/web"]]])
+  const scoped = new McpList(join(root, "scoped.json"), memorySecrets(), async (folder) => identities.get(folder) ?? [])
   await scoped.change({ action: "put", server: { name: "old-platform", enabled: true, secrets: [], transport: "http", url: "https://example.com/platform", auth: "oauth", project: "/Users/someone/platform" } })
   await scoped.change({ action: "put", server: { name: "platform", enabled: true, secrets: [], transport: "http", url: "https://example.com/folder", project: "github.com/acme/api/.." } })
   await scoped.change({ action: "put", server: { name: "everywhere", enabled: true, secrets: [], transport: "http", url: "https://example.com/all" } })
+  await scoped.change({ action: "put", server: { name: "web-repo", enabled: true, secrets: [], transport: "http", url: "https://example.com/web", project: "github.com/acme/web" } })
   const reached = async (cwd: string) => (await scoped.definitions(cwd)).map((server) => server.definition.name).sort()
-  assert.deepEqual(await reached("/Users/someone/platform/web"), ["everywhere", "old-platform", "platform"], "a repository of the folder reaches the server kept by the folder's path")
-  assert.deepEqual(await reached("/Users/someone/shop"), ["everywhere"], "another project reaches neither")
+  assert.deepEqual(await reached("/Users/someone/platform/web"), ["everywhere", "old-platform", "platform", "web-repo"], "a repository of the folder reaches the server kept by the folder's path, and the one kept by its repository's key")
+  assert.equal(await scoped.project("/Users/someone/platform/web"), "github.com/acme/api/..", "a server added there now is kept by the project's key")
+  assert.deepEqual(await reached("/Users/someone/platform"), ["everywhere", "old-platform", "platform"], "the folder's other Threads don't reach one repository's server")
+  assert.deepEqual(await reached("/Users/someone/code/web"), ["everywhere", "web-repo"], "and a clone of that repository on its own still does")
+  assert.deepEqual(await reached("/Users/someone/shop"), ["everywhere"], "another project reaches none of them")
   assert.deepEqual(scoped.served("/Users/someone/platform/web").map((server) => server.name), ["old-platform"], "and a launch there is served it through Mako")
   assert.deepEqual(scoped.served("/Users/someone/shop"), [])
-  console.log("ok  a server kept by a project folder's path reaches the project it is now")
+  console.log("ok  a server kept by a project folder's path, or by a repository's key before it filed under one, reaches the project it is now")
 
   // A file that isn't JSON: the launch reads no servers from it, and a change refuses rather than writing over it.
   const broken = join(root, "broken.json")

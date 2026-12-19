@@ -578,8 +578,17 @@ computer cannot hide a different Session. Shared Sessions still fold by Session 
 Every Thread of a project is under that project's one heading, wherever it runs, by the project's identity on every
 device (`@mako/host/contracts/project-identity`). A repository is its `origin` remote without the scheme, user, port
 or `.git`, lower-cased (`github.com/acme/shop`), then the folder inside it, so https and ssh spellings are one project.
-A project folder of several repositories, which is no repository itself, is its first repository by identity with
-`/..` after it (`github.com/acme/mako/..`), whatever order its folder lists them in. The host reads each folder's
+A project folder of several repositories, which is no repository itself, is named when first seen by its first
+repository by identity with `/..` after it (`github.com/acme/mako/..`), whatever order its folder lists them in, and
+keeps that name: the account records it with its repositories (`projects.folders`, `settleProjectFolder`). A folder
+on any device takes a recorded project when they share a repository and more than half of the smaller set, or share one
+and the folder has the name the project was first seen in. So a repository added that sorts first, one removed, and a
+device holding some or more of them keep the identity, while two projects that share one library stay two. A folder
+two recorded projects would take goes to the one it shares the most with, then the one first seen in a folder of its
+name, then the one recorded first; neither record changes. Each answer rests on the files it was read from (each
+repository's `config`, a linked worktree's `.git`, the folders a project folder's walk read): asked again over two
+seconds later it's checked by `stat` alone, and read again where one changed, so a changed remote or a repository
+added or removed regroups the rail at the next listing. The host reads each folder's
 identity from its Git files (`ProjectIdentities`): a folder in a Thread's worktree as the folder it stands for, a Git
 worktree Mako didn't make as its repository, and a repository inside a project folder this device works in as that
 project folder. The owner lists each Session's project with its identity (`ListedProject.identity`, link version 43),

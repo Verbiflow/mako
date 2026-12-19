@@ -48,7 +48,7 @@ const checkout = join(root, "app")
 await mkdir(checkout)
 const CONVERSATIONS = { "s-1": "11111111-1111-4111-8111-111111111111", "s-2": "22222222-2222-4222-8222-222222222222" } as const
 const THREADS = new Map<string, string>([[CONVERSATIONS["s-1"], "thread-one"], [CONVERSATIONS["s-2"], "thread-two"]])
-const list = new McpList(join(root, "mcp-servers.json"), secrets, async () => "github.com/acme/app")
+const list = new McpList(join(root, "mcp-servers.json"), secrets, async () => ["github.com/acme/app"])
 const threads = new ThreadServers((thread) => join(root, "threads", thread), secrets)
 let now = 1_000
 const asks: Array<{ conversation: string; ask: AgentAsk }> = []

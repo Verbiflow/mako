@@ -32,6 +32,7 @@ import { homedir, tmpdir, userInfo } from "node:os"
 import { VOCABULARIES } from "@mako/sessions/harnesses"
 import type { GlobalInstructionFile } from "./contracts/cloud-global-instructions.js"
 import { join, resolve } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import { hostLabel, type HostConfig } from "./host-config.js"
 import type { HostMethods, RoutedCall, startWebHost } from "./transport/index.js"
 import type { HostJobs, JobDemand } from "./base/host-jobs.js"
@@ -123,7 +124,8 @@ import type { HostOwner } from "./create-host.js"
 import { backgroundWork } from "./contracts/background-work.js"
 import { withChildren } from "./contracts/native-agents.js"
 import { projectFolder, projectFolderOf, worktreeIn } from "./contracts/worktree-paths.js"
-import { projectKeyOf } from "./contracts/project-identity.js"
+import { projectKeyOf, type ProjectFolderRecord, type ProjectIdentity } from "./contracts/project-identity.js"
+import { PREFERENCE_SCHEMAS } from "./contracts/preferences.js"
 import { localWords } from "@mako/protocol/computer-words"
 
 type WebHost = Awaited<ReturnType<typeof startWebHost>>
@@ -472,8 +474,21 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   async function accountProject(folder: string) {
     return projectKeyOf(await (late.conversations ?? await conversationsOpened).projectIdentities.identity(folder))
   }
-  /** A folder's project as the MCP list and Thread places name it: its key, else its repository's common folder here. */
+  /**
+   * Every key of the account's that reaches a folder's project: its key (`accountProject`) first, then the one its
+   * repository had before it filed under a project folder of several (`ProjectIdentities.keys`), so what the account
+   * keeps under that one still reaches it.
+   */
+  async function accountProjects(folder: string) {
+    return (await (late.conversations ?? await conversationsOpened).projectIdentities.keys(folder)).flatMap((key) => projectKeyOf(key) ?? [])
+  }
+  /** A folder's project as Thread places name it: its key, else its repository's common folder here. */
   const folderProject = async (folder: string) => await accountProject(folder) ?? commonDirOf(resolve(folder))
+  /** The same for the MCP list, with the keys that reach it too (`accountProjects`). */
+  const folderProjects = async (folder: string) => {
+    const keys = await accountProjects(folder)
+    return keys.length ? keys : [commonDirOf(resolve(folder))]
+  }
   /**
    * What this host says of itself in every frame on its runtime link, beside what it lends: that it runs cloud Threads
    * in its slots, and whether its person has that on (`DeviceSlots.capability`). Said on each link as it enrols too,
@@ -795,7 +810,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // Every host's record of the agents it starts, found through the session ledger, this host's own root always.
   const makoProcesses = () => readMakoProcesses([environment.dataRoot, ...threads.memory?.hostDataRoots() ?? []])
   const harnesses = openHarnesses({ host: providerHost, appRoot: environment.appRoot, userRoot: environment.userRoot, catalog, live: () => late.conversations?.live, emit, jobs: shell.jobs, subscribed: shell.subscribed, windowStream: (client) => web()?.windowStream(client), makoProcesses, foreground: shell.foreground })
-  const tools = openTools(harnesses.tools, environment.dataRoot, () => shell.foreground.idle(), environment.userRoot, commonDirOf, (fixtureDesk ? detachedSecrets() : secrets).secrets, folderProject)
+  const tools = openTools(harnesses.tools, environment.dataRoot, () => shell.foreground.idle(), environment.userRoot, commonDirOf, (fixtureDesk ? detachedSecrets() : secrets).secrets, folderProjects)
   const pinnedBuilds = pinnedRoot === undefined || fixtureDesk ? undefined : new PinnedBuilds({ root: pinnedRoot, progress: (progress) => harnesses.updates.progressed(progress) })
   if (pinnedBuilds) harnesses.updates.useBuilds(pinnedBuilds)
   late.pinnedBuilds = pinnedBuilds
@@ -1583,6 +1598,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         folders: () => late.conversations?.apexes?.ruleFolders() ?? [],
       },
       projectOf: accountProject,
+      earlierOf: async (folder) => (await accountProjects(folder)).slice(1),
       trusted: (folder) => providerHost.liveDrivers.list().flatMap((driver) => (driver.projectTrusted?.(folder) ? [driver.provider] : [])),
       file: join(environment.userRoot, "rules-account.json"),
       legacy: join(environment.userRoot, "rule-layers.json"),
@@ -2108,7 +2124,25 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     const account = session.executionContext?.account
     return { harness: session.harness, ...(account?.kind === "configured" && account.managed && { account: account.name }) }
   }
+  // A project folder's identity is the account's once a device records it, so another device holding some of its
+  // repositories, or this one after it gains another, keeps it (`settleProjectFolder`). A cloud machine only reads them.
+  const recordProjectFolder = (identity: ProjectIdentity, record: ProjectFolderRecord) => {
+    const held = preferences.value("projects.folders") ?? {}
+    if (isDeepStrictEqual(held[identity], record)) return
+    const next = PREFERENCE_SCHEMAS["projects.folders"].safeParse({ ...held, [identity]: record }).data
+    if (!next) return hostLog("project-identities", "a project folder's record isn't one the account keeps", { outcome: "refused" })
+    try {
+      preferences.change("projects.folders", next)
+    } catch {
+      // Past what one preference holds (`PreferenceStore` logs it): the folder goes unrecorded and is named as before.
+    }
+  }
+  preferenceListeners.add(() => late.conversations?.projectIdentities.recordsChanged())
   const opened = await openConversations({
+    recordedProjectFolders: {
+      read: () => preferences.value("projects.folders") ?? {},
+      ...config.machineAgentFd === undefined && { record: recordProjectFolder },
+    },
     knownCheckout: folder => checkoutRepositories.hasCheckout(folder),
     ownProcessesClosed: (id, withinMs) => children.closed(id, withinMs),
     ...deviceInventory && { publicationOwner },
