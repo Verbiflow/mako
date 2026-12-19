@@ -1,4 +1,5 @@
 import type { CloudHistoryAnswer, CloudHistoryRequest } from "./cloud-history.js"
+import type { ThreadIndexAnswer, ThreadIndexOlder, ThreadIndexOpen, ThreadIndexPage, ThreadIndexQuery } from "./thread-index.js"
 import type { ProjectHere, ProjectPreview, ProjectRequest, ProjectSyncScope, SavedWorktreeReply, SavedWorktreeRequest } from "./synced-project.js"
 import type { DeviceMcpAct, DeviceMcpRow } from "./device-mcp.js"
 import type { WakeFacts, WakeWaited } from "@mako/protocol/wake"
@@ -504,6 +505,12 @@ export function createMakoBridge(transport: BridgeTransport) {
       invokeTrustedHost<ThreadRef | null>("mako:thread-remember-mode", path, modeId),
     threadRun: (path: string) =>
       invokeTrustedHost<ThreadRunState | null>("mako:thread-run", path),
+    /** Every Thread at any age, by its name and what was said in it (`ThreadIndex`). */
+    threadIndexSearch: (query: ThreadIndexQuery) => invokeTrustedHost<ThreadIndexAnswer>("mako:thread-index-search", query),
+    /** The Threads older than the oldest a window lists, newest first: the rail's "Older Threads". */
+    threadIndexOlder: (query: ThreadIndexOlder) => invokeTrustedHost<ThreadIndexPage>("mako:thread-index-older", query),
+    /** How to open a hit the window doesn't list. */
+    threadIndexOpen: (thread: string) => invokeTrustedHost<ThreadIndexOpen>("mako:thread-index-open", thread),
     harnessTuning: (harness: string, cwd?: string, force?: boolean) =>
       invokeTrustedHost<HarnessProfile>(
         "mako:harness-tuning",
@@ -683,6 +690,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     projectLink: (request: ProjectRequest, local: string) => invokeTrustedHost<string | null>("mako:project-link", request, local),
     projectHere: (request: ProjectRequest, approved?: ProjectPreview) => invokeTrustedHost<ProjectHere>("mako:project-here", request, approved),
     folderRemote: (folder: string) => invokeTrustedHost<string | null>("mako:folder-remote", folder),
+    projectIdentities: (folders: string[]) => invokeTrustedHost<Record<string, string | null>>("mako:project-identities", folders),
     deviceHarnesses: (device: string) => invokeTrustedHost<PlaceHarnesses>("mako:device-harnesses", device),
     deviceHarnessInstall: (device: string, harness: string) => invokeTrustedHost<PlaceInstall>("mako:device-harness-install", device, harness),
     deviceSignIn: (device: string, input: PlaceSignInInput) => invokeTrustedHost<PlaceSignInStarted | null>("mako:device-sign-in", device, input),

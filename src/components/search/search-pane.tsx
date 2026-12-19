@@ -7,6 +7,7 @@ import { refsByPath, useThreads } from "@/state/thread-store"
 import { search, useSearch } from "@/state/search"
 import { viewer } from "@/state/viewer"
 import { actions } from "@/state/session"
+import { indexedThreadOf, openIndexedThread } from "@/state/thread-index"
 import { formatRelative, workspaceName } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { useVirtualRows } from "@/lib/virtual-rows"
@@ -274,7 +275,9 @@ function Summary({
 
 /** A match opened: a file at its line, a conversation; `newTab` keeps what's showing and opens it beside, in a tab. */
 function openRow(row: SearchLineRow, newTab: boolean) {
+  const indexed = row.kind === "thread-line" ? indexedThreadOf(row.path) : undefined
   if (row.kind === "file-line") void (newTab ? viewer.openInNewTab(row.path, row.line) : viewer.open(row.path, row.line))
+  else if (indexed) void openIndexedThread({ thread: indexed })
   else void actions.openSession(row.path, { inNewTab: newTab })
   search.close()
 }

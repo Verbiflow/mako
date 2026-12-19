@@ -47,6 +47,8 @@ export interface AcpPresence {
   movedAt?: number
   /** The project folder its owner's rail files it under, for one listed from another device (`ListedRail.project`). */
   workspace?: string
+  /** That project's identity on every device, as its owner read it (`ListedProject.identity`). */
+  projectIdentity?: string
   /** The Thread worktree's branch it works on there. */
   worktreeBranch?: string
   /** The agents it ran in before its current one, oldest first. */
@@ -133,6 +135,7 @@ function presenceOf(state: AcpState, conversation: AcpConversation): AcpPresence
   if (conversation.movedAt !== undefined) presence.movedAt = conversation.movedAt
   const rail = conversation.rail
   if (rail?.project) presence.workspace = rail.project.folder
+  if (rail?.project?.identity) presence.projectIdentity = rail.project.identity
   if (rail?.worktree) presence.worktreeBranch = rail.worktree.branch
   if (rail?.lineage) presence.lineage = rail.lineage
   if (rail?.forkOf) presence.forkOf = rail.forkOf
@@ -194,6 +197,7 @@ function samePresence(presence: AcpPresence, candidate: AcpPresence): boolean {
     candidate.quietWhy === presence.quietWhy &&
     candidate.movedAt === presence.movedAt &&
     candidate.workspace === presence.workspace &&
+    candidate.projectIdentity === presence.projectIdentity &&
     candidate.worktreeBranch === presence.worktreeBranch &&
     candidate.lineage === presence.lineage &&
     candidate.promptedAt === presence.promptedAt &&

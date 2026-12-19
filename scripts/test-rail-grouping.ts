@@ -4,7 +4,7 @@ import type { LinkedCheckout } from "@mako/host/contracts/checkout-heads"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { threadList, withListedRef } from "@mako/host/contracts/thread-list"
 import type { WorktreeSummary } from "@mako/host/contracts/thread-worktrees"
-import { checkoutKey, checkoutSuffix, nearestCheckout, pathInside, plainPath, projectEnd, projectFolder, projectFolderOf, worktreePathKey, worktreeAt as worktreeByPass, worktreeIn } from "@mako/host/contracts/worktree-paths"
+import { checkoutKey, checkoutSuffix, nearestCheckout, pathInside, plainPath, projectEnd, projectFolder, projectFolderOf, projectPathKey, worktreePathKey, worktreeAt as worktreeByPass, worktreeIn } from "@mako/host/contracts/worktree-paths"
 import { workspaceName } from "../src/lib/format"
 import { coldBefore, folderIsCold, groupThreadFolders, listedThreadFolders, threadFolderKey, visibleThreadFolders, type FolderMap, type ThreadFolder, type ThreadFolderActivity } from "../src/lib/thread-folders"
 import type { ThreadRef } from "../src/lib/types"
@@ -482,6 +482,30 @@ test("a project checkout on another OS is found by its full path in both the lis
   assert.equal(projectFolder(made, "D:/Trees/Child"), undefined)
   assert.equal(projectFolder(made, "C:/trees/childish"), undefined)
   assert.equal(projectFolder(mirroring(4, "/home/test/Child", "/home/test/Suite"), "/home/test/child"), undefined)
+})
+
+const projectPathKeyOf = (path: string | undefined) => projectPathKey(path ?? "")
+
+test("a Windows session reported in the extended spelling files under its worktree's project, as Mako recorded it", () => {
+  // As a Windows device records them: the worktrees in the plain spelling (the project with backslashes, the repository
+  // root with forward slashes), a Fin's made from its Apex's; the harness reports each session's folder with `\\?\`.
+  const main = "C:\\Users\\someone\\.mako\\projects\\shop"
+  const apex = "C:\\Users\\someone\\.mako\\worktrees\\shop-1\\feat-lab"
+  const fin = "C:\\Users\\someone\\.mako\\worktrees\\feat-lab-2\\feat-review"
+  const windows = [
+    { ...one(1, apex, main.replaceAll("\\", "/")), project: main },
+    { ...one(2, fin, apex.replaceAll("\\", "/")), project: apex },
+  ]
+  const extended = (path: string) => `\\\\?\\${path}`
+  // The window's map over these worktrees, as `state/worktrees` makes it for a device's own list.
+  const folderMap: FolderMap = (path) => projectFolder(windows, path)
+  const apexRow = row("lab", 30, extended(apex), { workspace: extended(apex), currentCwd: apex })
+  const finRow = row("lab-review", 31, extended(fin), { workspace: extended(fin) })
+  assert.equal(threadFolderKey(apexRow, folderMap), projectPathKeyOf(main))
+  assert.equal(threadFolderKey(finRow, folderMap), projectPathKeyOf(main), "a Fin's, made from its Apex's")
+  const folders = groupThreadFolders({ refs: [apexRow, finRow, row("main", 29, main)], live: [], pinnedThreads: [], pinnedFolders: [], sortBy: "recent", folderMap })
+  assert.deepEqual(folders.map((folder) => folder.name), ["shop"], "never a heading named for the worktree's branch")
+  assert.equal(folders[0]!.rows.length, 3)
 })
 
 test("a worktree made from a worktree stands for the project, not for the worktree it was made from", () => {

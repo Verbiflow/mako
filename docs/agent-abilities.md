@@ -343,7 +343,9 @@ reach their Apex and the person once.
 12. **Versioned `show` artifacts.** `show {files, name}`: the same name records a new version (`media/show-tool.ts`'s
     `shown` table gains `name`, `version`), and the earlier card links the newer.
 13. **Cross-Thread search.** `thread_history` with `action: "search", thread: "project"` searches this device's
-    project with the same `SEARCH_CHARS` budget. For a date range or work on other devices, use the project pages below.
+    project with the same `SEARCH_CHARS` budget, reading first the Threads the Thread index ranks for the words
+    (`docs/thread-index.md`); ranked Threads past the budget are named with their snippet. For a date range or work on
+    other devices, use the project pages below.
 14. **Captions on browser and app actions.** A `say` option on control-SDK actions, shown in the person's live view
     and the transcript.
 15. **One retained-output helper.** Over 32,000 characters, a tool's text goes to the Thread's scratch folder and the

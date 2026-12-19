@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import type { PreferenceName, PreferenceSnapshot, PreferenceValue } from "@mako/host/contracts/preferences"
+import { portableProjectName } from "@mako/host/contracts/project-identity"
 
 /**
  * A project's pin, hide and place follow the person between devices by the project's repository (`project-names.ts`,
- * `portableProjectName`), whatever folder it was cloned into and however few Threads it has; a project with no such
+ * `@mako/host/contracts/project-identity`), whatever folder it was cloned into and however few Threads it has; a project with no such
  * name stays on the device and the person is told. A host's refusal of a setting's save puts back what the host holds
  * and says why (`account-preferences.ts`).
  */
@@ -30,11 +31,13 @@ Object.assign(globalThis, {
         snapshot = { ...snapshot, [name]: value }
       },
       folderRemote: async (folder: string) => remotes.get(folder) ?? null,
+      // As the host answers (`ProjectIdentities`): a repository's folder by its remote.
+      projectIdentities: async (folders: string[]) => Object.fromEntries(folders.map((folder) => [folder, portableProjectName(remotes.get(folder) ?? "") ?? null])),
     },
   },
 })
 
-const { portableProjectName, projectNameToken } = await import("@mako/host/contracts/rail-choices")
+const { projectNameToken } = await import("@mako/host/contracts/rail-choices")
 const { readPreference } = await import("@mako/host/contracts/preferences")
 const { applyPreferences, loadPreferences } = await import("@/state/account-preferences")
 const { prefsStore, setPref } = await import("@/state/prefs")
