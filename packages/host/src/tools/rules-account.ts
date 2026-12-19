@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { readFile } from "node:fs/promises"
+import { readdir, readFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { z } from "zod"
 import { AccountMemorySchema, ProjectKeySchema, repositoryOf, trustKey, type AccountMemory, type AccountRules, type AccountRulesAnswer, type ProjectKey } from "@mako/protocol/account-rules"
@@ -9,12 +9,16 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { publishFile } from "../base/published-files.js"
 import { sameFolder } from "../base/real-folders.js"
 import { MemorySchema, memoryProvenance, type Memory } from "../contracts/memory.js"
+import { projectPathKey } from "../contracts/worktree-paths.js"
+import type { RulesProjectOf } from "./rules-projects.js"
 
 /**
  * The person's rules and the lessons agents saved follow their account (`@mako/protocol/account-rules`), as their
- * skills and MCP servers do: on the same ten-minute look, never on a turn's path, which reads `rule-layers.json` as
- * before. A project is named by its repository (`projectKey`), so the same rules reach its folder on every Mac and its
- * cloud Threads; a folder with no GitHub remote, and its lessons, stay on this device.
+ * skills and MCP servers do: a look runs when the account says its rules changed (`rules-changed`), a few seconds
+ * after an edit here, and every ten minutes in case an event was missed; never on a turn's path, which reads
+ * `rule-layers.json` as before. A project is named by its repository (`RulesProjects`), so the same rules reach its
+ * folder on every device and its cloud Threads; a project folder of several repositories is named by one of them; a
+ * folder that is neither, and its lessons, stay on this device, which Settings says.
  *
  * Each look sends what changed here since this device and the account last agreed (an edit, or a removal, as `null`),
  * stamped no earlier than just after what they agreed on, so the account keeps it over the edit it saw; then it takes
@@ -69,8 +73,8 @@ export interface RulesAccountDeps {
     /** The project folders rules can be for here. */
     folders(): readonly string[]
   }
-  /** A folder's project from its GitHub remote, or undefined for one without. */
-  projectOf(folder: string): Promise<ProjectKey | undefined>
+  /** A folder's project from its GitHub remote, or undefined for one without; `known` is what the last look said. */
+  projectOf: RulesProjectOf
   /**
    * The harnesses the person trusted a folder's project in, for those that read a project's own files only once trusted
    * (`ProviderLiveDriver.projectTrusted`): kept for its repository, so a cloud machine there reads them too. Only ever
@@ -79,6 +83,11 @@ export interface RulesAccountDeps {
   trusted?(folder: string): readonly string[]
   /** Where what this device and the account last agreed on is kept, with each folder's project. */
   file: string
+  /**
+   * The person's rules file from before they followed an account (`<userRoot>/rule-layers.json`): what it holds that the
+   * account's copy doesn't is taken into it once (`adoptLegacy`).
+   */
+  legacy?: string
   now?(): number
 }
 
@@ -90,6 +99,8 @@ const StateSchema = z.lazy(() => z.object({
   pending: z.boolean().optional(),
   /** Each folder's project; null for a folder with no GitHub remote. */
   projects: z.record(z.string(), ProjectKeySchema.nullable()),
+  /** The person's rules from before the account was followed were taken in (`adoptLegacy`). */
+  adopted: z.literal(true).optional(),
 }))
 type State = z.infer<typeof StateSchema>
 
@@ -146,12 +157,51 @@ function entriesOf(file: PersonRules, projectOf: (folder: string) => ProjectKey 
   return local
 }
 
+/** The person's rules file from before the account was followed, as far as taking it in needs. */
+const LegacyRulesSchema = z.lazy(() => z.object({
+  you: z.string().optional(),
+  youAt: z.number().optional(),
+  folders: z.record(z.string(), z.object({ you: z.string().optional(), shared: z.string().optional(), youAt: z.number().optional(), sharedAt: z.number().optional() })).default({}),
+  memories: z.array(z.unknown()).default([]),
+}))
+const LegacyAgreedSchema = z.lazy(() => z.object({ agreed: z.record(z.string(), PreferenceEntrySchema) }))
+
+/** What one look did, logged as one line (`rules look`) under its own ID, so one look's story is one search. */
+interface Outcome {
+  look: string
+  /** What started it: `event`, `edit`, `linked`, `poll`. */
+  why: string
+  sent: number
+  taken: number
+  /** Edited here while the look was out: the next look sends them. */
+  deferred: number
+  /** Taken in from the rules file kept before the account was followed. */
+  adopted: number
+  folders: number
+  /** Folders whose rules stay on this device: neither a repository nor a project folder of them. */
+  local: number
+}
+
 export class RulesAccount {
   readonly #deps: RulesAccountDeps
   #tail: Promise<number> = Promise.resolve(0)
+  /** The account's revision this device last read or wrote; an event at or before it is already here. */
+  #revision = -1
+  /** The folders whose rules stay on this device, as the last look found them. */
+  #staying: readonly string[] = []
 
   constructor(deps: RulesAccountDeps) {
     this.#deps = deps
+  }
+
+  /** Whether the account's `rules-changed` at `revision` (none: unknown) says something this device hasn't read. */
+  stale(revision?: number): boolean {
+    return revision === undefined || revision > this.#revision
+  }
+
+  /** The folders whose rules and lessons can't follow the account, for Settings to say so. */
+  staying(): readonly string[] {
+    return this.#staying
   }
 
   /** A harness also remembers trust by path, which alone identifies neither the account nor the repository. */
@@ -159,7 +209,7 @@ export class RulesAccount {
     const scope = this.#deps.scope?.()
     if (!scope) return
     const project = ProjectKeySchema.safeParse(await this.#deps.projectOf(folder)).data
-    if (!project || !this.#current(scope)) return
+    if (!project || isProjectFolder(project) || !this.#current(scope)) return
     const key = trustKey(harness, project)
     this.#deps.rules.change((file) => {
       if (file.trusted?.includes(key)) return false
@@ -176,61 +226,112 @@ export class RulesAccount {
   }
 
   /** Serialize overlapping looks so an older answer can never replace a newer agreement. */
-  follow(): Promise<number> {
+  follow(why = "poll"): Promise<number> {
     const scope = this.#deps.scope?.()
     if (this.#deps.scope && !scope) return Promise.resolve(0)
     const current = () => this.#current(scope)
-    const path = join(accountRulesRoot(dirname(this.#deps.file), scope), basename(this.#deps.file))
-    const run = () => current() ? this.#follow(path, current) : 0
+    const root = accountRulesRoot(dirname(this.#deps.file), scope)
+    const path = join(root, basename(this.#deps.file))
+    const legacy = scope && this.#deps.legacy && root !== dirname(this.#deps.file) ? this.#deps.legacy : undefined
+    const run = async () => {
+      if (!current()) return 0
+      const outcome: Outcome = { look: randomUUID().slice(0, 8), why, sent: 0, taken: 0, deferred: 0, adopted: 0, folders: 0, local: 0 }
+      let skipped: string | undefined
+      try {
+        skipped = await this.#follow(path, legacy, current, outcome)
+      } catch (error) {
+        skipped = `failed: ${errorMessage({ error }).slice(0, 200)}`
+      }
+      const fields = { ...outcome, ...(skipped && { skipped }) }
+      if (skipped?.startsWith("failed") || skipped?.startsWith("the account's rules weren't read")) hostWarn("apexes", "rules look", fields)
+      else hostLog("apexes", "rules look", fields)
+      return outcome.taken
+    }
     this.#tail = this.#tail.then(run, run)
     return this.#tail
   }
 
-  async #follow(path: string, current: () => boolean): Promise<number> {
+  /** One look, its counts kept in `outcome`; answers why it stopped short, or undefined when it ran through. */
+  async #follow(path: string, legacy: string | undefined, current: () => boolean, outcome: Outcome): Promise<string | undefined> {
     const state = await this.#state(path)
-    if (!state || !current()) return 0
-    const projects = await this.#projects()
-    if (!current()) return 0
+    if (!state) return "this device's agreement with the account can't be read"
+    if (!current()) return "the account changed"
+    if (legacy && !state.adopted) {
+      const adopted = await this.#adopt(legacy, state, dirname(path))
+      if (adopted !== undefined) {
+        outcome.adopted = adopted
+        state.adopted = true
+        await this.#keep(path, state)
+      }
+    }
+    // One folder however it was spelled: Windows names a folder in any case, and with or without `\\?\`.
+    const held = new Map<string, { folder: string; project: ProjectKey | null }>()
+    for (const [folder, project] of Object.entries(state.projects)) if (!held.has(projectPathKey(folder))) held.set(projectPathKey(folder), { folder, project })
+    const projects = await this.#projects(held)
+    if (!current()) return "the account changed"
+    const byKey = new Map(Object.entries(projects).map(([folder, project]) => [projectPathKey(folder), project]))
     const homes = new Map<ProjectKey, string[]>()
-    const replaced = new Set<string>()
-    const known = { ...state.projects }
-    let changedBinding = false
+    const replaced = new Map<string, ProjectKey | null>()
+    const known: State["projects"] = {}
+    for (const [key, { folder, project }] of held) if (!byKey.has(key)) known[folder] = project
+    let changedBinding = held.size !== Object.keys(state.projects).length
     for (const [folder, project] of Object.entries(projects)) {
       if (project) homes.set(project, [...(homes.get(project) ?? []), folder])
-      if (project === known[folder] || (!project && folder in known)) continue
-      if (folder in known) replaced.add(folder)
+      const was = held.get(projectPathKey(folder))
+      // A missing checkout never means its rules were deleted: the folder keeps the project it had.
+      if (was && (project === was.project || !project)) {
+        known[folder] = was.project
+        if (was.folder !== folder) changedBinding = true
+        continue
+      }
+      // A folder that had no project and now has one (a remote added, or a project folder named by its repositories)
+      // is the same folder: its rules were never another project's, so they stay. One that named another project changed hands.
+      if (was?.project) replaced.set(folder, was.project)
       known[folder] = project
       changedBinding = true
     }
-    // Bind even before an offline PATCH. A missing checkout never means its rules were deleted.
-    if (replaced.size) this.#deps.rules.change((file) => detach(file, replaced, state.projects))
+    const staying = Object.entries(known).flatMap(([folder, project]) => (project || !byKey.has(projectPathKey(folder)) ? [] : [folder]))
+    this.#staying = staying
+    outcome.folders = Object.keys(projects).length
+    outcome.local = staying.length
+    // Bind even before an offline PATCH.
+    if (replaced.size) this.#deps.rules.change((file) => detach(file, replaced))
     const file = this.#deps.rules.read()
-    if (!file) return 0
-    const projectOf = (folder: string) => projects[folder] ?? undefined
+    if (!file) return "the rules file can't be read"
+    const projectOf = (folder: string) => byKey.get(projectPathKey(folder)) ?? undefined
     const trust = this.#trust(homes, file)
     const before = withTrust(entriesOf(file, projectOf), trust)
     // A different checkout, even another clone, cannot prove that the old folder's missing entries were removed.
-    const previous = new Set(Object.entries(state.projects).flatMap(([folder, project]) =>
-      project && project !== projects[folder] && (replaced.has(folder) || homes.has(project)) ? [project] : []))
+    const previous = new Set(Object.entries(state.projects).flatMap(([folder, project]) => {
+      const now = byKey.get(projectPathKey(folder))
+      return project && project !== now && (replaced.has(folder) || homes.has(project)) ? [project] : []
+    }))
     for (const [key, entry] of Object.entries(state.agreed)) {
       const project = projectFor(key, entry)
       if (project && previous.has(project) && !before.has(key)) delete state.agreed[key]
     }
     const writes = this.#changes(before, state.agreed, homes)
-    const stillHere = async () => current() && this.#unchanged(projects)
     const sending = !state.pending && Object.keys(writes).length > 0
     if (sending || changedBinding) {
       await this.#keep(path, { ...state, projects: known, pending: sending || state.pending })
-      if (!(await stillHere()) || !current()) return 0
+      if (!current()) return "the account changed"
+      if (!(await this.#unchanged(projects, projectsIn(writes, homes)))) return "a folder changed hands during the look"
     }
     let answer: AccountRulesAnswer | undefined
     try {
       answer = sending ? await this.#deps.store.write(writes) : await this.#deps.store.read()
     } catch (error) {
-      hostWarn("apexes", "the account's rules weren't read", { problem: errorMessage({ error }).slice(0, 200) })
-      return 0
+      return `the account's rules weren't read: ${errorMessage({ error }).slice(0, 200)}`
     }
-    if (!answer || !(await stillHere()) || !current()) return 0
+    if (!answer) return "the account doesn't keep rules"
+    if (!current()) return "the account changed"
+    const used = projectsIn(writes, homes)
+    for (const [key, entry] of Object.entries(answer.rules)) {
+      if (said(valueOf(key, entry.value)) === said(before.get(key)?.value)) continue
+      for (const project of projectsIn({ [key]: entry }, homes)) used.add(project)
+    }
+    if (!(await this.#unchanged(projects, used))) return "a folder changed hands during the look"
+    if (sending) outcome.sent = Object.keys(writes).length
     const homed = (key: string, value: Value | undefined): boolean => {
       if (key === "you") return true
       if (key.startsWith("trust:")) return [...homes.keys()].some((project) => key.endsWith(`:${repositoryOf(project)}`))
@@ -242,12 +343,12 @@ export class RulesAccount {
       return "memory" in value && (value.memory.project === undefined || homes.has(value.memory.project))
     }
     const agreed = { ...state.agreed }
-    let changed = 0
     let read = false
+    const rules = answer.rules
     this.#deps.rules.change((now) => {
       read = true
       const fresh = withTrust(entriesOf(now, projectOf), trust)
-      for (const [key, entry] of Object.entries(answer.rules)) {
+      for (const [key, entry] of Object.entries(rules)) {
         const value = valueOf(key, entry.value)
         if (!homed(key, value)) continue
         // Trust the account holds is agreed on, never put into a harness here: the person trusts on each device.
@@ -256,21 +357,93 @@ export class RulesAccount {
           continue
         }
         // Edited while this look was out: the next one sends it.
-        if (said(fresh.get(key)?.value) !== said(before.get(key)?.value)) continue
+        if (said(fresh.get(key)?.value) !== said(before.get(key)?.value)) {
+          outcome.deferred++
+          continue
+        }
         // A lost response or a sign-out interrupted the previous send. Keep an edit the account hasn't received.
         if (state.pending && writes[key] && said(before.get(key)?.value) !== said(value)) continue
         agreed[key] = entry
         if (said(fresh.get(key)?.value) === said(value)) continue
         apply(now, key, value, entry.at, homes)
-        changed++
+        outcome.taken++
       }
-      if (changed) settleClashes(now)
-      return changed > 0
+      if (outcome.taken) settleClashes(now)
+      return outcome.taken > 0
     })
     // A file that couldn't be read just now keeps what was agreed, so nothing reads as removed here.
-    if (read) await this.#keep(path, { version: 1, projects: known, agreed })
-    if (changed || sending) hostLog("apexes", "rules follow the account", { sent: sending ? Object.keys(writes).length : 0, taken: changed })
-    return changed
+    if (!read) return "the rules file can't be read"
+    await this.#keep(path, { version: 1, projects: known, agreed, ...(state.adopted && { adopted: true }) })
+    this.#revision = Math.max(this.#revision, answer.revision)
+    return undefined
+  }
+
+  /**
+   * What the person's rules file from before the account was followed holds that the account's copy doesn't, taken in
+   * once: lessons and folder rules saved there were left behind when rules became the account's, and the folders
+   * without a GitHub remote among them never reached the account, so nothing else carries them. Anything the account
+   * already settled (kept or removed) stays as the account says, and on a device that followed more than one account
+   * nothing is taken, since the file names no owner. Answers how many it took, or undefined to try again.
+   */
+  async #adopt(legacy: string, state: State, root: string): Promise<number | undefined> {
+    // Unowned edits could be another person's on a shared device: taken in only where one account was ever followed.
+    const others = (await readdir(dirname(root)).catch(() => [])).filter((owner) => owner !== basename(root))
+    if (others.length) {
+      hostLog("apexes", "the rules file from before the account stays on this device", { why: "this device followed more than one account" })
+      return 0
+    }
+    let text: string
+    try {
+      text = await readFile(legacy, "utf8")
+    } catch (error) {
+      return error instanceof Error && "code" in error && error.code === "ENOENT" ? 0 : undefined
+    }
+    let old: z.infer<typeof LegacyRulesSchema> | undefined
+    try {
+      old = LegacyRulesSchema.safeParse(JSON.parse(text)).data
+    } catch {
+      old = undefined
+    }
+    if (!old) {
+      hostWarn("apexes", "the rules file from before the account can't be read; it stays as it is", { file: basename(legacy) })
+      return 0
+    }
+    const settled = new Set([...Object.keys(state.agreed), ...(await this.#legacyAgreed())])
+    let taken = 0
+    let read = false
+    const kept = old
+    this.#deps.rules.change((file) => {
+      read = true
+      const ids = new Set(file.memories.flatMap((raw) => MemorySchema.safeParse(raw).data?.id ?? []))
+      for (const raw of kept.memories) {
+        const memory = MemorySchema.safeParse(raw).data
+        if (!memory || ids.has(memory.id) || settled.has(`memory:${memory.id}`)) continue
+        file.memories.push(raw)
+        ids.add(memory.id)
+        taken++
+      }
+      for (const [folder, layers] of Object.entries(kept.folders)) {
+        if (Object.keys(file.folders).some((each) => sameFolder(each, folder))) continue
+        file.folders[folder] = layers
+        taken++
+      }
+      if (file.you === undefined && kept.you && !settled.has("you")) {
+        file.you = kept.you
+        file.youAt = kept.youAt
+        taken++
+      }
+      return taken > 0
+    })
+    return read ? taken : undefined
+  }
+
+  /** What the device agreed on with the account before agreements were kept per account (`<userRoot>/rules-account.json`). */
+  async #legacyAgreed(): Promise<string[]> {
+    try {
+      return Object.keys(LegacyAgreedSchema.safeParse(JSON.parse(await readFile(this.#deps.file, "utf8"))).data?.agreed ?? {})
+    } catch {
+      return []
+    }
   }
 
   /** Every entry that differs here from what this device and the account last agreed on, stamped to follow it. */
@@ -297,6 +470,8 @@ export class RulesAccount {
     const read = this.#deps.trusted
     if (!read) return trusted
     for (const [project, folders] of homes) {
+      // Trusting a project folder isn't trusting any one repository in it.
+      if (isProjectFolder(project)) continue
       for (const harness of folders.flatMap((folder) => read(folder))) {
         const key = trustKey(harness, project)
         if (!this.#deps.scope || file.trusted?.includes(key)) trusted.set(key, true)
@@ -305,19 +480,30 @@ export class RulesAccount {
     return trusted
   }
 
-  /** Re-read both positive and missing remotes. A directory can change hands between looks. */
-  async #projects(): Promise<State["projects"]> {
+  /**
+   * Each folder's project, read again every look: a directory can change hands between looks. `RulesProjects` keeps
+   * each answer until the repository's config changes, so this costs a few file checks, never a Git process.
+   */
+  async #projects(held: ReadonlyMap<string, { project: ProjectKey | null }>): Promise<State["projects"]> {
     const projects: State["projects"] = {}
+    const seen = new Set<string>()
     for (const folder of this.#deps.rules.folders()) {
-      const project = await this.#deps.projectOf(folder).catch(() => undefined)
+      const key = projectPathKey(folder)
+      if (seen.has(key)) continue
+      seen.add(key)
+      const project = await this.#deps.projectOf(folder, held.get(key)?.project).catch(() => undefined)
       projects[folder] = ProjectKeySchema.safeParse(project).data ?? null
     }
     return projects
   }
 
-  async #unchanged(projects: State["projects"]): Promise<boolean> {
-    const checked = await this.#projects()
-    return Object.entries(projects).every(([folder, project]) => project === checked[folder])
+  /** The folders of the projects this look sent or took still belong to them: only those are read again. */
+  async #unchanged(projects: State["projects"], used: ReadonlySet<ProjectKey>): Promise<boolean> {
+    for (const [folder, project] of Object.entries(projects)) {
+      if (!project || !used.has(project)) continue
+      if ((await this.#deps.projectOf(folder, project).catch(() => undefined)) !== project) return false
+    }
+    return true
   }
 
   async #state(path: string): Promise<State | undefined> {
@@ -335,6 +521,25 @@ export class RulesAccount {
   }
 }
 
+/** A project folder of several repositories, named by one of them (`RulesProjects`). */
+function isProjectFolder(project: ProjectKey): boolean {
+  return project.endsWith("/..")
+}
+
+/** The projects here that `rules` name: a layer's or a lesson's own, and each one a repository's trust is for. */
+function projectsIn(rules: AccountRules, homes: ReadonlyMap<ProjectKey, readonly string[]>): Set<ProjectKey> {
+  const used = new Set<ProjectKey>()
+  for (const [key, entry] of Object.entries(rules)) {
+    if (key.startsWith("trust:")) {
+      for (const project of homes.keys()) if (key.endsWith(`:${repositoryOf(project)}`)) used.add(project)
+      continue
+    }
+    const project = projectFor(key, entry)
+    if (project) used.add(project)
+  }
+  return used
+}
+
 function projectFor(key: string, entry: PreferenceEntry | undefined): ProjectKey | undefined {
   if (key.startsWith("you:") || key.startsWith("shared:")) return key.slice(key.indexOf(":") + 1)
   if (key.startsWith("memory:")) return AccountMemorySchema.safeParse(entry?.value).data?.project
@@ -342,15 +547,19 @@ function projectFor(key: string, entry: PreferenceEntry | undefined): ProjectKey
 }
 
 /** The old and new repository could both have been edited since the last look. Keep uncertain edits off the wire. */
-function detach(file: PersonRules, replaced: Set<string>, projects: State["projects"]): boolean {
+function detach(file: PersonRules, replaced: ReadonlyMap<string, ProjectKey | null>): boolean {
   let changed = false
-  for (const folder of replaced) {
-    const layers = file.folders[folder]
-    const memories = file.memories.filter((raw) => MemorySchema.safeParse(raw).data?.folder === folder)
+  for (const [folder, project] of replaced) {
+    const spelled = Object.keys(file.folders).find((each) => projectPathKey(each) === projectPathKey(folder))
+    const layers = spelled === undefined ? undefined : file.folders[spelled]
+    const memories = file.memories.filter((raw) => {
+      const held = MemorySchema.safeParse(raw).data?.folder
+      return held !== undefined && projectPathKey(held) === projectPathKey(folder)
+    })
     if (!layers && !memories.length) continue
     file.detached ??= []
-    file.detached.push({ folder, project: projects[folder] ?? null, layers, memories })
-    delete file.folders[folder]
+    file.detached.push({ folder, project, layers, memories })
+    if (spelled !== undefined) delete file.folders[spelled]
     file.memories = file.memories.filter((raw) => !memories.includes(raw))
     changed = true
   }

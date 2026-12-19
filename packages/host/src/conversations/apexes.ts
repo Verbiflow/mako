@@ -150,6 +150,10 @@ export interface ApexesDeps {
   userRoot: string
   /** Resolved at each read or save because a host can change accounts. */
   rulesRoot?(): string
+  /** The person or an agent changed the rules file here: the account hears it soon (`RulesAccount`). */
+  rulesEdited?(): void
+  /** The folders whose rules and lessons stay on this device: neither a repository nor a project folder of them. */
+  rulesStaying?(): readonly string[]
   emit(event: HostEvent): void
   /** The title a conversation's harness gave its session, as its row shows it; none where the catalog has none. */
   sessionTitle?(conversation: string): string | undefined
@@ -1200,9 +1204,11 @@ export class Apexes {
     return { version: 1, folders: {}, memories: [], unreadable: true }
   }
 
-  private saveLayers(file: RuleLayersFile & { unreadable?: true }): void {
+  /** `edited`: a change made here, which the account hears soon; the account's own change isn't sent back. */
+  private saveLayers(file: RuleLayersFile & { unreadable?: true }, edited = true): void {
     if (file.unreadable) throw new Error("Mako can't read your saved rules file (rule-layers.json), so it won't write over it. A newer Mako may have written it: update Mako.")
     publishFileSync(join(this.deps.rulesRoot?.() ?? this.deps.userRoot, "rule-layers.json"), `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
+    if (edited) this.deps.rulesEdited?.()
   }
 
   private memories(file: RuleLayersFile, folder: string | undefined): Memory[] {
@@ -1574,7 +1580,8 @@ export class Apexes {
       const title = this.titleOf(memory.by)
       if (title) titles[memory.by] = title
     }
-    return { layers, memories, notes, titles }
+    const staying = this.deps.rulesStaying?.() ?? []
+    return { layers, memories, notes, titles, ...(staying.length && { staying: [...staying] }) }
   }
 
   /** A Thread's name as its row says it: its own title, else its session's. */
@@ -1599,7 +1606,7 @@ export class Apexes {
   changePersonRules(change: (file: PersonRulesFile) => boolean): void {
     const file = this.layers()
     if (file.unreadable || !change(file)) return
-    this.saveLayers(file)
+    this.saveLayers(file, false)
     this.deps.emit({ type: "apex-rules" })
   }
 
