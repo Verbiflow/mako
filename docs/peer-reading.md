@@ -395,6 +395,29 @@ A live proof without it can still keep the verified live entries. The viewer
 splits the mixed page once, hides the unverified native rows immediately and
 resumes at the native boundary once pruning frees the old positions.
 
+### Following a head over the native base
+
+A resumed Thread can have fewer visible live blocks than one page holds. Its
+newest page then ends inside the native base, and every older page is a base
+row. The owner gives the same `prefix` evidence for such a head, always with
+`resident`. It refuses it when a catalog read extended either view or the base
+changed between the two marks, and it never proves a head without a base.
+The viewer remembers the cursor of each head it saved alongside the proof.
+When both heads end in the base, the proof covers the resident base below them
+and the saved rows end exactly where the old head began, the store replaces
+just the head. Base rows the new head no longer shows move below it and join
+the next page when they fit. The older pages stay, and the backfill continues
+from the saved cursor. Before this, the owner refused evidence for any head
+over the base. Each new head started a fresh copy, so a busy resumed Thread
+re-read the same older pages every ten seconds until its live part outgrew a page.
+
+A fresh copy is still required, and still costs one re-read, when the base
+changed, a catalog page sits below the resident base, the new head shows more
+base rows than the old one, or the head moves from the base onto live blocks
+alone. Each of these can change a row the viewer already holds, or would need
+coordinates the proof doesn't carry. `test-peer-history-progress.ts` ("live
+head over a native base") counts the older-page reads across five head changes.
+
 When foreground captures or shared memory pressure evict a view, its cursor
 expires immediately. The reader can still check that view's mark on a fresh
 head. Its existing index of the last 256 lost tokens keeps only the binding,
