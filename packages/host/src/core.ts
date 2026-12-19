@@ -1538,7 +1538,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     shell.jobs.every("follow the account's skills", 10 * 60_000, () => lookSkills("poll"), { firstAfterMs: 120_000 })
     // The person's rules and the lessons agents saved follow it too, each project named by its repository, read from
     // the repository's files and kept until its config changes (`RulesProjects`), never a Git process a folder.
-    const rulesProjects = new RulesProjects({ excluded: (folder) => folder === resolve(homedir()) || folder === resolve(chatsRoot()) })
+    const rulesProjects = new RulesProjects({ home: homedir(), excluded: (folder) => folder === resolve(chatsRoot()) })
     const rules = new RulesAccount({
       scope: rulesScope,
       store: {

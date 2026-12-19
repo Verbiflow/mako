@@ -72,8 +72,8 @@ interface Group {
   entries: Entry[]
 }
 
-/** Why a folder's rules and lessons stay on this device, said where they're listed (`Remembered.staying`). */
-const STAYS_ON_DEVICE = localWords("Stays on this Mac: this folder isn't a GitHub repository or a folder of them, so your other devices can't tell it's the same folder.")
+/** Why a folder's rules and lessons stay on this device, said where they're listed (`Remembered.staying`): the same words on every platform. */
+const STAYS_ON_DEVICE = "Stays on this device: this folder isn't a GitHub repository or a project folder of them, so your other devices can't tell it's the same folder."
 
 const folderName = (folder: string) => folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder
 
