@@ -415,6 +415,11 @@ that nothing changed or return the current page with its roster and wait. A chec
 before one more check covers the gap. This local host event adds no device or gateway operation. Older windows
 ignore the event and still refresh on open. A history check never resends a message.
 
+While its stream is whole, a followed conversation's batches say its state, and the account's row, which comes
+later, changes only its name, project and Fins. After a gap the stream can't replay, a turn that ended in the gap
+sends no batch to say so. Until the owner's next batch, the desk takes the status, what the conversation waits on
+and its Fins from the account's row instead, so the rail doesn't show a stale Working.
+
 The desktop asks the current owner for app status, even when the window opened the folder before a move.
 A device answers on its runtime connection. The viewer shows the processes and checks but omits the device's
 loopback address, which would open a port on the viewing computer. Cloud machines use the preview route.
