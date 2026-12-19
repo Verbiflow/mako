@@ -154,6 +154,27 @@ export function describeSending(status: SyncStatus): string {
   return parts.join(" ")
 }
 
+/**
+ * This device's Threads in the account's index (`CloudThreadIndex`): every Thread it has, how many of them the account
+ * holds, and how many still wait to go. `off` says why none can go.
+ */
+export interface ThreadIndexStatus {
+  total: number
+  /** What the account last said it holds from this device; unset before its first answer. */
+  held?: number
+  waiting: number
+  off?: "signed-out" | "unsupported"
+}
+
+/** The status line: "In the account: 1,204 of 5,990 Threads, 4,786 waiting". */
+export function describeThreadIndex(status: ThreadIndexStatus): string {
+  if (status.off === "signed-out") return localWords("This Mac's Threads stay here: it isn't signed in to Mako Cloud.")
+  if (status.off === "unsupported") return localWords("This Mac's Threads go to the account once its service is updated.")
+  const held = status.held ?? 0
+  const line = `In the account: ${held.toLocaleString("en-US")} of ${plural(status.total, "Thread")}`
+  return localWords(status.waiting ? `${line}, ${status.waiting.toLocaleString("en-US")} waiting` : line)
+}
+
 function plural(n: number, noun: string): string {
   return `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" : "s"}`
 }

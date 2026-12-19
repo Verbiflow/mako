@@ -1,10 +1,13 @@
 import { HISTORY_WRITE_ROWS, ArchiveSessionSchema, type ArchiveSession } from "@mako/protocol/session-history"
 import type { ReportedSession } from "@mako/protocol/thread-listing"
+import { isJournalRecords } from "@mako/sessions/journal-records"
+import { syncArea, type SyncAreaReporter } from "../base/sync-areas.js"
 import type { CloudAccount, HistoryIndex } from "../usage/index.js"
 import { SWEEP_MS, type ArchiveSource } from "./session-report.js"
 
 type Owner = Pick<CloudAccount, "accountId" | "sessionEnrollment" | "deviceId" | "historyHeads" | "publishHistory">
 type Inventory = Map<string, ArchiveSession>
+
 
 interface Publication {
   inventory: Inventory
@@ -32,8 +35,12 @@ export class QuietSessions {
   #probeDue = false
   #pending?: { account: string; rows: ReportedSession[]; archive?: ArchiveSource[]; preserve: boolean; enrollment?: string }
   #writing?: Promise<void>
+  /** One line per publication, and one per refusal, so a silent inventory can't happen again (`docs/tracing.md`). */
+  readonly #area: SyncAreaReporter
 
-  constructor(account: () => Owner | undefined, project: (folder: string) => Promise<string | undefined>, now = Date.now, index?: HistoryIndex) {
+  constructor(account: () => Owner | undefined, project: (folder: string) => Promise<string | undefined>, now = Date.now, index?: HistoryIndex,
+    area = syncArea("history-inventory", "Older Threads listed in the account")) {
+    this.#area = area
     this.#index = index
     this.#account = account
     this.#project = project
@@ -53,7 +60,10 @@ export class QuietSessions {
     const account = this.#account()?.accountId?.()
     if (!account) return Promise.resolve()
     this.#pending = { account, rows, archive, preserve, enrollment: this.#account()?.sessionEnrollment?.() }
-    this.#writing ??= this.#drain().finally(() => { this.#writing = undefined })
+    this.#writing ??= this.#drain().catch((error: Error) => {
+      this.#area.outcome({ op: "publish inventory", outcome: "failed", failure: { error } })
+      throw error
+    }).finally(() => { this.#writing = undefined })
     return this.#writing
   }
 
@@ -106,7 +116,11 @@ export class QuietSessions {
         }
       }
       const checked = await cloud.historyHeads({ account, device, rows: probe })
-      if (!checked || changed()) continue
+      if (!checked) {
+        if (due) this.#area.stands({ op: "publish inventory", outcome: "held", reason: "no-history-route" })
+        continue
+      }
+      if (changed()) continue
       // Old gateways accept only project-scoped quiet coordinates. Negotiate on the existing heads read.
       const desktop = !!archive && checked.desktop === true
       if (desktop !== this.#desktop) {
@@ -117,9 +131,12 @@ export class QuietSessions {
         if (changed()) continue
       }
       const current = checked.revision === this.#revision
-      // A first delta needs a complete baseline. A nonzero revision might be a previous
-      // writer's partial replacement. Keep it intact until its ownership is resolved.
-      if (preserve && checked.revision > 0 && (!current || (!this.#sent && !retry?.withdrawn))) continue
+      // While some Sessions' ownership is under review, a replacement could withdraw rows that are still this device's.
+      // Add to a finished inventory instead, withdrawing nothing. Every real device has native Sessions with no journal
+      // owner, so review stays on: skipping here, as this once did after every restart, published nothing for months.
+      // Only an inventory a previous writer left partway (the account says so) is replaced whole, since it can't be
+      // added to.
+      const additive = preserve && checked.revision > 0 && checked.complete !== false
       this.#revision = checked.revision
       const ready = new Set(checked.held)
       for (const { session } of probe) {
@@ -133,7 +150,7 @@ export class QuietSessions {
       const work: Publication = current && retry?.inventory === inventory ? retry : {
         inventory,
         changed: [...inventory.values()].filter(row => edits?.get(row.session) !== row || ready.has(row.session)),
-        withdrawn: preserve && checked.revision > 0 ? [] : edits && [...edits.keys()].filter(id => !inventory.has(id)),
+        withdrawn: additive ? [] : edits && [...edits.keys()].filter(id => !inventory.has(id)),
         missing: edits ? new Set([...this.#missing].filter(id => inventory.has(id))) : new Set(),
         offset: 0,
       }
@@ -161,6 +178,12 @@ export class QuietSessions {
         this.#sent = inventory
         this.#missing = work.missing
         this.#interrupted = undefined
+        // Rows still without a reading copy wait for one: the account shows them as gaps until it comes.
+        if (count) this.#area.outcome({ op: "publish inventory", outcome: "ok", pending: work.missing.size, fields: {
+          mode: work.withdrawn ? "edit" : "replace", rows: inventory.size, sent: work.changed.length, withdrawn: removed,
+          held: inventory.size - work.missing.size, missing: work.missing.size, revision: this.#revision, desktop: this.#desktop,
+          ...preserve && { review: true },
+        } })
         await save()
       }
     }
@@ -173,7 +196,7 @@ export class QuietSessions {
     const projects = this.#projects
     let changed = false
     for (const { session, thread, conversation, harness, nativeId, generation, activityAt, project, kind, parent } of rows) {
-      if (!nativeId || (!project && !kind)) continue
+      if (!nativeId || (!project && !kind) || isJournalRecords(harness)) continue
       const old = prior?.get(session)
       if (project && !projects.has(project.folder)) projects.set(project.folder, await this.#project(project.folder))
       const key = project && projects.get(project.folder)

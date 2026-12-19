@@ -16,6 +16,8 @@ export interface SyncOutcome {
   /** Counts written to the line, and kept as the area's facts. */
   fields?: HostLogFields
   failure?: FailureBoundary
+  /** Where it stands in the area's own words, for Diagnostics (`SyncAreaReading.said`); never written to the line. */
+  said?: string
 }
 
 type SyncFacts = Record<string, number | string | boolean>
@@ -104,9 +106,10 @@ class AreaState {
     if (this.#reading.state === "idle") this.#reading.state = "ok"
   }
 
-  record(at: number, { op, outcome, reason, pending, fields, failure }: SyncOutcome): void {
+  record(at: number, { op, outcome, reason, pending, fields, failure, said }: SyncOutcome): void {
     const reading = this.#reading
     reading.lastAt = at
+    if (said !== undefined) reading.said = said
     reading.last = { op, outcome, ...reason !== undefined && { reason } }
     if (pending !== undefined) reading.pending = pending
     const facts = Object.entries(fields ?? {}).filter((entry): entry is [string, number | string | boolean] => entry[1] !== undefined && entry[1] !== null)
@@ -165,7 +168,9 @@ export class SyncAreas {
     if (report.kind === "heard") return area.heard(at, report.facts)
     const { outcome } = report
     if (report.kind === "outcome" || !area.same(outcome)) {
-      const { failure, pending, fields, ...line } = outcome
+      // `said` is for Diagnostics only: the line carries the counts it was made from.
+      const { op, outcome: result, reason, ids, durationMs, failure, pending, fields } = outcome
+      const line = { op, outcome: result, ...reason !== undefined && { reason }, ...ids && { ids }, ...durationMs !== undefined && { durationMs } }
       logOutcome({ area: report.area, ...line, ...failure && { failure }, ...(fields || pending !== undefined) && { fields: { ...fields, ...pending !== undefined && { pending } } } })
     }
     area.record(at, outcome)
