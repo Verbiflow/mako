@@ -3,7 +3,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { gitFileText, parseGitConfig } from "@mako/git"
 import { locateCheckout } from "../base/checkout-location.js"
 import { discoverRepositories } from "../git/index.js"
-import { isProjectFolderIdentity, PROJECT_FOLDER_REPOSITORIES, repositoryIdentity, settleProjectFolder, type ProjectFolderRecord, type ProjectFolderRecords, type ProjectIdentity } from "../contracts/project-identity.js"
+import { isProjectFolderIdentity, PROJECT_FOLDER_REPOSITORIES, repositoryIdentity, type ProjectFolderRecord, type ProjectFolderRecords, type ProjectIdentity } from "../contracts/project-identity.js"
 import { checkoutKey, drivePath } from "../contracts/worktree-paths.js"
 
 export interface ProjectIdentitiesDeps {
@@ -233,6 +233,8 @@ export class ProjectIdentities {
       return url ? repositoryIdentity(url) : undefined
     }))
     const book = this.#deps.recorded
+    // Loaded where a project folder is found: most folders asked about are repositories, and a start asks before any is.
+    const { settleProjectFolder } = await import("../contracts/project-folders.js")
     const settled = settleProjectFolder(book?.read() ?? {}, identities, basename(folder), this.#now())
     if (!settled) return undefined
     if (settled.record) book?.record?.(settled.identity, settled.record, this.#named(settled.identity))

@@ -124,7 +124,7 @@ import type { HostOwner } from "./create-host.js"
 import { backgroundWork } from "./contracts/background-work.js"
 import { withChildren } from "./contracts/native-agents.js"
 import { projectFolder, projectFolderOf, worktreeIn } from "./contracts/worktree-paths.js"
-import { fittedProjectFolders, projectKeyOf, type ProjectFolderRecord, type ProjectIdentity } from "./contracts/project-identity.js"
+import { projectKeyOf, type ProjectFolderRecord, type ProjectIdentity } from "./contracts/project-identity.js"
 import { PREFERENCE_SCHEMAS } from "./contracts/preferences.js"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -2126,9 +2126,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }
   // A project folder's identity is the account's once a device records it, so another device holding some of its
   // repositories, or this one after it gains another, keeps it (`settleProjectFolder`). A cloud machine only reads them.
-  const recordProjectFolder = (identity: ProjectIdentity, record: ProjectFolderRecord, named: ReadonlySet<ProjectIdentity>) => {
+  const recordProjectFolder = async (identity: ProjectIdentity, record: ProjectFolderRecord, named: ReadonlySet<ProjectIdentity>) => {
+    if (isDeepStrictEqual(preferences.value("projects.folders")?.[identity], record)) return
+    const { fittedProjectFolders } = await import("./contracts/project-folders.js")
     const held = preferences.value("projects.folders") ?? {}
-    if (isDeepStrictEqual(held[identity], record)) return
     const fitted = fittedProjectFolders({ ...held, [identity]: record }, named)
     const next = fitted && PREFERENCE_SCHEMAS["projects.folders"].safeParse(fitted).data
     // Unrecorded, the folder is named as before. Never the person's edit, so never said to them (`UNSAID_PREFERENCES`).
@@ -2139,7 +2140,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const opened = await openConversations({
     recordedProjectFolders: {
       read: () => preferences.value("projects.folders") ?? {},
-      ...config.machineAgentFd === undefined && { record: recordProjectFolder },
+      ...config.machineAgentFd === undefined && { record: (identity, record, named) => void recordProjectFolder(identity, record, named) },
     },
     knownCheckout: folder => checkoutRepositories.hasCheckout(folder),
     ownProcessesClosed: (id, withinMs) => children.closed(id, withinMs),
