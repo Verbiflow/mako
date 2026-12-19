@@ -71,8 +71,8 @@ class HeldCheck {
 
   readonly inspect: Inspect = () => {
     this.calls += 1
-    // The first can't confirm the reopened session yet: it waits as verifying, on short steps.
-    if (this.calls === 1) return Promise.reject(new NativeVerificationPendingError("The reopened session isn't confirmed yet."))
+    // The first can't finish yet (it ran out of time and found nothing against the session): tried again soon.
+    if (this.calls === 1) return Promise.reject(new NativeVerificationPendingError("The native session's owner didn't answer in time.", true))
     if (this.settledAt !== undefined) return Promise.resolve(AVAILABLE)
     return new Promise<Evidence>((pass, fail) => {
       this.answer = { pass, fail }

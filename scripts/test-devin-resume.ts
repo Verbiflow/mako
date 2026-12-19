@@ -41,7 +41,7 @@ try {
   assert.deepEqual(await verdict(binding), { kind: "held", by: `a Devin process (pid ${process.pid})` }, "A live native owner cannot be resumed concurrently")
   assert.equal(await canResume({...binding,checkpoint:undefined}), false, "Legacy recovery must still refuse an existing owner")
   await writeFile(join(root, "session_locks", "one.lock"), "not-a-pid")
-  assert.equal((await verdict(binding)).kind, "resumable", "a lock that can't be read names no holder: Devin's own lock refuses a second open")
+  assert.equal((await verdict(binding)).kind, "unavailable")
   await writeFile(join(root, "session_locks", "one.lock"), "99999999")
   const kill = mock.method(process, "kill", (pid: number, signal?: number | string) => {
     assert.equal(pid, 99999999)

@@ -3,11 +3,10 @@ import { z } from "zod"
 /**
  * Why a message that didn't reach its harness waits and goes again by itself (`RequestRetry.cause`,
  * `delivery-retry.ts`): its service at capacity or rate-limited, failed on its side, the network dropped, it went quiet
- * starting, another program was seen with its session open, Mako couldn't yet confirm the session it reopened was the
-one it saved (`verifying`), or this Mac's keychain couldn't be read for its sign-in (locked, or a keychain dialog left
-open). Each clears without anyone doing anything.
+ * starting, its session was busy in another process, or this Mac's keychain couldn't be read for its sign-in (locked,
+ * or a keychain dialog left open). Each clears without anyone doing anything.
  */
-export const RETRY_CAUSES = ["rate-limited", "provider-unavailable", "network", "launch-stalled", "busy", "keychain", "verifying"] as const
+export const RETRY_CAUSES = ["rate-limited", "provider-unavailable", "network", "launch-stalled", "busy", "keychain"] as const
 export type RetryCause = (typeof RETRY_CAUSES)[number]
 
 /**
@@ -15,9 +14,9 @@ export type RetryCause = (typeof RETRY_CAUSES)[number]
  * failure kinds are (`savedFailure`): an older build's schema has no `keychain`, and a row it can't read is a
  * conversation it can't open. It waits the message out as a start that went quiet, which also goes again by itself.
  */
-const NEWER_CAUSES = ["keychain", "verifying"] as const satisfies readonly RetryCause[]
+const NEWER_CAUSES = ["keychain"] as const satisfies readonly RetryCause[]
 type NewerCause = (typeof NEWER_CAUSES)[number]
-const OLDER_CAUSE_READING = { keychain: "launch-stalled", verifying: "launch-stalled" } as const satisfies Record<NewerCause, Exclude<RetryCause, NewerCause>>
+const OLDER_CAUSE_READING = { keychain: "launch-stalled" } as const satisfies Record<NewerCause, Exclude<RetryCause, NewerCause>>
 const newerCause = (cause: string): cause is NewerCause => NEWER_CAUSES.some((newer) => newer === cause)
 
 /** The causes older builds don't know, as they're written in JSON: text without one needs no walk (`olderReadable`). */

@@ -1,7 +1,7 @@
 import { classifyStartFailure, failureEvidenceOf, HostFailureError } from "../contracts/provider-failure.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { compareNativeCheckpoint, resumable, type ProviderBinding, type ResumeVerdict } from "../contracts/conversation-control.js"
+import { resumable } from "../contracts/conversation-control.js"
 import { retriesBegun } from "../contracts/delivery-retry.js"
 import { folderHeld } from "../contracts/folder-hold.js"
 import { goalWorking } from "../contracts/live-goals.js"
@@ -10,11 +10,11 @@ import { disconnectNativeAgents, isActiveNativeAgent, isBusyProviderWork } from 
 import type { ConversationMemory, ProviderResidencyEntry, ProviderResidencySnapshot } from "../contracts/provider-residency.js"
 import type { LiveSessionState } from "../contracts/providers-acp.js"
 import { signInPause } from "../contracts/sign-in-hold.js"
-import { resumes, restorableTotals, verifyRecoveredSession, type AdmittedLiveDriver } from "../harnesses/index.js"
+import { resumes, restorableTotals, verifyRecoveredSession } from "../harnesses/index.js"
 import { knownApprovalOccurrences } from "./live-approvals.js"
 import { nativeStart } from "./live-launches.js"
 import { releaseHold } from "./live-ledger.js"
-import { activeBinding, conversationControl, markSessionLost, ownProcessesGone, launchAccount, launchCalls, launchFinStop, launchRouting, launchSuggestions, noteStartedWith, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
+import { activeBinding, conversationControl, markSessionLost, launchAccount, launchCalls, launchFinStop, launchRouting, launchSuggestions, noteStartedWith, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
 import type { ThreadEnvironment } from "../contracts/thread-environments.js"
 import { updateBinding } from "./live-sources.js"
 import { reconnectError, transferGoesFirst } from "./live-transfers.js"
@@ -418,15 +418,12 @@ export class LiveHibernation {
         resident.generation = generation
       throw kept.reason
     }
-    const confirmed = !closes.some((result) => result.status === "rejected")
-    if (!confirmed)
+    if (closes.some((result) => result.status === "rejected"))
       hostWarn("residency", "a provider whose close failed hibernates; Mako closes its process again by itself", {
         conversation: resident.snapshot.session.id,
         harness: resident.snapshot.session.harness,
         reason,
       })
-    // Read once the close is confirmed, so whatever the harness wrote as it closed is in it.
-    const closedAt = confirmed ? await dependencies.checkpoint?.(binding.path, binding.provider) : undefined
     await Promise.all(
       connections.map(({ key: bindingId }) =>
         revokeTools(this.access.dependencies, bindingId, resident.snapshot.session.id, true)
@@ -435,7 +432,6 @@ export class LiveHibernation {
     if (!sameRuntime(retiringGeneration)) return
     resident.connections.clear()
     resident.driver = null
-    resident.closedCleanly = closedAt === undefined ? undefined : { bindingId: binding.id, checkpoint: closedAt }
     // Closed before its idle window ended, the process would still be running on what it started with until then.
     if (resident.startedWith)
       resident.startedWith.until = resident.startedWith.bindingId === binding.id && idleSince !== undefined
@@ -526,43 +522,6 @@ export class LiveHibernation {
     return operation
   }
 
-  /**
-   * Who may have `binding`'s session open, read once for a wake, once Mako's own process for it is gone
-   * (`ownProcessesGone`).
-   *
-   * The probe is skipped when all three hold: this host closed the binding's process itself with every close confirmed
-   * (`Resident.closedCleanly`, set only by hibernation, so never after a crash or a restart), the record is exactly as
-   * that close left it, and the harness refuses a second writer on its own (`refusesSecondWriter`). Nothing has written
-   * the session since Mako let go, and a program that opened it without writing makes the harness refuse Mako's resume,
-   * which holds the message as busy. Without the refusal the probe still runs, beside the launch's preparation.
-   */
-  private async ownershipVerdict(resident: Resident, binding: ProviderBinding, driver: AdmittedLiveDriver): Promise<ResumeVerdict | undefined> {
-    const { dependencies } = this.access
-    const conversation = resident.snapshot.session.id
-    await ownProcessesGone(dependencies, binding, conversation)
-    const closed = resident.closedCleanly
-    resident.closedCleanly = undefined
-    if (closed?.bindingId === binding.id && binding.path && driver.resume.kind === "native" && driver.resume.refusesSecondWriter &&
-      await dependencies.checkpoint?.(binding.path, binding.provider) === closed.checkpoint) {
-      hostLog("residency", "ownership probe skipped: Mako closed the session and nothing has written it since", { conversation, harness: binding.provider })
-      return { kind: "resumable", record: compareNativeCheckpoint(binding.checkpoint, closed.checkpoint) }
-    }
-    return dependencies.resumeVerdict?.(binding)
-  }
-
-  /** The tools a launch is granted and the Thread's values it starts with, read side by side. */
-  private async prepareLaunch(resident: Resident, bindingId: string): Promise<{ conversationTools: Awaited<ReturnType<NonNullable<LiveAccess["dependencies"]["tools"]>>>; threadEnvironment: ThreadEnvironment | undefined; cwd: string; title: string | undefined }> {
-    const { dependencies } = this.access
-    const { id, title, cwd } = resident.snapshot.session
-    liveStep(id, "launch tools and environment", "begin")
-    const [conversationTools, threadEnvironment] = await Promise.all([
-      dependencies.tools?.(bindingId, id),
-      this.keptEnvironment(resident, bindingId) ?? dependencies.threadEnvironment?.(id, title, cwd),
-    ])
-    liveStep(id, "launch tools and environment", "end")
-    return { conversationTools, threadEnvironment, cwd, title }
-  }
-
   private async wakeNow(resident: Resident, ahead = false): Promise<void> {
     const { dependencies } = this.access
     // A finished Fin's retired worktree is made again first, where it was: awaited only when there is one, and what
@@ -626,20 +585,9 @@ export class LiveHibernation {
     this.access.flush(resident)
     let held = false
     let startedSession: LiveSessionState | undefined
-    const conversation = resident.snapshot.session.id
-    // Nothing below depends on another until the launch: who may have the session open is read (after Mako's own
-    // process for it has gone) while the tools are granted and the Thread's values read. In series they took the probe's
-    // time and then the preparation's on every wake (5–11 s for Codex).
-    const verdict = this.ownershipVerdict(resident, binding, driver)
-    const preparing = this.prepareLaunch(resident, binding.id)
-    void verdict.catch(() => undefined)
-    void preparing.catch(() => undefined)
-    // A wake that stops before its launch hands back the tools it was granted, as hibernation does.
-    const unprepared = () => preparing.then(() => revokeTools(dependencies, binding.id, conversation, true), () => undefined)
     try {
       const request = resident.snapshot.requests.find((request) => request.status === "queued")
-      if (!await stagedWait(conversation, "cut reconciled", () => this.access.reconcileCut(resident, request?.continues, () => verdict))) {
-        await unprepared()
+      if (!await stagedWait(resident.snapshot.session.id, "cut reconciled", () => this.access.reconcileCut(resident, request?.continues))) {
         if (resident.generation === generation && !resident.closing && !resident.driver) {
           const completed = request && resident.snapshot.requests.find((candidate) => candidate.id === request.continues?.requestId)?.status === "completed"
           resident.snapshot = { ...resident.snapshot, session: { ...resident.snapshot.session, status: "ready", connection: "hibernated" },
@@ -652,19 +600,16 @@ export class LiveHibernation {
         }
         return
       }
-      const verdictRead = await stagedWait(conversation, "resume verdict", () => verdict)
+      const resumeVerdict = dependencies.resumeVerdict
+      const verdict = await (resumeVerdict ? stagedWait(resident.snapshot.session.id, "resume verdict", () => resumeVerdict(binding)) : undefined)
       // Inspection is awaited: Stop, close, or a different binding may have won while it read the record.
-      if (resident.generation !== generation || resident.closing || activeBinding(resident)?.id !== binding.id) {
-        await unprepared()
-        return
-      }
+      if (resident.generation !== generation || resident.closing || activeBinding(resident)?.id !== binding.id) return
       if (!this.access.moves.executes(resident))
         throw new Error("Execution ownership changed while preparing native recovery.")
       // This Mac began asking its account who runs the Session while the record was read (back after being away): nothing
       // runs until it's heard, as dispatch waits (`holdForOwner`). The session goes back to sleep with its queue, each
       // message saying it waits for that, and `ownerChecked` wakes it again once it's heard.
       if (this.access.moves.ownerCheck(resident) !== undefined) {
-        await unprepared()
         resident.driver = null
         resident.opening = false
         const since = Date.now()
@@ -676,8 +621,7 @@ export class LiveHibernation {
         this.access.flush(resident)
         return
       }
-      if (verdictRead?.kind === "closed" || (verdictRead?.kind === "unavailable" && verdictRead.lost === true)) {
-        await unprepared()
+      if (verdict?.kind === "closed" || (verdict?.kind === "unavailable" && verdict.lost === true)) {
         // No process was opened. A confirmed closed/lost record goes on through the session's own reconnect transfer, on
         // the same harness and account. Merely unreadable records and unverified owners still refuse below.
         resident.driver = null
@@ -694,12 +638,9 @@ export class LiveHibernation {
           resident.snapshot.requests.some((request) => request.id === first.id && request.status === "queued"))
         return
       }
-      if (!verdictRead || !resumable(verdictRead, "moved"))
-        throw reconnectError(verdictRead)
-      if (resident.generation !== generation || resident.closing) {
-        await unprepared()
-        return
-      }
+      if (!verdict || !resumable(verdict, "moved"))
+        throw reconnectError(verdict)
+      if (resident.generation !== generation || resident.closing) return
       if (!this.access.moves.executes(resident)) throw new Error("Execution ownership changed while preparing native recovery.")
       dependencies.memory?.hold(
         binding.provider,
@@ -715,14 +656,17 @@ export class LiveHibernation {
         )?.tuning ??
         resident.snapshot.session.settings ??
         binding.tuning
-      const { conversationTools, threadEnvironment, cwd, title } = await preparing
+      liveStep(resident.snapshot.session.id, "launch tools and environment", "begin")
+      const conversationTools = await dependencies.tools?.(binding.id, resident.snapshot.session.id)
+      const { title, cwd } = resident.snapshot.session
+      const threadEnvironment = this.keptEnvironment(resident, binding.id) ?? await dependencies.threadEnvironment?.(resident.snapshot.session.id, title, cwd)
       noteStartedWith(resident, binding.id, cwd, title, threadEnvironment)
+      liveStep(resident.snapshot.session.id, "launch tools and environment", "end")
       // Close or an ownership move may have happened during asynchronous preparation.
       // Keep this check and start in the same event-loop turn.
       if (resident.generation !== generation || resident.closing) {
         if (held) releaseHold(dependencies.memory, binding.provider, binding.nativeId, resident.snapshot.session.id)
         held = false
-        await unprepared()
         return
       }
       if (!this.access.moves.executes(resident)) throw new Error("Execution ownership changed while preparing native recovery.")
@@ -839,8 +783,6 @@ export class LiveHibernation {
         () => true,
         () => false
       )
-      // A grant still on its way when the wake failed is revoked once it lands, not before.
-      await preparing.catch(() => undefined)
       await revokeTools(dependencies, binding.id, resident.snapshot.session.id)
       if (closed && held)
         releaseHold(

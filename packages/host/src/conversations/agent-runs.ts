@@ -1,5 +1,4 @@
 import { open, readFile } from "node:fs/promises"
-import { mapLimit } from "@mako/protocol/map-limit"
 import { join } from "node:path"
 import type { ThreadRef } from "@mako/sessions"
 import type { Entry } from "@mako/sessions/entries"
@@ -145,9 +144,6 @@ export interface RunAdoption {
  * what its Session last shows. Nothing reads a run's output as it goes: the
  * catalog already watches every Session.
  */
-/** How many Fins' native records a restart reads side by side for their origins (`recoverOrigins`). */
-const ORIGINS_AT_ONCE = 4
-
 export class AgentRuns {
   private readonly deps: AgentRunsDeps
   private readonly followed = new Map<string, Followed>()
@@ -189,10 +185,9 @@ export class AgentRuns {
     const store = this.deps.store()
     const read = this.deps.catalog.readRef
     if (!store || !read) return
-    // Read a few at once: one after another, they held every Fin's resume behind a restart (`Agents.resumeInSlices`).
-    await mapLimit(store.edges().all, ORIGINS_AT_ONCE, async (edge) => {
+    for (const edge of store.edges().all) {
       const run = edge.run
-      if (this.stopped || edge.origin !== "discovered" || !run || run.nativeAgent?.kind === "agent") return
+      if (edge.origin !== "discovered" || !run || run.nativeAgent?.kind === "agent") continue
       const path = run.nativeId && this.deps.catalog.nativePath({ harness: run.harness, nativeId: run.nativeId }) ||
         store.thread(edge.child)?.sessions.flatMap((session) => store.sessionContents(session).natives).find((native) => native.harness === run.harness)?.path
       const ref = path ? await read(path).catch(() => null) : undefined
@@ -200,8 +195,7 @@ export class AgentRuns {
       const current = store.edges().of(edge.child)
       if (current && ref?.harness === run.harness && ref.nativeId === run.nativeId) this.reconcile(current, ref)
       this.originsRead.add(edge.child)
-    })
-    if (this.stopped) return
+    }
     // The native origin can be unavailable. That is not evidence of an internal reviewer: real failures remain visible.
     this.seen = undefined
     this.sync()

@@ -57,17 +57,14 @@ export async function probeOpenFiles({
       continue
     }
     if (/^p\d+$/.test(line)) {
-      // The host itself, reading the session's tail as it reports progress, has it open too: it is no holder.
       pid = Number(line.slice(1))
-      if (pid === process.pid) pid = undefined
-      else pids.add(pid)
+      pids.add(pid)
     } else if (/^g\d+$/.test(line) && pid !== undefined) groups.set(pid, Number(line.slice(1)))
-    else if (line.startsWith("n") && pid !== undefined && accept(line.slice(1))) paths.add(line.slice(1))
+    else if (line.startsWith("n") && accept(line.slice(1))) paths.add(line.slice(1))
   }
-  // lsof exits 1 when it finds nothing. Its stderr carries warnings beside a full answer (a mount it can't stat, a
-  // filesystem it skips), so it decides nothing; output past the limit leaves the answer unknown.
-  if (!incomplete && !signal.aborted && (answer.code === 1 || answer.code === 0))
-    return { kind: "available", paths: [...paths], processFound: pids.size > 0, pids: [...pids], groups }
+  // lsof exits 1 when it finds nothing; anything it says on stderr, or output past the limit, leaves the answer unknown.
+  if (!incomplete && !signal.aborted && !answer.stderr.trim() && (answer.code === 1 || (answer.code === 0 && pids.size > 0)))
+    return { kind: "available", paths: [...paths], processFound: answer.code === 0, pids: [...pids], groups }
   return { kind: "unavailable", reason: signal.aborted ? "timeout" : "failed" }
 }
 
@@ -79,10 +76,8 @@ async function windowsOpenFiles(processNames: string[], signal: AbortSignal, acc
   if (sourcePath) {
     const held = await windowsFileHolders(sourcePath, signal)
     if (held.kind === "unknown") return { kind: "unavailable", reason: signal.aborted ? "timeout" : held.reason }
-    // The host's own handle on the file (a tail read) is no other program's.
-    const pids = held.pids.filter((pid) => pid !== process.pid)
-    const paths = pids.length && accept(sourcePath) ? [sourcePath] : []
-    return { kind: "available", paths, processFound: pids.length > 0, pids, groups: new Map() }
+    const paths = held.pids.length && accept(sourcePath) ? [sourcePath] : []
+    return { kind: "available", paths, processFound: held.pids.length > 0, pids: held.pids, groups: new Map() }
   }
   const names = processesOnly ? windowsNames(processNames) : undefined
   if (!names) return { kind: "unavailable", reason: "unsupported" }

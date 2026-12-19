@@ -54,8 +54,7 @@ try {
   await rm(join(profile, "sessions", "active.json"))
   assert.equal((await resumeVerdict(binding, probe)).kind, "resumable", "the same binding may reopen after the registered process leaves")
   await writeFile(join(profile, "sessions", "active.json"), JSON.stringify({ pid: process.pid }))
-  assert.equal((await probe.probe(AbortSignal.timeout(6_000), { nativeId: id, path })).kind, "unavailable", "an unidentifiable live record is no answer, not an empty registry")
-  assert.equal((await resumeVerdict(binding, probe)).kind, "resumable", "and incomplete evidence names no holder, so it holds nothing")
+  assert.equal((await resumeVerdict(binding, probe)).kind, "unavailable", "an unidentifiable live record is incomplete evidence, not an empty registry")
   await writeFile(join(profile, "sessions", "active.json"), JSON.stringify({ sessionId: id, pid: process.pid, state: "working" }))
   // A record listed and then removed, as Claude Code removes its own as it exits, is a process that ended.
   await symlink(join(profile, "sessions", "removed-since-listing"), join(profile, "sessions", "ended.json"),
@@ -66,7 +65,7 @@ try {
   assert.equal((await resumeVerdict(binding, probe)).kind, "held", "a record of a process that's gone is skipped")
   await rm(join(profile, "sessions", "exited.json"))
   await Promise.all(Array.from({ length: 1000 }, (_, index) => writeFile(join(profile, "sessions", `extra-${index}`), "")))
-  assert.equal((await probe.probe(AbortSignal.timeout(6_000), { nativeId: id, path })).kind, "unavailable", "a truncated registry cannot establish an empty ownership inventory")
+  assert.equal((await resumeVerdict(binding, probe)).kind, "unavailable", "a truncated registry cannot establish an empty ownership inventory")
 
   const grok = join(root, "custom-grok-store")
   const grokPath = join(grok, "sessions", "workspace", id, "updates.jsonl")
@@ -75,8 +74,7 @@ try {
   await writeFile(join(grok, "active_sessions.json"), JSON.stringify([{ session_id: id, pid: process.pid }]))
   assert.equal((await resumeVerdict({ ...binding, provider: "grok", path: grokPath }, grokProcessProbe)).kind, "held", "admission uses the source store rather than the current GROK_HOME")
   await writeFile(join(grok, "active_sessions.json"), JSON.stringify([{ pid: process.pid }]))
-  assert.equal((await grokProcessProbe.probe(AbortSignal.timeout(6_000), { nativeId: id, path: grokPath })).kind, "unavailable", "an unidentified Grok owner cannot establish an empty store")
-  assert.equal((await resumeVerdict({ ...binding, provider: "grok", path: grokPath }, grokProcessProbe)).kind, "resumable", "and names no holder, so it holds nothing")
+  assert.equal((await resumeVerdict({ ...binding, provider: "grok", path: grokPath }, grokProcessProbe)).kind, "unavailable", "an unidentified Grok owner cannot establish an empty store")
 
   if (process.platform !== "win32") {
     const codexPath = join(root, "custom-codex-home", "sessions", `${id}.jsonl`)
@@ -110,22 +108,17 @@ try {
   const spawnedAt = Date.now()
   child = spawn(grokExecutable, STAY, { stdio: "ignore", detached: true })
   await once(child, "spawn")
-  assert.equal((await grokProcessProbe.probe(AbortSignal.timeout(6_000), { nativeId: id, path: grokPath })).kind, "unavailable", "an unregistered live Grok process cannot be cleared by an empty registry")
+  assert.equal((await resumeVerdict({ ...binding, provider: "grok", path: grokPath }, grokProcessProbe)).kind, "unavailable", "an unregistered live Grok process cannot be cleared by an empty registry")
   // An agent a Mako host recorded with the session it holds (`readMakoProcesses`), as another host's discovery is:
   // another session's or none isn't an unknown owner, the target's holds it, and a pid now running something else isn't it.
   const grokBinding = { ...binding, provider: "grok", path: grokPath }
   const recorded = (pid: number, session: string | null, startedAt = spawnedAt) => () => new Map([[pid, { session, startedAt, observed: false, host: process.pid }]])
   const inspect = (mako: ReturnType<typeof recorded>) => fileResumeEvidence(grokProcessProbe).inspect(grokBinding, mako)
-  // What the probe answered: a holder, none, or no answer, which goes on unchecked (`inspectNativeSession`).
-  const answered = async (mako: ReturnType<typeof recorded>) => {
-    const evidence = await inspect(mako)
-    return evidence.kind === "available" ? evidence.unchecked ? "unknown" : "free" : evidence.kind
-  }
-  assert.equal(await answered(recorded(child.pid!, "another-session")), "free", "a Mako host's agent on another session doesn't hide whether the target is free")
-  assert.equal(await answered(recorded(child.pid!, null)), "free", "a Mako host's discovery holds no session")
-  assert.equal(await answered(recorded(child.pid!, id)), "held", "a Mako host's agent on the target holds it")
-  assert.equal(await answered(recorded(child.pid!, null, spawnedAt - 3_600_000)), "unknown", "a recorded pid that now runs a process born otherwise isn't the recorded one")
-  assert.equal(await answered(recorded(child.pid! + 1, null)), "unknown", "a Grok process no Mako host recorded is still unknown")
+  assert.equal((await inspect(recorded(child.pid!, "another-session"))).kind, "available", "a Mako host's agent on another session doesn't hide whether the target is free")
+  assert.equal((await inspect(recorded(child.pid!, null))).kind, "available", "a Mako host's discovery holds no session")
+  assert.equal((await inspect(recorded(child.pid!, id))).kind, "held", "a Mako host's agent on the target holds it")
+  assert.equal((await inspect(recorded(child.pid!, null, spawnedAt - 3_600_000))).kind, "unavailable", "a recorded pid that now runs a process born otherwise isn't the recorded one")
+  assert.equal((await inspect(recorded(child.pid! + 1, null))).kind, "unavailable", "a Grok process no Mako host recorded is still unknown")
   child.kill("SIGTERM")
   await once(child, "exit")
   assert.equal((await resumeVerdict(grokBinding, grokProcessProbe)).kind, "resumable", "the CLI owner exited")
@@ -137,15 +130,15 @@ try {
     const wrapper = child.pid!
     // The shell starts it a moment later: until the binary shows as unknown, there's nothing for the wrapper to place.
     const hung = Date.now() + 10_000
-    while (await answered(recorded(process.pid, null)) !== "unknown") {
+    while ((await inspect(recorded(process.pid, null))).kind !== "unavailable") {
       assert.ok(Date.now() < hung, "the native binary under its wrapper started")
       await delay(20)
     }
-    assert.equal(await answered(recorded(wrapper, "another-session", wrapperAt)), "free", "the native binary is placed by its wrapper's record")
+    assert.equal((await inspect(recorded(wrapper, "another-session", wrapperAt))).kind, "available", "the native binary is placed by its wrapper's record")
     process.kill(-wrapper, "SIGTERM")
     await once(child, "exit")
   }
-  console.log("Recovery probe scope: custom Claude/Grok/Codex/Cursor sources and an incomplete inventory read as no answer, holding nothing, verified; process stand-in only, no native model prompt")
+  console.log("Recovery probe scope: custom Claude/Grok/Codex/Cursor sources and incomplete inventory refusal verified; process stand-in only, no native model prompt")
 } finally {
   if (child && child.exitCode === null && child.signalCode === null) {
     child.kill("SIGTERM")

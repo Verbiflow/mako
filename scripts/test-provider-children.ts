@@ -277,18 +277,6 @@ try {
   assert.equal(JSON.parse(await readFile(hostB!.path, "utf8")).children.find((entry: { pid: number }) => entry.pid === 70005)?.later, "kept", "another build's fields in a foreign record survive this host's rewrite")
   // No platform gives out a pid above 2^22.
   assert.equal(readMakoProcesses(roots).has(70005), false, "a record whose host is gone isn't Mako's now")
-  // A wake waits for this host's own process for its binding to be gone before asking who has the session open
-  // (`ProviderChildren.closed`): it resolves as the last one exits, at once with none, and false past its limit.
-  assert.equal(await hostB!.closed("c-1", 50), true, "an owner with no process here is closed at once")
-  const exits = hostA!.closed("c-1", 2_000)
-  setTimeout(() => hostA!.untrackPid(70001), 20)
-  assert.equal(await exits, true, "it resolves once the owner's last process exits")
-  hostB!.trackPid({ pid: 70006, executable: "codex", kind: "app-server", owner: "c-4" })
-  // Its limit's timer doesn't hold a host open; this one holds the test until it has answered.
-  const keep = setInterval(() => {}, 1_000)
-  assert.equal(await hostB!.closed("c-4", 30), false, "one still running past the limit answers false")
-  clearInterval(keep)
-  hostB!.untrackPid(70006)
   process.kill(mine.pid!, "SIGTERM")
 
   // A stopping host ends what it still records, with each one's process group, rather than leaving it to outlive the

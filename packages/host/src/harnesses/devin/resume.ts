@@ -43,40 +43,39 @@ export function devinResumePolicy(stores: NativeStores, configured?: string) {
       db?.close()
     }
   }
-  /**
-   * Devin's own lock: a live pid holds the session, and a dead one's lock is stale. One that can't be read is no
-   * evidence of a holder (`inspectNativeSession`): Devin takes the lock itself as it opens the session, and refuses there.
-   */
-  const lockHolder = async (nativeId: string): Promise<number | undefined> => {
-    let value: string
+  /** Devin's own lock: a live pid holds the session, a dead one's lock is stale, an unreadable one is not trusted. */
+  const lockVerdict = async (nativeId: string): Promise<Exclude<NativeResumeEvidence, { kind: "available" }> | null> => {
+    const unreadable: NativeResumeEvidence = { kind: "unavailable", reason: "Devin's session lock could not be read." }
     try {
       const file = await open(join(directory, "session_locks", `${nativeId}.lock`), "r")
+      let pid: number
       try {
         const bytes = Buffer.alloc(65)
         const read = await file.read(bytes, 0, bytes.length, 0)
-        if (read.bytesRead === bytes.length) return undefined
-        value = bytes.subarray(0, read.bytesRead).toString("utf8").trim()
+        if (read.bytesRead === bytes.length) return unreadable
+        const value = bytes.subarray(0, read.bytesRead).toString("utf8").trim()
+        if (!/^\d+$/.test(value)) return unreadable
+        pid = Number(value)
+        if (!Number.isSafeInteger(pid) || pid <= 0) return unreadable
       } finally {
         await file.close()
       }
-    } catch {
-      return undefined
-    }
-    const pid = /^\d+$/.test(value) ? Number(value) : 0
-    if (!Number.isSafeInteger(pid) || pid <= 0) return undefined
-    try {
-      process.kill(pid, 0)
-      return pid
+      try {
+        process.kill(pid, 0)
+        return { kind: "held", by: `a Devin process (pid ${pid})` }
+      } catch (error) {
+        if (!(error instanceof Error) || !("code" in error) || error.code !== "ESRCH") return unreadable
+      }
     } catch (error) {
-      // Not this user's to signal, but running.
-      return error instanceof Error && "code" in error && error.code === "EPERM" ? pid : undefined
+      if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") return unreadable
     }
+    return null
   }
   const inspectNativeSession = async (binding: ProviderBinding): Promise<NativeResumeEvidence> => {
     if (!binding.nativeId || !binding.path || await identity(binding.path) !== binding.nativeId)
       return { kind: "unavailable", reason: "The saved binding does not name a Devin session." }
-    const holder = await lockHolder(binding.nativeId)
-    if (holder !== undefined) return { kind: "held", by: `a Devin process (pid ${holder})` }
+    const locked = await lockVerdict(binding.nativeId)
+    if (locked) return locked
     const current = await checkpoint(binding.path)
     if (current === undefined)
       return { kind: "unavailable", reason: "The Devin session is missing from its database." }

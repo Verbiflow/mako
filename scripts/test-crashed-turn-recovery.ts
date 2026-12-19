@@ -129,7 +129,7 @@ if (process.argv[2] === "child") {
               await until(() => !!world.live.snapshot(state.conversation)?.control?.transfers.some((row) => row.retry), "native verification did not keep its bounded retry")
               assert.equal(world.starts.length, 0)
               const retry = world.live.snapshot(state.conversation)!.control!.transfers.find((row) => row.retry)!.retry!
-              assert.equal(retry.cause, "verifying")
+              assert.equal(retry.cause, "launch-stalled")
               world.live.wakeDue(retry.at)
               await until(() => inspections > 1, "the retry did not check ownership again")
               assert.equal(reads, 2, "the retry read the interrupted turn before starting a process that would hold it")

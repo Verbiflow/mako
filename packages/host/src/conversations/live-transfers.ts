@@ -16,7 +16,6 @@ import { STOP_RETIRED_MOVE, TransferInputSchema, carryingWords, quietSwitch, res
 import type {
   TransferInput,
   ContextTransfer,
-  ProviderBinding,
   ResumeVerdict,
 } from "../contracts/conversation-control.js"
 import { heldReason, SessionBusyError } from "../contracts/session-hold.js"
@@ -31,7 +30,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { LiveRequestSchema } from "./live-journal.js"
 import { prepareLiveContext } from "./live-context.js"
 import { movedByOwnTurn } from "./interrupted-turn.js"
-import { bindingPath, launchAccount, launchCalls, launchFinStop, launchRouting, launchSuggestions, markSessionLost, neverRan, noteCarriedFolders, noteStartedWith, ownProcessesGone, startableDriver } from "./live-runtime.js"
+import { bindingPath, launchAccount, launchCalls, launchFinStop, launchRouting, launchSuggestions, markSessionLost, neverRan, noteCarriedFolders, noteStartedWith, startableDriver } from "./live-runtime.js"
 import { errorMessage } from "../base/error-message.js"
 import type { FailureBoundary } from "../contracts/error-message.js"
 import type {
@@ -53,7 +52,7 @@ function arrival(requests: readonly LiveRequest[], arrived: LiveRequest, ahead: 
 /** The refusal a resume that can't go raises: `SessionBusyError` while a process has the session open. */
 export function reconnectError(verdict: ResumeVerdict | undefined): Error {
   return verdict?.kind === "held" ? new SessionBusyError(verdict.by)
-    : verdict?.kind === "unavailable" && verdict.retry ? new NativeVerificationPendingError(verdict.reason)
+    : verdict?.kind === "unavailable" && verdict.retry ? new NativeVerificationPendingError(verdict.reason, verdict.soon === true)
       : new HostFailureError("resume-failed", reconnectRefusal(verdict))
 }
 
@@ -364,18 +363,7 @@ export class LiveTransfers {
       if (transfer.compaction) await this.host.readBase(resident)
       if (!owned()) return
       await this.host.locateNativePath(resident)
-      // Each binding's verdict is read once for this transfer: a crash continuation's reconciliation and the pick of the
-      // session to go on from below share it.
-      const verdicts = new Map<string, Promise<ResumeVerdict | undefined>>()
-      const verdictOf = (binding: ProviderBinding) => {
-        let read = verdicts.get(binding.id)
-        // A binding with no process of its own here may have one of Mako's still exiting: it goes before the reading.
-        if (!read) verdicts.set(binding.id, read = (resident.connections.has(binding.id) ? Promise.resolve() : ownProcessesGone(this.host.dependencies, binding, resident.snapshot.session.id))
-          .then(() => this.host.dependencies.resumeVerdict?.(binding)))
-        return read
-      }
-      const active = this.host.control(resident).bindings.find((binding) => binding.id === this.host.control(resident).activeBindingId)
-      if (!await this.host.reconcileCut(resident, transfer.continues, () => active ? verdictOf(active) : Promise.resolve(undefined))) {
+      if (!await this.host.reconcileCut(resident, transfer.continues)) {
         if (owned()) {
           this.retire(resident, transfer, "The cut turn finished or its continuation was withdrawn. Nothing was sent.")
           if (transfer.continues && resident.snapshot.requests.find((request) => request.id === transfer.continues?.requestId)?.status === "completed") {
@@ -445,7 +433,7 @@ export class LiveTransfers {
             (!target && reconnect && binding.id !== control.activeBindingId)
           )
             continue
-          const candidate = await verdictOf(binding)
+          const candidate = await this.host.dependencies.resumeVerdict?.(binding)
           if (reconnect || target) verdict = candidate
           if (candidate && resumable(candidate, reconnect || target ? "moved" : "same")) {
             prior = binding
@@ -923,7 +911,7 @@ export class LiveTransfers {
         const failure = classifyStartFailure(words, reconnect, evidence)
         // A cause that clears by itself: the transfer stays queued and goes again at its time (`wakeDue`), once.
         const cause = transientCause(words, failure, error instanceof SessionBusyError || error instanceof SessionHeldError, evidence)
-        const retry = cause && nextRetry(transfer.retry, cause, words, Date.now())
+        const retry = cause && nextRetry(transfer.retry, cause, words, Date.now(), undefined, error instanceof NativeVerificationPendingError && error.soon)
         // A reconnect whose harness said it has no such session: nothing reopens it, so it goes again at once and reads
         // the session as lost there, going on in a new one handed the whole conversation (`markSessionLost`).
         const lost = reconnect && failure === "session-lost" && markSessionLost(resident)

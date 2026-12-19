@@ -106,17 +106,4 @@ await stopping.run(async () => {
   await probeOpenFiles({ processNames: ["claude"], signal, accept: () => false })
   assert.equal(ran.length, 0, "and one that no name asked for could begin isn't")
 })
-// Who holds a file: lsof's warnings on stderr beside a full answer decide nothing, and the host's own handle on the file
-// (a tail read) is no holder. Any stderr text once made every answer unknown, and held messages minutes for it.
-if (process.platform !== "win32") await stopping.run(async () => {
-  const rollout = "/tmp/rollout.jsonl"
-  const warning = "lsof: WARNING: can't stat() smbfs file system /Volumes/share\n      Output information may be incomplete.\n"
-  const answer = (stdout: string) => { probes.run = async () => ({ stdout, stderr: warning }) }
-  answer(`p${process.pid}\ng${process.pid}\nn${rollout}\np4242\ng4242\nn${rollout}\n`)
-  const held = await probeOpenFiles({ processNames: ["codex"], sourcePath: rollout, signal, accept: (path) => path === rollout })
-  assert.deepEqual(held, { kind: "available", paths: [rollout], processFound: true, pids: [4242], groups: new Map([[4242, 4242]]) }, "a warning beside a holder still names it, and not the host")
-  answer(`p${process.pid}\ng${process.pid}\nn${rollout}\n`)
-  const own = await probeOpenFiles({ processNames: ["codex"], sourcePath: rollout, signal, accept: (path) => path === rollout })
-  assert.deepEqual(own, { kind: "available", paths: [], processFound: false, pids: [], groups: new Map() }, "the host alone holds nothing against the session")
-})
-console.log("Probe names: a harness with no process is answered without lsof or pgrep; a matching name, a Cursor command line, a file asked about, or no names read, asks as before; lsof's warnings and the host's own handle hold nothing")
+console.log("Probe names: a harness with no process is answered without lsof or pgrep; a matching name, a Cursor command line, a file asked about, or no names read, asks as before")
