@@ -12,6 +12,7 @@ import type { DeviceOperations } from "./device-operations.js"
 import { DEVICE_OPERATION_MS, DEVICE_TRANSFER_BATCH_BYTES, DeviceEffectSchema, DeviceOperationIdSchema, TicketedCommandSchema, type DeviceTicket } from "@mako/protocol/device-control"
 import { callDigest, capabilityOf, DeviceCallAuthSchema, type CarriedAuth, type Grant } from "@mako/protocol/device-trust"
 import { nameOf } from "../base/path-style.js"
+import { remoteCallDigest } from "./remote-call-digest.js"
 import { deviceFamily, deviceHealth } from "../contracts/account-devices.js"
 import { ACCESS_TIER_NAMES, type AccessTier } from "../contracts/access.js"
 import { RuntimeDisconnectedError } from "../contracts/host-connection.js"
@@ -41,11 +42,6 @@ import { Forwards, TunnelEnds } from "./device-tunnel.js"
  */
 export const RemoteCallerSchema = z.lazy(() => z.object({ thread: z.string().min(1).max(200), label: z.string().max(200), tier: z.enum(ACCESS_TIER_NAMES), auth: DeviceCallAuthSchema.optional(), hybrid: DeviceCallAuthSchema.optional() }))
 export type RemoteCaller = z.infer<typeof RemoteCallerSchema>
-
-/** What a call's digest covers: who calls (without what it carries to be checked) and the command, as both ends read them. */
-export function remoteCallDigest(caller: Pick<RemoteCaller, "thread" | "label" | "tier">, command: JsonObject): Promise<string> {
-  return callDigest({ caller: { thread: caller.thread, label: caller.label, tier: caller.tier }, command })
-}
 
 /** At most what one file, recording or screenshot carries between devices, inline. */
 export const REMOTE_FILE_BYTES = 12 * 1024 * 1024
