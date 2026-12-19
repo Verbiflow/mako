@@ -7,10 +7,8 @@ import {
 } from "../profile-loader.js"
 import { ProviderLaunchTrace } from "../provider-launch.js"
 import { resolveOpenCodeInstallation, OpenCodeVersions } from "./installation.js"
-import { startOpenCodeApi } from "./native-api.js"
 import type { OpenCodeServers } from "./servers.js"
 import { awaitOpenCodePlugins, loadOpenCodeCatalog, openCodeLaunchId, whilePluginsActivate, type OpenCodeCatalog } from "./catalog.js"
-import { openCodeCatalogChange, openCodePluginsActivated } from "./decoder.js"
 import { openCodeAuthFile } from "./accounts.js"
 import { fileStamps } from "../sign-in-watch.js"
 
@@ -75,6 +73,8 @@ export function openCodeProfileLoader(servers: OpenCodeServers, versions = new O
  * session hears later reaches the picker through `listed`.
  */
 export async function discoverOpenCodeCatalog(command: string, env: NodeJS.ProcessEnv, directory: string, servers: OpenCodeServers, signal?: AbortSignal): Promise<OpenCodeCatalog> {
+  // OpenCode's client and decoder load here, at the first read of its catalog, not with every host's start.
+  const [{ startOpenCodeApi }, { openCodeCatalogChange, openCodePluginsActivated }] = await Promise.all([import("./native-api.js"), import("./decoder.js")])
   const trace = new ProviderLaunchTrace({ provider: "opencode", conversation: "model-discovery" }, { report() {} })
   const api = await startOpenCodeApi({ command, cwd: directory, env, conversationId: "model-discovery", trace, servers, signal })
   const stream = new AbortController()
