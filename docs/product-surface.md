@@ -580,8 +580,20 @@ computer cannot hide a different Session. Shared Sessions still fold by Session 
 Every Thread of a project is under that project's one heading, wherever it runs, by the project's identity on every
 device (`@mako/host/contracts/project-identity`). A repository is its `origin` remote without the scheme, user, port
 or `.git`, lower-cased (`github.com/acme/shop`), then the folder inside it, so https and ssh spellings are one project.
-A project folder of several repositories, which is no repository itself, is its first repository by identity with
-`/..` after it (`github.com/acme/mako/..`), whatever order its folder lists them in. The host reads each folder's
+A project folder of several repositories, which is no repository itself, is named when first seen by its first
+repository by identity with `/..` after it (`github.com/acme/mako/..`), whatever order its folder lists them in, and
+keeps that name: the account records it with its repositories (`projects.folders`, `settleProjectFolder`). A folder
+on any device takes a recorded project when they share a repository and more than half of the smaller set, or share one
+and the folder has the name the project was first seen in. So a repository added that sorts first, one removed, and a
+device holding some or more of them keep the identity, while two projects that share one library stay two. A folder
+two recorded projects would take goes to the one it shares the most with, then the one first seen in a folder of its
+name, then the one recorded first; neither record changes. The records always fit one preference (64 of them, in its
+16 KB, `fittedProjectFolders`): room is made by dropping the oldest that no folder on this device is named by, never one
+it is, and a device that still names a dropped one records it again. The host writes them on its own, so one the account
+refuses is logged and never said to a window (`UNSAID_PREFERENCES`). Each answer rests on the files it was read from (each
+repository's `config`, a linked worktree's `.git`, the folders a project folder's walk read): asked again over two
+seconds later it's checked by `stat` alone, and read again where one changed, so a changed remote or a repository
+added or removed regroups the rail at the next listing. The host reads each folder's
 identity from its Git files (`ProjectIdentities`): a folder in a Thread's worktree as the folder it stands for, a Git
 worktree Mako didn't make as its repository, and a repository inside a project folder this device works in as that
 project folder. The owner lists each Session's project with its identity (`ListedProject.identity`, link version 43),
@@ -592,6 +604,17 @@ and a branch's folder is never a project. The same repository cloned on its own,
 own project. A folder with no identity (no remote, one only this device reaches, the home folder, a folder of more
 than twelve repositories) is grouped by its path, as before. Older Cloud copies and the account's Thread index ask
 by the same identity (`projectKeyOf`), for projects on GitHub.
+
+A heading with no folder of this device's says its identity's name (`projectIdentityName`: `tools` for
+`github.com/acme/tools`), never the other device's folder, which can be a worktree named for its branch. A project
+folder's identity names only its first repository, so its heading keeps the folder's own name.
+
+A heading's "Older Cloud copies" are its project's, from any folder of it (a worktree or clone since removed too), not
+only from the heading's own folder. A project with only Cloud copies of this device's older Threads (its folders here
+gone, or none of its Threads listed) gets a heading of its own, marked "Cloud copies", with no folder to start a
+Thread in (`CloudProject`, the `projects` request of `mako:cloud-history`, `withCloudProjects`). Its newest copy is
+older than anything listed, so it rests behind "N more folders" with the other cold projects. One only another
+device's rows head offers its Cloud copies there rather than getting a second heading.
 
 A Windows harness can report its folder in the extended spelling (`\\?\C:\…`). The rail and the listing look its
 worktree up in the plain spelling Mako records worktrees in, so the Thread files under its project, not under the

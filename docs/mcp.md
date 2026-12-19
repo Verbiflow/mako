@@ -91,7 +91,13 @@ Mako's list follows the person's account (`McpListAccount`,
 with when it was last edited, a removal kept as `null` for a month, at most 64
 and 16 KB. Definitions and the names of their values only: a device that lacks a
 value shows the server waiting on it. A project's server follows by its
-repository's key; one of a folder without a GitHub remote stays on its device.
+project's identity (`accountProject`, the one the rail groups by); one of a
+folder without a GitHub remote stays on its device. A project folder of several
+repositories was kept by its path before it had an identity: a server kept so
+reaches the project's Threads still. So does one kept by a repository's own key
+before that repository filed under a project folder (`ProjectIdentities.keys`,
+`accountProjects`): it reaches the Threads in that repository, there and in a
+clone of it on its own, and a server added now is kept by the project's key.
 The signed-in list and its agreement live together under
 `<userRoot>/preferences/<owner>/`. The owner is the same hash of the cloud
 origin and account ID that selects desktop settings. Saved values and OAuth

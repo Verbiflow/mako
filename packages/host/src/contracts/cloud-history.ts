@@ -20,7 +20,10 @@ export function peerReferenceId(source: ListedProjectSource, harness: string) {
 
 /** A window can follow only handles issued by its own search. */
 export type CloudHistoryRequest =
-  | { kind: "find"; surface: "rail" | "search" | "history" | "mention"; folder?: string; term: string; after?: string }
+  /** `folder` finds the copies of its project, from any of its folders; `cloud`, those of a project the rail has no folder for. */
+  | { kind: "find"; surface: "rail" | "search" | "history" | "mention"; folder?: string; cloud?: string; term: string; after?: string }
+  /** The projects whose Cloud copies none of `folders` (the rail's) is a folder of, each for its own heading. */
+  | { kind: "projects"; folders: string[] }
   | { kind: "reference"; id: string; harness: string; native?: { session: string; thread: string } }
   | { kind: "pick"; id: string }
   | { kind: "local"; id: string }
@@ -45,6 +48,18 @@ export interface HistoryRow {
   snippet?: string
 }
 
+/**
+ * A project with Cloud copies of this device's Threads and no folder on the rail: one whose folders here are gone, or
+ * that the rail lists no Thread of. `id` is what a rail `find` names it by (`cloud`).
+ */
+export interface CloudProject {
+  id: string
+  name: string
+  /** The account's key for it (`ProjectKeySchema`), when it has one. */
+  project?: string
+  activity: number
+}
+
 export function historyMatch(row: HistoryRow, term: string) {
   return [row.title, row.project, row.owner, row.harness, row.session, new Date(row.activity).toISOString().slice(0, 10)]
     .some(value => value?.toLowerCase().includes(term))
@@ -58,6 +73,7 @@ export type HistoryLine = { type: "user" | "text"; text: string }
 export type CloudHistoryAnswer =
   | { kind: "reference"; title: string; id?: string }
   | { kind: "list"; rows: HistoryRow[]; partial: boolean; next?: string }
+  | { kind: "projects"; projects: CloudProject[] }
   | { kind: "local"; target: LocalHistoryTarget }
   | { kind: "page"; local?: boolean; lines: HistoryLine[]; version: string; earlier: boolean }
   | { kind: "current" }

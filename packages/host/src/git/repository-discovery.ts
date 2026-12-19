@@ -8,7 +8,15 @@ const excluded = new Set([
   ".git", "node_modules", "vendor", "target", "dist", "build", ".next", ".cache", ".venv", "venv",
   ".turbo", ".gradle", "Pods", "DerivedData", "coverage", "__pycache__", ".pnpm-store", ".terraform", ".tox",
 ])
-export interface RepositoryDiscovery { roots: string[]; limited: boolean }
+export interface RepositoryDiscovery {
+  roots: string[]
+  limited: boolean
+  /**
+   * The folders it read the entries of, in the order it read them: a repository added or removed in one changes that
+   * folder's modification time, so a caller can tell the answer still holds by `stat` alone.
+   */
+  walked: string[]
+}
 
 /** A project folder of more repositories than this reads as a folder of projects. */
 export const MAX_PROJECT_REPOSITORIES = 12
@@ -18,13 +26,14 @@ export const MAX_PROJECT_REPOSITORIES = 12
 export async function discoverRepositories(root: string, options: { maxDirectories?: number; maxEntries?: number; maxDepth?: number; maxRepositories?: number } = {}): Promise<RepositoryDiscovery> {
   // The disk, the home folder and the Chats folder hold other people's and other chats' repositories, never this workspace's.
   const target = resolve(root)
-  if (target === sep || target === resolve(homedir()) || target === chatsRoot()) return { roots: [], limited: false }
+  if (target === sep || target === resolve(homedir()) || target === chatsRoot()) return { roots: [], limited: false, walked: [] }
   const maxDirectories = options.maxDirectories ?? 2000
   const maxEntries = options.maxEntries ?? 20000
   const maxDepth = options.maxDepth ?? 8
   const maxRepositories = options.maxRepositories ?? 48
   const queue = [{ path: root, depth: 0 }]
   const roots: string[] = []
+  const walked: string[] = []
   let entries = 0
   let visited = 0
   let limited = false
@@ -39,15 +48,16 @@ export async function discoverRepositories(root: string, options: { maxDirectori
     }
     try {
       const directory = await opendir(current.path)
+      walked.push(current.path)
       for await (const entry of directory) {
-        if (++entries > maxEntries) return { roots: roots.sort(), limited: true }
+        if (++entries > maxEntries) return { roots: roots.sort(), limited: true, walked }
         if (!entry.isDirectory() || excluded.has(entry.name)) continue
         if (current.depth >= maxDepth || queue.length >= maxDirectories) { limited = true; continue }
         queue.push({ path: join(current.path, entry.name), depth: current.depth + 1 })
       }
     } catch { limited = true }
   }
-  return { roots: roots.sort(), limited }
+  return { roots: roots.sort(), limited, walked }
 }
 
 export type ProjectRepositories = { roots: string[] } | { refusal: string }

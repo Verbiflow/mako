@@ -101,7 +101,7 @@ try {
     reads: (id) => apexes.proseOf(id),
   })
   const secrets = memorySecrets()
-  const list = new McpList(join(root, "mcp-servers.json"), secrets, async () => "github.com/acme/app")
+  const list = new McpList(join(root, "mcp-servers.json"), secrets, async () => ["github.com/acme/app"])
   const threads = new ThreadServers((thread) => join(root, "threads", thread), secrets)
   const proposalDeps: ConfigProposalsDeps = {
     asks: { raise: () => `ask-${randomUUID()}`, settle: () => {} },
