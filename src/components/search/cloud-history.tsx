@@ -69,13 +69,14 @@ export function SavedSessions({ surface, term, folder, loaded }: {
   if (!rail && !rows?.length && !next && !after) return null
   return (
     <div ref={results} data-saved-sessions={surface} className={rail ? "pl-2" : "shrink-0 px-3 py-1"}>
-      <div className="py-1 text-label text-muted-foreground">{rail ? "Older Cloud copies" : "Older Cloud copies from this device"}</div>
+      <div className="py-1 text-label text-muted-foreground">Older Cloud copies</div>
       {rows?.map(row => (
         <button type="button" key={row.session} title={description(row)} data-saved-session
           className="flex h-7 w-full items-center gap-2 px-1 text-left text-ui hover:bg-fill-hover"
           onClick={() => search.saved(row, surface, folder)}>
           <span className="min-w-0 flex-1 truncate">{heading(row)}</span>
-          <span className="max-w-1/2 truncate text-label text-muted-foreground">{rail ? formatRelative(row.activity) : description(row)}</span>
+          {/* Another device's Thread found by its words says where they matched; its details stay in the title. */}
+          <span className="max-w-1/2 truncate text-label text-muted-foreground">{rail ? formatRelative(row.activity) : row.snippet ? `${row.owner} · ${row.snippet}` : description(row)}</span>
         </button>
       ))}
       {rail && !rows?.length ? <button type="button" className={railLink} onClick={() => search.history(folder)}>Browse Cloud history</button> : null}

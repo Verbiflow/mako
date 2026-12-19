@@ -355,3 +355,54 @@ test("a local Fin needs its exact published parent through the end of a read", a
   assert.ok(calls.every(query => query.session === root.session || query.session === child.session))
   assert.deepEqual(await ask(find), { kind: "list", rows: [], partial: false })
 })
+
+test("another device's older Thread is found by its words, opened and mentioned from the account with that device off", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "history-words-"))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const { host, cloud, ask, active } = desk(new HistoryIndex(directory))
+  active.rows = []
+  const recentThread = randomUUID()
+  const asked: string[] = []
+  // The account's index: the owner's 31-day-old Thread, one of its newer ones still in the list, and one of this desk's.
+  cloud.threadIndexPage = async query => {
+    asked.push(query.text ?? "")
+    assert.equal(query.account, account)
+    const row = (thread: string, at: number, owner: string, session: string) => ({ thread, device: owner, harness: root.harness, created: at,
+      activity: at, state: "cold" as const, title: "Ledger cleanup", snippet: "…moved the ledger to the new store…",
+      sessions: [{ session, conversation: root.conversation, harness: root.harness, nativeId: root.nativeId, generation: 1, kind: "journal" as const }] })
+    return { rows: [row(recentThread, Date.now(), device, randomUUID()), row(root.thread, root.activity, device, root.session), row(randomUUID(), root.activity, reader, randomUUID())] }
+  }
+  const search = { kind: "find", surface: "search", term: "ledger" } as const
+  const found = await ask(search)
+  assert.equal(found.kind, "list")
+  assert.deepEqual(asked, ["ledger"])
+  assert.deepEqual(found.rows.map(row => [row.session, row.owner, row.title, row.snippet]), [[root.session, "Owner", "Ledger cleanup", "…moved the ledger to the new store…"]],
+    "only another device's Thread older than the list, with its saved copy")
+  assert.ok(!JSON.stringify(found).includes(root.nativeId))
+  const open = await ask({ kind: "pick", id: found.rows[0]!.id })
+  assert.equal(open.kind, "page")
+  assert.deepEqual(open.lines, [{ type: "text", text: root.session }], "read from the account's copy, newest first")
+  assert.equal(open.local, undefined, "another device's Thread is never opened as a local one")
+  const earlier = await ask({ kind: "earlier", id: found.rows[0]!.id, cursor: open.version })
+  assert.equal(earlier.kind, "page")
+  assert.equal((await ask({ kind: "local", id: found.rows[0]!.id })).kind, "changed")
+
+  // A mention carries an exact reference, read again from the account for each use; a forged or stale one reads nothing.
+  const mentioned = await ask({ ...search, surface: "mention" })
+  assert.equal(mentioned.kind, "list")
+  const mention = mentioned.rows[0]!.mention!
+  assert.match(mention, /^saved-v1:/)
+  assert.deepEqual(await ask({ kind: "reference", id: mention, harness: root.harness }), { kind: "reference", title: project })
+  const read = await host.reference(mention, root.harness)
+  assert.deepEqual(read?.lines, open.lines)
+  assert.equal(await host.reference(mention, "other"), undefined)
+  assert.equal(await host.reference(`saved-v1:${root.session}:${"0".repeat(64)}`, root.harness), undefined, "a forged reference reads nothing")
+  active.items = [{ ...root, generation: 2 }]
+  assert.equal(await host.reference(mention, root.harness), undefined, "nor does one whose saved copy changed placement")
+  active.items = [root]
+  // Gone from the account's list of devices, its Threads aren't offered.
+  cloud.devices = async () => ({ devices: [], current: reader })
+  const gone = await ask(search)
+  assert.equal(gone.kind, "list")
+  assert.deepEqual(gone.rows, [])
+})
