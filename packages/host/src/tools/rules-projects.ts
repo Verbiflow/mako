@@ -93,9 +93,7 @@ export class RulesProjects {
       return undefined
     }
     if (members.length < FEWEST) return undefined
-    const held = known?.endsWith("/..") ? known.slice(0, -"/..".length) : undefined
-    const anchor = held && members.includes(held) ? held : members.sort()[0]!
-    return `${anchor}/..`
+    return projectFolderKey(members, known)
   }
 
   async #remote(config: string): Promise<string | undefined> {
@@ -108,6 +106,22 @@ export class RulesProjects {
     this.#remotes.set(config, { mtime, url })
     return url
   }
+}
+
+/**
+ * A project folder's key, from the repositories it holds (each `projectKey(url, "")`) and the key it had: the one place
+ * its identity is made, with `isProjectFolderKey` the one place it's read, so a shared project identity can take
+ * their place alone. `<repository>/..`, named by the least repository, kept while that one is still a member.
+ */
+export function projectFolderKey(members: readonly ProjectKey[], known?: ProjectKey | null): ProjectKey {
+  const held = known && isProjectFolderKey(known) ? known.slice(0, -"/..".length) : undefined
+  const anchor = held && members.includes(held) ? held : [...members].sort()[0]!
+  return `${anchor}/..`
+}
+
+/** Whether `project` names a project folder of several repositories (`projectFolderKey`) rather than one repository. */
+export function isProjectFolderKey(project: ProjectKey): boolean {
+  return project.endsWith("/..")
 }
 
 /** The checkout `folder` is in, found by its `.git` (a folder, or a linked worktree's file naming one), or undefined. */

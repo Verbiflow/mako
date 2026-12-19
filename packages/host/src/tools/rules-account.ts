@@ -11,7 +11,7 @@ import { publishFile } from "../base/published-files.js"
 import { sameFolder } from "../base/real-folders.js"
 import { MemorySchema, memoryProvenance, type Memory } from "../contracts/memory.js"
 import { projectPathKey } from "../contracts/worktree-paths.js"
-import type { RulesProjectOf } from "./rules-projects.js"
+import { isProjectFolderKey, type RulesProjectOf } from "./rules-projects.js"
 
 /**
  * The person's rules and the lessons agents saved follow their account (`@mako/protocol/account-rules`), as their
@@ -222,7 +222,7 @@ export class RulesAccount {
     const scope = this.#deps.scope?.()
     if (!scope) return
     const project = ProjectKeySchema.safeParse(await this.#deps.projectOf(folder)).data
-    if (!project || isProjectFolder(project) || !this.#current(scope)) return
+    if (!project || isProjectFolderKey(project) || !this.#current(scope)) return
     const key = trustKey(harness, project)
     this.#deps.rules.change((file) => {
       if (file.trusted?.includes(key)) return false
@@ -505,7 +505,7 @@ export class RulesAccount {
     if (!read) return trusted
     for (const [project, folders] of homes) {
       // Trusting a project folder isn't trusting any one repository in it.
-      if (isProjectFolder(project)) continue
+      if (isProjectFolderKey(project)) continue
       for (const harness of folders.flatMap((folder) => read(folder))) {
         const key = trustKey(harness, project)
         if (!this.#deps.scope || file.trusted?.includes(key)) trusted.set(key, true)
@@ -553,11 +553,6 @@ export class RulesAccount {
   async #keep(path: string, state: State): Promise<void> {
     await publishFile(path, JSON.stringify(state), { mode: 0o600, dirMode: 0o700 })
   }
-}
-
-/** A project folder of several repositories, named by one of them (`RulesProjects`). */
-function isProjectFolder(project: ProjectKey): boolean {
-  return project.endsWith("/..")
 }
 
 /** The projects here that `rules` name: a layer's or a lesson's own, and each one a repository's trust is for. */
