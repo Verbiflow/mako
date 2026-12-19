@@ -1,22 +1,7 @@
-import { dirname, relative, sep } from "node:path"
-import { projectKey } from "@mako/protocol/account-rules"
 import { HISTORY_WRITE_ROWS, ArchiveSessionSchema, type ArchiveSession } from "@mako/protocol/session-history"
 import type { ReportedSession } from "@mako/protocol/thread-listing"
-import { locateCheckout } from "../base/checkout-location.js"
 import type { CloudAccount, HistoryIndex } from "../usage/index.js"
-import type { CheckoutRepositories } from "./listed-repositories.js"
 import { SWEEP_MS, type ArchiveSource } from "./session-report.js"
-
-/** Read the same repository key as the caller, including the folder inside a monorepo. */
-export async function historyProject(repositories: Pick<CheckoutRepositories, "read">, folder: string) {
-  const repository = await repositories.read(folder)
-  if (!repository) return
-  const checkout = await locateCheckout(folder)
-  if (!checkout) return
-  const prefix = relative(checkout.linked?.path ?? dirname(checkout.gitDir), folder)
-  if (prefix.startsWith("..")) return
-  return projectKey(repository.url, prefix.split(sep).join("/"))
-}
 
 type Owner = Pick<CloudAccount, "accountId" | "sessionEnrollment" | "deviceId" | "historyHeads" | "publishHistory">
 type Inventory = Map<string, ArchiveSession>
