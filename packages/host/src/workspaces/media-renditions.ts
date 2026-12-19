@@ -1,6 +1,5 @@
 import { fileSha256 } from "../base/file-hash.js"
 import { heavy } from "../base/heavy-packages.js"
-import { videoPoster, videoPosterHelper } from "@mako/control-runtime/desktop"
 import { createHash } from "node:crypto"
 import { mkdir, readdir, rename, rm, stat } from "node:fs/promises"
 import { join } from "node:path"
@@ -30,13 +29,16 @@ const HASHED_BELOW = 64 * 1024 * 1024
 /** Pictures whose hash is remembered by which file they are, so a rendition asked for again reads none of it. */
 const HASHES_KEPT = 512
 
+/** The video helper's poster code, loaded at the first video a listing or a preview reads, not with every host's start. */
+const posterCode = () => import("@mako/control-runtime/video-poster")
+
 /**
  * What takes a video's poster: Mako's video helper (`mako-video`), by its whole path, where it is installed and has a
  * poster mode (a Mac, Linux). Never an FFmpeg: nothing here looks for one. With none, the desktop app and a browser
  * draw a video's own frame.
  */
 export async function posterHelper(): Promise<string | undefined> {
-  return videoPosterHelper()
+  return (await posterCode()).videoPosterHelper()
 }
 
 /** Whether a video read here gets a poster (`posterUrl`): only where the helper is there to take its frame. */
@@ -126,7 +128,7 @@ export class MediaRenditions {
     await this.turn()
     const partial = `${target}.${process.pid}.partial`
     try {
-      const made = executable ? await videoPoster(executable, path, partial, SIDE.poster, RENDER_TIMEOUT_MS) : await picture(path, partial, SIDE[kind])
+      const made = executable ? await (await posterCode()).videoPoster(executable, path, partial, SIDE.poster, RENDER_TIMEOUT_MS) : await picture(path, partial, SIDE[kind])
       if (!made || !(await stat(partial).then((info) => info.size > 0, () => false))) return null
       await rename(partial, target)
       void this.prune()

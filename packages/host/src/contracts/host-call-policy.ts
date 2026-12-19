@@ -457,6 +457,8 @@ const replays = [
   "mako:preferences-file",
   /** Replaces the same retirement settings; never removes a checkout in this call. */
   "mako:worktree-retention-set",
+  /** `restoreRetired`: makes the worktree once; a repeat finds it there and answers with nothing to do. */
+  "mako:worktree-bring-back",
   /** Replaces the same scratch settings; preview does not remove anything. */
   "mako:snapshot-budget-set",
   "mako:thread-scratch-set",
