@@ -10,6 +10,7 @@ import { memorySecrets } from "@mako/host/base/secrets"
 import { PREFERENCE_SCHEMAS, type AccountMcpList } from "@mako/host/contracts/preferences"
 import { McpList } from "@mako/host/tools/mcp-list"
 import { McpListAccount } from "@mako/host/tools/mcp-list-account"
+import { SyncAreas } from "@mako/host/base/sync-areas"
 
 /**
  * Mako's own MCP list follows the account (`mcp.list`, `tools/mcp-list-account.ts`): a server added, changed or removed
@@ -18,6 +19,8 @@ import { McpListAccount } from "@mako/host/tools/mcp-list-account"
  * removal kept for a month, then forgotten. Two devices' lists in scratch files, one account preference between them.
  */
 const root = await mkdtemp(join(tmpdir(), "mako-mcp-list-account-"))
+const areas = new SyncAreas()
+const keeping = areas.follow()
 try {
   let account: AccountMcpList = {}
   let now = 1_000_000
@@ -95,9 +98,14 @@ try {
   assert.equal(account.linear, undefined, "a month-old removal is forgotten")
   assert.ok(JSON.parse(await readFile(join(root, "laptop", "mcp-list-account.json"), "utf8")).servers.notes, "what they agreed on is kept")
   console.log("ok  removals are forgotten after a month, and looks don't overlap")
+  const mcp = areas.readings().areas.find((area) => area.area === "mcp-sync")
+  assert.equal(mcp?.label, "Your MCP servers")
+  assert.ok(mcp?.lastOkAt, "each look says where the list stands in Settings › Diagnostics")
+  console.log("ok  each MCP list look reports to the sync areas")
   await checkOwnership(root)
   await checkMove(root)
 } finally {
+  keeping()
   await rm(root, { recursive: true, force: true })
 }
 

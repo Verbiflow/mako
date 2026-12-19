@@ -1,9 +1,10 @@
-import { createHash, randomUUID } from "node:crypto"
+import { createHash } from "node:crypto"
 import { lstat, mkdir, readFile, rename, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
-import { hostLog, hostWarn } from "../base/host-log.js"
+import { hostWarn } from "../base/host-log.js"
+import { syncArea } from "../base/sync-areas.js"
 import { publishFile } from "../base/published-files.js"
 import type { AccountSkill, AccountSkillList } from "../contracts/account-skills.js"
 import type { SkillRecord, SkillRegistrySnapshot, SkillSyncTarget } from "../contracts/mcp-skills-integrations.js"
@@ -62,9 +63,14 @@ const SeenSchema = z.lazy(() => z.object({
 }))
 type Seen = { names: Set<string>; spread: Set<string>; held: Set<string> | undefined }
 
-/** What one look did, logged as one line (`skills look`) under its own ID. */
+/** Where following the account's skills stands, in Settings › Diagnostics and as one `skills-sync look` line a look. */
+const skillsSync = syncArea("skills-sync", "Your skills")
+
+/** Why a look stopped short, as a slug that's the same every time (`docs/tracing.md`). */
+type Stop = { outcome: "skipped" | "held"; reason: string }
+
+/** What one look did: its line's counts, and the skills it named. */
 interface Outcome {
-  look: string
   why: string
   uploaded: string[]
   written: string[]
@@ -98,21 +104,20 @@ export class SkillAccount {
    * `~/.agents/skills` copied where it isn't read. Names what it wrote from the account.
    */
   async follow(snapshot: SkillRegistrySnapshot, why = "poll"): Promise<string[]> {
-    const outcome: Outcome = { look: randomUUID().slice(0, 8), why, uploaded: [], written: [], removed: [], stays: [], account: 0 }
-    let skipped: string | undefined
+    const pass = skillsSync.op("look")
+    const outcome: Outcome = { why, uploaded: [], written: [], removed: [], stays: [], account: 0 }
+    const list = (names: string[]) => names.join(",").slice(0, 200) || "none"
+    const fields = () => ({ why, account: outcome.account, uploaded: list(outcome.uploaded), written: list(outcome.written), removed: list(outcome.removed), stays: list(outcome.stays) })
     try {
-      skipped = await this.#follow(snapshot, outcome)
+      const stop = await this.#follow(snapshot, outcome)
+      pass.end({ ...(stop ?? { outcome: "ok" }), fields: fields() })
     } catch (error) {
-      skipped = `failed: ${errorMessage({ error }).slice(0, 200)}`
+      pass.end({ outcome: "failed", reason: "look-failed", failure: { error }, fields: fields() })
     }
-    const list = (names: string[]) => names.join(",").slice(0, 400) || "none"
-    const fields = { look: outcome.look, why, account: outcome.account, uploaded: list(outcome.uploaded), written: list(outcome.written), removed: list(outcome.removed), stays: list(outcome.stays), ...(skipped && { skipped }) }
-    if (skipped?.startsWith("failed")) hostWarn("tools", "skills look", fields)
-    else hostLog("tools", "skills look", fields)
     return outcome.written
   }
 
-  async #follow(snapshot: SkillRegistrySnapshot, outcome: Outcome): Promise<string | undefined> {
+  async #follow(snapshot: SkillRegistrySnapshot, outcome: Outcome): Promise<Stop | undefined> {
     const named = new Set(snapshot.skills.map((skill) => skill.name))
     const owner = this.#deps.owner?.()
     const seen = await this.#seen(owner)
@@ -124,7 +129,8 @@ export class SkillAccount {
       const result = await this.#account(snapshot, account, named, seen, outcome)
       if (!result) {
         outcome.uploaded = []
-        return "another device wrote the account's list first; the next look reads it again"
+        // Another device wrote the account's list first: the next look reads it again.
+        return { outcome: "skipped", reason: "list-changed" }
       }
       outcome.written = result.written
       if (outcome.written.length) await this.#spread(await this.#deps.discover(), [...outcome.written, ...fresh])
@@ -135,7 +141,7 @@ export class SkillAccount {
     if (fresh.length) await this.#spread(snapshot, fresh)
     // Without an account what was agreed stays as it was, so what this device has goes up once one is followed.
     await this.#keep({ names: [...seen.names], spread: here, held: seen.held && [...seen.held], owner: seen.held && owner })
-    return "no account to follow"
+    return { outcome: "held", reason: "no-account" }
   }
 
   /**

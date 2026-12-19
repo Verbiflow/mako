@@ -87,7 +87,7 @@ try {
   const failing = harness(home, locked)
   held = list
   const first = await retireLegacyMcpServers({ read: () => held, clear: async () => ((held = undefined), true), authoring: failing.authoring, home, file: join(home, "late.json"), oldFile })
-  assert.ok(first.kept.some((each) => each.includes("the file is locked")) && existsSync(join(home, "late.json")))
+  assert.ok(first.kept.includes("notes@codex (not removed)") && existsSync(join(home, "late.json")))
   locked.now = false
   const second = await retireLegacyMcpServers({ read: () => held, clear: async () => true, authoring: failing.authoring, home, file: join(home, "late.json"), oldFile })
   assert.deepEqual(second.removed, ["notes@codex", "canvas@codex"], "the next run removes them from the copy it kept")

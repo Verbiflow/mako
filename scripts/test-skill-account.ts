@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { SyncAreas } from "@mako/host/base/sync-areas"
 import { SkillAccount, type SkillAccountStore } from "@mako/host/tools/skill-account"
 import type { AccountSkill, AccountSkillList } from "@mako/host/contracts/account-skills"
 import type { SkillRecord, SkillRegistrySnapshot, SkillSyncTarget } from "@mako/host/contracts/mcp-skills-integrations"
@@ -13,6 +14,8 @@ import type { SkillRecord, SkillRegistrySnapshot, SkillSyncTarget } from "@mako/
  * for the account and for Settings' sync.
  */
 const root = await mkdtemp(join(tmpdir(), "mako-skill-account-"))
+const areas = new SyncAreas()
+const keeping = areas.follow()
 try {
   let list: AccountSkillList = { skills: [], revision: 0 }
   const files = new Map<string, Uint8Array>()
@@ -142,6 +145,12 @@ try {
   assert.deepEqual((await store.list())?.skills.map((skill) => skill.name), ["fifth-skill"], "another account's list gets this device's skills too")
   assert.ok(switching.stale(list.revision + 1) && !switching.stale(list.revision), "an event at the revision just read or written needs no look")
   console.log("ok  following another account sends this device's skills to it")
+
+  const skills = areas.readings().areas.find((area) => area.area === "skills-sync")
+  assert.equal(skills?.label, "Your skills")
+  assert.ok(skills?.lastOkAt, "each look says where the skills stand in Settings › Diagnostics")
+  console.log("ok  each skills look reports to the sync areas")
 } finally {
+  keeping()
   await rm(root, { recursive: true, force: true })
 }

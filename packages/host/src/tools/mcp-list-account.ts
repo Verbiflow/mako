@@ -2,8 +2,8 @@ import { readFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
-import { hostLog } from "../base/host-log.js"
 import { publishFile } from "../base/published-files.js"
+import { syncArea } from "../base/sync-areas.js"
 import type { McpListServer } from "../contracts/mcp-skills-integrations.js"
 import type { AccountMcpList } from "../contracts/preferences.js"
 import { PREFERENCE_VALUE_BYTES } from "@mako/protocol/preferences"
@@ -52,11 +52,15 @@ export function followedServers(list: AccountMcpList | undefined, home?: string)
 }
 
 type Changes = { here: string[]; account: string[] }
-type Look = { changes: Changes; complete: boolean }
+/** One look: what it changed, whether both ends now agree, and, when they don't, why as a slug (`docs/tracing.md`). */
+type Look = { changes: Changes; complete: boolean; reason?: string }
 
-function incomplete(): Look {
-  return { changes: { here: [], account: [] }, complete: false }
+function incomplete(reason: string): Look {
+  return { changes: { here: [], account: [] }, complete: false, reason }
 }
+
+/** Where following the account's MCP list stands, in Settings › Diagnostics and as one `mcp-sync look` line a look. */
+const mcpSync = syncArea("mcp-sync", "Your MCP servers")
 
 export class McpListAccount {
   readonly #deps: McpListAccountDeps
@@ -104,14 +108,31 @@ export class McpListAccount {
   }
 
   #follow(): Promise<Look> {
-    this.#following ??= this.#look().finally(() => (this.#following = undefined))
+    this.#following ??= this.#traced().finally(() => (this.#following = undefined))
     return this.#following
+  }
+
+  async #traced(): Promise<Look> {
+    const pass = mcpSync.op("look")
+    try {
+      const look = await this.#look()
+      const fields = { here: look.changes.here.length, account: look.changes.account.length }
+      // A look that met a change mid-way, or an account not read yet, tries again at the next; one whose edits didn't land failed.
+      if (look.complete) pass.end({ outcome: "ok", fields })
+      else pass.end({ outcome: look.reason === "list-changed" || look.reason === "no-account" ? "skipped" : "failed", reason: look.reason ?? "incomplete", fields })
+      return look
+    } catch (error) {
+      // Only the reason: a storage or validation error may hold a server's definition.
+      pass.end({ outcome: "failed", reason: "look-failed" })
+      throw error
+    }
   }
 
   async #look(): Promise<Look> {
     const account = this.#deps.read()
-    if (!account) return incomplete()
+    if (!account) return incomplete("no-account")
     let complete = true
+    let reason: string | undefined
     const home = this.#deps.home
     const servers = await this.#deps.list.servers()
     const local = new Map(servers.filter((server) => follows(server, home)).map((server) => [server.name, server]))
@@ -120,7 +141,7 @@ export class McpListAccount {
     const theirsOnly = new Set(Object.entries(account).flatMap(([name, entry]) => (entry.server && !follows(entry.server, home) ? [name] : [])))
     const agreed = await this.#agreed()
     const current = () => isDeepStrictEqual(account, this.#deps.read())
-    if (!current()) return incomplete()
+    if (!current()) return incomplete("list-changed")
     const next: AccountMcpList = { ...account }
     const now = Math.max(this.#deps.now?.() ?? Date.now(), ...Object.values(account).map((entry) => entry.at + 1))
     let changedHere: string[] = []
@@ -130,7 +151,10 @@ export class McpListAccount {
       // A folder-only entry with the same name never becomes an account edit or a replacement target.
       if (privateNames.has(name)) {
         settled[name] = agreed[name] ?? null
-        if (account[name]?.server && !theirsOnly.has(name)) complete = false
+        if (account[name]?.server && !theirsOnly.has(name)) {
+          complete = false
+          reason ??= "name-taken-here"
+        }
         continue
       }
       if (theirsOnly.has(name) && !local.has(name)) {
@@ -154,7 +178,7 @@ export class McpListAccount {
         continue
       }
       // Changed in the account (or on both sides, where the account's stands): this list takes it.
-      if (!current()) return incomplete()
+      if (!current()) return incomplete("list-changed")
       // The person's queued edit may have run since the look began.
       const guard = (latest: readonly McpListServer[]) => {
         if (!current() || (serverFingerprint(latest.find((entry) => entry.name === name)) ?? null) !== mineAt)
@@ -167,7 +191,7 @@ export class McpListAccount {
         settled[name] = theirsAt
       } catch {
         complete = false
-        hostLog("tools", "a server from the account couldn’t be applied to Mako’s list")
+        reason ??= "apply-failed"
         settled[name] = last
       }
     }
@@ -177,6 +201,7 @@ export class McpListAccount {
       changedHere = changedHere.filter((name) => {
         if ((serverFingerprint(applied.get(name)) ?? null) === settled[name]) return true
         complete = false
+        reason ??= "apply-unseen"
         settled[name] = agreed[name] ?? null
         return false
       })
@@ -192,16 +217,16 @@ export class McpListAccount {
       const trimmed: AccountMcpList = Object.fromEntries([...required, ...removals].slice(0, KEPT))
       const fits = required.length <= KEPT && Buffer.byteLength(JSON.stringify(trimmed)) <= PREFERENCE_VALUE_BYTES
       if (!fits || !current() || await this.#deps.write(trimmed) === false) {
+        // Edits here stay pending for the next look.
         complete = false
-        hostLog("tools", "Mako couldn’t confirm the MCP list update. Local edits remain pending.")
+        reason ??= "write-unconfirmed"
         for (const name of changedThere) settled[name] = agreed[name] ?? null
         changedThere.length = 0
       }
     }
-    if (!this.#deps.read()) return incomplete()
+    if (!this.#deps.read()) return incomplete("no-account")
     if (!isDeepStrictEqual(agreed, settled)) await publishFile(this.#deps.file, JSON.stringify({ version: 1, servers: settled }), { mode: 0o600, dirMode: 0o700 })
-    if (changedHere.length || changedThere.length) hostLog("tools", "Mako's MCP list follows the account", { here: changedHere.length, account: changedThere.length })
-    return { changes: { here: changedHere, account: changedThere }, complete }
+    return { changes: { here: changedHere, account: changedThere }, complete, ...(reason && { reason }) }
   }
 
   async #agreed(): Promise<Record<string, string | null>> {

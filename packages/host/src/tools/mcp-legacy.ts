@@ -1,8 +1,7 @@
 import { existsSync } from "node:fs"
 import { readFile, rm } from "node:fs/promises"
 import { z } from "zod"
-import { errorMessage } from "../base/error-message.js"
-import { hostLog, hostWarn } from "../base/host-log.js"
+import { logOutcome } from "../base/host-log.js"
 import { publishFile } from "../base/published-files.js"
 import type { AuthoringEntry } from "../contracts/native-authoring.js"
 import { PREFERENCE_SCHEMAS, type AccountMcpServer } from "../contracts/preferences.js"
@@ -67,7 +66,7 @@ export async function retireLegacyMcpServers(deps: LegacyMcpDeps): Promise<Legac
     if (foreign.includes(server) || (elsewhere && loopback(server.url))) removable.set(server.name, server)
     else if (deviceLocal(server, deps.home)) outcome.kept.push(`${server.name} (may be this device's own)`)
   }
-  let failed = false
+  let failure: unknown
   for (let pass = 0; pass < 32 && removable.size; pass++) {
     const found = await nextCopy(deps, removable)
     if (!found) break
@@ -78,18 +77,18 @@ export async function retireLegacyMcpServers(deps: LegacyMcpDeps): Promise<Legac
       await deps.authoring.apply(deps.home, target, plan.change, plan.revision)
       outcome.removed.push(`${found.entry.name}@${found.view.provider}`)
     } catch (error) {
-      failed = true
-      outcome.kept.push(`${found.entry.name}@${found.view.provider} (${errorMessage({ error }).slice(0, 120)})`)
+      failure ??= error
+      outcome.kept.push(`${found.entry.name}@${found.view.provider} (not removed)`)
       removable.delete(found.entry.name)
     }
   }
-  if (!failed) {
+  if (failure === undefined) {
     await rm(deps.file, { force: true })
     await rm(deps.oldFile, { force: true })
   }
-  const fields = { cleared: outcome.cleared, removed: outcome.removed.join(",") || "none", kept: outcome.kept.join(",") || "none" }
-  if (failed) hostWarn("tools", "the account's older MCP list was retired", fields)
-  else hostLog("tools", "the account's older MCP list was retired", fields)
+  const fields = { cleared: outcome.cleared, removed: outcome.removed.join(",") || "none", kept: outcome.kept.join(",").slice(0, 400) || "none" }
+  if (failure === undefined) logOutcome({ area: "mcp-sync", op: "retire older list", outcome: "ok", fields })
+  else logOutcome({ area: "mcp-sync", op: "retire older list", outcome: "failed", reason: "remove-failed", fields, failure: { error: failure } })
   return outcome
 }
 

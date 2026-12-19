@@ -132,8 +132,10 @@ job that does nothing once it's done): keeps a copy of the list as it last heard
 user-scope files, through their authoring path (which keeps each file as it was in Mako's backups), the copies that
 can't run there: one whose command is outside its home and missing, and, where that proves the list came from another
 device, one at the device's own address with the same definition. A copy that may be the device's own stays. The copy
-of the list and the older builds' `mcp-account.json` go once nothing is left to remove. It logs one line,
-`tools the account's older MCP list was retired`, with what it removed and kept and why.
+of the list and the older builds' `mcp-account.json` go once nothing is left to remove. It logs one
+`mcp-sync retire older list` line with what it removed and kept. Each look of the list is the `mcp-sync` area's
+`look` line (`docs/tracing.md`), in Settings › Diagnostics too; a failed one names its reason, never the error's text,
+which may hold a definition.
 See `test-mcp-list-account.ts` and `test-mcp-legacy.ts`.
 
 A cloud machine serves the account's list read-only (`McpList.followed`,

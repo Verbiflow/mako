@@ -63,8 +63,9 @@ now was removed by another device and isn't put back), and the account it agreed
 2026-12-18 one set stood for both "had here" and "in the account", so a skill a device had seen but never got into the
 account (a look that failed, another account's list) was never sent; a journal without `held`, or kept for another
 account, sends every skill the account lacks once. A look runs when the account says its list changed
-(`skills-changed`), when its link opens, after the `skill` tool writes one, and every ten minutes, and logs one line,
-`tools skills look`, with its ID, why it ran, and what it uploaded, wrote, removed and kept here with why.
+(`skills-changed`), when its link opens, after the `skill` tool writes one, and every ten minutes. It reports as the
+`skills-sync` area (`docs/tracing.md`): one `skills-sync look` line with why it ran and the skills it uploaded, wrote,
+removed and kept here, and Settings › Diagnostics shows when it last worked and why it fails.
 
 **Every harness gets them.** Codex, Cursor, OpenCode, Grok and Devin read `~/.agents/skills` and
 `<repo>/.agents/skills` themselves (`readsUniversalRoot: true`). For the other two:
@@ -268,10 +269,11 @@ only ever followed one account takes into the account's copy, once (`adopted` in
 layer the older file holds that the copy lacks, unless the account settled it (kept or removed) in either journal. On
 a device that followed more than one account the older file names no owner, so it stays where it is.
 
-**Tracing.** Each look logs one line, `apexes rules look`, with its own ID (`look`), what started it (`why`: `event`,
-`edit`, `linked`, `poll`), how many entries it sent and took, edits it left for the next look (`deferred`), lessons it
-took in from the older file (`adopted`), the folders it read and those that stay on this device (`local`), and, when it
-stopped short, `skipped` with why. A failure is a warning.
+**Tracing.** Rules report as the `rules-sync` area (`docs/tracing.md`). Each look writes one `rules-sync look` line:
+what started it (`why`: `event`, `edit`, `linked`, `poll`), how many entries it sent and took, lessons it took in from
+the older file (`adopted`), the folders it read and those that stay on this device (`local`), edits it left for the
+next look as `pending`, and, when it stopped short, its `outcome` and `reason` (`account-changed`, `folder-changed`,
+`account-unreachable`, `signed-out`). Settings › Diagnostics shows the same.
 
 **Cloud changes that need the person's yes before production:** rules and memories leaving the Mac for the account,
 and a machine reading them.
