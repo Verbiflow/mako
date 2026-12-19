@@ -123,22 +123,6 @@ offline desktop then reads back every entry. Native page contents and link
 latency are synthetic. `loads` counts native page fetches, `proofs` counts
 covered requests over prior requests and `ms` measures real test time.
 
-## A newest page that reaches the native base
-
-```sh
-TSX_TSCONFIG_PATH="$PWD/tsconfig.scripts.json" node --import tsx --test --test-reporter=spec --test-name-pattern='native base' scripts/test-peer-history-progress.ts
-```
-
-The Thread has 43 covered blocks and 30 visible live blocks over a 400-entry
-base, so the newest page holds 30 live and 50 native entries. Each case changes
-the head five times and counts `earlierReads` against `olderPages`, the pages
-below the first head. `tail` streams into the last block, `append` adds blocks
-that push base rows below the head, and `backfill` uses a 4,000-entry base so
-every head lands while older pages are still loading (`midway`). Each must read
-every older page once. `base edit` replaces the base under the third head and
-must start over exactly once. Every case compares the saved pages with the
-owner's display after each head.
-
 ## Checking a full copy across an upgrade
 
 For a short offline replay, use this command with the workspace packages built.

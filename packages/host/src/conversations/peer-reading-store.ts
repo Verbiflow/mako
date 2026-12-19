@@ -89,8 +89,6 @@ export interface SavedPrefix {
   pages: number
   headBytes: number
   displaced?: number
-  /** Where the saved head itself ends below. Only the window that saved it knows. */
-  cursor?: { blocks: number; base: number }
 }
 
 interface SavedPage {
@@ -542,55 +540,6 @@ export class PeerReadingStore {
     return used + share + 2 * PAGE_BYTES < FILE_BYTES / 2
   }
 
-  // The held head and the new one both reach into the native base, so every
-  // older saved row is a resident base row the owner has just proved unchanged.
-  // Replace the head. Rows it gave up move below it, joining the next page when
-  // they fit. Undefined starts a new generation; false lost a race to a writer.
-  #overBase(id: string, row: PeerReadingRow, held: Head, cursor: { blocks: number; base: number }, version: number,
-    size: number, first: string, body: string, moved: number, now: number) {
-    const head = Stored.parse(this.#db.prepare("SELECT tail,body FROM page_bodies WHERE id=? ORDER BY tail LIMIT 1").get(id))
-    if (!head) return
-    const old = Entries.parse(JSON.parse(head.body))
-    // The saved rows below the head must end exactly where the old head began.
-    if (moved < 0 || moved > old.length || held.base + held.total - old.length !== cursor.base) return
-    const origin = head.tail + old.length - moved - size
-    const below = head.tail + old.length - moved
-    let rows = moved ? JSON.stringify(old.slice(0, moved)) : undefined
-    let joined: number | undefined
-    let bytes = held.bytes - Buffer.byteLength(head.body) + Buffer.byteLength(body) + (rows ? Buffer.byteLength(rows) : 0)
-    let pages = held.pages + Number(!!rows)
-    if (rows) {
-      const second = Stored.parse(this.#db.prepare("SELECT tail,body FROM page_bodies WHERE id=? AND tail=?").get(id, head.tail + old.length))
-      const next = second && Entries.parse(JSON.parse(second.body))
-      const combined = next && next.length + moved <= PAGE_ITEMS ? JSON.stringify([...next, ...old.slice(0, moved)]) : undefined
-      if (second && combined && Buffer.byteLength(combined) <= PAGE_BYTES) {
-        bytes += Buffer.byteLength(combined) - Buffer.byteLength(second.body) - Buffer.byteLength(rows)
-        rows = combined
-        joined = second.tail
-        pages--
-      }
-    }
-    if (!this.room(true, { ...held, bytes, pages, reclaiming: 0 })) return
-    const total = held.total - old.length + size + moved
-    const stamp = randomUUID()
-    const ok = this.#write(() => {
-      const updated = this.#db.prepare(`UPDATE copies SET stamp=?, at=?, activity=?, first=?, revision=?, version=?, bytes=?, pages=?, total=?
-        WHERE id=? AND stamp=? AND pages=? AND retired=0
-        AND NOT EXISTS (SELECT 1 FROM access.pending WHERE id=?) AND NOT EXISTS (SELECT 1 FROM refusals WHERE id=?)`)
-        .run(stamp, now, row.activity, first, readingRevision(row), version, bytes, pages, total, id, held.stamp, held.pages, id, id)
-      if (!updated.changes) return false
-      this.#db.prepare("DELETE FROM outputs WHERE id=? OR producer=?").run(id, id)
-      this.#db.prepare("DELETE FROM page_bodies WHERE id=? AND tail IN (?,?)").run(id, head.tail, joined ?? head.tail)
-      this.#db.prepare("INSERT INTO page_bodies VALUES(?,?,?)").run(id, origin, body)
-      if (rows) this.#db.prepare("INSERT INTO page_bodies VALUES(?,?,?)").run(id, below, rows)
-      return true
-    })
-    if (!ok) return false
-    this.#receipts.delete(row.device)
-    this.#floor = 0
-    return { stamp, pages, total }
-  }
-
   // Read just the old head and, when it fits, the adjacent short page. The
   // owner has proved every displaced entry immutable at this new revision.
   #shift(id: string, held: Head, count: number, bytes: number, clipping: boolean, native?: NativeTail) {
@@ -753,26 +702,6 @@ export class PeerReadingStore {
         }
         return { stamp, pages, headBytes: bytes, native: shift ? shift.native : native, reclaim: clip ? true : undefined,
           next: bounded || complete ? undefined : { ...page.next, before: cursor } }
-      }
-    }
-    if (prefix?.cursor && first && identity?.epoch && held?.epoch === identity.epoch && identity.revision > held.version &&
-        held.stamp === prefix.stamp && held.pages === prefix.pages && held.pages > 1 && !held.reclaiming && !count &&
-        !page.outputs && page.next && prefix.resident?.[0] === blocks && prefix.resident[1] <= held.base &&
-        blocks === prefix.cursor.blocks && (held.complete || held.blocks === blocks) && bytes <= PAGE_BYTES) {
-      if (!this.room(false)) return skip("disk")
-      const kept = this.#overBase(id, row, held, prefix.cursor, identity.revision, page.entries.length, first, body,
-        base - prefix.cursor.base, now)
-      if (kept === false) return skip("stamp")
-      if (kept) {
-        if (stats) {
-          stats.reused = true
-          stats.pages = kept.pages
-          stats.entries = kept.total
-          stats.complete = !!held.complete
-          stats.bounded = !!held.bounded
-        }
-        return { stamp: kept.stamp, pages: kept.pages, headBytes: bytes,
-          next: held.complete || held.bounded ? undefined : { ...page.next, before: { blocks: held.blocks, base: held.base } } }
       }
     }
     const previous = identity ? undefined : held
