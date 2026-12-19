@@ -31,6 +31,7 @@ import type { ReviewTarget as CodexReviewTarget } from "./codex/generated/v2/Rev
 import { CodexSideQuestions } from "./codex/side-questions.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
+import { SessionBusyError } from "../contracts/session-hold.js"
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { closeProviderProcess, endProviderProcess, killedForMemory, MEMORY_KILL, spawnProviderProcess } from "./provider-process.js"
 import { homedir } from "node:os"
@@ -151,6 +152,8 @@ const STDOUT_TURN_MS = 30
 const MAX_PROMPT_CHARS = 1_000_000
 /** How long a process letting go of a thread for another account's is waited for (`releaseThread`). */
 const THREAD_RELEASE_MS = 5_000
+/** Codex's refusal to resume a thread another of its processes writes (its rollout writer lock). */
+const SECOND_WRITER = /already has an active writer/i
 
 const permissionCallbacks: PermissionCallbacks<Live> = {
   identify: (live, call, choices) => live.approvals.identify(call, choices),
@@ -876,7 +879,7 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
       codexMcpConfig(live.mcpSnapshot, live.makoServers),
       { ...live.layerConfig(), ...codexCallsConfig(live.id, live.callGate) }
     )
-    const open = () => {
+    const open = async () => {
       if (fork)
         return trace.step("session-fork", () => watch.step("thread/fork", rpcRequest(live, "thread/fork", {
           threadId: fork.nativeId,
@@ -888,11 +891,17 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
         return trace.step("session-open", () => watch.step("thread/start", rpcRequest(live, "thread/start", { cwd: live.cwd, ...tuning })))
       // An archived native thread is never unarchived to make recovery pass.
       live.stream?.opening()
-      return trace.step("session-resume", () => watch.step("thread/resume", rpcRequest(live, "thread/resume", { threadId: resume, cwd: live.cwd, ...tuning }))).then((response) => {
+      try {
+        const response = await trace.step("session-resume", () => watch.step("thread/resume", rpcRequest(live, "thread/resume", { threadId: resume, cwd: live.cwd, ...tuning })))
         live.stream?.record({ replay: response })
         live.stream?.opened()
         return response
-      })
+      } catch (error) {
+        // Codex's own writer lock: another Codex process (a terminal's, another app's) is writing the thread. It is the
+        // refusal Mako relies on instead of a probe (`refusesSecondWriter`), and the message waits for it to let go.
+        if (SECOND_WRITER.test(errorMessage({ error }))) throw new SessionBusyError("another Codex process")
+        throw error
+      }
     }
     const [response] = await Promise.all([open(), identityObservation])
     return response

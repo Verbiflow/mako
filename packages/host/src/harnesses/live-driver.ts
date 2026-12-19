@@ -122,6 +122,12 @@ export type NativeResume =
       elsewhere?: ResumeElsewhere
       /** Measured not to go on in another folder: why, and the run that showed it. Left out with `elsewhere`, it's unmeasured. */
       staysPut?: ResumeStaysPut
+      /**
+       * How the harness itself refuses to open a session another of its processes writes, raised as `SessionBusyError`,
+       * and the run that showed it. With it, a wake after Mako closed the session itself skips the ownership probe
+       * (`docs/delivery-queue.md`, "Who has a session open"): the refusal is what holds.
+       */
+      refusesSecondWriter?: { via: string; verified: string }
     }
   | DriverAbsent
 

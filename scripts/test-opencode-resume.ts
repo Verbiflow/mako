@@ -70,8 +70,9 @@ try {
       for (const state of ["active", "open"] as const) {
         assert.equal((await resumeVerdict(binding, { ...idle, probe: async () => ({ kind: "available", sessions: [{ nativeId: "ses_one", status: state }] }) }, read)).kind, "held")
       }
-      assert.equal((await resumeVerdict(binding, undefined, read)).kind, "unavailable")
-      assert.equal((await resumeVerdict(binding, { ...idle, probe: async () => ({ kind: "unavailable", reason: "failed" }) }, read)).kind, "unavailable")
+      // Only a holder seen holds: no probe, or one that can't answer, is no evidence another program has it.
+      assert.equal((await resumeVerdict(binding, undefined, read)).kind, "resumable")
+      assert.equal((await resumeVerdict(binding, { ...idle, probe: async () => ({ kind: "unavailable", reason: "failed" }) }, read)).kind, "resumable")
       for (const pending of ["session_pending", "session_inbox"]) {
         db.prepare(`INSERT INTO ${pending} VALUES (?, ?)`).run("pending", "ses_one")
         assert.equal((await read(binding)).kind, "unavailable", "native admitted input must be reconciled before loading")

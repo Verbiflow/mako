@@ -20,6 +20,7 @@ import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
 import { ACCESS_TIERS, accessModeId, type AccessTier } from "@mako/host/contracts/access"
 import type { AgentCaller, TreeBudget } from "@mako/host/contracts/agents"
 import type { ProviderBinding, ResumeVerdict } from "@mako/host/contracts/conversation-control"
+import { assessResumeEvidence } from "@mako/host/harnesses/native-continuation"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { LivePermissionRequest, LivePermissionResponse, LiveSessionMode, LiveSessionState, LiveSessionUsage, TokenCounts } from "@mako/host/contracts/providers-acp"
@@ -423,7 +424,10 @@ export class AgentsWorld {
       autoContinueDelayMs: this.options.autoContinueDelayMs ?? 10,
       ...(this.options.conversationMemory && { conversationMemory: this.options.conversationMemory }),
       ...(this.options.providerIdleMs !== undefined && { providerIdleMs: this.options.providerIdleMs }),
-      resumeVerdict: this.options.resumeVerdict ?? (async () => ({ kind: "resumable", record: "same" })),
+      // A scripted inspection stands for the harness's as the host's own assessment reads it (`assessProviderResume`).
+      resumeVerdict: this.options.resumeVerdict ?? (this.options.nativeInspection
+        ? async (binding: ProviderBinding) => assessResumeEvidence(binding, await this.options.nativeInspection!(binding))
+        : async () => ({ kind: "resumable", record: "same" })),
     })
     this.live = live
     const continuing = continueOn({ live, resolveLaunch: async (_provider, _cwd, tuning) => tuning, carried: async (provider, _cwd, tuning) => tuning && carriedTuning(this.options.catalogs?.[provider], tuning), switched: () => {}, resumesUnderAccount: (harness) => this.options.resumesUnderAccount?.includes(harness) ?? (this.options.continuation?.[harness]?.kind ?? "resumes") === "resumes"})

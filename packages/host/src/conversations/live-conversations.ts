@@ -3,7 +3,7 @@ import { carriedPlanReturn, launchAccessChange } from "../contracts/access.js"
 import { bindAttachments } from "./prompt-chips.js"
 import type { WaitingMessage } from "@mako/protocol/waiting"
 import type { DeviceReceipt } from "@mako/protocol/device-control"
-import { compactionRecovering, CONTINUED_RETIRED_MOVE, retiredMove } from "../contracts/conversation-control.js"
+import { compactionRecovering, CONTINUED_RETIRED_MOVE, resumable, retiredMove, type ResumeVerdict } from "../contracts/conversation-control.js"
 import { withinFolder } from "../base/real-folders.js"
 import { answersAnotherThread } from "./thread-replies.js"
 import { z } from "zod"
@@ -70,7 +70,7 @@ import { bareCommand } from "@mako/sessions/tool-identity"
 import { questionWaiting, requestWaiting, type Waiting } from "@mako/protocol/attention"
 import { askedWaiting } from "../contracts/agent-asks.js"
 import type { SessionSettings } from "@mako/sessions/settings"
-import { resumes, sameNativeSource, type ModelTraceCapability, type VerifiedSignIn } from "../harnesses/index.js"
+import { resumes, type ModelTraceCapability, type VerifiedSignIn } from "../harnesses/index.js"
 import { LiveAccounts } from "./live-accounts.js"
 import { LiveCompactions } from "./live-compactions.js"
 import { LiveActions, type SteerInput, type SteerSender } from "./live-actions.js"
@@ -87,7 +87,7 @@ import { LiveTurnReview } from "./live-turn-review.js"
 import type { TurnUndoScope } from "../contracts/turn-review.js"
 import { LiveClosing } from "./live-closing.js"
 import { LiveDispatch, nextQueued } from "./live-dispatch.js"
-import { latchedByStop, RESET_MARGIN_MS, retimed } from "../contracts/delivery-retry.js"
+import { latchedByStop, readsAgainAtOnce, RESET_MARGIN_MS, retimed, type RequestRetry } from "../contracts/delivery-retry.js"
 import { waitedWords } from "../contracts/fin-fallback.js"
 import { scopeCovers } from "../contracts/limit-cooldown.js"
 import type { WaitingPrompt } from "./move-messages.js"
@@ -118,7 +118,7 @@ import { stagedCall, stagedWait } from "../base/live-steps.js"
 import { LiveSources, settled, updateBinding, type SettledBases } from "./live-sources.js"
 import { LiveThreads } from "./live-threads.js"
 import { suggestionTurn, type PromptSuggestion } from "../contracts/prompt-suggestions.js"
-import { holdSwitches, LiveTransfers, withdrawGone } from "./live-transfers.js"
+import { holdSwitches, LiveTransfers, reconnectError, withdrawGone } from "./live-transfers.js"
 
 /** A fork point made from just before a prompt (`ForkInput.point`, as a journal keeps it). */
 const BeforeRunSchema = z.lazy(() => z.object({ kind: z.literal("before-run"), requestId: z.string() }))
@@ -354,7 +354,7 @@ export class LiveConversations {
       stopMark: id => this.stopMark(id),
       restartAllowed: (id, requestId) => this.dependencies.signInAllowed?.(id) !== false && this.restarts.left().some((turn) => turn.conversationId === id && turn.requestId === requestId),
       restartContinued: (id, requestId) => this.restartContinued(id, requestId),
-      reconcileCut: (resident, continues) => this.reconcileCut(resident, continues),
+      reconcileCut: (resident, continues, verdict) => this.reconcileCut(resident, continues, verdict),
       dependencies,
       reclaims: this.reclaims,
       epoch: this.epoch,
@@ -1669,6 +1669,53 @@ export class LiveConversations {
     return this.folderHolds.choose(id, folder)
   }
 
+  /**
+   * As a host starts: what waited to go again on the last host's own reading of a session (`readsAgainAtOnce`: who
+   * held it, whether it reopened as saved, whether its start answered) goes at once instead of at the time that host
+   * gave it. The process that held it went with that host, and a newer build may read it otherwise. A usage limit's
+   * reset, a network's or a provider's wait, and a time the person chose keep theirs. The conversations read are only
+   * those holding something with a later time; each is read in a slice at a time. Returns those it moved.
+   */
+  async readAgainAfterRestart(now = Date.now()): Promise<string[]> {
+    const moved: string[] = []
+    let listing: LiveSummary[]
+    try {
+      listing = this.records.listing()
+    } catch (error) {
+      hostWarn("live", "a restart couldn't list held messages to read again; they go at their times", { error: errorMessage({ error }) })
+      return moved
+    }
+    for (const summary of listing) {
+      if (summary.wakeAt === undefined || summary.wakeAt <= now || this.records.stopping()) continue
+      const resident = await this.records.loadSliced(summary.session.id).catch(() => undefined)
+      if (!resident || resident.closing) continue
+      const sooner = (retry: RequestRetry | undefined) => retry && retry.at > now && retry.chosen === undefined && readsAgainAtOnce(retry.cause) ? { ...retry, at: now } : undefined
+      const requests = resident.snapshot.requests.map((request) => {
+        const retry = request.status === "held" && request.pause !== "stop" ? sooner(request.retry) : undefined
+        return retry ? { ...request, retry } : request
+      })
+      const transfer = this.transfers.pending(resident)
+      const transferRetry = sooner(transfer?.retry)
+      if (requests.every((request, index) => request === resident.snapshot.requests[index]) && !transferRetry) continue
+      const previous = resident.snapshot
+      resident.snapshot = { ...previous, requests }
+      if (transfer && transferRetry) resident.snapshot = withTransfer(resident.snapshot, { ...transfer, retry: transferRetry })
+      try {
+        this.flush(resident)
+      } catch (error) {
+        resident.snapshot = previous
+        hostWarn("live", "a restart couldn't bring a held message forward; it goes at its time", { conversation: summary.session.id, error: errorMessage({ error }) })
+        continue
+      }
+      moved.push(summary.session.id)
+    }
+    if (moved.length) {
+      hostLog("live", "a restart reads again at once what waited on the last host's reading of a session", { conversations: moved.length })
+      this.wakeDue()
+    }
+    return moved
+  }
+
   wakeDue(now = Date.now()): string[] {
     const due = this.records.listing().filter((summary) => summary.wakeAt !== undefined && summary.wakeAt <= now).map((summary) => summary.session.id)
     let failed = false
@@ -2194,9 +2241,12 @@ export class LiveConversations {
       case "pause":
         next = { ...request, status: "held", wake: undefined, retry: undefined, editing: true }
         break
-      // A message waiting on a sign-out keeps waiting; only the session's Resume releases it.
+      // A message waiting on a sign-out keeps waiting; only the session's Resume releases it. One waiting to go again goes
+      // once now keeping its count, as at its own time (`wakeOne`): a refusal then waits the next step, and Mako gives up
+      // when it would have. Cleared, each press started the steps again from the first, and a person pressing Send now
+      // twelve times in three seconds ran twelve wakes that each failed at once.
       case "resume":
-        next = { ...released(request), retry: undefined }
+        next = released(request)
         break
       // The person's "Wait": its next attempt moves to their time, never before a reset its limit named.
       // The person's "Wait" for a Thread's own wait: kept as their choice (`retimed`), so nothing sends it sooner, not
@@ -2235,6 +2285,10 @@ export class LiveConversations {
         item.id === request.id ? next : item
       ),
     }
+    // Send now on a message behind a reconnect waiting to go again goes for the reconnect too, keeping its count: its
+    // time alone gated it (`LiveTransfers.start`), and the press reopened nothing until then.
+    const transfer = command.change.kind === "resume" ? this.transfers.pending(resident) : undefined
+    if (transfer?.retry && transfer.retry.at > Date.now()) resident.snapshot = withTransfer(resident.snapshot, { ...transfer, retry: { ...transfer.retry, at: Date.now() } })
     try {
       this.flush(resident)
     } catch (error) {
@@ -2326,8 +2380,11 @@ export class LiveConversations {
       ? this.records.unsettledIds().filter((id) => !this.inTree(id) && this.dependencies.signInAllowed?.(id) !== false) : []
   }
 
-  /** An uncertain crash is read before any replacement executor is opened. Transport acceptance is not completion. */
-  private async reconcileCut(resident: Resident, continues: TurnContinuation | undefined): Promise<boolean> {
+  /**
+   * An uncertain crash is read before any replacement executor is opened. Transport acceptance is not completion. Who may
+   * have the session open is the caller's `verdict`, read once for its own start: this once probed again beside it.
+   */
+  private async reconcileCut(resident: Resident, continues: TurnContinuation | undefined, verdict: () => Promise<ResumeVerdict | undefined>): Promise<boolean> {
     if (!continues?.auto || continues.reason !== "host-crashed") return true
     const id = resident.snapshot.session.id
     const source = resident.snapshot.requests.find((request) => request.id === continues.requestId)
@@ -2347,13 +2404,12 @@ export class LiveConversations {
       resident.snapshot.requests.some((request) => request.id === source.id && request.pause !== "stop" &&
         (request.status === "uncertain" || request.status === "interrupted") && request.nativeRun?.runId === run?.runId && (!request.nativeRun || request.nativeRun.bindingId === binding.id))
     if (!owned()) return false
-    const store = binding.executionContext?.store
-    if (store?.kind === "located" && !await sameNativeSource(driver, binding.path, store.path, binding.nativeId))
-      throw new Error("The saved native source disagrees with its execution context. No continuation was sent.")
+    const read = await verdict()
     if (!owned()) return false
-    const evidence = await driver.resume.inspect(binding)
-    if (!owned()) return false
-    if (evidence.kind !== "available") throw new NativeVerificationPendingError("The native turn's execution owner could not be ruled out.")
+    // A record its harness keeps closed, or no longer has, goes on in a new session handed the conversation: the caller's
+    // own reading of the same verdict decides that, and the cut turn is never replayed there.
+    if (read?.kind === "closed" || (read?.kind === "unavailable" && read.lost === true)) return true
+    if (!read || !resumable(read, "moved")) throw reconnectError(read)
     const outcome = run && driver.resume.readTurn ? await driver.resume.readTurn({ binding, runId: run.runId })
       : { kind: "unknown" as const, reason: "The native source was read, but this dispatch has no exact retained native turn correspondence." }
     if (!owned()) return false
@@ -3530,4 +3586,11 @@ function activityMoved(before: number | undefined, after: number | undefined): b
  */
 function carriesBase(base: LiveSnapshot["base"]): boolean {
   return !base || (base.entries.length <= BATCH_BASE_ENTRIES && !base.entries.some(isPaged))
+}
+
+/** `snapshot` with its waiting `transfer` replaced, flushed by the caller: `LiveTransfers.save` tells nobody of one unsettled. */
+function withTransfer(snapshot: LiveSnapshot, transfer: ContextTransfer): LiveSnapshot {
+  const control = snapshot.control
+  if (!control) return snapshot
+  return { ...snapshot, control: { ...control, transfers: control.transfers.map((candidate) => candidate.input.id === transfer.input.id ? transfer : candidate) } }
 }

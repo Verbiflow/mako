@@ -187,6 +187,11 @@ export interface Resident {
   lastDispatch?: string
   /** One coalesced resume for every prompt that arrives while hibernated. */
   waking?: Promise<void>
+  /**
+   * This host closed binding `bindingId`'s process itself, every close confirmed, and its record read `checkpoint` once
+   * it had (`LiveHibernation.hibernateNow`): what lets the next wake skip the ownership probe (`ownershipVerdict`).
+   */
+  closedCleanly?: { bindingId: string; checkpoint: string }
   /** At most one automatic account reopen for an input proven unsent. */
   accountRefreshRequest?: string
   /** A message the harness refused because a turn of its own ran (`TurnInProgressError`), and how often in a row. */
@@ -460,6 +465,11 @@ export interface Dependencies {
   signInAllowed?(id: string): boolean
   /** Who has a saved binding's native session and whether its record moved; see `ResumeVerdict`. */
   resumeVerdict?(binding: ProviderBinding): Promise<ResumeVerdict>
+  /**
+   * Resolves true once this host's own provider processes for binding `id` have exited, false after `withinMs`
+   * (`ProviderChildren.closed`): a wake waits on it before asking who has the session open, so it never sees its own.
+   */
+  ownProcessesClosed?(id: string, withinMs: number): Promise<boolean>
   /** Whether `cwd` isn't a folder on this computer now: a connected provider there sleeps before a prompt (`leaveRemovedFolder`). */
   folderMissing?(cwd: string): boolean
   /** The same folder in the project a since-removed worktree holding `cwd` was made from; undefined while `cwd` is there. */
@@ -618,8 +628,11 @@ export interface LiveAccess {
   stopMark(id: string): number
   restartAllowed(id: string, requestId: string): boolean
   restartContinued(id: string, requestId: string): void
-  /** Before opening a crashed turn's continuation, reconcile that exact turn from its native record. False means no send. */
-  reconcileCut(resident: Resident, continues: TurnContinuation | undefined): Promise<boolean>
+  /**
+   * Before opening a crashed turn's continuation, reconcile that exact turn from its native record. False means no send.
+   * `verdict`: who may have the session open, as the caller reads it for its own start, so the two never probe twice.
+   */
+  reconcileCut(resident: Resident, continues: TurnContinuation | undefined, verdict: () => Promise<ResumeVerdict | undefined>): Promise<boolean>
   dependencies: Dependencies
   /** Compacts the journals this host closes with much of them free. */
   reclaims: JournalReclaims
@@ -867,6 +880,21 @@ export function letGoLingering(resident: Resident): string[] {
   resident.opening = false
   resident.snapshot = { ...resident.snapshot, session: { ...resident.snapshot.session, connection: "disconnected" } }
   return gone
+}
+
+/** How long a start waits for Mako's own process for its session to exit before it reads who has it open anyway. */
+const OWN_CLOSE_MS = 5_000
+
+/**
+ * Waits for Mako's own processes for `binding` to be gone before anything asks who has its session open: a close
+ * resolves before its process has exited, and a probe meanwhile saw Mako's own process as another program's. A process
+ * whose close failed is closed again and waited for (`AdmittedLiveDriver.lingering`), as a start waits; one still
+ * exiting is waited for `OWN_CLOSE_MS` at most (`ownProcessesClosed`).
+ */
+export async function ownProcessesGone(dependencies: Pick<Dependencies, "driver" | "ownProcessesClosed">, binding: ProviderBinding, conversation: string): Promise<void> {
+  await dependencies.driver(binding.provider)?.lingering?.(binding.id)
+  if (dependencies.ownProcessesClosed && !await dependencies.ownProcessesClosed(binding.id, OWN_CLOSE_MS))
+    hostWarn("residency", "Mako's own process for a session hadn't exited in time; who has it open is read anyway", { conversation, harness: binding.provider })
 }
 
 export async function revokeTools(dependencies: Pick<Dependencies, "revokeTools" | "suspendTools">, bindingId: string, conversationId: string, suspend = false): Promise<void> {

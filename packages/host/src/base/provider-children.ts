@@ -55,6 +55,8 @@ export class ProviderChildren {
   private readonly observations = new Map<number, AbortController>()
   /** Set once the host is stopping (`end`): a process reported from then on is ended as it is recorded. */
   private ending = false
+  /** What `closed` waits on, told of each exit. */
+  private readonly exits = new Set<() => void>()
 
   constructor(
     dataRoot: string,
@@ -111,6 +113,28 @@ export class ProviderChildren {
   }
 
   /**
+   * Resolves true once none of this host's provider processes started for `owner` (a conversation's binding) runs, or
+   * false after `withinMs`. A closed provider can take a moment to exit after its close resolves, and an ownership check
+   * that runs meanwhile sees Mako's own process holding the session: on one Mac 18 messages were held as "open in
+   * another process", nearly all clearing at exactly the first retry.
+   */
+  closed(owner: string, withinMs: number): Promise<boolean> {
+    const running = () => this.records.some((entry) => entry.owner === owner)
+    if (!running()) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      const done = (gone: boolean) => {
+        clearTimeout(timer)
+        this.exits.delete(check)
+        resolve(gone)
+      }
+      const check = () => { if (!running()) done(true) }
+      const timer = setTimeout(() => done(false), withinMs)
+      timer.unref?.()
+      this.exits.add(check)
+    })
+  }
+
+  /**
    * When `pid` started, as the host read it once after spawning it; undefined for a pid that isn't this host's
    * running child, or whose start hasn't been read yet. A child the host spawned and hasn't seen exit can't have had
    * its pid reused, so this answers a liveness check without another process listing (`HostStopping.spawnedAt`).
@@ -124,6 +148,7 @@ export class ProviderChildren {
     if (!this.records.some((entry) => entry.pid === info.pid && entry.owner !== info.owner)) return
     this.records = this.records.map((entry) => (entry.pid === info.pid ? { ...entry, owner: info.owner } : entry))
     this.write()
+    for (const check of this.exits) check()
   }
 
   /** The session a recorded process holds from now on: a session it opened, or none. */
@@ -229,6 +254,7 @@ export class ProviderChildren {
     if (!this.records.some((entry) => entry.pid === pid)) return
     this.records = this.records.filter((entry) => entry.pid !== pid)
     this.write()
+    for (const check of this.exits) check()
   }
 
   /**

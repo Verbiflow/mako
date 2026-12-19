@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { GIVE_UP_MS, nextRetry, QUICK_RETRIES, QUICK_RETRY_MS, RETRY_STEPS_MS, transientCause, type RetryCause } from "@mako/host/contracts/delivery-retry"
+import { BUSY_STEPS_MS, GIVE_UP_MS, nextRetry, readsAgainAtOnce, RETRY_STEPS_MS, retryWords, transientCause, VERIFYING_STEPS_MS, type RetryCause } from "@mako/host/contracts/delivery-retry"
+import { NATIVE_VERIFICATION_WAITING } from "@mako/host/contracts/native-verification-message"
 import { COOLDOWN_STEPS_MS, THROTTLE_OUTLIVES_MS } from "@mako/host/contracts/limit-cooldown"
 import { classifyProviderText } from "@mako/host/contracts/provider-failure"
 import { describeTransferRecovery } from "@mako/host/contracts/operation-recovery"
@@ -160,23 +161,31 @@ try {
     let retry = first
     for (let attempt = 2; attempt <= 40; attempt++) retry = nextRetry(retry, "rate-limited", "usage limit", now)!
     assert.equal(retry.at - now, 600_000, "the fortieth attempt waits ten minutes, as every one past the sixth")
-    // A check that only timed out is asked again soon, a few times, then on the steps from their start; a real conflict
-    // (a session open elsewhere) waits the steps from the first.
+    // A session another program was seen holding, and a reopened one not yet confirmed, go again in seconds: what holds
+    // them lets go in seconds, and a ten-minute step held messages long after it had. Every other cause keeps its steps.
     {
-      const waits: number[] = []
-      let quick: ReturnType<typeof nextRetry>
-      for (let attempt = 1; attempt <= QUICK_RETRIES + 2; attempt++) {
-        quick = nextRetry(quick, "launch-stalled", "timed out", now, undefined, true)!
-        waits.push(quick.at - now)
+      const waits = (cause: RetryCause) => {
+        const seen: number[] = []
+        let retry: ReturnType<typeof nextRetry>
+        for (let attempt = 1; attempt <= 7; attempt++) {
+          retry = nextRetry(retry, cause, "why", now)!
+          seen.push(retry.at - now)
+        }
+        return seen
       }
-      assert.deepEqual(waits, [...Array.from({ length: QUICK_RETRIES }, () => QUICK_RETRY_MS), RETRY_STEPS_MS[0], RETRY_STEPS_MS[1]], "a timed-out check goes again in a second or two, then backs off")
-      assert.ok(QUICK_RETRY_MS >= 1_000 && QUICK_RETRY_MS <= 2_000)
-      assert.equal(nextRetry(undefined, "busy", "open elsewhere", now)!.at - now, RETRY_STEPS_MS[0], "a session held elsewhere backs off as before")
-      assert.equal(nextRetry(undefined, "launch-stalled", "inventory incomplete", now)!.at - now, RETRY_STEPS_MS[0], "as does a check that answered it can't tell")
+      assert.deepEqual(waits("busy"), [...BUSY_STEPS_MS, BUSY_STEPS_MS.at(-1)!, BUSY_STEPS_MS.at(-1)!], "a seen holder is asked about again in two seconds, at most a minute apart")
+      assert.deepEqual(waits("verifying"), [...VERIFYING_STEPS_MS, VERIFYING_STEPS_MS.at(-1)!, VERIFYING_STEPS_MS.at(-1)!], "a session being confirmed, the same")
+      assert.equal(waits("launch-stalled")[0], RETRY_STEPS_MS[0], "a start that went quiet keeps the ten-second first step")
+      assert.equal(transientCause(NATIVE_VERIFICATION_WAITING, "resume-failed", false, { kind: "resume-failed", source: "host" }), "verifying", "a reopened session not yet confirmed waits as one, not as a stalled start")
+      assert.match(retryWords({ cause: "verifying" }, "Codex"), /confirming Codex reopened this session/)
+      assert.match(retryWords({ cause: "busy" }, "Codex"), /another program has this Codex session open/)
+      // A restart or Send now reads again at once only what waited on this host's own reading of a session.
+      const again = (["rate-limited", "provider-unavailable", "network", "launch-stalled", "busy", "keychain", "verifying"] as const satisfies readonly RetryCause[]).filter(readsAgainAtOnce)
+      assert.deepEqual(again, ["launch-stalled", "busy", "verifying"], "a limit's reset, a network's, a provider's and the keychain's waits keep their times")
     }
     // Every cause but a limit ends: past its bound the message fails with its card. A limit waits with the person's
     // one-click ways on above the composer, so it never waits unseen.
-    for (const cause of ["provider-unavailable", "network", "launch-stalled", "busy"] as const) {
+    for (const cause of ["provider-unavailable", "network", "launch-stalled", "busy", "verifying"] as const) {
       const begun = nextRetry(undefined, cause, "why", now)!
       assert.ok(nextRetry(begun, cause, "why", now + GIVE_UP_MS[cause] - 1), cause)
       assert.equal(nextRetry(begun, cause, "why", now + GIVE_UP_MS[cause]), undefined, `${cause} gives up after ${GIVE_UP_MS[cause] / 60_000} minutes`)

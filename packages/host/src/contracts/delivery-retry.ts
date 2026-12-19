@@ -65,13 +65,39 @@ export const RETRY_STEPS_MS = [10_000, 30_000, 60_000, 120_000, 300_000, 600_000
 export const KEYCHAIN_STEPS_MS = [10_000, 30_000, 60_000] as const
 
 /**
- * A check that only ran out of time (`NativeVerificationPendingError.soon`) found nothing against the message: it is
- * asked again this soon, this many times, before the steps above. On a busy Mac a wake's ownership check timed out
- * more often than it answered, and each time the message sat ten seconds or more for a check that takes a quarter of
- * one. A real conflict (a session open elsewhere, an inventory that can't be completed) keeps the steps.
+ * The waits for a session another program was seen holding, the last repeating: that holder is usually a harness
+ * process closing as the person moves back to Mako, and once Mako waits for its own process to close before it looks
+ * (`ownProcessesClosed`), what it sees is never its own. Ten seconds first held every such message a full step after the
+ * holder had let go (18 holds on one Mac, nearly all clearing at exactly the first retry).
  */
-export const QUICK_RETRY_MS = 1_500
-export const QUICK_RETRIES = 3
+export const BUSY_STEPS_MS = [2_000, 5_000, 10_000, 30_000, 60_000] as const
+
+/**
+ * The waits for a reopened session Mako couldn't confirm yet (`NativeVerificationPendingError`), the last repeating: the
+ * evidence it waits for (the turn a crash cut, the context the runtime reports) is read again in seconds, and minutes
+ * between reads held messages for up to 41 minutes when nothing was wrong.
+ */
+export const VERIFYING_STEPS_MS = [2_000, 5_000, 15_000, 30_000, 60_000] as const
+
+/**
+ * Whether a retry waits on this host's own reading of a session (who holds it, whether it reopened as saved, whether
+ * its start answered), not on something outside it: a restart or the person's Send now reads that again at once rather
+ * than keeping its time. An older build put an unanswered ownership check on ten-minute steps, and the build after it
+ * kept that time: a Windows PC's message waited nine minutes past an update whose first check answered in 29 ms.
+ */
+export function readsAgainAtOnce(cause: RetryCause): boolean {
+  return cause === "busy" || cause === "verifying" || cause === "launch-stalled"
+}
+
+const STEPS_MS = {
+  "rate-limited": RETRY_STEPS_MS,
+  "provider-unavailable": RETRY_STEPS_MS,
+  network: RETRY_STEPS_MS,
+  "launch-stalled": RETRY_STEPS_MS,
+  busy: BUSY_STEPS_MS,
+  keychain: KEYCHAIN_STEPS_MS,
+  verifying: VERIFYING_STEPS_MS,
+} as const satisfies Record<RetryCause, readonly number[]>
 
 /**
  * How long each cause is waited out before Mako stops and the message fails with its card. A plan's limit is never
@@ -86,6 +112,7 @@ export const GIVE_UP_MS = {
   network: 60 * 60_000,
   "launch-stalled": 60 * 60_000,
   busy: 30 * 60_000,
+  verifying: 60 * 60_000,
   // A Mac locked overnight unlocks in the morning: its Fins carry on then, however long that is.
   keychain: Number.POSITIVE_INFINITY,
 } as const satisfies Record<RetryCause, number>
@@ -112,6 +139,7 @@ export function retryCause(kind: ProviderFailureKind, busy: boolean): RetryCause
  */
 export function transientCause(message: string, kind: ProviderFailureKind, busy: boolean, evidence?: ProviderFailureEvidence): RetryCause | undefined {
   if (busy) return "busy"
+  if (nativeVerificationPending(message)) return "verifying"
   if (evidence?.kind === kind && evidence.source !== "provider-text") return retryCause(kind, false)
   return permanentFailure(message) ? undefined : retryCause(kind, false)
 }
@@ -120,7 +148,7 @@ export function transientCause(message: string, kind: ProviderFailureKind, busy:
 export const RESET_MARGIN_MS = 30_000
 
 /**
- * The attempt after `previous` for `cause` (`quick`: sooner, for a check that only timed out), or undefined when Mako stops waiting (`GIVE_UP_MS`) and the message fails.
+ * The attempt after `previous` for `cause`, or undefined when Mako stops waiting (`GIVE_UP_MS`) and the message fails.
  * A limit whose words say when it resets (`limitReset`) goes once, then, rather than knocking until it does. That reset
  * is read once and stands while it's ahead: words such as "Try again in 3 hours" read later every time, so reading
  * them again before it would renew it forever, and a wait already set is never shortened. Refused again once it has
@@ -128,7 +156,7 @@ export const RESET_MARGIN_MS = 30_000
  * `COOLDOWN_STEPS_MS`; a throttle (`limitKind`) goes on the delivery steps until it outlives its few minutes.
  * `evidence`: the refusal's own (a native word for a plan's limit says it's the plan's whatever its text).
  */
-export function nextRetry(previous: RequestRetry | undefined, cause: RetryCause, reason: string, now: number, resetsAt?: number, quick = false, evidence?: ProviderFailureEvidence): RequestRetry | undefined {
+export function nextRetry(previous: RequestRetry | undefined, cause: RetryCause, reason: string, now: number, resetsAt?: number, evidence?: ProviderFailureEvidence): RequestRetry | undefined {
   const since = previous?.since ?? now
   const kept = previous?.until
   const fresh = cause === "rate-limited" ? resetsAt ?? limitReset(reason, now) : undefined
@@ -137,13 +165,11 @@ export function nextRetry(previous: RequestRetry | undefined, cause: RetryCause,
   const limit = cause === "rate-limited" ? retryLimit(previous, reason, now, previous?.cause === "rate-limited" ? since : now, fresh, evidence) : undefined
   if (limit !== "plan" && now - (reset ?? since) >= GIVE_UP_MS[cause]) return undefined
   const attempt = (previous?.attempt ?? 0) + 1
-  // The quick attempts come first and don't use up the steps: the fourth timeout in a row waits the first step.
-  const step = quick ? attempt - QUICK_RETRIES : attempt
   // The plan's steps count only waits with no reset ahead: one for a reset doesn't use a step up.
   const stepped = previous?.cause === "rate-limited" && previous.limit !== "throttle" ? previous.step ?? 0 : 0
   const planStep = limit !== "plan" ? undefined : reset !== undefined && reset > now ? (stepped || undefined) : stepped + 1
-  const steps = cause === "keychain" ? KEYCHAIN_STEPS_MS : RETRY_STEPS_MS
-  const wait = limit === "plan" ? cooldownStep(planStep ?? 1) : step < 1 ? QUICK_RETRY_MS : steps[Math.min(step, steps.length) - 1]!
+  const steps = STEPS_MS[cause]
+  const wait = limit === "plan" ? cooldownStep(planStep ?? 1) : steps[Math.min(attempt, steps.length) - 1]!
   const at = cause === "rate-limited" && reset !== undefined && reset > now ? reset + RESET_MARGIN_MS : now + wait
   // A time the person chose that's still ahead stands: their Try now went sooner, and was refused.
   const chosen = previous?.chosen !== undefined && previous.chosen > now ? previous.chosen : undefined
@@ -207,8 +233,8 @@ export function resting(request: LiveRequest, cause: RetryCause | undefined, now
  * What a failure leaves of `request`, waiting: its next attempt, or a digest at rest. A digest resting stays resting,
  * since a retry from nothing would start the budget again; undefined when it fails.
  */
-export function waitsAgain(request: LiveRequest, cause: RetryCause | undefined, reason: string, now: number, resetsAt?: number, quick = false, evidence?: ProviderFailureEvidence): LiveRequest | undefined {
-  const retry = cause && !request.digest?.resting ? nextRetry(request.retry, cause, reason, now, resetsAt, quick, evidence) : undefined
+export function waitsAgain(request: LiveRequest, cause: RetryCause | undefined, reason: string, now: number, resetsAt?: number, evidence?: ProviderFailureEvidence): LiveRequest | undefined {
+  const retry = cause && !request.digest?.resting ? nextRetry(request.retry, cause, reason, now, resetsAt, evidence) : undefined
   // An Apex's digest of its Fins' news waits for a limit as long as a limit was ever waited for, then rests: it goes with
   // the next turn that can run, on any harness, and tries by itself hourly (`resting`). A message the person reads
   // waits on, with the one-click ways on above the composer.
@@ -224,11 +250,11 @@ export const DIGEST_LIMIT_REST_MS = 6 * 60 * 60_000
  * undefined when Mako stops waiting for one of them, so they fail together
  * as before.
  */
-export function holdForRetry(requests: readonly LiveRequest[], cause: RetryCause, reason: string, now: number, quick = false, evidence?: ProviderFailureEvidence): LiveRequest[] | undefined {
+export function holdForRetry(requests: readonly LiveRequest[], cause: RetryCause, reason: string, now: number, evidence?: ProviderFailureEvidence): LiveRequest[] | undefined {
   const next = new Map<string, LiveRequest>()
   for (const request of requests) {
     if (request.status !== "queued") continue
-    const held = waitsAgain(request, cause, reason, now, undefined, quick, evidence)
+    const held = waitsAgain(request, cause, reason, now, undefined, evidence)
     if (!held) return undefined
     next.set(request.id, held)
   }
@@ -262,7 +288,9 @@ export function retryWords(retry: Pick<RequestRetry, "cause" | "until" | "limit"
         return `Mako couldn’t verify that ${harness} can resume this session`
       return `${harness} went quiet while starting`
     case "busy":
-      return `${harness} still has this session open`
+      return `another program has this ${harness} session open`
+    case "verifying":
+      return `Mako is confirming ${harness} reopened this session as it was saved`
     case "keychain":
       return localWords(`this Mac's keychain is locked or showing a dialog, so ${harness}'s sign-in can't be read yet`)
   }
