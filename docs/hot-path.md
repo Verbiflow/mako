@@ -127,6 +127,13 @@ Four rules hold this together, and each has a specific failure it prevents:
   receive up to 262,144 code units per frame. When the host can see
   that the next part is short, it reports the total length so the reader
   can stop asking for parts beyond the end.
+  A desktop keeping a copy of another device's busy Thread reads only
+  the newest page on each change, plus pages it hasn't saved yet. The
+  owner proves the saved older pages are unchanged, including when a
+  resumed Thread's newest page still reaches into its native history
+  (`docs/peer-reading.md`, "Following a head over the native base").
+  Without that proof each new head restarted the copy, and a Thread
+  that changed every ten seconds re-read the same older pages forever.
 - **Long lists are virtualized, long content uses `content-visibility`.** The
   rail isn't windowed: it draws only the rows of open folders, a few per
   folder behind "More" (`FolderSection`), and a closed folder's rows aren't
