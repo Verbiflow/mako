@@ -7,7 +7,7 @@ import { collisionLine, FOCUS_MS, HOLD_RESULTS_MS, quietLine, scopeDriftLine, WA
 import { SessionIdSchema, type Actor } from "../contracts/thread-identity.js"
 import { reportedArtifacts } from "./report-artifacts.js"
 import { namedUuid } from "./cloud-moves.js"
-import { digestLine } from "@mako/protocol/digest-line"
+import { digestLine } from "@mako/protocol/run-events"
 
 export { DIGEST_WAITS, FROM_AGENTS, fromAgent, HOLD_RESULTS_MS, WAKE_COALESCE_MS, WAKES_PER_MINUTE } from "../contracts/children.js"
 
@@ -774,6 +774,6 @@ export function finishedLine(report: Report): string {
   return digestLine(report.summary, report.status)
 }
 
-/** Words as a line of a digest carries them, read the same in a run's public events (`@mako/protocol/digest-line`). */
-export { firstParagraph } from "@mako/protocol/digest-line"
+/** Words as a line of a digest carries them, read the same in a run's public events (`@mako/protocol/run-events`). */
+export { firstParagraph } from "@mako/protocol/run-events"
 

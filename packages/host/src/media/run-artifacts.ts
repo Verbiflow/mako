@@ -17,6 +17,7 @@ import { folderFiles, measure, previewOf, turnWrites, type Measured } from "./ar
 import { recordCheck } from "./conversation-media.js"
 import { evidenceStat, localEvidencePath, snapshot } from "./evidence-file.js"
 import { onMac, onWindows } from "../base/platform.js"
+import { fileType } from "./file-type.js"
 import type { TurnMedia } from "./turn-media.js"
 
 /**
@@ -30,7 +31,7 @@ import type { TurnMedia } from "./turn-media.js"
  * and the files and folders its commands named, that the Thread's save won't carry (`RunArtifactSources.unsaved`); the
  * files it left that no call named, read from the disk (`RunArtifactSources.changed`: what Git doesn't track and, on a
  * cloud machine, `/tmp`); and, for a Thread on a branch with commits of its own, its diff against the default
- * branch. Any type: each file's is read from its bytes and name (`fileType`, loaded at the first file kept), never from what the agent called it. A Fin's are copied by the host that runs it, as
+ * branch. Any type: each file's is read from its bytes and name (`fileType`), never from what the agent called it. A Fin's are copied by the host that runs it, as
  * its own turns end, so they outlast its machine too; the account lists them in its lead's run (`ArtifactKeep.lead`).
  *
  * It runs in the background, one turn at a time, every read a stream, a large file sent in parts: nothing here holds
@@ -522,7 +523,7 @@ export class RunArtifacts {
         if (seen.has(measured.sha256) || listedByAnother(measured.sha256)) continue
         seen.add(measured.sha256)
         if (!fits(label, measured.bytes, 1)) continue
-        const { mime, kind } = await (await import("./file-type.js")).fileType(path)
+        const { mime, kind } = await fileType(path)
         const file = fileOf(path, mime, measured)
         const preview = await this.#preview(path, mime, scratch)
         ready.push({ entry: { sha256: measured.sha256, bytes: measured.bytes, mime, kind, label, ...(preview && { preview: preview.entry }) }, files: [file, ...(preview ? [preview.file] : [])] })
@@ -556,7 +557,7 @@ export class RunArtifacts {
         skip(`${label}/${each.path}`, "unreadable", size)
         continue
       }
-      const { mime, kind } = await (await import("./file-type.js")).fileType(each.file)
+      const { mime, kind } = await fileType(each.file)
       kinds.add(kind)
       listing.push({ path: each.path, sha256: measured.sha256, bytes: measured.bytes, mime, crc32: measured.crc32 })
       // An empty file is listed, and the account needs no bytes for it.

@@ -16,7 +16,7 @@ import type { ProjectAppSetup, ProjectRecipeState, RecipeProcessView, RecipeProo
 import { applyThreadEnvironment, type FolderApp } from "./thread-environment.js"
 import type { ProjectVariables } from "./project-variables.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
-import { GUIDE_CHOICES, type GuideSection } from "./environment-guide-choices.js"
+import { GUIDE_CHOICES, guideText, type GuideSection } from "./environment-guide.js"
 import { carryReport, holdsCredentials, isSpareCheckout, linkedCarry, linkedEntries, linkReach, ownPackages, reachRoots, throughLinks, type LinkReach } from "./worktree-carry.js"
 import { ago, toolText, when } from "../base/tool-text.js"
 import { cleanOutput, OUTPUT_BUDGET, presentOutput } from "./run-output.js"
@@ -1958,7 +1958,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
           setups.set(root, { conversation: conversationId, since: (deps.now ?? Date.now)(), appStarted: false })
         if (!working) stoppedSetups.delete(root)
       }
-      return (await import("./environment-guide.js")).guideText(section)
+      return guideText(section)
     },
     async status(conversationId, options = {}) {
       const { environment, checkout, read } = await context(conversationId)

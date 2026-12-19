@@ -3,6 +3,7 @@ import { open, realpath } from "node:fs/promises"
 import { homedir } from "node:os"
 import { extname, join } from "node:path"
 import { DatabaseSync, type StatementSync } from "node:sqlite"
+import { imageSize } from "image-size"
 import mimeTypes from "mime"
 import { z } from "zod"
 import { keepFileCopy } from "@mako/sessions/attachment-storage"
@@ -250,8 +251,6 @@ export class TurnMedia {
   /** `media` with an image's size in pixels, from its header. */
   private async described(media: KeptMedia): Promise<KeptMedia> {
     if (media.kind !== "image") return media
-    // The header reader loads at the first image kept, not with every host's start.
-    const { imageSize } = await import("image-size")
     const file = await open(media.file, "r")
     try {
       const head = Buffer.alloc(Math.min(HEADER_BYTES, media.bytes))

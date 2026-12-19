@@ -1,6 +1,5 @@
 import { z } from "zod"
 import { RunStatusSchema, type RunStatus, type Waiting, WaitingSchema } from "./public-api.js"
-import { digestLine } from "./digest-line.js"
 
 /**
  * A run's public event stream (v1): what a program that started a run through Mako's API reads of it, as Server-Sent
@@ -1107,8 +1106,31 @@ export function describeTool(call: ToolCallSeen): ToolSummary {
   return { kind, title, input }
 }
 
-// A Fin's digest line, in its own module so a host that writes one reads none of the run events.
-export { digestLine, firstParagraph, DIGEST_LINE_CHARS } from "./digest-line.js"
+/**
+ * A Fin's report as the line its lead's digest gives it (`finishedLine` in the host): its summary's first paragraph
+ * (`firstParagraph`); for none, how it ended.
+ */
+export function digestLine(summary: string, status: string): string {
+  if (!summary.trim()) return status === "done" ? "it finished." : "it failed."
+  return firstParagraph(summary)
+}
+
+/** Words as a line of a digest carries them: the first paragraph past any heading, at most `DIGEST_LINE_CHARS`, and how much more there is. */
+export function firstParagraph(text: string): string {
+  const summary = text.trim()
+  const paragraphs = paragraphsOf(summary)
+  const first = (paragraphs[0] ?? summary).replace(/\s+/g, " ")
+  if (paragraphs.length <= 1 && first.length <= DIGEST_LINE_CHARS) return first
+  const shown = first.length > DIGEST_LINE_CHARS ? `${first.slice(0, DIGEST_LINE_CHARS - 1).trimEnd()}…` : first
+  return `${shown} (+${Math.max(1, summary.length - shown.length).toLocaleString("en-US")} chars)`
+}
+
+/** The most of a finished report's first paragraph its digest line carries. */
+export const DIGEST_LINE_CHARS = 480
+
+function paragraphsOf(summary: string): string[] {
+  return summary.trim().split(/\n\s*\n/).map((paragraph) => paragraph.split("\n").filter((line) => !/^\s*(#{1,6}\s|[-*_]{3,}\s*$)/.test(line)).join("\n").trim()).filter(Boolean)
+}
 
 /** One line of at most `max` characters. */
 function clip(text: string, max: number): string {

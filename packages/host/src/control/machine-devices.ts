@@ -5,8 +5,7 @@ import { hostStopping, untilStopped } from "../base/host-stopping.js"
 import { OwnerUnavailableError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import type { JsonValue } from "../contracts/json.js"
 import { MachineRunner } from "./machine-runner.js"
-import { remoteCallDigest } from "./remote-call-digest.js"
-import type { AccountDevice, RemoteControlDeps } from "./remote-control.js"
+import { remoteCallDigest, type AccountDevice, type RemoteControlDeps } from "./remote-control.js"
 
 /*
  * A cloud Thread's machine reaching the person's devices (`@mako/protocol/device-control`, link version 38): it has no

@@ -78,7 +78,6 @@ export { ControlResidency } from "./residency.js"
 export type { SimulatorLeases } from "./simulators/simulators.js"
 export { accountBorrowing, BorrowedSimulators, LeaseEnded, type SimulatorBorrowing } from "./simulators/borrowed.js"
 export { controlVideoMedia } from "./video-media.js"
-export { RemoteControl } from "./remote-control.js"
 
 /** Browser and computer use, and the desktop app that does what only Electron can. */
 export interface Control {

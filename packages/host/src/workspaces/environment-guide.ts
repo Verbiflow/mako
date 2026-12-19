@@ -1,4 +1,3 @@
-import type { GuideSection } from "./environment-guide-choices.js"
 import { RECIPE_PATH } from "./thread-recipe.js"
 
 /**
@@ -226,7 +225,10 @@ Never write to production data, delete data, or stop a process you didn't start.
 If something needs human eyes, such as a sign-in flow you can't complete or a visual change, you may ask the user to try it on the running app. That's optional, never a gate.
 `
 
-export { GUIDE_CHOICES, type GuideSection } from "./environment-guide-choices.js"
+/** What recipe_guide's section takes: each section's name, in order, or "all". */
+export const GUIDE_CHOICES = ["thread", "existing", "learn", "collisions", "fixes", "save", "try", "services", "ask", "finish", "all"] as const
+
+export type GuideSection = Exclude<(typeof GUIDE_CHOICES)[number], "all">
 
 /** The guide's sections in order: the name recipe_guide takes, the heading it opens with, and one line on what it holds. */
 export const GUIDE_SECTIONS: readonly { name: GuideSection; heading: string; about: string }[] = [

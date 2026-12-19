@@ -14,7 +14,6 @@
     "./host": "./dist/host.js",
     "./browser": "./dist/browser.js",
     "./desktop": "./dist/desktop.js",
-    "./video-poster": "./dist/video-poster.js",
     "./contracts": "./dist/contracts.js",
     "./screencast-order": "./dist/screencast-order.js",
     "./preview-contracts": "./dist/preview-contracts.js",

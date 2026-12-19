@@ -70,8 +70,7 @@
     "./wake-facts": "./dist/wake-facts.js",
     "./connection-token": "./dist/connection-token.js",
     "./public-api": "./dist/public-api.js",
-    "./run-events": "./dist/run-events.js",
-    "./digest-line": "./dist/digest-line.js"
+    "./run-events": "./dist/run-events.js"
   },
   "files": [
     "dist"
