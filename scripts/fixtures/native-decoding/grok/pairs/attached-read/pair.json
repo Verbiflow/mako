@@ -1,13 +1,13 @@
 {
   "harness": "grok",
   "native": {
-    "version": "1.0.112"
+    "version": "1.0.116"
   },
   "about": "Read the attached file with your file read tool, then say what it asks for. Don't run commands. A prompt that carries a text file, which the model reads with its own read tool from where Mako staged it, outside the project.",
   "stores": [
     {
       "reader": "grok",
-      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a26c50-9b91-7f01-a42b-aa2ff85d419a/updates.jsonl",
+      "path": ".grok/sessions/%2Ftmp%2Fmako-pair%2Fproject/01a28e33-b637-72d1-9137-2ed5025d8e4b/updates.jsonl",
       "known": [
         {
           "side": "-",
