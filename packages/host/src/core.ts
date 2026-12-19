@@ -7,7 +7,6 @@ import { cloneableRemote } from "./contracts/place-checkout.js"
 import { untilStopped, type HostStopping } from "./base/host-stopping.js"
 import { randomBytes, randomUUID } from "node:crypto"
 import { recipesOverHttp } from "@mako/protocol/recipes-http"
-import { projectKey } from "@mako/protocol/account-rules"
 import { SkillProposalSchema } from "./contracts/skill-tool.js"
 import { HookProposalSchema, McpProposalSchema, RuleProposalSchema } from "./contracts/config-kinds.js"
 import { ProposalCards, RemovalHold, type ConfigProposalsDeps } from "./base/config-proposals.js"
@@ -30,7 +29,6 @@ import { existsSync, watch, type FSWatcher } from "node:fs"
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { controlArtifactsRoot, controlRecordingsRoot } from "@mako/control/program/artifacts"
 import { homedir, tmpdir, userInfo } from "node:os"
-import { projectKey as accountProjectKey } from "@mako/protocol/account-rules"
 import { VOCABULARIES } from "@mako/sessions/harnesses"
 import type { GlobalInstructionFile } from "./contracts/cloud-global-instructions.js"
 import { join, resolve } from "node:path"
@@ -464,6 +462,18 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const mismatches = new StreamMismatches(logsRoot(environment.dataRoot), streams)
   const toolRefusals = new ToolRefusals(logsRoot(environment.dataRoot))
   const late: LateParts = {}
+  let conversationsOpen!: (conversations: Conversations) => void
+  const conversationsOpened = new Promise<Conversations>((resolve) => { conversationsOpen = resolve })
+  /**
+   * The account's key for a folder's project, the identity the rail groups by (`ProjectIdentities`), for everything the
+   * account keeps by project: MCP servers, rules, automations, the history index and Thread places. Asked before the
+   * conversations are open, it waits for them rather than reading Git another way.
+   */
+  async function accountProject(folder: string) {
+    return projectKeyOf(await (late.conversations ?? await conversationsOpened).projectIdentities.identity(folder))
+  }
+  /** A folder's project as the MCP list and Thread places name it: its key, else its repository's common folder here. */
+  const folderProject = async (folder: string) => await accountProject(folder) ?? commonDirOf(resolve(folder))
   /**
    * What this host says of itself in every frame on its runtime link, beside what it lends: that it runs cloud Threads
    * in its slots, and whether its person has that on (`DeviceSlots.capability`). Said on each link as it enrols too,
@@ -785,7 +795,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // Every host's record of the agents it starts, found through the session ledger, this host's own root always.
   const makoProcesses = () => readMakoProcesses([environment.dataRoot, ...threads.memory?.hostDataRoots() ?? []])
   const harnesses = openHarnesses({ host: providerHost, appRoot: environment.appRoot, userRoot: environment.userRoot, catalog, live: () => late.conversations?.live, emit, jobs: shell.jobs, subscribed: shell.subscribed, windowStream: (client) => web()?.windowStream(client), makoProcesses, foreground: shell.foreground })
-  const tools = openTools(harnesses.tools, environment.dataRoot, () => shell.foreground.idle(), environment.userRoot, commonDirOf, (fixtureDesk ? detachedSecrets() : secrets).secrets, (folder) => folderProject(git, folder))
+  const tools = openTools(harnesses.tools, environment.dataRoot, () => shell.foreground.idle(), environment.userRoot, commonDirOf, (fixtureDesk ? detachedSecrets() : secrets).secrets, folderProject)
   const pinnedBuilds = pinnedRoot === undefined || fixtureDesk ? undefined : new PinnedBuilds({ root: pinnedRoot, progress: (progress) => harnesses.updates.progressed(progress) })
   if (pinnedBuilds) harnesses.updates.useBuilds(pinnedBuilds)
   late.pinnedBuilds = pinnedBuilds
@@ -1089,8 +1099,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     return store.publication(publicationOwner() ?? "")
   }
   const historyIndex = deviceInventory ? new HistoryIndex(environment.dataRoot) : undefined
-  // The account's key for a folder's project, the same identity the rail groups by (`ProjectIdentities`).
-  const accountProject = async (folder: string) => projectKeyOf(await late.conversations?.projectIdentities.identity(folder))
   const quietSessions = new QuietSessions(() => late.cloud, accountProject, Date.now, historyIndex)
   // Replace the same Threads as the live list. The upload inventory also needs activity outside its cut.
   const unlisted = new Map<string, ReturnType<typeof ownedSessions>>()
@@ -1431,10 +1439,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const machineRules = config.machineAgentFd === undefined ? undefined : new MachineRules({
     link: () => machineLink,
     home: (home) => placeHome(home.files, home.at),
-    projectOf: async (folder) => {
-      const url = githubRepositoryUrl(await git.output(folder, ["remote", "get-url", "origin"]).catch(() => ""))
-      return url ? accountProjectKey(url, await git.output(folder, ["rev-parse", "--show-prefix"]).catch(() => "")) : undefined
-    },
+    projectOf: accountProject,
   })
   // A cloud machine takes the trust the person gave on any device, and keeps the one given on its card.
   if (machineRules) projectTrustIn = {
@@ -1502,13 +1507,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       tools.skillSnapshots.changed()
     }
     shell.jobs.every("follow the account's skills", 10 * 60_000, followSkills, { firstAfterMs: 120_000 })
-    // The person's rules and the lessons agents saved follow it too, each project named by its repository.
-    const rulesProject = async (folder: string) => {
-      const url = githubRepositoryUrl(await git.output(folder, ["remote", "get-url", "origin"]).catch(() => ""))
-      if (!url) return undefined
-      const prefix = await git.output(folder, ["rev-parse", "--show-prefix"]).catch(() => undefined)
-      return prefix === undefined ? undefined : projectKey(url, prefix)
-    }
+    // The person's rules and the lessons agents saved follow it too, each project by its portable identity (`accountProject`).
     const rulesAccount = new RulesAccount({
       scope: rulesScope,
       store: {
@@ -1524,7 +1523,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         change: (change) => late.conversations?.apexes?.changePersonRules(change),
         folders: () => late.conversations?.apexes?.ruleFolders() ?? [],
       },
-      projectOf: rulesProject,
+      projectOf: accountProject,
       trusted: (folder) => providerHost.liveDrivers.list().flatMap((driver) => (driver.projectTrusted?.(folder) ? [driver.provider] : [])),
       file: join(environment.userRoot, "rules-account.json"),
     })
@@ -2280,6 +2279,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   trace("conversations opened")
   late.conversations = opened
+  conversationsOpen(opened)
   cloudConversations?.registerWorktreeProjects(git, opened.projectLinks)
   // An account's limit has room again (a reading shows it, or a turn ran on it): what waits on it goes now, not at its reset.
   providerHost.accounts.cooldowns.onRoom((harness, account, model) => opened.live.roomBack(harness, account, model))
@@ -3664,10 +3664,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       },
       demand: automationsLinked,
       ...(pullChecks && { pullOffered: (run: CloudRun) => pullChecks.offered(run) }),
-      // The project's stable key: its GitHub repository and the folder in it, never this Mac's path.
+      // The project's stable key, its identity (`accountProject`), never this Mac's path; a cloud run clones its repository.
       repository: async (project) => {
         const url = githubRepositoryUrl(await git.output(project, ["remote", "get-url", "origin"]).catch(() => ""))
-        const key = url && projectKey(url, await git.output(project, ["rev-parse", "--show-prefix"]).catch(() => ""))
+        const key = url && await accountProject(project)
         if (!url || !key) return undefined
         const branch = (await git.output(project, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]).catch(() => "")).trim().replace(/^origin\//, "")
         return { key, repository: { url, ...(branch && { branch }) } }
@@ -3779,7 +3779,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         cloud: () => late.cloud,
         listed: () => accountArchived && { ...accountArchived, rows: cloudConversations.listedRows() },
         link: devicesLink,
-        projectKey: (folder) => folderProject(git, folder),
+        projectKey: folderProject,
         paired: (device, key, caller, apex) => !!deviceTrust.trust.deviceToolCaller(device, key, caller, apex),
       } }),
     },
@@ -5343,15 +5343,6 @@ function slotFolderOf(made: { path: string; asked?: string } | undefined): SlotF
   return made?.asked === undefined ? undefined : { asked: made.asked, path: made.path }
 }
 
-/**
- * A folder's project as Mako's MCP list names a project's servers: its GitHub repository's key, so another checkout or
- * device reads the same, else the repository's common folder here, the same for each of its worktrees.
- */
-async function folderProject(git: Pick<ReturnType<typeof hostGit>, "output">, folder: string): Promise<string> {
-  const url = githubRepositoryUrl(await git.output(folder, ["remote", "get-url", "origin"]).catch(() => ""))
-  const key = url ? projectKey(url, await git.output(folder, ["rev-parse", "--show-prefix"]).catch(() => "")) : undefined
-  return key ?? commonDirOf(resolve(folder))
-}
 
 /**
  * Threads linked to GitHub issues, and the watch that marks one Done as its issues close (`IssueLinks`). Each issue

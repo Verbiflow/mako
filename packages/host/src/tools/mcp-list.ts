@@ -108,9 +108,19 @@ export class McpList {
     return read
   }
 
-  /** Whether a server reaches Threads in `folder`: every server without a project, and a project's own there. */
+  /**
+   * Whether a server reaches Threads in `folder`: every server without a project, and a project's own there. A server
+   * kept by a folder's path, as a project folder of several repositories was before it had a portable identity, reaches
+   * where that folder's project is now (its project read beforehand, `#readKeptPaths`).
+   */
   #reaches(server: McpListServer, project: string | undefined): boolean {
-    return server.project === undefined || server.project === project
+    if (server.project === undefined || server.project === project) return true
+    return project !== undefined && keptByPath(server.project) && this.#projectsNow.get(server.project) === project
+  }
+
+  /** The project of each folder a server is kept by, so `#reaches` can say whether it's the one a Thread's is now. */
+  async #readKeptPaths(servers: readonly McpListServer[]): Promise<void> {
+    await Promise.all(servers.flatMap((server) => server.project !== undefined && keptByPath(server.project) ? [this.project(server.project)] : []))
   }
 
   /** Where a server's sign-in is kept (`McpOAuth`): its name, under this list's own prefix. */
@@ -240,6 +250,7 @@ export class McpList {
       return this.#with([])
     })
     const project = cwd !== undefined && servers.some((server) => server.project !== undefined) ? await this.project(cwd) : undefined
+    if (project !== undefined) await this.#readKeptPaths(servers)
     this.checkEnrollment(scope)
     return servers.filter((server) => cwd === undefined || this.#reaches(server, project)).map((server) => ({
       definition: {
@@ -350,4 +361,9 @@ function applyChange(servers: McpListServer[], change: McpListChange): McpListSe
   if (server.name !== replaced && servers.some((each) => each.name === server.name)) throw new Error(`Mako's list has a server named ${server.name} already.`)
   const at = servers.findIndex((each) => each.name === replaced)
   return at < 0 ? [...servers, server].sort((left, right) => left.name.localeCompare(right.name)) : servers.map((each, index) => (index === at ? server : each))
+}
+
+/** A server's project given as a folder's path (`/…`, `C:\…`) rather than a portable key (`github.com/…`). */
+function keptByPath(project: string): boolean {
+  return project.startsWith("/") || /^[A-Za-z]:[\\/]/.test(project)
 }
