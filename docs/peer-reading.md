@@ -379,6 +379,15 @@ old head. The viewer checks its own contiguous span, the exact displacement of a
 most one full page and the current owner cursor. Both ends check that their masking
 rules still match. Normal access and roster checks still apply.
 
+A busy same-device Fin asks for the same evidence. The viewer reads it by its
+own conversation, so the owner checks it like a Thread. Its listing has no display
+revision, so the viewer relies on the store's own check that the new head is
+newer in the same epoch. Before this, a Fin never asked. Each new head of a working
+Fin started a fresh copy and read every earlier page again, about every ten
+seconds while it worked. Fins were most of that traffic: on one viewer they made
+88% of passive heads and 81% of resets. A nested Fin is still read through its
+parent with `via`, and the owner certifies no path, so it still starts again.
+
 A page can finish the visible live blocks and start the saved native history.
 The live cursor then stops at the number of blocks covered by native history,
 which can be greater than zero. The native cursor counts down separately.
@@ -533,8 +542,9 @@ transfers report total frames and bytes once. Subsequent parts keep their own ca
 
 - `Viewer dispatch` shows which queue supplied a Thread, the time spent waiting in
   `queueMs`, the number of heads since the last older turn and the remaining queue sizes.
-  Dispatch is the viewer handing work to the reader. A gateway operation still needs a
-  connection and current access. A `missed` transition means a refresh replaced a waiting
+  Dispatch is the viewer handing work to the reader. The reader then picks a direct link
+  or the gateway, and its own operation line under the same `correlationId` names that
+  `route`. The operation still needs a connection and current access. A `missed` transition means a refresh replaced a waiting
   older cursor before dispatch.
 - `Viewer page` gives the furthest stage reached and the outcome. `received` with
   `superseded` means the viewer had a reply but could no longer use it. An expired page
@@ -572,6 +582,9 @@ Use the window totals to distinguish a queue problem from a lost view.
   same generation), `expiredAgain` (allowance spent), `completed` (newly
   finished copies), `diskBlocked` and `diskResumed`. Each interval can
   begin or end in the middle of recovery.
+- `priorAsked` counts heads that named a saved view for the owner to
+  certify, and `priorCovered` the ones whose evidence matched. `priorCoveredFin`
+  is the Fin subset, since Fins get no progress line.
 - The four reset causes below are also counted across all copies, even
   when the page detail was suppressed. `resetFin`, `resetForeground`
   and `resetRenewal` are overlapping subsets. A renewal means that the
@@ -615,6 +628,11 @@ of a mark (`mark-lost`), loss of a view (`replaced`, `memory`, `released`,
 `idle`), or a different scope, mask, identity or base. The owner checks the
 current head first. A missing sample or a nearby expiry on another call
 cannot establish why the copy reset.
+
+For `resetUnrequested` on a busy Thread, the head before it asked to start a
+proof and got none. The owner logs why on that head as `headMiss`, with the same
+reasons. Without one, the viewer asks again with nothing to name, so every head
+starts a fresh copy.
 
 Six of the active lines are reserved for `Viewer progress`, one per sampled busy
 direct Thread. Match only on the random local `trace` across consecutive windows.

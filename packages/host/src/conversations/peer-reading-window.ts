@@ -21,6 +21,15 @@ function expiresAt(activity: number): number {
   return activity + SYNC_WINDOW_MS + 1
 }
 
+// The owner certifies a passive head only on a direct read. A listed Thread
+// needs a display revision, which an older owner omits. A same-device Fin is
+// read by its own conversation too, but its listing never carries a display
+// revision. Its own head still has to be newer within the same epoch, and a
+// nested Fin goes through its parent, which the owner can't certify.
+function certifiable(row: PeerReadingRow): boolean {
+  return !row.finPath && !row.rosterOnly && (!!row.parent || row.displayRevision !== undefined)
+}
+
 // These exceptions last only as long as the owner index reports them. Neither moves the disk clock.
 function due(row: PeerReadingRow): number {
   return row.busy || row.rosterOnly ? Infinity : expiresAt(row.activity)
@@ -241,9 +250,9 @@ export class PeerReadingWindow {
     // The first stream frame can arrive after several passive pages. Keep
     // their proof for the next owner check only within the same epoch.
     const epochChanged = live ? live.epoch !== row.live?.epoch : row.live && row.live.epoch !== job.prefix?.epoch
-    if (!row.online || !row.busy || row.conversation !== job.row.conversation ||
-        epochChanged || row.displayRevision === undefined ||
-        job.row.revision !== row.revision && row.displayRevision <= (job.row.displayRevision ?? Infinity)) job.prefix = undefined
+    if (!row.online || !row.busy || row.conversation !== job.row.conversation || epochChanged || !certifiable(row) ||
+        job.row.revision !== row.revision && row.displayRevision !== undefined &&
+        row.displayRevision <= (job.row.displayRevision ?? Infinity)) job.prefix = undefined
     const previous = job.row
     job.row = row
     this.#jobs.set(id, job)
@@ -876,8 +885,7 @@ export class PeerReadingWindow {
       job.headRead = this.beginRead()
     }
     const enrollment = this.#options.enrollment?.()
-    const mask = row.busy && !row.parent && !row.finPath && !row.rosterOnly && row.displayRevision !== undefined &&
-      enrollment && !job.recheck && job.reopened !== "spent" ? writtenMaskVersion() : undefined
+    const mask = row.busy && certifiable(row) && enrollment && !job.recheck && job.reopened !== "spent" ? writtenMaskVersion() : undefined
     const prior = job.prefix
     if (prior && (prior.mask !== mask || prior.enrollment !== enrollment)) job.prefix = undefined
     let proof: PrefixProof | undefined
@@ -1122,7 +1130,7 @@ export class PeerReadingWindow {
     const identity = page.identity
     const epoch = identity?.epoch
     const confirmed = proof && token && proof.token === token && epoch &&
-      identity.revision >= (row.displayRevision ?? Infinity) && enrollment && mask && this.#options.authorized(row) && !this.#store.refusal(row)
+      identity.revision >= (row.displayRevision ?? 0) && enrollment && mask && this.#options.authorized(row) && !this.#store.refusal(row)
     const prefix = confirmed && prior && proof.prior === prior.token && prior.mask === mask && prior.enrollment === enrollment
       ? { stamp: prior.stamp, pages: prior.pages, headBytes: prior.headBytes, native: prior.native,
         resident: proof.resident, displaced: proof.displaced, cursor: prior.cursor } : undefined

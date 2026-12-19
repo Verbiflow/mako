@@ -350,7 +350,7 @@ export class LiveHistoryReader {
         if (scope && !input.via && !input.from && !input.outputs && !input.ifCurrent && frame.next === null && frame.data &&
             value && "session" in value && "blocks" in value) {
           prefix = this.prefix(scope, input.prefix, value, path)
-        } else if (input.prefix !== true) path.proofMiss = !scope ? "scope" : frame.next !== null ? "multipart" : "ineligible"
+        } else path[input.prefix === true ? "headMiss" : "proofMiss"] = !scope ? "scope" : frame.next !== null ? "multipart" : "ineligible"
       }
       if (remote && input.kind !== "part") {
         const page = value && "blocks" in value ? value : undefined
@@ -395,7 +395,7 @@ export class LiveHistoryReader {
   // prepended by a catalog read have an independent lifetime.
   private prefix(scope: string, asked: string | true, head: LiveSnapshot, path: HistorySource): Pick<LiveHistoryChunk, "prefix" | "shift" | "resident"> | undefined {
     const miss = (why: ProofMiss) => {
-      if (asked !== true) path.proofMiss = why
+      path[asked === true ? "headMiss" : "proofMiss"] = why
       return undefined
     }
     const mask = writtenMaskVersion()

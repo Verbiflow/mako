@@ -3178,6 +3178,51 @@ for (const added of [0, 1]) for (const change of ["head", "revision", "first str
     })
   })
 
+// A busy Fin's listing carries no display revision and its row names a parent.
+// Both used to keep it from asking for the owner's proof, so every new head
+// started a fresh copy and read every earlier page again.
+for (const kind of ["Thread", "Fin"] as const)
+  test(`a busy ${kind} keeps its earlier pages across appends without reading them again`, async t => {
+    const advance = clock(t)
+    const lines = viewerLog(t)
+    const root = listed()
+    const parent = { thread: randomUUID(), session: randomUUID(), conversation: randomUUID() }
+    let source = snapshot(root, 521)
+    const current = (): PeerReadingRow => ({ ...root, busy: true, revision: String(source.revision),
+      ...kind === "Fin" ? { parent } : { displayRevision: source.revision } })
+    const calls: LiveHistoryRead[] = []
+    let bytes = 0
+    const cache = open(t, folder(t), {
+      enrollment: () => "viewer", authorized: () => true,
+      read: async (key, input) => {
+        calls.push(input)
+        const frame = await owner.read(key.conversation, input, async () => source, undefined, undefined, undefined, undefined, "grant")
+        bytes += Buffer.byteLength(frame.data)
+        return frame
+      },
+    })
+    const owner = new LiveHistoryReader()
+    cache.update(current())
+    for (let i = 0; i < 20; i++) await advance(500)
+    assert.equal((await capture(cache, current()))?.snapshot.base?.total, 521)
+    const backfill = { calls: calls.length, bytes }
+    for (let i = 0; i < 5; i++) {
+      const previous = source
+      source = { ...previous, revision: previous.revision + 1,
+        blocks: [...previous.blocks, { type: "text", id: String(previous.blocks.length), text: "append " + i }] }
+      advancePrefix(previous, source, changedEntryStart(previous.blocks, source.blocks))
+      cache.update(current())
+      for (let step = 0; step < 20; step++) await advance(500)
+    }
+    const heads = calls.slice(backfill.calls)
+    assert.deepEqual(heads.map(call => call.kind), Array(5).fill("snapshot"))
+    assert.ok(heads.every(call => call.kind === "snapshot" && call.prefix !== undefined && call.prefix !== true))
+    assert.equal((await capture(cache, current()))?.snapshot.base?.total, 526)
+    assert.equal(lines.filter(line => line.resetCause).length, 0)
+    // One head page per revision instead of the whole copy again.
+    assert.ok(bytes - backfill.bytes < backfill.bytes)
+  })
+
 test("a growing owner saves displaced messages past 64 pages and continues at the exact cursor", async t => {
   const advance = clock(t)
   const path = folder(t)
