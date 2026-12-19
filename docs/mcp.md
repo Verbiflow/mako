@@ -103,7 +103,7 @@ previous enrollment's queued edits and background repairs.
 Each look compares the list here, the account's and what the two last agreed on
 (`mcp-list-account.json`): a server changed only here goes up, one changed only
 in the account comes down, and where both changed the account's stands. It runs
-on the ten-minute look and five seconds after the list changes here
+on the account's `preferences-changed`, on the ten-minute look and five seconds after the list changes here
 (`McpList.changed`, a demand), never on a turn's path; a look asked for while one
 runs joins it. Background repair keeps the changes that succeeded and leaves failed entries pending.
 A move checks that the whole list applied, even when it joins background repair. A missing
@@ -113,13 +113,28 @@ departure or warmup. Local edits need an account receipt on either device. A clo
 directly. An unchanged list needs one account read and no write. The local list stays usable
 offline. The next check can retry missing changes without replacing successful ones.
 
+A server only one device can reach never follows the account (`deviceLocal`, `tools/mcp-local.ts`): one at the
+device's own address (`localhost`, a loopback or unspecified IP), or one whose command is an absolute path outside the
+device's home. A path inside the home travels, since the person's other devices of the same kind keep their tools
+where this one does; a device whose home is elsewhere reads it as outside its own, leaves it in the account for the
+device it came from, and doesn't put it on its list or serve it. On Mako's list in Settings, a server that follows
+the account says its removal reaches every device ("Remove … from every device", `McpServerOrigin.everyDevice`).
+
 A harness configuration on this device does not identify a Mako account. Automatic
-sync leaves native files and the old `mcp-account.json` alone. Settings can still
-copy a server to a harness when the person requests it. Portable definitions already
-in the account's older `mcp.servers` preference can reach an eligible desktop launch
-while the owner is signed in. The harness must be available and accept imports,
-the name must be free and the definition must require no saved values.
-See `test-mcp-list-account.ts` and `test-mcp-account.ts`.
+sync leaves native files alone. Settings can still copy a server to a harness when the person requests it.
+
+The account's older list, `mcp.servers` (2026-11-29 to 2026-12-15), is retired. Builds of that time shared each
+harness's user-scope servers through it and installed what it held into every harness on every device, including
+another device's command and another device's address, which then failed to start every session; later builds served
+it to launches. Nothing reads it now. Each device, once (`retireLegacyMcpServers`, `tools/mcp-legacy.ts`, an hourly
+job that does nothing once it's done): keeps a copy of the list as it last heard it
+(`preferences/<owner>/mcp-servers-retired.json`), clears it from the account, and removes from its harnesses'
+user-scope files, through their authoring path (which keeps each file as it was in Mako's backups), the copies that
+can't run there: one whose command is outside its home and missing, and, where that proves the list came from another
+device, one at the device's own address with the same definition. A copy that may be the device's own stays. The copy
+of the list and the older builds' `mcp-account.json` go once nothing is left to remove. It logs one line,
+`tools the account's older MCP list was retired`, with what it removed and kept and why.
+See `test-mcp-list-account.ts` and `test-mcp-legacy.ts`.
 
 A cloud machine serves the account's list read-only (`McpList.followed`,
 `followedServers`, from `mcp.list` as its preferences route reads it), beside

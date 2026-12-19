@@ -1654,9 +1654,10 @@ know); a file's time is its own, a role's its preference edit's (`FinChoicesRead
 leaves every agent's next note, and an agent that read a layer now empty is told it no longer applies. The harnesses'
 own memory files (CLAUDE.md, a harness's memories folder) stay the person's: Mako never edits them, so they aren't
 listed. The person's layers and lessons follow the account (`RulesAccount`, `tools/rules-account.ts`, on the
-ten-minute look with skills and MCP servers, never on a turn's path): a project is named by its repository
-(`@mako/protocol/account-rules`, `projectKey`), so a clone at another path or on another Mac reads the same; each
-entry the later edit wins, a removal stays one, and a folder with no GitHub remote keeps its own here
+account's `rules-changed`, soon after an edit here, and a ten-minute look, never on a turn's path): a project is named
+by its repository (`RulesProjects`, `@mako/protocol/account-rules`, `projectKey`), or a project folder by one of its
+repositories (`<repository>/..`), so a clone at another path or on another device reads the same; each entry the
+later edit wins, a removal stays one, and a folder that is neither keeps its own here, which Settings says
 (`rules-account.json` keeps what this Mac and the account last agreed on, and each folder's project).
 Each time the host checks those bindings, `Apexes.ruleFolders` keeps every path named by a rule or lesson. It
 looks up local Sessions in the worktree index and adds the first path to each remaining project folder. It resolves

@@ -56,6 +56,16 @@ refuses to make at `you`, with that reason.
 - `remove {name, scope}` moves the folder into the backups (`skill-sync`'s backup, below), never `rm`.
 - Thread scope applies at once. Project and you are config proposals (section 4).
 
+**Following the account.** A user skill that carries no secret goes up to the account (`SkillAccount`). Its journal
+(`skill-account.json`) keeps three things apart: the skills this device had (`names`, so one gone since was removed
+here and leaves the list), the skills the account was seen to hold or this device put there (`held`, so one missing
+now was removed by another device and isn't put back), and the account it agreed them with (`owner`). Until
+2026-12-18 one set stood for both "had here" and "in the account", so a skill a device had seen but never got into the
+account (a look that failed, another account's list) was never sent; a journal without `held`, or kept for another
+account, sends every skill the account lacks once. A look runs when the account says its list changed
+(`skills-changed`), when its link opens, after the `skill` tool writes one, and every ten minutes, and logs one line,
+`tools skills look`, with its ID, why it ran, and what it uploaded, wrote, removed and kept here with why.
+
 **Every harness gets them.** Codex, Cursor, OpenCode, Grok and Devin read `~/.agents/skills` and
 `<repo>/.agents/skills` themselves (`readsUniversalRoot: true`). For the other two:
 
@@ -127,8 +137,8 @@ the next launch (Claude's running query gets it through `setMcpServers`).
 
 **Following the account.** Mako's list follows the account through its own preference, `mcp.list` (built:
 `McpListAccount`), definitions and value names only, by name with the later edit winning. The device's signed-out list stays local.
-Shared harness files cannot establish an account owner. Earlier `mcp.servers` definitions reach eligible
-launches without changing those files ([MCP](mcp.md)). Values stay on the device that was given them. A cloud machine that needs
+A server only one device can reach (its own address, or a command outside its home) never follows. The account's
+older `mcp.servers` is retired: nothing reads it, and each device clears it once ([MCP](mcp.md)). Values stay on the device that was given them. A cloud machine that needs
 a value raises the same card; carrying values to machines is a separate decision for the person.
 
 ### 4. One scope-and-approval model for config changes
@@ -231,13 +241,37 @@ later edit and answers them all. Stored in the account's object under one key, a
 and writes; a cloud machine reads its own Thread's slice through `GET /v1/machines/<m>/rules?project=<key>`, answered
 with `rulesForProject` (the instruction-files work builds the machine half and its reader).
 
-**On a device.** A turn reads the local layers by path. Every ten minutes the host checks each folder's GitHub
-origin and repository prefix and checks them again before applying an answer. A missing remote suspends sync for
-that folder without deleting its account entries. If the folder now names a different project, Mako keeps the old
-layers and lessons under `detached` in the same local file. Their authorship is uncertain, so the new project starts
-with its own account entries. Edits made there after this check follow the new project. The host only sends a
-harness's folder trust when the person approved that repository under this account. A lesson keeps its ID across
-devices, so a lesson forgotten on one is forgotten everywhere.
+**On a device.** A turn reads the local layers by path. A look (`RulesAccount.follow`) runs when the account says
+its rules changed (`rules-changed` on the account's stream, at the revision the write made; a device skips one at or
+before the revision it last read or wrote), three seconds after an edit here (`Apexes` calls `rulesEdited`; the
+account's own change isn't sent back), when the account's link opens, and every ten minutes in case a word was
+missed. A look names each folder's project with `RulesProjects` (`tools/rules-projects.ts`), from the repository's
+own files: its `.git` (a folder, or a linked worktree's file and `commondir`), its config's `origin`, and the folder's
+place in the checkout. Each answer is kept until that config's modification time changes, so a look costs a few file
+checks per folder and never starts Git; before it sends and before it takes, it reads again only the folders of the
+projects it touched. A project folder that holds several repositories and is none itself (a Mako project folder) is
+named `<repository>/..` by the first of its members (`github.com/acme/api/..`), so the same project folder on another
+device, holding a clone of that repository, takes its rules; the member it's named by stays while it's a member, so a
+repository added later doesn't move them. A folder that is neither stays on this device, and Settings › Rules & skills
+says so under its name (`Remembered.staying`). Windows folders are one folder whatever their case or `\\?\` prefix
+(`projectPathKey`). A missing remote suspends sync for that folder without deleting its account entries. If the
+folder now names a different project, Mako keeps the old layers and lessons under `detached` in the same local file.
+Their authorship is uncertain, so the new project starts with its own account entries. Edits made there after this
+check follow the new project. The host only sends a harness's folder trust when the person approved that repository
+under this account; a project folder's trust isn't any one repository's. A lesson keeps its ID across devices, so a
+lesson forgotten on one is forgotten everywhere.
+
+**Lessons from before the account.** Until 2026-12-16 a device kept its rules in `<userRoot>/rule-layers.json`;
+lessons saved there that never reached the account (every lesson of a folder without a GitHub remote) were left
+behind when rules moved under `rules/<owner>/`, and recall no longer found them. The first look of a device that has
+only ever followed one account takes into the account's copy, once (`adopted` in its journal), each lesson and folder
+layer the older file holds that the copy lacks, unless the account settled it (kept or removed) in either journal. On
+a device that followed more than one account the older file names no owner, so it stays where it is.
+
+**Tracing.** Each look logs one line, `apexes rules look`, with its own ID (`look`), what started it (`why`: `event`,
+`edit`, `linked`, `poll`), how many entries it sent and took, edits it left for the next look (`deferred`), lessons it
+took in from the older file (`adopted`), the folders it read and those that stay on this device (`local`), and, when it
+stopped short, `skipped` with why. A failure is a warning.
 
 **Cloud changes that need the person's yes before production:** rules and memories leaving the Mac for the account,
 and a machine reading them.
