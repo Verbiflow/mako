@@ -108,6 +108,10 @@ const reads = [
   "mako:thread-origin",
   "mako:thread-splits",
   "mako:thread-titles",
+  /** The Thread index's searches and where a hit opens: answered from its file and the catalog, changing nothing. */
+  "mako:thread-index-search",
+  "mako:thread-index-older",
+  "mako:thread-index-open",
   "mako:thread-app-marks",
   /** Connection-local sampling demand; replaying its generation cannot undo a newer demand. */
   "mako:thread-app-demand",
