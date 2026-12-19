@@ -9,6 +9,7 @@ import {
   type ThreadIndexHit,
   type ThreadIndexOlder,
   type ThreadIndexOrigin,
+  type ThreadIndexPage,
   type ThreadIndexQuery,
   type ThreadIndexState,
 } from "../contracts/thread-index.js"
@@ -55,10 +56,16 @@ const RowSchema = z.lazy(() => z.object({
   conversation: z.string().nullable(), origin: z.enum(["local", "listing", "inventory", "cloud"]),
 }))
 type Row = z.infer<typeof RowSchema>
+/** A hit with the journal its body is in, which opening it needs and a search surface doesn't. */
+export type IndexedThread = ThreadIndexHit & { conversation?: string }
 const RankedSchema = z.lazy(() => RowSchema.and(z.object({ rank: z.number(), snip: z.string().nullable() })))
 const CountSchema = z.lazy(() => z.object({ count: z.number().int() }))
 const TextSchema = z.lazy(() => z.object({ key: z.string(), version: z.string(), text: z.string() }))
 const ValueSchema = z.lazy(() => z.object({ value: z.string() }))
+const VersionSchema = z.lazy(() => z.object({ version: z.string() }))
+const KeyVersionSchema = z.lazy(() => z.object({ key: z.string(), version: z.string() }))
+const ThreadSchema = z.lazy(() => z.object({ thread: z.string() }))
+const UserVersionSchema = z.lazy(() => z.object({ user_version: z.number() }))
 
 const COLUMNS = "t.id, t.thread, t.title, t.label, t.folder, t.project, t.device, t.harness, t.parent, t.created, t.activity, t.state, t.archived, t.path, t.conversation, t.origin"
 
@@ -108,7 +115,7 @@ export class ThreadIndexStore {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true })
     this.db = new DatabaseSync(path, { timeout: 2_000 })
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY")
-    const version = Number((this.db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined)?.user_version ?? 0)
+    const version = UserVersionSchema.safeParse(this.db.prepare("PRAGMA user_version").get()).data?.user_version ?? 0
     // An index of another shape is a projection like any other: built again from its sources, never migrated.
     if (version !== SCHEMA) this.db.exec("DROP TABLE IF EXISTS threads; DROP TABLE IF EXISTS texts; DROP TABLE IF EXISTS search; DROP TABLE IF EXISTS meta")
     this.db.exec(`
@@ -208,6 +215,7 @@ export class ThreadIndexStore {
       conversation: pick(patch.conversation, held?.conversation ?? null),
       origin: held && LOCAL.has(held.origin) ? held.origin : patch.origin,
     }
+    // SAFETY: `row` is the literal built just above, so its own keys are exactly the ones its type declares.
     if (held && (Object.keys(row) as (keyof typeof row)[]).every((key) => row[key] === held[key])) return false
     const values: SQLInputValue[] = [row.title, row.label, row.folder, row.project, row.device, row.harness, row.parent, row.created, row.activity,
       row.state, row.archived, row.path, row.conversation, row.origin]
@@ -224,19 +232,19 @@ export class ThreadIndexStore {
 
   /** The version of a source's excerpt the index holds, so an unchanged journal isn't read again. */
   textVersion(key: string): string | undefined {
-    return z.object({ version: z.string() }).safeParse(this.#sql("SELECT version FROM texts WHERE key = ?").get(key)).data?.version
+    return VersionSchema.safeParse(this.#sql("SELECT version FROM texts WHERE key = ?").get(key)).data?.version
   }
 
   /** Every source's version, for a backfill to skip what it already read in one look. */
   textVersions(prefix: string): Map<string, string> {
     return new Map(this.#sql("SELECT key, version FROM texts WHERE key >= ? AND key < ?").all(prefix, `${prefix}\uffff`)
-      .map((row) => z.object({ key: z.string(), version: z.string() }).parse(row)).map((row) => [row.key, row.version]))
+      .map((row) => KeyVersionSchema.parse(row)).map((row) => [row.key, row.version]))
   }
 
   /** A source's excerpt for `thread`, replacing what it said before, wherever that was. */
   setText(key: string, thread: string, version: string, text: string): void {
     this.write(() => {
-      const before = z.object({ thread: z.string() }).safeParse(this.#sql("SELECT thread FROM texts WHERE key = ?").get(key)).data?.thread
+      const before = ThreadSchema.safeParse(this.#sql("SELECT thread FROM texts WHERE key = ?").get(key)).data?.thread
       this.#sql("INSERT INTO texts VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET thread = excluded.thread, version = excluded.version, text = excluded.text")
         .run(key, thread, version, text)
       for (const each of new Set([before, thread])) {
@@ -264,15 +272,15 @@ export class ThreadIndexStore {
 
   /** The rows a source of `origin` told the index of, by Thread: what a full resync of that source compares against. */
   threadsOf(origin: ThreadIndexOrigin): Set<string> {
-    return new Set(this.#sql("SELECT thread FROM threads WHERE origin = ?").all(origin).map((row) => z.object({ thread: z.string() }).parse(row).thread))
+    return new Set(this.#sql("SELECT thread FROM threads WHERE origin = ?").all(origin).map((row) => ThreadSchema.parse(row).thread))
   }
 
   /** The Thread whose newest session is the native file at `path`. */
   threadAt(path: string): string | undefined {
-    return z.object({ thread: z.string() }).safeParse(this.#sql("SELECT thread FROM threads WHERE path = ?").get(path)).data?.thread
+    return ThreadSchema.safeParse(this.#sql("SELECT thread FROM threads WHERE path = ?").get(path)).data?.thread
   }
 
-  hit(thread: string): (ThreadIndexHit & { conversation?: string }) | undefined {
+  hit(thread: string): IndexedThread | undefined {
     const row = this.#row(thread)
     return row && { ...hitOf(row), ...row.conversation && { conversation: row.conversation } }
   }
@@ -330,7 +338,7 @@ export class ThreadIndexStore {
   }
 
   /** Threads worked in before `before`, newest first, and how many there are. */
-  older(query: ThreadIndexOlder): { hits: ThreadIndexHit[]; total: number } {
+  older(query: ThreadIndexOlder): ThreadIndexPage {
     const limit = Math.max(1, Math.min(query.limit ?? 50, THREAD_INDEX_HITS))
     const where = " AND t.archived = 0 AND t.parent IS NULL"
     const total = CountSchema.parse(this.#sql(`SELECT count(*) AS count FROM threads t WHERE t.activity < ?${where}`).get(query.before)).count

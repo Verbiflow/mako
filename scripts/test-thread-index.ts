@@ -117,7 +117,7 @@ try {
 
   // ── The host's side, with both workers, over the files on disk. ──
   const nativePath = "/Users/someone/.claude/projects/p/unplaced.jsonl"
-  const nativeRef = { path: nativePath, harness: "claude", nativeId: "unplaced", title: "Rotate the signing keys", cwd: "/Users/someone/other", updatedAt: new Date(now - 90 * DAY).toISOString() } as ThreadRef
+  const nativeRef: ThreadRef = { path: nativePath, harness: "claude", nativeId: "unplaced", title: "Rotate the signing keys", cwd: "/Users/someone/other", updatedAt: new Date(now - 90 * DAY).toISOString() }
   let refs: ThreadRef[] = [nativeRef]
   const cloudThread = randomUUID()
   const deps = {
@@ -143,6 +143,8 @@ try {
   assert.ok(has(await find(oldThread.slice(0, 8)), oldThread), "the head of its ID")
   assert.ok(has(await find("Answer number 299"), longThread), "a long Thread's newest reply")
   await until(async () => has(await find("signing keys"), "session:claude:unplaced"), "an unplaced native session from the catalog")
+  assert.equal((await find("signing keys")).hits.find((hit) => hit.thread === "session:claude:unplaced")?.mention, "thread:claude:unplaced",
+    "a hit the catalog lists carries what an @-mention writes for it")
   // Journals written just now were worked in just now; the native session three months ago.
   const older = await index.older({ before: now - 20 * DAY })
   assert.deepEqual([older.total, older.hits.map((hit) => hit.thread)], [1, ["session:claude:unplaced"]], "the rail's Older Threads: only those before what it lists")

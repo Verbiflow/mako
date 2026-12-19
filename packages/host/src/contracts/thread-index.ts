@@ -34,6 +34,8 @@ export interface ThreadIndexHit {
   path?: string
   /** A few words of the matched text around what was asked, when the match wasn't the title alone. */
   snippet?: string
+  /** What an @-mention writes for it (`thread:<harness>:<id>`), when one of its sessions is listed here. */
+  mention?: string
 }
 
 export interface ThreadIndexQuery {
@@ -54,6 +56,12 @@ export interface ThreadIndexAnswer {
   ms: number
   /** False while the first backfill is still reading this device's journals: a hit can still be missing. */
   complete: boolean
+}
+
+/** A page of Threads and how many there are in all. */
+export interface ThreadIndexPage {
+  hits: ThreadIndexHit[]
+  total: number
 }
 
 /** The Threads older than what a window lists, newest first: the rail's "Older Threads". */

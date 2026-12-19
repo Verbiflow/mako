@@ -38,15 +38,13 @@ function signature(patch: ThreadIndexPatch): string {
   return JSON.stringify([patch.title, patch.createdAt, patch.parent])
 }
 
-export function serveReader(post: (message: ReaderPost) => void): (ask: unknown) => void {
+export function serveReader(post: (message: ReaderPost) => void): (ask: ReaderAsk) => void {
   const seen = new Map<string, string>()
-  return (message) => {
-    const ask = AskSchema.safeParse(message)
-    if (!ask.success) return
-    if (ask.data.type === "local") {
+  return (ask) => {
+    if (ask.type === "local") {
       const began = performance.now()
       try {
-        const read = readLocalThreads(ask.data.store, ask.data.device)
+        const read = readLocalThreads(ask.store, ask.device)
         const first = seen.size === 0
         const now = new Set<string>()
         const patches = read.patches.filter((patch) => {
@@ -64,9 +62,9 @@ export function serveReader(post: (message: ReaderPost) => void): (ask: unknown)
       }
       return
     }
-    const { root, versions, batch } = ask.data
+    const { root, versions, batch } = ask
     const began = performance.now()
-    const ids = ask.data.ids ?? readdirSync(root).flatMap((name) => {
+    const ids = ask.ids ?? readdirSync(root).flatMap((name) => {
       const id = name.endsWith(".sqlite") ? name.slice(0, -7) : ""
       return UuidSchema.safeParse(id).success ? [id] : []
     })
@@ -105,5 +103,8 @@ exitWhenStopped()
 if (parentPort) {
   const port = parentPort
   const serve = serveReader((message) => port.postMessage(message))
-  port.on("message", serve)
+  port.on("message", (message) => {
+    const ask = AskSchema.safeParse(message)
+    if (ask.success) serve(ask.data)
+  })
 }

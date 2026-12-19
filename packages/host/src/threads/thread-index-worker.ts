@@ -2,8 +2,8 @@ import { parentPort, workerData } from "node:worker_threads"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
 import { exitWhenStopped } from "../base/worker-stop.js"
-import type { ThreadIndexOlder, ThreadIndexOrigin, ThreadIndexQuery } from "../contracts/thread-index.js"
-import { ThreadIndexStore, type ThreadIndexPatch } from "./thread-index-store.js"
+import type { ThreadIndexAnswer, ThreadIndexOlder, ThreadIndexOrigin, ThreadIndexPage, ThreadIndexQuery } from "../contracts/thread-index.js"
+import { ThreadIndexStore, type IndexedThread, type ThreadIndexPatch } from "./thread-index-store.js"
 
 /**
  * The Thread index's own thread (`ThreadIndex`): the only connection to its file, so every write and every search runs
@@ -24,13 +24,29 @@ export type IndexAsk =
   | { type: "meta"; key: string; value?: string }
   | { type: "count" }
 
-export type IndexReply = { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string }
+/** What the index answers each ask with, by the ask's type. */
+export interface IndexAnswers {
+  upsert: number
+  texts: number
+  forget: number
+  "forget-origin": number
+  search: ThreadIndexAnswer
+  older: ThreadIndexPage
+  hit: IndexedThread | null
+  "at-path": string | null
+  versions: Record<string, string>
+  meta: string | null
+  count: number
+}
+export type IndexValue = IndexAnswers[keyof IndexAnswers] | "open"
+
+export type IndexReply = { id: number; ok: true; value: IndexValue } | { id: number; ok: false; error: string }
 
 const DataSchema = z.lazy(() => z.object({ path: z.string().min(1) }))
 const EnvelopeSchema = z.lazy(() => z.object({ id: z.number().int(), ask: z.object({ type: z.string() }).loose() }))
 
 /** Answers one ask against `store`: what the worker does for each message, and what a test calls in-process. */
-export function answer(store: ThreadIndexStore, ask: IndexAsk): unknown {
+export function answer(store: ThreadIndexStore, ask: IndexAsk): IndexValue {
   switch (ask.type) {
     case "upsert": return store.upsert(ask.patches)
     case "texts": return store.write(() => {

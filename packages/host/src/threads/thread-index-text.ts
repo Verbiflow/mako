@@ -27,7 +27,7 @@ const PROMPT_CHARS = 200
 const REPLY_LOOKBACK = 64
 
 const FactsSchema = z.lazy(() => z.object({
-  title: z.string().nullable(), harness: z.string().nullable(), cwd: z.string().nullable(), created: z.union([z.number(), z.string()]).nullable(),
+  title: z.string().nullable(), harness: z.string().nullable(), cwd: z.string().nullable(), created: z.union([z.number(), z.string().transform((iso) => Date.parse(iso))]).nullable(),
 }))
 const IdSchema = z.lazy(() => z.object({ id: z.number().int() }))
 const BlockSchema = z.lazy(() => z.object({ type: z.string().nullable(), text: z.string().nullable() }))
@@ -38,11 +38,8 @@ function tables(db: DatabaseSync): Set<string> {
   return new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => TableSchema.parse(row).name))
 }
 
-function time(value: number | string | null | undefined): number | undefined {
-  if (typeof value === "number") return Number.isFinite(value) && value > 0 ? value : undefined
-  if (typeof value !== "string") return undefined
-  const parsed = Date.parse(value)
-  return Number.isNaN(parsed) ? undefined : parsed
+function time(value: number | null | undefined): number | undefined {
+  return value !== null && value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined
 }
 
 /** Runs of whitespace as one space, so an excerpt spends its characters on words. */

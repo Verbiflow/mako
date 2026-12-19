@@ -1,4 +1,5 @@
 import { contextFreeTitle, type ThreadRef } from "@mako/sessions"
+import { threadReferenceId, threadToken } from "@mako/sessions/thread-references"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -16,12 +17,13 @@ import {
   type ThreadIndexOlder,
   type ThreadIndexOpen,
   type ThreadIndexOrigin,
+  type ThreadIndexPage,
   type ThreadIndexQuery,
   type ThreadIndexRemoteRow,
 } from "../contracts/thread-index.js"
 import type { ReaderAsk, ReaderPost } from "./thread-index-reader-worker.js"
 import type { ThreadIndexPatch } from "./thread-index-store.js"
-import type { IndexAsk, IndexReply } from "./thread-index-worker.js"
+import type { IndexAnswers, IndexAsk, IndexReply, IndexValue } from "./thread-index-worker.js"
 
 /**
  * The Thread index on the host's side (`docs/thread-index.md`). Two workers do its work: the index's own
@@ -64,13 +66,13 @@ const RESYNC_MS = 10 * 60 * 1000
 const ASK_MS = 5_000
 
 interface Pending {
-  resolve(value: unknown): void
+  resolve(value: IndexValue): void
   reject(error: Error): void
   timer: ReturnType<typeof setTimeout>
 }
 
 function masked(text: string | null | undefined): string | null | undefined {
-  return typeof text === "string" ? maskWritten(text) : text
+  return text ? maskWritten(text) : text
 }
 
 function time(iso: string | undefined): number | undefined {
@@ -222,17 +224,17 @@ export class ThreadIndex {
     return opened
   }
 
-  #ask<T>(ask: IndexAsk): Promise<T> {
+  #ask<K extends IndexAsk["type"]>(ask: Extract<IndexAsk, { type: K }>): Promise<IndexAnswers[K]> {
     const index = this.#index
     if (!index) return Promise.reject(new Error("The Thread index isn't open"))
     const id = ++this.#asked
-    return new Promise<T>((resolve, reject) => {
+    return new Promise<IndexAnswers[K]>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.#pending.delete(id)
         reject(new Error("The Thread index didn't answer in time"))
       }, ASK_MS)
-      // SAFETY: the worker answers each ask with what `answer` returns for it, which each caller names as `T`.
-      this.#pending.set(id, { resolve: (value) => resolve(value as T), reject, timer })
+      // SAFETY: the worker answers each ask with what `answer` returns for its type, which `IndexAnswers` names.
+      this.#pending.set(id, { resolve: (value) => resolve(value as IndexAnswers[K]), reject, timer })
       index.postMessage({ id, ask })
     })
   }
@@ -242,7 +244,7 @@ export class ThreadIndex {
     for (let at = 0; at < patches.length; at += PATCHES_PER_POST) {
       const batch = patches.slice(at, at + PATCHES_PER_POST)
       const began = performance.now()
-      const changed = await this.#ask<number>({ type: "upsert", patches: batch }).catch((error: Error) => {
+      const changed = await this.#ask({ type: "upsert", patches: batch }).catch((error: Error) => {
         hostWarn("thread-index", "rows weren't written", { source, rows: batch.length, error: error.message })
         return 0
       })
@@ -285,7 +287,7 @@ export class ThreadIndex {
       const forget: IndexAsk | undefined = message.first ? { type: "forget-origin", origin: "local", keep: message.patches.map((patch) => patch.thread) }
         : message.gone.length ? { type: "forget", threads: message.gone } : undefined
       if (forget) {
-        const gone = await this.#ask<number>(forget).catch(() => 0)
+        const gone = await this.#ask(forget).catch(() => 0)
         if (gone) hostLog("thread-index", "Threads gone from the Thread store forgotten", { gone })
       }
       hostLog("thread-index", "Thread store read", { changed: patches.length, gone: message.gone.length, journals: message.journals.length, ms: Math.round(message.ms) })
@@ -338,7 +340,7 @@ export class ThreadIndex {
 
   /** Every journal read again whose file changed since the index read it: the backfill, resumable by construction. */
   #journalsNow(): void {
-    void this.#ask<Record<string, string>>({ type: "versions", prefix: "journal:" }).then((held) => {
+    void this.#ask({ type: "versions", prefix: "journal:" }).then((held) => {
       const versions = Object.fromEntries(Object.entries(held).map(([key, version]) => [key.slice("journal:".length), version]))
       const batch = ++this.#batches
       this.#backfill = { batch, began: performance.now(), read: 0 }
@@ -409,7 +411,7 @@ export class ThreadIndex {
       if (patches.length) await this.#write("catalog", patches)
       const orphans = removed.flatMap((path) => this.#paths.has(path) ? [] : [path])
       if (orphans.length) {
-        const threads = (await Promise.all(orphans.map((path) => this.#ask<string | null>({ type: "at-path", path }).catch(() => null))))
+        const threads = (await Promise.all(orphans.map((path) => this.#ask({ type: "at-path", path }).catch(() => null))))
           .filter((thread): thread is string => thread?.startsWith("session:") ?? false)
         if (threads.length) await this.#ask({ type: "forget", threads }).catch(() => undefined)
       }
@@ -499,13 +501,19 @@ export class ThreadIndex {
   async search(query: ThreadIndexQuery): Promise<ThreadIndexAnswer> {
     const empty: ThreadIndexAnswer = { hits: [], total: 0, ms: 0, complete: false }
     if (!this.#opened || !(await this.#opened) || !query.query.trim()) return empty
-    const answer = await this.#ask<ThreadIndexAnswer>({ type: "search", query: { ...query, limit: Math.min(query.limit ?? 50, THREAD_INDEX_HITS) } })
+    const answer = await this.#ask({ type: "search", query: { ...query, limit: Math.min(query.limit ?? 50, THREAD_INDEX_HITS) } })
       .catch((error: Error) => {
         hostWarn("thread-index", "a search didn't finish", { error: error.message })
         return empty
       })
     this.#askCloud(query.query.trim())
-    return { ...answer, complete: this.#complete && answer.complete }
+    return { ...answer, hits: answer.hits.map((hit) => this.#mentionable(hit)), complete: this.#complete && answer.complete }
+  }
+
+  /** A hit with the token an @-mention writes for it, from the session the catalog lists at its path. */
+  #mentionable(hit: ThreadIndexHit): ThreadIndexHit {
+    const ref = hit.path ? this.#deps.catalogRef(hit.path) : undefined
+    return ref ? { ...hit, mention: threadToken(ref.harness, threadReferenceId(ref)).slice(1) } : hit
   }
 
   /**
@@ -522,9 +530,9 @@ export class ThreadIndex {
       .catch((error: Error) => hostWarn("thread-index", "the account's index wasn't searched", { error: error.message }))
   }
 
-  async older(query: ThreadIndexOlder): Promise<{ hits: ThreadIndexHit[]; total: number }> {
+  async older(query: ThreadIndexOlder): Promise<ThreadIndexPage> {
     if (!this.#opened || !(await this.#opened)) return { hits: [], total: 0 }
-    return this.#ask<{ hits: ThreadIndexHit[]; total: number }>({ type: "older", query }).catch(() => ({ hits: [], total: 0 }))
+    return this.#ask({ type: "older", query }).catch(() => ({ hits: [], total: 0 }))
   }
 
   /**
@@ -534,7 +542,7 @@ export class ThreadIndex {
    */
   async open(thread: string): Promise<ThreadIndexOpen> {
     if (!this.#opened || !(await this.#opened)) return { kind: "missing" }
-    const hit = await this.#ask<(ThreadIndexHit & { conversation?: string }) | null>({ type: "hit", thread }).catch(() => null)
+    const hit = await this.#ask({ type: "hit", thread }).catch(() => null)
     if (!hit) return { kind: "missing" }
     const ref = hit.path ? this.#deps.catalogRef(hit.path) : undefined
     if (ref) return { kind: "ref", ref }
