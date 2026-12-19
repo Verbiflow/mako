@@ -1011,6 +1011,58 @@ test("another device's conversation followed here picks up where it was: a dropp
   assert.deepEqual([...new Set(reading.reconnects.map((reconnect) => reconnect.why))].sort(), ["closed", "silent"], "a dropped link and a silent one, told apart")
 })
 
+test("a followed conversation whose stream lost what it can't replay takes where it stands from the account's row until its next batch", async () => {
+  const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
+  const studio = "5e3c9d2f-8b4a-4f6e-8c7d-1b2a3f4e5d6c"
+  const conversation = randomUUID()
+  const watched: string[][] = []
+  const studioRuntime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), { runtimeId: `d-${studio}`, build: "test", invoke: async (channel) => JSON.stringify({ channel }), watch: (conversations) => watched.push([...conversations]) })
+  after(() => studioRuntime.close())
+  const row = (state: ListedState): ListedSession => ({ session: randomUUIDFor(conversation), thread: "7a2d0b63-1e5f-4c9f-8b62-4e3d8f2a9c51", conversation, harness: "claude", title: "Sweep the fixtures", state, folder: CLONE, createdAt: "2026-10-24T20:00:00.000Z", activityAt: "2026-10-24T20:00:00.000Z", generation: 1, runsOn: { kind: "device", deviceId: studio }, listedAt: "2026-10-24T20:00:01.000Z" })
+  const listeners = new Set<(heard: AccountListHeard | "account-changed") => void>()
+  machine.account.sessionListings = async () => ({ sessions: [row("working")], seq: 1 })
+  machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: (await machine.account.deviceId())! })
+  machine.account.onThreadListings = (listener) => {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  }
+  const say = (heard: AccountListHeard) => { for (const listener of listeners) listener(heard) }
+  const { router, events } = conversations(machine.account, join(scratch, "list-leads", "conversations.json"))
+  await router.start()
+  const shown = () => router.summaries().find((summary) => summary.session.id === conversation)
+  await until("the Studio's conversation listed", () => shown() !== undefined)
+  assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
+  await until("the Studio told it's watched", () => watched.at(-1)?.includes(conversation) === true)
+  let n = 0
+  // SAFETY: a batch as the Studio's live driver sends it, filled only as far as the router and summary read it.
+  const send = (revision: number, status: string) => studioRuntime.live(conversation, Payload.encoded(runtimeEventLine("event", encodeRuntimeEvent({ type: "live-batch", batch: { id: conversation, revision, updates: [], sessionChanges: { status } } } as never)).slice(0, -1)), { n: ++n })
+  const relayed = () => events.filter((event) => event.conversation === conversation).length
+  send(2, "running")
+  await until("its turn heard running", () => shown()?.session.status === "running")
+
+  // While the stream is whole its batches say more and sooner than the list: a list behind them changes nothing.
+  say({ seq: 2, event: { type: "sessions-listed", sessions: [row("idle")] } })
+  assert.equal(shown()?.session.status, "running", "a followed conversation's batches stand over the list")
+
+  // Down while more went by than the gateway keeps, and its turn ended in what was lost.
+  machine.network!.cut()
+  for (let revision = 3; revision < 3 + 600; revision++) send(revision, "running")
+  const listedBefore = events.filter((event) => event.type === "live-listed").length
+  await until("its windows told to read it again", () => events.some((event) => event.type === "live-stream-gap"), 2_000)
+  assert.equal(shown()?.session.status, "ready", "the list's idle row says the turn ended")
+  const told = events.filter((event) => event.type === "live-listed").slice(listedBefore)
+    .flatMap((event) => decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries)
+  assert.equal(told.find((summary) => summary.session.id === conversation)?.session.status, "ready", "and its windows' rails hear it")
+
+  // The owner's next batch is its word again.
+  const before = relayed()
+  send(700, "running")
+  await until("the next batch relayed", () => relayed() > before)
+  assert.equal(shown()?.session.status, "running")
+  say({ seq: 3, event: { type: "sessions-listed", sessions: [row("idle")] } })
+  assert.equal(shown()?.session.status, "running", "a whole stream's batches stand over the list again")
+})
+
 test("a cloud start makes the Thread once, starts on the machine in its clone, and relays the conversation's events", async () => {
   const machine = await cloudMachine()
   const file = join(scratch, "start", "conversations.json")

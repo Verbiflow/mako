@@ -636,6 +636,11 @@ export class CloudConversations {
   readonly #copyHistory = new CopyHistory()
   /** Never broadcast passive access changes for rows no window has opened. */
   readonly #openedHistory = new WeakSet<Entry>()
+  /**
+   * Followed conversations whose stream lost updates it couldn't replay (`#reread`). Their last batch can say a turn
+   * still runs that ended meanwhile, so the account's row says where they stand until the owner's next batch does.
+   */
+  readonly #listLeads = new WeakSet<Entry>()
   /** A window that saw a stored refusal needs the matching recovery even if it never opened the row. */
   readonly #shownRefusals = new WeakSet<Entry>()
   // Opening Files can precede the first history request, including after a viewer restart.
@@ -3614,6 +3619,10 @@ export class CloudConversations {
     this.#lookups.delete(entry)
     hostLog("cloud-conversations", "a watched conversation's stream can't be picked up where it was; its windows read it again", { stage: "follow", outcome: "reread" })
     this.#options.emit(encodeRuntimeEvent({ type: "live-stream-gap", id: entry.conversationId }))
+    // A turn that ended in the gap sends no batch to say so. Until one comes, the rail takes its state from the list.
+    if (!entry.listed) return
+    this.#listLeads.add(entry)
+    if (this.#list.known) this.#reconcile(new Set([journalId(entry.conversationId)]))
   }
 
   /** Waits `ms`, or less when the Mac wakes or this closes. */
@@ -3656,6 +3665,7 @@ export class CloudConversations {
       : undefined
     if (!target || target.threadId !== entry.threadId || this.#entries.get(target.conversationId) !== target) return
     this.#lookups.delete(target)
+    this.#listLeads.delete(target)
     // In the compact live form, read only by the windows, which hold what it was written against; this reads the fields
     // it carries as they are.
     const { batch } = LiveBatchLineSchema.parse(JSON.parse(head.payload))
@@ -4184,6 +4194,20 @@ export class CloudConversations {
           listed.push(summary)
           continue
         }
+        // Its stream lost updates it couldn't replay: whether its turn still runs, and what it waits on, are the list's.
+        if (this.#listLeads.has(known) && !sameListedState(held, summary)) {
+          const led: LiveSummary = { ...held, session: { ...held.session, status: summary.session.status }, rail: summary.rail, children: summary.children, fins: summary.fins }
+          delete led.waitingOn
+          delete led.waitingFor
+          delete led.threadTitle
+          if (summary.waitingOn !== undefined) led.waitingOn = summary.waitingOn
+          if (summary.waitingFor !== undefined) led.waitingFor = summary.waitingFor
+          if (summary.threadTitle !== undefined) led.threadTitle = summary.threadTitle
+          if (summary.order !== undefined) led.order = summary.order
+          known.summary = led
+          listed.push(led)
+          continue
+        }
         // A new window may have only the compact roster. It follows the account even when a different
         // window follows the live stream. A roster change must keep that stream's status and revision.
         if (held.threadTitle === summary.threadTitle && sameListedFolder(held.rail, summary.rail) &&
@@ -4448,6 +4472,12 @@ export class CloudConversations {
     this.#writing = write.catch(() => {})
     return write
   }
+}
+
+/** Whether a followed conversation's summary shows where it stands as its account row says it. */
+function sameListedState(held: LiveSummary, listed: LiveSummary): boolean {
+  return held.session.status === listed.session.status && held.waitingOn === listed.waitingOn &&
+    held.waitingFor === listed.waitingFor && held.rail?.background === listed.rail?.background
 }
 
 /** The ends a request reaches: its turn is over, whatever it did. */
