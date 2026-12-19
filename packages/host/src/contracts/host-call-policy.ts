@@ -248,6 +248,11 @@ const reads = [
   "mako:direct-routes-reading",
   /** Reads this Mac's idle time and banner settings; tells the account nothing. */
   "mako:notice-route",
+  /**
+   * Reads a harness account's limits, cached and shared while one is in flight; a window asks for each account every
+   * minute or so, and its lines buried the calls that change something. A refresh its reader makes stays a read.
+   */
+  "mako:account-usage",
   /** Reads every place's usage from the account; asked twice, read twice. */
   "mako:account-usage-places",
   /** Reads the account's machine time; asked twice, read twice. */
