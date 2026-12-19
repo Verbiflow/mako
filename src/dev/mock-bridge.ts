@@ -1,6 +1,8 @@
 import type { PinTarget } from "@/lib/frozen-pins"
 import { suggestionTurn, type PromptSuggestion } from "@mako/host/contracts/prompt-suggestions"
 import { mockModelTrace } from "./mock-model-trace"
+import { mockIndexOlder, mockIndexOpen, mockIndexSearch } from "./mock-thread-index"
+import type { ThreadIndexOlder, ThreadIndexQuery } from "@mako/host/contracts/thread-index"
 import type { ProposalKind } from "@mako/host/contracts/config-proposals"
 import type { AccountUsageAnswer } from "@mako/protocol/account-usage"
 import { getMako } from "@/lib/bridge"
@@ -3914,6 +3916,9 @@ export function installMockBridge() {
       acpSessions.delete(id)
     },
     threadRun: async () => null,
+    threadIndexSearch: async (query: ThreadIndexQuery) => mockIndexSearch(mockThreads().threads.map(withThreadId), query),
+    threadIndexOlder: async (query: ThreadIndexOlder) => mockIndexOlder(query),
+    threadIndexOpen: async (thread: string) => mockIndexOpen(mockThreads().threads.map(withThreadId), thread),
     harnessTuning: async (harness: string, _cwd?: string, force?: boolean) => {
       // The new account's models take a discovery to list, a few seconds on a real host.
       if (force && Date.now() - (accountSwitchedAt.get(harness) ?? 0) < 5_000) await new Promise((resolve) => setTimeout(resolve, 2_500))
