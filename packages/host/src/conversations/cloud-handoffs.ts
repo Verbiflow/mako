@@ -9,7 +9,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { goesOff, type HandOffCandidate, type HandOffChange, type HandOffResult, type HandOffSettings, type ThreadHandOff, type ThreadMoveOutcome } from "../contracts/cloud-threads.js"
 import { SHUTDOWN_HOLD_MS } from "../contracts/desktop-channel.js"
 import type { LiveSnapshot, LiveSummary } from "../contracts/live-conversations.js"
-import { isBusyProviderWork } from "../contracts/native-agents.js"
+import { isBusyAgentWork } from "../contracts/native-agents.js"
 import type { SessionExecution } from "../contracts/thread-execution.js"
 import type { SessionId, ThreadPlacement } from "../contracts/thread-identity.js"
 import { namedUuid } from "./cloud-moves.js"
@@ -529,7 +529,7 @@ export async function machineLeaving(source: "suspend" | "shutdown", options: Ma
 
 /** What `workingThreads` reads of a conversation: whether its agent works, and its harness and title. */
 export type WorkingSnapshot = Pick<LiveSnapshot, "permissions" | "nativeAgents"> & {
-  session: Pick<LiveSnapshot["session"], "harness" | "status" | "title" | "backgroundTasks">
+  session: Pick<LiveSnapshot["session"], "harness" | "status" | "title">
   requests: ReadonlyArray<Pick<LiveSnapshot["requests"][number], "status">>
 }
 
@@ -552,16 +552,18 @@ export type WorkingSources = {
  */
 function doingItself(snapshot: WorkingSnapshot, running: boolean): boolean {
   if (running && snapshot.permissions.length === 0) return true
-  return Boolean(snapshot.session.backgroundTasks) || providerWorks(snapshot)
+  return providerWorks(snapshot)
 }
 
 /**
- * Whether work its own provider holds is under way (`isBusyProviderWork`). A Fin is a Thread of its own, counted by its
- * own conversation, so one open in a roster is no work of this one's: an Apex whose Fins sit open, or work, has nothing
- * a handoff could take, and its Thread stays with them (`treeCut`).
+ * Whether an agent its own provider holds is at work (`isBusyAgentWork`). A process its ended turn left running (a dev
+ * server, `backgroundProcesses`) isn't: it doesn't keep this Mac awake, a handoff wouldn't take it anywhere (a cloud
+ * machine runs no server for this Mac), and its Thread reads idle. Nor is a Fin, a Thread of its own counted by its own
+ * conversation, so one open in a roster is no work of this one's: an Apex whose Fins sit open, or work, has nothing a
+ * handoff could take, and its Thread stays with them (`treeCut`).
  */
 function providerWorks(snapshot: WorkingSnapshot): boolean {
-  return (snapshot.nativeAgents?.agents ?? []).some(isBusyProviderWork)
+  return (snapshot.nativeAgents?.agents ?? []).some(isBusyAgentWork)
 }
 
 /** One conversation's work as the working Threads count it: its Thread, and whether its agent works at all and by itself. */
@@ -587,7 +589,7 @@ function conversationWork(sources: Omit<WorkingSources, "ownWork">, id: string):
   const placed = threads.journalPlacement(id)
   if (!placed || threads.execution(placed.session)?.state !== "here") return undefined
   const running = snapshot.session.status === "running" || snapshot.requests.some((request) => request.status === "dispatching")
-  const working = running || snapshot.permissions.length > 0 || Boolean(snapshot.session.backgroundTasks) || providerWorks(snapshot)
+  const working = running || snapshot.permissions.length > 0 || providerWorks(snapshot)
   return { conversationId: id, thread: placed.thread, harness: snapshot.session.harness, running, working, own: doingItself(snapshot, running), ...snapshot.session.title && { title: snapshot.session.title } }
 }
 

@@ -21,7 +21,8 @@ import { errorMessage, type FailureBoundary } from "../base/error-message.js"
 import { disconnectedContext } from "../base/execution-context.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { AccountRemovalSession } from "../contracts/accounts.js"
-import type { LifecycleWork } from "../contracts/app-lifecycle.js"
+import type { LifecycleBackground, LifecycleWork } from "../contracts/app-lifecycle.js"
+import { backgroundProcesses, processLabel } from "../contracts/background-work.js"
 import type { ContextTransfer, ForkInput, ProviderBinding, TransferInput } from "../contracts/conversation-control.js"
 import type { ThreadMove } from "./continue-on.js"
 import { ASLEEP_AFTER_MS } from "../contracts/session-choice.js"
@@ -55,7 +56,7 @@ import { QueuedPromptEditSchema, type QueuedPromptEdit } from "../contracts/live
 import { digestAsks, edgeStopped } from "../contracts/agents.js"
 import { childStateOf, finGroup, openAsk, DIGEST_WAITS, rollup, WAKE_COALESCE_MS, WAKES_PER_MINUTE } from "../contracts/children.js"
 import { latestPendingQuestion, retireQuestionsForInput, type PendingAsk } from "../contracts/live-questions.js"
-import { isActiveNativeAgent, isBusyProviderWork, sameProviderWork, withChildren } from "../contracts/native-agents.js"
+import { isActiveNativeAgent, isBusyAgentWork, isBusyProviderWork, sameProviderWork, withChildren } from "../contracts/native-agents.js"
 import type { ProviderResidencySnapshot } from "../contracts/provider-residency.js"
 import type { ContextBreakdown, LivePermissionResponse, LiveSessionState, PromptAttachment } from "../contracts/providers-acp.js"
 import { signInPause } from "../contracts/sign-in-hold.js"
@@ -147,14 +148,33 @@ function residentWorkStatus(resident: Resident): LifecycleWork["status"] | undef
   let busy = false
   let working = false
   for (const agent of snapshot.nativeAgents?.agents ?? []) {
-    if (!isBusyProviderWork(agent)) continue
+    // A process its turn left running (a dev server) isn't the Thread at work: `residentBackground` lists it.
+    if (!isBusyAgentWork(agent)) continue
     if (agent.state.kind === "waiting") return "waiting"
     busy = true
     if (agent.state.kind === "working") working = true
   }
-  if (snapshot.session.status === "running" || snapshot.session.backgroundTasks || working) return "running"
+  // The harness's level counts processes and agents alike; with no agent of its at work, what it counts is processes
+  // (`backgroundProcesses`). Read as running, a Codex dev server held a restart for good on 2026-12-18.
+  if (snapshot.session.status === "running" || working) return "running"
   if (busy || snapshot.requests.some((request) => request.status === "dispatching" || request.status === "queued")) return "queued"
   return undefined
+}
+
+/** The processes a conversation's ended turn left running, as a restart lists them apart from turns; undefined while none, or while it works. */
+function residentBackground(resident: Resident): LifecycleBackground | undefined {
+  if (!resident.driver || residentWorkStatus(resident)) return undefined
+  const { session, nativeAgents } = resident.snapshot
+  const processes = backgroundProcesses(session, nativeAgents)
+  if (!processes) return undefined
+  return {
+    id: session.id,
+    title: session.title || "Untitled conversation",
+    provider: session.harness,
+    cwd: session.cwd,
+    processes: processes.named.map((agent) => ({ id: agent.nativeId, label: processLabel(agent) })),
+    unnamed: processes.unnamed,
+  }
 }
 
 function residentWork(resident: Resident): LifecycleWork | undefined {
@@ -555,6 +575,10 @@ export class LiveConversations {
 
   residency(): ProviderResidencySnapshot {
     return this.hibernation.snapshot(this.records.memory())
+  }
+
+  lifecycleBackground(): LifecycleBackground[] {
+    return [...this.records.values()].flatMap((resident) => residentBackground(resident) ?? [])
   }
 
   lifecycleWork(): LifecycleWork[] {

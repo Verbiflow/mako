@@ -28,6 +28,53 @@ Restart Mako sits in the app menu (Mako › Restart Mako, the `app.restart` app 
 command palette. It restarts the host with the windows (`mako:relaunch`, the lifecycle's `restart`), waiting for
 agents as Install once agents finish does. Before 2026-12-10 the palette was the only way to restart it.
 
+### Processes agents leave running
+
+A turn can end with a process its agent started still up: a dev server, a watch build, a monitor, a standing
+schedule (`isBackgroundProcess`: a roster entry whose `work` is `command`, `monitor` or `task`). Until 2026-12-18 the
+host counted any of it, and the harness's own level (`backgroundTasks`), as a running turn (`residentWorkStatus`), so a
+Codex Thread whose turn ended at 02:50 with Review Studio still serving on a port read as running on every rail, and a
+restart asked for then waited on it with no end and nothing in the log. A server may run for days and the person may
+be using it; it isn't the Thread at work.
+
+Now `backgroundProcesses` (`contracts/background-work.ts`) reads what a session's ended turn left running when that's
+processes alone; what its level counts beyond the roster's names is taken as more of them once no agent of its works.
+A subagent or workflow at work still makes the Thread running, as before. Each reader treats the processes on purpose:
+
+- **The rail and the Thread** read idle (`workOf` is undefined, `conversationShown` says `idle`). On this desk the row
+  keeps its idle mark, with a faint terminal glyph after its title, and its tip and label say "npm run dev still
+  running" (`AcpPresence.processes`, `processesText`). The transcript's end says "Still running: …" with Stop, no
+  hourglass and no sweep (`BackgroundWorkLine`). Another device's row reads idle without the glyph: the account's row
+  schema is strict, and naming the process there would take a link version; it shows once the Thread is opened.
+- **Restart, install and quit** list them apart from turns (`LifecycleState.background`, `mako:lifecycle-state`), and
+  wait only on turns once the person has said they may stop (`LifecycleCommand` `wait` `stops`, by
+  `backgroundKeys`). The desk's sheet names each under "Left running by agents", "Review Studio on port 20053 will
+  stop", and with nothing else at work offers Restart now; with a turn too, Restart when agents finish stops them
+  after it. The menu bar's Restart Mako and Quit Mako Completely say "Stops …" under their names, and choosing one is
+  the go-ahead. A restart asked with no window to confirm in (`mako:relaunch`, a script, Windows' Switch when idle)
+  still waits on them. A process started after the go-ahead holds the restart again. Stop agents and restart stops
+  everything the person reviewed, processes included. Quit's Keep in menu bar leaves the host, and its processes,
+  running, so Quit asks nothing for them unless it's set to quit completely.
+- **The log** says once, as an operation starts waiting, everything it waits for with its kind
+  (`the restart waits`, `for: "Review Studio on port 20053 (background process of …); Tidy the notes (running turn)"`).
+- **Building and installing by itself** counts them as work (`working`) and never hands off past its safe point while
+  any runs (`handsOff`): nobody is there to say a server may stop, and nothing continues one after an install.
+- **Keep awake** doesn't hold the Mac awake for them (`providerWorks` in `cloud-handoffs.ts`): a dev server can run all
+  week, and sleep stops it the way it always did.
+- **Cloud handoffs** take no Thread for them alone (`workingThreads`): a cloud machine runs no server for this Mac.
+- **Hibernation, moves, account switches and fresh variables** still never cut them silently: `canHibernate` and the
+  residency snapshot count `backgroundTasks` and busy provider work as before, a move says what holds it
+  ("has Review Studio on port 20053 running in the background", `live-moves.ts`), an account switch waits
+  (`accountSwitchWait`), and new variables apply on the next start (`refreshEnvironment`).
+- **A cut turn's continuation** names them among what it stopped (`stoppedWork` in `interrupted-turn.ts`), unchanged.
+- **The history sweep** (`hasActiveWork`, `isWorking`) no longer waits on a Thread for its server.
+
+`scripts/test-live-conversations.ts` (`backgroundWorkKeepsProviderResident`) drives the case from 2026-12-18: ready,
+level 1, a working command; `test-application-lifecycle.ts` the wait, its log line and the go-ahead;
+`test-application-sheet.tsx` the sheet; `test-menu-bar.ts` the menu; `test-background-work.ts` the reading, and
+`test-keep-awake.ts` and `test-cloud-handoffs.ts` what they leave out. The mock desk shows the sheet with
+`?mock&lifecycle=background` or `?mock&lifecycle=turn-and-background`.
+
 ### Quitting and the menu bar
 
 The host outlives every window so agents keep working, which left a host nobody could see after ⌘Q, with no way

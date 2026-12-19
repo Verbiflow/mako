@@ -75,7 +75,7 @@ try {
     assert.equal(reads.listed, 0, "nothing a flush asks lists every conversation")
     assert.ok(reads.held < 10, `a flush read ${reads.held} conversations of 401`)
     // Two conversations of one Thread: the running one stands for it, whichever came first.
-    snapshots.set("b", { ...resting, session: { harness: "codex", status: "ready", backgroundTasks: 1 } })
+    snapshots.set("b", { ...resting, nativeAgents: { agents: [{ nativeId: "sub", title: "sub", bindingId: "binding", provider: "codex", observedAt: 1, state: { kind: "working" } }], limited: false } })
     placed.set("b", { ...placement("a") })
     working.observe("b")
     assert.deepEqual(working.threads().map((thread) => thread.conversationId), ["a"])
