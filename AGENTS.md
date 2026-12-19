@@ -92,6 +92,7 @@ Each area's design and the reasons behind it:
 - `docs/browser-and-computer-control.md`: @mako/control, browsers agents drive, computer use.
 - `docs/renderer-loading.md`: the desk scheme, code cache and first paint.
 - `docs/development.md`: lint, disk space, and running and checking the UI.
+- `docs/tracing.md`: following a request across devices, log retention and volume, one line per outcome, sync status.
 - `docs/files.md`: the Files view, its index, and watching.
 - `docs/secrets.md`: the sealed secret store and its keys.
 - `docs/git.md`: @mako/git, worktrees, attribution, Changes and pull requests.

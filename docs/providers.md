@@ -797,10 +797,10 @@ web) has two choices, and both hold the work: ask, the default, raises the
 tree's notice in Needs you; wait keeps it quiet until the reset (`quiet`).
 The schema keeps `continue` only so an older build's value, or the web's,
 still parses: it reads as ask (`runOutOf`), and choosing it writes ask
-(`chooseRunOut`). Builds before the choice read `fins.moveOnLimit`, written
-false beside it; a host that finds `continue`, nothing, or that switch turned
-back on writes ask with `fins.moveOnLimit: false` once (`retireContinue`,
-`movesOnByItself`), so an older build on another Mac holds the work too.
+(`chooseRunOut`); a host that finds `continue` writes ask once
+(`retireContinue`). Builds before the choice read `fins.moveOnLimit`, which
+earlier builds wrote false beside it so an older build on another Mac holds the
+work too; it is no longer read or written.
 Mid-run, what waits out the limit (#391's held request with its `retry`: the
 continuation of a turn the limit cut, or a message the harness refused)
 waits, and goes on by itself at the reset on the same account, which is no

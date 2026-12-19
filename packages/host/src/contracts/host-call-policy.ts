@@ -248,6 +248,11 @@ const reads = [
   "mako:direct-routes-reading",
   /** Reads this Mac's idle time and banner settings; tells the account nothing. */
   "mako:notice-route",
+  /**
+   * Reads a harness account's limits, cached and shared while one is in flight; a window asks for each account every
+   * minute or so, and its lines buried the calls that change something. A refresh its reader makes stays a read.
+   */
+  "mako:account-usage",
   /** Reads every place's usage from the account; asked twice, read twice. */
   "mako:account-usage-places",
   /** Reads the account's machine time; asked twice, read twice. */
@@ -262,6 +267,24 @@ const reads = [
   "mako:sync-status",
   /** How this device's sync goes, from memory. */
   "mako:sync-readings",
+  /** Each sync area's last outcome, from memory (`SyncAreas`). */
+  "mako:sync-areas",
+  /** Reads this device's logs, and the person's paired devices' (`mako:trace-lines`); changes nothing anywhere. */
+  "mako:trace",
+  "mako:trace-lines",
+  /**
+   * Reads that windows ask every minute or on every composer change, and that once each left a "call changed
+   * something" line: an account's usage and limits and whether it has room, the folder's app, a harness's models and
+   * tuning, an avatar, a Thread's file. None writes anything Mako keeps (`docs/tracing.md`).
+   */
+  "mako:account-usage",
+  "mako:account-cooldowns",
+  "mako:agents-account-room",
+  "mako:thread-app",
+  "mako:harness-profiles",
+  "mako:harness-tuning",
+  "mako:user-avatar",
+  "mako:read-live-file",
   /** Mako's processes from `ps`, and its file watching from memory. */
   "mako:mako-footprint",
   /** A conversation's turn media, judged by its records: asked twice, the same answers. */

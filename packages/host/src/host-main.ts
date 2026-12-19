@@ -24,7 +24,8 @@ if ("refused" in config) {
 const { environment } = config
 /** How long a host waits out a `mako-host` command holding its lock before it refuses to start. */
 const CLI_HOLD_MS = 3_000
-const log = installHostLog(join(logsRoot(environment.dataRoot), "host.log"))
+// The host's own log summarizes the periodic totals `LogBudget` lists (`docs/tracing.md`); `MAKO_LOG_ALL=1` keeps those too.
+const log = installHostLog(join(logsRoot(environment.dataRoot), "host.log"), { budget: true })
 hostLog("host", "starting", {
   pid: process.pid,
   version: environment.version,

@@ -105,7 +105,7 @@ export class SleepHandOff {
     const [word, id] = line.trim().split(" ")
     if (word === "ready") hostLog("handoff", "the sleep watch is listening")
     else if (word === "woke") this.#options.woke()
-    else if (word === "slept") hostLog("handoff", "this Mac went to sleep", { how: line.split(" ")[2] ?? "" })
+    else if (word === "slept") hostLog("handoff", "this device went to sleep", { how: line.split(" ")[2] ?? "" })
     else if (word === "will-sleep" && id) void this.#sleeping(child, id, hold)
   }
 
@@ -119,11 +119,11 @@ export class SleepHandOff {
         new Promise((resolve) => setTimeout(resolve, hold - ANSWER_MARGIN_MS).unref()),
       ])
     } catch (error) {
-      hostWarn("handoff", "agents at work couldn't be handed off as this Mac slept", { error: errorMessage({ error }) })
+      hostWarn("handoff", "agents at work couldn't be handed off as this device slept", { error: errorMessage({ error }) })
     }
     // A watch gone by now lets the Mac sleep anyway, and its `exit` starts another.
     writeChildInput(child, `allow ${id}\n`).catch(() => {})
-    hostLog("handoff", "this Mac may sleep", { ms: Date.now() - began })
+    hostLog("handoff", "this device may sleep", { ms: Date.now() - began })
   }
 }
 

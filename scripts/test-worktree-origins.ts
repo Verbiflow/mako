@@ -128,6 +128,27 @@ try {
   assert.equal(windows.projectFolder(drive.toLowerCase().replaceAll("\\", "/") + "/Web"), repo + "/Web")
   assert.equal(windows.of(drive + "-sibling\\src"), undefined)
   if (process.platform !== "win32") assert.equal(windows.of("D" + drive.slice(1) + "\\src"), undefined)
+  {
+    // Windows gives some folders in their extended spelling (`\\?\C:\…`), and a file from before kept those beside
+    // their plain one. Read as one entry, its newest sighting, answered in either spelling and written back once; a name
+    // Win32 reads differently with the prefix keeps it.
+    const twice = join(root, "twice.json")
+    const app = "C:\\checkouts\\app"
+    const odd = "\\\\?\\C:\\checkouts\\trailing."
+    writeFileSync(twice, JSON.stringify({ worktrees: {
+      [drive]: { repoRoot: repo, seenAt: 1 },
+      [`\\\\?\\${drive}`]: { repoRoot: `\\\\?\\${app}`, seenAt: 2 },
+      [odd]: { repoRoot: app, seenAt: 3 },
+    } }))
+    const both = new WorktreeOrigins(twice)
+    assert.deepEqual(both.of(`\\\\?\\${drive}\\src`), { path: drive, repoRoot: app })
+    assert.deepEqual(both.of(`${drive}\\src`), { path: drive, repoRoot: app })
+    both.of(claude)
+    await both.flush()
+    const written = z.object({ worktrees: z.record(z.string(), z.object({ repoRoot: z.string(), seenAt: z.number() })) }).parse(JSON.parse(readFileSync(twice, "utf8"))).worktrees
+    assert.deepEqual(Object.keys(written).filter((path) => path.startsWith("\\\\?\\")), [odd], "one spelling of each folder")
+    assert.deepEqual(written[drive], { repoRoot: app, seenAt: 2 })
+  }
   mkdirSync(join(suite, "notes"))
   assert.equal(gone.projectFolderOfRemoved(join(finOfFin, "notes")), join(suite, "notes"), "a new Session for its folder starts in the project, not in a checkout that's gone")
   rmSync(join(suite, "notes"), { recursive: true })

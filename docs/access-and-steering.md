@@ -223,9 +223,63 @@ account ID before a window can read it. That account keeps its revision, pending
 edits and record of past offers even while another account uses the desk.
 Edits made while signed out stay local. An older `<user root>/preferences.json`
 with an account and revision (including zero) is read only for that account on
-the cloud packaged with the app. The original stays in place. A file with no
-owner, revision or account values remains local. Signed-out
-settings go in `preferences/local/preferences.json` under the user root.
+the cloud packaged with the app. Its unsent edits that are later than what the
+account's own file holds are carried into it (an older build sharing the user
+root may have kept writing the original), and once the account has answered,
+the original is removed (`#carryLegacy`, `#retireLegacy`): it then holds
+nothing the account doesn't, and an older build that read it would show a stale
+look or approval instead of reading the account. A file with no owner, revision
+or account values remains local. Signed-out settings go in
+`preferences/local/preferences.json` under the user root.
+
+### Edits the account can't keep, and tracing a sync
+
+The account keeps at most 64 preferences and 16 KB of JSON per value
+(`PREFERENCE_VALUE_BYTES`). The size is checked where the edit is made
+(`preferenceJsonProblem`): the host's `change` throws `PreferenceRefused`, the
+web's `set` refuses it, and the window puts back what's in effect and says why
+in a toast. The gateway reads a `PATCH` one edit at a time
+(`splitPreferenceWrites`, `withinPreferenceRoom`): it applies every valid edit
+and names the others in the answer's `rejected`, each with why. The host drops
+those from what's unsent, so they aren't resent forever, and announces them
+(`PreferenceSnapshot.refused`); each window tells the person once per edit.
+Before this, one oversized value made the account refuse the whole request, and
+since a device resends every unsent edit together, none of them got through
+again. An unsent edit a build from before this check kept is refused the same
+way when the file is read.
+
+Every sync outcome is one host log line with the keys and edit IDs, never the
+values: `edited`, `sent` (with a `correlationId` for the request), `applied`,
+`conflict` (an unsent edit the account already holds a later one of),
+`skipped`, `re-read`, `refused` and `failed` (with the real error). The edit's
+`op` is the same on the device that made it, in the gateway's
+`preferences written` line and on every device that hears it, so one edit can be
+followed end to end; the request's `correlationId` ties the host's lines to the
+gateway's.
+
+### Window settings
+
+Each desk window keeps its own copy of the settings that are this device's
+(`mako.prefs.v2` on the desktop, `mako.prefs.v1` on the web, in
+`src/state/prefs.ts`). A window writes only the fields it changed, over what
+storage holds at that moment, and the storage event applies every kept field
+another window changed. Before, a window wrote its whole copy and read back only
+seven fields from the others, so a setting changed in one window reverted the
+next time another saved anything.
+
+### Project pins, hides and order
+
+`rail.projectPins`, `rail.hiddenProjects` and `rail.projectSlots` follow the
+account by the project's repository rather than its folder, which differs on
+each device. A folder's `origin` remote gives a portable name
+(`portableProjectName`, such as `github.com/acme/shop`; local paths, `file:`
+and loopback remotes give none), and the name is kept as an opaque token
+(`projectNameToken`) in the same evidence format the lists already use, so an
+older build keeps the entry even though it can't resolve it. A folder with no
+such remote, or one whose name two listed folders share, keeps the choice on
+this device and says so ("Pinned shop on this device only") rather than
+dropping it silently; a choice made before the remote was read is moved to the
+account once it is (`promoteLocalChoices`).
 
 Desktop editors take their owner from the host’s preference snapshot. When the
 owner changes, the window drops unfinished drafts and retires retry actions,
@@ -274,16 +328,13 @@ An unmarked Fin settings or harness order file predates account sync. It is
 offered once at time zero. The modification time tells little about the age
 of a choice because Mako writes `fin-defaults.json` at nearly every session
 start. This lets a first sync fill gaps while keeping newer choices. The account is the
-source of truth and those two files only mirror it, for an older Mako sharing
-`~/.mako` (`FinDefaultsStore.mirror`, `mirrorHarnessOrder`); each mirror write
-marks what it wrote (`preferencesMirror`, `orderMirror`), so every host of the
-user (the app and its profiles) recognizes a mirror. The mark also names the
-owner by the same hash. Only that owner accepts an older program's edit to a
-mirrored value. A missing key takes its default even when the mirror holds a
-value from another profile. What's each device's own stays in
-its file: its number of Fins at once and the model it last used on each
-harness. `scripts/test-account-preferences.ts` covers the store, the merge and
-the mirror.
+source of truth. Neither file is written back from it any more: the mirror
+(`preferencesMirror`, `orderMirror`) was read back as the person's edits stamped
+with the file's modification time, so an unrelated write to the file could
+replace a newer choice made on another device. A file a mirror wrote is never
+offered. What's each device's own stays in its file: its number of Fins at once
+and the model it last used on each harness. `scripts/test-account-preferences.ts`
+covers the store, the merge and the offers.
 
 ### Appearance
 

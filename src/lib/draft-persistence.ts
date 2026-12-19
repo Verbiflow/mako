@@ -89,6 +89,16 @@ export function readAttachmentDrafts(): Record<string, Attachment[]> {
     return {}
   }
 }
+/** The keys holding attached files, read again only when storage changed: a restart asks once per listed Session. */
+let keysOf: { raw: string | null; keys: ReadonlySet<string> } | undefined
+export function attachmentDraftKeys(): ReadonlySet<string> {
+  const raw = readDraftStorage(KEY)
+  if (keysOf?.raw !== raw) {
+    const buckets = raw ? readAttachmentDrafts() : {}
+    keysOf = { raw, keys: new Set(Object.keys(buckets).filter((key) => buckets[key]?.length)) }
+  }
+  return keysOf.keys
+}
 export function writeAttachmentDrafts(
   buckets: Record<string, Attachment[]>
 ): void {

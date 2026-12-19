@@ -176,25 +176,14 @@ export class UtilityModelStore {
   }
 
   /**
-   * The harness order as the file holds it, and as the last mirror of the account's wrote it (`orderMirror`), by
-   * whichever host of this user: an order that differs from it was changed by another program.
+   * The harness order as the file holds it, and whether a build from 2026-11-14 until 2026-12-18 copied the account's
+   * into it (`orderMirror`): such a file's order was already offered to the account and is the account's, not this
+   * device's own.
    */
-  async harnessOrderMirror(): Promise<{ order: string[]; mirrored?: string; owner?: string }> {
+  async harnessOrderKept(): Promise<{ order: string[]; mirrored: boolean }> {
     await this.ready
     const { raw, stored } = await readChoices(this.choicesPath())
-    return { order: stored.order ?? [], owner: mirrorField.parse(raw["orderOwner"]), mirrored: mirrorField.parse(raw["orderMirror"]) }
-  }
-
-  /** Writes the account's harness order into the file, marked as a mirror's (`harnessOrderMirror`). */
-  async mirrorHarnessOrder(order: readonly string[], owner: string): Promise<void> {
-    const parsed = harnessOrderSchema.parse([...new Set(order)])
-    await this.update(async (stored) => ({ ...stored, order: parsed.length ? parsed : undefined }), { orderMirror: JSON.stringify(parsed), orderOwner: owner })
-  }
-
-  /** When the choices file, the harness order with them, was last written; undefined while there's none. */
-  async choicesEdited(): Promise<number | undefined> {
-    await this.ready
-    return stat(this.choicesPath()).then((info) => info.mtimeMs, () => undefined)
+    return { order: stored.order ?? [], mirrored: mirrorField.parse(raw["orderMirror"]) !== undefined }
   }
 
   /** Save the harness order; an empty one goes back to Mako's. */

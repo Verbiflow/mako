@@ -461,6 +461,66 @@ try {
   }
   console.log("ok  a second Mac keeps the account's Antigravity key as its own and runs on it; a removal there stands")
 
+  // The account keeps one sign-in per harness. A restart sends nothing unchanged, and a device whose sign-in is older
+  // than the one another device shared never replaces it: before, each device's restart sent its own again.
+  {
+    const accountRoot = new AccountRoot(join(mac, ".mako-restarts"))
+    const { registry, accounts } = harnessesOn(accountRoot)
+    await accounts.addApiKey("antigravity", AGY_KEY)
+    const dataRoot = join(root, "restart-data")
+    const calls: string[] = []
+    let listing: { mine: boolean; savedAt: string } | undefined
+    const store: CloudSignInStore = {
+      ...cloud().store,
+      scope: () => "account/device",
+      enrollment: () => "enrollment-1",
+      list: async () => ({ signIns: listing ? [{ harness: "antigravity", label: "API key", expiresAt: null, ...listing }] : [], kept: [] }),
+      put: async (signIn: CloudSignIn) => {
+        calls.push(`put ${signIn.harness}`)
+        listing = { mine: true, savedAt: new Date().toISOString() }
+      },
+      remove: async (harness: CloudSignInHarness) => { calls.push(`remove ${harness}`); listing = undefined },
+    }
+    const open = () => new CloudSignInSync({ accounts, capabilities: registry, store, dataRoot, onChange: () => {} })
+    const puts = () => calls.filter((call) => call === "put antigravity").length
+    const first = open()
+    await first.check()
+    await first.check()
+    assert.equal(puts(), 1)
+    first.stop()
+    // A restart: the same enrollment, the same key.
+    const second = open()
+    await second.check()
+    assert.equal(puts(), 1, "a restart doesn't send an unchanged sign-in again")
+    second.stop()
+    // Another device shares its own afterwards: it's the newer, and this device's restart leaves it.
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    listing = { mine: false, savedAt: new Date().toISOString() }
+    const third = open()
+    const kept = await third.check()
+    await third.check()
+    assert.equal(puts(), 1, "an older sign-in never replaces another device's newer one")
+    assert.ok(row(kept, "antigravity")?.elsewhere, "Settings says machines use another device's sign-in")
+    // Signing out here doesn't take the other device's sign-in from the account.
+    third.stop()
+    // The key changes here: now this device's is the newer, and it goes.
+    await accounts.addApiKey("antigravity", AGY_NEXT)
+    const fourth = open()
+    const sent = await fourth.check()
+    assert.equal(puts(), 2, "a sign-in that changed here after the other device's goes")
+    assert.equal(row(sent, "antigravity")?.status, "sent")
+    assert.ok(!row(sent, "antigravity")?.elsewhere)
+    assert.ok(!calls.includes("remove antigravity"))
+    fourth.stop()
+    // Two checks at once still send once.
+    listing = undefined
+    const fifth = open()
+    await Promise.all([fifth.check(), fifth.check(), fifth.check()])
+    assert.equal(puts(), 3, "a sign-in gone from the account is sent again, once")
+    fifth.stop()
+  }
+  console.log("ok  a restart sends no unchanged sign-in, and an older one never replaces another device's newer one")
+
   // Devin's own sign-in is a key that doesn't rotate: a new Mac's Devin gets the account's credentials file where it
   // reads it, and only where there's none.
   {

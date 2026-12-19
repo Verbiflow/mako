@@ -18,7 +18,7 @@ import { WorkspaceRefusal } from "../base/workspace-log.js"
 import { hostClient, hostSocketCall } from "../base/host-client.js"
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import { linkableLocalFolder } from "../contracts/local-folder.js"
-import { PROJECT_GITHUB_VERIFICATION_REQUIRED, PROJECT_SIGNER_UNLISTED, isProjectContainer, reservedCheckout, type ProjectHere, type ProjectPreview, type ProjectRequest } from "../contracts/synced-project.js"
+import { PROJECT_GITHUB_VERIFICATION_REQUIRED, PROJECT_SIGNER_UNLISTED, PROJECT_SOURCE_CHANGED, PROJECT_SOURCE_UNSUPPORTED, isProjectContainer, reservedCheckout, type ProjectHere, type ProjectPreview, type ProjectRequest } from "../contracts/synced-project.js"
 import { projectFolderOf, worktreeIn } from "../contracts/worktree-paths.js"
 import { discoverRepositories, MAX_PROJECT_REPOSITORIES } from "../git/index.js"
 import { verifyReturningWorktree } from "../workspaces/index.js"
@@ -27,8 +27,8 @@ import { readPeerHistory, type PeerHistoryAccess } from "./peer-history-access.j
 import { checkProjectSlots } from "./device-project.js"
 import type { ClonePermission, PlacedCheckouts } from "./placed-checkouts.js"
 
-const changed = "The project changed. Reopen it and check its repositories."
-const unavailable = "Start on the original device or choose a local folder. This project needs a GitHub origin for every repository to open here."
+const changed = PROJECT_SOURCE_CHANGED
+const unavailable = PROJECT_SOURCE_UNSUPPORTED
 
 // A repository goes at its own relative path. Reject Windows aliases even when reading the list on another OS.
 function portable(part: string) {

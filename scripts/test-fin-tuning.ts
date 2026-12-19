@@ -230,27 +230,25 @@ function refused(harness: string, input: Partial<Omit<FinTuningInput, "label" | 
     assert.equal(store.reading().onRunOutChosen, undefined, "never chosen: ask applies, and nothing says the person picked it")
     assert.deepEqual([store.chooseRunOut("wait").onRunOut, store.reading().onRunOutChosen], ["wait", true])
     assert.equal(JSON.parse(readFileSync(file, "utf8")).onRunOut, "wait")
-    assert.equal(JSON.parse(readFileSync(file, "utf8")).moveOnLimit, false, "an older build reads its switch off: nothing moves")
+    assert.equal("moveOnLimit" in JSON.parse(readFileSync(file, "utf8")), false, "the switch builds before the choice read isn't written any more")
     assert.equal(new FinDefaultsStore(file).reading().onRunOut, "wait", "another host reads it")
     assert.equal(new FinDefaultsStore(file).reading().policy.rules.length, 2, "the choice changes nothing else")
     assert.equal(store.chooseRunOut("ask").onRunOut, "ask")
-    // An older web client may still send continue: Mako never moves work by itself, so it's kept as ask, switch off.
+    // An older web client may still send continue: Mako never moves work by itself, so it's kept as ask.
     const skipped = store.chooseRunOut("continue")
     assert.deepEqual([skipped.onRunOut, skipped.onRunOutChosen], ["ask", true], "continue is ask, kept so an older build's question isn't asked again")
-    assert.equal(JSON.parse(readFileSync(file, "utf8")).moveOnLimit, false, "and an older build reads its switch off")
     // SAFETY: a value outside `RunOut` on purpose, as a newer or broken caller would send it; the store must refuse it.
     assert.throws(() => store.chooseRunOut("never" as RunOut))
-    // An older build's switch on the same file still counts as far as it holds work: off is ask (its card was closest to
-    // asking); on reads ask too, since Mako never moves work by itself.
+    // A file from before the choice that held work (its switch off) reads as ask; wait is wait, whatever the switch.
     const legacy = JSON.parse(readFileSync(file, "utf8"))
     delete legacy.onRunOut
     delete legacy.moveOnLimit
     writeFileSync(file, JSON.stringify({ ...legacy, moveOnLimit: false }))
     assert.deepEqual([new FinDefaultsStore(file).reading().onRunOut, new FinDefaultsStore(file).reading().onRunOutChosen], ["ask", true], "a switch turned off before the choice existed reads as ask")
     writeFileSync(file, JSON.stringify({ ...legacy, onRunOut: "wait" }))
-    assert.equal(new FinDefaultsStore(file).reading().onRunOut, "ask", "wait with an older build's switch turned on since: ask, never continue")
-    writeFileSync(file, JSON.stringify({ ...legacy, onRunOut: "wait", moveOnLimit: false }))
     assert.equal(new FinDefaultsStore(file).reading().onRunOut, "wait")
+    writeFileSync(file, JSON.stringify({ ...legacy, onRunOut: "continue" }))
+    assert.equal(new FinDefaultsStore(file).reading().onRunOut, "ask", "an older build's continue: ask, never continue")
   } finally {
     rmSync(folder, { recursive: true, force: true })
   }

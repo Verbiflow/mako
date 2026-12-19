@@ -100,9 +100,11 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
         { id: "8f0e7c43-58a4-4c43-9a43-1f2b9b0e7c01", device: thisMac.id, scope: "thread", label: "Checkout flow", caps: ["run", "files", "ports", "computer"], at: Date.now() - DAY, expires: Date.now() + 6 * DAY, revoked: false, mine: true },
         { id: "8f0e7c43-58a4-4c43-9a43-1f2b9b0e7c02", device: thisMac.id, scope: "apex", label: "Release captain", caps: ["run", "files", "ports", "computer"], at: Date.now() - 2 * DAY, expires: Date.now() + 28 * DAY, revoked: false, mine: true },
       ] },
-      { id: MOCK_MACHINES.online, name: "build-box", listed: true, posture: "file", you: false, grants: [
+      { id: MOCK_MACHINES.online, name: "build-box", listed: true, posture: "file", you: false, standing: { since: Date.now() - 3 * DAY, how: "paired" }, grants: [
         { id: "8f0e7c43-58a4-4c43-9a43-1f2b9b0e7c03", device: MOCK_MACHINES.online, scope: "thread", label: "Nightly benchmarks", caps: ["run", "files"], at: Date.now() - 3 * DAY, expires: Date.now() + 4 * DAY, revoked: false, mine: false },
       ] },
+      // Paired before this build gave paired devices standing: allowed when it first read the list.
+      { id: "d2", name: "Studio", listed: true, posture: "secure-enclave", you: false, standing: { since: Date.now() - DAY, how: "migrated" }, grants: [] },
     ],
     refused: [{ key: "thread:t-old", label: "Scrape the dashboard", why: "revoked", until: Date.now() + 3 * DAY }],
     asks: [
@@ -315,6 +317,7 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
       if (act.kind === "act-always") trust = { ...trust, actAlways: act.on }
       if (act.kind === "allow-again") trust = { ...trust, refused: trust.refused.filter((each) => each.key !== act.key) }
       if (act.kind === "pair-confirm" || act.kind === "pair-cancel") trust = { ...trust, pairings: trust.pairings.filter((pairing) => pairing.id !== act.pairing) }
+      if (act.kind === "paired") trust = { ...trust, devices: trust.devices.map((device) => (device.id === act.device ? { ...device, standing: act.on ? { since: Date.now(), how: "paired" } : null } : device)) }
       if (act.kind === "revoke") trust = { ...trust, devices: trust.devices.map((device) => ({ ...device, grants: device.grants.map((grant) => (grant.id === act.grant ? { ...grant, revoked: true } : grant)) })) }
       return { view: trust }
     },

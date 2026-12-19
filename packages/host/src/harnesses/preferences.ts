@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto"
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { z } from "zod"
-import { laterEdit, PreferencesSchema, type PreferenceEntry, type Preferences } from "@mako/protocol/preferences"
+import { laterEdit, preferenceJsonProblem, PreferencesSchema, splitPreferenceWrites, type PreferenceEntry, type PreferenceRejections, type Preferences } from "@mako/protocol/preferences"
 import { publishFileSync } from "../base/published-files.js"
-import { isPreferenceName, PREFERENCE_NAMES, readPreference, type AccountPreferences, type PreferencesAccount, type PreferenceName, type PreferenceValue, type PreferenceSnapshot, type PreferenceValues } from "../contracts/preferences.js"
+import { isPreferenceName, PREFERENCE_NAMES, readPreference, type AccountPreferences, type PreferenceRefusal, type PreferencesAccount, type PreferenceName, type PreferenceValue, type PreferenceSnapshot, type PreferenceValues } from "../contracts/preferences.js"
 import type { JsonValue } from "../contracts/json.js"
 import type { MethodTable } from "../base/methods.js"
 
@@ -17,8 +17,30 @@ export interface PreferenceDeps {
   announce(values: PreferenceSnapshot): void
   /** The clock edits are stamped by; a test's own. */
   now?(): number
+  /**
+   * Every sync outcome, one line each: names and edit IDs (`op`), never a value, which can hold what the person typed.
+   * An edit's `op` is the same on every device and in the account, so one setting is traced from the window that made
+   * it to the other device that heard it; `correlationId` names a request to the account in its log too.
+   */
   log?(message: string, fields?: Record<string, string | number | boolean>): void
 }
+
+/** Each sent or kept edit's ID by name, where it carries one, so a refusal can say which edit it was. */
+const EditIdsSchema = z.lazy(() => z.record(z.string(), z.object({ op: z.string().min(1) }).transform((entry) => entry.op.slice(0, 64)).optional().catch(undefined)))
+
+/** The person's edit was refused where it was made (too large for the account to keep), with why. */
+export class PreferenceRefused extends Error {
+  readonly preference: PreferenceName
+  readonly reason: string
+  constructor(preference: PreferenceName, reason: string) {
+    super(`${preference} wasn't saved: ${reason}.`)
+    this.preference = preference
+    this.reason = reason
+  }
+}
+
+/** The most refusals a snapshot carries; older ones are in the log. */
+const REFUSALS_KEPT = 8
 
 const StoredSchema = z.lazy(() => z.object({
   version: z.literal(1),
@@ -27,8 +49,11 @@ const StoredSchema = z.lazy(() => z.object({
   revision: z.number().int().nonnegative().optional(),
   account: z.string().min(1).optional(),
   origin: z.string().optional(),
-  /** Edits made here (or offered from what this device kept before) that the account hasn't taken yet. */
-  unsent: PreferencesSchema.catch({}).default({}),
+  /**
+   * Edits made here (or offered from what this device kept before) that the account hasn't taken yet: each read on its
+   * own (`#load`), so one the account can't keep (an older build's, too large) is refused alone, never every one.
+   */
+  unsent: z.record(z.string(), z.unknown()).catch({}).default({}),
   /** Preferences this device has offered from what it kept before the account kept them: each offered once. */
   offered: z.array(z.string()).catch([]).default([]),
 }))
@@ -38,6 +63,13 @@ type Stored = { held: Preferences; revision?: number; unsent: Preferences; offer
 export type PreferenceOffers = { [Name in PreferenceName]?: PreferenceValue<Name> | undefined }
 
 const sameEntry = (left: PreferenceEntry | undefined, right: PreferenceEntry | undefined) => left?.op === right?.op && left?.at === right?.at
+
+/** Edits the account already holds, or holds a later edit than: settled, never to be sent. */
+const settled = (held: Preferences, unsent: Preferences): Preferences =>
+  Object.fromEntries(Object.entries(unsent).filter(([key, entry]) => !sameEntry(held[key], entry) && laterEdit(entry, held[key])))
+
+/** Names, and their edits' IDs, as one log field each: never a value. */
+const named = (preferences: Preferences) => ({ keys: Object.keys(preferences).join(","), ops: Object.values(preferences).map((entry) => entry.op).join(",") })
 
 /**
  * The preferences that follow the person's account, as this host knows them (`contracts/preferences.ts`). The account
@@ -62,6 +94,9 @@ export class PreferenceStore {
   #syncing: Promise<void> = Promise.resolve()
   #queued = false
   #last: string | undefined
+  #refused: PreferenceRefusal[] = []
+  /** The original shared file was this account's and has been carried into its own: it goes once nothing needs it. */
+  #legacyCarried = false
 
   constructor(deps: PreferenceDeps) {
     this.#deps = deps
@@ -80,6 +115,8 @@ export class PreferenceStore {
     this.#syncing = Promise.resolve()
     this.#queued = false
     this.#last = undefined
+    this.#refused = []
+    this.#legacyCarried = false
     this.#announce()
   }
 
@@ -106,7 +143,15 @@ export class PreferenceStore {
       if (saved.account !== owner?.account || saved.origin !== (legacy ? undefined : owner?.origin)) return
       if (owner && legacy && saved.revision === undefined) return
       if (!owner && (saved.revision !== undefined || Object.keys(saved.held).length)) return
-      this.#stored = { held: saved.held, unsent: saved.unsent, offered: saved.offered, revision: saved.revision }
+      const { writes, rejected } = splitPreferenceWrites({ preferences: saved.unsent })
+      // An edit the account holds a later one of (an older build's, written at 1 before it had heard the account) is
+      // settled: dropped here, so it isn't sent with every request and passed over every time.
+      const unsent = settled(saved.held, writes)
+      const dead = Object.keys(writes).filter((key) => !(key in unsent))
+      if (dead.length) this.#deps.log?.("preference edits the account already holds a later one of were dropped", { keys: dead.join(","), file: legacy ? "original" : "own" })
+      this.#stored = { held: saved.held, unsent, offered: saved.offered, revision: saved.revision }
+      if (Object.keys(rejected).length) this.#refuse(rejected, EditIdsSchema.parse(saved.unsent))
+      if (legacy && owner) this.#legacyCarried = true
     } catch {
       this.#deps.log?.("the preferences kept here couldn't be read")
     }
@@ -180,6 +225,11 @@ export class PreferenceStore {
    * an edit made after seeing a value always wins over it, whatever this device's clock says. Sent in the background.
    */
   change<Name extends PreferenceName>(name: Name, value: PreferenceValue<Name> | null): void {
+    const reason = value === null ? undefined : preferenceJsonProblem(JSON.stringify(value))
+    if (reason) {
+      this.#deps.log?.("a preference edit was refused where it was made", { key: name, outcome: "refused", reason })
+      throw new PreferenceRefused(name, reason)
+    }
     this.edit(name, value, Math.max(this.#now(), (this.#entry(name)?.at ?? 0) + 1))
   }
 
@@ -192,6 +242,7 @@ export class PreferenceStore {
     if (!entry) return false
     const stored = this.#read()
     this.#write({ ...stored, unsent: { ...stored.unsent, [name]: entry } })
+    this.#deps.log?.("a preference was edited here", { key: name, op: entry.op, outcome: "edited" })
     this.#announce()
     void this.sync()
     return true
@@ -221,7 +272,9 @@ export class PreferenceStore {
     let edited = false
     for (const name of names) {
       const value = offers[name]
-      const entry = value === undefined ? undefined : this.#later(name, value, at)
+      const reason = value === undefined ? undefined : preferenceJsonProblem(JSON.stringify(value))
+      if (reason) this.#deps.log?.("a preference this device kept before was too large to offer", { key: name, outcome: "refused", reason })
+      const entry = value === undefined || reason ? undefined : this.#later(name, value, at)
       if (!entry) continue
       unsent[name] = entry
       edited = true
@@ -237,18 +290,30 @@ export class PreferenceStore {
    * event). A whole answer replaces what's held unless this host heard a newer revision; an event is laid over what's
    * held when it's the next revision, and one that skips a revision has the whole set read again.
    */
-  heard({ account, preferences, revision }: AccountPreferences, whole: boolean): void {
+  heard({ account, preferences, revision }: AccountPreferences, whole: boolean, correlationId?: string): void {
     if (this.#account?.account !== account) return
     const stored = this.#read()
-    if (stored.revision !== undefined && revision <= stored.revision && !(whole && revision === stored.revision)) return
+    if (stored.revision !== undefined && revision <= stored.revision && !(whole && revision === stored.revision)) {
+      if (!whole) this.#deps.log?.("a preferences change already heard was skipped", { revision, held: stored.revision, outcome: "skipped", ...named(preferences) })
+      return
+    }
     if (!whole && (stored.revision === undefined || revision !== stored.revision + 1)) {
+      this.#deps.log?.("a preferences change skipped a revision; reading them whole", { revision, held: stored.revision ?? -1, outcome: "re-read", ...named(preferences) })
       void this.sync()
       return
     }
     const held = whole ? { ...preferences } : { ...stored.held, ...preferences }
     // An edit here the account now holds, or one it holds a later edit than, is sent.
-    const unsent = Object.fromEntries(Object.entries(stored.unsent).filter(([key, entry]) => !sameEntry(held[key], entry) && laterEdit(entry, held[key])))
+    const unsent = settled(held, stored.unsent)
+    for (const [key, entry] of Object.entries(stored.unsent)) {
+      if (key in unsent || sameEntry(held[key], entry)) continue
+      // Another device's edit was made later: it's in effect here, and this one is dropped.
+      this.#deps.log?.("a preference edit made here lost to a later one", { key, op: entry.op, kept: held[key]?.op ?? "none", outcome: "conflict", ...(correlationId && { correlationId }) })
+    }
+    const changed = Object.fromEntries(Object.entries(held).filter(([key, entry]) => !sameEntry(stored.held[key], entry)))
+    if (Object.keys(changed).length) this.#deps.log?.(whole ? "the account's preferences were read" : "a preferences change was heard from the account", { revision, outcome: "applied", ...named(changed), ...(correlationId && { correlationId }) })
     this.#write({ ...stored, held, revision, unsent })
+    this.#retireLegacy()
     this.#announce()
   }
 
@@ -267,7 +332,7 @@ export class PreferenceStore {
       return this.#sync(account)
     }).catch((error: Error) => {
       if (account !== this.#account) return
-      this.#deps.log?.("the account's preferences couldn't be read or written; kept here until the next sync", { error: this.#read().unsent["mcp.list"] ? "MCP list pending" : error.message })
+      this.#deps.log?.("the account's preferences couldn't be read or written; kept here until the next sync", { outcome: "failed", error: error.message, ...named(this.#read().unsent) })
     })
     return this.#syncing
   }
@@ -284,10 +349,14 @@ export class PreferenceStore {
     if (account !== this.#account) throw new Error("The account changed during the move’s preferences check.")
     const links = this.#links
     this.#retry = false
+    const correlationId = randomUUID()
+    // Each edit is read as the account reads it before it goes: one it would refuse is refused here, by itself, so an
+    // account from before per-edit refusals, which refuses a whole request for one, still takes the rest.
     const { unsent } = this.#read()
     let answer: AccountPreferences | undefined
     try {
-      answer = Object.keys(unsent).length ? await account?.write(unsent) : await account?.read()
+      if (Object.keys(unsent).length) this.#deps.log?.("preference edits were sent to the account", { outcome: "sent", correlationId, ...named(unsent) })
+      answer = Object.keys(unsent).length ? await account?.write(unsent, correlationId) : await account?.read(correlationId)
     } catch (error) {
       if (account === this.#account) {
         this.#retry = true
@@ -304,8 +373,64 @@ export class PreferenceStore {
       if (required) throw new Error("The account didn’t answer the move’s preferences check.")
       return
     }
-    this.heard(answer, true)
+    if (answer.rejected && Object.keys(answer.rejected).length) {
+      this.#refuse(answer.rejected, EditIdsSchema.parse(unsent), correlationId)
+      this.#write({ ...this.#stored, unsent: Object.fromEntries(Object.entries(this.#read().unsent).filter(([key, entry]) => !sameEntry(entry, unsent[key]) || !answer.rejected?.[key])) })
+    }
+    this.heard(answer, true, correlationId)
     if (required && this.#read().unsent["mcp.list"]) throw new Error("MCP definitions changed during the move’s preferences check.")
+  }
+
+  /**
+   * Edits refused by the account (`correlationId`, the request it answered) or, without one, when the file was read
+   * (one too large for the account, which an older build queued): each logged by name and edit with why, and said to every
+   * window once. The caller drops them from what's unsent, so the rest keep going.
+   */
+  #refuse(rejected: PreferenceRejections, ops: Readonly<Record<string, string | undefined>>, correlationId?: string): void {
+    for (const [key, reason] of Object.entries(rejected)) {
+      const op = ops[key]
+      this.#deps.log?.("a preference edit was refused", { key: key.slice(0, 64), reason, outcome: "refused", ...(correlationId ? { correlationId } : { file: "own" }), ...(op && { op }) })
+      if (isPreferenceName(key) && op) this.#refused = [...this.#refused, { name: key, reason, op }].slice(-REFUSALS_KEPT)
+    }
+  }
+
+  /**
+   * Both files are here (an older build kept writing the original after this account's own was made): an edit there
+   * that's later than what this host holds is carried over as unsent, then the original goes with the next answer.
+   */
+  #carryLegacy(): void {
+    const owner = this.#account
+    let saved: z.infer<typeof StoredSchema>
+    try {
+      if (!owner || !existsSync(this.#deps.file)) return
+      saved = StoredSchema.parse(JSON.parse(readFileSync(this.#deps.file, "utf8")))
+    } catch {
+      return
+    }
+    if (saved.account !== owner.account || saved.origin !== undefined || saved.revision === undefined) return
+    const { writes } = splitPreferenceWrites({ preferences: saved.unsent })
+    const carried = Object.fromEntries(Object.entries(writes).filter(([key, entry]) => isPreferenceName(key) && laterEdit(entry, this.#entry(key))))
+    if (Object.keys(carried).length) {
+      this.#write({ ...this.#stored, unsent: { ...this.#stored.unsent, ...carried } })
+      this.#deps.log?.("edits an older build left in the original preferences file were carried over", { outcome: "edited", ...named(carried) })
+    }
+    this.#legacyCarried = true
+  }
+
+  /**
+   * The original shared file (`deps.file`) of the account that this host carried into the account's own file: once the
+   * account has answered, it holds nothing the account's own file doesn't, and an older build that reads it would show
+   * what it held then (another look, an approval since withdrawn) rather than read the account. It's removed.
+   */
+  #retireLegacy(): void {
+    if (!this.#legacyCarried) return
+    this.#legacyCarried = false
+    try {
+      rmSync(this.#deps.file, { force: true })
+      this.#deps.log?.("the original preferences file, carried into the account's own, was removed")
+    } catch (error) {
+      this.#deps.log?.("the original preferences file couldn't be removed", { error: error instanceof Error ? error.message : String(error) })
+    }
   }
 
   /** An edit of `name` to `value` made at `at`, where it's later than the one in effect. */
@@ -325,7 +450,7 @@ export class PreferenceStore {
   }
 
   snapshot(): PreferenceSnapshot {
-    return { ...this.values(), localScope: this.owner }
+    return { ...this.values(), localScope: this.owner, ...(this.#refused.length && { refused: [...this.#refused] }) }
   }
 
   #announce(): void {
@@ -352,8 +477,10 @@ export class PreferenceStore {
       return this.#stored
     }
     if (modified === this.#readAt) return this.#stored
+    const first = this.#readAt === -1
     this.#load(this.#file)
     this.#readAt = modified
+    if (first && this.#account?.legacy) this.#carryLegacy()
     // Another host of this user changed them: this one's windows hear what's in effect now.
     this.#announce()
     return this.#stored

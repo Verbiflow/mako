@@ -17,7 +17,7 @@ const MODES: Array<{ value: Mode; label: string }> = [
 const MODE_WORDS = {
   off: "Threads can use this device without a grant. Other computers still need to be trusted.",
   observe: "Mako logs missing grants and lets calls through. Other computers still need to be trusted.",
-  enforce: "A Thread elsewhere needs a grant this device signed. Its first use asks you here.",
+  enforce: "A Thread elsewhere needs a grant this device signed. A Thread on one of your trusted devices gets one when it first acts; any other asks you here.",
 } satisfies Record<Mode, string>
 
 const POSTURE_WORDS = { "secure-enclave": "Held in the Secure Enclave", keychain: "Held in the system keychain", file: "Held in a file only you can read" } as const
@@ -279,7 +279,19 @@ function Grants({ view, now, busy }: { view: DeviceTrustView; now: number; busy:
                 {device.listed ? "Trusted" : "Not a trusted device"}
                 {device.grants.some((grant) => !grant.revoked && grant.expires > now) ? "" : " · no grants"}
               </p>
+              {device.standing !== undefined ? (
+                <p data-grants-standing={device.standing ? "on" : "off"} className="text-label text-pretty text-faint">
+                  {device.standing
+                    ? "Its Threads use this device without asking each time, except for your sign-ins."
+                    : "Each of its Threads asks before it uses this device."}
+                </p>
+              ) : null}
             </div>
+            {device.standing !== undefined && view.key?.listed ? (
+              <Action size="xs" disabled={busy !== undefined} onClick={() => void deviceTrust.act({ kind: "paired", device: device.id, on: !device.standing })}>
+                {device.standing ? "Ask for each Thread" : "Allow its Threads"}
+              </Action>
+            ) : null}
             {!device.you && device.listed && view.key?.listed ? (
               revokingKey === device.id ? (
                 <div className="flex animate-enter items-center gap-1">

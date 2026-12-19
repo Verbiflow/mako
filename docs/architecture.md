@@ -417,7 +417,8 @@ conversations?.live`) rather than a domain importing another's files.
 
 ## Following a host call across devices
 
-In `host.log`, follow a `correlationId` from the caller's `gateway-client` scope through the receiving
+`npm run trace -- <correlationId>` gathers these lines from this device and the person's paired desktops
+(`docs/tracing.md`). In `host.log`, follow a `correlationId` from the caller's `gateway-client` scope through the receiving
 host's `gateway` scope and back. A live read, for example, can show `op=host.live-read` at stages
 `send`, `receive`, `handle` and `reply`. Check `route` on each attempt. A device can answer directly
 (`direct`) or through the gateway (`gateway`), and a waking machine can receive work from its agent
