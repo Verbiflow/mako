@@ -8,7 +8,7 @@
 import { readFile } from "node:fs/promises"
 import { gzipSync } from "node:zlib"
 import { z } from "zod"
-import { formatLogLine, type LogFields } from "@mako/sessions/process-log"
+import { formatLogLine, LOG_KEEP_BYTES, LOG_KEEP_DAYS, LOG_MAX_BYTES, type LogFields } from "@mako/sessions/process-log"
 import { LogBudget } from "@mako/host/base/log-budget"
 import { callChanges } from "@mako/host/transport/callers"
 
@@ -22,6 +22,7 @@ const LINE = /^(\S+) (info|warn|error)\s+(\S+) (.*)$/
 const FIELD = /\s([A-Za-z][\w.-]*)=("(?:[^"\\]|\\.)*"|\S*)/g
 
 let clock = 0
+let first = Number.NaN
 const budget = new LogBudget({ now: () => clock })
 const before = new Map<string, number>()
 const after = new Map<string, number>()
@@ -42,6 +43,7 @@ for (const file of files) {
     const [, at = "", written = "", scope = "", rest = ""] = found
     const level = LevelSchema.parse(written)
     clock = Date.parse(at)
+    if (Number.isNaN(first)) first = clock
     const start = rest.search(/\s[A-Za-z][\w.-]*=/)
     const message = start < 0 ? rest : rest.slice(0, start)
     const fields: LogFields = {}
@@ -67,6 +69,13 @@ for (const summary of budget.due(true)) kept += formatLogLine(new Date(clock), s
 
 const keptBytes = Buffer.byteLength(kept)
 const mb = (bytes: number) => `${(bytes / 1_048_576).toFixed(2)} MB`
-console.log(`before: ${mb(total)}; after: ${mb(keptBytes)} (${Math.round((1 - keptBytes / total) * 100)}% less); compressed as a rotation is: ${mb(gzipSync(kept).length)}`)
+const compressed = gzipSync(kept).length
+console.log(`before: ${mb(total)}; after: ${mb(keptBytes)} (${Math.round((1 - keptBytes / total) * 100)}% less); compressed as a rotation is: ${mb(compressed)}`)
+// What the days kept would hold at this rate, for a whole day as busy as these hours: compressed rotations and the
+// current file at its bound.
+const hours = (clock - first) / 3_600_000
+const daily = (compressed / hours) * 24
+const kept14 = daily * LOG_KEEP_DAYS + LOG_MAX_BYTES
+console.log(`over ${hours.toFixed(1)} h: ${mb(daily)} a day compressed; ${LOG_KEEP_DAYS} days ${mb(kept14)} of the ${mb(LOG_KEEP_BYTES)} cap (${kept14 <= LOG_KEEP_BYTES ? "fits" : "over: the oldest days go first"})`)
 console.log("\nThe loggers that wrote the most before, and what they write now:")
 console.table([...before].sort((left, right) => right[1] - left[1]).slice(0, 15).map(([logger, bytes]) => ({ logger, before: mb(bytes), after: mb(after.get(logger) ?? 0) })))

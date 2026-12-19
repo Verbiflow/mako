@@ -32,8 +32,8 @@ export { scrubSecrets } from "@mako/sessions/process-log"
  * The line format, the rotation into compressed files kept by days and the
  * secret scrub are `@mako/sessions/process-log`'s, shared with the sync
  * reader's own log (`daemon-main.ts`), which can't import the host. What is
- * kept is budgeted (`LogBudget`): a chatty info logger is summarized, and
- * every line, kept or not, stays in memory a while for `mako-host trace`.
+ * kept is budgeted (`LogBudget`): only the periodic totals it lists are
+ * summarized, and every line stays in memory a while for `mako-host trace`.
  * `docs/tracing.md` has the convention for one line per outcome
  * (`logOutcome`, `traceOp`).
  *
@@ -86,8 +86,8 @@ const lines = topic<HostLogLine>("mako:host-log")
 
 /**
  * Keep every line published from now on in `log`; returns what stops keeping them. With `budget` (the host's own log,
- * unless `MAKO_LOG_ALL=1`), chatty info loggers are summarized (`LogBudget`); without it, as in a test, every line is
- * written. A trace holds every line in memory a while (`RecentLines`), so one not written can still be followed here.
+ * unless `MAKO_LOG_ALL=1`), the periodic totals `SUMMARIZED_LOGGERS` lists are summarized (`LogBudget`); every other
+ * line, and every line without it, as in a test, is written whole.
  */
 export function keepHostLog(log: HostLog, options: { budget?: boolean; now?: () => number } = {}): () => void {
   const now = options.now ?? Date.now

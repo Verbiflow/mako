@@ -32,7 +32,7 @@ export type TraceLine = {
   scope: string
   /** The whole line as the log holds it, scrubbed and masked again as it was read. */
   text: string
-  /** `host` and `syncd` are files; `memory` a line the host summarized rather than wrote, held for a while. */
+  /** `host` and `syncd` are files; `memory` a line the host holds for a while, such as one a summary counted. */
   source: "host" | "syncd" | "memory"
   /** The device it came from, in a merged trace. */
   device?: string

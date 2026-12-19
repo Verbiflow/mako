@@ -8,8 +8,6 @@ on:
       - .github/actions/install-dependencies/**
       - .github/workflows/host-windows.yml
       - packages/host/src/base/**
-      - packages/sessions/src/process-log.ts
-      - scripts/test-log-retention.ts
       - packages/host/src/transport/**
       - packages/host/src/terminals/**
       - packages/host/src/harnesses/account-login.ts
@@ -113,9 +111,6 @@ jobs:
       - name: Typed project paths
         if: success() || failure()
         run: npx tsx scripts/test-host-paths.ts
-      - name: Logs kept by days within a cap, rotated under load
-        if: success() || failure()
-        run: npx tsx scripts/test-log-retention.ts
       - name: The runtime's replies, over a named pipe
         if: success() || failure()
         run: npx tsx scripts/test-runtime-response.ts

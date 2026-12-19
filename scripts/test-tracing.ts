@@ -8,7 +8,7 @@ import type { CarriedAuth } from "@mako/protocol/device-trust"
 import { TraceService, type TraceAccountDevice, type TraceDependencies } from "@mako/host/application/index"
 import { withHostClient } from "@mako/host/base/host-client"
 import { followHostLog, formatHostLogLine, hostLog, keepHostLog, logOutcome, openHostLog, traceOp, type HostLogLine } from "@mako/host/base/host-log"
-import { LogBudget, LOG_BUDGET_LINES, sampledCorrelation } from "@mako/host/base/log-budget"
+import { LogBudget, SUMMARIZED_LOGGERS } from "@mako/host/base/log-budget"
 import { formatTrace, mergeTraces, readTrace, traceRefusal } from "@mako/host/base/log-trace"
 import { SyncAreas, syncArea } from "@mako/host/base/sync-areas"
 import { TraceQuerySchema, type TraceLines } from "@mako/host/contracts/log-trace"
@@ -45,43 +45,42 @@ try {
     assert.match(formatHostLogLine(new Date(0), "info", "a", "b", { apiKey: "sk-live-1", password: "hunter2", rows: 1 }), / apiKey=… password=… rows=1\n$/)
   }
 
-  // The budget: a chatty logger writes its first lines a window, then sampled requests only; its summary comes when the
-  // window ends; warnings and failed outcomes are always whole.
+  // The budget: only a listed periodic total is summarized, its first line a window whole and the rest counted; a line
+  // naming a request, Thread or Session, a failure or a warning stays whole even there, and every other logger is whole.
   {
     let now = 0
-    const budget = new LogBudget({ now: () => now, lines: 3, windowMs: 60_000 })
-    const said = (fields?: HostLogLine["fields"], level: HostLogLine["level"] = "info") => budget.admit({ level, scope: "peer-reading", message: "Viewer page", ...fields && { fields } })
-    const unsampled = Array.from({ length: 200 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`).filter((id) => !sampledCorrelation(id))
-    const sampled = Array.from({ length: 400 }, (_, index) => `10000000-0000-4000-8000-${String(index).padStart(12, "0")}`).find(sampledCorrelation)!
-    const written = Array.from({ length: 50 }, (_, index) => said({ correlationId: unsampled[index]!, elapsedMs: index }).write).filter(Boolean).length
-    assert.equal(written, 3, "three a window")
-    assert.equal(said({ correlationId: sampled }).write, true, "a sampled request is always whole, on every device alike")
+    const budget = new LogBudget({ now: () => now, windowMs: 60_000 })
+    const said = (fields?: HostLogLine["fields"], level: HostLogLine["level"] = "info", message = "Viewer totals") =>
+      budget.admit({ level, scope: "peer-reading", message, ...fields && { fields } })
+    const written = Array.from({ length: 50 }, (_, index) => said({ bytes: index, elapsedMs: index }).write).filter(Boolean).length
+    assert.equal(written, 1, "one whole a window")
+    assert.equal(said({ correlationId: "b38de0a2-9318-4fb5-945c-9d164675dc96" }).write, true, "a line naming a request is whole")
+    assert.equal(said({ conversation: "c-1" }).write, true, "so is one naming a conversation")
     assert.equal(said({ outcome: "failed" }).write, true, "a failure is never summarized")
     assert.equal(said(undefined, "warn").write, true, "nor a warning")
+    const page = Array.from({ length: 50 }, () => said({ bytes: 1 }, "info", "Viewer page").write).filter(Boolean).length
+    assert.equal(page, 50, "a logger not on the list is never summarized, however chatty")
+    for (const logger of SUMMARIZED_LOGGERS) assert.ok(!/correlation|thread|session/i.test(logger), logger)
     now = 60_000
-    const next = said({ correlationId: unsampled[60]! })
+    const next = said({ bytes: 1 })
     assert.equal(next.write, true, "a new window starts again")
-    assert.deepEqual(next.before, { level: "info", scope: "peer-reading", message: "Viewer page", fields: { summarized: 47, written: 4, windowMs: 60_000, maxMs: 49 } }, "with the last window's summary first, never its ids")
+    assert.deepEqual(next.before, { level: "info", scope: "peer-reading", message: "Viewer totals", fields: { summarized: 49, written: 1, windowMs: 60_000, maxMs: 49 } }, "with the last window's summary first")
     now = 120_000
     assert.equal(budget.due().length, 0, "a window with nothing summarized says nothing")
-    assert.equal(LOG_BUDGET_LINES, 6)
-    // About 1 in 16 of the requests are sampled: enough to follow some whole, few enough to stay small.
-    const rate = Array.from({ length: 4_000 }, (_, index) => sampledCorrelation(`id-${index}`)).filter(Boolean).length / 4_000
-    assert.ok(rate > 0.04 && rate < 0.09, `sampled ${rate}`)
   }
 
-  // Kept with a budget: the first lines whole, failures whole, the rest summarized as keeping stops.
+  // Kept with a budget: a chatty logger off the list whole, a listed total summarized as keeping stops.
   {
     const log = openHostLog(join(dir, "budget.log"))
     const stop = keepHostLog(log, { budget: true })
     for (let index = 0; index < 40; index += 1) hostLog("history", "owner history", { op: "host.live-read", outcome: "returned", index })
-    hostLog("history", "owner history", { op: "host.live-read", outcome: "failed", index: 40 })
+    for (let index = 0; index < 12; index += 1) hostLog("borrowing", "advertised", { capabilities: 0, used: index, of: 64 })
     stop()
     await log.flush()
     const text = await readFile(log.path, "utf8")
-    assert.equal(text.match(/owner history op=host\.live-read outcome=returned index=/g)?.length, 6, "six whole")
-    assert.match(text, /outcome=failed index=40/, "the failure whole")
-    assert.match(text, /owner history summarized=34 written=6 windowMs=300000 op=host\.live-read outcome=returned\n/, "the rest summarized as keeping stops")
+    assert.equal(text.match(/owner history op=host\.live-read outcome=returned index=/g)?.length, 40, "every hop whole")
+    assert.equal(text.match(/borrowing advertised capabilities=0/g)?.length, 1, "the first total whole")
+    assert.match(text, /borrowing advertised summarized=11 written=1 windowMs=300000\n/, "the rest summarized as keeping stops")
   }
 
   // Read-only calls are reads: they leave no "call changed something" line, and are replayed as reads.
@@ -235,4 +234,4 @@ try {
 } finally {
   await rm(dir, { recursive: true, force: true })
 }
-console.log("Tracing: one line per outcome, chatty loggers summarized with failures whole, reads not logged as changes, a trace merged across paired devices, and one registry of sync areas")
+console.log("Tracing: one line per outcome, only listed periodic totals summarized and every hop whole, reads not logged as changes, a trace merged across paired devices, and one registry of sync areas")

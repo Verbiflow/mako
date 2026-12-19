@@ -59,26 +59,28 @@ file loses no line: lines keep going to the current file, which rotates at the n
 
 ## How much is written
 
-A logger is a scope and a message. Each logger writes its first 6 info lines in a 5-minute window whole; the rest are
-counted and written as one summary line when the window ends (`LogBudget`, `base/log-budget.ts`):
+Every line is written whole, so a trace has every hop on every device, except periodic totals listed by name in
+`SUMMARIZED_LOGGERS` (`base/log-budget.ts`): counters such as peer reading's `Viewer totals` and `Viewer progress` and
+the account list's once-a-minute workspace checks, which repeat every few seconds or minutes and name nothing. Each
+writes its first line in a 5-minute window whole; the rest are counted and written as one line when the window ends:
 
 ```
-… info  peer-reading Viewer page summarized=212 written=6 windowMs=300000 maxMs=1840 op=host.live-read outcome=saved
+… info  borrowing advertised summarized=11 written=1 windowMs=300000
 ```
 
-Warnings, errors and any line whose `outcome` is `failed`, `refused`, `error`, `timeout`, `lost` or `gave-up` are
-never summarized. One correlation id in 16 is kept whole past every budget. The choice is the id's hash alone, so this
-Mac, a PC and the gateway keep the same requests' lines without telling each other. Every line, written or summarized,
-stays in the host's memory for the last 5,000 lines, and a trace on this device reads those too. `MAKO_LOG_ALL=1` turns
-the budget off for a debugging session.
+Even a listed logger's line is written whole when it names a request, Thread or Session or its `outcome` is `failed`,
+`refused`, `error`, `timeout`, `lost` or `gave-up`. Add a logger to the list only when its lines are counters a summary
+says as well. `MAKO_LOG_ALL=1` turns the summaries off.
 
 Calls that only read leave no "a call changed something" line. Mark a new one as a read in `host-call-policy.ts`, which
 also makes a dropped connection replay it. Usage readings, account rooms, the folder's app, harness tuning and avatars
 were read every minute by each window and logged as changes; they are reads now.
 
-`npx tsx scripts/measure-log-volume.ts <logs…>` replays a real log through both. On 2026-12-18, a Mac's 6.5 hours
-(38,498 lines) went from 7.62 MB to 3.42 MB, 55% less, and 0.53 MB once compressed: about 2 MB a day, so 14 days fit
-well inside the cap. A Windows PC's 2.3 hours went from 4.00 MB to 1.01 MB, 75% less.
+`npx tsx scripts/measure-log-volume.ts <logs…>` replays a real log through both and says what the days kept would hold
+at that rate. On 2026-12-18 a Mac's 3.1 busy hours went from 4.74 MB to 4.14 MB, 13% less, and 0.59 MB once
+compressed: 4.5 MB a day, so 14 days and the current file take 67 MB of the 96 MB cap. A Windows PC's 3.8 hours went
+from 6.50 MB to 4.58 MB, 29% less, most of it the account list's totals: 4.4 MB a day compressed, 65 MB for 14 days.
+A day as busy throughout as those hours still fits; a busier one drops the oldest day first.
 
 ## One line per outcome
 
@@ -150,5 +152,7 @@ An area added by its own work registers here the same way and adds a row to this
 ## Tests
 
 `scripts/test-log-retention.ts` covers rotation under load (20,000 lines, none lost or doubled), days, the cap, legacy
-backups and refused renames. It runs on macOS, Linux and Windows (`host-windows.yml`). `scripts/test-tracing.ts`
+backups and refused renames: on Windows, a file another program holds open without sharing delete. It runs in the
+merge gate; run it on a Windows PC by hand after changing `process-log.ts` (`npx tsx scripts/test-log-retention.ts`,
+after `npx tsgo -b packages/sessions`). `scripts/test-tracing.ts`
 covers the convention, the budget, reads, the trace across paired devices and the sync areas.

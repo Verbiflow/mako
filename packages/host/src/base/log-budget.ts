@@ -1,14 +1,36 @@
-import { createHash } from "node:crypto"
 import type { LogFields, LogLevel } from "@mako/sessions/process-log"
 
-/** How long one logger's budget lasts before it starts again. */
+/** How long one summarized logger's window lasts: its first line in it is written whole, the rest counted. */
 export const LOG_BUDGET_WINDOW_MS = 5 * 60_000
-/** How many info lines one logger (a scope and a message) writes whole in a window. */
-export const LOG_BUDGET_LINES = 6
-/** One correlation id in this many is kept whole past every budget, on every device alike. */
-export const LOG_SAMPLE_ONE_IN = 16
 
-/** Outcomes a line is never summarized for, at any level: what went wrong stays whole. */
+/**
+ * The loggers (a scope and a message) that are periodic totals, not steps of a request: the only lines ever summarized.
+ * Each repeats the same counters every few seconds or once a minute and names no request, Thread or Session. Anything
+ * not on this list is written whole, so a trace never misses a hop. Add a logger here only when its lines are counters
+ * that say nothing a summary doesn't.
+ */
+export const SUMMARIZED_LOGGERS: readonly string[] = [
+  "peer-reading Viewer totals",
+  "peer-reading Viewer progress",
+  "cloud-conversations the account's list changed what's listed here",
+  "cloud-conversations workspace read skipped",
+  "cloud-conversations workspace listing checked",
+  "attribution journaled",
+  "borrowing advertised",
+]
+
+/** Fields that name a request, a Thread, a conversation or a Session: a line carrying one is always written whole. */
+const NAMING_FIELDS = [
+  "correlationId",
+  "thread",
+  "threadId",
+  "conversation",
+  "conversationId",
+  "session",
+  "sessionId",
+] as const
+
+/** Outcomes a summarized logger's line is still written whole for: what went wrong stays whole. */
 const KEPT_OUTCOMES: ReadonlySet<string> = new Set(["failed", "refused", "error", "timeout", "lost", "gave-up"])
 
 /** Fields a summary reports the largest of, so a slow one among those not written still shows. */
@@ -21,64 +43,57 @@ export interface BudgetLine {
   fields?: LogFields
 }
 
-/**
- * Whether a correlation id is among those every device keeps whole: decided by its hash alone, so the Mac, the PC and
- * the gateway keep the same requests' lines without telling each other.
- */
-export function sampledCorrelation(id: string): boolean {
-  return createHash("sha256").update(id).digest().readUInt32BE(0) % LOG_SAMPLE_ONE_IN === 0
-}
-
 /** Whether a line is written now, and a summary that came due for its logger, written first. */
 export interface Admission {
   write: boolean
   before?: BudgetLine
 }
 
-type Window = { from: number; written: number; summarized: number; maxMs?: number; lastFields?: LogFields }
+type Window = { from: number; written: number; summarized: number; maxMs?: number }
+
+/** Whether a line is one the budget may count instead of writing. */
+function summarizable(line: BudgetLine, loggers: readonly string[]): boolean {
+  if (line.level !== "info" || !loggers.includes(`${line.scope} ${line.message}`)) return false
+  const fields = line.fields ?? {}
+  if (KEPT_OUTCOMES.has(String(fields.outcome))) return false
+  return NAMING_FIELDS.every((name) => fields[name] === undefined || fields[name] === null)
+}
 
 /**
- * What keeps chatty info loggers from burying the rest: each logger (its scope and message) writes its first
- * `LOG_BUDGET_LINES` lines a window whole, then only lines of sampled correlation ids; the rest are counted, and the
- * count is written as one line when the window ends. Warnings, errors and any line whose outcome is a failure are
- * always written whole.
- *
- * On 2026-12-18 a Mac's 6.5 hours of log were 8 MB, a third of it three peer-reading lines per live read and a call
- * line for every usage reading; the busy loggers now cost a line every few minutes, and nothing that went wrong is lost.
+ * What keeps periodic totals from burying the rest: each logger on `SUMMARIZED_LOGGERS` writes its first line a window
+ * whole and counts the rest, written as one line when the window ends. Every other line is written whole: warnings,
+ * errors, outcomes and anything naming a request, Thread, conversation or Session, so a trace on any device has every
+ * hop.
  */
 export class LogBudget {
   readonly #windows = new Map<string, Window>()
   readonly #now: () => number
-  readonly #lines: number
   readonly #windowMs: number
+  readonly #loggers: readonly string[]
 
-  constructor(options: { now?: () => number; lines?: number; windowMs?: number } = {}) {
+  constructor(options: { now?: () => number; windowMs?: number; loggers?: readonly string[] } = {}) {
     this.#now = options.now ?? Date.now
-    this.#lines = options.lines ?? LOG_BUDGET_LINES
     this.#windowMs = options.windowMs ?? LOG_BUDGET_WINDOW_MS
+    this.#loggers = options.loggers ?? SUMMARIZED_LOGGERS
   }
 
   /** Whether `line` is written now; a summary that came due for its logger comes first, in `before`. */
   admit(line: BudgetLine): Admission {
-    if (line.level !== "info" || KEPT_OUTCOMES.has(String(line.fields?.outcome))) return { write: true }
+    if (!summarizable(line, this.#loggers)) return { write: true }
     const key = `${line.scope}\u0000${line.message}`
     const now = this.#now()
     let window = this.#windows.get(key)
     let before: BudgetLine | undefined
     if (!window || now - window.from >= this.#windowMs) {
       if (window) before = this.#summary(line.scope, line.message, window)
-      // Bounded: a host up for weeks meets a few hundred distinct loggers; a flood of distinct messages starts over.
-      if (this.#windows.size > 2_000) this.#windows.clear()
       window = { from: now, written: 0, summarized: 0 }
       this.#windows.set(key, window)
     }
-    const correlation = line.fields?.correlationId
-    if (window.written < this.#lines || (correlation !== undefined && correlation !== null && sampledCorrelation(String(correlation)))) {
-      window.written += 1
+    if (window.written === 0) {
+      window.written = 1
       return { write: true, ...before && { before } }
     }
     window.summarized += 1
-    window.lastFields = line.fields
     for (const name of DURATIONS) {
       const value = Number(line.fields?.[name] ?? Number.NaN)
       if (Number.isFinite(value)) window.maxMs = Math.max(window.maxMs ?? 0, value)
@@ -105,8 +120,6 @@ export class LogBudget {
 
   #summary(scope: string, message: string, window: Window): BudgetLine | undefined {
     if (!window.summarized) return undefined
-    // The last unwritten line's op and outcome say what kind of line was counted; never its ids, which name one request.
-    const { op, outcome } = window.lastFields ?? {}
     return {
       level: "info",
       scope,
@@ -116,8 +129,6 @@ export class LogBudget {
         written: window.written,
         windowMs: this.#windowMs,
         ...(window.maxMs !== undefined && { maxMs: window.maxMs }),
-        ...op !== undefined && { op },
-        ...outcome !== undefined && { outcome },
       },
     }
   }
