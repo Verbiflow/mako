@@ -24,23 +24,27 @@ export const pathInside = (folder: string, path: string) => {
 }
 
 /**
- * Project headings only. A Windows listing can use the extended spelling of a local drive.
- * Keep the prefix for names that Win32 could resolve differently. Never use this comparison
- * to authorize a path, identify a checkout or cut a suffix from the original spelling.
+ * A local drive's folder in its plain spelling (`C:\work`) when Windows gave its extended one (`\\?\C:\work`) and
+ * Win32 reads both as the same folder; any other path as it is. The prefix stays on a name Win32 would read differently
+ * (a trailing dot or space, a reserved device name, a forward slash), so two folders never become one.
+ */
+export function drivePath(path: string): string {
+  if (!path.startsWith("\\\\?\\") && !path.startsWith("//?/")) return path
+  const drive = path.slice(4)
+  if (drive.includes(path[0] === "/" ? "\\" : "/") || !linkableLocalFolder(drive, true)) return path
+  const tail = worktreePathKey(drive).slice(3).replace(/\/$/, "")
+  return !tail || tail.split("/").every(part =>
+    part && !/[. ]$|[<>"|?*]/.test(part) &&
+    !/^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³]) *(\.|$)/.test(part)
+  ) ? drive : path
+}
+
+/**
+ * Project headings only. A Windows listing can use the extended spelling of a local drive (`drivePath`). Never use
+ * this comparison to authorize a path, identify a checkout or cut a suffix from the original spelling.
  */
 export function projectPathKey(path: string): string {
-  if (path.startsWith("\\\\?\\") || path.startsWith("//?/")) {
-    const drive = path.slice(4)
-    if (!drive.includes(path[0] === "/" ? "\\" : "/") && linkableLocalFolder(drive, true)) {
-      const key = worktreePathKey(drive)
-      const tail = key.slice(3).replace(/\/$/, "")
-      if (key.length === 3 || tail.split("/").every(part =>
-        part && !/[. ]$|[<>"|?*]/.test(part) &&
-        !/^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³]) *(\.|$)/.test(part)
-      )) return key
-    }
-  }
-  return worktreePathKey(path)
+  return worktreePathKey(drivePath(path))
 }
 
 /** A Thread's checkout, for one of Mako's worktrees: the worktree, or the folder mirroring a project of several repositories. */
