@@ -81,10 +81,11 @@ function candidates(prepared: ReadonlySet<string>, selected: ReadonlySet<string>
         held.rows.push(id)
       }
     },
+    // An away owner's pair stays: it can't prove a link, but one it proved still files its rows (`check`).
     pairs() {
       const result: Connection[] = []
       for (const [key, item] of peers) {
-        if (ambiguous.has(key) || item.place.offline) continue
+        if (ambiguous.has(key)) continue
         const name = candidateName(item.place.folder)
         const local = repeated.has(JSON.stringify([item.place.source.device, name])) ? "" : locals.get(name) ?? ""
         result.push({ local, place: item.place, rows: item.rows })
@@ -185,9 +186,23 @@ export function checkProjectLinks() {
       }
       // Only an unmatched root needs a receipt hint. A managed peer can name
       // our original checkout and a matched local candidate already needs proof.
-      const ready = pairs.filter(pair => pair.local)
+      // An away owner answers nothing, so nothing is asked of it. What it proved before it went still files its rows
+      // here, so its Threads stay under this device's heading while it's away; starting one there waits for it
+      // (`availableProject`).
+      const away = pairs.filter(pair => pair.place.offline)
+      for (const pair of away) {
+        const group = heading(pair)
+        const answer = answers.get(address(pair))
+        if (answer?.verified && answer.hint === pair.local) {
+          const result = { ...pair, local: answer.verified }
+          if (JSON.stringify(shown.get(group)) === JSON.stringify(result)) continue
+          shown.set(group, result)
+          update()
+        } else if (shown.delete(group)) update()
+      }
+      const ready = pairs.filter(pair => pair.local && !pair.place.offline)
       const unknown: Connection[] = []
-      for (const pair of pairs) if (!pair.local) {
+      for (const pair of pairs) if (!pair.local && !pair.place.offline) {
         if (/[\\/]\.mako[\\/]projects[\\/]/i.test(pair.place.folder)) ready.push(pair)
         else unknown.push(pair)
       }

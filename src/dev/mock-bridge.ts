@@ -135,6 +135,7 @@ import { openAsk } from "@mako/host/contracts/children"
 import { PORT_QUESTION, WAKE_QUESTIONS, WAKE_QUESTIONS_TITLE } from "./mock-questions"
 import type { LiveInputQuestion } from "@mako/host/contracts/live-questions"
 import { ELSEWHERE_ROWS, PROJECT_IDENTITY_SCENE, projectIdentityCloudHistory, projectIdentityRefs, sceneIdentity } from "./mock-project-identity"
+import { AWAY_DEVICE_SCENE, AWAY_FOLDER, AWAY_IDENTITY, AWAY_LOCAL, awayDeviceRefs, awayDeviceSnapshot, awayDeviceSummaries } from "./mock-away-device"
 import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, apexThreadSpend, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
 /** What the mock host suggests after the cloud Thread's turn (`?app=cloud-thread&prompt-suggestion`). */
@@ -507,6 +508,8 @@ export function installMockBridge() {
 
   const nativeRequests: NativeRequest[] = []
   const liveSnapshots = new Map<string, LiveSnapshot>()
+  /** Each folder the away-device scene's desk asked another device to prove its link for. */
+  const linkAsks: string[] = []
   let mockPaused: { at: number } | null = null
   const respondCalls: Array<AgentsRespondInput & { conversation: string }> = []
   const continueCalls: string[] = []
@@ -697,6 +700,22 @@ export function installMockBridge() {
       acpSessions.set(snapshot.session.id, snapshot.session)
       boot.live.push(summary)
     }
+  }
+  if (scene === AWAY_DEVICE_SCENE) {
+    const search = new URLSearchParams(window.location.search)
+    const identity = search.has("identity") ? AWAY_IDENTITY : undefined
+    // Each Studio Thread as the host would answer it now: live while the Studio is there, its copy while it's away.
+    const listed = (quietSince?: number) => {
+      const summaries = awayDeviceSummaries(quietSince, identity)
+      for (const summary of summaries) liveSnapshots.set(summary.session.id, awayDeviceSnapshot(summary))
+      return summaries
+    }
+    boot.live.push(...listed(search.has("quiet") ? Date.now() - 20 * 60_000 : undefined))
+    Reflect.set(window, "awayScene", {
+      away: () => emit({ type: "live-listed", summaries: listed(Date.now()) }),
+      back: () => emit({ type: "live-listed", summaries: listed(), ownerBack: true }),
+      linkAsks,
+    })
   }
   if (scene === "busy") {
     BUSY_SESSIONS.forEach((entry, index) => liveSnapshots.set(entry.conversation, busySnapshot(index)))
@@ -2261,7 +2280,7 @@ export function installMockBridge() {
     },
     threads: async () => {
       const fixture = mockThreads()
-      const threads = scene === "rail" ? fixture.threads.map(railRef) : [...keptThreads(), ...(scene === "busy" ? busyRefs() : []), ...(scene === "apex" && !remoteApex ? [...apexRefs(), ...benchScene.refs] : []), ...(scene === "automations" ? automationRefs() : []), ...(scene === PROJECT_IDENTITY_SCENE ? projectIdentityRefs() : fixture.threads)]
+      const threads = scene === "rail" ? fixture.threads.map(railRef) : [...keptThreads(), ...(scene === "busy" ? busyRefs() : []), ...(scene === "apex" && !remoteApex ? [...apexRefs(), ...benchScene.refs] : []), ...(scene === "automations" ? automationRefs() : []), ...(scene === PROJECT_IDENTITY_SCENE ? projectIdentityRefs() : scene === AWAY_DEVICE_SCENE ? awayDeviceRefs() : fixture.threads)]
       if (scene === "rail" && !railRunsSent) {
         railRunsSent = true
         setTimeout(() => {
@@ -4380,7 +4399,12 @@ export function installMockBridge() {
     savedWorktree: async () => null,
     projectSync: async (_scope, enabled) => enabled ?? true,
     projectHints: async () => [],
-    projectLink: async () => null,
+    // The Studio proves its checkout is this one only while it's there to ask (`awayScene.linkAsks` counts each ask).
+    projectLink: async ({ folder }, local) => {
+      if (scene !== AWAY_DEVICE_SCENE) return null
+      linkAsks.push(folder)
+      return folder === AWAY_FOLDER && local === AWAY_LOCAL ? AWAY_LOCAL : null
+    },
     projectHere: async (_request, approved) => approved ? { folder: "/Users/someone/store" } : { preview: {
       device: "d1", github: true, repositories: ["api", "web"].map(path => ({ path, remote: `https://github.com/example/store-${path}` })),
     } },

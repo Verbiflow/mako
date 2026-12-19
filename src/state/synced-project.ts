@@ -36,13 +36,20 @@ function owner(row: AcpConversation, account?: Account): ProjectDevice | undefin
   return { source, folder: project.folder, name: row.elsewhere, offline, ...row.key !== source.conversation && { view: row.key } }
 }
 
-export function availableProject(choice: ProjectDevice, state: AcpState, account?: Account): boolean {
+/** The exact placement is still listed, its owner there or away: what keeps its rows under a linked heading. */
+function listedPlacement(choice: ProjectDevice, state: AcpState, account?: Account): ProjectDevice | undefined {
   const { source } = choice
   const row = state.conversations[choice.view ?? source.conversation]
   const current = row && owner(row, account)
-  return !!current && !current.offline && current.folder === choice.folder && current.source.account === source.account &&
+  return current && current.folder === choice.folder && current.source.account === source.account &&
     current.source.device === source.device && current.source.thread === source.thread && current.source.session === source.session &&
-    current.source.conversation === source.conversation && current.source.generation === source.generation
+    current.source.conversation === source.conversation && current.source.generation === source.generation ? current : undefined
+}
+
+/** The exact placement is listed and its owner is there to take a new Thread. */
+export function availableProject(choice: ProjectDevice, state: AcpState, account?: Account): boolean {
+  const current = listedPlacement(choice, state, account)
+  return !!current && !current.offline
 }
 
 interface Group {
@@ -181,9 +188,11 @@ export function prepareRecentProjects() {
     const next = cloudAccountStore.get().account?.state
     if (rows === railAcpStore.get().conversations && threads === threadsStore.get().threads && next === account && mapping === worktreesStore.get().folderMap) return
     mapping = worktreesStore.get().folderMap
-    if (account?.status !== "signed-in" || next?.status !== "signed-in" || next.connection !== "connected" ||
+    // Only another account or device, or a sign-out, forgets what was proved. An owner away, or this device's own link
+    // down, keeps each listed placement's link, so its Threads stay under the heading they were filed under.
+    if (account?.status !== "signed-in" || next?.status !== "signed-in" ||
         account.account.id !== next.account.id || account.device.id !== next.device.id) links.clear()
-    else links.retain(place => availableProject(place, railAcpStore.get(), next))
+    else links.retain(place => !!listedPlacement(place, railAcpStore.get(), next))
     clear()
     rows = railAcpStore.get().conversations
     threads = threadsStore.get().threads
