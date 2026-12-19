@@ -18,8 +18,8 @@ import type { HarnessVersions } from "../../contracts/harness-versions.js"
  * with 10.14).
  */
 export const CURSOR_VERSIONS: HarnessVersions = {
-  tested: "1.6.0",
-  bundled: { package: "@cursor/sdk", version: "1.6.0", released: "2026-12-12T02:26:25.385Z", imports: "cursor-agent" },
+  tested: "1.6.1",
+  bundled: { package: "@cursor/sdk", version: "1.6.1", released: "2026-12-18T00:18:44.293Z", imports: "cursor-agent" },
   feed: { npm: "@cursor/sdk" },
   checked: {
     on: "2026-12-12",
