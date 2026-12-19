@@ -3318,21 +3318,6 @@ export class ThreadStore {
     if (added) this.worktreesMoved()
   }
 
-  /**
-   * Points a worktree whose source checkout is gone at a live checkout of the same repository (`reanchorStranded`):
-   * the checkout's own row names `repoRoot` and `project`, and each repository of a project checkout its new source.
-   */
-  reanchorWorktree(checkout: string, repoRoot: string, project: string, repositories: ReadonlyMap<string, string> = new Map()): void {
-    let changed = false
-    this.write(() => {
-      changed = this.sql("UPDATE thread_worktrees SET repo_root = ?, project = ? WHERE path = ? AND device_id = ?").run(repoRoot, project, checkout, this.deviceId).changes > 0
-      if (!changed) return
-      for (const [path, source] of repositories)
-        this.sql("UPDATE thread_worktree_repositories SET repo_root = ? WHERE path = ? AND checkout = ?").run(source, path, checkout)
-    })
-    if (changed) this.worktreesMoved()
-  }
-
   /** Hears this device's worktrees change here (one added, moved home, forgotten); returns how to stop hearing. */
   onWorktrees(listener: () => void): () => void {
     this.worktreeListeners.add(listener)

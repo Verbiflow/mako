@@ -1,7 +1,7 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, mkdir, readFile, realpath, rename, rm, rmdir, symlink, utimes, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, rmdir, stat, symlink, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git } from "@mako/git"
@@ -84,23 +84,20 @@ try {
     } finally { await original.close() }
     const placed = store.registerJournal({ conversationId: id, createdAt: 1, harness: "codex", bindings: [] }, { kind: "service", name: "migration" })
     const state = new WorktreeThreadState({ store, dataRoot })
-    const idle = state.quietSince(placed.thread)!
-    assert.ok(idle < Date.now() - 86_400_000, "a journal with no work reads as quiet since it was made")
-    // A host opening, checkpointing or migrating a journal rewrites the file while nobody works in it: on 2026-12-18
-    // that kept 509 of one Mac's ~650 journals reading as used within two days, so nothing quiet was ever retired.
-    const now = new Date()
-    await utimes(file, now, now)
-    await writeFile(file + "-wal", "", { flag: "a" })
-    await utimes(file + "-wal", now, now)
-    assert.equal(state.quietSince(placed.thread), idle, "a rewritten journal file isn't work")
-    assert.equal(state.finished(placed.thread), idle, "checking again must not postpone retirement")
+    const old = new Date(Date.now() - 10 * 86_400_000)
+    await utimes(file, old, old)
+    await writeFile(file + "-wal", "", { flag: "wx" })
+    const written = (await stat(file)).mtimeMs
+    assert.equal(state.quietSince(placed.thread), written, "opening an idle journal can leave a new empty WAL without any work")
+    assert.equal(state.finished(placed.thread), written, "checking again must not postpone retirement")
     const journal = new LiveJournal(journals, id)
     try {
       const first = snapshot
-      const before = Date.now()
       snapshot = { ...first, revision: first.revision + 1, requests: [{ id: "done", text: "fixture", createdAt: Date.now(), status: "completed", attachments: [] }] }
       journal.commit(snapshot, first)
-      assert.ok(state.quietSince(placed.thread)! >= before, "work recorded in the journal moves its quiet time")
+      const wal = await stat(file + "-wal")
+      assert.ok(wal.size > 0 && wal.mtimeMs > written)
+      assert.ok(state.quietSince(placed.thread)! >= wal.mtimeMs, "a fresh commit keeps its Thread local before checkpoint")
       assert.ok(state.finished(placed.thread) !== undefined, "an ended top-level Thread qualifies without a Shiver or Fin edge")
       assert.ok(state.quietSince(placed.thread) !== undefined, "a settled local journal can age out registered scratch")
       const active = new WorktreeThreadState({ store, dataRoot, busy: () => true })

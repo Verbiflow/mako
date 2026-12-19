@@ -2,10 +2,10 @@ import { useCallback, useEffect, useState } from "react"
 import type { SnapshotBudgetSettings } from "@mako/host/contracts/snapshot-budget"
 import type { StorageBudgetSettings } from "@mako/host/contracts/storage"
 import type { ThreadScratchSettings } from "@mako/host/contracts/thread-scratch"
-import type { SavedWorktree, WorktreeRetentionReport, WorktreeRetentionSettings } from "@mako/host/contracts/thread-worktrees"
-import { Action, Field, ListCard, MendLine, Select, SettingRow, Toggle } from "@/components/ui/kit"
+import type { WorktreeRetentionReport, WorktreeRetentionSettings } from "@mako/host/contracts/thread-worktrees"
+import { Field, ListCard, MendLine, Select, SettingRow, Toggle } from "@/components/ui/kit"
 import { mend, type Mend } from "@/lib/mend"
-import { formatBytes, formatRelative } from "@/lib/format"
+import { formatBytes } from "@/lib/format"
 import { storageReads } from "@/state/storage"
 import { saveSnapshotBudget, saveThreadScratch } from "@/state/worktrees"
 
@@ -17,14 +17,13 @@ interface Settings {
 const whole = (value: number, min: number, max: number) => Number.isInteger(value) && value >= min && value <= max
 
 /** How long each store keeps what it holds, and whether Mako frees space by itself when the disk runs low. */
-export function StorageRetention({ budget, lowBytes, onBudget, worktrees, onWorktrees, onBringBack, worktreeFailure }: {
+export function StorageRetention({ budget, lowBytes, onBudget, worktrees, onWorktrees, worktreeFailure }: {
   budget: StorageBudgetSettings
   lowBytes: number
   onBudget: (next: StorageBudgetSettings) => void
   worktrees: WorktreeRetentionReport | null
   worktreeFailure: Mend | null
   onWorktrees: (next: WorktreeRetentionSettings) => void
-  onBringBack: (path: string) => Promise<void>
 }) {
   const [settings, setSettings] = useState<Settings>({ scratch: null, rewind: null })
   const [failure, setFailure] = useState<Mend | null>(null)
@@ -77,7 +76,7 @@ export function StorageRetention({ budget, lowBytes, onBudget, worktrees, onWork
             </div>
           </SettingRow>
         ) : null}
-        {worktrees ? <WorktreeRetention report={worktrees} onSave={onWorktrees} onBringBack={onBringBack} /> : (
+        {worktrees ? <WorktreeRetention report={worktrees} onSave={onWorktrees} /> : (
           <SettingRow title="Worktrees when work is done" anchor="worktrees-when-done" description={worktreeFailure ? undefined : "Checking finished worktrees…"} />
         )}
         {worktreeFailure ? <MendLine mend={worktreeFailure} /> : null}
@@ -140,13 +139,8 @@ function worktreeChoice(settings: WorktreeRetentionSettings): (typeof WORKTREE_C
  * What Mako does with the worktrees of finished Threads, and with finished Fins' and archived Threads' (on unless the
  * person turns it off). While removal is on, each checkout it would take can be kept.
  */
-function WorktreeRetention({ report, onSave, onBringBack }: { report: WorktreeRetentionReport; onSave: (next: WorktreeRetentionSettings) => void; onBringBack: (path: string) => Promise<void> }) {
+function WorktreeRetention({ report, onSave }: { report: WorktreeRetentionReport; onSave: (next: WorktreeRetentionSettings) => void }) {
   const { settings } = report
-  const [bringing, setBringing] = useState<string | null>(null)
-  const bringBack = (path: string) => {
-    setBringing(path)
-    void onBringBack(path).finally(() => setBringing(null))
-  }
   const keeping = (path: string) => settings.kept.includes(path)
   return (
     <>
@@ -171,26 +165,6 @@ function WorktreeRetention({ report, onSave, onBringBack }: { report: WorktreeRe
           <Toggle label={`Keep ${row.branch}`} on={keeping(row.path)} onChange={() => onSave({ ...settings, kept: keeping(row.path) ? settings.kept.filter((path) => path !== row.path) : [...settings.kept, row.path] })} />
         </SettingRow>
       ))}
-      {report.saved?.length ? (
-        <SettingRow
-          title="Saved worktrees"
-          anchor="saved-worktrees"
-          description={`${report.saved.length} quiet ${report.saved.length === 1 ? "Thread's worktree was" : "Threads' worktrees were"} saved and removed: commits, uncommitted work and files only it had. Each comes back with its Thread's next message, or now.`}
-        />
-      ) : null}
-      {report.saved?.map((row) => (
-        <SettingRow key={row.path} title={row.title ?? row.branch ?? row.path} description={savedLine(row)}>
-          <Action tone="tonal" disabled={bringing !== null} onClick={() => bringBack(row.path)}>{bringing === row.path ? "Bringing back…" : "Bring back"}</Action>
-        </SettingRow>
-      ))}
     </>
   )
-}
-
-/** When it was saved, what its checkpoint kept, and what was left for the recipe or a build to make again. */
-function savedLine(row: SavedWorktree): string {
-  const kept = row.checkpointBytes ? `${formatBytes(row.checkpointBytes)} of uncommitted work kept` : "Nothing uncommitted"
-  const rebuilt = row.leftOutCount ? ` · Left out, made again when it's back: ${row.leftOut.slice(0, 3).map((entry) => `${entry.path} (${entry.why})`).join(", ")}${row.leftOutCount > 3 ? ` and ${row.leftOutCount - 3} more` : ""}` : ""
-  const where = row.restorable ? "" : " · Its saved work is in your Mako cloud"
-  return `Saved ${formatRelative(row.at)} · ${kept}${rebuilt}${where}`
 }

@@ -1,8 +1,7 @@
 import type { ReclaimClass, ReclaimItem, ReclaimOutcome, ReclaimStore, StorageBudgetSettings, StorageCollection, StoragePart, StorageReport } from "@mako/host/contracts/storage"
 import type { SnapshotBudgetSettings } from "@mako/host/contracts/snapshot-budget"
 import type { ThreadScratchSettings } from "@mako/host/contracts/thread-scratch"
-import type { SavedWorktree, WorktreeRetentionSettings } from "@mako/host/contracts/thread-worktrees"
-import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import type { WorktreeRetentionSettings } from "@mako/host/contracts/thread-worktrees"
 
 const GB = 1024 ** 3
 const MB = 1024 ** 2
@@ -26,21 +25,7 @@ function parts(cursorBytes: number): StoragePart[] {
 }
 
 const HOUR = 3_600_000
-const DAY = 24 * HOUR
 const USER_ROOT = "/Users/you/.mako"
-
-/** Quiet Threads' worktrees retired to checkpoints, under made-up names. */
-function savedWorktrees(): SavedWorktree[] {
-  const saved = (name: string, title: string, days: number, checkpointBytes: number, leftOut: SavedWorktree["leftOut"]): SavedWorktree => ({
-    path: `${USER_ROOT}/worktrees/makomono-f6c41fc1/${name}`, thread: ThreadIdSchema.parse(`00000000-0000-4000-8000-${String(days).padStart(12, "0")}`),
-    title, branch: `mako/${name}`, at: Date.now() - days * DAY, checkpointBytes, leftOut, leftOutCount: leftOut.length, restorable: true,
-  })
-  return [
-    saved("merge-queue-ready", "Merge queue readiness", 2, 1.4 * MB, [{ path: "mako/node_modules/", why: "installed packages" }, { path: "mako-backend/node_modules/", why: "installed packages" }, { path: "mako/dist/", why: "build output" }]),
-    saved("composer-draft-restore", "Composer draft restore", 5, 0, [{ path: "node_modules/", why: "installed packages" }]),
-    saved("pq-secret-store", "Post-quantum secret store", 8, 18.2 * MB, [{ path: "node_modules/", why: "installed packages" }, { path: "dist/", why: "build output" }, { path: "packages/host/tsconfig.tsbuildinfo", why: "build output" }]),
-  ]
-}
 type Row = [ReclaimStore, string, string, string | undefined, number, number, ReclaimClass, string]
 
 /** What a Mac full of Fins' leftovers held on 2026-11-19, by store and class, under made-up Thread names. */
@@ -84,7 +69,6 @@ export function mockStorage() {
   let budget: StorageBudgetSettings = { autoFree: true }
   let scratch: ThreadScratchSettings = { mode: "remove", dataMode: "preview", idleDays: 3, kept: [] }
   let worktrees: WorktreeRetentionSettings = { mode: "preview", days: 7, kept: [] }
-  let saved = savedWorktrees()
   let rewind: SnapshotBudgetSettings = { mode: "evict", maxBytes: 8 * GB }
   const reclaims: ReclaimOutcome[] = low ? [] : [{
     at: new Date(Date.now() - 2 * HOUR).toISOString(), trigger: "low disk", consent: "now", freedBytes: 14.2 * GB,
@@ -135,15 +119,10 @@ export function mockStorage() {
       scratch = next
       return { settings: scratch, at: Date.now(), everyMs: HOUR, entries: [] }
     },
-    worktreeRetention: async () => ({ settings: worktrees, everyMs: HOUR, minimumPassMs: 600_000, repositoryFetches: 0, at: Date.now(), checkouts: [], saved }),
+    worktreeRetention: async () => ({ settings: worktrees, everyMs: HOUR, minimumPassMs: 600_000, repositoryFetches: 0, at: Date.now(), checkouts: [] }),
     setWorktreeRetention: async (next: WorktreeRetentionSettings) => {
       worktrees = next
-      return { settings: worktrees, everyMs: HOUR, minimumPassMs: 600_000, repositoryFetches: 0, at: Date.now(), checkouts: [], saved }
-    },
-    bringBackWorktree: async (path: string) => {
-      const found = saved.find((each) => each.path === path)
-      saved = saved.filter((each) => each.path !== path)
-      return found ? { kind: "restored" as const, path, ...(found.branch && { branch: found.branch }), head: "0".repeat(40), note: `on its branch ${found.branch}, with its uncommitted work and files as they were. Its installed packages are linked from the main checkout again, as a new worktree's are.` } : null
+      return { settings: worktrees, everyMs: HOUR, minimumPassMs: 600_000, repositoryFetches: 0, at: Date.now(), checkouts: [] }
     },
     snapshotBudget: async () => ({ settings: rewind, at: Date.now(), payloadBytes: 9.6 * GB, selectedBytes: 6.2 * GB, remainingBytes: 3.4 * GB, untrackedBytes: 0, inventoryKnown: true, entries: [] }),
     setSnapshotBudget: async (next: SnapshotBudgetSettings) => {

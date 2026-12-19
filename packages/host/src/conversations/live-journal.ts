@@ -2414,13 +2414,12 @@ export function storedRetirementState(root: string, id: string): { finished: boo
       const request = StoredRequestSchema.parse(JSON.parse(RowSchema.parse(row).value))
       if (request.status === "queued" || request.status === "held" || request.status === "dispatching") pending = true
     }
-    // When work last moved in it, as the journal records it, never the file's time: a host opening, checkpointing or
-    // migrating journals rewrites them while nobody works. On 2026-12-18, 509 of one Mac's ~650 journals had been
-    // rewritten within two days, so quiet Threads read as just used and their worktrees and scratch were never retired.
+    // SQLite can create an empty WAL just to read a closed journal. Only a nonempty log can hold newer work.
+    const wal = statSync(`${path}-wal`, { throwIfNoEntry: false })
     return {
       finished: !pending && !summary.hasSessionQuestions && !summary.hasCompactionRecovery && summary.transferWakeAt === undefined &&
         (summary.session.status === "ready" || summary.session.status === "failed" || summary.session.status === "closed"),
-      at: Math.max(summary.createdAt, journalActivity(db).at),
+      at: Math.max(summary.createdAt, statSync(path).mtimeMs, wal?.size ? wal.mtimeMs : 0),
     }
   } finally { db.close() }
 }

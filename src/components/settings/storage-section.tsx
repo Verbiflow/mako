@@ -11,7 +11,7 @@ import { freeStorage, planStorage, readStorage, reclaimStorage, setStorageBudget
 import { Biggest, ReclaimClasses, ReclaimHistory } from "./storage-reclaim"
 import { StorageRetention } from "./storage-retention"
 import { StorageFreeUp } from "./storage-free-up"
-import { bringBackWorktree, saveWorktreeRetention } from "@/state/worktrees"
+import { saveWorktreeRetention } from "@/state/worktrees"
 import type { WorktreeRetentionReport, WorktreeRetentionSettings } from "@mako/host/contracts/thread-worktrees"
 import { localWords } from "@mako/protocol/computer-words"
 import { syncStatus, useSyncStatus } from "@/state/sync-status"
@@ -85,17 +85,6 @@ export function StorageSection() {
       setRetentionFailure(null)
       if (next.settings.days !== retention?.settings.days) settle("What can go wasn't looked at", planStorage)
     }, (reason) => setRetentionFailure(mend("That change wasn't saved", reason, "Try again", () => saveRetention(settings))))
-  }
-  // A saved worktree made again now: its row goes once it's back; one that can't come back says why, with the retry.
-  const bringBack = async (path: string): Promise<void> => {
-    try {
-      const restored = await bringBackWorktree(path)
-      if (restored?.kind === "failed") throw new Error(restored.why)
-      setRetention(await storageReads.worktrees())
-      setRetentionFailure(null)
-    } catch (reason) {
-      setRetentionFailure(mend("That worktree didn't come back", reason, "Try again", () => void bringBack(path)))
-    }
   }
   useEffect(() => {
     let active = true
@@ -222,7 +211,6 @@ export function StorageSection() {
           worktrees={retention}
           worktreeFailure={retentionFailure}
           onWorktrees={saveRetention}
-          onBringBack={bringBack}
           budget={report.budget}
           lowBytes={report.lowBytes}
           onBudget={budget}
