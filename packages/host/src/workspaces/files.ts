@@ -27,7 +27,7 @@ import { NO_TRANSCRIPT_COPY, withheldFile, type FileContents, type FileReadPurpo
 import { WorkspaceGit } from "../git/index.js"
 import { workspaceWrites } from "../base/workspace-writes.js"
 import { FolderIndex, type FolderIndexOptions } from "./file-index.js"
-import { KeptGit, type GitDirWatcher } from "./kept-git.js"
+import { KeptGit, sharedWatches, type GitDirWatcher } from "./kept-git.js"
 import { videoPosters } from "./media-renditions.js"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -455,7 +455,8 @@ export class ConversationFiles {
   constructor(git: Git, previews: ArtifactPreviews, watch?: FolderIndexOptions["watch"], gitDirs?: GitDirWatcher) {
     this.git = git
     this.previews = previews
-    this.watch = watch
+    // A folder's index and its kept Git hear it through one watch.
+    this.watch = watch && sharedWatches(watch)
     this.gitDirs = gitDirs
   }
 

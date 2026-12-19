@@ -15,11 +15,11 @@ const scratch = await realpath(await mkdtemp(join(tmpdir(), "kept-git-")))
 const statuses: string[] = []
 const git = new Git({ trace: run => { if (run.command === "status") statuses.push(run.cwd) } })
 
-type Heard = { changed: (paths: string[]) => void; gone: () => void; dropped: () => void; closed: boolean }
+type Heard = { root: string; changed: (paths: string[]) => void; gone: () => void; dropped: () => void; closed: boolean }
 const watches: Heard[] = []
 const gitDirs: (() => void)[] = []
-const files = new ConversationFiles(git, new ArtifactPreviews(() => []), (_root, changed, gone, dropped) => {
-  const heard: Heard = { changed, gone, dropped, closed: false }
+const files = new ConversationFiles(git, new ArtifactPreviews(() => []), (root, changed, gone, dropped) => {
+  const heard: Heard = { root, changed, gone, dropped, closed: false }
   watches.push(heard)
   return { ready: Promise.resolve(), close: () => { heard.closed = true } }
 }, (_folder, changed) => {
@@ -73,6 +73,16 @@ try {
   gitDirs[0]!()
   assert.deepEqual((await read(one)).status.files.find(file => file.path === "a.txt")?.staged, true)
   assert.equal((await read(one)).runs.length, 0)
+
+  // The Files index of the same folder hears it through the same watch: one per folder, every listener told.
+  const listed = async () => JSON.stringify(await files.index(one).folders([""]))
+  assert.match(await listed(), /a\.txt/)
+  assert.equal(watches.filter(heard => heard.root === one).length, 1, "the index and the kept Git share one watch")
+  await writeFile(join(one, "c.txt"), "c\n")
+  watches[0]!.changed(["c.txt"])
+  for (let i = 0; i < 100 && !(await listed()).includes("c.txt"); i++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.match(await listed(), /c\.txt/, "the index heard the shared watch")
+  assert.ok((await read(one)).status.files.some(file => file.path === "c.txt"), "the kept Git heard it too")
 
   watches[0]!.dropped()
   assert.equal((await read(one)).runs.length, 1, "dropped events make the next read a full one")
