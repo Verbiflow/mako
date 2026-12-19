@@ -3,12 +3,20 @@ import { chmod, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { gunzipSync } from "node:zlib"
+import { spawn } from "node:child_process"
+import { once } from "node:events"
 import { logSegments, openProcessLog, rotationStamp } from "@mako/sessions/process-log"
+
+/** Opens the file named by `HELD_LOG` for reading, sharing reading and writing but not delete, as a backup or virus
+ * scanner may; says so on stdout and holds it until its stdin closes. */
+const HOLD_WITHOUT_DELETE =
+  "$file = [System.IO.File]::Open($env:HELD_LOG, 'Open', 'Read', 'ReadWrite'); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); [void][Console]::In.ReadToEnd(); $file.Close()"
 
 /**
  * A process log is kept by days within a size cap (`docs/tracing.md`): it rotates into `<name>.<UTC stamp>`, which is
  * compressed off the writer's path, and rotations past the days kept or the cap go, oldest first. With one 4 MB backup
- * a Mac kept six hours and a Windows PC three. Runs on macOS, Linux and Windows (host-windows.yml).
+ * a Mac kept six hours and a Windows PC three. Runs on macOS, Linux and Windows; on Windows by hand, after
+ * `npx tsgo -b packages/sessions`.
  */
 
 const dir = await mkdtemp(join(tmpdir(), "mako-log-retention-"))
@@ -103,10 +111,37 @@ try {
     assert.ok(all.indexOf("from an older build") < all.indexOf("first words") && all.indexOf("first words") < all.indexOf("last words"), "read in time order")
   }
 
-  // A rotation the system refuses (on Windows, another program holding the file without sharing delete) loses no line:
-  // they go on into the current file, which rotates once it can. A folder that can't be written to refuses a rename
-  // as a held file does; Windows doesn't keep a folder's mode, so there the refusal is left to host-windows.yml's run.
-  if (process.platform !== "win32" && process.getuid?.() !== 0) {
+  // A rotation the system refuses loses no line: they go on into the current file, which rotates once it can. On
+  // Windows the refusal is the real one, another program holding the file open without sharing delete; elsewhere a
+  // folder that can't be written to refuses a rename as a held file does.
+  if (process.platform === "win32") {
+    const folder = join(dir, "held-open")
+    const path = join(folder, "host.log")
+    const log = openProcessLog(path, { maxBytes: 100 })
+    log.write("info", "held", "first line, long enough to fill the bound")
+    await log.flush()
+    const holder = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", HOLD_WITHOUT_DELETE], {
+      env: { ...process.env, HELD_LOG: path },
+      stdio: ["pipe", "pipe", "inherit"],
+    })
+    const exited = once(holder, "exit")
+    try {
+      const held = await Promise.race([once(holder.stdout, "data").then(() => true), exited.then(() => false)])
+      assert.ok(held, "PowerShell held the file open")
+      log.write("info", "held", "second line, written although the rotation was refused")
+      await log.flush()
+      assert.equal((await logSegments(path)).length, 1, "the held file was not renamed")
+    } finally {
+      holder.stdin.end()
+      await exited
+    }
+    const text = await readFile(path, "utf8")
+    assert.match(text, /first line/)
+    assert.match(text, /second line/, "the line went on into the current file")
+    log.write("info", "held", "third line, once nothing holds the file")
+    await log.flush()
+    assert.equal((await logSegments(path)).filter((segment) => segment.compressed).length, 1, "and it rotates once it can")
+  } else if (process.getuid?.() !== 0) {
     const folder = join(dir, "held")
     const path = join(folder, "host.log")
     const log = openProcessLog(path, { maxBytes: 100 })
