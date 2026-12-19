@@ -17,10 +17,13 @@ for a new Thread still describes where it will start.
 
 While a paired Session's agent works, every batch it streams says its folder may have changed,
 and the window reads the owner's status again (`CloudConversations` `#noteChange`, `changed`).
-That read is a whole `git status` on the owner, a second or more on a large checkout. It
-happens a second after a burst begins and at most once every ten seconds while the agent keeps
-streaming (`CHANGED_FLOOR_MS`). A busy Thread streams without pause, so without the floor a
-window open on it asked its owner once a second.
+It happens a second after a burst begins and then at most once a floor while the agent keeps
+streaming: ten times the last status read took, between three and ten seconds (`changedFloor`).
+A busy Thread streams without pause, so without the floor a window open on it asked its owner
+once a second. A desktop owner keeps a read folder's repositories watched (`KeptGit`,
+`docs/files.md`) and answers in tens of milliseconds, so its Changes follow within about four
+seconds. An owner from before that rescans every repository for each read, half a second or
+more, and a cloud machine's folder is never timed here: both keep ten seconds (`CHANGED_FLOOR_MS`).
 `test-cloud-conversations.ts` streams for a minute and expects six reads.
 
 After a checkout is removed, Mako looks up its remembered root from the session folder

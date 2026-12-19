@@ -459,6 +459,16 @@ const CHANGED_MS = 1_000
  * Thread streams without pause, while each read is a Git status of the whole checkout on its owner.
  */
 const CHANGED_FLOOR_MS = 10_000
+
+/**
+ * The floor for a folder whose last status read took `costMs`: ten times that, between three and ten seconds. A
+ * desktop that keeps the folder's repositories watched (`KeptGit`) answers in tens of milliseconds, so its Changes
+ * follow its agent within about four seconds rather than eleven; an older owner, which rescans every repository for each
+ * read, still answers in half a second or more and keeps the ten-second floor. A folder never read keeps it too.
+ */
+export function changedFloor(costMs: number | undefined): number {
+  return costMs === undefined ? CHANGED_FLOOR_MS : Math.min(CHANGED_FLOOR_MS, Math.max(3_000, Math.round(costMs * 10)))
+}
 /** The sessions this Mac's stores keep changed: what changed in this long is looked at together, one look at a time. */
 const NATIVE_CHANGED_MS = 250
 
@@ -533,7 +543,7 @@ export class CloudConversations {
   /** What each conversation's agent shows on its machine, as live video through its Thread. */
   readonly controlPreviews: CloudControlPreviews
   /** By conversation: when a change was last told, and the next one waiting to be (`CHANGED_MS`, `CHANGED_FLOOR_MS`). */
-  readonly #changes = new Map<string, { told: number; timer?: NodeJS.Timeout }>()
+  readonly #changes = new Map<string, { told: number; timer?: NodeJS.Timeout; costMs?: number }>()
   /**
    * By conversation, the requests whose end was heard, the newest few: a request's later changes (what its turn
    * changed, counted after it) restate its end, which says nothing new.
@@ -3122,7 +3132,14 @@ export class CloudConversations {
             if (active.version === version && active.access === access && active.session === session &&
                 active.client === client && active.passive === passive) return active.result
           }
-          const active = { version, access, session, client, passive, result: read().finally(() => { pending.delete(active) }) }
+          const began = performance.now()
+          const timed = read().then(answer => {
+            // How long the owner took paces how often its agent's work asks again (`changedFloor`).
+            const held = this.#changes.get(conversationId)
+            this.#changes.set(conversationId, { told: held?.told ?? -Infinity, ...held, costMs: performance.now() - began })
+            return answer
+          })
+          const active = { version, access, session, client, passive, result: timed.finally(() => { pending.delete(active) }) }
           pending.add(active)
           return active.result
         }
@@ -3742,12 +3759,13 @@ export class CloudConversations {
     const held = this.#changes.get(conversationId)
     if (!changed || held?.timer) return
     const told = held?.told ?? -Infinity
+    const costMs = held?.costMs
     const timer = setTimeout(() => {
-      this.#changes.set(conversationId, { told: Date.now() })
+      this.#changes.set(conversationId, { told: Date.now(), costMs: this.#changes.get(conversationId)?.costMs })
       changed(conversationId)
-    }, Math.max(CHANGED_MS, told + CHANGED_FLOOR_MS - Date.now()))
+    }, Math.max(CHANGED_MS, told + changedFloor(costMs) - Date.now()))
     timer.unref()
-    this.#changes.set(conversationId, { told, timer })
+    this.#changes.set(conversationId, { told, timer, costMs })
   }
 
   /** Hears the account's list of Threads change, and reads it whole once. */
