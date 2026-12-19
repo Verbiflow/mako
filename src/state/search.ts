@@ -70,16 +70,20 @@ function run(query: string, options: SearchOptions) {
   // Conversations come from the Thread index, every one at any age, by their words; files from the checkout.
   const conversations = options.threads !== false && !options.regex
     ? searchThreadIndex({ query: term, limit: CONVERSATIONS, archived: "include" }) : undefined
-  void Promise.all([getMako().search(term, options), conversations])
+  // The index answers on its own: a checkout that can't be searched still shows the conversations that match.
+  void Promise.all([getMako().search(term, options).catch((cause: Error) => cause), conversations])
     .then(([results, found]) => {
       if (mine !== generation) return
-      const threads = found ? indexedThreadMatches(found.hits) : results.threads
-      searchStore.set({ results: { ...results, threads, total: results.total + (found?.total ?? 0) - results.threads.length }, running: false })
-    })
-    .catch((cause: unknown) => {
-      if (mine !== generation) return
-      console.warn(`Search didn't finish ${JSON.stringify({ error: causeText(cause) })}`)
-      searchStore.set({ running: false, results: undefined, failed: true })
+      if (results instanceof Error && !found?.hits.length) {
+        console.warn(`Search didn't finish ${JSON.stringify({ error: causeText(results) })}`)
+        searchStore.set({ running: false, results: undefined, failed: true })
+        return
+      }
+      const files = results instanceof Error
+        ? { query: term, files: [], threads: [], total: 0, truncated: false, elapsed: Math.round(found?.ms ?? 0) }
+        : results
+      const threads = found ? indexedThreadMatches(found.hits) : files.threads
+      searchStore.set({ results: { ...files, threads, total: files.total + (found?.total ?? 0) - files.threads.length }, running: false })
     })
 }
 
