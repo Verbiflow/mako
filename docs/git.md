@@ -15,14 +15,6 @@ the same folder path. A saved conversation or a failed read cannot supply a curr
 The checkout menu on a paired desk can copy the owner’s path and branch name. The composer
 for a new Thread still describes where it will start.
 
-While a paired Session's agent works, every batch it streams says its folder may have changed,
-and the window reads the owner's status again (`CloudConversations` `#noteChange`, `changed`).
-That read is a whole `git status` on the owner, a second or more on a large checkout. It
-happens a second after a burst begins and at most once every ten seconds while the agent keeps
-streaming (`CHANGED_FLOOR_MS`). A busy Thread streams without pause, so without the floor a
-window open on it asked its owner once a second.
-`test-cloud-conversations.ts` streams for a minute and expects six reads.
-
 After a checkout is removed, Mako looks up its remembered root from the session folder
 upwards. This keeps a nested repository under its own project. Windows drive paths match
 with either separator and regardless of case. Only whole folder names match.
