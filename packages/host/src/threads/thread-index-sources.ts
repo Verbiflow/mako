@@ -32,11 +32,12 @@ export function readLocalThreads(storePath: string, deviceId: string | undefined
       .map((row): ThreadIndexPatch => ({
         thread: row.id, title: row.title, createdAt: row.created_at, parent: row.parent_thread, origin: "local",
       }))
-    const journals = new Map(database.prepare(`SELECT j.conversation_id, m.thread_id FROM journals j
-        JOIN memberships m ON m.session_id = j.session_id`).all()
+    // A merged Thread's sessions are the Thread it went into's.
+    const journals = new Map(database.prepare(`SELECT j.conversation_id, coalesce(t.merged_into, m.thread_id) AS thread_id FROM journals j
+        JOIN memberships m ON m.session_id = j.session_id JOIN threads t ON t.id = m.thread_id`).all()
       .map((row) => JournalRowSchema.parse(row)).map((row) => [row.conversation_id, row.thread_id] as const))
-    const paths = new Map(database.prepare(`SELECT l.path, m.thread_id FROM locators l JOIN memberships m ON m.session_id = l.session_id
-        WHERE ? IS NULL OR l.device_id = ?`).all(deviceId ?? null, deviceId ?? null)
+    const paths = new Map(database.prepare(`SELECT l.path, coalesce(t.merged_into, m.thread_id) AS thread_id FROM locators l
+        JOIN memberships m ON m.session_id = l.session_id JOIN threads t ON t.id = m.thread_id WHERE ? IS NULL OR l.device_id = ?`).all(deviceId ?? null, deviceId ?? null)
       .map((row) => LocatorRowSchema.parse(row)).map((row) => [row.path, row.thread_id] as const))
     return { patches, journals, paths }
   } finally {

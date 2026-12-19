@@ -18,7 +18,7 @@ export type ReaderAsk =
   | { type: "journals"; batch: number; root: string; ids?: string[]; versions: Record<string, string> }
 
 export type ReaderPost =
-  | { type: "local"; patches: ThreadIndexPatch[]; gone: string[]; journals: [string, string][]; paths: [string, string][]; ms: number }
+  | { type: "local"; first: boolean; patches: ThreadIndexPatch[]; gone: string[]; journals: [string, string][]; paths: [string, string][]; ms: number }
   | { type: "local-failed"; error: string }
   | { type: "journals"; batch: number; items: { conversation: string; version: string; excerpt: JournalExcerpt }[] }
   | { type: "journals-done"; batch: number; asked: number; read: number; skipped: number; failed: number; slowest: number; ms: number }
@@ -47,6 +47,7 @@ export function serveReader(post: (message: ReaderPost) => void): (ask: unknown)
       const began = performance.now()
       try {
         const read = readLocalThreads(ask.data.store, ask.data.device)
+        const first = seen.size === 0
         const now = new Set<string>()
         const patches = read.patches.filter((patch) => {
           now.add(patch.thread)
@@ -57,7 +58,7 @@ export function serveReader(post: (message: ReaderPost) => void): (ask: unknown)
         })
         const gone = [...seen.keys()].filter((thread) => !now.has(thread))
         for (const thread of gone) seen.delete(thread)
-        post({ type: "local", patches, gone, journals: [...read.journals], paths: [...read.paths], ms: performance.now() - began })
+        post({ type: "local", first, patches, gone, journals: [...read.journals], paths: [...read.paths], ms: performance.now() - began })
       } catch (error) {
         post({ type: "local-failed", error: errorMessage({ error }) })
       }

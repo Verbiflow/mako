@@ -119,10 +119,16 @@ try {
   const nativePath = "/Users/someone/.claude/projects/p/unplaced.jsonl"
   const nativeRef = { path: nativePath, harness: "claude", nativeId: "unplaced", title: "Rotate the signing keys", cwd: "/Users/someone/other", updatedAt: new Date(now - 90 * DAY).toISOString() } as ThreadRef
   let refs: ThreadRef[] = [nativeRef]
+  const cloudThread = randomUUID()
   const deps = {
     path: indexPath, store: storePath, journals, device: () => deviceId,
     catalogRows: () => refs, catalogRef: (path: string) => refs.find((ref) => ref.path === path),
     archived: () => new Set<string>(), placement: () => undefined,
+    // The account's index, as the cloud history publishes it: another device's Thread, found by its words.
+    cloudSearch: async (text: string) => text === "launcher" ? [{
+      thread: cloudThread, device: randomUUID(), harness: "codex", title: "Bo's launcher", project: "github.com/o/r", created: now - 60 * DAY,
+      activity: now - 50 * DAY, state: "cold" as const, sessions: [], snippet: "the launcher keeps its job object",
+    }] : [],
   }
   let index = new ThreadIndex(deps)
   index.start()
@@ -157,6 +163,11 @@ try {
   const remote = await find("job object")
   assert.equal(remote.hits[0]?.state, "remote", "a remote Thread by what was said in it")
   assert.ok(!(await find("Shadowed")).hits.length, "this device's own row isn't replaced by the account's")
+
+  // The account's index answers behind the local one; what it found is here for the next search.
+  await find("launcher")
+  await until(async () => has(await find("launcher"), cloudThread), "the account's hit")
+  assert.equal((await find("launcher")).hits.find((hit) => hit.thread === cloudThread)?.state, "remote")
 
   // A rename reaches the index at once.
   const renamed = new ThreadStore(storePath, { realPath: (path) => path })

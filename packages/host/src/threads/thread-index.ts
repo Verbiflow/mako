@@ -48,6 +48,8 @@ export interface ThreadIndexDeps {
   placement(conversation: string): string | undefined
   /** The account's list of the person's Sessions, every device's: another device's recent Threads. */
   listed?(): Iterable<ListedSession>
+  /** The account's Thread index searched for `text` (every device's Threads, any age); none where there's no account. */
+  cloudSearch?(text: string): Promise<CloudThreadIndexItem[]>
 }
 
 /** Rows of the catalog compared in one turn of the host's loop: about a millisecond of it. */
@@ -94,6 +96,31 @@ export function listedRow(row: ListedSession): ThreadIndexRemoteRow | undefined 
   }
 }
 
+/**
+ * A row of the account's Thread index as a reader gets it: `ThreadIndexItem` of `@mako/protocol/thread-index`, which
+ * the cloud history's index publishes, named here by the fields read until that module is in this build.
+ */
+export interface CloudThreadIndexItem {
+  thread: string
+  title?: string
+  project?: string
+  harness: string
+  parent?: string
+  created: number
+  activity: number
+  device: string
+  snippet?: string
+}
+
+/** A cloud index row as the index keeps another device's Thread: its words come as the search's snippet. */
+export function cloudRow(item: CloudThreadIndexItem): ThreadIndexRemoteRow {
+  return {
+    thread: item.thread, device: item.device, harness: item.harness, createdAt: item.created, activityAt: item.activity,
+    ...item.title && { title: item.title }, ...item.project && { project: item.project }, ...item.parent && { parent: item.parent },
+    ...item.snippet && { text: item.snippet },
+  }
+}
+
 export class ThreadIndex {
   readonly #deps: ThreadIndexDeps
   #index: StoppableWorker | undefined
@@ -120,6 +147,8 @@ export class ThreadIndex {
   #complete = false
   #stopped = false
   #catalogRunning = false
+  /** Words the account's index was asked lately: one ask each, however many surfaces search them. */
+  readonly #cloudAsked = new Set<string>()
   #catalogAgain = false
 
   constructor(deps: ThreadIndexDeps) {
@@ -252,9 +281,12 @@ export class ThreadIndex {
       this.#paths = new Map(message.paths)
       const patches = message.patches.map((patch) => ({ ...patch, title: masked(patch.title) }))
       await this.#write("threads", patches)
-      if (message.gone.length) {
-        const gone = await this.#ask<number>({ type: "forget", threads: message.gone }).catch(() => 0)
-        hostLog("thread-index", "Threads gone from the Thread store forgotten", { threads: message.gone.length, gone })
+      // The first reading after a start names every Thread: one deleted while no host ran is gone from it.
+      const forget: IndexAsk | undefined = message.first ? { type: "forget-origin", origin: "local", keep: message.patches.map((patch) => patch.thread) }
+        : message.gone.length ? { type: "forget", threads: message.gone } : undefined
+      if (forget) {
+        const gone = await this.#ask<number>(forget).catch(() => 0)
+        if (gone) hostLog("thread-index", "Threads gone from the Thread store forgotten", { gone })
       }
       hostLog("thread-index", "Thread store read", { changed: patches.length, gone: message.gone.length, journals: message.journals.length, ms: Math.round(message.ms) })
       this.#settleLocal()
@@ -472,7 +504,22 @@ export class ThreadIndex {
         hostWarn("thread-index", "a search didn't finish", { error: error.message })
         return empty
       })
+    this.#askCloud(query.query.trim())
     return { ...answer, complete: this.#complete && answer.complete }
+  }
+
+  /**
+   * The account's index asked the same words, behind the local answer, which never waits for it: what it finds of
+   * other devices' Threads goes into this index, so the next keystroke's search has it, and stays.
+   */
+  #askCloud(text: string): void {
+    const cloudSearch = this.#deps.cloudSearch
+    if (!cloudSearch || text.length < 2 || this.#cloudAsked.has(text)) return
+    this.#cloudAsked.add(text)
+    if (this.#cloudAsked.size > 256) this.#cloudAsked.delete(this.#cloudAsked.values().next().value ?? text)
+    void cloudSearch(text)
+      .then((items) => items.length ? this.ingestRemote("cloud", items.map(cloudRow), false) : undefined)
+      .catch((error: Error) => hostWarn("thread-index", "the account's index wasn't searched", { error: error.message }))
   }
 
   async older(query: ThreadIndexOlder): Promise<{ hits: ThreadIndexHit[]; total: number }> {

@@ -39,8 +39,9 @@ export function answer(store: ThreadIndexStore, ask: IndexAsk): unknown {
     })
     case "forget": return store.forget(ask.threads)
     case "forget-origin": {
+      // Only Threads by their IDs: an unplaced session's row (`session:`) is the catalog's to keep or let go.
       const keep = new Set(ask.keep)
-      return store.forget([...store.threadsOf(ask.origin)].filter((thread) => !keep.has(thread)))
+      return store.forget([...store.threadsOf(ask.origin)].filter((thread) => !keep.has(thread) && !thread.includes(":")))
     }
     case "search": return store.search(ask.query)
     case "older": return store.older(ask.query)
