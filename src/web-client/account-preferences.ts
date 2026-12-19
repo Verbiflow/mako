@@ -1,4 +1,4 @@
-import { laterEdit, PREFERENCES_PATH, PreferencesAnswerSchema, PreferencesSchema, preferenceValueProblem, splitPreferenceWrites, type PreferenceEntry, type PreferencesAnswer } from "@mako/protocol/preferences"
+import { laterEdit, PREFERENCES_PATH, PreferencesAnswerSchema, PreferencesSchema, preferenceJsonProblem, splitPreferenceWrites, type PreferenceEntry, type PreferencesAnswer } from "@mako/protocol/preferences"
 import { PREFERENCE_NAMES, readPreference, type PreferenceName, type PreferenceValue, type PreferenceValues } from "@mako/host/contracts/preferences"
 import type { JsonValue } from "@mako/host/contracts/json"
 import { toast } from "sonner"
@@ -58,7 +58,7 @@ export class WebPreferences {
     if (this.#closed) return Promise.resolve()
     // One the account can't keep is refused here, alone, rather than holding back every edit sent with it: never in
     // effect, so the page keeps showing what the account holds, and the person hears why.
-    const reason = value === null ? undefined : preferenceValueProblem(value)
+    const reason = value === null ? undefined : preferenceJsonProblem(JSON.stringify(value))
     if (reason) {
       console.warn(`[mako] a preference edit was refused where it was made ${JSON.stringify({ key: name, reason })}`)
       toast.error("That setting couldn't be saved", { description: reason })

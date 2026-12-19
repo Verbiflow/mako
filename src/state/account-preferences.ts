@@ -32,20 +32,20 @@ const last = new Map<string, string>()
 const told = new Set<string>()
 
 /** What the person sees for a setting they changed that wasn't kept. */
-const LABELS: Partial<Record<PreferenceName, string>> = {
-  keybindings: "Your keyboard shortcuts",
-  appearance: "Your theme",
-  "appearance.saved": "Your saved themes",
-  "models.defaults": "Your model defaults",
-  "rail.apexes": "Your Apex folders",
-  "rail.pins": "Your pinned Threads",
-  "rail.projectPins": "Your pinned projects",
-  "rail.hiddenProjects": "Your hidden projects",
-  "rail.projectSlots": "Your project order",
-}
+const LABELS = new Map<PreferenceName, string>([
+  ["keybindings", "Your keyboard shortcuts"],
+  ["appearance", "Your theme"],
+  ["appearance.saved", "Your saved themes"],
+  ["models.defaults", "Your model defaults"],
+  ["rail.apexes", "Your Apex folders"],
+  ["rail.pins", "Your pinned Threads"],
+  ["rail.projectPins", "Your pinned projects"],
+  ["rail.hiddenProjects", "Your hidden projects"],
+  ["rail.projectSlots", "Your project order"],
+])
 
 function tellRefused(name: PreferenceName, reason: string): void {
-  toast.error(`${LABELS[name] ?? "That setting"} couldn't be saved`, { description: reason })
+  toast.error(`${LABELS.get(name) ?? "That setting"} couldn't be saved`, { description: reason })
 }
 
 /** Refusals the host heard from the account since this window last looked: each said once. */
@@ -102,14 +102,14 @@ export async function loadPreferences(): Promise<void> {
       last.set(name, next)
       // The host announces changes synchronously. A delayed reply can belong to an earlier enrollment.
       const scope = preferenceScope.get()
-      void getMako().setPreference(name, value, scope.localScope).catch((error: unknown) => {
+      void getMako().setPreference(name, value, scope.localScope).catch((error: Error) => {
         // The host refused it (too large to keep, or the account changed), so it never took effect. Unless something
         // newer has been shown since, this window reads again what the host holds, the one owner of what's in effect,
         // and the person hears why.
         console.warn(`a preference wasn't saved ${JSON.stringify({ name, error: hostWords(error) })}`)
         if (scope !== preferenceScope.get() || last.get(name) !== next) return
         tellRefused(name, hostWords(error).replace(/^[\w.]+ wasn't saved: /, "").replace(/\.$/, ""))
-        loadPreferences().catch((reread: unknown) => console.warn(`the preferences weren't read again ${JSON.stringify({ error: hostWords(reread) })}`))
+        loadPreferences().catch((reread: Error) => console.warn(`the preferences weren't read again ${JSON.stringify({ error: hostWords(reread) })}`))
       })
     }
   })

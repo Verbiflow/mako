@@ -50,7 +50,7 @@ export function portableProjectName(remote: string): string | undefined {
     path = url.pathname
   }
   host = host.toLowerCase().replace(/^\[|\]$/g, "")
-  if (!host || host === "localhost" || host.endsWith(".localhost") || /^127\./.test(host) || host === "::1" || host === "0.0.0.0") return undefined
+  if (!host || host === "localhost" || host.endsWith(".localhost") || host.startsWith("127.") || host === "::1" || host === "0.0.0.0") return undefined
   const parts = path.replace(/\.git\/?$/i, "").split("/").filter(Boolean)
   if (!parts.length || parts.some((part) => part === "." || part === "..")) return undefined
   return `${host}/${parts.join("/")}`.toLowerCase()

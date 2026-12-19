@@ -12,7 +12,7 @@ import { HostMethods } from "@mako/host/transport/methods"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import { declarePreferenceMethods, PreferenceRefused, PreferenceStore } from "@mako/host/harnesses/preferences"
 import { declareFinDefaultMethods, FinDefaultsStore } from "@mako/host/harnesses/fin-defaults"
-import { readPreference, type AccountPreferences, type PreferenceValues } from "@mako/host/contracts/preferences"
+import { readPreference, type AccountPreferences, type PreferenceSnapshot, type PreferenceValues } from "@mako/host/contracts/preferences"
 import { CLOUD_SPEND_DEFAULT_CENTS, CLOUD_SPEND_MAX_CENTS } from "@mako/host/contracts/fin-tuning"
 import type { JsonValue } from "@mako/host/contracts/json"
 
@@ -700,7 +700,7 @@ function refusingEach(cloud: ReturnType<typeof account>, refuse: Record<string, 
 }
 
 /** Every line the store logged, as it logged it. */
-function logged(root: string, cloud: ReturnType<typeof account>, announced: PreferenceValues[] = []) {
+function logged(root: string, cloud: ReturnType<typeof account>, announced: PreferenceSnapshot[] = []) {
   const lines: { message: string; fields: Record<string, string | number | boolean> }[] = []
   const host = new PreferenceStore({ file: join(root, "preferences.json"), account: cloud.end, announce: (values) => announced.push(values), log: (message, fields = {}) => lines.push({ message, fields }) })
   return { host, lines }
@@ -752,7 +752,7 @@ test("an oversized edit an older build left unsent is refused by itself, so an a
 test("the account refuses one edit by name: it's dropped and said, the others are kept, and the log names each outcome", async () => {
   const cloud = account()
   refusingEach(cloud, { "fins.ceiling": "The account keeps at most 64 preferences" })
-  const announced: PreferenceValues[] = []
+  const announced: PreferenceSnapshot[] = []
   const { host, lines } = logged(scratch(), cloud, announced)
   await host.sync()
   await host.set("theme", "light")
@@ -762,7 +762,7 @@ test("the account refuses one edit by name: it's dropped and said, the others ar
   const refused = announced.at(-1)?.refused
   assert.deepEqual(refused?.map(({ name, reason }) => [name, reason]), [["fins.ceiling", "The account keeps at most 64 preferences"]])
   const sent = lines.filter((line) => line.fields.outcome === "sent")
-  assert.ok(sent.every((line) => typeof line.fields.correlationId === "string" && typeof line.fields.keys === "string"))
+  assert.ok(sent.every((line) => /^[0-9a-f-]{36}$/.test(String(line.fields.correlationId)) && String(line.fields.keys ?? "") !== ""))
   const refusal = lines.find((line) => line.fields.outcome === "refused")
   assert.equal(refusal?.fields.correlationId, sent.at(-1)?.fields.correlationId, "the refusal names the request it answered")
   assert.equal(refusal?.fields.op, refused?.[0]?.op, "and the edit, as the window that made it knows it")
@@ -846,10 +846,11 @@ test("the original shared preferences file is carried into the account's own, th
   assert.equal(existsSync(legacy), true)
 })
 
+/** `PreferencesAnswerSchema` as builds before `rejected` declared it. */
+const AnswerBeforeRejectedSchema = z.object({ preferences: PreferencesSchema, revision: z.number().int().nonnegative() })
+
 test("an answer naming refused edits is read by a build from before the field, which keeps the rest", () => {
-  // `PreferencesAnswerSchema` as builds before `rejected` declared it.
-  const before = z.object({ preferences: PreferencesSchema, revision: z.number().int().nonnegative() })
   const answer = { preferences: { theme: { value: "light", at: 5, op: "a" } }, revision: 3, rejected: { keybindings: "It's 17 KB, and one setting holds at most 16 KB" } }
-  assert.deepEqual(before.parse(answer), { preferences: answer.preferences, revision: 3 }, "the field is dropped unread")
+  assert.deepEqual(AnswerBeforeRejectedSchema.parse(answer), { preferences: answer.preferences, revision: 3 }, "the field is dropped unread")
   assert.deepEqual(PreferencesAnswerSchema.parse(answer).rejected, answer.rejected)
 })

@@ -31,7 +31,9 @@ Object.assign(globalThis, {
 })
 
 async function openWindow(name: string) {
-  const window = { listeners: [] as ((event: StorageEventLike) => void)[], held: [] as StorageEventLike[], hold: false }
+  const listeners: ((event: StorageEventLike) => void)[] = []
+  const held: StorageEventLike[] = []
+  const window = { listeners, held, hold: false }
   windows.push(window)
   Object.assign(globalThis, {
     window: {

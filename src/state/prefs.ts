@@ -697,7 +697,7 @@ const NOT_KEPT = new Set<keyof Prefs>(["railProjectSlots", "railHiddenProjects",
 const notThisRecords = (key: keyof Prefs) => NOT_KEPT.has(key) || (desktop && (key in accountDefaults || key in localPaths(defaults)))
 /** Every field `parsePrefs` reads, the optional ones too, so a new one is kept without being listed here. */
 const KEPT = fieldsOf(parsePrefs({}) ?? defaults).filter((key) => !notThisRecords(key))
-const said = (value: unknown) => JSON.stringify(value) ?? "undefined"
+const said = (value: Prefs[keyof Prefs]) => JSON.stringify(value) ?? "undefined"
 /** Each kept field as this window last read it from the record or wrote it there. */
 const known = new Map<keyof Prefs, string>(KEPT.map((key) => [key, said(initial[key])]))
 const MIGRATED = { railScopeMigrated: true, railOrganiseMigrated: true, openCodeProviderDefaultMigrated: true, harnessDefaultsReset: true }

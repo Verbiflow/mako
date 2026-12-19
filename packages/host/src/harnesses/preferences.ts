@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { z } from "zod"
-import { laterEdit, preferenceValueProblem, PreferencesSchema, splitPreferenceWrites, type PreferenceEntry, type PreferenceRejections, type Preferences } from "@mako/protocol/preferences"
+import { laterEdit, preferenceJsonProblem, PreferencesSchema, splitPreferenceWrites, type PreferenceEntry, type PreferenceRejections, type Preferences } from "@mako/protocol/preferences"
 import { publishFileSync } from "../base/published-files.js"
 import { isPreferenceName, PREFERENCE_NAMES, readPreference, type AccountPreferences, type PreferenceRefusal, type PreferencesAccount, type PreferenceName, type PreferenceValue, type PreferenceSnapshot, type PreferenceValues } from "../contracts/preferences.js"
 import type { JsonValue } from "../contracts/json.js"
@@ -24,6 +24,9 @@ export interface PreferenceDeps {
    */
   log?(message: string, fields?: Record<string, string | number | boolean>): void
 }
+
+/** Each sent or kept edit's ID by name, where it carries one, so a refusal can say which edit it was. */
+const EditIdsSchema = z.lazy(() => z.record(z.string(), z.object({ op: z.string().min(1) }).transform((entry) => entry.op.slice(0, 64)).optional().catch(undefined)))
 
 /** The person's edit was refused where it was made (too large for the account to keep), with why. */
 export class PreferenceRefused extends Error {
@@ -147,7 +150,7 @@ export class PreferenceStore {
       const dead = Object.keys(writes).filter((key) => !(key in unsent))
       if (dead.length) this.#deps.log?.("preference edits the account already holds a later one of were dropped", { keys: dead.join(","), file: legacy ? "original" : "own" })
       this.#stored = { held: saved.held, unsent, offered: saved.offered, revision: saved.revision }
-      if (Object.keys(rejected).length) this.#refuse(rejected, saved.unsent)
+      if (Object.keys(rejected).length) this.#refuse(rejected, EditIdsSchema.parse(saved.unsent))
       if (legacy && owner) this.#legacyCarried = true
     } catch {
       this.#deps.log?.("the preferences kept here couldn't be read")
@@ -222,7 +225,7 @@ export class PreferenceStore {
    * an edit made after seeing a value always wins over it, whatever this device's clock says. Sent in the background.
    */
   change<Name extends PreferenceName>(name: Name, value: PreferenceValue<Name> | null): void {
-    const reason = value === null ? undefined : preferenceValueProblem(value)
+    const reason = value === null ? undefined : preferenceJsonProblem(JSON.stringify(value))
     if (reason) {
       this.#deps.log?.("a preference edit was refused where it was made", { key: name, outcome: "refused", reason })
       throw new PreferenceRefused(name, reason)
@@ -269,7 +272,7 @@ export class PreferenceStore {
     let edited = false
     for (const name of names) {
       const value = offers[name]
-      const reason = value === undefined ? undefined : preferenceValueProblem(value)
+      const reason = value === undefined ? undefined : preferenceJsonProblem(JSON.stringify(value))
       if (reason) this.#deps.log?.("a preference this device kept before was too large to offer", { key: name, outcome: "refused", reason })
       const entry = value === undefined || reason ? undefined : this.#later(name, value, at)
       if (!entry) continue
@@ -371,7 +374,7 @@ export class PreferenceStore {
       return
     }
     if (answer.rejected && Object.keys(answer.rejected).length) {
-      this.#refuse(answer.rejected, unsent, correlationId)
+      this.#refuse(answer.rejected, EditIdsSchema.parse(unsent), correlationId)
       this.#write({ ...this.#stored, unsent: Object.fromEntries(Object.entries(this.#read().unsent).filter(([key, entry]) => !sameEntry(entry, unsent[key]) || !answer.rejected?.[key])) })
     }
     this.heard(answer, true, correlationId)
@@ -383,10 +386,9 @@ export class PreferenceStore {
    * (one too large for the account, which an older build queued): each logged by name and edit with why, and said to every
    * window once. The caller drops them from what's unsent, so the rest keep going.
    */
-  #refuse(rejected: PreferenceRejections, sent: Record<string, unknown>, correlationId?: string): void {
+  #refuse(rejected: PreferenceRejections, ops: Readonly<Record<string, string | undefined>>, correlationId?: string): void {
     for (const [key, reason] of Object.entries(rejected)) {
-      const entry = sent[key]
-      const op = typeof entry === "object" && entry !== null && "op" in entry && typeof entry.op === "string" ? entry.op.slice(0, 64) : undefined
+      const op = ops[key]
       this.#deps.log?.("a preference edit was refused", { key: key.slice(0, 64), reason, outcome: "refused", ...(correlationId ? { correlationId } : { file: "own" }), ...(op && { op }) })
       if (isPreferenceName(key) && op) this.#refused = [...this.#refused, { name: key, reason, op }].slice(-REFUSALS_KEPT)
     }

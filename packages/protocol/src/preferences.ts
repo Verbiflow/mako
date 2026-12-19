@@ -21,24 +21,22 @@ export type PreferenceKey = z.infer<typeof PreferenceKeySchema>
 export const PREFERENCES_MAX = 64
 export const PREFERENCE_VALUE_BYTES = 16 * 1024
 
-/** How many bytes `value` takes as the account keeps it: its JSON, UTF-8. */
-export function preferenceValueBytes(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value) ?? "").byteLength
-}
-
 /**
- * Why the account wouldn't keep `value` for one preference, in words a person reads, or undefined when it would. Asked
+ * Why the account wouldn't keep a value whose JSON is `json`, in words a person reads, or undefined when it would. Asked
  * where the edit is made, so an oversized value is refused there and never waits to be sent with the rest.
  */
-export function preferenceValueProblem(value: unknown): string | undefined {
-  const bytes = preferenceValueBytes(value)
+export function preferenceJsonProblem(json: string): string | undefined {
+  const bytes = new TextEncoder().encode(json).byteLength
   if (bytes <= PREFERENCE_VALUE_BYTES) return undefined
   return `It's ${kilobytes(bytes)} KB, and one setting holds at most ${kilobytes(PREFERENCE_VALUE_BYTES)} KB`
 }
 
 const kilobytes = (bytes: number) => Math.ceil((bytes / 1024) * 10) / 10
 
-const BoundedJsonSchema = z.json().refine((value) => preferenceValueProblem(value) === undefined, `A preference's value is at most ${PREFERENCE_VALUE_BYTES} bytes of JSON`)
+const BoundedJsonSchema = z.json().check((ctx) => {
+  const problem = preferenceJsonProblem(JSON.stringify(ctx.value))
+  if (problem) ctx.issues.push({ code: "custom", message: problem, input: ctx.value })
+})
 
 /** One preference as the account keeps it: its value, when it was edited, and the edit. */
 export const PreferenceEntrySchema = z.lazy(() => z.object({
@@ -81,8 +79,8 @@ export const PreferencesAnswerSchema = z.lazy(() => z.object({
 export type PreferencesAnswer = z.infer<typeof PreferencesAnswerSchema>
 
 /** Refused edits by name, with why; a name the account can't keep is cut to its first 64 characters. */
-export const PreferenceRejectionsSchema = z.record(z.string().max(64), z.string().max(200))
-  .refine((rejected) => Object.keys(rejected).length <= PREFERENCES_MAX, `At most ${PREFERENCES_MAX} refused edits`)
+export const PreferenceRejectionsSchema = z.lazy(() => z.record(z.string().max(64), z.string().max(200))
+  .refine((rejected) => Object.keys(rejected).length <= PREFERENCES_MAX, `At most ${PREFERENCES_MAX} refused edits`))
 export type PreferenceRejections = z.infer<typeof PreferenceRejectionsSchema>
 
 /** `PATCH /v1/preferences`: each edit named is kept where it's newer than the account's, the rest left as they are. */
@@ -90,9 +88,9 @@ export const PreferenceWritesSchema = z.lazy(() => z.object({ preferences: Prefe
 export type PreferenceWrites = z.infer<typeof PreferenceWritesSchema>
 
 /** A `PATCH` body as it arrives: each edit read on its own (`splitPreferenceWrites`), so one bad edit refuses only itself. */
-export const PreferenceWritesBodySchema = z.object({
+export const PreferenceWritesBodySchema = z.lazy(() => z.object({
   preferences: z.record(z.string(), z.unknown()).refine((preferences) => Object.keys(preferences).length <= PREFERENCES_MAX, `At most ${PREFERENCES_MAX} preferences`),
-}).strict()
+}).strict())
 
 /** The edits of a `PATCH` the account can keep, and the rest refused by name with why. */
 export interface SplitPreferenceWrites {
@@ -115,7 +113,7 @@ export function splitPreferenceWrites(body: z.infer<typeof PreferenceWritesBodyS
     }
     const parsed = PreferenceEntrySchema.safeParse(entry)
     if (parsed.success) writes[key] = parsed.data
-    else rejected[key] = entryProblem(entry)
+    else rejected[key] = valueProblem(parsed.error) ?? "It isn't a value, an edit time and an edit ID"
   }
   return { writes, rejected }
 }
@@ -141,10 +139,9 @@ export function withinPreferenceRoom(held: Preferences, writes: Preferences): Sp
   return { writes: kept, rejected }
 }
 
-/** Why `entry` isn't one the account keeps, in a person's words. */
-function entryProblem(entry: unknown): string {
-  const value = typeof entry === "object" && entry !== null && "value" in entry ? entry.value : undefined
-  return preferenceValueProblem(value) ?? "It isn't a value, an edit time and an edit ID"
+/** What was wrong with an entry's value, when that's why it was refused: its size, said as `BoundedJsonSchema` says it. */
+function valueProblem(error: z.ZodError): string | undefined {
+  return error.issues.find((issue) => issue.code === "custom" && issue.path[0] === "value")?.message
 }
 
 /**
