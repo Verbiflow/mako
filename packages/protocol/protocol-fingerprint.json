@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 42
     },
-    "sha256": "e0896599ea44eadad73914fbe1e91c773d35a69d93dbb081e14c01339f921316",
+    "sha256": "5128730c45a32080f7672a95d1d799bd67b4bd25f53abceab3b81a7a00567b08",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -527,6 +527,7 @@
       "device-trust:TRUST_KEYS_MOST": "51e8ea280b44e169",
       "device-trust:TrustPostAnswerSchema": "164d180ff0f744f7",
       "device-trust:TrustSig": "b154f6e569529f00",
+      "digest-line:DIGEST_LINE_CHARS": "ddfe0e8d462af661",
       "direct-routes:DIRECT_FRAME_BYTES": "3ac5cd0af3b3c3af",
       "direct-routes:DIRECT_PROBE_MS": "5a0b83e19c5750ee",
       "direct-routes:DIRECT_RELEARN_MS": "a3c25177bb8fb18a",
