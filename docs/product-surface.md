@@ -591,6 +591,17 @@ own project. A folder with no identity (no remote, one only this device reaches,
 than twelve repositories) is grouped by its path, as before. Older Cloud copies and the account's Thread index ask
 by the same identity (`projectKeyOf`), for projects on GitHub.
 
+A heading with no folder of this device's says its identity's name (`projectIdentityName`: `tools` for
+`github.com/acme/tools`), never the other device's folder, which can be a worktree named for its branch. A project
+folder's identity names only its first repository, so its heading keeps the folder's own name.
+
+A heading's "Older Cloud copies" are its project's, from any folder of it (a worktree or clone since removed too), not
+only from the heading's own folder. A project with only Cloud copies of this device's older Threads (its folders here
+gone, or none of its Threads listed) gets a heading of its own, marked "Cloud copies", with no folder to start a
+Thread in (`CloudProject`, the `projects` request of `mako:cloud-history`, `withCloudProjects`). Its newest copy is
+older than anything listed, so it rests behind "N more folders" with the other cold projects. One only another
+device's rows head offers its Cloud copies there rather than getting a second heading.
+
 A Windows harness can report its folder in the extended spelling (`\\?\C:\…`). The rail and the listing look its
 worktree up in the plain spelling Mako records worktrees in, so the Thread files under its project, not under the
 worktree's folder name.

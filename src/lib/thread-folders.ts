@@ -4,6 +4,8 @@ import { workspaceName } from "@/lib/format"
 import type { ThreadRef } from "@/lib/types"
 import { drivePath, projectFolder, projectPathKey, worktreePathKey } from "@mako/host/contracts/worktree-paths"
 import { nativeStartedAt, workedAt } from "@mako/host/contracts/worked-at"
+import type { CloudProject } from "@mako/host/contracts/cloud-history"
+import type { ProjectIdentity } from "@mako/host/contracts/project-identity"
 import type { RailSortBy } from "@/state/prefs"
 import type { AcpPresence, SessionOwner } from "@/state/acp-presence"
 
@@ -36,6 +38,8 @@ export interface ThreadFolder {
   cwd: string | null
   /** Listed only by other devices. Its folder is not a local checkout. */
   remote?: string
+  /** The `CloudProject` whose Cloud copies it offers: a project the rail has no folder of this device's for. */
+  cloud?: string
   rows: ProjectRow[]
   current: boolean
   pinned: boolean
@@ -50,6 +54,36 @@ export interface ThreadFolder {
   failed: number
   unread: number
   active: number
+}
+
+/** What a heading made for Cloud copies alone says beside its name. */
+export const CLOUD_COPIES = "Cloud copies"
+
+/**
+ * The rail with the projects that have only Cloud copies of this device's older Threads (`CloudProject`): one another
+ * device's rows head already offers them there; each other gets a heading of its own, after the rest, since its newest
+ * copy is older than anything listed. Never folded into a heading of another project, never dropped.
+ */
+export function withCloudProjects(folders: readonly ThreadFolder[], projects: readonly CloudProject[], identities: ReadonlyMap<string, ProjectIdentity>): ThreadFolder[] {
+  if (!projects.length) return [...folders]
+  const byProject = new Map(projects.flatMap((project) => project.project ? [[project.project, project.id] as const] : []))
+  const offered = new Set<string>()
+  const shown = folders.map((folder) => {
+    const identity = folder.remote && folder.cwd ? identities.get(folder.cwd) : undefined
+    const cloud = identity && byProject.get(identity)
+    if (!cloud) return folder
+    offered.add(cloud)
+    return { ...folder, cloud }
+  })
+  for (const project of projects) {
+    if (offered.has(project.id)) continue
+    const at = new Date(project.activity).toISOString()
+    shown.push({
+      key: `cloud:${project.id}`, name: project.name, cwd: null, remote: CLOUD_COPIES, cloud: project.id, rows: [],
+      current: false, pinned: false, pinRank: -1, latest: at, order: at, priority: 0, running: 0, needsInput: 0, failed: 0, unread: 0, active: 0,
+    })
+  }
+  return shown
 }
 
 /** Whether something in the folder is working, waiting on you, or unread. */
@@ -141,6 +175,8 @@ export type FolderMap = ((path: string) => string | undefined) & {
    * a project folder of several. Display only, as `linked` is.
    */
   same?: ReadonlyMap<string, string>
+  /** Heading folder key → what the heading says, for a project with no folder of this device's (`project-names.ts`). */
+  names?: ReadonlyMap<string, string>
 }
 
 const NO_FOLDERS: FolderMap = () => undefined
@@ -606,7 +642,7 @@ export function groupThreadFolders({
     }
     return {
       key: key || "~",
-      name: !key ? "Other sessions" : isHomePath(key) ? "Home" : looksLikePersonalRuns(key) ? "Automations" : workspaceName(key),
+      name: !key ? "Other sessions" : folderMap.names?.get(key) ?? (isHomePath(key) ? "Home" : looksLikePersonalRuns(key) ? "Automations" : workspaceName(key)),
       cwd: key || null,
       ...(remote && { remote }),
       rows: rows.map(({ row }) => row),

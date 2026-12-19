@@ -6,7 +6,7 @@ import { test } from "node:test"
 import { projectKey } from "@mako/protocol/account-rules"
 import { ReportedSessionSchema, rowsForLink, type ReportedSession } from "@mako/protocol/thread-listing"
 import { PROJECT_IDENTITY_VERSION } from "@mako/protocol"
-import { isProjectFolderIdentity, portableProjectName, projectFolderIdentity, projectKeyOf, repositoryIdentity } from "@mako/host/contracts/project-identity"
+import { isProjectFolderIdentity, portableProjectName, projectFolderIdentity, projectIdentityName, projectKeyOf, repositoryIdentity } from "@mako/host/contracts/project-identity"
 import { ProjectIdentities } from "@mako/host/conversations/project-identities"
 import type { ThreadRef } from "../src/lib/types"
 import type { AcpPresence } from "../src/state/acp-presence"
@@ -29,7 +29,7 @@ Object.assign(globalThis, {
     mako: { projectIdentities: async (folders: string[]) => Object.fromEntries(folders.map((folder) => [folder, identities.get(folder) ?? null])) },
   },
 })
-const { groupThreadFolders, threadFolderKey } = await import("../src/lib/thread-folders")
+const { CLOUD_COPIES, groupThreadFolders, orderThreadFolders, threadFolderKey, withCloudProjects } = await import("../src/lib/thread-folders")
 const { learnProjectNames, projectNamesStore } = await import("../src/state/project-names")
 
 test("every spelling of a repository's remote is one project, and a remote only this device reaches is none", () => {
@@ -166,4 +166,38 @@ test("the rail lists each project once: its checkouts here and there, its worktr
   assert.ok(focused.find((folder) => folder.name === "shop")?.current)
   assert.equal(folders.find((folder) => folder.name === "tools")?.remote, "Studio PC", "one only another device has stays that device's")
   assert.ok(tokens.has(shop) && tokens.has(platform) && !tokens.has(home), "the account keeps a project's pin by its identity; Home has none")
+})
+
+test("a heading of another device's worktree says its project's name, and a project with only Cloud copies gets a heading of its own", async () => {
+  assert.equal(projectIdentityName("github.com/acme/tools"), "tools")
+  assert.equal(projectIdentityName("github.com/acme/mono/web"), "web", "a project inside a repository is its folder's")
+  assert.equal(projectIdentityName("github.com/acme/mako/.."), undefined, "a project folder keeps its own folder's name")
+  const shop = "/Users/someone/shop"
+  identities.set(shop, "github.com/acme/shop")
+  const refs: ThreadRef[] = [{ harness: "codex", nativeId: "main", path: "/p/main.jsonl", title: "main", cwd: shop, updatedAt: "2026-12-18T09:00:00.000Z" }]
+  // Studio PC's Thread runs in a worktree Mako made there, its folder named for the branch.
+  const worktree = "C:\\Users\\someone\\.mako\\worktrees\\tools-9f8e\\fix-login"
+  const live: AcpPresence[] = [{ key: "there", harness: "claude", cwd: worktree, workspace: worktree, projectIdentity: "github.com/acme/tools", elsewhere: "Studio PC", status: "ready", createdAt: Date.UTC(2026, 11, 18, 8) }]
+  const filed = () => undefined
+  learnProjectNames(new Set(refs.map((each) => threadFolderKey(each, filed))), new Map(live.map((each) => [threadFolderKey(each, filed), each.projectIdentity!])))
+  for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0))
+  const { same, names, identities: headings } = projectNamesStore.get()
+  const folders = groupThreadFolders({ refs, live, pinnedThreads: [], pinnedFolders: [], sortBy: "recent", folderMap: Object.assign((): undefined => undefined, { same, names }) })
+  assert.deepEqual(folders.map((folder) => folder.name).sort(), ["shop", "tools"], "never the branch's folder, fix-login")
+
+  // This device's older Threads of Tools, of Docs (cloned here once, gone since) and of a scratch folder are only Cloud copies.
+  const day = (n: number) => Date.UTC(2026, 10, n)
+  const cloud = [
+    { id: "project:github.com/acme/tools", name: "tools", project: "github.com/acme/tools", activity: day(20) },
+    { id: "project:github.com/acme/docs", name: "docs", project: "github.com/acme/docs", activity: day(10) },
+    { id: "folder:5f2c", name: "scratch", activity: day(1) },
+  ]
+  const shown = orderThreadFolders(withCloudProjects(folders, cloud, headings), {}, "recent")
+  assert.deepEqual(shown.map((folder) => [folder.name, folder.remote ?? "here", folder.cloud ?? null]), [
+    ["shop", "here", null],
+    ["tools", "Studio PC", "project:github.com/acme/tools"],
+    ["docs", CLOUD_COPIES, "project:github.com/acme/docs"],
+    ["scratch", CLOUD_COPIES, "folder:5f2c"],
+  ], "Tools' heading offers its Cloud copies; Docs and the scratch folder get headings of their own, after the rest")
+  assert.deepEqual(shown.filter((folder) => folder.cloud && !folder.rows.length).map((folder) => folder.cwd), [null, null], "a Cloud copies heading has no folder to start a Thread in")
 })

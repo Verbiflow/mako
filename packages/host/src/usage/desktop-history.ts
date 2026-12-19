@@ -5,7 +5,8 @@ import type { ListedSession } from "@mako/protocol/thread-listing"
 import { GATEWAY_CLIENT, hostClient, hostSocketCall } from "../base/host-client.js"
 import type { MethodTable } from "../base/methods.js"
 import { maskWritten } from "../base/written-mask.js"
-import { historyMatch, type CloudHistoryAnswer, type CloudHistoryRequest, type HistoryLine, type HistoryRow, type LocalHistoryTarget } from "../contracts/cloud-history.js"
+import { historyMatch, type CloudHistoryAnswer, type CloudHistoryRequest, type CloudProject, type HistoryLine, type HistoryRow, type LocalHistoryTarget } from "../contracts/cloud-history.js"
+import { projectIdentityName } from "../contracts/project-identity.js"
 import type { ArchiveSlice } from "./archive-reader.js"
 import type { AccountListNotice, CloudAccount } from "./cloud-account-methods.js"
 import { SYNC_WINDOW_MS } from "../contracts/sync-window.js"
@@ -57,6 +58,27 @@ function displayLines(page: ArchiveSlice) {
     if (line.type === "text" || line.type === "user") lines.push({ type: line.type, text: maskWritten(line.text) })
   }
   return lines
+}
+
+/** The most of the rail's folders a `projects` request reads the projects of. */
+const RAIL_FOLDERS = 500
+
+/** The project a saved Session is a Cloud copy of, as a rail heading names it (`CloudProject.id`). */
+function cloudProjectId(record: HistoryRecord): string | undefined {
+  return record.item.project ? `project:${record.item.project}` : record.folder ? `folder:${record.folder}` : undefined
+}
+
+/**
+ * Whether `chain` (a saved Session, then the Threads that started it) belongs where a rail asks: every one in the same
+ * folder, its root's folder `folder` or of its `project` (a worktree or clone of it here since gone), or of the
+ * `cloud` project the rail has no folder for. Asked by neither, any.
+ */
+function asked(chain: readonly HistoryRecord[], folder: string | undefined, project: string | undefined, cloud: string | undefined): boolean {
+  const root = chain.at(-1)
+  if (folder === undefined && cloud === undefined) return true
+  if (!root || chain.some(entry => entry.folder && entry.folder !== root.folder)) return false
+  if (cloud !== undefined) return cloudProjectId(root) === cloud
+  return root.folder === folder || (!!project && root.item.project === project)
 }
 
 const changed = { kind: "changed" } as const
@@ -214,11 +236,38 @@ export class DesktopHistory {
     const { enrollment, cloud, reader, scope, valid, listed, devices, readArchive, archivePage } = context
     const { index, access } = this.#sources
     const eligible = (item: ArchiveItem) => item.device !== reader || !access || !!access()(item)
+    if (request.kind === "projects") {
+      const state = cloud.sessionAccount?.().state
+      if (!index || !access || state?.status !== "signed-in") return unavailable
+      const shown = new Set<string>()
+      for (const folder of request.folders.slice(0, RAIL_FOLDERS)) {
+        shown.add(`folder:${historyKey(folder)}`)
+        const project = await this.#sources.project(folder)
+        if (project) shown.add(`project:${project}`)
+      }
+      const saved = await index.read(enrollment)
+      if (!valid()) return changed
+      const recent = listed()
+      const visible = access()
+      const cutoff = Date.now() - SYNC_WINDOW_MS
+      const found = new Map<string, CloudProject>()
+      for (const record of saved?.rows ?? []) {
+        const { item } = record
+        const id = cloudProjectId(record)
+        if (!id || item.parent || item.activity >= cutoff || shown.has(id) || (record.folder && shown.has(`folder:${record.folder}`))) continue
+        const live = recent.get(item.session)
+        if ((live && !matches({ ...item, device: reader }, live)) || !visible(item)) continue
+        const held = found.get(id)
+        if (held) held.activity = Math.max(held.activity, item.activity)
+        else found.set(id, { id, name: (item.project && projectIdentityName(item.project)) || record.name || "Saved project", ...item.project && { project: item.project }, activity: item.activity })
+      }
+      return { kind: "projects", projects: [...found.values()].sort((a, b) => b.activity - a.activity) }
+    }
     if (request.kind === "find") {
-      const { folder, surface, after } = request
+      const { folder, cloud: cloudProject, surface, after } = request
       const term = request.term.trim().toLowerCase()
       const state = cloud.sessionAccount?.().state
-      if (!index || !access || state?.status !== "signed-in" || (surface === "rail" && !folder)) return unavailable
+      if (!index || !access || state?.status !== "signed-in" || (surface === "rail" && !folder && !cloudProject)) return unavailable
       const groups = this.#results.get(client) ?? new Map<Find["surface"], Results>()
       this.#results.set(client, groups)
       const result: Results = {
@@ -227,11 +276,12 @@ export class DesktopHistory {
         entries: new Map(), folder,
       }
       groups.set(surface, result)
+      const project = folder ? await this.#sources.project(folder) : undefined
       const saved = await index.read(enrollment)
       if (!result.current()) return changed
       const rows: HistoryRow[] = []
       const owner = state.device.name
-      const key = folder && historyKey(folder)
+      const key = folder ? historyKey(folder) : undefined
       const recent = listed()
       const visible = access()
       const limit = surface === "history" ? 20 : 5
@@ -247,7 +297,7 @@ export class DesktopHistory {
         if (term && ![title, record.name, item.project, owner, item.harness, item.session, new Date(item.activity).toISOString().slice(0, 10)]
           .some(value => value?.toLowerCase().includes(term))) continue
         const chain = historyChain(saved, record)
-        if (!chain || (key && (chain.at(-1)?.folder !== key || chain.some(entry => entry.folder && entry.folder !== key)))) continue
+        if (!chain || !asked(chain, key, project, cloudProject)) continue
         if (!chain.every(({ item }) => {
           const live = recent.get(item.session)
           return (!live || matches({ ...item, device: reader }, live)) && visible(item)

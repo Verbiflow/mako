@@ -34,7 +34,7 @@ const recent = ListedSessionSchema.parse({
   title: "Matching title", runsOn: { kind: "device", deviceId: device }, state: "idle", createdAt: time, activityAt: time, listedAt: time,
 })
 
-function desk(index?: HistoryIndex) {
+function desk(index?: HistoryIndex, projectOf?: (cwd: string) => Promise<string | undefined>) {
   const calls: ArchiveQuery[] = []
   const active = {
     denied: new Set<string>(), folder, enrollment: randomUUID(), revision: 1, rows: [recent], items: [root, other, child],
@@ -82,7 +82,7 @@ function desk(index?: HistoryIndex) {
         sessionId: item.session, threadId: item.thread, nativeId: item.nativeId, archived: true, cold: true } } :
       { kind: "journal", conversation: item.conversation, nativeId: item.nativeId }),
     cloud: () => cloud, folder: () => active.folder, listed: () => active.rows,
-    project: async cwd => { active.lookups++; assert.equal(cwd, folder); return project },
+    project: projectOf ?? (async cwd => { active.lookups++; assert.equal(cwd, folder); return project }),
   })
   const ask = (request: CloudHistoryRequest, client = "first") => withHostClient(client, () => host.request(request))
   const list = async () => {
@@ -272,7 +272,7 @@ test("saved names survive restart and page locally past 20 rows without retainin
   assert.ok(!JSON.stringify(saved).includes(labels[40]!.nativeId))
   const projectOnly = await ask({ ...search, surface: "rail", folder })
   assert.equal(projectOnly.kind, "list")
-  assert.deepEqual(projectOnly.rows.map(row => row.session), labels.slice(41, 44).map(row => row.session))
+  assert.deepEqual(projectOnly.rows.map(row => row.session), labels.slice(40, 44).map(row => row.session), "a copy from another folder of the project is its project's too")
   const first = await ask({ ...search, surface: "history", term: "" })
   assert.equal(first.kind, "list")
   assert.equal(first.rows.length, 20)
@@ -354,4 +354,44 @@ test("a local Fin needs its exact published parent through the end of a read", a
   assert.equal(active.records, 1)
   assert.ok(calls.every(query => query.session === root.session || query.session === child.session))
   assert.deepEqual(await ask(find), { kind: "list", rows: [], partial: false })
+})
+
+test("a project the rail has no folder for gets its Cloud copies under a heading of its own, one it has a folder for doesn't", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "history-projects-"))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const enrollment = randomUUID()
+  // Shop is on the rail; its worktree since removed is Shop too. Tools is on no heading, and a scratch folder has no key.
+  const keys = new Map([["/work/shop", "github.com/example/shop"], ["/work/worktrees/shop-1a2b/fix-login", "github.com/example/shop"], ["/work/tools", "github.com/example/tools"]])
+  const labels = ["/work/shop", "/work/worktrees/shop-1a2b/fix-login", "/work/tools", "/work/tools", "/work/scratch"].map((at, i) => ({
+    session: randomUUID(), thread: randomUUID(), conversation: randomUUID(), generation: 1, harness: root.harness,
+    nativeId: randomUUID(), kind: "journal" as const, activityAt: new Date(activity - i).toISOString(), project: { folder: at }, threadTitle: `Thread ${i}`,
+  }))
+  const held = new Map<string, ArchiveItem>()
+  let revision = 0
+  const inventory = new QuietSessions(() => ({
+    accountId: () => account, deviceId: async () => reader, sessionEnrollment: () => enrollment,
+    historyHeads: async () => ({ revision, held: [], desktop: true }),
+    publishHistory: async page => {
+      for (const row of page.rows) held.set(row.session, { ...row, revision: 1, through: 8, device: reader })
+      return { revision: ++revision, held: page.rows.map(row => row.session) }
+    },
+  }), async at => keys.get(at), Date.now, new HistoryIndex(directory))
+  await inventory.update([], false, labels)
+  const { ask, active } = desk(new HistoryIndex(directory), async at => keys.get(at))
+  active.items = [...held.values()]
+  active.enrollment = enrollment
+  active.folder = "/work/shop"
+  const answer = await ask({ kind: "projects", folders: ["/work/shop"] })
+  assert.equal(answer.kind, "projects")
+  const projects = answer.kind === "projects" ? answer.projects : []
+  assert.deepEqual(projects.map(({ name, project }) => ({ name, project })), [{ name: "tools", project: "github.com/example/tools" }, { name: "scratch", project: undefined }],
+    "Tools by its identity's name, the scratch folder by its own; Shop's removed worktree isn't a project of its own")
+  const shop = await ask({ kind: "find", surface: "rail", term: "", folder: "/work/shop" })
+  assert.deepEqual(shop.kind === "list" && shop.rows.map(row => row.session), labels.slice(0, 2).map(row => row.session), "Shop's heading offers its removed worktree's copy too")
+  const tools = await ask({ kind: "find", surface: "rail", term: "", cloud: projects[0]!.id })
+  assert.deepEqual(tools.kind === "list" && tools.rows.map(row => row.session), labels.slice(2, 4).map(row => row.session))
+  const scratch = await ask({ kind: "find", surface: "rail", term: "", cloud: projects[1]!.id })
+  assert.deepEqual(scratch.kind === "list" && scratch.rows.map(row => row.session), [labels[4]!.session])
+  const none = await ask({ kind: "projects", folders: ["/work/shop", "/work/tools", "/work/scratch"] })
+  assert.deepEqual(none, { kind: "projects", projects: [] }, "every project on the rail already")
 })

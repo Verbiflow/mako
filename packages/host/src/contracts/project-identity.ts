@@ -83,6 +83,15 @@ export function isProjectFolderIdentity(identity: ProjectIdentity): boolean {
 }
 
 /**
+ * What a heading calls a project it has no folder of this device's for: its repository's name, or the folder inside it
+ * (`shop` for `github.com/acme/shop`, `web` for `github.com/acme/mono/web`), never a branch's or worktree's folder. A
+ * project folder's identity names only its first repository, so it says none and the folder's own name stays.
+ */
+export function projectIdentityName(identity: ProjectIdentity): string | undefined {
+  return isProjectFolderIdentity(identity) ? undefined : identity.split("/").at(-1) || undefined
+}
+
+/**
  * The account's key for a project (`@mako/protocol/account-rules`, `ProjectKeySchema`), which the account's rules and
  * its Thread index know a project by: the identity itself, for a project on GitHub; none for one elsewhere.
  */

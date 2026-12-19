@@ -133,7 +133,7 @@ import { mockCheckpointChange, mockCheckpointSettings, mockCloudCheckpoints, moc
 import { openAsk } from "@mako/host/contracts/children"
 import { PORT_QUESTION, WAKE_QUESTIONS, WAKE_QUESTIONS_TITLE } from "./mock-questions"
 import type { LiveInputQuestion } from "@mako/host/contracts/live-questions"
-import { PROJECT_IDENTITY_SCENE, SIMULATOR_ELSEWHERE, projectIdentityRefs, sceneIdentity } from "./mock-project-identity"
+import { ELSEWHERE_ROWS, PROJECT_IDENTITY_SCENE, projectIdentityCloudHistory, projectIdentityRefs, sceneIdentity } from "./mock-project-identity"
 import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, apexThreadSpend, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
 /** What the mock host suggests after the cloud Thread's turn (`?app=cloud-thread&prompt-suggestion`). */
@@ -661,20 +661,29 @@ export function installMockBridge() {
     acpSessions.set(snapshot.session.id, snapshot.session)
     boot.live.push(summary)
   }
-  // `?app=project-identity`: another device lists a Thread from its own checkout of the scene's project.
+  // `?app=project-identity`: another device lists a Thread from its own checkout of the scene's project, and one from
+  // a worktree of a project this device has no clone of, its folder named for the branch.
   if (scene === PROJECT_IDENTITY_SCENE) {
-    const snapshot = cloudThreadSnapshot()
-    const summary = cloudThreadSummary()
-    if (summary.threadId && summary.sessionId) {
-      const source = { account: "u1", device: MOCK_MACHINES.online, generation: 1, conversation: summary.session.id, thread: summary.threadId, session: summary.sessionId }
-      snapshot.session.cwd = summary.session.cwd = `${SIMULATOR_ELSEWHERE}\\feat-measured-contact`
-      snapshot.session.title = summary.session.title = summary.threadTitle = "Validate the measured contact trials"
-      snapshot.elsewhere = summary.elsewhere = "Studio PC"
-      snapshot.rail = summary.rail = { source, project: { folder: SIMULATOR_ELSEWHERE, identity: "github.com/acme/simulator" } }
+    for (const there of ELSEWHERE_ROWS) {
+      const snapshot = cloudThreadSnapshot()
+      const summary = cloudThreadSummary()
+      if (there.own) {
+        snapshot.session = summary.session = { ...snapshot.session, id: there.own.conversation, nativeId: there.own.nativeId }
+        snapshot.threadId = summary.threadId = there.own.thread
+        snapshot.sessionId = summary.sessionId = there.own.session
+        snapshot.threadPath = summary.threadPath = `/mock/project-identity/${there.own.conversation}.jsonl`
+      }
+      if (summary.threadId && summary.sessionId) {
+        const source = { account: "u1", device: MOCK_MACHINES.online, generation: 1, conversation: summary.session.id, thread: summary.threadId, session: summary.sessionId }
+        snapshot.session.cwd = summary.session.cwd = there.cwd
+        snapshot.session.title = summary.session.title = summary.threadTitle = there.title
+        snapshot.elsewhere = summary.elsewhere = "Studio PC"
+        snapshot.rail = summary.rail = { source, project: { folder: there.folder, identity: there.identity } }
+      }
+      liveSnapshots.set(snapshot.session.id, snapshot)
+      acpSessions.set(snapshot.session.id, snapshot.session)
+      boot.live.push(summary)
     }
-    liveSnapshots.set(snapshot.session.id, snapshot)
-    acpSessions.set(snapshot.session.id, snapshot.session)
-    boot.live.push(summary)
   }
   if (scene === "busy") {
     BUSY_SESSIONS.forEach((entry, index) => liveSnapshots.set(entry.conversation, busySnapshot(index)))
@@ -2348,6 +2357,7 @@ export function installMockBridge() {
     },
     threadContexts: mockThreadContexts,
     ...mockCloudAccount(emit, (conversation) => liveSnapshots.get(conversation)?.session.title ?? acpSessions.get(conversation)?.title),
+    ...scene === PROJECT_IDENTITY_SCENE && { cloudHistory: projectIdentityCloudHistory },
     ...mockSimulators(emit),
     ...mockCarriedFiles(),
     ...mockGlobalInstructions(),
