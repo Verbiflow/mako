@@ -901,16 +901,29 @@ export class CloudConversations {
   /** A socket send can succeed without reaching the account. Only an older copy of this exact
    * placement is evidence for a repair. A gap, another owner or a withdrawal grants nothing. */
   listingBehind(row: ReportedSession): boolean | undefined {
-    const current = this.#options.account()?.currentDevice?.()
-    if (this.#closed || !current || current.device !== this.#device || current.account !== this.#accountId ||
-        !this.#list.known || this.#repairThrough) return undefined
+    const device = this.#listedFor()
+    if (!device) return undefined
     const held = this.#list.sessions().get(row.session)
-    if (!held || held.runsOn.kind !== "device" || held.runsOn.deviceId !== current.device ||
+    if (!held || held.runsOn.kind !== "device" || held.runsOn.deviceId !== device ||
         held.generation !== row.generation || held.thread !== row.thread || held.conversation !== row.conversation ||
         held.move || held.state === "moving" || held.continued || held.capture || held.harness !== row.harness ||
         held.nativeId !== row.nativeId) return false
     return row.displayRevision !== undefined && held.activityAt <= row.activityAt &&
       (held.displayRevision === undefined || held.displayRevision < row.displayRevision)
+  }
+
+  /** The rows the account lists as this device's; undefined while the list held isn't surely this device's own now. */
+  listedHere(): ListedSession[] | undefined {
+    const device = this.#listedFor()
+    return device ? [...this.#list.sessions().values()].filter(row => row.runsOn.kind === "device" && row.runsOn.deviceId === device) : undefined
+  }
+
+  /** This device, while the list held is its account's as it stands: known, no repair under way, signed in as it was read. */
+  #listedFor(): string | undefined {
+    const current = this.#options.account()?.currentDevice?.()
+    if (this.#closed || !current || current.device !== this.#device || current.account !== this.#accountId ||
+        !this.#list.known || this.#repairThrough) return undefined
+    return current.device
   }
 
   /** Since when the account has held another device quiet (its `device-quiet`), or undefined while it hasn't. */

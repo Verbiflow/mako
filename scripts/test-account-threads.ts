@@ -3363,6 +3363,47 @@ test("a partial inventory withdraws known expired rows after reconnect, without 
   publisher.close()
 })
 
+test("under review, a row the account holds at work that this host no longer reports is withdrawn, once a link", async () => {
+  // A Session left the publication (its ownership awaits review) while the account listed it working: no `owned` goes
+  // and its `gone` was filtered, so every other device showed it working, with a Stop, for days.
+  const sent: SessionsReport[] = []
+  let now = NOW
+  const served = { version: 28, live: () => true, ephemeral: () => true, sessions: (report: SessionsReport) => { sent.push(report); return true } }
+  const publication = { review: true, sessions: new Set([uuid(1)]), threads: new Set([uuid(100)]), conversations: new Set(["c-1"]), natives: new Map<string, string>() }
+  const device = randomUUID()
+  const listed = (n: number, state: ReportedSession["state"], more: Partial<ListedSession> = {}): ListedSession =>
+    ({ ...row(n, state), runsOn: { kind: "device", deviceId: device }, listedAt: new Date(NOW).toISOString(), ...more })
+  const account = [
+    listed(1, "working"),
+    listed(2, "working", { generation: 3 }),
+    listed(3, "waiting"),
+    listed(4, "idle"),
+    listed(5, "working", { move: { to: "cloud", step: "packing", since: new Date(NOW).toISOString() } }),
+  ]
+  let held: ListedSession[] | undefined
+  const publisher = new SessionPublisher({
+    now: () => now, publication: () => publication, held: () => held,
+    rows: () => ownedSessions({ ...host([summary("c-1", NOW)], { work: [work("c-1", "running")] }), publication, now: () => now }),
+  })
+  const current = { link: await newLink(), served }
+  publisher.report(current)
+  assert.deepEqual(sent.at(-1)?.gone, [], "nothing is withdrawn before the account's list is known")
+  held = account
+  now += SWEEP_MS
+  publisher.report(current)
+  assert.deepEqual(sent.at(-1)?.listed, [], "the reported rows are unchanged")
+  assert.deepEqual(sent.at(-1)?.gone, [{ session: uuid(2), generation: 3 }, { session: uuid(3), generation: 1 }],
+    "the account's rows at work go, at the generation it holds; one reported, one at rest or one moving stays")
+  assert.equal(sent.at(-1)?.owned, undefined, "review still sends no owned list")
+  const count = sent.length
+  now += SWEEP_MS
+  publisher.report(current)
+  assert.equal(sent.length, count, "withdrawn once on a link, not on every report until the account says so")
+  publisher.report({ link: await newLink(), served })
+  assert.deepEqual(sent.at(-1)?.gone.map(row => row.session), [uuid(2), uuid(3)], "a new link withdraws what the account still holds")
+  publisher.close()
+})
+
 test("a new enrollment replaces the archive scope even with unchanged folders and upload destinations", async () => {
   const rows: ReportedSession[] = []
   const natives = new Map([["codex\nnative", "thread"]])

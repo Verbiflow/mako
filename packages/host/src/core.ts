@@ -1186,7 +1186,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }
   const sessions = new SessionPublisher({
     watchChanged: id => late.conversations?.live.idleChanged(id),
-    ...deviceInventory && { publication, enrollment, behind: row => late.cloudConversations?.listingBehind(row) },
+    ...deviceInventory && { publication, enrollment, behind: row => late.cloudConversations?.listingBehind(row), held: () => late.cloudConversations?.listedHere() },
     appsFollowing: () => late.movers?.sampler?.remoteConversations(),
     appPosition: () => viewHints.position("apps"),
     ...shell.machinePassing && { threadPassing: shell.machinePassing },
