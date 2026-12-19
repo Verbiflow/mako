@@ -9,6 +9,50 @@ import type { TreeWatch } from "./tree-watcher.js"
 export type FolderWatch = (root: string, changed: (paths: string[]) => void, gone: () => void, dropped: () => void) => TreeWatch | undefined
 export type GitDirWatcher = (folder: string, changed: () => void) => GitDirWatch
 
+type Listener = { changed: (paths: string[]) => void; gone: () => void; dropped: () => void }
+
+/**
+ * One tree watch per folder, however many listen: a conversation's Files index and its kept Git both hear its
+ * folder, and two recursive watches cost twice on a Windows owner (one directory handle and change buffer each) and
+ * poll twice wherever events go quiet. The watch closes when its last listener does; a lost one tells every listener.
+ */
+export function sharedWatches(watch: FolderWatch): FolderWatch {
+  const shared = new Map<string, { tree: TreeWatch; listeners: Set<Listener> }>()
+  return (root, changed, gone, dropped) => {
+    const key = resolve(root)
+    let entry = shared.get(key)
+    if (!entry) {
+      const listeners = new Set<Listener>()
+      const each = (hear: (listener: Listener) => void) => { for (const listener of [...listeners]) hear(listener) }
+      const tree = watch(root, paths => each(listener => listener.changed(paths)), () => {
+        const current = shared.get(key)
+        const ours = current?.listeners === listeners
+        if (ours) shared.delete(key)
+        each(listener => listener.gone())
+        if (ours) current.tree.close()
+      }, () => each(listener => listener.dropped()))
+      if (!tree) return undefined
+      entry = { tree, listeners }
+      shared.set(key, entry)
+    }
+    const held = entry
+    const listener = { changed, gone, dropped }
+    held.listeners.add(listener)
+    let closed = false
+    return {
+      ready: held.tree.ready,
+      close() {
+        if (closed) return
+        closed = true
+        held.listeners.delete(listener)
+        if (held.listeners.size || shared.get(key) !== held) return
+        shared.delete(key)
+        held.tree.close()
+      },
+    }
+  }
+}
+
 /** Members are looked for again at most this often while the folder is kept. */
 const DISCOVERY_MS = 5_000
 
