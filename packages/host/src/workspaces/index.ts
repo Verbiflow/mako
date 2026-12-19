@@ -485,6 +485,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     },
     openFiles,
     account: () => deps.coldAccount?.(),
+    rehome: (path) => worktrees.rehomeToMainCheckout(path),
     capture: (worktree, folder) => worktrees.coldCapture(worktree, folder),
     retire: async (path, checkpoints) => {
       const member = store.worktrees().find((row) => worktreeCheckout(row) === path)

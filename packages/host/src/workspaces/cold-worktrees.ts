@@ -5,6 +5,7 @@ import { relativeInFolder, strictlyInside } from "../base/real-folders.js"
 import { setImmediate } from "node:timers/promises"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import { localWords } from "@mako/protocol/computer-words"
+import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { ReclaimItem } from "../contracts/storage.js"
 import type { ThreadId } from "../contracts/thread-identity.js"
@@ -44,6 +45,11 @@ interface Deps {
   using(path: string): Promise<string[]>
   openFiles(): Promise<string[]>
   account(): ColdAccount | undefined
+  /**
+   * A checkout whose recorded project was another Thread's worktree, deleted since, recorded under its repository's
+   * main checkout instead (`ThreadWorktreeService.rehomeToMainCheckout`), so it can go and be made again there.
+   */
+  rehome?(path: string): Promise<void>
   /** One repository as it stands, into `folder` (`ThreadWorktreeService.coldCapture`). */
   capture(worktree: ThreadWorktree, folder: string): Promise<ColdCapture>
   /** The checkout retired, kept on record with each repository's checkpoint (`ThreadWorktreeService.remove`). */
@@ -221,7 +227,7 @@ export class ColdWorktrees {
     for (const candidate of batch) {
       const result = await this.#takeResult(candidate.path, candidate)
       if (result === true) went++
-      else hostLog("storage", "a cold worktree stayed", { why: result })
+      else hostLog("storage", "a cold worktree stayed", { path: candidate.path, why: result })
     }
     if (rows.length) hostLog("storage", "checked quiet worktrees", {
       candidates: candidates.length + deferred, deferred, inspected, attempted: batch.length, retired: went,
@@ -297,6 +303,8 @@ export class ColdWorktrees {
     const account = this.#deps.account()
     const unavailable = account ? await account.unavailable() : localWords("This Mac isn't connected to the Mako cloud.")
     if (!account || unavailable) throw new Kept(unavailable ?? "The account is unavailable.")
+    const first = this.#checkouts().get(path)?.[0]
+    if (first) await this.#deps.rehome?.(first.path)
     const members = this.#checkouts().get(path)?.map(row => ({ ...row }))
     if (!members?.length) throw new Kept("The checkout is no longer registered.")
     const verdict = await this.#verdict(path, members, await this.#deps.settings())
@@ -334,7 +342,7 @@ export class ColdWorktrees {
       await this.#deps.retire(path, checkpoints)
       hostLog("storage", "a cold Thread's worktree went to the account", { repositories: members.length, bytes, ms: Math.round(performance.now() - started) })
     } catch (error) {
-      if (!(error instanceof Kept)) hostWarn("storage", "a cold Thread's worktree couldn't go to the account", { repositories: members.length })
+      if (!(error instanceof Kept)) hostWarn("storage", "a cold Thread's worktree couldn't go to the account", { path, repositories: members.length, error: errorMessage({ error }) })
       throw error
     } finally {
       await rm(folder, { recursive: true, force: true })
