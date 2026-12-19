@@ -44,6 +44,8 @@ export interface HistoryRow {
   project?: string
   parent?: string
   mention?: string
+  /** Where a search's words matched, masked as the account's index keeps them. */
+  snippet?: string
 }
 
 /**

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 import type { ArchiveItem, ArchiveSession, HistoryPosition } from "@mako/protocol/session-history"
 import type { ListedSession } from "@mako/protocol/thread-listing"
+import { isJournalRecords } from "@mako/sessions/journal-records"
 import { GATEWAY_CLIENT, hostClient, hostSocketCall } from "../base/host-client.js"
 import type { MethodTable } from "../base/methods.js"
 import { maskWritten } from "../base/written-mask.js"
@@ -18,9 +19,28 @@ interface Results {
   current(): boolean
   folder?: string
   entries: Map<string, HistoryRecord[]>
+  /** Another device's Sessions found by their words in the account's Thread index, as the account holds each now. */
+  found: Map<string, ArchiveItem>
 }
 
-type Reader = Pick<CloudAccount, "currentDevice" | "sessionAccount" | "sessionEnrollment" | "devices" | "archivePage" | "readArchive">
+type Reader = Pick<CloudAccount, "currentDevice" | "sessionAccount" | "sessionEnrollment" | "devices" | "archivePage" | "readArchive" | "threadIndexPage">
+
+/** What every read of the account goes through: the reader as it was signed in when it began, and `valid` while it still is. */
+interface ReaderContext {
+  cloud: Reader
+  enrollment: string
+  reader: string
+  scope: { account: string; device: string }
+  listed(): Map<string, ListedSession>
+  valid(): boolean
+  revision: number
+  archivePage: NonNullable<Reader["archivePage"]>
+  readArchive: NonNullable<Reader["readArchive"]>
+  devices: NonNullable<Reader["devices"]>
+}
+
+/** How many saved Sessions a search looks up for one of the index's Threads: its newest first. */
+const FOUND_SESSIONS = 3
 interface Sources {
   cloud(): Reader | undefined
   index?: HistoryIndex
@@ -131,7 +151,7 @@ export class DesktopHistory {
     this.#results.delete(client)
   }
 
-  #reader() {
+  #reader(): ReaderContext | undefined {
     const cloud = this.#sources.cloud()
     const device = cloud?.currentDevice?.()
     const enrollment = cloud?.sessionEnrollment?.()
@@ -160,7 +180,8 @@ export class DesktopHistory {
     const { enrollment, reader, scope, valid, listed, archivePage, readArchive } = context
     const saved = await index.read(enrollment)
     const row = saved?.bySession.get(id.split(":")[1] ?? "")
-    if (!saved || !row || row.item.harness !== harness || mentionId(enrollment, row.item) !== id) return
+    if (!row) return this.#elsewhere(context, id, harness, checkOnly)
+    if (!saved || row.item.harness !== harness || mentionId(enrollment, row.item) !== id) return
     const chain = historyChain(saved, row)
     if (!chain) return
     const current = () => {
@@ -197,6 +218,85 @@ export class DesktopHistory {
     const lines = displayLines(slice)
     if (!current() || !lines.length) return
     return { title, lines, earlier: !!slice.earlier }
+  }
+
+  /**
+   * A mention of another device's saved Session (found by its words, `#found`): the account's exact item and each of
+   * its parents, as the mention named them, read without that device on. Nothing local stands for it.
+   */
+  async #elsewhere(context: ReaderContext, id: string, harness: string, checkOnly: boolean) {
+    const { enrollment, reader, scope, valid, listed, archivePage, readArchive } = context
+    const session = id.split(":")[1] ?? ""
+    const chain = await this.#chain(context, session)
+    const item = chain?.item
+    if (!item || item.device === reader || item.harness !== harness || mentionId(enrollment, item) !== id) return
+    const current = async () => {
+      for (let entry: Selection | undefined = chain; entry; entry = entry.parent) {
+        const page = await archivePage({ ...scope, session: entry.item.session })
+        const live = listed().get(entry.item.session)
+        if (!valid() || page?.partial || page?.rows.length !== 1 || !isDeepStrictEqual(page.rows[0], entry.item) ||
+            (live && !matches(entry.item, live))) return false
+      }
+      return valid()
+    }
+    const title = item.project ?? "Saved conversation"
+    if (checkOnly) return await current() ? { title, lines: [], earlier: false } : undefined
+    const key = JSON.stringify([id, this.#revision, context.revision, item.revision, item.through])
+    const page = this.#pending.get(key) ?? readArchive(scope, item).finally(() => this.#pending.delete(key))
+    this.#pending.set(key, page)
+    const slice = await page
+    if (!slice || !await current()) return
+    const lines = displayLines(slice)
+    return lines.length ? { title, lines, earlier: !!slice.earlier } : undefined
+  }
+
+  /** A saved Session as the account holds it now, with its parents up to eight deep; undefined if any is missing. */
+  async #chain({ scope, valid, archivePage }: ReaderContext, session: string): Promise<Selection | undefined> {
+    const items: ArchiveItem[] = []
+    for (let next: string | undefined = session; next; next = items.at(-1)?.parent?.session) {
+      if (items.length === 8) return
+      const page = await archivePage({ ...scope, session: next })
+      const item = page?.rows[0]
+      // A journal's backup is a record, never a Session to read, whichever device listed it.
+      if (!valid() || !item || page.partial || page.rows.length !== 1 || item.session !== next || isJournalRecords(item.harness) ||
+          (items.length && (item.thread !== items.at(-1)?.parent?.thread || item.device !== items[0]!.device))) return
+      items.push(item)
+    }
+    let parent: Selection | undefined
+    for (const item of items.reverse()) parent = { item, ...parent && { parent } }
+    return parent
+  }
+
+  /**
+   * Other devices' Threads the account's index finds by `term`, older than the window (the list shows the rest), each
+   * resolved to its newest Session the account holds a copy of. This device's own are the local index's.
+   */
+  async #found(context: ReaderContext, result: Results, term: string, limit: number, project?: string) {
+    const { cloud, reader, scope, listed } = context
+    if (term.length < 2 || limit <= 0 || !cloud.threadIndexPage) return []
+    const page = await cloud.threadIndexPage({ account: scope.account, text: term, limit: Math.min(50, limit * 2), ...project && { project } }).catch(() => undefined)
+    if (!page || !result.current()) return []
+    const cutoff = Date.now() - SYNC_WINDOW_MS
+    const owners = new Map((await context.devices().catch(() => undefined))?.devices.map(device => [device.id, device.name]))
+    const rows: HistoryRow[] = []
+    for (const thread of page.rows) {
+      if (rows.length === limit || !result.current()) break
+      if (thread.device === reader || thread.activity >= cutoff || !owners.has(thread.device)) continue
+      for (const { session } of thread.sessions.filter(each => !isJournalRecords(each.harness)).slice(0, FOUND_SESSIONS)) {
+        const chain = await this.#chain(context, session)
+        const item = chain?.item
+        const live = item && listed().get(item.session)
+        if (!item || item.device !== thread.device || item.thread !== thread.thread || (live && !matches(item, live))) continue
+        const id = randomUUID()
+        result.found.set(id, item)
+        rows.push({ id, owner: owners.get(thread.device)!, session: item.session, activity: item.activity, harness: item.harness,
+          ...thread.title && { title: thread.title }, ...item.project && { project: item.project },
+          ...thread.snippet && { snippet: thread.snippet },
+          ...item.parent && { parent: item.parent.session.slice(0, 8) } })
+        break
+      }
+    }
+    return rows
   }
 
   async request(request: CloudHistoryRequest): Promise<CloudHistoryAnswer> {
@@ -273,7 +373,7 @@ export class DesktopHistory {
       const result: Results = {
         current: () => valid() && this.#results.get(client) === groups && groups.get(surface) === result &&
           (folder === undefined || (!!folder && folder === this.#sources.folder(client))),
-        entries: new Map(), folder,
+        entries: new Map(), found: new Map(), folder,
       }
       groups.set(surface, result)
       const project = folder ? await this.#sources.project(folder) : undefined
@@ -293,7 +393,7 @@ export class DesktopHistory {
           skip = item.session !== after
           continue
         }
-        if (!saved || item.activity >= cutoff || (surface === "rail" && item.parent)) continue
+        if (!saved || item.activity >= cutoff || (surface === "rail" && item.parent) || isJournalRecords(item.harness)) continue
         if (term && ![title, record.name, item.project, owner, item.harness, item.session, new Date(item.activity).toISOString().slice(0, 10)]
           .some(value => value?.toLowerCase().includes(term))) continue
         const chain = historyChain(saved, record)
@@ -309,10 +409,20 @@ export class DesktopHistory {
           ...surface === "mention" && { mention: mentionId(enrollment, item) },
           parent: chain[1]?.title ?? item.parent?.session.slice(0, 8) })
       }
+      // Then other devices' Threads, by their words, when there's room on the page.
+      if (surface !== "rail" && term.length >= 2 && rows.length < limit) {
+        const project = folder ? await this.#sources.project(folder) : undefined
+        if (folder && !project) return { kind: "list", rows, partial: false }
+        for (const row of await this.#found(context, result, term, limit - rows.length, project)) {
+          const item = result.found.get(row.id)
+          rows.push(surface === "mention" && item ? { ...row, mention: mentionId(enrollment, item) } : row)
+        }
+        if (!result.current()) return changed
+      }
       return { kind: "list", rows, partial: false }
     }
     if (request.kind === "start" || request.kind === "pick") {
-      const group = request.kind === "pick" ? [...this.#results.get(client)?.values() ?? []].find(group => group.entries.has(request.id)) : undefined
+      const group = request.kind === "pick" ? [...this.#results.get(client)?.values() ?? []].find(group => group.entries.has(request.id) || group.found.has(request.id)) : undefined
       const folder = request.kind === "start" ? request.folder : group?.folder
       if (request.kind === "pick" && !group?.current()) return changed
       const search: Search = {
@@ -321,6 +431,16 @@ export class DesktopHistory {
         items: new Map(), sessions: new Map(), opened: new Set(), cursors: new Map(), owners: new Map(),
       }
       this.#views.set(client, search)
+      const found = request.kind === "pick" ? group?.found.get(request.id) : undefined
+      if (found) {
+        // Another device's Session found by its words: opened as the account holds it now, with its parents.
+        if (request.kind !== "pick") return changed
+        const chain = await this.#chain(context, found.session)
+        if (!chain || !isDeepStrictEqual(chain.item, found) || !search.current() || !group?.current()) return changed
+        for (let entry: Selection | undefined = chain; entry; entry = entry.parent) search.sessions.set(entry.item.session, request.id)
+        search.items.set(request.id, chain)
+        return this.request({ kind: "open", id: request.id })
+      }
       if (request.kind === "pick") {
         const chain = group?.entries.get(request.id)
         const saved = await index?.read(enrollment)

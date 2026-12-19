@@ -162,6 +162,7 @@ export { CloudStartPlans } from "./cloud-start-plan.js"
 export { CloudContinues } from "./cloud-continues.js"
 export { CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, workingThreads, WorkingSet } from "./cloud-handoffs.js"
 export { QuietSessions } from "./quiet-sessions.js"
+export { CloudThreadIndex, declareThreadIndexMethods, searchThreadIndex, type ThreadIndexSearch } from "./cloud-thread-index.js"
 export { conversationShown, finAsking, ownedSessions, ReportWindow, sessionOrderIn, REPORT_WORK, SessionPublisher, SessionReporter, withThreadNames, type ArchiveSource, type FinAsking, type ReportSources, type SessionLink } from "./session-report.js"
 export { ApexBelonging, belongingThreadsOf, filedByPerson, type BelongingThread } from "./apex-belonging.js"
 export { MovesUnderWay } from "./moves-under-way.js"
@@ -274,6 +275,10 @@ export interface ConversationsDeps {
   sessionProof?(session: string): string | undefined
   /** The active account's layers and lessons, or the local files when signed out. */
   rulesRoot?(): string
+  /** The rules file changed here: the account's rules look runs soon. */
+  rulesEdited?(): void
+  /** The folders whose rules stay on this device, for Settings to say so. */
+  rulesStaying?(): readonly string[]
   /** An agent's change to a rule layer, applied or proposed as the person's switch says (`RuleProposals`). */
   ruleProposals?(): RuleProposals | undefined
   /** An agent's merge of the person's lessons, always proposed (`MemoryProposals`). */
@@ -888,6 +893,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.archived && { archived: deps.archived }),
       userRoot: environment.userRoot,
       rulesRoot: deps.rulesRoot,
+      ...(deps.rulesEdited && { rulesEdited: deps.rulesEdited }),
+      ...(deps.rulesStaying && { rulesStaying: deps.rulesStaying }),
       emit,
       // The name a conversation's row shows from its harness's own record (its summary), as the rail reads it.
       sessionTitle: (conversation) => {

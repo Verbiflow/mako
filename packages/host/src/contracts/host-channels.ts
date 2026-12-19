@@ -22,6 +22,7 @@ export const HOST_CHANNELS = [
   "mako:account-remove",
   "mako:account-reset",
   "mako:account-select",
+  "mako:account-thread-index",
   "mako:account-usage",
   "mako:account-usage-places",
   "mako:accounts",

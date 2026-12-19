@@ -4126,10 +4126,13 @@ export function installMockBridge() {
         { area: "session-uploads", label: "Sessions sent to the account", state: "pending" as const, lastOkAt: Date.now() - 2 * 60_000, lastAt: Date.now() - 5_000, last: { op: "send sessions", outcome: "pending" }, pending: 3 },
         { area: "settings-sync", label: "Settings", state: "failing" as const, lastOkAt: Date.now() - 3 * 3_600_000, lastAt: Date.now() - 60_000, last: { op: "push", outcome: "failed", reason: "signed-out" }, failing: { since: Date.now() - 40 * 60_000, count: 4, reason: "signed-out", error: "The account answered 401" } },
         { area: "thread-list", label: "The account's list of Threads", state: "ok" as const, lastOkAt: Date.now() - 20_000, lastAt: Date.now() - 20_000, facts: { seq: 4182 } },
+        { area: "thread-index", label: "This Mac's Threads in the account", state: "pending" as const, lastOkAt: Date.now() - 30_000, lastAt: Date.now() - 30_000, last: { op: "publish", outcome: "pending" }, pending: 4786, said: "In the account: 1,204 of 5,990 Threads, 4,786 waiting" },
         { area: "cold-storage", label: "Cold storage", state: "held" as const, lastOkAt: Date.now() - 26 * 3_600_000, lastAt: Date.now() - 600_000, last: { op: "keep threads", outcome: "held", reason: "power" }, held: { reason: "power", since: Date.now() - 15 * 60_000 } },
       ],
     }),
     trace: async () => ({ lines: [], devices: [{ name: "here", outcome: "read" as const, lines: 0 }], truncated: false }),
+    // The mock has no account's Thread index: Search shows other devices' Threads through `cloudHistory` instead.
+    accountThreadIndex: async () => null,
     continueReadings: async () => mockContinues.readings(),
     fileEventsService: async () => mockFileEvents,
     // `?versions` shows the first prompt of a conversation as edited once: its fork holds the second version.

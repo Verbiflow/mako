@@ -269,6 +269,8 @@ const reads = [
   /** How this device's Sessions stand in the account, as last read. */
   "mako:review-sessions",
   "mako:sync-status",
+  /** A page of the account's Thread index; reads the account and changes nothing. */
+  "mako:account-thread-index",
   /** How this device's sync goes, from memory. */
   "mako:sync-readings",
   /** Each sync area's last outcome, from memory (`SyncAreas`). */

@@ -16,10 +16,12 @@ const empty = renderToStaticMarkup(<TooltipProvider><MakoServers servers={[]} bu
 assert.match(text(empty), /Every harness Add server A server added here reaches every agent Mako starts/)
 
 const html = renderToStaticMarkup(<TooltipProvider><MakoServers busy={false} servers={[
-  listed("linear", { headerNames: ["Authorization"], missing: ["Authorization"] }),
+  listed("linear", { headerNames: ["Authorization"], missing: ["Authorization"], origins: [{ provider: "mako", account: "mako", scope: "user", provenance: "~/.mako/mcp-servers.json", everyDevice: true }] }),
   listed("files", { transport: "stdio", url: undefined, command: "npx", args: ["-y", "@scope/files"], envNames: ["FILES_TOKEN"], origins: [{ provider: "mako", account: "mako", scope: "user", provenance: "x", enabled: false }] }),
 ]} /></TooltipProvider>)
 assert.match(html, /type="password"[^>]*aria-label="Authorization for linear"/, "a secret not given yet is a password field")
 assert.match(text(html), /files npx -y @scope\/files FILES_TOKEN Saved Replace/, "a saved secret says so, and nothing of its value")
 assert.match(html, /aria-label="Turn on files"[^>]*aria-checked="false"|aria-checked="false"[^>]*aria-label="Turn on files"/, "a server switched off says so")
-console.log("Mako's servers: each with its switch; a secret not given is a password field, a saved one says Saved")
+assert.match(html, /aria-label="Remove linear from every device"/, "a server the account shares says its removal reaches every device")
+assert.match(html, /aria-label="Remove files"/, "a server kept on this device alone is removed here")
+console.log("Mako's servers: each with its switch; a secret not given is a password field, a saved one says Saved; an account server is removed from every device")

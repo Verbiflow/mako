@@ -71,6 +71,7 @@ import type { ReaderPlace } from "./readers.js"
 import { RecordStore, type ColdMark, type RetiredSession, type RestoreInput } from "./record-store.js"
 import type { RecordRoot } from "./harness-records.js"
 import { ReadingCopies, ReceivedCopies, type CopyPage } from "./reading-copies.js"
+import { isJournalPath, journalCopySource, journalStamp } from "./journal-copies.js"
 import { FAILURES_SAID, HISTORY_PACE, HistoryLane, LASTING_MS, ScopedUploads, uploadRemote, countTiers, longestFailing, type CatalogSyncStatus, type ColdOutcome, type HeldQuery, type HeldVerdict, type SyncFailure, type SyncScope } from "./scoped-uploads.js"
 import { otherWorkBusy } from "./machine-busy.js"
 import { namedWork, type WorkUnderWay } from "./loop-watch.js"
@@ -2349,6 +2350,11 @@ export class SessionCatalog {
     this.readingCopies = new ReadingCopies(join(this.recordsFolder, "copies"), {
       // What a copy holds goes to the account: the values held here are hidden in it, as in what the host reads.
       view: async (path) => {
+        // A journal-backed Session with no harness file here is drawn from its journal, masked the same way.
+        if (isJournalPath(path)) {
+          const held = (await this.held?.current()) ?? null
+          return journalCopySource(path, held ? (value) => held.hide(value) : undefined)
+        }
         const served = await this.served(path, true)
         if (!served) return null
         const release = served.view.retain?.()
@@ -2359,7 +2365,7 @@ export class SessionCatalog {
           throw error
         }
       },
-      stamp: (path) => this.stampOf(path),
+      stamp: (path) => isJournalPath(path) ? journalStamp(path) : this.stampOf(path),
       translator: (harness) => this.translators(harness),
     }, log, { budget: this.uploadBudget, history: this.historyUploads(), ...this.work && { work: this.work }, linkDue: () => this.emit({ type: "link-due", form: "copies" }) })
     return this.readingCopies

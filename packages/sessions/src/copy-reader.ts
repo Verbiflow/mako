@@ -146,6 +146,11 @@ export type CopyReaderOptions = {
   /** Where a device's records are read: its records in the account. */
   remote(device: string): RecordRemote
   store?: CopyStore
+  /**
+   * How long the store keeps a copy after it was last opened; given, older ones go whenever another is kept, and at
+   * `tidy`. Without it, copies stay until `COPIES_KEPT` or `KEPT_BYTES` push them out.
+   */
+  keptFor?: number
   /** A chunk's zstd frame, decoded: a Mac's zlib, a browser's decoder. */
   decode(frame: Uint8Array): Uint8Array | Promise<Uint8Array>
   /** A chunk's SHA-256, as hex; Web Crypto's by default, which Node and every browser have. */
@@ -248,6 +253,7 @@ export class CopyReader {
    */
   async scan(device: string, harness: string, nativeId: string, cursor?: CopyScan, through?: number): Promise<{ entries: Entry[]; next?: CopyScan } | null> {
     const remote = this.#options.remote(device)
+    const key = copyKey(device, harness, nativeId)
     let scan = cursor
     if (!scan) {
       const head = await remote.head?.(harness, nativeId)
@@ -256,6 +262,8 @@ export class CopyReader {
       if (!unit) return null
       const hashes = currentVersions(unit.versions).flatMap(versionChunks)
       if (!hashes.length || hashes.length > 16_384) return null
+      // What it reads is kept, under the store's bounds, so the next open reads only what changed.
+      await this.#keep(key, this.#manifestOf(head.through, currentVersions(unit.versions)), true)
       const { chunks } = await this.#chunks(remote, [hashes[0]!])
       const first = chunks.get(hashes[0]!)!
       const newline = first.indexOf(NEWLINE)
@@ -398,21 +406,36 @@ export class CopyReader {
     for (const [other] of [...this.#held].sort((left, right) => right[1].used - left[1].used).slice(HELD_COPIES)) if (other !== key) this.#held.delete(other)
   }
 
-  /** Keeps the manifest, and lets go of the copies past `COPIES_KEPT` or `KEPT_BYTES`, with the chunks only they named. */
-  async #keep(key: string, manifest: CopyManifest): Promise<void> {
+  /**
+   * Keeps the manifest, and lets go of the copies past `COPIES_KEPT` or `KEPT_BYTES`, or not opened for `keptFor`, with
+   * the chunks only they named. `replaced`: the chunks only the copy's previous manifest named go too (a scan holds no
+   * copy open across versions, so nothing reads them again).
+   */
+  async #keep(key: string, manifest: CopyManifest, replaced = false): Promise<void> {
+    const previous = replaced ? await this.#store.manifest(key) : undefined
     await this.#store.keepManifest(key, manifest)
+    await this.#letGo(key, previous ? versionChunks(previous) : [])
+  }
+
+  /** Lets go of the copies not opened for `keptFor` (`CopyReaderOptions.keptFor`): one Mako calls as it starts. */
+  async tidy(): Promise<void> {
+    await this.#letGo()
+  }
+
+  async #letGo(key?: string, orphans: readonly string[] = []): Promise<void> {
     const all = (await this.#store.manifests()).sort((left, right) => right[1].readAt - left[1].readAt)
+    const since = this.#options.keptFor === undefined ? -Infinity : this.#now() - this.#options.keptFor
     let bytes = 0
     const staying: CopyManifest[] = []
     const going: string[] = []
     for (const [each, kept] of all) {
       bytes += kept.size
-      if (each === key || (staying.length < COPIES_KEPT && bytes <= KEPT_BYTES)) staying.push(kept)
+      if (each === key || (staying.length < COPIES_KEPT && bytes <= KEPT_BYTES && kept.readAt >= since)) staying.push(kept)
       else going.push(each)
     }
-    if (!going.length) return
+    if (!going.length && !orphans.length) return
     const named = new Set(staying.flatMap((kept) => versionChunks(kept)))
-    const dropped = new Set(all.filter(([each]) => going.includes(each)).flatMap(([, kept]) => versionChunks(kept)).filter((hash) => !named.has(hash)))
+    const dropped = new Set([...all.filter(([each]) => going.includes(each)).flatMap(([, kept]) => versionChunks(kept)), ...orphans].filter((hash) => !named.has(hash)))
     await this.#store.forget(going, [...dropped])
   }
 

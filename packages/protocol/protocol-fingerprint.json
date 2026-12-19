@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 43
     },
-    "sha256": "fc2f0098069194acccaf2f6dcbc3dcd0b327df32d6fa9bab2600688e884c8dc1",
+    "sha256": "015fc53d2aeb53169ce95164d337cdad2a21ba5e14e8984bb73f614dba22c6ea",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -13,7 +13,7 @@
       "access-choices:AccessChoicesSchema": "038889624f4f5138",
       "access-choices:AccessChoosingSchema": "5926743918318891",
       "access-choices:AccessHarnessSchema": "9262f8e97b40b4cf",
-      "account-events:AccountEventSchema": "6092b90530427a15",
+      "account-events:AccountEventSchema": "872bd6d338c24b7b",
       "account-events:AccountPlaceSchema": "2e84df9a8dad5a89",
       "account-home:AccountHomeAnswerSchema": "6187c04de9673f35",
       "account-home:AccountHomeFilesSchema": "b840addad15d8a0a",
@@ -800,6 +800,7 @@
       "session-history:ArchiveQuerySchema": "65e92882b0b7cbcc",
       "session-history:ArchiveResultsSchema": "310825679a7ec025",
       "session-history:ArchiveSessionSchema": "f1b49babb180a946",
+      "session-history:HISTORY_COMPLETE_HEADER": "8bfd8bf9fcf05a02",
       "session-history:HISTORY_DESKTOP_HEADER": "6671141803969f3f",
       "session-history:HISTORY_DESKTOP_PATH": "f73b93b3953c980b",
       "session-history:HISTORY_DEVICES": "e29c9c180c6279b0",
@@ -902,6 +903,21 @@
       "ssh:SSH_ACK_EVERY_BYTES": "54faea9b3eeffce2",
       "ssh:SSH_CHUNK_BYTES": "0f255ec16482c343",
       "ssh:SSH_WINDOW_BYTES": "50b4b069390c1d79",
+      "thread-index:THREAD_INDEX_PATH": "8f7a7d4fd65d507f",
+      "thread-index:THREAD_INDEX_READ_ROWS": "1a6562590ef19d10",
+      "thread-index:THREAD_INDEX_SEARCH_PATH": "41ce3654dffaeb76",
+      "thread-index:THREAD_INDEX_SESSIONS": "b17ef6d19c7a5b1e",
+      "thread-index:THREAD_INDEX_SNIPPET_CHARS": "983bd614bb5afece",
+      "thread-index:THREAD_INDEX_TEXT_CHARS": "ad5f9478d603fe97",
+      "thread-index:THREAD_INDEX_TITLE_CHARS": "27badc983df1780b",
+      "thread-index:THREAD_INDEX_WRITE_ROWS": "b7a56873cd771f2c",
+      "thread-index:ThreadIndexItemSchema": "563c45ad158b5b89",
+      "thread-index:ThreadIndexQuerySchema": "9a048af49503ef0c",
+      "thread-index:ThreadIndexReceiptSchema": "8593175f4198fd41",
+      "thread-index:ThreadIndexResultsSchema": "04aa32578d0e8d97",
+      "thread-index:ThreadIndexRowSchema": "420ee706491145a4",
+      "thread-index:ThreadIndexSessionSchema": "c9d3ca0838ce4cc1",
+      "thread-index:ThreadIndexWriteSchema": "3218da63f25de063",
       "thread-listing:ArchivedThreadSchema": "cb8e2a3c3c19f04f",
       "thread-listing:LISTED_AFTER": "f5ca38f748a1d6ea",
       "thread-listing:LISTED_ASK_OPTIONS": "e7f6c011776e8db7",
@@ -1050,7 +1066,12 @@
       "wake:WakeMediumSchema": "b4ebf49c01dad4a1",
       "wake:WakeSendAnswerSchema": "e147887a7baf014e"
     },
-    "compatibleChanges": []
+    "compatibleChanges": [
+      {
+        "sha256": "11ee64f0a3805395954f6aae7d2e7fc66a4c0ace4a5f74185f1c0731e921d1a1",
+        "reason": "rules-changed and skills-changed are new account event types: a build before them passes over an event of a type it doesn't know, never refuses it (test-cloud-account.ts, 'an unknown kind is passed over, never refused'), and keeps its ten-minute looks"
+      }
+    ]
   },
   "public-api": {
     "versions": {

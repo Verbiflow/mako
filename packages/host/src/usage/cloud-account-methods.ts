@@ -1,10 +1,11 @@
 import { declareDevicePermissions, type PermissionTrust } from "./device-permissions.js"
+import type { ThreadIndexQuery, ThreadIndexReceipt, ThreadIndexResults, ThreadIndexWrite } from "@mako/protocol/thread-index"
 import { SlotsSettingSchema } from "./device-slots.js"
 import { decodeRuntimeValue } from "../contracts/runtime-value.js"
 import type { RetainedRequest, RetainedAnswer } from "@mako/protocol/retained-history"
 import type { GitHubDisconnect } from "../contracts/github-sign-in.js"
 import type { DesktopGitInput, DesktopGitSigner } from "./desktop-git.js"
-import { readArchive, type ArchiveSlice } from "./archive-reader.js"
+import { readArchive, tidyHistoryReads, type ArchiveSlice } from "./archive-reader.js"
 import type { ArchiveItem, ArchiveQuery, ArchiveResults, HistoryHeads, HistoryQuery, HistoryReceipt, HistoryResults, HistoryWrite } from "@mako/protocol/session-history"
 import type { WakeFacts } from "@mako/protocol/wake"
 import type { ShareAudience } from "@mako/protocol/shares"
@@ -55,6 +56,7 @@ import type { TakenKey } from "../contracts/cloud-sign-ins.js"
 import type { CloudAccountListing, CloudKeptSignIn, CloudShareOutcome, CloudSharedChain, CloudSignIn, CloudSignInChain, CloudSignInHarness, CloudSignInListing, CloudSignInsState, CloudWantedAccount } from "../contracts/cloud-sign-ins.js"
 import type { DiagnosticEvents } from "../contracts/telemetry.js"
 import type { HostEnvironment } from "../base/host-environment.js"
+import { SYNC_WINDOW_MS } from "../contracts/sync-window.js"
 import type { HostJobs, JobDemand } from "../base/host-jobs.js"
 import { hostLog } from "../base/host-log.js"
 import type { DomainSecrets } from "../base/host-secrets.js"
@@ -240,9 +242,11 @@ export interface CloudAccount {
   retainedHistory?(request: RetainedRequest): Promise<RetainedAnswer | undefined>
   readArchive?(scope: Pick<ArchiveQuery, "account" | "device">, item: ArchiveItem): Promise<ArchiveSlice | null>
   archivePage?(query: ArchiveQuery): Promise<ArchiveResults | undefined>
-  historyHeads?(check: HistoryHeads): Promise<(HistoryReceipt & { desktop?: boolean }) | undefined>
+  historyHeads?(check: HistoryHeads): Promise<(HistoryReceipt & { desktop?: boolean; complete?: boolean }) | undefined>
   publishHistory?(page: HistoryWrite): Promise<HistoryReceipt>
   historyPage?(query: HistoryQuery): Promise<HistoryResults | undefined>
+  publishThreadIndex?(page: ThreadIndexWrite): Promise<ThreadIndexReceipt | undefined>
+  threadIndexPage?(query: ThreadIndexQuery): Promise<ThreadIndexResults | undefined>
   /** Tells the account's list what changed of this host's Sessions (`SessionPublisher`); called on a tick. */
   reportSessions?(): void
   /** A watched conversation's update went out: a silent runtime link is probed (`CloudAccount.liveSent`). */
@@ -350,6 +354,11 @@ export interface CloudAccount {
    * unheard (none: a gap, a new link, another account); returns how to stop.
    */
   onRecipesChanged?(listener: (repository?: string) => void): () => void
+  /**
+   * Hears the account say the person's rules or skills changed (`rules-changed`, `skills-changed`, at the revision the
+   * change made), or that it may have unsaid one (no revision: a gap, a new link, another account); returns how to stop.
+   */
+  onFollowedChanged?(listener: (what: "rules" | "skills", revision?: number) => void): () => void
   /** Whether the account's link is open and heard from within a ping: what the account says reaches this Mac now. */
   accountHeard?(): boolean
   /** The account's link tried now if it isn't heard, rather than at its next backoff step: whether it opened (`CloudLink.reach`). */
@@ -500,6 +509,9 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   let deviceRevision = 0
   let described: Promise<{ name: string; platform: string; appVersion: string }> | undefined
   const { dataRoot } = environment
+  // What this desktop read of older Threads, kept a window after it was last opened.
+  const historyReads = { folder: join(dataRoot, "history-reads"), keptFor: SYNC_WINDOW_MS }
+  if (!fixture) void tidyHistoryReads(historyReads).catch(() => undefined)
   secrets.adoptLegacy(cloudLegacyFiles(dataRoot))
   // The sign-ins reach the account through `cloud`, made next, and read nothing until they start below it.
   const sync = harnessSignIns?.({
@@ -526,6 +538,13 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   const automationListeners = new Set<() => void>()
   const runtimeListeners = new Set<() => void>()
   const recipeListeners = new Set<(repository?: string) => void>()
+  const followedListeners = new Set<(what: "rules" | "skills", revision?: number) => void>()
+  const followedUnsaid = () => {
+    for (const listener of followedListeners) {
+      listener("rules")
+      listener("skills")
+    }
+  }
   /**
    * Each operation another device ran here directly, by its ID: its repeat through the gateway, after its direct
    * connection was lost, joins that run rather than running again (`CarriedOperations`).
@@ -586,6 +605,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
         void sync?.check()
         for (const listener of threadListeners) listener("account-changed")
         for (const listener of recipeListeners) listener()
+        followedUnsaid()
         // A grant or a revoke of the cloud changes the Fin limits with no word on the stream (a reading without the
         // cloud says nothing more until then): read them again.
         void Promise.resolve().then(() => cloud.heardFinLimits())
@@ -642,6 +662,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
         for (const listener of recipeListeners) listener(event.repository)
         return
       }
+      if (event.type === "rules-changed" || event.type === "skills-changed") {
+        for (const listener of followedListeners) listener(event.type === "rules-changed" ? "rules" : "skills", event.revision)
+        return
+      }
       hostLog("cloud", "account event", { seq: heard.seq, type: event.type, mine: heard.mine })
       emit({ type: "cloud-account-event", seq: heard.seq, at: heard.at, event, mine: heard.mine })
     },
@@ -656,6 +680,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       sync?.heard?.()
       deviceTrust?.()?.heard()
       for (const listener of recipeListeners) listener()
+      followedUnsaid()
     },
     onAccountLinked: () => {
       deviceRevision++
@@ -665,6 +690,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       cloud.heardFinLimits()
       sync?.heard?.()
       for (const listener of recipeListeners) listener()
+      followedUnsaid()
       for (const listener of threadListeners) listener("linked")
       // What the account fired or offered while its link was down is read now, not at the next poll.
       for (const listener of automationListeners) listener()
@@ -857,11 +883,13 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     threadTaking: (threadId) => cloud.threadTaking(threadId),
     sessionListings: () => cloud.sessionListings(),
     retainedHistory: request => cloud.retainedHistory(request),
-    readArchive: (scope, item) => readArchive(cloud, scope, item),
+    readArchive: (scope, item) => readArchive(cloud, scope, item, historyReads),
     archivePage: query => cloud.archivePage(query),
     historyHeads: (check) => cloud.historyHeads(check),
     publishHistory: (page) => cloud.publishHistory(page),
     historyPage: (query) => cloud.historyPage(query),
+    publishThreadIndex: (page) => cloud.publishThreadIndex(page),
+    threadIndexPage: (query) => cloud.threadIndexPage(query),
     waitMessage: (session, id, input) => cloud.waitMessage(session, id, input),
     editWaiting: (session, id, expectedText, text) => cloud.editWaiting(session, id, expectedText, text),
     unwaitMessage: (session, id) => cloud.unwaitMessage(session, id),
@@ -960,6 +988,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     onRecipesChanged: (listener) => {
       recipeListeners.add(listener)
       return () => recipeListeners.delete(listener)
+    },
+    onFollowedChanged: (listener) => {
+      followedListeners.add(listener)
+      return () => followedListeners.delete(listener)
     },
     leaving: (why) => cloud.leaving(why),
     accountHeard: () => cloud.accountHeard(),
