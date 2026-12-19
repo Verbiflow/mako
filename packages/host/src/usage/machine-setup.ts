@@ -12,7 +12,6 @@ import { onMac } from "../base/platform.js"
 import { childInput, endChildInput } from "@mako/sessions/child-input"
 import type { HostLogFields } from "../base/host-log.js"
 import type { MachineSetup, MachineSetupFix, MachineSetupInput, MachineSetupProblem, MachineSetupState, MachineSetupStep } from "../contracts/machine-setups.js"
-import { MACHINE_SETUP_SCRIPT } from "./machine-setup-script.js"
 
 export type { MachineSetup, MachineSetupFix, MachineSetupInput, MachineSetupProblem, MachineSetupState, MachineSetupStep }
 
@@ -499,7 +498,9 @@ export class MachineSetups {
     return this.#ssh(target, `mkdir -p ${into} && cat > ${into}/${name}.part && mv ${into}/${name}.part ${into}/${name}`, { input: { kind: "stream", stream: from }, signal })
   }
 
-  #script(target: { destination: string; port?: number }, args: readonly string[], how: { signal?: AbortSignal; onLine?: (line: string) => void }): Promise<Ran> {
+  /** The script's text loads here, at a setup's first step, not with every host's start. */
+  async #script(target: { destination: string; port?: number }, args: readonly string[], how: { signal?: AbortSignal; onLine?: (line: string) => void }): Promise<Ran> {
+    const { MACHINE_SETUP_SCRIPT } = await import("./machine-setup-script.js")
     return this.#ssh(target, `sh -s -- ${args.map(shellWord).join(" ")}`, { input: { kind: "text", text: MACHINE_SETUP_SCRIPT }, ...how })
   }
 
