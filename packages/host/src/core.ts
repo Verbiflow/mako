@@ -100,7 +100,7 @@ import { readLoginPath } from "./base/login-path.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
 import type { KeepAwakeSettings } from "./contracts/keep-awake.js"
 import type { LifecycleWork } from "./contracts/app-lifecycle.js"
-import { conversationNamed, doneEndsAtWork, turnCarrier, openThreads, declareThreadMethods, declareUnreadRecordMethods, IssueLinks, ISSUE_WATCH_EVERY_MS, ThreadTitler, type ThreadStore } from "./threads/index.js"
+import { conversationNamed, doneEndsAtWork, turnCarrier, openThreads, declareThreadMethods, declareUnreadRecordMethods, IssueLinks, ISSUE_WATCH_EVERY_MS, ThreadTitler, ThreadIndex, type ThreadStore } from "./threads/index.js"
 import type { Control, ControlService } from "./control/index.js"
 import type { SimulatorAgent, SimulatorCaller, SimulatorsListed } from "./contracts/simulators.js"
 import type { JsonObject } from "./contracts/json.js"
@@ -133,6 +133,8 @@ const HELD_WAKES_AFTER_START_MS = 2_000
 const WARM_AFTER_READY_MS = 1_000
 /** A project whose checkout this host couldn't read, or let go of, is asked about again at most this often. */
 const HEAD_ASK_AGAIN_MS = 60_000
+/** How long after the core opens the Thread index starts reading: its first look stays out of the window's first answers. */
+const THREAD_INDEX_START_MS = 3_000
 /**
  * How long attribution's read of the catalog stands with nothing said to move it (`cataloguedRows`): a safety net, not a
  * refresh. Rows the catalog moves are put in place, placements move it, and a folder's worktree origin is read once and
@@ -300,6 +302,8 @@ function stepTimer() {
 /** Parts of the core built further down `openCore`; reached before then only through `?.`, by a caller that came early. */
 interface LateParts {
   conversations?: Conversations
+  /** Every Thread at any age, which every search surface asks (`ThreadIndex`). */
+  threadIndex?: ThreadIndex
   /** Mako's own harness builds (`PinnedBuilds`), on a host that runs them. */
   pinnedBuilds?: PinnedBuilds
   /** What tells the account this place's usage (`UsageDigestUpload`). */
@@ -561,6 +565,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // A conversation another device watches goes to it as it changes (`SessionPublisher`), and its row, a Session
     // archived here or a Thread renamed here changes what every device lists.
     late.sessions?.own(event)
+    late.threadIndex?.heard(event)
     // A batch of a public API run's tree here goes into the run's log in the account, as a cloud run's machine's does.
     late.runLogs?.own(event)
     // The account and the agents' sign-ins say each change here; turning the cloud on reads them again then.
@@ -1949,6 +1954,24 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     void following.changed()
   }
   void cloudConversations?.start().catch((error: Error) => hostWarn("cloud-conversations", "couldn't follow the cloud conversations", { error: error.message }))
+  // Every Thread this device has heard of, at any age, for every search surface (`docs/thread-index.md`). Its two
+  // workers read the journals and the Thread store and answer searches; it starts once the window's first answers are out.
+  const threadIndex = new ThreadIndex({
+    path: join(environment.dataRoot, "thread-index.sqlite"),
+    ...threads.store && { store: threads.store.path },
+    journals: join(environment.dataRoot, "conversations"),
+    device: () => threads.store?.deviceId,
+    catalogRows: () => catalog.indexRows(),
+    catalogRef: (path) => catalog.thread({ path }),
+    archived: () => threads.archives.hidden(),
+    placement: (conversation) => threads.store?.journalPlacement(conversation)?.thread,
+    listed: () => cloudConversations?.listedRows() ?? [],
+  })
+  late.threadIndex = threadIndex
+  threadIndex.declare(methods)
+  setTimeout(() => threadIndex.start(), THREAD_INDEX_START_MS).unref()
+  late.cloud?.onThreadListings?.(() => threadIndex.listingChanged())
+  shell.stopping.signal.addEventListener("abort", () => void threadIndex.stop(), { once: true })
   const workspaceSettled = () => late.conversations?.live.workspaceSettled()
   workspaces.refresh.settled = workspaceSettled
   const movePending = (id: string) => {
@@ -2175,6 +2198,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // A turn's start reaches the account at once: a continue while this Mac is off goes on with it (`CloudCheckpoints.started`).
     turnStarted: (id) => {
       late.checkpoints?.started(id)
+      // Its prompt is searchable as the turn runs, not only once it ends.
+      late.threadIndex?.journalChanged(id)
       linkMentionedIssues(id)
       // A Thread's first turn is titled from its first message as it runs, not after it.
       late.titles?.turnStarted(id)
@@ -2191,6 +2216,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       late.checkpoints?.ended(id)
       late.runArtifacts?.turnEnded(id)
       late.titles?.turnEnded(id)
+      late.threadIndex?.journalChanged(id)
       workspaces.worktrees?.turnEnded(cwd)
       workspaces.retention?.changed()
       workspaces.scratch?.changed()
