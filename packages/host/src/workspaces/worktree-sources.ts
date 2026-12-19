@@ -85,6 +85,21 @@ export async function sourcePresent(git: Git, folder: string): Promise<boolean> 
   return Boolean(back && sameFolder(resolve(dir, back.trimEnd()), join(folder, ".git")))
 }
 
+/**
+ * The checkout a worktree can go on from when the one it was made from is gone: its repository's own main checkout,
+ * which Git lists first for every worktree sharing that repository. A Fin started from another Thread's worktree
+ * records that worktree as its source. When that worktree went first, the Fin's worktree stayed whole (commits, objects
+ * and branch live in the shared repository), yet every retirement refused it as a checkout with no source. On
+ * 2026-12-18, 23 repositories on one Mac were stranded this way. Undefined when there's no such checkout on this device.
+ */
+export async function liveSource(git: Git, path: string): Promise<string | undefined> {
+  const common = await git.readOutput(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).catch(() => "")
+  const list = common ? await git.output(path, ["worktree", "list", "--porcelain"]).catch(() => "") : ""
+  const main = /^worktree (.+)$/m.exec(list)?.[1]
+  if (!main || sameFolder(main, path) || !sameFolder(join(main, ".git"), common) || !await sourcePresent(git, main)) return undefined
+  return main
+}
+
 export class UnavailableSource extends Error {}
 
 export async function verifySource(git: Git, member: { path: string; repoRoot: string }): Promise<void> {

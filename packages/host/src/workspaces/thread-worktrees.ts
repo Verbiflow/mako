@@ -12,7 +12,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import type { ThreadStore } from "../threads/index.js"
 import { SessionIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { WORKTREE_BRANCH_PREFIX as BRANCH_PREFIX, PROJECT_CHECKOUT_FILE, projectCheckoutText, retiredRef, worktreeCheckout, worktreeSlug, type RetiredRepository, type RetiredWork } from "../contracts/thread-worktrees.js"
-import { sourcePresent, verifySource, WorktreeSources } from "./worktree-sources.js"
+import { liveSource, sourcePresent, verifySource, WorktreeSources } from "./worktree-sources.js"
 import { privateIgnored } from "./worktree-rebuildable.js"
 import { applyMoveCheckpoint, verifyReturningWorktree } from "./move-checkpoint.js"
 import { coldHolding, removeCold, retirementPending } from "./cold-removal.js"
@@ -36,7 +36,7 @@ import { ConversationIdSchema, membersOf, WorktreeReceipts, type Member, type Re
 import { WorktreeChangeMoves } from "./worktree-change-moves.js"
 import { pruneBackups, pruneEmpty, type StayedPaths, type Adjuster, type MoveLedger } from "./worktree-move.js"
 import type { MoveHaste, MoveOutcome, MoveShares } from "../contracts/workspace-moves.js"
-import { hostLog, hostWarn } from "../base/host-log.js"
+import { hostLog, hostWarn, traceOp } from "../base/host-log.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import { fillWorktree, ProjectMissingError, reattachWorktree, restoredFilesMatch, workingCheckout } from "./worktree-reattach.js"
@@ -2569,6 +2569,7 @@ export class ThreadWorktreeService {
 
   private async restore(retired: RetiredWorktree): Promise<WorktreeRestored | undefined> {
     const { path, repoRoot } = retired
+    const op = traceOp("worktree-retirement", "restore worktree", { thread: retired.thread })
     if (await retirementPending(path)) return { kind: "failed", path, why: `Check the saved files at ${coldHolding(path)} and ${path} before continuing. This checkout's retirement did not finish.` }
     // There already (another host made it again, or it was never gone), or its Thread is gone: nothing to make.
     const there = retired.repositories ? existsSync(join(path, PROJECT_CHECKOUT_FILE)) : await workingCheckout(this.git, path)
@@ -2579,10 +2580,11 @@ export class ThreadWorktreeService {
     }
     if (there || !this.threads.thread(retired.thread)) {
       this.threads.forgetRetiredWorktree(path)
+      op.skipped(there ? "already-there" : "thread-gone")
       return undefined
     }
     const failed = (why: string, project?: string): WorktreeRestored => {
-      hostWarn("worktrees", "a Thread's worktree couldn't be made again", { path, repoRoot, why })
+      op.failed({ error: new Error(why) })
       return { kind: "failed", path, why, ...(project && { project }) }
     }
     if (existsSync(path) && (await readdir(path)).length) return failed(`${path} holds other files now, which Mako won't write over.`)
@@ -2619,8 +2621,26 @@ export class ThreadWorktreeService {
     for (const { member } of made) if (member.pinned) await this.git.output(member.repoRoot, ["update-ref", "-d", member.pinned, member.head]).catch(() => "")
     const notes = made.map(({ member, note }) => (made.length > 1 ? `${relative(path, member.path)} ${note}` : note))
     const [first] = made
-    hostLog("worktrees", "a Thread's worktree was made again", { path, repoRoot, repositories: made.length, ...(first?.on && { branch: first.on }) })
-    return { kind: "restored", path, ...(first?.on && { branch: first.on }), head: first?.head ?? retired.head, note: `${notes.join("; ")}. Its files are that commit's: installed packages and build output went with the folder, so install again before you build or test.` }
+    const carried = await this.carryRestored(retired)
+    op.ok({ repositories: made.length, checkpoints: made.filter((add) => add.checkpoint).length, carried })
+    const installs = carried ? "Its installed packages are linked from the main checkout again, as a new worktree's are" : "Its installed packages and build output went with the folder, so install again before you build or test"
+    return { kind: "restored", path, ...(first?.on && { branch: first.on }), head: first?.head ?? retired.head, note: `${notes.join("; ")}. ${installs}.` }
+  }
+
+  /**
+   * What a new worktree gets from the main checkout, for one made again: the recipe's carry (installed packages linked
+   * entry by entry, not copied) and its install steps' outputs cloned where their inputs match. How many entries came.
+   */
+  private async carryRestored(retired: RetiredWorktree): Promise<number> {
+    try {
+      const recipe = await this.setup?.recipe(retired.path).catch(() => undefined)
+      const { copied } = await this.borrowing.carry(retired.thread, retired.repoRoot, retired.path, withInstructionFiles(recipe?.carry ?? []))
+      this.carryOutputs(retired.thread, retired.repoRoot, retired.path, recipe?.prepare ?? [])
+      return copied
+    } catch (error) {
+      hostWarn("worktrees", "a worktree made again couldn't get the main checkout's files", { error: error instanceof Error ? error.message : String(error) })
+      return 0
+    }
   }
 
   /**
@@ -2689,7 +2709,7 @@ export class ThreadWorktreeService {
 
   /** The checkpoint read from the account and laid over the worktree just made; why not, in words, when it can't be. */
   private async layCheckpoint(path: string, repoRoot: string, checkpoint: MoveCheckpoint): Promise<string | undefined> {
-    if (!this.readCheckpoint) return localWords("its uncommitted work is in the Mako cloud, and this Mac isn't connected to it.")
+    if (!this.readCheckpoint) return "its saved uncommitted work can't be read on this Mac."
     const folder = await mkdtemp(join(tmpdir(), "mako-cold-"))
     try {
       const file = join(folder, "checkpoint.bundle")
@@ -2702,7 +2722,7 @@ export class ThreadWorktreeService {
       })
       return undefined
     } catch (error) {
-      return `its uncommitted work couldn't be brought back from the Mako cloud: ${error instanceof Error ? error.message : String(error)}`
+      return `its saved uncommitted work couldn't be brought back: ${error instanceof Error ? error.message : String(error)}`
     } finally {
       await rm(folder, { recursive: true, force: true })
     }
@@ -2732,6 +2752,49 @@ export class ThreadWorktreeService {
   /** Where a cold Thread's checkpoints are read back from (the account); without it a checkpointed worktree isn't made again. */
   followColdCheckpoints(read: (sha256: string, file: string) => Promise<void>): void {
     this.readCheckpoint = read
+  }
+
+  /**
+   * Worktrees whose source checkout is gone (`liveSource`), pointed at their repository's own main checkout so they
+   * retire and come back like any other. A checkout of several repositories moves only when each has one and they agree
+   * on one project folder. Nothing on disk changes. How many checkouts moved.
+   */
+  async reanchorStranded(): Promise<number> {
+    const groups = new Map<string, ThreadWorktree[]>()
+    for (const row of this.threads.worktrees()) {
+      const checkout = worktreeCheckout(row)
+      groups.set(checkout, [...groups.get(checkout) ?? [], row])
+    }
+    let moved = 0
+    for (const [checkout, members] of groups) {
+      const [first] = members
+      if (!first || !existsSync(checkout) || this.sources.retiredAt(checkout)) continue
+      const sources = new Map<string, string>()
+      for (const member of members) {
+        if (await sourcePresent(this.git, member.repoRoot)) continue
+        const source = existsSync(member.path) ? await liveSource(this.git, member.path) : undefined
+        if (!source) {
+          sources.clear()
+          break
+        }
+        sources.set(member.path, source)
+      }
+      if (!sources.size || sources.size !== members.length) continue
+      // The project folder the source names, as the gone one named this checkout's: the same folder beside or inside it.
+      const projects = new Set(members.map((member) => {
+        const source = sources.get(member.path)!
+        const inside = checkout === member.path ? relative(member.repoRoot, member.project) : member.repoRoot.slice(member.project.length)
+        if (checkout === member.path) return inside.startsWith("..") ? "" : join(source, inside)
+        return source.endsWith(inside) ? source.slice(0, -inside.length) : ""
+      }))
+      const [project] = projects
+      if (projects.size !== 1 || !project) continue
+      const single = members.length === 1 && checkout === first.path
+      this.threads.reanchorWorktree(checkout, single ? sources.get(first.path)! : project, project, single ? new Map() : sources)
+      hostLog("worktrees", "a worktree whose source checkout is gone goes on from its repository's own", { path: checkout, from: first.project, to: project })
+      moved++
+    }
+    return moved
   }
 
   /**
