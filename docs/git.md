@@ -29,6 +29,10 @@ The desk's own status waits 120 ms for its files' line counts and sends slower o
 Another device hears no such push, so the owner's answer to a peer waits up to two seconds for them
 (`PEER_COUNT_WAIT_MS`); before, a large change set reached the other desk without its added and
 removed lines. `test-peer-workspace.ts` slows counting past the desk's wait.
+Before it answers, each peer read checks every registered worktree in the folder against its main checkout
+(`verifyReturningWorktree`). Those checks, and each one's two Git lookups, run together, so a project of several
+repositories waits for its slowest check rather than one Git process after another. `test-peer-workspace.ts` slows
+those lookups and expects them to overlap.
 Nothing tells a viewer what changes on the owner with no agent working (the person's editor, a commit in a
 terminal). So while a live peer Thread's Changes or Files panel is on screen in a shown, focused window, the desk
 reads the owner's status again eight seconds after the last read ended (`followPeerWorkspace`, `PEER_REFRESH_MS`,
