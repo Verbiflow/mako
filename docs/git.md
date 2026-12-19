@@ -29,6 +29,14 @@ The desk's own status waits 120 ms for its files' line counts and sends slower o
 Another device hears no such push, so the owner's answer to a peer waits up to two seconds for them
 (`PEER_COUNT_WAIT_MS`); before, a large change set reached the other desk without its added and
 removed lines. `test-peer-workspace.ts` slows counting past the desk's wait.
+Nothing tells a viewer what changes on the owner with no agent working (the person's editor, a commit in a
+terminal). So while a live peer Thread's Changes or Files panel is on screen in a shown, focused window, the desk
+reads the owner's status again eight seconds after the last read ended (`followPeerWorkspace`, `PEER_REFRESH_MS`,
+mounted by `PeerWorkspaceRefresh` in the stage). Every answer starts the wait over, so a busy agent's own reads leave
+it nothing to ask; a read that changes nothing (a refusal, a read under way) arms nothing; the panel isn't mounted
+while its owner is off; and a cloud Thread's machine tells the desk of its work, so it takes no timer. An idle panel
+asks about seven times a minute, each a kept owner's tens of milliseconds. `test-peer-workspace-refresh.ts` holds the
+pacing and `npm run test:peer-workspace-ui` (`?mock&app=cloud-thread&peer=1`) counts the reads on the desk.
 
 After a checkout is removed, Mako looks up its remembered root from the session folder
 upwards. This keeps a nested repository under its own project. Windows drive paths match
