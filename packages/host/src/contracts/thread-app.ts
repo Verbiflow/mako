@@ -143,15 +143,18 @@ export type ThreadAppView =
   /**
    * The app of a folder on a cloud Thread's machine while that machine sleeps: said by this Mac's host from what it
    * knows, since a window's look never wakes it. Anything that needs the machine wakes it: a message to its agent,
-   * running or opening the app, a read of its files.
+   * running or opening the app, a read of its files. Another of the person's devices that isn't connected (`away`) is
+   * said the same way, from what this device last saw there, but nothing here wakes it.
    */
   | {
       kind: "asleep"
       project: string
-      /** Where the app runs, in words: `a cloud machine`. */
+      /** Where the app runs, in words: `a cloud machine`, or the device's name. */
       where: string
       /** Set while a call this Mac made to the machine is waking it. */
       waking?: true
+      /** Another device's app while that device isn't connected: no call from here wakes it, so nothing is offered. */
+      away?: true
       /** The app as this Mac last saw it awake, when it had one set up: paused with the machine, it wakes as it was. */
       last?: AppAsleepLast
     }

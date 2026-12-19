@@ -12,7 +12,8 @@
 // setup-fallback (the same, with Codex chosen for setting up but signed out), and
 // setup-asking (not set up, after a setup Thread's turn ended without a recipe),
 // asleep (a cloud Thread's machine asleep, its app paused running; Run or Open wakes it),
-// asleep-stopped (the same, the app stopped when it fell asleep), waking (asleep, a call waking it), and
+// asleep-stopped (the same, the app stopped when it fell asleep), waking (asleep, a call waking it),
+// away (another device's Thread while that device is offline, its app last seen running; nothing to run), and
 // rail (running, with four of the api project's Threads in worktrees whose
 // apps run, start, crash and wait, for the sidebar's marks and the Inbox's Room).
 import { toast } from "sonner"
@@ -637,6 +638,16 @@ export function installMockThreadApp(): void {
       emit("check:quick", QUICK_PASS)
       break
     }
+    case "away":
+      putThreadApp(CWD, {
+        kind: "asleep",
+        away: true,
+        project: "mako",
+        where: "Studio",
+        last: { phase: "running", startedAt: minutes(48), processes: [{ name: "web", state: "running", port: PORT }] },
+      })
+      emit("check:quick", QUICK_PASS)
+      break
     case "crashed":
       emit("process:web", [...START, ...EDITS, ...CRASH])
       putThreadApp(CWD, { ...ready("crashed"), processes: [{ name: "web", state: "exited", port: PORT, exit: { code: 1, afterMs: 9_000, at: minutes(0) } }] })

@@ -50,7 +50,8 @@ export function installHostThreadApp(): void {
       every: () => {
         const view = threadAppStore.get().byCwd[cwd]
         if (!view) return UNAVAILABLE_MS
-        if (view.kind === "asleep") return ASLEEP_MS
+        // Another device that's offline says it's back on the account's list: no sooner here than a failed look would.
+        if (view.kind === "asleep") return view.away ? UNAVAILABLE_MS : ASLEEP_MS
         return busy(view) ? owner.appFollowing() ? 2_000 : BUSY_MS : SETTLED_MS
       },
       read: async (current) => {
@@ -84,7 +85,7 @@ export function installHostThreadApp(): void {
       entry.expected = { from: [view.phase, ...(view.phase === "crashed" ? (["stopped"] as const) : [])], to, until: Date.now() + EXPECT_MS }
       putThreadApp(cwd, { ...view, phase: to })
     }
-    if (view?.kind === "asleep") putThreadApp(cwd, { ...view, waking: true })
+    if (view?.kind === "asleep" && !view.away) putThreadApp(cwd, { ...view, waking: true })
     refresh(cwd)
     Promise.resolve().then(run).then((outcome) => {
       for (const problem of outcome?.problems ?? []) toast.error(problem)

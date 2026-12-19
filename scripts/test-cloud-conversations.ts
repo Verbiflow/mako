@@ -3904,6 +3904,51 @@ test("another Mac's conversation while that Mac is off reads from the copy it ke
   assert.deepEqual(studioCalls, ["mako:live-snapshot"], "and read on the Studio, not from its copy")
 })
 
+test("another device's app, looked at from here while that device is off, is said as away with what it last ran, never gone; back, it's read there again", async () => {
+  const machine = await cloudMachine()
+  const myDevice = await machine.account.deviceId()
+  const studio = "8c2e4a1f-5b3d-4e6a-9f0c-1d2e3f4a5b6c"
+  const conversation = randomUUID()
+  const listed: ListedSession = {
+    session: randomUUIDFor(conversation), thread: randomUUID(), conversation, harness: "claude", title: "Ship the webhooks", state: "idle",
+    folder: CLONE, createdAt: "2026-10-24T20:00:00.000Z", activityAt: "2026-10-24T20:00:00.000Z", generation: 1, nativeId: "0b7e", runsOn: { kind: "device", deviceId: studio }, listedAt: "2026-10-24T20:00:01.000Z",
+  }
+  machine.account.sessionListings = async () => ({ sessions: [listed], seq: 1 })
+  machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: myDevice! })
+  machine.account.onThreadListings = () => () => {}
+  const running: ThreadAppView = { kind: "ready", project: "Hello-World", phase: "running", startedAt: 5, address: { host: "127.0.0.1", port: 21000 }, processes: [{ name: "web", state: "running", port: 21000 }], checks: [] }
+  const serve = async () => serveHostThroughGateway(await machine.gateway.connectRuntime(), {
+    runtimeId: `d-${studio}`,
+    build: "test",
+    invoke: async (channel) => JSON.stringify(channel === "mako:thread-app" ? running : channel === "mako:live-state" ? { id: conversation } : { session: { id: conversation } }),
+  })
+  let studioRuntime = await serve()
+  after(() => studioRuntime.close())
+  const { router } = conversations(machine.account, join(scratch, "device-app-away", "conversations.json"))
+  await router.start()
+  await until("listed", () => router.summaries().some((summary) => summary.session.id === conversation))
+  const folder = (await router.folder(conversation))!
+  const look = async () => {
+    const answered = await folder.call("mako:thread-app", [CLONE])
+    assert.ok(answered !== "here")
+    // SAFETY: a look's answer is the view the device's host or this Mac's router made, passed through as encoded.
+    return decodeRuntimeValue(answered.value) as ThreadAppView
+  }
+  const awake = await look()
+  assert.ok(awake.kind === "ready" && awake.phase === "running")
+  assert.equal(awake.address, undefined, "a device's loopback address isn't this Mac's to open")
+
+  await studioRuntime.close()
+  const away = await look()
+  assert.deepEqual(away, {
+    kind: "asleep", away: true, project: "Hello-World", where: "Studio",
+    last: { phase: "running", processes: [{ name: "web", state: "running", port: 21000 }], startedAt: 5 },
+  }, "away, with what it last ran there, and no address here")
+
+  studioRuntime = await serve()
+  assert.equal((await look()).kind, "ready", "read on the Studio again once it's back")
+})
+
 /**
  * One of this Mac's conversations in a Thread its store has, a router that routes it, the cloud Threads it may move to,
  * and the account's list, which hears of each move from the cloud a moment after it: moved and brought back as
