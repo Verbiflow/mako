@@ -242,6 +242,7 @@ async function checkMove(root: string) {
   assert.equal(offline.counts.warm, 0)
   assert.equal(attempts, 1)
   assert.ok(!offline.logs.join("").includes("private fixture detail"))
+  assert.ok(offline.logs.some((line) => line.includes('"outcome":"failed"') && line.includes('"errorClass":"Error"') && line.includes('"keys":"mcp.list"')), "the failure stays diagnosable: its class and the keys left unsent, never its message")
   offline.account.write = write
   await offline.arrive()
   assert.equal(offline.counts.warm, 1)

@@ -769,15 +769,18 @@ test("the account refuses one edit by name: it's dropped and said, the others ar
   assert.ok(lines.some((line) => line.fields.outcome === "applied" && String(line.fields.keys).includes("theme")))
 })
 
-test("a failed request logs its own error, not another preference's state", async () => {
+test("a failed request logs its own failure, by class and reason, never its message or another preference's state", async () => {
   const cloud = account()
   const { host, lines } = logged(scratch(), cloud)
   await host.sync()
   cloud.state.reachable = false
   await host.set("mcp.list", {})
   const failed = lines.find((line) => line.fields.outcome === "failed")
-  assert.equal(failed?.fields.error, "offline")
+  assert.equal(failed?.fields.reason, "account-unreachable")
+  assert.equal(failed?.fields.errorClass, "Error")
   assert.equal(failed?.fields.keys, "mcp.list")
+  // An error's message can quote a value it was sent (an MCP server's definition): it stays out of the log.
+  assert.ok(!JSON.stringify(failed).includes("offline"))
 })
 
 test("an edit traced across devices: the same op from the edit, through the account, to the device that heard it", async () => {
