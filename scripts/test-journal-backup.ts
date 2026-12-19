@@ -63,6 +63,7 @@ class MemoryAccount implements RecordRemote {
     return { holdings, next: null }
   }
   async pull() { return null }
+  async sessions() { return [] }
   async head(harness: string, nativeId: string): Promise<RecordHead | null> {
     const units = [...this.units].filter(([key]) => key.startsWith(`${harness}\n${nativeId}\n`)).map(([, unit]) => unit)
     return units.length ? { through: units.length, units } : null
