@@ -65,6 +65,10 @@ const fixtureReads = [
   "mako:rule-layers",
   "mako:remembered",
   "mako:thread-titles",
+  /** Read from the profile's own Thread index file, which its host fills from the read-only stores. */
+  "mako:thread-index-search",
+  "mako:thread-index-older",
+  "mako:thread-index-open",
   "mako:worktrees",
   /** Reads and watches HEAD files; runs no git. Finds worktrees made outside Mako. */
   "mako:checkout-heads",
