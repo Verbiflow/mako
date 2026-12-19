@@ -134,6 +134,7 @@ import { openAsk } from "@mako/host/contracts/children"
 import { PORT_QUESTION, WAKE_QUESTIONS, WAKE_QUESTIONS_TITLE } from "./mock-questions"
 import type { LiveInputQuestion } from "@mako/host/contracts/live-questions"
 import { PROJECT_IDENTITY_SCENE, SIMULATOR_ELSEWHERE, projectIdentityRefs, sceneIdentity } from "./mock-project-identity"
+import { AWAY_DEVICE_SCENE, AWAY_FOLDER, AWAY_LOCAL, awayDeviceRefs, awayDeviceSummaries } from "./mock-away-device"
 import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, apexThreadSpend, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
 /** What the mock host suggests after the cloud Thread's turn (`?app=cloud-thread&prompt-suggestion`). */
@@ -675,6 +676,13 @@ export function installMockBridge() {
     liveSnapshots.set(snapshot.session.id, snapshot)
     acpSessions.set(snapshot.session.id, snapshot.session)
     boot.live.push(summary)
+  }
+  if (scene === AWAY_DEVICE_SCENE) {
+    boot.live.push(...awayDeviceSummaries())
+    Reflect.set(window, "awayScene", {
+      away: () => emit({ type: "live-listed", summaries: awayDeviceSummaries(Date.now()) }),
+      back: () => emit({ type: "live-listed", summaries: awayDeviceSummaries(), ownerBack: true }),
+    })
   }
   if (scene === "busy") {
     BUSY_SESSIONS.forEach((entry, index) => liveSnapshots.set(entry.conversation, busySnapshot(index)))
@@ -2239,7 +2247,7 @@ export function installMockBridge() {
     },
     threads: async () => {
       const fixture = mockThreads()
-      const threads = scene === "rail" ? fixture.threads.map(railRef) : [...keptThreads(), ...(scene === "busy" ? busyRefs() : []), ...(scene === "apex" && !remoteApex ? [...apexRefs(), ...benchScene.refs] : []), ...(scene === "automations" ? automationRefs() : []), ...(scene === PROJECT_IDENTITY_SCENE ? projectIdentityRefs() : fixture.threads)]
+      const threads = scene === "rail" ? fixture.threads.map(railRef) : [...keptThreads(), ...(scene === "busy" ? busyRefs() : []), ...(scene === "apex" && !remoteApex ? [...apexRefs(), ...benchScene.refs] : []), ...(scene === "automations" ? automationRefs() : []), ...(scene === PROJECT_IDENTITY_SCENE ? projectIdentityRefs() : scene === AWAY_DEVICE_SCENE ? awayDeviceRefs() : fixture.threads)]
       if (scene === "rail" && !railRunsSent) {
         railRunsSent = true
         setTimeout(() => {
@@ -4365,7 +4373,7 @@ export function installMockBridge() {
     savedWorktree: async () => null,
     projectSync: async (_scope, enabled) => enabled ?? true,
     projectHints: async () => [],
-    projectLink: async () => null,
+    projectLink: async ({ folder }, local) => (scene === AWAY_DEVICE_SCENE && folder === AWAY_FOLDER && local === AWAY_LOCAL ? AWAY_LOCAL : null),
     projectHere: async (_request, approved) => approved ? { folder: "/Users/someone/store" } : { preview: {
       device: "d1", github: true, repositories: ["api", "web"].map(path => ({ path, remote: `https://github.com/example/store-${path}` })),
     } },
