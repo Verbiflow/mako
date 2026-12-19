@@ -3,7 +3,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { gitFileText, parseGitConfig } from "@mako/git"
 import { locateCheckout } from "../base/checkout-location.js"
 import { discoverRepositories } from "../git/index.js"
-import { PROJECT_FOLDER_REPOSITORIES, repositoryIdentity, settleProjectFolder, type ProjectFolderRecord, type ProjectFolderRecords, type ProjectIdentity } from "../contracts/project-identity.js"
+import { isProjectFolderIdentity, PROJECT_FOLDER_REPOSITORIES, repositoryIdentity, settleProjectFolder, type ProjectFolderRecord, type ProjectFolderRecords, type ProjectIdentity } from "../contracts/project-identity.js"
 import { checkoutKey, drivePath } from "../contracts/worktree-paths.js"
 
 export interface ProjectIdentitiesDeps {
@@ -22,8 +22,11 @@ export interface ProjectIdentitiesDeps {
 /** Where the account keeps project folders' identities, so each keeps one on every device and over time. */
 export interface ProjectFolderBook {
   read(): ProjectFolderRecords
-  /** Records one project folder (`settleProjectFolder`); absent where this device can't write them (a cloud machine). */
-  record?(identity: ProjectIdentity, record: ProjectFolderRecord): void
+  /**
+   * Records one project folder (`settleProjectFolder`), fitted to what the account keeps without dropping a record a
+   * folder here is named by (`named`, `fittedProjectFolders`); absent where this device can't write them (a cloud machine).
+   */
+  record?(identity: ProjectIdentity, record: ProjectFolderRecord, named: ReadonlySet<ProjectIdentity>): void
 }
 
 /** How many folders' answers are kept: a rail lists a few hundred projects at most. */
@@ -232,9 +235,16 @@ export class ProjectIdentities {
     const book = this.#deps.recorded
     const settled = settleProjectFolder(book?.read() ?? {}, identities, basename(folder), this.#now())
     if (!settled) return undefined
-    if (settled.record) book?.record?.(settled.identity, settled.record)
+    if (settled.record) book?.record?.(settled.identity, settled.record, this.#named(settled.identity))
     this.#foundProjectFolder(folder)
     return settled.identity
+  }
+
+  /** The project folders' identities this device's folders are named by now, with `identity`. */
+  #named(identity: ProjectIdentity): Set<ProjectIdentity> {
+    const named = new Set([identity])
+    for (const kept of this.#kept.values()) if (kept.settled && isProjectFolderIdentity(kept.settled)) named.add(kept.settled)
+    return named
   }
 
   /**

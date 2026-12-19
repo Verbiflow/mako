@@ -124,7 +124,7 @@ import type { HostOwner } from "./create-host.js"
 import { backgroundWork } from "./contracts/background-work.js"
 import { withChildren } from "./contracts/native-agents.js"
 import { projectFolder, projectFolderOf, worktreeIn } from "./contracts/worktree-paths.js"
-import { projectKeyOf, type ProjectFolderRecord, type ProjectIdentity } from "./contracts/project-identity.js"
+import { fittedProjectFolders, projectKeyOf, type ProjectFolderRecord, type ProjectIdentity } from "./contracts/project-identity.js"
 import { PREFERENCE_SCHEMAS } from "./contracts/preferences.js"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -2126,16 +2126,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }
   // A project folder's identity is the account's once a device records it, so another device holding some of its
   // repositories, or this one after it gains another, keeps it (`settleProjectFolder`). A cloud machine only reads them.
-  const recordProjectFolder = (identity: ProjectIdentity, record: ProjectFolderRecord) => {
+  const recordProjectFolder = (identity: ProjectIdentity, record: ProjectFolderRecord, named: ReadonlySet<ProjectIdentity>) => {
     const held = preferences.value("projects.folders") ?? {}
     if (isDeepStrictEqual(held[identity], record)) return
-    const next = PREFERENCE_SCHEMAS["projects.folders"].safeParse({ ...held, [identity]: record }).data
-    if (!next) return hostLog("project-identities", "a project folder's record isn't one the account keeps", { outcome: "refused" })
-    try {
-      preferences.change("projects.folders", next)
-    } catch {
-      // Past what one preference holds (`PreferenceStore` logs it): the folder goes unrecorded and is named as before.
-    }
+    const fitted = fittedProjectFolders({ ...held, [identity]: record }, named)
+    const next = fitted && PREFERENCE_SCHEMAS["projects.folders"].safeParse(fitted).data
+    // Unrecorded, the folder is named as before. Never the person's edit, so never said to them (`UNSAID_PREFERENCES`).
+    if (!next) return hostLog("project-identities", "a project folder couldn't be recorded", { outcome: "skipped", reason: fitted ? "unreadable" : "full" })
+    preferences.change("projects.folders", next)
   }
   preferenceListeners.add(() => late.conversations?.projectIdentities.recordsChanged())
   const opened = await openConversations({

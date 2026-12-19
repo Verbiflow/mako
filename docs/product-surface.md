@@ -585,7 +585,10 @@ on any device takes a recorded project when they share a repository and more tha
 and the folder has the name the project was first seen in. So a repository added that sorts first, one removed, and a
 device holding some or more of them keep the identity, while two projects that share one library stay two. A folder
 two recorded projects would take goes to the one it shares the most with, then the one first seen in a folder of its
-name, then the one recorded first; neither record changes. Each answer rests on the files it was read from (each
+name, then the one recorded first; neither record changes. The records always fit one preference (64 of them, in its
+16 KB, `fittedProjectFolders`): room is made by dropping the oldest that no folder on this device is named by, never one
+it is, and a device that still names a dropped one records it again. The host writes them on its own, so one the account
+refuses is logged and never said to a window (`UNSAID_PREFERENCES`). Each answer rests on the files it was read from (each
 repository's `config`, a linked worktree's `.git`, the folders a project folder's walk read): asked again over two
 seconds later it's checked by `stat` alone, and read again where one changed, so a changed remote or a repository
 added or removed regroups the rail at the next listing. The host reads each folder's

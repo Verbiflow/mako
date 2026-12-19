@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 import { z } from "zod"
 import { laterEdit, preferenceJsonProblem, PreferencesSchema, splitPreferenceWrites, type PreferenceEntry, type PreferenceRejections, type Preferences } from "@mako/protocol/preferences"
 import { publishFileSync } from "../base/published-files.js"
-import { isPreferenceName, PREFERENCE_NAMES, readPreference, type AccountPreferences, type PreferenceRefusal, type PreferencesAccount, type PreferenceName, type PreferenceValue, type PreferenceSnapshot, type PreferenceValues } from "../contracts/preferences.js"
+import { isPreferenceName, PREFERENCE_NAMES, readPreference, UNSAID_PREFERENCES, type AccountPreferences, type PreferenceRefusal, type PreferencesAccount, type PreferenceName, type PreferenceValue, type PreferenceSnapshot, type PreferenceValues } from "../contracts/preferences.js"
 import type { JsonValue } from "../contracts/json.js"
 import type { MethodTable } from "../base/methods.js"
 
@@ -401,7 +401,7 @@ export class PreferenceStore {
     for (const [key, reason] of Object.entries(rejected)) {
       const op = ops[key]
       this.#deps.log?.("a preference edit was refused", { key: key.slice(0, 64), reason, outcome: "refused", ...(correlationId ? { correlationId } : { file: "own" }), ...(op && { op }) })
-      if (isPreferenceName(key) && op) this.#refused = [...this.#refused, { name: key, reason, op }].slice(-REFUSALS_KEPT)
+      if (isPreferenceName(key) && op && !UNSAID_PREFERENCES.includes(key)) this.#refused = [...this.#refused, { name: key, reason, op }].slice(-REFUSALS_KEPT)
     }
   }
 

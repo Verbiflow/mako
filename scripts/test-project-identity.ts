@@ -6,8 +6,9 @@ import { test } from "node:test"
 import { projectKey } from "@mako/protocol/account-rules"
 import { ReportedSessionSchema, rowsForLink, type ReportedSession } from "@mako/protocol/thread-listing"
 import { PROJECT_IDENTITY_VERSION } from "@mako/protocol"
-import { isProjectFolderIdentity, portableProjectName, PROJECT_FOLDER_RECORDS, projectFolderIdentity, projectIdentityName, projectKeyOf, repositoryIdentity, settleProjectFolder, type ProjectFolderRecords } from "@mako/host/contracts/project-identity"
+import { fittedProjectFolders, isProjectFolderIdentity, portableProjectName, PROJECT_FOLDER_RECORDS, projectFolderIdentity, projectIdentityName, projectKeyOf, repositoryIdentity, settleProjectFolder, type ProjectFolderRecords } from "@mako/host/contracts/project-identity"
 import { PREFERENCE_SCHEMAS } from "@mako/host/contracts/preferences"
+import { preferenceJsonProblem } from "@mako/protocol/preferences"
 import { ProjectIdentities } from "@mako/host/conversations/project-identities"
 import type { ThreadRef } from "../src/lib/types"
 import type { AcpPresence } from "../src/state/acp-presence"
@@ -163,9 +164,27 @@ test("a project folder keeps the identity the account recorded: a repository add
 
   // A new project whose first repository already names another is named by its next one.
   assert.equal(settleProjectFolder(records, [api, "github.com/acme/zed"], "other", 6)?.identity, "github.com/acme/zed/..")
-  const full = Object.fromEntries(Array.from({ length: PROJECT_FOLDER_RECORDS }, (_, index) => [`github.com/acme/r${index}/..`, { members: [`github.com/acme/r${index}`], at: index }]))
-  assert.deepEqual(settleProjectFolder(full, [web], "web", 7), { identity: `${web}/..` }, "past what the account records, a new one is named as before, unrecorded")
   assert.equal(settleProjectFolder(records, [], "empty", 7), undefined)
+})
+
+test("the recorded project folders always fit one preference: the oldest no folder here is named by go first", () => {
+  // Long identities with all the repositories a record keeps: a few dozen of them pass the account's 16 KB.
+  const long = (project: number, member: number) => `github.com/${"acme".repeat(20)}/project-${project}-repository-${member}-${"x".repeat(120)}`
+  const recordOf = (project: number) => ({ members: Array.from({ length: 24 }, (_, member) => long(project, member)).sort(), name: `project-${project}`, at: 1_000 + project })
+  const many: ProjectFolderRecords = Object.fromEntries(Array.from({ length: 40 }, (_, project) => [`${long(project, 0)}/..`, recordOf(project)]))
+  assert.ok(preferenceJsonProblem(JSON.stringify(many)), "unfitted, the account would refuse it")
+  const here = new Set([`${long(0, 0)}/..`, `${long(39, 0)}/..`])
+  const fitted = fittedProjectFolders(many, here)!
+  assert.equal(preferenceJsonProblem(JSON.stringify(fitted)), undefined, "fitted, it's one the account keeps")
+  assert.ok(PREFERENCE_SCHEMAS["projects.folders"].safeParse(fitted).success)
+  assert.ok([...here].every((identity) => identity in fitted), "the oldest, named by a folder here, stays")
+  const kept = Object.keys(fitted).filter((identity) => !here.has(identity)).map((identity) => fitted[identity]!.at)
+  const dropped = Object.keys(many).filter((identity) => !(identity in fitted)).map((identity) => many[identity]!.at)
+  assert.ok(dropped.length && Math.max(...dropped) < Math.min(...kept), "the oldest of the rest went first")
+  assert.deepEqual(fittedProjectFolders({ a: { members: ["github.com/acme/a"], at: 1 } }, new Set()), { a: { members: ["github.com/acme/a"], at: 1 } }, "what fits is left as it is")
+  const counted = Object.fromEntries(Array.from({ length: PROJECT_FOLDER_RECORDS + 1 }, (_, index) => [`github.com/acme/r${index}/..`, { members: [`github.com/acme/r${index}`], at: index }]))
+  assert.deepEqual(Object.keys(fittedProjectFolders(counted, new Set())!).length, PROJECT_FOLDER_RECORDS, "and at most as many as it records")
+  assert.equal(fittedProjectFolders(many, new Set(Object.keys(many))), undefined, "those named here that don't fit on their own: nothing is written")
 })
 
 test("a project folder's identity is the account's on every device, and each answer is read again when its files change", async () => {

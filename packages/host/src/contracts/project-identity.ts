@@ -1,4 +1,5 @@
 import { ProjectKeySchema, type ProjectKey } from "@mako/protocol/account-rules"
+import { preferenceJsonProblem } from "@mako/protocol/preferences"
 
 /**
  * A project's identity on every device: what the rail groups Threads under, what the account keeps a pin, a hide or a
@@ -95,11 +96,27 @@ export type ProjectFolderRecords = Record<ProjectIdentity, ProjectFolderRecord>
 /** The most repositories one record keeps: a project's folders over time, beyond the twelve one folder holds. */
 export const PROJECT_FOLDER_RECORD_MEMBERS = 2 * PROJECT_FOLDER_REPOSITORIES
 
-/**
- * The most project folders the account records. A new one past it, or past what one preference holds, goes unrecorded
- * and is named as before; those recorded keep their names.
- */
+/** The most project folders the account records (`fittedProjectFolders`). */
 export const PROJECT_FOLDER_RECORDS = 64
+
+/**
+ * `records` as the account can keep them: at most `PROJECT_FOLDER_RECORDS`, in what one preference holds
+ * (`preferenceJsonProblem`, the account's own check). Room is made by dropping, oldest recorded first, those no folder
+ * on this device is named by (`named`): a project folder gone from every device is never named again, so the oldest
+ * of them are the likeliest gone, and a record another device still names is recorded again when it reads that
+ * device's folder, while one this device names would rename its own folders now. Undefined when those this device names
+ * don't fit on their own: nothing is written, and its new folder is named as before, unrecorded.
+ */
+export function fittedProjectFolders(records: ProjectFolderRecords, named: ReadonlySet<ProjectIdentity>): ProjectFolderRecords | undefined {
+  const fitted = { ...records }
+  const droppable = Object.keys(fitted).filter((identity) => !named.has(identity)).sort((left, right) => fitted[left]!.at - fitted[right]!.at)
+  while (Object.keys(fitted).length > PROJECT_FOLDER_RECORDS || preferenceJsonProblem(JSON.stringify(fitted))) {
+    const oldest = droppable.shift()
+    if (oldest === undefined) return undefined
+    delete fitted[oldest]
+  }
+  return fitted
+}
 
 /** A project folder's identity, and its record as the account should hold it now (none: as it holds it). */
 export interface SettledProjectFolder {
@@ -140,10 +157,7 @@ export function settleProjectFolder(records: ProjectFolderRecords, repositories:
     return { identity: best.identity, record: { ...best.record, members: [...best.record.members, ...gained].sort() } }
   }
   const free = members.find((member) => !Object.hasOwn(records, `${member}${FOLDER_OF}`))
-  if (free) {
-    const identity = `${free}${FOLDER_OF}`
-    return Object.keys(records).length < PROJECT_FOLDER_RECORDS ? { identity, record: { members, ...name && { name }, at } } : { identity }
-  }
+  if (free) return { identity: `${free}${FOLDER_OF}`, record: { members, ...name && { name }, at } }
   return { identity: candidates[0]?.identity ?? `${members[0]}${FOLDER_OF}` }
 }
 

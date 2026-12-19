@@ -185,6 +185,12 @@ export const PREFERENCE_SCHEMAS = {
 
 export type PreferenceName = keyof typeof PREFERENCE_SCHEMAS
 
+/**
+ * Preferences the host writes on its own, never as the person's edit: one the account refuses is logged, and never said
+ * to a window (`PreferenceRefusal`), since the person did nothing to make it.
+ */
+export const UNSAID_PREFERENCES: readonly PreferenceName[] = ["projects.folders"]
+
 /** Where the account keeps the person's standing rules for each role (`ROLE_RULES`). */
 export const ROLE_PREFERENCE = { forFins: "fins.forFins", forLeads: "fins.forLeads", forApexes: "fins.forApexes" } as const satisfies Record<RoleRules, PreferenceName>
 export type PreferenceValue<Name extends PreferenceName> = z.infer<(typeof PREFERENCE_SCHEMAS)[Name]>
