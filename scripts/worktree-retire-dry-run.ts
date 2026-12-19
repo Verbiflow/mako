@@ -4,6 +4,7 @@ import { lstat, readdir, readFile, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
+import { z } from "zod"
 import { MOVE_CHECKPOINT_MAX_BYTES } from "@mako/protocol/moves"
 import { storedRetirementState } from "@mako/host/conversations/live-journal"
 import { rebuildable, type Rebuildable } from "@mako/host/workspaces/worktree-rebuildable"
@@ -222,9 +223,11 @@ interface Folder {
 }
 
 const threadData = join(home, "thread-data")
+// Only whether the owner record is complete, as `thread-scratch.ts` reads it, and when the scratch was last handed out.
+const OwnerRecord = z.object({ identity: z.object({ device: z.string(), inode: z.string() }).optional(), usedAt: z.number().optional() })
 const owners = async (registry: string, thread: string) => {
   const text = await readFile(join(registry, `${thread}.json`), "utf8").catch(() => "")
-  return text ? (JSON.parse(text) as { identity?: unknown; usedAt?: number }) : undefined
+  return text ? OwnerRecord.safeParse(JSON.parse(text)).data : undefined
 }
 const keep = (path: string) => existsSync(join(path, ".keep"))
 const folders: Folder[] = []

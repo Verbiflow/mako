@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { pipeline } from "node:stream/promises"
 import { z } from "zod"
 import { MoveCheckpointSchema, type MoveCheckpoint } from "@mako/protocol/moves"
+import { localWords } from "@mako/protocol/computer-words"
 import { hostLog } from "../base/host-log.js"
 import type { ColdAccount } from "./cold-worktrees.js"
 import { REBUILDABLE } from "./worktree-rebuildable.js"
@@ -19,19 +20,20 @@ export const LOCAL_CHECKPOINTS_MAX_BYTES = 20 * 1024 ** 3
 /** A checkpoint no retired worktree names any more (it came back, or its Thread went) is kept this long, then deleted. */
 const UNNAMED_KEPT_MS = 7 * 86_400_000
 
-const AboutSchema = z.object({
+const AboutSchema = z.lazy(() => z.object({
   checkpoint: MoveCheckpointSchema,
   at: z.number(),
   leftOut: z.object({ entries: z.array(z.object({ path: z.string(), why: z.enum(REBUILDABLE) })), count: z.number().int().nonnegative() }).optional(),
-})
+}))
 export type HeldCheckpoint = z.infer<typeof AboutSchema>
 
 const SHA = /^[0-9a-f]{64}$/
 
-/** A record a crash cut short reads as nothing, never as a throw. */
-function jsonOf(text: string): unknown {
+/** A checkpoint's record; one a crash cut short reads as nothing, never as a throw. */
+function aboutOf(text: string): HeldCheckpoint | undefined {
   try {
-    return JSON.parse(text)
+    const parsed = AboutSchema.safeParse(JSON.parse(text))
+    return parsed.success ? parsed.data : undefined
   } catch {
     return undefined
   }
@@ -79,7 +81,7 @@ export class ColdCheckpoints implements ColdAccount {
 
   async unavailable(): Promise<string | undefined> {
     const { bytes } = await this.totals()
-    return bytes >= this.#maxBytes ? "Saved worktrees fill their space on this Mac. Bring one back or delete its Thread to make room." : undefined
+    return bytes >= this.#maxBytes ? localWords("Saved worktrees fill their space on this Mac. Bring one back or delete its Thread to make room.") : undefined
   }
 
   /** Copies the bundle in under a temporary name and renames it whole; the account gets it too when it can take it. */
@@ -115,27 +117,27 @@ export class ColdCheckpoints implements ColdAccount {
       if ((await digest(file)).sha256 === sha256) return
     }
     const account = this.#account()
-    if (!account) throw new Error("The saved worktree isn't on this Mac, and this Mac isn't connected to the Mako cloud.")
+    if (!account) throw new Error(localWords("The saved worktree isn't on this Mac, and this Mac isn't connected to the Mako cloud."))
     await account.read(sha256, file)
     if ((await digest(file)).sha256 !== sha256) throw new Error("The saved worktree read back different from what was kept.")
   }
 
   /** What's held: each checkpoint's record, newest first. */
   async held(): Promise<HeldCheckpoint[]> {
-    const names = await readdir(this.#folder).catch(() => [] as string[])
+    const names = await readdir(this.#folder).catch((): string[] => [])
     const found: HeldCheckpoint[] = []
     for (const name of names) {
       if (!name.endsWith(".json") || !SHA.test(name.slice(0, -5))) continue
       const text = await readFile(join(this.#folder, name), "utf8").catch(() => "")
-      const parsed = AboutSchema.safeParse(jsonOf(text))
-      if (parsed.success) found.push(parsed.data)
+      const about = aboutOf(text)
+      if (about) found.push(about)
     }
     return found.sort((a, b) => b.at - a.at)
   }
 
   async totals(): Promise<{ count: number; bytes: number }> {
     let count = 0, bytes = 0
-    for (const name of await readdir(this.#folder).catch(() => [] as string[])) {
+    for (const name of await readdir(this.#folder).catch((): string[] => [])) {
       if (!name.endsWith(".bundle")) continue
       const info = await stat(join(this.#folder, name)).catch(() => undefined)
       if (!info) continue

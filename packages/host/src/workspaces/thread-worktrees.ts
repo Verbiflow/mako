@@ -2628,8 +2628,12 @@ export class ThreadWorktreeService {
     const [first] = made
     const carried = await this.carryRestored(retired)
     op.ok({ repositories: made.length, checkpoints: made.filter((add) => add.checkpoint).length, carried })
-    const installs = carried ? "Its installed packages are linked from the main checkout again, as a new worktree's are" : "Its installed packages and build output went with the folder, so install again before you build or test"
-    return { kind: "restored", path, ...(first?.on && { branch: first.on }), head: first?.head ?? retired.head, note: `${notes.join("; ")}. ${installs}.` }
+    // A laid checkpoint says so in its repository's note; without one, the files are the commit's.
+    const files = made.some((add) => add.checkpoint) ? "" : "Its files are that commit's: "
+    const installs = carried
+      ? `${files ? "its" : "Its"} installed packages are linked from the main checkout again, as a new worktree's are`
+      : `${files ? "installed" : "Installed"} packages and build output went with the folder, so install again before you build or test`
+    return { kind: "restored", path, ...(first?.on && { branch: first.on }), head: first?.head ?? retired.head, note: `${notes.join("; ")}. ${files}${installs}.` }
   }
 
   /**
@@ -2716,7 +2720,7 @@ export class ThreadWorktreeService {
 
   /** The checkpoint read from the account and laid over the worktree just made; why not, in words, when it can't be. */
   private async layCheckpoint(path: string, repoRoot: string, checkpoint: MoveCheckpoint): Promise<string | undefined> {
-    if (!this.readCheckpoint) return "its saved uncommitted work can't be read on this Mac."
+    if (!this.readCheckpoint) return localWords("its saved uncommitted work can't be read on this Mac.")
     const folder = await mkdtemp(join(tmpdir(), "mako-cold-"))
     try {
       const file = join(folder, "checkpoint.bundle")

@@ -93,7 +93,7 @@ interface Stayed {
 }
 
 /** Why a checkout stayed, from what stopped its retirement. */
-function stayed(error: unknown): Stayed {
+function stayed(error: Error): Stayed {
   const blocker = error instanceof UnavailableSource ? "source" : error instanceof MoveCheckpointError &&
     (error.kind === "too-large" || error.kind === "conflicts") ? error.kind : undefined
   if (blocker) return { why: blockers[blocker], slug: blocker, blocker }
@@ -176,7 +176,7 @@ export class ColdWorktrees {
       await this.#takeToAccount(path)
       return true
     } catch (error) {
-      const why = stayed(error)
+      const why = stayed(error instanceof Error ? error : new Error(String(error)))
       if (why.blocker && background) {
         const hours = previous?.reason === why.blocker ? Math.min(previous.hours * 2, 24) : 1
         if (this.#retries.size >= 256) this.#retries.delete(this.#retries.keys().next().value!)
@@ -380,7 +380,7 @@ export class ColdWorktrees {
       this.#reclaimed += freed ?? 0
       op.ok({ repositories: members.length, checkpointBytes: bytes, ...(freed !== null && { freedBytes: freed }), leftOut: [...captures.values()].reduce((sum, { leftOut }) => sum + leftOut.count, 0) })
     } catch (error) {
-      const why = stayed(error)
+      const why = stayed(error instanceof Error ? error : new Error(String(error)))
       if (why.slug === "unverified") op.failed({ error }, { repositories: members.length })
       else op.held(why.slug, { repositories: members.length })
       throw error
