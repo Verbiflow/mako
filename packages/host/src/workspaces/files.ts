@@ -27,6 +27,7 @@ import { NO_TRANSCRIPT_COPY, withheldFile, type FileContents, type FileReadPurpo
 import { WorkspaceGit } from "../git/index.js"
 import { workspaceWrites } from "../base/workspace-writes.js"
 import { FolderIndex, type FolderIndexOptions } from "./file-index.js"
+import { KeptGit, sharedWatches, type GitDirWatcher } from "./kept-git.js"
 import { videoPosters } from "./media-renditions.js"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -447,11 +448,16 @@ export class ConversationFiles {
   private readonly watch: FolderIndexOptions["watch"]
   private readonly held = new Map<string, { files: WorkspaceFiles; at: number }>()
   private readonly indexes = new Map<string, { index: FolderIndex; idle: ReturnType<typeof setTimeout> }>()
+  private readonly gits = new Map<string, { kept: KeptGit; idle: ReturnType<typeof setTimeout> }>()
+  private readonly gitDirs: GitDirWatcher | undefined
 
-  constructor(git: Git, previews: ArtifactPreviews, watch?: FolderIndexOptions["watch"]) {
+  /** `gitDirs`: how a kept repository hears its index and HEAD when its Git folder is outside the folder (a linked worktree). */
+  constructor(git: Git, previews: ArtifactPreviews, watch?: FolderIndexOptions["watch"], gitDirs?: GitDirWatcher) {
     this.git = git
     this.previews = previews
-    this.watch = watch
+    // A folder's index and its kept Git hear it through one watch.
+    this.watch = watch && sharedWatches(watch)
+    this.gitDirs = gitDirs
   }
 
   /** A confined workspace read accepts the Thread's roots. A transcript read accepts only retained copies and verified outputs. */
@@ -475,9 +481,40 @@ export class ConversationFiles {
     return held.files.read(path, { relativeTo: "cwd", dataDir, preview: purpose === "preview", confined, kept, generated })
   }
 
+  /**
+   * Keeps the repositories in a conversation's folder watched until nobody has read them for `INDEX_KEPT_MS`, so the
+   * status another device's Changes and Files ask for again is reread only where something changed (`KeptGit`).
+   * Call it only once the reader's access is checked: a watch is held for whoever asks.
+   */
+  keepGit(cwd: string): void {
+    const watch = this.watch
+    if (!watch) return
+    const key = resolve(cwd)
+    const held = this.gits.get(key)
+    if (held) clearTimeout(held.idle)
+    const kept = held && !held.kept.closed ? held.kept : KeptGit.start(this.git, key, watch, this.gitDirs)
+    this.gits.delete(key)
+    if (!kept) return
+    void kept.refresh()
+    const idle = setTimeout(() => this.dropGit(key), INDEX_KEPT_MS)
+    idle.unref()
+    this.gits.set(key, { kept, idle })
+    if (this.gits.size > INDEXES_KEPT) {
+      const oldest = this.gits.keys().next().value
+      if (oldest !== undefined) this.dropGit(oldest)
+    }
+  }
+
+  /** The roots kept current for a folder, empty when it isn't kept. */
+  keptRoots(cwd: string): string[] {
+    return this.gits.get(resolve(cwd))?.kept.roots() ?? []
+  }
+
   /** The index of a conversation's folder, kept and watched until nobody has looked at it for `INDEX_KEPT_MS`. */
   index(cwd: string): FolderIndex {
     const key = resolve(cwd)
+    // The index marks changed rows from Git's status of the folder, at most every 1.5 s while it's read.
+    this.keepGit(key)
     const kept = this.indexes.get(key)
     if (kept) clearTimeout(kept.idle)
     const workspaceGit = new WorkspaceGit(this.git, key)
@@ -496,8 +533,17 @@ export class ConversationFiles {
   /** Every kept index and its watch, for a host that is stopping. */
   close(): void {
     for (const key of this.indexes.keys()) this.dropIndex(key)
+    for (const key of this.gits.keys()) this.dropGit(key)
     for (const held of this.held.values()) held.files.index.close()
     this.held.clear()
+  }
+
+  private dropGit(key: string): void {
+    const held = this.gits.get(key)
+    if (!held) return
+    clearTimeout(held.idle)
+    held.kept.close()
+    this.gits.delete(key)
   }
 
   private dropIndex(key: string): void {

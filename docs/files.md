@@ -93,7 +93,16 @@ its own files. After that every path the tab's watcher hears is asked of Git aga
 `ls-files -t` with the path as a literal pathspec), so ignore rules and new folders come out as Git says and the
 index adds or removes what differs; only a lost event, a burst of more than 500 paths or an index nobody watches and
 nobody read for five seconds reads the folder again. A conversation's folder browsed from another device has an index
-of its own with a watch of its own, dropped three minutes after the last look (`ConversationFiles.index`).
+of its own with a watch of its own, dropped three minutes after the last look (`ConversationFiles.index`). Its
+repositories are kept watched for as long (`ConversationFiles.keepGit`, `workspaces/kept-git.ts`): every peer read
+builds a new `WorkspaceGit`, and the `Repository` it opens is shared, so a watched one answers a Changes refresh, a
+diff or the index's changed marks from its kept status and rereads only the paths the watch reported. Unkept, each
+read ran a full `git status` and counted every changed file's lines in every repository of the folder: 280 to 390 ms
+a call on a two-repository project, 12 ms kept. A repository is marked watched only once the folder's watch and its
+outside Git folder's are listening, a lost watch forgets the folder, and a read keeps it only after its access check.
+The index and the kept Git share one tree watch per folder (`sharedWatches`): two recursive watches of one folder
+cost two directory handles and buffers on a Windows owner, and two polls wherever events go quiet.
+`scripts/test-kept-git.ts` and `scripts/test-peer-workspace.ts` count the Git processes a repeated read runs.
 
 On a personal computer, signing in lets another device read the shared transcript, including
 its retained prompt attachments, gallery copies and verified outputs. A file name in the

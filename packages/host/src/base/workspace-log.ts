@@ -1,7 +1,7 @@
 import type { Git } from "@mako/git"
 import { LogFold } from "./log-fold.js"
 import { MISSING_FILE, type FileContents } from "../contracts/git-workspace-search.js"
-import { PEER_FILES_DENIED, peerReadRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
+import { PEER_COPY_REFUSED, PEER_FILES_DENIED, peerReadRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import type { FailureBoundary } from "./error-message.js"
 import { hostLog, hostLogKept } from "./host-log.js"
 
@@ -89,6 +89,8 @@ export function workspaceFailure({ error }: FailureBoundary, fallback: Workspace
   if (error instanceof RuntimeDisconnectedError) return error.unconfirmed ? "unconfirmed" : "owner-offline"
   if (error instanceof Error) {
     if (error.message === PEER_FILES_DENIED) return "missing-permission"
+    // The owner's log says which placement rule refused it; this device knows only that one did.
+    if (error.message.endsWith(PEER_COPY_REFUSED)) return "unsupported-checkout"
     const refusal = peerReadRefusal(error.message)
     if (refusal) return refusal === "sharing" ? "ineligible-journal" : "stale-placement"
   }
