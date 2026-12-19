@@ -46,6 +46,8 @@ export type UploadSources = {
    * its own, and what `path` knows. Without one, a tick always works the scope out.
    */
   scopeVersion?(): string | undefined
+  /** A conversation's journal (`<conversation>.sqlite`) while this device keeps it: a copy's source when no harness file is. */
+  journal?(conversation: string): string | undefined
   /** Where this device's copies and originals go in the account, while it's signed in with the cloud; else why not. */
   links(): Promise<UploadLinks>
   power(): Promise<PowerReading>
@@ -70,6 +72,8 @@ type Inventory = {
   originals: string
   unlisted: readonly ReportedSession[]
   archive?: readonly ArchiveSource[]
+  /** A conversation's journal, when this device keeps it (`UploadSources.journal`). */
+  journal?(conversation: string): string | undefined
 }
 
 /** The owner ranks work before trimming the window. A Fin belongs under its parent but has its own clock. */
@@ -83,7 +87,7 @@ export function uploadScope(
   inventory?: Inventory,
 ): SyncScope {
   const threads = threadActivity(rows)
-  const ranked: { key: string; at: number; moved: number; path?: string; tier?: SyncTier; thread: string; harness: string; nativeId: string }[] = []
+  const ranked: { key: string; at: number; moved: number; path?: string; tier?: SyncTier; thread: string; harness: string; nativeId: string; journal?: true }[] = []
   const rosters = new Map<string, ReportedSession>()
   const parents = new Map<string, number>()
   const listed = new Set(rows.map(row => row.session))
@@ -96,9 +100,11 @@ export function uploadScope(
     const moved = Date.parse(row.activityAt)
     const at = Date.parse(threads.get(row.thread) ?? row.activityAt)
     const tier = listed.has(row.session) ? syncTier(at, busyRow(row), now) : undefined
-    const path = row.capture?.path ?? pathOf(row.harness, row.nativeId)
-    if (tier && path) parents.set(row.thread, at)
-    ranked.push({ key, harness: row.harness, nativeId: row.nativeId, thread: row.thread, path, tier, at, moved })
+    const native = row.capture?.path ?? pathOf(row.harness, row.nativeId)
+    if (tier && native) parents.set(row.thread, at)
+    // A journal-backed Session whose harness file is gone is read from its journal: a copy only, never an original.
+    const journal = !native && !row.capture ? inventory?.journal?.(row.conversation) : undefined
+    ranked.push({ key, harness: row.harness, nativeId: row.nativeId, thread: row.thread, path: native ?? journal, tier, at, moved, ...journal && { journal: true as const } })
   }
   // The Thread store remembers every binding of a Fin. Only its current work may use the live lane.
   const earlier = new Set<string>()
@@ -131,7 +137,7 @@ export function uploadScope(
   if (inventory?.archive?.length) {
     const known = new Set(ranked.map(row => row.key))
     const journals = new Map(owned.map(row => [row.session, row]))
-    for (const { session, harness, nativeId, thread, activityAt, parent, readingPath, conversation, generation } of inventory.archive) {
+    for (const { session, harness, nativeId, thread, activityAt, parent, readingPath, conversation, generation, kind } of inventory.archive) {
       if (!nativeId) continue
       const key = `${harness}\n${nativeId}`
       if (known.has(key) || inventory.natives.get(key) !== session) continue
@@ -142,10 +148,12 @@ export function uploadScope(
       }
       const fin = parent && finOf?.(parent.thread, harness, nativeId)
       if (parent && (fin?.threadId !== thread || fin.sessionId !== session)) continue
-      const path = parent ? fin?.path : pathOf(harness, nativeId)
+      const native = parent ? fin?.path : pathOf(harness, nativeId)
+      const journal = !native && !readingPath && kind === "journal" ? inventory.journal?.(conversation) : undefined
+      const path = native ?? journal
       const at = Date.parse(activityAt)
       if (!path || (readingPath && path !== readingPath) || !Number.isFinite(at)) continue
-      ranked.push({ key, harness, nativeId, thread, path, at, moved: at })
+      ranked.push({ key, harness, nativeId, thread, path, at, moved: at, ...journal && { journal: true as const } })
     }
   }
   const priority = (tier?: SyncTier) => tier ? SYNC_TIERS.indexOf(tier) : SYNC_TIERS.length
@@ -153,11 +161,11 @@ export function uploadScope(
   const sessions: SyncScope["sessions"] = []
   const readings: { key: string; path: string }[] = []
   const keys = new Set<string>()
-  for (const { key, path, harness, nativeId, thread, tier } of ranked) {
+  for (const { key, path, harness, nativeId, thread, tier, journal } of ranked) {
     if (keys.has(key)) continue
     keys.add(key)
     if (!path) continue
-    if (tier && sessions.length < SYNC_SCOPE_MOST) sessions.push({ harness, nativeId, path, thread, busy: tier === "now", tier })
+    if (tier && !journal && sessions.length < SYNC_SCOPE_MOST) sessions.push({ harness, nativeId, path, thread, busy: tier === "now", tier })
     else if (inventory) readings.push({ key, path })
   }
   const paused = power.lowPower || (power.onBattery && (power.percent ?? 100) < UPLOAD_BATTERY_FLOOR)
@@ -287,7 +295,7 @@ export class SessionUploads {
         looked.power === power && looked.version === version && looked.natives === natives && looked.archive === archive &&
         (!natives || (looked.scope.inventory?.enrollment === enrollment && looked.scope.inventory?.copies === links.copies.id && looked.scope.inventory.originals === links.originals.id))) return looked.scope
     const scope = uploadScope(rows, power, (harness, nativeId) => this.#sources.path(harness, nativeId), now, this.#sources.agents?.(), this.#sources.fins?.(),
-      natives && { natives, enrollment, copies: links.copies.id, originals: links.originals.id, unlisted: this.#sources.unlisted?.() ?? [], archive })
+      natives && { natives, enrollment, copies: links.copies.id, originals: links.originals.id, unlisted: this.#sources.unlisted?.() ?? [], archive, journal: (conversation) => this.#sources.journal?.(conversation) })
     const scopeKey = JSON.stringify(scope)
     if (scopeKey !== this.#scopeKey) {
       await this.#sources.scope(scope)

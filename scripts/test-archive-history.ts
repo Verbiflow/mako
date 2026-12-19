@@ -12,6 +12,7 @@ import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
 import { readArchive } from "@mako/host/usage/archive-reader"
 import { encodeChunkPack } from "@mako/protocol/records"
 import { HistoryWriteSchema, type ArchiveItem, type HistoryWrite } from "@mako/protocol/session-history"
+import { ReportedSessionSchema } from "@mako/protocol/thread-listing"
 
 const account = randomUUID()
 const device = randomUUID()
@@ -435,4 +436,30 @@ test("a refused publication is logged with its error", async () => {
     generation: 1, activityAt: new Date().toISOString(), kind: "journal" as const }
   await assert.rejects(failing.update([], false, [row]))
   assert.deepEqual(lines.map(line => [line.level, line.message, line.fields.error]), [["warn", "inventory not published", "409 The history inventory changed"]])
+})
+
+test("a journal-backed Session whose harness file is gone is read from its journal: a history copy only, never an original", () => {
+  const now = Date.now()
+  const at = (ago: number) => new Date(now - ago).toISOString()
+  const session = () => ({ session: randomUUID(), thread: randomUUID(), nativeId: randomUUID(), conversation: randomUUID() })
+  const listed = session()
+  const captured = session()
+  const kept = session()
+  const old = session()
+  const native = session()
+  const row = (s: ReturnType<typeof session>, extra: object = {}) => ReportedSessionSchema.parse({ ...s, harness, state: "idle", generation: 1,
+    createdAt: at(1000), activityAt: at(1000), ...extra })
+  const rows = [row(listed), row(captured, { capture: { path: "/fixture/captured.jsonl" } }), row(kept)]
+  const archive = [{ ...old, harness, generation: 1, kind: "journal" as const, activityAt: at(2 * SYNC_WINDOW_MS) },
+    { ...native, harness, generation: 1, kind: "native" as const, activityAt: at(2 * SYNC_WINDOW_MS) }]
+  const natives = new Map([listed, captured, kept, old, native].map(s => [`${harness}\n${s.nativeId}`, s.session]))
+  const journals = new Set([listed, captured, old, native].map(s => s.conversation))
+  const scope = uploadScope(rows, { onBattery: false, lowPower: false, percent: undefined },
+    (_, id) => id === kept.nativeId ? "/fixture/kept.jsonl" : undefined, now, new Map(), undefined,
+    { natives, copies: "copies", originals: "originals", unlisted: [], archive,
+      journal: conversation => journals.has(conversation) ? `/fixture/journals/${conversation}.sqlite` : undefined })
+  assert.deepEqual(scope.sessions.map(s => s.path), ["/fixture/captured.jsonl", "/fixture/kept.jsonl"],
+    "a Session at work in the window sends originals only from a harness file")
+  assert.deepEqual(scope.inventory?.readings?.map(r => r.path), [`/fixture/journals/${listed.conversation}.sqlite`, `/fixture/journals/${old.conversation}.sqlite`],
+    "one in the window and one older than it are read from their journals; a captured or native-kind one never is")
 })

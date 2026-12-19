@@ -1164,7 +1164,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       now: Date.now,
     }, only || config.machineAgentFd !== undefined ? undefined : (quiet, archive, readings) => {
       // Keep one archive entry per Session, but back up each verified native identity it ran under.
-      archiveReadings = readings ?? []
+      // A Mako Thread's own Session, however old, is read too: from its harness's file, or its journal once that's gone.
+      archiveReadings = [...readings ?? [], ...archive?.filter(row => row.kind === "journal" && !row.parent) ?? []]
       void quietSessions.update(quiet, allowed?.review, archive).catch(() => hostWarn("history", "Older Session metadata will be checked again on the next full report."))
       if (archive) void cloudThreadIndex?.update(archive)
     })
@@ -1284,6 +1285,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       enrollment,
       natives: () => publication().natives,
       path: (harness, nativeId) => reportWindow().path(harness, nativeId),
+      journal: (conversation) => {
+        const path = join(environment.dataRoot, "conversations", `${conversation}.sqlite`)
+        return existsSync(path) ? path : undefined
+      },
       agents: () => threads.store?.childSessions() ?? new Map(),
       fins: () => {
         const edges = threads.store?.edges()
