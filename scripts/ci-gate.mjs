@@ -55,6 +55,8 @@ export const STEPS = [
   [17, "npm run test:harness-conformance"],
   [20, "npm run test:device-join"],
   [56, "npm run test:cloud-conversations"],
+  // The account's history inventory: published after every restart, logged each time, and read back as display copies.
+  [2, "npm run test:cloud-history"],
   [1, "npx tsx scripts/test-owned-files.ts"],
   [13, "npx tsx scripts/test-cloud-returns.ts"],
   [1, "npm run test:keep-awake"],

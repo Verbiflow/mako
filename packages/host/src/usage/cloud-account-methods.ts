@@ -240,7 +240,7 @@ export interface CloudAccount {
   retainedHistory?(request: RetainedRequest): Promise<RetainedAnswer | undefined>
   readArchive?(scope: Pick<ArchiveQuery, "account" | "device">, item: ArchiveItem): Promise<ArchiveSlice | null>
   archivePage?(query: ArchiveQuery): Promise<ArchiveResults | undefined>
-  historyHeads?(check: HistoryHeads): Promise<(HistoryReceipt & { desktop?: boolean }) | undefined>
+  historyHeads?(check: HistoryHeads): Promise<(HistoryReceipt & { desktop?: boolean; complete?: boolean }) | undefined>
   publishHistory?(page: HistoryWrite): Promise<HistoryReceipt>
   historyPage?(query: HistoryQuery): Promise<HistoryResults | undefined>
   /** Tells the account's list what changed of this host's Sessions (`SessionPublisher`); called on a tick. */

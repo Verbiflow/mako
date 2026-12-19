@@ -1989,12 +1989,23 @@ test("a look at this device's Sessions that failed waits out its backoff, and sa
   assert.equal(looks, 5, "stopped: no retry runs")
 })
 
-test("an account switch keeps a previous quiet inventory until the owner can be reviewed", async () => {
+test("an account switch keeps a previous quiet inventory until the owner can be reviewed, and still adds this owner's rows", async () => {
+  // Rows reach the inventory only once they're this owner's (`publication`), so adding them is safe under review.
+  // Withdrawing is not: a Session still being reviewed may yet be this owner's.
   const { rows, writes, inventory, cloud } = quietFixture(2)
-  cloud.historyHeads = async () => ({ revision: 5, held: [] })
+  let revision = 5
+  cloud.historyHeads = async () => ({ revision, held: [] })
+  cloud.publishHistory = async (page: HistoryWrite) => {
+    writes.push(HistoryWriteSchema.parse(page))
+    return { revision: ++revision, held: [] }
+  }
   await inventory.update(rows, true)
   await inventory.update([], true)
-  assert.equal(writes.length, 0)
+  assert.deepEqual(writes.map(page => page.withdrawn), [[]], "nothing is withdrawn, even once every row has gone")
+  assert.deepEqual(writes[0]?.rows.map(row => row.session).sort(), rows.map(row => row.session).sort())
+  cloud.historyHeads = async () => ({ revision, held: [], complete: false })
+  await new QuietSessions(() => cloud, async () => "github.com/example/tools", () => NOW).update(rows, true)
+  assert.equal(writes.at(-1)?.withdrawn, undefined, "only an inventory left partway is replaced whole")
 })
 
 test("an account switch keeps signed-out work local and protects prior inventories through restart and stale renewals", async () => {
