@@ -366,6 +366,16 @@ What's true now:
 - **The cloud already weighs principals.** `share` begins a new history when the account differs. The Mac doesn't
   call `mirror.principal`. Because the slot is one per harness, switching the selected account replaces the sign-in
   of every machine, including machines whose Threads ran on the old account. Accounts sent by name (A cloud Thread, above) end that: a Thread pinned to the old account asks for it by name.
+- **The newest sign-in keeps the slot.** A key or a sign-in that doesn't rotate (Cursor, Devin, Antigravity) is sent
+  once per change, not once per start. Each device keeps, in `cloud/sign-ins.json` for its enrollment, the
+  fingerprint it last sent for each harness and since when it has had the sign-in it has now. At a restart an
+  unchanged sign-in isn't sent again. When the slot holds another device's sign-in, saved after this device's
+  appeared here, it's the newer one: this device leaves it, and Settings says machines use another device's sign-in.
+  This device's goes once its own sign-in changes, or once the slot is empty on a list read after its last send. One
+  harness's sign-in work runs one at a time, so two checks never both send it. Before this, every device sent its own
+  at every start, so the cloud ran on whichever device had restarted last, and Cursor went up twice. Each send logs
+  `shared a sign-in` with why (`first`, `changed`, `newer-here`, `gone`), the fingerprint's first eight characters
+  and a `correlationId`; a kept one logs `kept another device's newer sign-in` once.
 
 ## Account identity
 
