@@ -2,7 +2,7 @@ import { useHarnessIdentity } from "@/lib/harness-label"
 import { everyWhileShown } from "@/lib/window-shown"
 import { Fragment, useEffect, useState, type ReactNode } from "react"
 import { toast } from "sonner"
-import { CheckIcon, ChevronDownIcon, HourglassIcon, MoonIcon, PauseIcon, PlayIcon, TriangleAlertIcon, XIcon } from "lucide-react"
+import { CheckIcon, ChevronDownIcon, HourglassIcon, MoonIcon, PauseIcon, PlayIcon, TriangleAlertIcon, WifiOffIcon, XIcon } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
 import type { SetupStep } from "@mako/host/contracts/thread-app"
 import { environmentRepairPrompt } from "@mako/host/contracts/thread-environments"
@@ -244,7 +244,8 @@ function SetupRowItem({ project }: { project: string }) {
 
 /**
  * A cloud Thread's app while its machine sleeps: a quiet mark on the strip, and a menu that says what sleeps, what
- * wakes it, and the app as it was. Looking never wakes it; each action here does, and says so.
+ * wakes it, and the app as it was. Looking never wakes it; each action here does, and says so. Another device's app
+ * while that device is offline says the same of it, with no action: nothing here brings that device back.
  */
 function AsleepControl({ cwd, view }: { cwd: string; view: Asleep }) {
   const last = view.last
@@ -254,12 +255,12 @@ function AsleepControl({ cwd, view }: { cwd: string; view: Asleep }) {
   return (
     <AppMenu cwd={cwd}>
       <MenuTrigger asChild>
-        <button type="button" data-app-control={view.waking ? "waking" : "asleep"} className={cn(trigger, "mr-0.5", triggerTone(view))}>
+        <button type="button" data-app-control={view.away ? "away" : view.waking ? "waking" : "asleep"} className={cn(trigger, "mr-0.5", triggerTone(view))}>
           <TriggerLabel view={view} />
         </button>
       </MenuTrigger>
       <MenuContent align="end" className="w-80" onCloseAutoFocus={(event) => event.preventDefault()}>
-        <Head title={view.waking ? "Waking up" : "Asleep"}>{asleepWords(view)}</Head>
+        <Head title={view.away ? "Offline" : view.waking ? "Waking up" : "Asleep"}>{asleepWords(view)}</Head>
         {paused.length ? (
           <>
             <MenuSeparator />
@@ -267,16 +268,18 @@ function AsleepControl({ cwd, view }: { cwd: string; view: Asleep }) {
               <div key={process.name} data-app-row={process.name} className="flex min-h-8 items-center gap-2 px-2">
                 {view.waking ? (
                   <Spinner aria-label="Waking" className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={2.25} />
+                ) : view.away ? (
+                  <PlayIcon aria-label="Last seen running" className="size-3.5 shrink-0 fill-current text-faint" strokeWidth={2.25} />
                 ) : (
                   <PauseIcon aria-label="Paused" className="size-3.5 shrink-0 fill-current text-faint" strokeWidth={2.25} />
                 )}
                 <span className="min-w-0 flex-1 truncate text-foreground">{process.name}</span>
-                <span className="shrink-0 text-label text-faint tabular-nums">{view.waking ? "Waking" : process.port ? `Paused · :${process.port}` : "Paused"}</span>
+                <span className="shrink-0 text-label text-faint tabular-nums">{view.waking ? "Waking" : `${view.away ? "Last seen running" : "Paused"}${process.port ? ` · :${process.port}` : ""}`}</span>
               </div>
             ))}
           </>
         ) : null}
-        {view.waking || !last ? null : (
+        {view.waking || view.away || !last ? null : (
           <>
             <MenuSeparator />
             {at ? (
@@ -298,6 +301,10 @@ function AsleepControl({ cwd, view }: { cwd: string; view: Asleep }) {
 /** What sleeps, how the app was left, and what wakes it, in the person's terms. */
 function asleepWords(view: Asleep): string {
   const running = view.last?.phase === "running"
+  if (view.away) {
+    const app = !view.last ? "" : running ? " Its app was running there when last seen." : " Its app wasn't running there."
+    return `This Thread runs on ${view.where}, which isn't connected now.${app} Mako reconnects by itself once it's back.`
+  }
   if (view.waking) return `This Thread runs on ${view.where}, which is waking up.${running ? " Its app comes back as it was." : ""}`
   const app = !view.last ? "" : running ? " Its app paused with it." : " Its app wasn't running."
   const wakes = !view.last ? "Sending a message" : running ? "Sending a message or opening the app" : "Sending a message or running the app"
@@ -337,8 +344,10 @@ function TriggerLabel({ view, target }: { view: ThreadAppView; target?: string }
 /** What the control would do or is doing: run, working, running, waiting or failed. */
 function TriggerIcon({ view }: { view: ThreadAppView }) {
   const icon = "size-3 shrink-0"
-  if (view.kind === "asleep")
+  if (view.kind === "asleep") {
+    if (view.away) return <WifiOffIcon aria-hidden className={icon} strokeWidth={2.25} />
     return view.waking ? <Spinner aria-hidden className={icon} strokeWidth={2.5} /> : <MoonIcon aria-hidden className={icon} strokeWidth={2.25} />
+  }
   switch (view.kind === "ready" ? view.phase : view.kind) {
     case "setting-up":
     case "preparing":
@@ -361,7 +370,7 @@ function triggerParts(view: ThreadAppView, target?: string): [string, boolean] {
   if (view.kind === "none") return ["Run app", false]
   if (view.kind === "invalid") return ["Can't run app", false]
   if (view.kind === "setting-up") return ["Setting up", true]
-  if (view.kind === "asleep") return view.waking ? ["Waking up", true] : ["Asleep", false]
+  if (view.kind === "asleep") return view.away ? ["Offline", false] : view.waking ? ["Waking up", true] : ["Asleep", false]
   switch (view.phase) {
     case "stopped":
       return [target ? `Run ${target}` : "Run app", false]

@@ -3204,32 +3204,37 @@ export class CloudConversations {
       view = decodeRuntimeValue(await this.#call(entry, "mako:thread-app", args, true))
     } catch (error) {
       // Asleep is a look the cloud didn't apply; any other failure is the machine's, said as it is. Another device that's
-      // off isn't asleep the same way: no call wakes it.
-      if (entry.runtime || !(error instanceof OwnerUnavailableError) || error.unconfirmed) throw error
+      // off is said as away, from what this Mac last saw there: no call wakes it.
+      if (!(error instanceof OwnerUnavailableError) || error.unconfirmed) throw error
+      if (entry.runtime) return encodeRuntimeValue(await this.#asleepView(entry, entry.summary?.elsewhere ?? "another computer"))
       this.#fellAsleep(entry.threadId)
       return encodeRuntimeValue(await this.#asleepView(entry))
     }
     const ready = ReadyAddressSchema.safeParse(view)
-    // A device's loopback address points at the wrong computer here. Only cloud machines have a preview route.
-    if (entry.runtime) return encodeRuntimeValue(ready.success ? { ...ready.data, address: undefined } : view)
     const looked = LookedAppSchema.safeParse(view)
     const kept = looked.success ? keptApp(looked.data) : undefined
     if (kept && JSON.stringify(kept) !== JSON.stringify(entry.app)) {
       entry.app = kept
       this.#saveSoon()
     }
+    // A device's loopback address points at the wrong computer here. Only cloud machines have a preview route.
+    if (entry.runtime) return encodeRuntimeValue(ready.success ? { ...ready.data, address: undefined } : view)
     if (!ready.success) return encodeRuntimeValue(view)
     return encodeRuntimeValue({ ...ready.data, address: await this.#previews.address(entry.threadId, ready.data.address.port) })
   }
 
-  /** The app of a conversation whose machine sleeps, from what this Mac kept of it, and waking while a call of its is. */
-  async #asleepView(entry: Entry): Promise<ThreadAppView> {
-    const view: Extract<ThreadAppView, { kind: "asleep" }> = { kind: "asleep", project: entry.app?.project ?? (entry.repository ? projectName(entry.repository) : ""), where: CLOUD_FOLDER_WHERE }
-    if (this.#sleeping.get(entry.threadId)?.calls) view.waking = true
+  /**
+   * The app of a conversation whose machine sleeps, from what this Mac kept of it, and waking while a call of its is;
+   * or, `away` on another device (named), as this Mac last saw it there, with no address: its port is that device's.
+   */
+  async #asleepView(entry: Entry, away?: string): Promise<ThreadAppView> {
+    const view: Extract<ThreadAppView, { kind: "asleep" }> = { kind: "asleep", project: entry.app?.project ?? (entry.repository ? projectName(entry.repository) : ""), where: away ?? CLOUD_FOLDER_WHERE }
+    if (away) view.away = true
+    else if (this.#sleeping.get(entry.threadId)?.calls) view.waking = true
     const ready = entry.app?.ready
     if (ready) {
       const { port, ...last } = ready
-      view.last = port === undefined ? last : { ...last, address: await this.#previews.address(entry.threadId, port) }
+      view.last = port === undefined || away ? last : { ...last, address: await this.#previews.address(entry.threadId, port) }
     }
     return view
   }
