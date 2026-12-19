@@ -1,7 +1,7 @@
 import type { SessionPublication, ThreadCatalog, ThreadStore } from "../threads/index.js"
 import type { RemoteAppHint } from "../contracts/remote-app.js"
 import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
-import { LISTED_ASK_OPTIONS, LISTED_LINEAGE, LISTED_PER_FRAME, LISTED_PER_OWNER, ReportedSessionSchema, rowsForLink, sameApex, sameHead, type ListedAsking, type ListedHead, type ListedMove, type ListedState, type ReportedSession, type SessionsReport } from "@mako/protocol/thread-listing"
+import { LISTED_ASK_OPTIONS, LISTED_LINEAGE, LISTED_PER_FRAME, LISTED_PER_OWNER, ReportedSessionSchema, rowsForLink, sameApex, sameHead, type ListedAsking, type ListedHead, type ListedMove, type ListedSession, type ListedState, type ReportedSession, type SessionsReport } from "@mako/protocol/thread-listing"
 import type { ArchiveSession } from "@mako/protocol/session-history"
 import type { ThreadRef } from "@mako/sessions"
 import { listedUnderApex } from "../contracts/agents.js"
@@ -681,6 +681,21 @@ function sameShown(left: ReportedSession, right: ReportedSession, json: (value: 
 export const ACTIVITY_REPORT_MS = 60_000
 
 /**
+ * Rows the account lists as this device's, at work, that this host no longer reports (`reported`): withdrawn, by the
+ * generation the account holds, unless already withdrawn on this link. While ownership is under review this host sends
+ * no `owned` and withdraws only what it publishes, so an earlier listing stands as it was last told. One at rest may
+ * stand; one at work would say working, with a Stop, on every other device for as long as review lasts, since nothing
+ * reports its work any more. Settling it at rest instead would announce a finished turn that never happened. A row on
+ * its way between devices, or continued in the cloud, is its move's to settle.
+ */
+function stuckAtWork(held: readonly ListedSession[] | undefined, reported: readonly ReportedSession[], withdrawn: ReadonlySet<string>): Array<{ session: string; generation: number }> {
+  if (!held?.length) return []
+  const here = new Set(reported.map(row => row.session))
+  return held.flatMap(row => (row.state === "working" || row.state === "waiting") && !row.move && !row.continued &&
+    !here.has(row.session) && !withdrawn.has(`${row.session}:${row.generation}`) ? [{ session: row.session, generation: row.generation }] : [])
+}
+
+/**
  * The row the link holds after `row` is reported over `sent`: `sent` still, when all that moved is the row's last
  * activity or journal revision, less than `ACTIVITY_REPORT_MS` on. The publisher comes back for that update when the minute ends.
  */
@@ -1010,6 +1025,9 @@ export class SessionPublisher {
   #listed: readonly ReportedSession[] | undefined
   /** A partial inventory cannot send owned on reconnect. Keep just the last successful list for this enrollment. */
   #lastSent: readonly ReportedSession[] = []
+  readonly #held?: () => readonly ListedSession[] | undefined
+  /** Rows at work withdrawn on the link the last report went out on (`stuckAtWork`), by `session:generation`: said once a link. */
+  readonly #withdrawn = new Set<string>()
   readonly #reportNow: (() => void) | undefined
   readonly #sent: (() => void) | undefined
   readonly #rowsSent: (() => void) | undefined
@@ -1072,6 +1090,11 @@ export class SessionPublisher {
     enrollment?: () => string | undefined
     /** This desktop's applied account listing, already held by the router. */
     behind?: (row: ReportedSession) => boolean | undefined
+    /**
+     * The rows the account lists as this device's, as this desktop last applied them; undefined while it doesn't know.
+     * Under review, a row there at work that this host no longer reports is withdrawn (`stuckAtWork`).
+     */
+    held?: () => readonly ListedSession[] | undefined
     rows: () => readonly ReportedSession[] | undefined
     /** All affected Threads, even those with no rows left. An unknown path falls back to a full report. */
     rowsOf?: RowsOf
@@ -1109,6 +1132,7 @@ export class SessionPublisher {
     this.#publication = options.publication
     this.#enrollment = options.enrollment
     this.#behind = options.behind
+    this.#held = options.held
     this.#rows = options.rows
     this.#rowsOf = options.rowsOf
     this.#shown = options.shown
@@ -1294,6 +1318,7 @@ export class SessionPublisher {
     const enrollment = this.#enrollment?.()
     if (!current || current.link !== this.#reportedLink || this.#listedFor !== enrollment) {
       this.#unconfirmed.clear()
+      this.#withdrawn.clear()
       this.#checkAt = Infinity
     }
     if (this.#listedFor !== enrollment) {
@@ -1361,14 +1386,16 @@ export class SessionPublisher {
       const at = this.#changedAt.get(row.conversation)
       return at === undefined ? undefined : new Date(at).toISOString()
     }, now)
+    // Without a complete, attributable inventory an owned set would erase the previous device listing.
+    const publication = this.#publication?.()
+    const stuck = publication?.review ? stuckAtWork(this.#held?.(), rows, this.#withdrawn) : []
+    if (!reports.length && stuck.length) reports.push({ listed: [], gone: [] })
     if (!reports.length) {
       this.#scheduleQuietReport()
       // An edit or expiry outside the compact roster can change uploads without changing the wire row.
       if (expiry || changed || whole) this.#rowsSent?.()
       return
     }
-    // Without a complete, attributable inventory an owned set would erase the previous device listing.
-    const publication = this.#publication?.()
     for (const report of reports) {
       if (publication?.review) {
         if (report.owned) {
@@ -1380,9 +1407,14 @@ export class SessionPublisher {
       }
       report.reportedAt = new Date(now).toISOString()
     }
+    if (stuck.length) {
+      const said = new Set(reports[0]!.gone.map(row => row.session))
+      reports[0]!.gone.push(...stuck.filter(row => !said.has(row.session)))
+    }
     if (reports.every((report) => current.served.sessions(report))) {
       this.#reporter.sent(rows, now)
       this.#lastSent = rows
+      for (const { session, generation } of stuck) this.#withdrawn.add(`${session}:${generation}`)
       if (this.#behind && this.#rowsOf && enrollment) {
         for (const report of reports) {
           for (const { session } of report.gone) this.#unconfirmed.delete(session)
