@@ -23,7 +23,7 @@ export function sharedWatches(watch: FolderWatch): FolderWatch {
     let entry = shared.get(key)
     if (!entry) {
       const listeners = new Set<Listener>()
-      const each = (hear: (listener: Listener) => void) => { for (const listener of [...listeners]) hear(listener) }
+      const each = (hear: (listener: Listener) => void) => { for (const listener of listeners) hear(listener) }
       const tree = watch(root, paths => each(listener => listener.changed(paths)), () => {
         const current = shared.get(key)
         const ours = current?.listeners === listeners
