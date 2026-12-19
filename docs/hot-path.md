@@ -377,17 +377,14 @@ closing checkpoint waits for the opening (`WorkspaceSnapshots.open`), and a run
 abandoned meanwhile never registers, so none is left to hold rewinds.
 
 The next turn can start while the previous turn's closing capture still reads
-the workspace, and that read can come after the next turn's own capture. Its
-writes held, they wait for both reads, at most the same wait; a write the
-deadline lets go first marks that closing read overlapped. Watched, its first
-reported tool marks any closing read still under way, or fixed within the
-grace, as overlapped. An overlapped `after` is unavailable rather than holding
-the next turn's edits, and a rewind to it refuses.
+the workspace. Its writes held, they wait behind that read too (captures of a
+folder read in order). Watched, its first reported tool marks any closing read
+still under way, or fixed within the grace, as overlapped: that `after` is
+unavailable rather than holding the next turn's edits.
 
 A turn without a `before` can't be rewound to its start (`LiveCheckpoints.target`
 refuses, saying why); every other boundary stands. `test-first-write-hold.ts`
-covers each case with a rewind, `test-live-snapshots.ts` and
-`test-thread-stays-live.ts` the overlaps.
+covers each case with a rewind, `test-live-snapshots.ts` the overlaps.
 
 Each send writes one host log line as it ends, `a message's send ended`
 (`conversations/send-timing.ts`): `queuedMs` from admission to leaving the queue

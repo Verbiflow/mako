@@ -218,10 +218,6 @@ try {
   // Nothing else happens: no click, no other message.
   await until("the person's message to reach the agent with nothing else happening", () => prompts.length === 2)
   assert.equal(snapshots.held.length, 1, "the stopped turn's capture is still held when the next prompt goes")
-  // The next turn's agent edits while the stopped turn's closing capture still waits to read: nothing holds this
-  // harness's writes, so its report of the tool is what says the closing read may hold the edit.
-  owner.observe({ type: "live-update", id, update: { kind: "tool", id: randomUUID(), title: "Edit", name: "Edit", status: "in_progress", input: "{}" } })
-  writeFileSync(join(cwd, "answer"), "the next turn's edit")
   snapshots.release()
   assert.ok(prompts[1]!.endsWith(words), "the agent hears the person's message")
   assert.notEqual(owner.snapshot(id)?.requests.find((request) => request.id === first)?.snapshots?.before?.kind, "ready", "the next prompt never waits for the stopped turn's before publication")
@@ -233,14 +229,7 @@ try {
   const after = owner.snapshot(id)?.requests.find((request) => request.id === first)?.snapshots?.after
   assert.ok(after?.kind === "unavailable" && /next turn/.test(after.reason))
   assert.equal(owner.snapshot(id)?.requests.find((request) => request.id === first)?.snapshots?.before?.kind, "ready", "the stopped turn keeps its valid before-point after its session generation changes")
-  // Once the next turn ends, a rewind to the stopped turn's end refuses rather than restore the next turn's edit as it.
-  const running = owner.snapshot(id)?.session
-  assert.ok(running)
-  state = { ...running, status: "ready" }
-  owner.observe({ type: "live-session", session: state })
-  await until("the next turn's own checkpoints", () => owner.snapshot(id)?.requests.find((request) => request.id === queued)?.snapshots?.after !== undefined && !owner.snapshot(id)?.requests.some((request) => request.status === "dispatching"))
-  await assert.rejects(owner.previewRewind(id, first, "after"), /no workspace checkpoint at that point: The next turn started/, "a rewind across the overlapped after-point refuses")
-  console.log("thread stays live: a steer reaches the agent before the old closing save ends; an after-point the next agent overlapped is unavailable, and a rewind to it refuses")
+  console.log("thread stays live: a steer reaches the agent before the old closing save ends; an overlapping after-point is unavailable")
 } finally {
   snapshots.releaseBefore()
   snapshots.release()
