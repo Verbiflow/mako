@@ -6,7 +6,8 @@ import { test } from "node:test"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { machinePreferences, machinePreferencesPath } from "@mako/host/harnesses/machine-preferences"
-import { applyPreferenceWrites, laterEdit, PreferenceWritesSchema, splitPreferenceWrites, type Preferences, type PreferencesAnswer } from "@mako/protocol/preferences"
+import { applyPreferenceWrites, laterEdit, PreferencesAnswerSchema, PreferencesSchema, PreferenceWritesSchema, splitPreferenceWrites, type Preferences, type PreferencesAnswer } from "@mako/protocol/preferences"
+import { z } from "zod"
 import { HostMethods } from "@mako/host/transport/methods"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import { declarePreferenceMethods, PreferenceRefused, PreferenceStore } from "@mako/host/harnesses/preferences"
@@ -843,4 +844,12 @@ test("the original shared preferences file is carried into the account's own, th
   writeFileSync(legacy, JSON.stringify({ version: 1, account: "bea", revision: 3, held: {}, unsent: {}, offered: [] }))
   await store(root, cloud).sync()
   assert.equal(existsSync(legacy), true)
+})
+
+test("an answer naming refused edits is read by a build from before the field, which keeps the rest", () => {
+  // `PreferencesAnswerSchema` as builds before `rejected` declared it.
+  const before = z.object({ preferences: PreferencesSchema, revision: z.number().int().nonnegative() })
+  const answer = { preferences: { theme: { value: "light", at: 5, op: "a" } }, revision: 3, rejected: { keybindings: "It's 17 KB, and one setting holds at most 16 KB" } }
+  assert.deepEqual(before.parse(answer), { preferences: answer.preferences, revision: 3 }, "the field is dropped unread")
+  assert.deepEqual(PreferencesAnswerSchema.parse(answer).rejected, answer.rejected)
 })
