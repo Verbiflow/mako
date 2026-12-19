@@ -21,6 +21,8 @@ import { withPublishedProject } from "./synced-project.js"
 import { captureSnapshot, snapshotArgs, snapshotChannel, snapshotCounts, type SnapshotCheck, type SnapshotPermit } from "./worktree-snapshot.js"
 
 export { workspaceChanged }
+/** How long a peer's status waits for its files' line counts: the desk's 120 ms, then a push, is too short for it. */
+const PEER_COUNT_WAIT_MS = 2_000
 const capturing = new WeakSet<Git>()
 export type WorkspacePermission = (device: string, thread: string, digest: string, proof?: CarriedAuth, snapshot?: SnapshotPermit) => Promise<SnapshotCheck>
 
@@ -209,7 +211,8 @@ async function readPublishedWorkspace(request: PeerWorkspaceRead, proof: JsonVal
     }
     const registeredRoot = (path: string) => !registered.length || registered.some(row => checkoutKey(row.path) === checkoutKey(path))
     if (root && !registeredRoot(root)) throw changed("registered-root")
-    const git = new WorkspaceGit(owner.git, cwd)
+    // The reader hears no later push with the counts a slow status went without, so it waits for them here.
+    const git = new WorkspaceGit(owner.git, cwd, undefined, PEER_COUNT_WAIT_MS)
     // Each read's WorkspaceGit is new; the repositories it opens are shared and stay watched between reads.
     if (channel.startsWith("mako:git-")) owner.files.keepGit(cwd)
     // A folder inside an unrelated parent repository must not expose its ancestor's files.

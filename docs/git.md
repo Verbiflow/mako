@@ -25,6 +25,10 @@ once a second. A desktop owner keeps a read folder's repositories watched (`Kept
 seconds. An owner from before that rescans every repository for each read, half a second or
 more, and a cloud machine's folder is never timed here: both keep ten seconds (`CHANGED_FLOOR_MS`).
 `test-cloud-conversations.ts` streams for a minute and expects six reads.
+The desk's own status waits 120 ms for its files' line counts and sends slower ones in a later push.
+Another device hears no such push, so the owner's answer to a peer waits up to two seconds for them
+(`PEER_COUNT_WAIT_MS`); before, a large change set reached the other desk without its added and
+removed lines. `test-peer-workspace.ts` slows counting past the desk's wait.
 
 After a checkout is removed, Mako looks up its remembered root from the session folder
 upwards. This keeps a nested repository under its own project. Windows drive paths match

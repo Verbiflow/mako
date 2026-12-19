@@ -135,6 +135,7 @@ export class WorkspaceGit {
 
   /** Runs when line counts a status went without arrive later. */
   private readonly counted: (() => void) | undefined
+  private readonly countWaitMs: number
   private readonly git: Git
 
   /** This workspace's Git in another folder, such as one a walk found below it. */
@@ -142,9 +143,14 @@ export class WorkspaceGit {
     return new WorkspaceGit(this.git, cwd)
   }
 
-  constructor(git: Git, cwd: string, counted?: () => void) {
+  /**
+   * `counted`: runs when line counts a status went without arrive later. `countWaitMs`: how long a status waits for
+   * them; a reader with no later push to hear (another device's) waits longer rather than show files without them.
+   */
+  constructor(git: Git, cwd: string, counted?: () => void, countWaitMs = COUNT_WAIT_MS) {
     this.git = git
     this.counted = counted
+    this.countWaitMs = countWaitMs
     this.cwdValue = cwd
   }
 
@@ -333,7 +339,7 @@ export class WorkspaceGit {
 
   private async describe(cwd: string, repository: Repository, status: RepositoryStatus): Promise<GitStatus> {
     const counting = repository.lineCounts(status)
-    const counts = await Promise.race([counting, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), COUNT_WAIT_MS))]).catch(() => null)
+    const counts = await Promise.race([counting, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), this.countWaitMs))]).catch(() => null)
     if (counts === undefined) void counting.then(() => this.counted?.(), () => undefined)
     return {
       cwd,
