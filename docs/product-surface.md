@@ -575,6 +575,26 @@ includes a listed Thread, even if the same group holds local scratch work. Local
 The desk skips local checkout and avatar lookups for those folders. A matching path or harness ID on another
 computer cannot hide a different Session. Shared Sessions still fold by Session ID.
 
+Every Thread of a project is under that project's one heading, wherever it runs, by the project's identity on every
+device (`@mako/host/contracts/project-identity`). A repository is its `origin` remote without the scheme, user, port
+or `.git`, lower-cased (`github.com/acme/shop`), then the folder inside it, so https and ssh spellings are one project.
+A project folder of several repositories, which is no repository itself, is its first repository by identity with
+`/..` after it (`github.com/acme/mako/..`), whatever order its folder lists them in. The host reads each folder's
+identity from its Git files (`ProjectIdentities`): a folder in a Thread's worktree as the folder it stands for, a Git
+worktree Mako didn't make as its repository, and a repository inside a project folder this device works in as that
+project folder. The owner lists each Session's project with its identity (`ListedProject.identity`, link version 43),
+and the rail lists folders of one identity under one heading (`project-names.ts`, `FolderMap.same`): this device's
+folder where it has one, so a new Thread starts here, and otherwise another device's. So a worktree whose record
+this device lost, a clone the person made by hand and another device's checkout never get headings of their own,
+and a branch's folder is never a project. The same repository cloned on its own, outside the project folder, is its
+own project. A folder with no identity (no remote, one only this device reaches, the home folder, a folder of more
+than twelve repositories) is grouped by its path, as before. Older Cloud copies and the account's Thread index ask
+by the same identity (`projectKeyOf`), for projects on GitHub.
+
+A Windows harness can report its folder in the extended spelling (`\\?\C:\…`). The rail and the listing look its
+worktree up in the plain spelling Mako records worktrees in, so the Thread files under its project, not under the
+worktree's folder name.
+
 Thread pins follow the Thread ID, including when the visible Session changes or the other computer has only a live
 row. A pinned Apex without a catalog entry takes a full row above the folders. Older path pins and native rows
 without a Thread ID stay local. Project Settings lists Windows drive roots as well as Unix roots.
