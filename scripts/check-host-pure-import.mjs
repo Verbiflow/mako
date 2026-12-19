@@ -23,6 +23,7 @@ const PROGRAMS = new Map([
   ["usage-worker.ts", "the usage history reader's worker (usage/reader.ts)"],
   ["threads/catalog-worker.ts", "the catalog's worker (threads/catalog.ts)"],
   ["conversations/journal-reclaim-worker.ts", "the journal compaction worker (conversations/journal-reclaim.ts)"],
+  ["conversations/journal-backup-worker.ts", "the journal backup and restore worker (conversations/journal-backups.ts)"],
   ["attribution/journal-vacuum-worker.ts", "the record of changes' compaction worker (attribution/journal-vacuum.ts)"],
   ["attribution/journal-reader-worker.ts", "the record of changes' reader worker (attribution/journal-reader.ts)"],
   ["attribution/writer-main.ts", "the record of changes' writing owner child (attribution/writer-client.ts)"],

@@ -20,22 +20,22 @@ const JOB_TIMEOUT_MS = 10 * 60_000
 const MISS_MS = 10 * 60_000
 
 /** Where the account keeps this device's records: a link as `CloudAccounts.deviceOriginals` gives it. */
-const LinkSchema = z.object({ id: z.string(), base: z.string(), authorization: z.string() })
+const LinkSchema = z.lazy(() => z.object({ id: z.string(), base: z.string(), authorization: z.string() }))
 export type JournalBackupLink = z.infer<typeof LinkSchema>
 
 const Cancellation = z.instanceof(SharedArrayBuffer).refine(buffer => buffer.byteLength === Int32Array.BYTES_PER_ELEMENT)
-export const JournalBackupJobSchema = z.discriminatedUnion("op", [
+export const JournalBackupJobSchema = z.lazy(() => z.discriminatedUnion("op", [
   z.object({ op: z.literal("backup"), path: z.string(), conversation: z.string(), signature: z.string(), previous: JournalBackupStateSchema.optional(), link: LinkSchema, cancellation: Cancellation }),
   z.object({ op: z.literal("restore"), root: z.string(), conversation: z.string(), link: LinkSchema, cancellation: Cancellation }),
-])
+]))
 export type JournalBackupJob = z.infer<typeof JournalBackupJobSchema>
 
-const OutcomeSchema = z.union([
+const OutcomeSchema = z.lazy(() => z.union([
   z.object({ state: z.literal("unchanged") }),
   z.object({ state: z.literal("verified"), backup: JournalBackupStateSchema, sent: z.number(), appended: z.boolean(), bytes: z.number() }),
   z.object({ restored: z.enum(["restored", "none", "present"]) }),
   z.object({ error: z.string(), unsettled: z.literal(true).optional() }),
-])
+]))
 export type JournalBackupOutcome = z.infer<typeof OutcomeSchema>
 
 /** One job, wherever it runs: the worker runs it against the account's link, a test against its own account. */
@@ -47,7 +47,7 @@ export async function runJournalBackupJob(job: JournalBackupJob, remote: RecordR
 /** Runs one job and answers its outcome: in a worker unless a test gives its own. */
 export type JournalBackupRunner = (job: JournalBackupJob) => Promise<JournalBackupOutcome>
 
-const StateFileSchema = z.object({ version: z.literal(1), journals: z.record(z.string(), JournalBackupStateSchema) })
+const StateFileSchema = z.lazy(() => z.object({ version: z.literal(1), journals: z.record(z.string(), JournalBackupStateSchema) }))
 
 /** How far this device's journals are backed up, as the last pass counted them. */
 export interface JournalBackupStatus {

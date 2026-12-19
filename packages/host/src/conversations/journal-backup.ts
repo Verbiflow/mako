@@ -33,17 +33,18 @@ const SessionFields = z.object({
   title: z.string().optional(),
   settings: SessionSettingsSchema.optional(),
 })
-const BaseSourceFields = z.object({ harness: z.string(), nativeId: z.string(), path: z.string() })
+const BaseSourceFields = z.lazy(() => z.object({ harness: z.string(), nativeId: z.string(), path: z.string() }))
 const BasePageFields = z.object({
   ref: ThreadRefSchema, checkpoint: z.number().optional(), start: z.number(), total: z.number(), hasEarlier: z.boolean(), translator: z.string().optional(),
 })
 const Digest = z.string().regex(/^[0-9a-f]{64}$/)
+const CountRow = z.lazy(() => z.object({ n: z.number() }))
 
 /**
  * The header a backup carries. Only the conversation's content and the binding that resumes it: requests, approvals,
  * control state, launch and ownership proofs and Mako's log stay on the device (docs/cold-journal-safety.md).
  */
-export const JournalBackupHeaderSchema = z.object({
+export const JournalBackupHeaderSchema = z.lazy(() => z.object({
   version: z.literal(1),
   conversation: z.uuid(),
   createdAt: z.number(),
@@ -56,17 +57,17 @@ export const JournalBackupHeaderSchema = z.object({
   baseLiveStart: z.number().int().nonnegative().optional(),
   baseSupplied: z.number().int().nonnegative().optional(),
   rows: z.object({ base: z.number().int().nonnegative(), blocks: z.number().int().nonnegative(), bytes: z.number().int().nonnegative(), sha256: Digest }),
-})
+}))
 export type JournalBackupHeader = z.infer<typeof JournalBackupHeaderSchema>
 
 /** What this device last sent of one journal and read back from the account. */
-export const JournalBackupStateSchema = z.object({
+export const JournalBackupStateSchema = z.lazy(() => z.object({
   /** The journal file's signature when it was read (`journalSignature`); a different one is read again. */
   signature: z.string(),
   rows: z.object({ bytes: z.number().int().nonnegative(), sha256: Digest, seq: z.number().int().min(-1) }),
   header: z.object({ sha256: Digest, seq: z.number().int().min(-1) }),
   verifiedAt: z.number(),
-})
+}))
 export type JournalBackupState = z.infer<typeof JournalBackupStateSchema>
 
 /** A journal that can't be backed up as it stands: it stays local and is looked at again once it changes. */
@@ -74,7 +75,7 @@ export class JournalNotSettled extends Error {
   override name = "JournalNotSettled"
 }
 
-const MetadataFields = z.object({
+const MetadataFields = z.lazy(() => z.object({
   session: SessionFields.extend({ id: z.string() }),
   createdAt: z.number(),
   threadPath: z.string().optional(),
@@ -86,10 +87,10 @@ const MetadataFields = z.object({
     activeBindingId: z.string().optional(),
     bindings: z.array(z.object({ id: z.string(), provider: z.string(), nativeId: z.string().optional(), path: z.string().optional() })),
   }).optional(),
-})
+}))
 const BaseRow = BasePageFields.extend({ entryRows: z.number().int().nonnegative() })
-const ValueRow = z.object({ value: z.string() })
-const ContentRow = z.object({ id: z.number().int(), value: z.string() })
+const ValueRow = z.lazy(() => z.object({ value: z.string() }))
+const ContentRow = z.lazy(() => z.object({ id: z.number().int(), value: z.string() }))
 
 /** One row as the backup frames it: the table, its index and its UTF-8 length, the bytes, a newline. */
 function frame(table: "base" | "block", index: number, value: string): Buffer {
@@ -123,11 +124,11 @@ export function readJournalContent(path: string, conversation: string): JournalC
     const stored = baseValue === null ? null : BaseRow.safeParse(baseValue)
     if (stored && !stored.success) throw new JournalNotSettled("Its history is kept in an older layout.")
     const page = stored?.data ?? null
-    const counted = (table: string) => Number(z.object({ n: z.number() }).parse(database.prepare(`SELECT count(*) AS n FROM ${table}`).get()).n)
+    const counted = (table: string) => Number(CountRow.parse(database.prepare(`SELECT count(*) AS n FROM ${table}`).get()).n)
     // The reader takes exactly the page's rows and nothing past them (`baseRowSteps`): rows written ahead for a page
     // that isn't the journal's, or past its count, are a close's to tidy and never part of the conversation.
     const base = page?.entryRows ?? 0
-    const held = Number(z.object({ n: z.number() }).parse(database.prepare("SELECT count(*) AS n FROM base_entries WHERE id < ?").get(base)).n)
+    const held = Number(CountRow.parse(database.prepare("SELECT count(*) AS n FROM base_entries WHERE id < ?").get(base)).n)
     if (held !== base) throw new JournalNotSettled("Its history is still being written.")
     const blocks = counted("blocks")
     const binding = saved.control?.bindings.find(each => each.id === saved.control?.activeBindingId)

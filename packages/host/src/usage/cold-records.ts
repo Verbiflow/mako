@@ -18,20 +18,20 @@ const SAID_REASONS = 40
 /** The reason counted for a Thread worked in, open, or leading open Fins: it isn't asked about at all. */
 const IN_USE = "Its Thread is in use or was worked in lately."
 
-const VerdictSchema = z.object({ thread: z.string(), state: ColdStateSchema, why: z.string().optional(), stamp: z.string().optional(), at: z.number() })
+const VerdictSchema = z.lazy(() => z.object({ thread: z.string(), state: ColdStateSchema, why: z.string().optional(), stamp: z.string().optional(), at: z.number() }))
 type Verdict = z.infer<typeof VerdictSchema>
 /**
  * Where a round of checks stands, kept across restarts: the round's start, the Threads it has yet to ask about (with
  * the Session keys left of one split across batches), each Session's last answer, and the round's reasons so far.
  */
-const RoundFileSchema = z.object({
+const RoundFileSchema = z.lazy(() => z.object({
   version: z.literal(1),
   lastRound: z.number().optional(),
   remaining: z.array(z.tuple([z.string(), z.array(z.string()).nullable()])),
   verdicts: z.record(z.string(), VerdictSchema),
   reasons: z.record(z.string(), z.number()),
   said: z.number(),
-})
+}))
 
 /** A catalogued Session, placed in its Thread, as the cold tier reads it. */
 export interface ColdSession {
