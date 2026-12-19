@@ -146,6 +146,7 @@ away. The areas wired so far:
 | --- | --- | --- |
 | `session-uploads` | Sessions sent to the account | Each change of the sending status: held (signed out, no cloud, power), pending with what waits, ok, failed with the first failure's kind or `account-unreachable`. |
 | `thread-list` | The account's list of Threads | Each event heard (no line); each gap in the stream, which reads the list whole again. |
+| `worktree-retirement` | Quiet worktrees saved and removed | After each hourly pass: live, retired, restorable, retired now, blocked, deferred and bytes reclaimed, with the commonest blocker's slug as the reason. Each retirement and each restore is its own `traceOp` line (`retire worktree`, `restore worktree`) with the Thread, checkpoint bytes, bytes freed and what was left out. |
 
 An area added by its own work registers here the same way and adds a row to this table.
 
