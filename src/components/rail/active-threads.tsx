@@ -7,7 +7,7 @@ import { useThreadMarks } from "@/state/thread-marks"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { attentionLine } from "@mako/host/contracts/notifications"
 import { useTabDrag } from "@/state/tab-drag"
-import { MonitorOffIcon } from "lucide-react"
+import { MonitorOffIcon, TerminalIcon } from "lucide-react"
 import { ApexAsks } from "@/components/rail/apex-asks"
 import { harnessLabel } from "@/components/rail/harness-meta"
 import { ArchiveButton, ThreadActions, ThreadContextMenu, type ThreadMenuProps } from "@/components/rail/thread-actions"
@@ -135,7 +135,7 @@ export const LiveAgentRow = memo(function LiveAgentRow({
               ? presence.background === 1 ? "Waiting on a background task" : `Waiting on ${presence.background ?? 0} background tasks`
               : presence.openElsewhere
                 ? `Open in ${harnessLabel(presence.harness)}`
-                : presence.status === "closed" ? "Closed" : "Ready"
+                : presence.status === "closed" ? "Closed" : presence.processes ? `Ready · ${presence.processes} still running` : "Ready"
   const foldState = useThreads(
     (threadState) => (folded ? foldedThreadState(folded.members, (member) => threadStatus(member, threadState)) : null),
     sameFoldedThreadState
@@ -222,6 +222,8 @@ export const LiveAgentRow = memo(function LiveAgentRow({
           age,
           where ? `${where}${presence.waitingOn ? ` · ${presence.waitingOn}` : ""}` : mark.fins === "dot" ? mark.label : status.kind === "idle" ? undefined : label,
           via,
+          // What its ended turn left running, which the row's mark doesn't say: it reads ready.
+          presence.processes && status.kind === "idle" ? `${presence.processes} still running` : undefined,
           presence.elsewhere && !indent ? projectName : undefined,
           fins.label,
           work ? WORK_STATUS_WORDS[work] : undefined,
@@ -269,6 +271,9 @@ export const LiveAgentRow = memo(function LiveAgentRow({
             <span data-row-title className={cn("rail-fade min-w-0 flex-1 text-ui", titleTone(lit, status, { work, unread: unreadMark }))}>
               {title}
             </span>
+            {presence.processes && status.kind === "idle" ? (
+              <TerminalIcon aria-hidden data-row-processes={presence.processes} className="size-3 shrink-0 text-faint/80" />
+            ) : null}
             {twoLines ? end : null}
           </span>
           {twoLines ? <ApexLine project={apexProject} line={fins.line} ask={ask} /> : null}

@@ -3232,7 +3232,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     late.checkpoints = checkpoints
     shell.jobs.every("keep cloud checkpoints of Threads changed outside a turn", SWEEP_EVERY_MS, () => checkpoints.sweep())
   }
-  // This Mac kept awake while its agents work: a turn, background work or a subagent, never a wait on the person, and never a Fin that sits open.
+  // This Mac kept awake while its agents work: a turn or a subagent, never a wait on the person, a Fin that sits open, or
+  // a process a turn left running (a dev server can run all week; `providerWorks`).
   const keepAwake = cloudConversations && (onMac() || onWindows()) ? new KeepAwake({
     file: join(environment.dataRoot, "keep-awake.json"),
     helper: () => (onWindows() ? windowsKeepAwakeHelper(environment) : sleepWatchHelper(environment)),

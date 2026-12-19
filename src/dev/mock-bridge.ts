@@ -1,4 +1,5 @@
 import type { PinTarget } from "@/lib/frozen-pins"
+import type { LifecycleBackground, LifecycleState, LifecycleWork } from "@mako/host/contracts/app-lifecycle"
 import { suggestionTurn, type PromptSuggestion } from "@mako/host/contracts/prompt-suggestions"
 import { mockModelTrace } from "./mock-model-trace"
 import { mockIndexOlder, mockIndexOpen, mockIndexSearch } from "./mock-thread-index"
@@ -403,6 +404,18 @@ const MOCK_NOTIFICATION_PERMISSION = MOCK_NOTIFICATIONS === "blocked" ? "denied"
 /** Each start on another device the mock was asked for, on `window.__mockDeviceStarts` for a check to read. */
 const mockDeviceStarts: Array<{ device: string; harness: string; cwd: string; worktree: boolean; cloud: boolean; tuning?: unknown; account?: string }> = []
 Object.assign(globalThis, { __mockDeviceStarts: mockDeviceStarts })
+
+/**
+ * What Restart would wait for or stop (`?lifecycle=`): `background`, a server an agent left running with nothing at work;
+ * `turn-and-background`, the same beside a running turn. Absent, nothing.
+ */
+function mockLifecycle(kind: string | null): LifecycleState {
+  const server: LifecycleBackground = { id: "mock-studio", title: "Review the release candidate", provider: "codex", cwd: "/Users/someone/projects/review-studio", processes: [{ id: "exec-3d5c5855", label: "Review Studio on port 20053" }], unnamed: 0 }
+  const turn: LifecycleWork = { id: "mock-turn", token: "mock-turn", title: "Tidy the release notes", provider: "claude", cwd: "/Users/someone/projects/mako", status: "running", stoppable: true }
+  if (kind === "background") return { work: [], background: [server], revision: "fixture", operation: { kind: "idle" } }
+  if (kind === "turn-and-background") return { work: [turn], background: [server], revision: "fixture", operation: { kind: "idle" } }
+  return { work: [], revision: "fixture", operation: { kind: "idle" } }
+}
 
 async function mockTurnMedia(checks: readonly unknown[]) {
   return checks.map(() => ({ kind: "dropped" as const, reason: "The browser mock has no filesystem" }))
@@ -4033,16 +4046,8 @@ export function installMockBridge() {
       queueMicrotask(() => listener({ type: "connection", state: "ready" }))
       return () => terminalListeners.delete(listener)
     },
-    lifecycleState: async () => ({
-      work: [],
-      revision: "fixture",
-      operation: { kind: "idle" as const },
-    }),
-    lifecycleCommand: async () => ({
-      work: [],
-      revision: "fixture",
-      operation: { kind: "idle" as const },
-    }),
+    lifecycleState: async () => mockLifecycle(params.get("lifecycle")),
+    lifecycleCommand: async () => mockLifecycle(params.get("lifecycle")),
     quitClient: async () => {},
     reconnectHost: async () => {},
     checkoutUpdate: async () => ({ kind: "idle" }),
