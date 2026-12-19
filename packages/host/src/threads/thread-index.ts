@@ -1,5 +1,6 @@
 import { contextFreeTitle, type ThreadRef } from "@mako/sessions"
 import { threadReferenceId, threadToken } from "@mako/sessions/thread-references"
+import type { ThreadIndexItem } from "@mako/protocol/thread-index"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -98,21 +99,8 @@ export function listedRow(row: ListedSession): ThreadIndexRemoteRow | undefined 
   }
 }
 
-/**
- * A row of the account's Thread index as a reader gets it: `ThreadIndexItem` of `@mako/protocol/thread-index`, which
- * the cloud history's index publishes, named here by the fields read until that module is in this build.
- */
-export interface CloudThreadIndexItem {
-  thread: string
-  title?: string
-  project?: string
-  harness: string
-  parent?: string
-  created: number
-  activity: number
-  device: string
-  snippet?: string
-}
+/** A row of the account's Thread index as a reader gets it, from another device: its words come as the snippet. */
+export type CloudThreadIndexItem = ThreadIndexItem
 
 /** A cloud index row as the index keeps another device's Thread: its words come as the search's snippet. */
 export function cloudRow(item: CloudThreadIndexItem): ThreadIndexRemoteRow {
