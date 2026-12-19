@@ -43,10 +43,11 @@ const { learnProjectNames, projectNamesStore } = await import("@/state/project-n
 const { currentProjects, setProjectHidden, togglePinnedProject } = await import("@/state/rail-projects")
 
 // A repository's name is the same however each device's remote spells it; one only this device reaches has none.
-for (const remote of ["git@github.com:Acme/Shop.git", "https://github.com/acme/shop", "ssh://git@github.com:22/acme/shop.git", "https://someone@github.com/acme/shop.git/"]) {
+for (const remote of ["git@github.com:Acme/Shop.git", "https://github.com/acme/shop", "ssh://git@github.com:22/acme/shop.git"]) {
   assert.equal(portableProjectName(remote), "github.com/acme/shop", remote)
 }
 assert.equal(portableProjectName("https://gitlab.example.com/group/sub/app.git"), "gitlab.example.com/group/sub/app")
+assert.equal(portableProjectName("https://someone@example.com/Acme/Shop.git/"), "example.com/acme/shop", "the sign-in in a remote is no part of its name")
 for (const remote of ["/Users/someone/repos/shop.git", "C:\\repos\\shop", "file:///srv/shop.git", "http://127.0.0.1:9418/shop", "http://localhost/shop", "", "C:/repos/shop"]) {
   assert.equal(portableProjectName(remote), undefined, remote)
 }
