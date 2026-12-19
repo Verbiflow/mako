@@ -1051,7 +1051,7 @@ test("a followed conversation whose stream lost what it can't replay takes where
   await until("its windows told to read it again", () => events.some((event) => event.type === "live-stream-gap"), 2_000)
   assert.equal(shown()?.session.status, "ready", "the list's idle row says the turn ended")
   const told = events.filter((event) => event.type === "live-listed").slice(listedBefore)
-    .flatMap((event) => (JSON.parse(event.payload) as { summaries: LiveSummary[] }).summaries)
+    .flatMap((event) => decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries)
   assert.equal(told.find((summary) => summary.session.id === conversation)?.session.status, "ready", "and its windows' rails hear it")
 
   // The owner's next batch is its word again.
