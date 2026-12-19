@@ -31,7 +31,7 @@ export function wordsOf(turns: readonly string[], limit: number): string | undef
   return parts.join("\n").slice(0, limit) || undefined
 }
 
-const ReadSchema = z.array(z.array(z.string()).nullable())
+const ReadSchema = z.lazy(() => z.array(z.array(z.string()).nullable()))
 
 /**
  * Each journal's words, read off the host's thread (one of 444 MB takes over 100 ms) and masked on it, where the

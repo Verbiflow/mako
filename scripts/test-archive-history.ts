@@ -13,7 +13,7 @@ import { SYNC_WINDOW_MS } from "@mako/host/conversations/sync-window"
 import { readArchive } from "@mako/host/usage/archive-reader"
 import { encodeChunkPack } from "@mako/protocol/records"
 import { HistoryWriteSchema, type ArchiveItem, type HistoryWrite } from "@mako/protocol/session-history"
-import { ReportedSessionSchema } from "@mako/protocol/thread-listing"
+import { ReportedSessionSchema, type ReportedSession } from "@mako/protocol/thread-listing"
 
 const account = randomUUID()
 const device = randomUUID()
@@ -455,7 +455,7 @@ test("a journal-backed Session whose harness file is gone is read from its journ
   const kept = session()
   const old = session()
   const native = session()
-  const row = (s: ReturnType<typeof session>, extra: object = {}) => ReportedSessionSchema.parse({ ...s, harness, state: "idle", generation: 1,
+  const row = (s: ReturnType<typeof session>, extra: Partial<ReportedSession> = {}) => ReportedSessionSchema.parse({ ...s, harness, state: "idle", generation: 1,
     createdAt: at(1000), activityAt: at(1000), ...extra })
   const rows = [row(listed), row(captured, { capture: { path: "/fixture/captured.jsonl" } }), row(kept)]
   const archive = [{ ...old, harness, generation: 1, kind: "journal" as const, activityAt: at(2 * SYNC_WINDOW_MS) },

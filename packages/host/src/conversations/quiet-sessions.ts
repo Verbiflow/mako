@@ -74,7 +74,7 @@ export class QuietSessions {
     const account = this.#account()?.accountId?.()
     if (!account) return Promise.resolve()
     this.#pending = { account, rows, archive, preserve, enrollment: this.#account()?.sessionEnrollment?.() }
-    this.#writing ??= this.#drain().catch((error: unknown) => {
+    this.#writing ??= this.#drain().catch((error: Error) => {
       this.#area.outcome({ op: "publish inventory", outcome: "failed", failure: { error } })
       throw error
     }).finally(() => { this.#writing = undefined })

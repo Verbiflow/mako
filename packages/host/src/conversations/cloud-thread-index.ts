@@ -9,6 +9,7 @@ import type { CloudAccount } from "../usage/index.js"
 import type { MethodTable } from "../base/methods.js"
 import { describeThreadIndex, type ThreadIndexStatus } from "../contracts/sync-status.js"
 import { syncArea, type SyncAreaReporter } from "../base/sync-areas.js"
+import { localWords } from "@mako/protocol/computer-words"
 import { journalWords, maskedWords } from "./journal-words.js"
 import type { ArchiveSource } from "./session-report.js"
 
@@ -48,7 +49,9 @@ export interface CloudThreadIndexOptions {
   later?: (run: () => void, ms: number) => void
 }
 
-function digest(value: unknown): string {
+type Digested = string | number | boolean | null | undefined | readonly Digested[]
+
+function digest(value: Digested): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32)
 }
 
@@ -80,7 +83,7 @@ export class CloudThreadIndex {
 
   constructor(options: CloudThreadIndexOptions) {
     this.#options = options
-    this.#area = options.area ?? syncArea("thread-index", "This Mac's Threads in the account")
+    this.#area = options.area ?? syncArea("thread-index", localWords("This Mac's Threads in the account"))
   }
 
   status(): ThreadIndexStatus {
@@ -94,7 +97,7 @@ export class CloudThreadIndex {
       this.#again = true
       return this.#running
     }
-    this.#running = this.#run().catch((error: unknown) => {
+    this.#running = this.#run().catch((error: Error) => {
       this.#area.outcome({ op: "publish", outcome: "failed", failure: { error }, said: describeThreadIndex(this.#status) })
     }).finally(() => {
       this.#running = undefined
@@ -265,12 +268,16 @@ export class CloudThreadIndex {
 /** A page of the account's Threads, for the desk: words or a project narrow it, `before` follows the last page. */
 export type ThreadIndexSearch = Omit<ThreadIndexQuery, "account" | "limit">
 
-/** The desk's reads of the account's Thread index. How this Mac's part of it stands is its sync area's (`syncArea`). */
-export function declareThreadIndexMethods(methods: MethodTable, cloud: () => Pick<CloudAccount, "accountId" | "threadIndexPage"> | undefined): void {
-  methods.handle("mako:thread-index-search", async (search: ThreadIndexSearch): Promise<ThreadIndexResults | null> => {
-    const account = cloud()
-    const id = account?.accountId?.()
-    if (!account?.threadIndexPage || !id) return null
-    return await account.threadIndexPage({ ...search, account: id }) ?? null
-  })
+type IndexReader = Pick<CloudAccount, "accountId" | "threadIndexPage">
+
+/** A page of the signed-in account's index, never another's; null without Mako Cloud or before its service has one. */
+export async function searchThreadIndex(account: IndexReader | undefined, search: ThreadIndexSearch): Promise<ThreadIndexResults | null> {
+  const id = account?.accountId?.()
+  if (!account?.threadIndexPage || !id) return null
+  return await account.threadIndexPage({ ...search, account: id }) ?? null
+}
+
+/** The desk's reads of the account's Thread index. How this device's part of it stands is its sync area's (`syncArea`). */
+export function declareThreadIndexMethods(methods: MethodTable, cloud: () => IndexReader | undefined): void {
+  methods.handle("mako:thread-index-search", (search: ThreadIndexSearch) => searchThreadIndex(cloud(), search))
 }

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
-import { CloudThreadIndex, declareThreadIndexMethods } from "@mako/host/conversations/cloud-thread-index"
+import { CloudThreadIndex, searchThreadIndex } from "@mako/host/conversations/cloud-thread-index"
 import { journalWords } from "@mako/host/conversations/journal-words"
 import type { ArchiveSource } from "@mako/host/conversations/session-report"
 import { describeThreadIndex } from "@mako/host/contracts/sync-status"
@@ -35,7 +35,7 @@ function journal(path: string, turns: { prompt: string; reply: string; tail?: st
     db.prepare("INSERT INTO blocks VALUES (?, ?)").run(id++, JSON.stringify({ type: "tool", id: "t", output: "x".repeat(2000) }))
     db.prepare("INSERT INTO blocks VALUES (?, ?)").run(id++, JSON.stringify({ type: "text", text: "a first thought" }))
     db.prepare("INSERT INTO blocks VALUES (?, ?)").run(id, JSON.stringify({ type: "text", text: reply }))
-    if (tail) db.prepare("INSERT INTO block_appends VALUES (?, 0, ?)").run(id, JSON.stringify({ payload: { kind: "text", text: tail } }))
+    if (tail) db.prepare("INSERT INTO block_appends VALUES (?, 0, ?)").run(id, JSON.stringify(tail))
     id++
   }
   db.close()
@@ -230,11 +230,8 @@ test("a Thread made on device A, older than the window, is found by its words fr
     const a = device(cloud, join(root, "sent.json"), root)
     await a.update([source(thread, Date.now() - 30 * 86_400_000, { conversation, threadTitle: "Windows startup check" })])
     // Device A is off from here: device B reads the account alone.
-    const handlers = new Map<string, (...args: never[]) => unknown>()
-    const methods = { handle: (name: string, handler: (...args: never[]) => unknown) => handlers.set(name, handler) }
-    declareThreadIndexMethods(methods as never, () => ({ accountId: () => account, threadIndexPage: async query => cloud.page(query) }))
-    const search = handlers.get("mako:thread-index-search") as (query: object) => Promise<{ rows: ThreadIndexItem[] } | null>
-    const found = await search({ text: "job object" })
+    const b = { accountId: () => account, threadIndexPage: async (query: ThreadIndexQuery) => cloud.page(query) }
+    const found = await searchThreadIndex(b, { text: "job object" })
     assert.deepEqual(found?.rows.map(row => [row.thread, row.title, row.device]), [[thread, "Windows startup check", a.id]])
     assert.deepEqual(found?.rows[0]?.sessions.map(item => item.conversation), [conversation], "the coordinates its reading copy opens by")
   } finally {

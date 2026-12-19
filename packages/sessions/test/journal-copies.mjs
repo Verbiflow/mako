@@ -42,7 +42,9 @@ function journal(path, { whole = false } = {}) {
     { id: "u-4", type: "user", text: `use ${SECRET} here` },
   ]
   blocks.forEach((entry, id) => db.prepare("INSERT INTO blocks VALUES (?, ?)").run(id, JSON.stringify(entry)))
-  db.prepare("INSERT INTO block_appends VALUES (3, 0, ?)").run(JSON.stringify({ payload: { kind: "text", text: "streamed in" } }))
+  // As the journal keeps a text's growth: the streamed words as a JSON string, then a tool's growth, which a copy leaves out.
+  db.prepare("INSERT INTO block_appends VALUES (3, 0, ?)").run(JSON.stringify("streamed in"))
+  db.prepare("INSERT INTO block_appends VALUES (3, 1, ?)").run(JSON.stringify({ output: "not text" }))
   db.close()
 }
 

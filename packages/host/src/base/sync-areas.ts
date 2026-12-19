@@ -168,7 +168,9 @@ export class SyncAreas {
     if (report.kind === "heard") return area.heard(at, report.facts)
     const { outcome } = report
     if (report.kind === "outcome" || !area.same(outcome)) {
-      const { failure, pending, fields, said: _said, ...line } = outcome
+      // `said` is for Diagnostics only: the line carries the counts it was made from.
+      const { op, outcome: result, reason, ids, durationMs, failure, pending, fields } = outcome
+      const line = { op, outcome: result, ...reason !== undefined && { reason }, ...ids && { ids }, ...durationMs !== undefined && { durationMs } }
       logOutcome({ area: report.area, ...line, ...failure && { failure }, ...(fields || pending !== undefined) && { fields: { ...fields, ...pending !== undefined && { pending } } } })
     }
     area.record(at, outcome)
