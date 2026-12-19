@@ -21,6 +21,7 @@ import { windowShown } from "@/lib/window-shown"
 import { reloadSelection } from "@/lib/reload-selection"
 import { toast } from "sonner"
 import { settleMessage } from "@/state/message-outbox"
+import { listedDraftKey } from "@/state/drafts"
 import { createHook, createStore } from "@/state/store"
 import type { LiveListing } from "@mako/host/contracts/host-events-boot"
 import { isHostReconnectingError, peerReadRefusal, type PeerRefusal } from "@mako/host/contracts/host-connection"
@@ -307,7 +308,7 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
   replaceAcpConversation(id, {
     key: id,
     replyBindingId: replyBindingId === undefined ? existing?.replyBindingId : replyBindingId ?? undefined,
-    draftKey: existing?.draftKey ?? id,
+    draftKey: existing?.draftKey ?? (snapshot.elsewhere === undefined ? listedDraftKey(id, snapshot.threadPath) : id),
     harness: snapshot.session.harness,
     cwd: snapshot.session.cwd,
     title: snapshot.session.title,
@@ -1176,7 +1177,8 @@ function admitLiveSummaries(summaries: LiveListing[], mode: ListingMode) {
     }
     for (const id of split) {
       const local = acpStore.get().conversations[id]
-      if (local?.kind === "live" && !local.elsewhere && local.draftKey === id) {
+      // Its listed key, the bare ID or, since drafts follow the Thread (`listedDraftKey`), the Thread's path.
+      if (local?.kind === "live" && !local.elsewhere && (local.draftKey === id || local.draftKey === local.threadPath)) {
         receiveLive(id, { from: "answer" }, () => replaceAcpConversation(id, {
           ...local, draftKey: "journal:" + JSON.stringify([local.threadId, local.sessionId, id]),
         }))
@@ -1311,7 +1313,7 @@ function admitSummary(summary: LiveListing, mode: ListingMode) {
   replaceAcpConversation(summary.session.id, {
     kind: "live",
     key: summary.session.id,
-    draftKey: previous?.draftKey ?? summary.session.id,
+    draftKey: previous?.draftKey ?? (summary.elsewhere === undefined ? listedDraftKey(summary.session.id, summary.threadPath) : summary.session.id),
     session: summary.session,
     hasSessionQuestions: summary.hasSessionQuestions,
     harness: summary.session.harness,
