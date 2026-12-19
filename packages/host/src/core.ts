@@ -3775,6 +3775,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     cold: (id) => live.coldSearch(id),
     store: () => threads.store,
     archived: (id) => late.archivedHere?.(id) ?? false,
+    threadIndex: async (query) => late.threadIndex?.search(query),
     catalog: threads.catalog,
     dispatchCaller: (caller) => {
       if (cloudMachine || apiRunOfConversation(caller) || !late.cloud?.accountHeard?.() || late.archivedHere?.(caller)) return
