@@ -5148,7 +5148,7 @@ const inputs = {
     z.tuple([
       sharedInput10(),
       z
-        .union([z.literal("candidate"), z.literal("paired"), z.literal("sync")])
+        .union([z.literal("paired"), z.literal("candidate"), z.literal("sync")])
         .optional(),
     ]),
   "mako:project-sync": () =>
@@ -6191,6 +6191,7 @@ const inputs = {
   "mako:workspace-moves": () => z.tuple([]),
   "mako:worktree-ahead": () => z.tuple([z.string()]),
   "mako:worktree-branches": () => z.tuple([z.string()]),
+  "mako:worktree-bring-back": () => z.tuple([z.string()]),
   "mako:worktree-inventory": () => z.tuple([]),
   "mako:worktree-merge": () => z.tuple([z.string()]),
   "mako:worktree-pulls": () => z.tuple([z.string()]),
@@ -6936,6 +6937,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:workspace-moves", "workspaces"],
   ["mako:worktree-ahead", "workspaces"],
   ["mako:worktree-branches", "workspaces"],
+  ["mako:worktree-bring-back", "workspaces"],
   ["mako:worktree-inventory", "workspaces"],
   ["mako:worktree-merge", "workspaces"],
   ["mako:worktree-pulls", "workspaces"],

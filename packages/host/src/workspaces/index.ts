@@ -3,7 +3,7 @@ import { RecipeRefresh } from "./setup-runs.js"
 import type { PriorityClass } from "../contracts/leases.js"
 import { AppDataRetention } from "./app-data-retention.js"
 import { ColdWorktrees } from "./cold-worktrees.js"
-import { ColdCheckpoints, retiredCounts, type ColdAccountReader } from "./cold-checkpoint-store.js"
+import { ColdCheckpoints, retiredCounts, savedWorktrees, type ColdAccountReader } from "./cold-checkpoint-store.js"
 import { turnOf } from "../base/poll-answers.js"
 import { ThreadScratch, threadArchived, SCRATCH_PASS_MS, threadDataAncestorsClosed } from "./thread-scratch.js"
 import { declareThreadScratchMethods } from "./thread-scratch-methods.js"
@@ -58,7 +58,7 @@ import { isSpareCheckout, ownBytes } from "./worktree-carry.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { AppKeySchema, type AppKey } from "../contracts/thread-environments.js"
 import { pathInside } from "../contracts/worktree-paths.js"
-import { worktreeCheckout, type WorktreeSummary } from "../contracts/thread-worktrees.js"
+import { worktreeCheckout, type SavedWorktree, type WorktreeSummary } from "../contracts/thread-worktrees.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { listExternalEditors, openInExternalEditor } from "./editors.js"
 import { revealAction } from "./reveal-policy.js"
@@ -168,8 +168,10 @@ export interface Workspaces {
   threadData: ThreadScratch | null
   /** What agents left in `thread-data/<app key>` before scratch had a root of its own; Settings › Maintenance removes it. */
   appData: AppDataRetention | null
-  /** Cold Threads' worktrees, taken to the account on the cloud plan. */
+  /** Cold Threads' worktrees, kept as checkpoints on this Mac (and the account on the cloud plan). */
   cold: ColdWorktrees | null
+  /** Retired worktrees kept for their Thread's next message, as Settings lists them. */
+  saved: (() => Promise<SavedWorktree[]>) | null
   /** The recipe Mako keeps for each project, one file per repository, outside every checkout. */
   recipes: string | undefined
   /** Each checkout's last run of its recipe's refresh steps, one at a time per checkout. */
@@ -545,6 +547,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     threadData,
     appData,
     cold,
+    saved: store && checkpoints ? () => savedWorktrees(store.retiredWorktrees(), checkpoints, (thread) => store.thread(thread)?.title) : null,
     where: deps.where,
     approvals: deps.approvals,
     whoseApp,
@@ -845,7 +848,7 @@ export function declareWorkspaceMethods(methods: MethodTable, { workspaces, move
     })
   )
   declareAutomationMethods(methods, automations)
-  declareWorktreeMethods(methods, workspaces.worktrees, { heads: listPullHeads, branches: listBranchPulls }, workspaces.retention)
+  declareWorktreeMethods(methods, workspaces.worktrees, { heads: listPullHeads, branches: listBranchPulls }, workspaces.retention, workspaces.saved)
   declareProjectSettingsMethods(methods, workspaces.projectSettings)
   declareThreadScratchMethods(methods, workspaces.scratch, workspaces.threadData)
   declareMoveMethods(methods, movers.moves, (target) => moveHold(live, movers.worktreeMoves, movers.moves, target), workspaces.worktrees, (conversationId, outcome) => emit({ type: "workspace-move-adjusted", conversationId, outcome }))
