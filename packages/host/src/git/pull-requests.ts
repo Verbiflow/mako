@@ -37,7 +37,7 @@ const LOG_RUNS = 3
 const COMMITS_LISTED = 30
 const COMMENT_CHARS = 600
 
-const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`
+export const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`
 
 export interface PullRequestDraft {
   title?: string

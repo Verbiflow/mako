@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import { basename, join, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 import { MERGE_METHODS, PULL_REQUEST_WRITING, type MergeMethod } from "../contracts/git-actions.js"
-import { mergePullRequest, namedStatus, openedSentence, openPullRequest, pullRequestReport, rerunFailedChecks, type Landing, type PersonOf, type PullRequestDraft, type PullRequestReport } from "./pull-requests.js"
+import { mergePullRequest, namedStatus, openedSentence, openPullRequest, plural, pullRequestReport, rerunFailedChecks, type Landing, type PersonOf, type PullRequestDraft, type PullRequestReport } from "./pull-requests.js"
 import { mergeQueueRequired } from "./github.js"
 import { landing, LandLeases, type LandBook } from "./land-lease.js"
 import { authorWords, MAKO_GITHUB_APP } from "../contracts/github-person.js"
@@ -114,7 +114,6 @@ export interface PullRequestTools {
   rerun(conversationId: string, options?: { repository?: string }): Promise<string>
 }
 
-const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`
 
 /** The repository `wanted` names: its name in the project, its folder from the project or as an absolute path, or its folder's own name when only one has it. */
 function named(place: RepositoryPlace, wanted: string): ReachableRepository {
