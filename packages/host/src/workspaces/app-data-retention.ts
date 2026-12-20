@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { lstat, readdir, realpath, rename, rm } from "node:fs/promises"
+import { lstat, readdir, rename, rm } from "node:fs/promises"
 import { join, sep } from "node:path"
 import { AppKeySchema, type AppKey } from "../contracts/thread-environments.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
@@ -7,7 +7,7 @@ import type { ReclaimClass, ReclaimItem } from "../contracts/storage.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { hostLog } from "../base/host-log.js"
 import { OpenFileIndex } from "./open-file-index.js"
-import { TreeWalks } from "./tree-walks.js"
+import { TreeWalks, type FolderFacts } from "./tree-walks.js"
 
 /** How many entries a look for recent writes reads in one folder before it judges by those it read. */
 const RECENT_WALK_LIMIT = 20_000
@@ -64,6 +64,14 @@ interface Look {
   running(): Promise<ReadonlySet<AppKey>>
 }
 
+/** A folder to judge: a Thread's, with its parts, or one entry of a folder's app data. */
+interface Candidate {
+  app: AppKey
+  thread?: ThreadId
+  path: string
+  parts: string[]
+}
+
 /**
  * What Fins left in `thread-data/<app key>` before Thread scratch had a root of its own (#732, #759): the folder was
  * `MAKO_THREAD_DATA_DIR`, and Mako's own AGENTS.md sent scratch checkouts, benches and packaged builds there. Nothing
@@ -85,7 +93,6 @@ export class AppDataRetention {
 
   #now(): number { return (this.#deps.now ?? Date.now)() }
 
-  /** What's open now, and what's running, read once for every item judged against it: each folder read every app's records. */
   async #look(): Promise<Look> {
     const open = await this.#deps.openFiles().then((paths) => new OpenFileIndex(paths), () => undefined)
     let running: Promise<ReadonlySet<AppKey>> | undefined
@@ -127,16 +134,19 @@ export class AppDataRetention {
     // Open files are listed only when there is a folder to judge: the hourly pass of an idle host starts no process.
     if (!names.some((name) => AppKeySchema.safeParse(name).success)) return []
     const look = await this.#look()
-    const items: ReclaimItem[] = []
+    const candidates: Candidate[] = []
     for (const name of names.sort()) {
       const app = AppKeySchema.safeParse(name)
       if (!app.success) continue
       const thread = ThreadIdSchema.safeParse(name)
       if (thread.success) {
-        const item = await this.#threadItem(app.data, thread.data, look)
-        if (item) items.push(item)
-      } else for (const part of await this.#parts(join(this.#deps.root, name))) items.push(await this.#folderItem(app.data, part, look))
+        const candidate = await this.#threadCandidate(app.data, thread.data)
+        if (candidate) candidates.push(candidate)
+      } else for (const part of await this.#parts(join(this.#deps.root, name))) candidates.push({ app: app.data, path: part, parts: [part] })
     }
+    const facts = await this.#facts(candidates)
+    const items: ReclaimItem[] = []
+    for (const [index, candidate] of candidates.entries()) items.push(await this.#item(candidate, facts?.[index], look))
     return items
   }
 
@@ -157,17 +167,16 @@ export class AppDataRetention {
     return outcome
   }
 
+  /** The item as it is now. */
   async #current(item: ReclaimItem, look: Look): Promise<ReclaimItem | undefined> {
     const relative = item.path.startsWith(`${this.#deps.root}${sep}`) ? item.path.slice(this.#deps.root.length + 1).split(sep) : []
     const app = AppKeySchema.safeParse(relative[0])
     if (!app.success) return undefined
     const thread = ThreadIdSchema.safeParse(relative[0])
-    if (thread.success && relative.length === 1) return this.#threadItem(app.data, thread.data, look)
-    if (!thread.success && relative.length === 2) {
-      const present = await lstat(item.path).then(() => true, () => false)
-      return present ? this.#folderItem(app.data, item.path, look) : undefined
-    }
-    return undefined
+    let candidate: Candidate | undefined
+    if (thread.success && relative.length === 1) candidate = await this.#threadCandidate(app.data, thread.data)
+    else if (!thread.success && relative.length === 2 && await lstat(item.path).then(() => true, () => false)) candidate = { app: app.data, path: item.path, parts: [item.path] }
+    return candidate && this.#item(candidate, (await this.#facts([candidate]))?.[0], look)
   }
 
   /** The folder's own entries, never its registered scratch or a retirement under way. */
@@ -178,16 +187,31 @@ export class AppDataRetention {
     return (await readdir(folder)).filter((name) => !registered(name) && !RETIRING.test(name) && name !== ".keep" && name !== ".DS_Store").sort().map((name) => join(folder, name))
   }
 
-  async #threadItem(app: AppKey, thread: ThreadId, look: Look): Promise<ReclaimItem | undefined> {
+  async #threadCandidate(app: AppKey, thread: ThreadId): Promise<Candidate | undefined> {
     const path = join(this.#deps.root, thread)
     const parts = await this.#parts(path, thread)
-    if (!parts.length) return undefined
+    return parts.length ? { app, thread, path, parts } : undefined
+  }
+
+  /** Every candidate's facts in one answer from the walk worker, or none if it couldn't answer, which keeps them all. */
+  async #facts(candidates: readonly Candidate[]): Promise<FolderFacts[] | undefined> {
+    if (!candidates.length) return []
+    const asked = candidates.map((candidate) => ({ path: candidate.path, parts: candidate.parts.map((part) => ({ path: part })) }))
+    return this.#walks.folders(asked, RECENT_WALK_LIMIT).catch(() => undefined)
+  }
+
+  #item(candidate: Candidate, facts: FolderFacts | undefined, look: Look): Promise<ReclaimItem> {
+    return candidate.thread === undefined ? this.#folderItem(candidate.app, candidate.path, facts, look) : this.#threadItem(candidate.app, candidate.thread, candidate.parts, facts, look)
+  }
+
+  async #threadItem(app: AppKey, thread: ThreadId, parts: string[], facts: FolderFacts | undefined, look: Look): Promise<ReclaimItem> {
+    const path = join(this.#deps.root, thread)
     const known = this.#deps.known(thread)
     const item: ReclaimItem = {
       id: `app-data:${path}`, store: "app-data", path, label: this.#deps.title(thread) ?? (known ? `Thread ${thread}` : "A Thread no longer listed"),
       thread, bytes: null, class: "keep", reason: "", parts,
     }
-    const judged = await this.#judge(path, parts, look, async () => {
+    const judged = await this.#judge(path, facts, look, async () => {
       if (!known) return ["approve", localWords("Its Thread is no longer listed on this Mac.")]
       if ((await look.running()).has(app)) throw new Kept("The Thread's app is running.")
       const owner = this.#deps.owner(thread)
@@ -206,26 +230,31 @@ export class AppDataRetention {
     return { ...item, ...judged, usedAt: Math.max(item.usedAt ?? 0, judged.newest) || undefined }
   }
 
-  async #folderItem(app: AppKey, path: string, look: Look): Promise<ReclaimItem> {
+  async #folderItem(app: AppKey, path: string, facts: FolderFacts | undefined, look: Look): Promise<ReclaimItem> {
     const whose = this.#deps.whose(app)
     const name = path.slice(path.lastIndexOf(sep) + 1)
     const item: ReclaimItem = { id: `app-data:${path}`, store: "app-data", path, label: `${name}, in ${whose ?? "a folder's app data"}`, ...(whose && { project: whose }), bytes: null, class: "keep", reason: "" }
-    const judged = await this.#judge(path, [path], look, async () => {
+    const judged = await this.#judge(path, facts, look, async () => {
       if ((await look.running()).has(app)) throw new Kept("The folder's app is running.")
       return ["approve", "A folder's app data, shared by every Thread working there."]
     })
     return { ...item, ...judged, usedAt: judged.newest || undefined }
   }
 
-  async #judge(path: string, parts: string[], look: Look, classify: () => Promise<[ReclaimClass, string]>): Promise<{ class: ReclaimClass; reason: string; newest: number }> {
+  /** The guards in order, the first that holds keeping the folder; what the file system says is in `facts`. */
+  async #judge(path: string, facts: FolderFacts | undefined, look: Look, classify: () => Promise<[ReclaimClass, string]>): Promise<{ class: ReclaimClass; reason: string; newest: number }> {
     let newest = 0
     try {
-      if (await realpath(path) !== path) throw new Kept("The folder is a link.")
-      if (await lstat(join(path, ".keep")).then(() => true, () => false)) throw new Kept("Explicitly kept.")
+      if (!facts || facts.real === null) throw new Error("The folder's facts couldn't be read.")
+      if (facts.real !== path) throw new Kept("The folder is a link.")
+      if (facts.keep) throw new Kept("Explicitly kept.")
       if (!look.open) throw new Kept("Open-file inspection is unavailable.")
       if (look.open.holds(path) || (await this.#deps.using(path)).length)
         throw new Kept("A provider, terminal or process has it open.")
-      for (const part of parts) newest = Math.max(newest, await newestWrite(part))
+      for (const part of facts.parts) {
+        if ("error" in part) throw new Error(part.error)
+        newest = Math.max(newest, part.newest)
+      }
       if (this.#now() - newest < RECENT_MS) throw new Kept("Written in the last two days.")
       const [verdict, reason] = await classify()
       return { class: verdict, reason, newest }
@@ -251,25 +280,4 @@ export interface AppDataPass {
   removed: number
   freedBytes: number
   kept: number
-}
-
-/** The newest modification time in a tree, reading at most `RECENT_WALK_LIMIT` entries; links are not followed. */
-async function newestWrite(path: string): Promise<number> {
-  const info = await lstat(path)
-  let newest = info.mtimeMs, read = 0
-  if (!info.isDirectory()) return newest
-  const queue = [path]
-  while (queue.length && read < RECENT_WALK_LIMIT) {
-    const folder = queue.shift()!
-    const entries = await readdir(folder, { withFileTypes: true }).catch(() => [])
-    for (const entry of entries) {
-      if (++read > RECENT_WALK_LIMIT) break
-      const child = join(folder, entry.name)
-      const stat = await lstat(child).catch(() => undefined)
-      if (!stat) continue
-      newest = Math.max(newest, stat.mtimeMs)
-      if (entry.isDirectory()) queue.push(child)
-    }
-  }
-  return newest
 }
