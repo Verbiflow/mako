@@ -819,7 +819,9 @@ if (model) {
   let rest: { seconds: number; files: number; journalFiles: number; conversations: number; perConversation: number; rssMb: number } | undefined
   if (Number(values.rest) > 0) {
     say(`at rest for ${values.rest} s`)
+    const restFrom = Date.now()
     await delay(Number(values.rest) * 1000)
+    phases.push({ name: "rest", from: restFrom, to: Date.now() })
     const files = openFiles(hostPid)
     const journalFiles = openFilesUnder(join(world.dataRoot, "conversations"), hostPid).length
     const residency = z.object({ memory: z.object({ loaded: z.number() }).loose() }).loose().parse(await call("mako:provider-residency"))
