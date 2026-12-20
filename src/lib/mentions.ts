@@ -143,11 +143,6 @@ function parseContextAnchor(body: string): string | null {
   }
 }
 
-export function hasReferences(text: string): boolean {
-  TOKEN.lastIndex = 0
-  return LEADING_SLASH.test(text) || TOKEN.test(text)
-}
-
 export function hasThreadToken(text: string, harness: string, id: string): boolean {
   return tokenize(text).some((segment) => segment.kind === "thread" && segment.harness === harness && segment.id === id)
 }

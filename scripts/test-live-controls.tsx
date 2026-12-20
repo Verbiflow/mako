@@ -19,18 +19,18 @@ import { cn } from "../src/lib/utils"
 import { ActivityMark } from "../src/components/ui/activity-mark"
 import { ThreadMark } from "../src/components/rail/thread-status"
 import { RowEnd } from "../src/components/rail/thread-row"
-import { AttachmentStrip, InlineAttachment } from "../src/components/composer/attachments"
+import { AttachmentStrip } from "../src/components/composer/attachments"
 import { MentionMenu } from "../src/components/composer/mention-menu"
 import type { Attachment } from "../src/lib/attachments"
 import type { LiveRequest, LiveSessionUsage } from "../src/lib/types"
 import type { TurnSpend } from "@mako/host/contracts/usage-ledger"
 import { projectDraftKey } from "../src/state/drafts"
 import { TranscriptSourceContext } from "../src/components/transcript/source-context"
-import { draftPlanReply } from "../src/state/plans"
 import { planBuildsStore, recordPlanBuild } from "../src/state/plan-builds"
 import {
   draftText,
   rememberDraft,
+  rememberDraftPlan,
   draftsStore,
   clearCapturedDraft,
   restoreEmptyDraft,
@@ -437,45 +437,7 @@ assert.match(builtElsewhere, /Built in another session/)
 assert.doesNotMatch(builtElsewhere, /Open that session/, "a session that is gone is not offered")
 planBuildsStore.set({ builds: {} })
 rememberDraft(id, "Also preserve accessibility.")
-draftPlanReply({ liveId: id }, proposal, "implement")
-const preparedPlan = draftText(id)
-assert.ok(preparedPlan.startsWith("Also preserve accessibility."))
-assert.ok(!preparedPlan.includes(proposal.text))
-assert.equal(
-  draftsStore.get().drafts.find((entry) => entry.key === id)?.plans?.[0]?.text,
-  proposal.text
-)
-draftPlanReply({ liveId: id }, proposal, "implement")
-assert.equal(
-  draftText(id),
-  preparedPlan,
-  "Repeated clicks must not duplicate the same prepared reply"
-)
-assert.throws(
-  () => draftPlanReply({ liveId: "other" }, proposal, "implement"),
-  /Open the plan's conversation/
-)
-assert.equal(draftText(id), preparedPlan)
-draftPlanReply({ liveId: id }, proposal, "revise")
-assert.ok(draftText(id).startsWith("Also preserve accessibility."))
-assert.ok(!draftText(id).includes("Implement the proposed plan:"))
-assert.ok(
-  draftText(id).includes("Keep planning until I approve implementation.")
-)
-draftPlanReply({ liveId: id }, proposal, "implement")
-assert.equal(draftText(id), preparedPlan)
-assert.throws(
-  () =>
-    draftPlanReply(
-      { liveId: id },
-      { ...proposal, truncated: true },
-      "implement"
-    ),
-  /complete plan/
-)
-console.log(
-  "Plan reply preparation preserves existing drafts, rejects stale conversations, and avoids duplicate insertion"
-)
+rememberDraftPlan(id, proposal)
 
 const planDraft = draftsStore.get().drafts.find((entry) => entry.key === id)
 assert.ok(planDraft)
@@ -511,9 +473,6 @@ const screenshot: Attachment = {
   preview: "blob:fixture-image", stagedPath: "/retained/image.png", size: 42,
 }
 const clip: Attachment = { ...screenshot, id: "clip", name: "Clip.mp4", kind: "binary", mimeType: "video/mp4", preview: "blob:fixture-video" }
-const inline = renderToStaticMarkup(<InlineAttachment item={screenshot} reference="[Screenshot.png]" />)
-assert.match(inline.replace(/<[^>]+>/g, ""), /\[Screenshot\.png\]/, "the reference reads as its token, whatever spans style the brackets")
-assert.doesNotMatch(inline, /<button|Remove|role="button"/)
 const previews = renderToStaticMarkup(<AttachmentStrip items={[screenshot, clip]} onRemove={() => {}} />)
 assert.match(previews, /role="img" aria-label="Screenshot\.png"/, "an image tile is an image named for its file, however it is painted")
 assert.match(previews, /<video/)

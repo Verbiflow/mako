@@ -224,7 +224,3 @@ export function sessionStateText(status: ThreadStatus): string {
       return "idle"
   }
 }
-
-export function sessionRunning(status: ThreadStatus): boolean {
-  return status.kind === "working" || status.kind === "external-active"
-}

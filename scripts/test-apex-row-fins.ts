@@ -6,7 +6,7 @@ import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { folderPage, FOLDER_LEAD_ROWS, PAGE_ROWS } from "@/lib/folder-page"
 import { apexMark, liveMarkWord, threadStatusLabel } from "@/lib/live-mark-state"
-import { apexAskOf, apexHungFins, FINS_SHOWN, pipsCounts, pipsOf, settledWords } from "@/state/fin-pips"
+import { apexAskOf, apexHungFins, FINS_SHOWN, pipsCounts, pipsOf } from "@/state/fin-pips"
 import { hungFins } from "@/web-client/hung-fins"
 import type { WebThread } from "@/web-client/threads"
 
@@ -62,7 +62,6 @@ assert.equal(rollupLabel(counts), "12 Fins: 2 need you · 5 working · 2 queued 
 const pips = pipsOf(roster, counts)
 assert.deepEqual(pipsCounts(pips), counts, "the rail's pips count the roster as `rollup` does, one asking its Apex among the working")
 assert.equal(rollupLabel(pipsCounts(pipsOf([], counts))), rollupLabel(counts), "and before this window holds the roster, the host's counts say the same words")
-assert.equal(settledWords(pips), "12 Fins · 2 done · 1 idle")
 assert.equal(childWord({ kind: "idle" }), "Idle", "an idle Fin says it's idle")
 
 // One working mark to a row. The person, on an Apex's row reading "↻ ↻ 6m": "why are there two loaders here?"

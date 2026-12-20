@@ -629,13 +629,6 @@ export function subagentStanding(call: ToolCall): SubagentStanding {
   return "done"
 }
 
-export function subagentResultId(
-  result: string | undefined
-): string | undefined {
-  if (!result) return undefined
-  return /<subagent\s+[^>]*sessionID="([^"]+)"/.exec(result)?.[1]
-}
-
 export function subagentResultText(
   result: string | undefined
 ): string | undefined {

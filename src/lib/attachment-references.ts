@@ -1,8 +1,5 @@
-import { classify } from "./attachment-kind"
-import type { Attachment, AttachmentFileReference } from "./attachments"
+import type { Attachment } from "./attachments"
 import { contextAnchor, tokenize } from "./mentions"
-import type { AttachmentContent } from "@mako/sessions"
-import { mediaTypeForPath } from "./transcript-media"
 
 /**
  * Where each context record sits in a draft.
@@ -144,40 +141,4 @@ export function pasteAttachmentDraft(text: string, incoming: readonly Attachment
     ),
     attachments,
   }
-}
-
-/**
- * Records for a sent prompt's files, to put them in a draft again: the files
- * its context named, and any the message carried as media without a name in
- * its words.
- */
-export function reusablePromptAttachments(
-  files: readonly AttachmentFileReference[],
-  media: readonly AttachmentContent[]
-): Array<Attachment & { stagedPath: string }> {
-  const references = [...files]
-  const paths = new Set(files.map((file) => file.path))
-  let nextIndex = Math.max(0, ...files.map((file) => file.index)) + 1
-  for (const attachment of media) {
-    if (attachment.source.kind === "file" && !paths.has(attachment.source.path)) {
-      paths.add(attachment.source.path)
-      references.push({ index: nextIndex++, name: attachment.name, path: attachment.source.path })
-    }
-  }
-  return references.map((file) => {
-    const original = media.find(
-      (attachment) => attachment.source.kind === "file" && attachment.source.path === file.path
-    )
-    const mimeType =
-      original?.mimeType ?? file.mimeType ?? mediaTypeForPath(file.path) ?? "application/octet-stream"
-    return {
-      id: `reuse:${file.index}:${file.path}`,
-      index: file.index,
-      name: file.name,
-      mimeType,
-      kind: classify({ type: mimeType, name: file.name }),
-      stagedPath: file.path,
-      contextPath: file.contextPath,
-    }
-  })
 }

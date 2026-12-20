@@ -214,13 +214,6 @@ export function runtimeBusy(updates: HarnessUpdates | null): boolean {
   return Object.values(updates ?? {}).some((info) => info.phase !== undefined)
 }
 
-/** The runtimes with a newer public version than the one installed. */
-export function runtimesBehind(updates: HarnessUpdates | null): string[] {
-  return runtimeRows(updates)
-    .filter(([, info]) => versionBehind(info.installed, info.latest) === true)
-    .map(([provider]) => provider)
-}
-
 /**
  * Whether an installation says anything under its harness's header: a check or update working, a version it can't run
  * or read, a failed update, or a vendor release newer than the build Mako runs.

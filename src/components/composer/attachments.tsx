@@ -722,33 +722,3 @@ function ImageThumb({ url, alt, onUnavailable }: { url: string; alt: string; onU
     />
   )
 }
-
-/** An attachment's place in the draft: `[web output]` with the brackets gone into the fill's air. */
-export function InlineAttachment({
-  item,
-  reference,
-}: {
-  item: Attachment
-  reference: string
-}) {
-  const bracketed = reference.startsWith("[") && reference.endsWith("]")
-  return (
-    <span
-      data-attachment-reference
-      data-pending={item.pending || undefined}
-      data-error={item.error ? "" : undefined}
-      aria-hidden
-      className="ref-token"
-    >
-      {bracketed ? (
-        <>
-          <span className="ref-bracket">[</span>
-          {reference.slice(1, -1)}
-          <span className="ref-bracket">]</span>
-        </>
-      ) : (
-        reference
-      )}
-    </span>
-  )
-}

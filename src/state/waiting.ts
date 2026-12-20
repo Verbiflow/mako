@@ -83,12 +83,6 @@ export function queuedAt(conversation: Pick<LiveAcpConversation, "requests"> | u
   return conversation?.requests?.find((request) => request.status === "queued" || request.status === "held")?.createdAt
 }
 
-/** Since when the conversation has had a message waiting unsent, once it has waited `QUEUED_AFTER_MS` at `now`. */
-export function queuedSince(conversation: Pick<LiveAcpConversation, "requests"> | undefined, now: number): number | undefined {
-  const at = queuedAt(conversation)
-  return at !== undefined && now - at >= QUEUED_AFTER_MS ? at : undefined
-}
-
 /** The line's words in parts: whom it names (at most three; past that the first two) and what it says of the rest. */
 interface WaitingWords {
   named: readonly NativeAgent[]

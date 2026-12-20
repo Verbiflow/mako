@@ -18,7 +18,6 @@ import {
   normalizeToolOutput,
   pairTools,
   parseToolExecutionOutput,
-  subagentResultId,
   subagentResultText,
   summarizeToolWork,
 } from "../src/lib/tools.ts"
@@ -389,7 +388,6 @@ assert.equal(
 
 const subagentEnvelope =
   '<subagent sessionID="ses_test" state="completed"> mako </subagent>'
-assert.equal(subagentResultId(subagentEnvelope), "ses_test")
 assert.equal(subagentResultText(subagentEnvelope), "mako")
 assert.equal(
   subagentResultText("<task_result>finished cleanly</task_result>"),

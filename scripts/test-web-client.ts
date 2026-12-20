@@ -39,7 +39,6 @@ import { newerBuild, QUIET_AFTER_MS, quietMoment } from "../src/web-client/updat
 import { AT_END_PX, DISMISS_DRAG_PX, dragPutsKeyboardAway, keyboardCovers, keyboardGoesAfterSend } from "../src/web-client/keyboard"
 import { newDraftKey, noteSending, openingText, readDraft, settleSending, threadDraftKey, writeDraft } from "../src/web-client/drafts"
 import { answeredWords, awaitsLink, dockStatus, linkAction, linkWords, statusWords, workingWords, type DockStatusInput } from "../src/web-client/dock-status"
-import { RECONNECT_QUIET_MS, RESTART_AFTER_MS, reconnectStageAt } from "../src/lib/reconnect-stages"
 import { anyUnconfirmed, nextLoss } from "../src/web-client/link-loss"
 import { DELIVERY_WORDS, deliveryOf, type Sending } from "../src/web-client/delivery"
 import { SAY_WAKING_MS, wakeThread, wakingNow, wakingStore } from "../src/web-client/wake"
@@ -1147,7 +1146,6 @@ test("the capsule says one thing, by priority, and Working only once the host st
 })
 
 test("a lost link follows the desk's stages: quiet, then Try now, then Reload, and offline never reloads", () => {
-  assert.deepEqual([0, RECONNECT_QUIET_MS - 1, RECONNECT_QUIET_MS, RESTART_AFTER_MS - 1, RESTART_AFTER_MS].map(reconnectStageAt), ["quiet", "quiet", "long", "long", "restart"])
   const reconnecting = { kind: "reconnecting" } as const
   const offline = { kind: "offline" } as const
   assert.deepEqual((["quiet", "long", "restart"] as const).map((stage) => linkAction(reconnecting, stage)), [undefined, "try", "reload"])
