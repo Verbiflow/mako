@@ -17,7 +17,7 @@ interface View {
   view: string
   refs: number
   generation: number
-  mode: "unknown" | "following" | "legacy"
+  mode: "unknown" | "following" | "polling"
   sent: boolean
   hearing: boolean
   proof?: string
@@ -159,7 +159,7 @@ export class RemoteAppViews {
   }
   private async read(entry: View, current: () => boolean) {
     if (cloudHold(entry.conversation)) return
-    if (entry.mode !== "legacy") {
+    if (entry.mode !== "polling") {
       try {
         const reply = entry.mode === "following" && entry.epoch
           ? { kind: "following" as const, epoch: entry.epoch, revision: Math.max(entry.revision, entry.heard) }
@@ -175,21 +175,18 @@ export class RemoteAppViews {
           entry.revision = reply.revision
           return
         }
-        entry.mode = "legacy"
       } catch (error) {
         if (!current() || holdCloud(entry.conversation, { error })) return
-        // Older owners have no such operation. Other failures keep the scheduler's bounded retry policy.
-        if (!(error instanceof Error) || !error.message.includes("This host has no such call")) {
-          entry.mode = "unknown"
-          const apps = new Map(appsStore.get().apps)
-          apps.set(entry.key, appReadFailure(entry.key, entry.owner.kind === "cloud" && error instanceof RuntimeDisconnectedError && !error.unconfirmed
-            ? { kind: "asleep" }
-            : { kind: "failed", message: error instanceof Error ? error.message : String(error) })); appsStore.set({ apps })
-          throw error
-        }
-        entry.mode = "legacy"
-        entry.sent = false
+        // The scheduler's bounded retry policy asks again.
+        entry.mode = "unknown"
+        const apps = new Map(appsStore.get().apps)
+        apps.set(entry.key, appReadFailure(entry.key, entry.owner.kind === "cloud" && error instanceof RuntimeDisconnectedError && !error.unconfirmed
+          ? { kind: "asleep" }
+          : { kind: "failed", message: error instanceof Error ? error.message : String(error) })); appsStore.set({ apps })
+        throw error
       }
+      // An owner that can't follow the app now ("unavailable") has it read on the lease's own clock.
+      entry.mode = "polling"
       entry.cancel?.(); entry.cancel = undefined
       this.counts.fallbacks++
     }
