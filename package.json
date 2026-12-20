@@ -393,7 +393,7 @@
     "test:held-notice-crash": "tsx scripts/test-held-notice-crash.ts",
     "test:loop-profile": "tsx scripts/test-loop-profile.ts",
     "test:fin-tuning": "tsx scripts/test-fin-tuning.ts && tsx scripts/test-fin-capacity.ts",
-    "test:fin-capacity": "tsx scripts/test-fin-capacity.ts",
+    "test:fin-capacity": "tsx scripts/test-fin-capacity.ts && tsx scripts/test-process-footprint.ts",
     "test:fin-counts": "tsx scripts/test-fin-counts.ts",
     "test:build-slots": "tsx scripts/test-build-slots.ts && tsx scripts/test-leases.ts",
     "test:remembered": "tsx scripts/test-remembered.ts",

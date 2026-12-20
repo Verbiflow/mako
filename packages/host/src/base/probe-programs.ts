@@ -10,11 +10,33 @@ import { basename } from "node:path"
 const PROBES = new Set(["ps", "pgrep", "lsof", "sysctl", "footprint", "vm_stat", "pmset", "notifyutil"])
 
 /**
+ * The JavaScript for Automation program `physicalFootprints` runs with `osascript -l JavaScript -e`, its pids after it:
+ * `proc_pid_rusage(pid, RUSAGE_INFO_V4)` for each, the record printed as `<pid> <base64>`. A pid it can't read (gone,
+ * or another user's) prints nothing.
+ */
+export const FOOTPRINT_SCRIPT = [
+  "function run(argv) {",
+  'ObjC.import("Foundation")',
+  'ObjC.bindFunction("proc_pid_rusage", ["int", ["int", "int", "void *"]])',
+  'ObjC.bindFunction("malloc", ["void *", ["int"]])',
+  "const buffer = $.malloc(512)",
+  "const lines = []",
+  "for (const pid of argv) {",
+  "if ($.proc_pid_rusage(Number(pid), 4, buffer) !== 0) continue",
+  'lines.push(pid + " " + $.NSData.dataWithBytesLength(buffer, 296).base64EncodedStringWithOptions(0).js)',
+  "}",
+  'return lines.join("\\n")',
+  "}",
+].join("\n")
+
+/**
  * Programs that can write, of which one reading command is a probe: `docker context inspect`, which the app sampler
- * asks each time its answer is a minute old, and whose spawn from the host's own process once stalled its loop 140 ms.
+ * asks each time its answer is a minute old, and whose spawn from the host's own process once stalled its loop 140 ms;
+ * `osascript` running `FOOTPRINT_SCRIPT`, asked each time the Fins at work are measured.
  */
 const READING_COMMANDS: readonly (readonly [string, readonly string[]])[] = [
   ["docker", ["context", "inspect"]],
+  ["osascript", ["-l", "JavaScript", "-e", FOOTPRINT_SCRIPT]],
 ]
 
 /** Whether `file args` is a probe, itself or lowered with `nice -n <n>` (`belowAgents`). */
