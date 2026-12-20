@@ -10,7 +10,7 @@ import { ownPackages } from "./worktree-carry.js"
 const PREPARE_KEY = runKey("prepare", "checkout")
 
 /** How a spare checkout's install went, as its record now says. */
-export type SpareInstallState = "running" | "passed" | "failed" | "stopped" | "none"
+type SpareInstallState = "running" | "passed" | "failed" | "stopped" | "none"
 
 /** What a spare checkout's install needs from the host: the processes that run apps, for the Thread that claims it to find. */
 export interface SpareInstall {

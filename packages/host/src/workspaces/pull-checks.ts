@@ -50,11 +50,11 @@ export const FIXING_MS = 60 * 60_000
 /** A pull request nobody read for this long, its checks still running or unknown, is read here. */
 export const STALE_MS = 10 * 60_000
 /** One whose checks passed, for this long: a push nobody reported would otherwise go unseen. */
-export const SETTLED_STALE_MS = 60 * 60_000
+const SETTLED_STALE_MS = 60 * 60_000
 /** Reads of pull requests this device doesn't hold, at most, in an hour. */
 export const REMOTE_READS_AN_HOUR = 30
 /** This device's own pull requests are reported again this often while nothing about them changes. */
-export const REPORT_EVERY_MS = 15 * 60_000
+const REPORT_EVERY_MS = 15 * 60_000
 const HOUR_MS = 60 * 60_000
 const DAY_MS = 24 * HOUR_MS
 /** Handled heads are kept this long, past any pull request's life worth watching. */
@@ -77,7 +77,7 @@ export type ThreadNow =
   | { kind: "gone" }
 
 /** What this host knows of a Thread and its conversations, as `threadNow` weighs them. */
-export interface ThreadPlaces {
+interface ThreadPlaces {
   /** Whether this host holds the Thread's record. */
   known(thread: string): boolean
   /** The Thread's newest conversation this host holds. */
@@ -125,7 +125,7 @@ export interface PullAccount {
 /** What the watch did with a head: told its Thread, ran the automation, another place has it, or nothing to do. */
 type Handled = "sent" | "ran" | "passed" | "quiet" | "capped" | "refused" | "held"
 
-export interface PullChecksDeps {
+interface PullChecksDeps {
   /** The pull requests this device's Threads opened, as the summaries hold them now. */
   pulls(): readonly ThreadPull[]
   /** Asks the summaries for a pass, the one a window's open desk asks for every minute. */

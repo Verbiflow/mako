@@ -141,7 +141,7 @@ function threadUrl(environment: ThreadEnvironment): string {
   return `http://${environment.host}:${environment.port}`
 }
 
-export interface ThreadEnvironmentDependencies {
+interface ThreadEnvironmentDependencies {
   git: Git
   store: ThreadStore
   /** Existing app data namespace, keyed by AppKey; never migrated or adopted for Thread retirement. */
@@ -406,7 +406,7 @@ export interface FolderApp {
 }
 
 /** Whose app a checkout runs, and the name its host is given. */
-export interface AppOwner {
+interface AppOwner {
   app: AppKey
   name?: string
 }

@@ -37,7 +37,7 @@ const PAGE_ASSETS = new Set([
 /** How deep below its page an asset may sit. */
 const PAGE_ASSET_DEPTH = 8
 
-export interface FilePreviewOptions {
+interface FilePreviewOptions {
   /** A page: the URL also serves the files beside it that it links, of the types it can use. */
   folder?: boolean
   /**

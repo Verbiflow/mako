@@ -41,7 +41,7 @@ export interface Landed {
 }
 
 /** The lease's key: one base of one repository. */
-export function landKey(repository: string, base: string): string {
+function landKey(repository: string, base: string): string {
   return landLeaseKey(repository, base)
 }
 
@@ -107,7 +107,7 @@ export interface LandAccount {
   ask(ask: LandLeaseAsk): Promise<LandLeaseAnswer | "unserved">
 }
 
-export interface AccountLandLeasesDeps {
+interface AccountLandLeasesDeps {
   /** This host's own, for a host the account can't serve. */
   local: LandLeases
   account(): LandAccount | undefined
@@ -187,13 +187,13 @@ export class AccountLandLeases implements LandBook {
 }
 
 /** "Waits to land: Backend is landing #431 (since 10:04)", as a refusal and a waiting row say it. */
-export function landWaitWords(holder: LandHolder): string {
+function landWaitWords(holder: LandHolder): string {
   const since = new Date(holder.since).toISOString().slice(11, 16)
   return `Waits to land: ${holder.label} is landing #${holder.pull} into this base (since ${since} UTC). Call pull_request_merge again once it has landed; then bring its change into this branch first.`
 }
 
 /** What one merge's turn at its base reads. */
-export interface LandingInput {
+interface LandingInput {
   git: Git
   leases: LandBook
   conversation: string

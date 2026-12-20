@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import { publishFile } from "../base/published-files.js"
-import { existsSync } from "node:fs"
+import { present } from "../base/present.js"
 import { cp, mkdir, rename, rm } from "node:fs/promises"
 import { join } from "node:path"
 import {
@@ -46,7 +46,7 @@ function blockedPreview(
 }
 
 async function currentHash(directory: string): Promise<string | null> {
-  if (!existsSync(join(directory, "SKILL.md"))) return null
+  if (!(await present(join(directory, "SKILL.md")))) return null
   return hashSkillDirectory(directory)
 }
 
@@ -235,7 +235,7 @@ export function skillSync(harnesses: ToolHarnesses, registry: SkillRegistry, bac
         await rename(temporary, targetDirectory)
       } catch (error) {
         await rm(temporary, { recursive: true, force: true })
-        if (backup && !existsSync(targetDirectory) && existsSync(backup)) {
+        if (backup && !(await present(targetDirectory)) && await present(backup)) {
           await rename(backup, targetDirectory).catch(() => undefined)
         }
         throw error

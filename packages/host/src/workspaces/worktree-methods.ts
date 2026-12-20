@@ -69,8 +69,6 @@ export function declareWorktreeMethods(methods: MethodTable, worktrees: ThreadWo
     if (!worktrees) throw new Error(UNAVAILABLE)
     return worktrees.update(path)
   })
-  methods.handle("mako:worktree-ahead", async (path: string): Promise<number | null> =>
-    (await worktrees?.ahead(path)) ?? null)
   methods.handle("mako:worktree-start-point", async (cwd: string, fetch: boolean): Promise<WorktreeStartPoint | null> =>
     (await worktrees?.startPoint(cwd, fetch)) ?? null)
   methods.handle("mako:worktree-want", async (cwd: string): Promise<void> => {

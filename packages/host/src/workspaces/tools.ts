@@ -46,7 +46,7 @@ interface BranchState {
   pullRequest?: { number: number; state: WorktreeBranchPull["state"]; url: string; checks?: NonNullable<WorktreeBranchPull["checks"]> }
 }
 
-export interface WorkspaceStatus {
+interface WorkspaceStatus {
   editsIn: "this Thread's worktree" | "another Thread's worktree" | "a worktree made outside Mako" | "the main checkout" | "a folder outside Git"
   folder: string
   /** A project folder holding several repositories: each one's folder inside it. */
@@ -88,7 +88,7 @@ export interface WorkspaceStatus {
  * installed-package folders this checkout lacks. `paths` lists them all, only
  * when asked.
  */
-export interface IgnoredInMain {
+interface IgnoredInMain {
   folder: string
   count: number
   carried?: string[]
@@ -105,14 +105,14 @@ export interface IgnoredInMain {
  * changes left in the main checkout. `stayed` brings the ones that might
  * be this Thread's. Those with no attribution need explicit `entries`. Absent once there's nothing left to check.
  */
-export interface AfterMove {
+interface AfterMove {
   tookOnTiming?: ChangeCount & { paths: string[] }
   stayedInMain?: { mightBeThisThread: ChangeCount & { paths: string[] }; notAttributed: ChangeCount & { paths: string[] } }
   putBack?: string[]
 }
 
 /** `outcome` as worktree_status reports it; undefined when there's nothing left to check. */
-export function afterMoveOf(outcome: MoveOutcome): AfterMove | undefined {
+function afterMoveOf(outcome: MoveOutcome): AfterMove | undefined {
   const listed = (share: MoveShare) => ({ files: share.files, lines: share.lines, paths: share.paths.slice(0, LISTED_CHANGES) })
   const after: AfterMove = {}
   if (outcome.likely?.files) after.tookOnTiming = listed(outcome.likely)

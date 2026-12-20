@@ -6,7 +6,7 @@ import { join } from "node:path"
 import type { FileIdentity } from "./file-previews.js"
 
 /** A smaller picture of a file: a video's poster frame, an image a grid tile draws, or one drawn alone in the column. */
-export type RenditionKind = "poster" | "thumbnail" | "inline"
+type RenditionKind = "poster" | "thumbnail" | "inline"
 
 /** Which rendition a URL's `?rendition=` asks for; anything else asks for the file. */
 export function renditionKind(asked: string | null): RenditionKind | undefined {
@@ -46,7 +46,7 @@ export async function videoPosters(): Promise<boolean> {
   return Boolean(await posterHelper())
 }
 
-export interface MediaRenditionsOptions {
+interface MediaRenditionsOptions {
   /** Where renditions are kept, as `<key>.<ext>`. */
   folder: string
   /** The video helper a video's poster is taken with (`posterHelper`); none for no posters. */

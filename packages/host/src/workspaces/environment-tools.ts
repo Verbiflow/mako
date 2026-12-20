@@ -266,7 +266,7 @@ export interface EnvironmentTools {
 }
 
 /**
- * A folder's app from the desk: what the strip and the terminal dock show,
+ * A folder's app from the desk: what the strip and the Output dock show,
  * and what their buttons do. Each action waits as the agents' tools do, so
  * a caller that shouldn't wait doesn't await it and reads `view` instead.
  */
@@ -302,7 +302,7 @@ export interface DeskApp {
 }
 
 /** The published version before `current` that a rollback brings back, newest first by when each was published. */
-export async function previousPublished(file: string, current: number | undefined): Promise<RecipeVersion | undefined> {
+async function previousPublished(file: string, current: number | undefined): Promise<RecipeVersion | undefined> {
   if (current === undefined) return undefined
   const records = (await Promise.all((await versionNumbers(file)).map((version) => readVersion(file, version))))
     .filter((record): record is RecipeVersion => record?.state === "published" && record.version !== current)
@@ -322,7 +322,7 @@ type Read = RecipeRead
 type Ready = Context & { recipe: Recipe; read: Extract<Read, { kind: "ready" }> }
 
 /** How one of the recipe's `check` verifications went, in the publishing agent's words. */
-export interface AgentCheck {
+interface AgentCheck {
   target?: string
   passed: boolean
   how: string

@@ -60,7 +60,7 @@ export async function discoverRepositories(root: string, options: { maxDirectori
   return { roots: roots.sort(), limited, walked }
 }
 
-export type ProjectRepositories = { roots: string[] } | { refusal: string }
+type ProjectRepositories = { roots: string[] } | { refusal: string }
 
 /**
  * The repositories a project folder that isn't one holds, as its Threads'

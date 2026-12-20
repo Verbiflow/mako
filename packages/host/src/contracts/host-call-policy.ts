@@ -125,7 +125,6 @@ const reads = [
   "mako:thread-app-room",
   "mako:project-app-setup",
   "mako:worktrees",
-  "mako:worktree-ahead",
   "mako:worktree-inventory",
   "mako:worktree-retention",
   "mako:snapshot-budget",

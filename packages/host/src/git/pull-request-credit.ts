@@ -19,7 +19,7 @@ export interface BranchPull {
   updatedAt: string
 }
 
-export interface PullRequestCreditDependencies {
+interface PullRequestCreditDependencies {
   /** The branch checked out at `cwd`, when it's on one that has been pushed (a remote-tracking ref of its name). */
   pushedBranch(cwd: string): Promise<string | undefined>
   /** The open pull requests from `branch` of the repository at `cwd`, read from GitHub now. */

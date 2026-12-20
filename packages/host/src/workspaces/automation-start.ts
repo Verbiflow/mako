@@ -102,7 +102,7 @@ export async function planAutomationStart(ports: AutomationStartPorts, input: Au
 }
 
 /** Where a standing Thread's run goes: its conversation, and whether its session takes it as its next message. */
-export interface StandingTarget {
+interface StandingTarget {
   conversationId: string
   submit: boolean
 }

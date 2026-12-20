@@ -24,7 +24,7 @@ import { kept } from "../base/path-style.js"
  */
 
 /** The largest file a Thread's checkpoint takes. */
-export const THREAD_CHECKPOINT_FILE_BYTES = 2 * 1024 * 1024
+const THREAD_CHECKPOINT_FILE_BYTES = 2 * 1024 * 1024
 
 export type LeftOut = "ignored" | "not-a-file" | "submodule" | "lfs" | "too-large" | "over-total" | "unreadable" | "secret" | "folder"
 

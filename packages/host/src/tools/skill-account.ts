@@ -32,7 +32,7 @@ export interface SkillAccountStore {
   get(sha256: string): Promise<Uint8Array>
 }
 
-export interface SkillAccountDeps {
+interface SkillAccountDeps {
   store: SkillAccountStore
   sync: Pick<SkillSync, "preview" | "apply">
   /** Reads the skills again, after this device wrote one: what the sync copies from. */

@@ -143,7 +143,7 @@ export interface AutomationClaims {
  * one waiting for it that the person runs now: its event, which the run's agent reads only fenced as untrusted, and
  * where the person said to run it (`place`: this device, or the cloud). Offered, it runs here, whatever place it names.
  */
-export interface AutomationOffer {
+interface AutomationOffer {
   external?: AutomationRun["external"]
   event?: unknown
   place?: "here" | "cloud"
@@ -153,7 +153,7 @@ export interface AutomationOffer {
 export class AutomationNotStartedError extends Error {}
 
 /** Who an agent's call is, as its proposal names it. */
-export interface AutomationProposer {
+interface AutomationProposer {
   conversation: string
   title?: string
   harness?: string
@@ -240,7 +240,7 @@ export interface AutomationsDeps {
 }
 
 /** Where the person's own automations are read and written (`UserAutomations`). */
-export interface UserAutomationSource {
+interface UserAutomationSource {
   read(): Promise<UserAutomationReading>
   write(definitions: AutomationDefinition[]): Promise<void>
   /** Shipped defaults this Mac has now turned on once: never again, so the person's off stays off. */
@@ -264,7 +264,7 @@ const IdTextSchema = z.string()
 const JsonSchema = z.json()
 
 /** A request's spend as the journal keeps it (`LiveRequest.spend`): only what a run's usage reads. */
-export interface SpentRequest {
+interface SpentRequest {
   id: string
   spend?: { tokens?: { input: number; cacheRead: number; cacheWrite: number; output: number; reasoning?: number }; cost?: number; estimate?: { amount: number } }
 }
@@ -296,7 +296,7 @@ export function standingKey(project: string, id: string): string {
 }
 
 /** A schedule occurrence's name: the contract's, shared with the cloud. */
-export const slotName = scheduleOccurrence
+const slotName = scheduleOccurrence
 
 const DAY_MS = 24 * 60 * 60_000
 /** A fired run younger than this whose Thread this host doesn't know starts again, under the same conversation. */
@@ -1936,7 +1936,7 @@ function runText(definition: AutomationDefinition, run: AutomationRun): string {
  * How every run ends, in its message: the `automation` tool's result, silent unless something needs the person, and
  * its memory for the next run. A quiet run gives no notice and leaves its Thread archived.
  */
-export const RESULT_GUIDE = [
+const RESULT_GUIDE = [
   "Read its memory first; don't report again what it says was reported or dropped.",
   "Before you finish, call automation_run twice. result: decision silent if nothing needs the person, else notify; outcome findings, no-findings, changed or needs-you; title, 4-8 words; summary, the next step in 6-14 words. memory: text, what the next run needs, replacing what was there (8 KB at most).",
   "Both change only Mako's record of this run, never a file: make them in any mode, plan mode too, without waiting for approval.",

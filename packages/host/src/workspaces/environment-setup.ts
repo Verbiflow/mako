@@ -15,7 +15,7 @@ export interface SetupBuildsStore {
 /** The account's builds as this Mac reaches them, or why it can't. */
 export type SetupCloud = { kind: "on"; store: SetupBuildsStore } | { kind: "off"; why: "signed-out" | "no-cloud" }
 
-export interface EnvironmentSetupDeps {
+interface EnvironmentSetupDeps {
   /** The project's recipe written out (`DeskApp.setup`). */
   app(folder: string): Promise<ProjectAppSetup>
   rollbackTarget(folder: string): Promise<{ from: number; to: number } | undefined>

@@ -1,15 +1,21 @@
 import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { z } from "zod"
-import { NativeAuthoringFamilySchema, type AuthoringChange, type AuthoringEntry, type AuthoringView } from "@mako/host/contracts/native-authoring"
+import { NativeAuthoringFamilySchema, type AuthoringChange, type AuthoringDiffLine, type AuthoringEntry, type AuthoringView } from "@mako/host/contracts/native-authoring"
 import { nativeAuthoring } from "@mako/host/tools/native-authoring"
 import { AuthoringFiles } from "@mako/host/tools/authoring-files"
-import { unifiedDiff } from "@mako/host/tools/authoring-text"
 import { authoringBackups } from "@mako/host/tools/index"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
 import { toolHarnesses } from "@mako/host/harnesses/tool-harnesses"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { defaultDataDir } from "./harness-doctor-report.ts"
+
+/** The diff as `diff -u` would print its one hunk, as this command prints a plan. */
+function unifiedDiff(path: string, lines: readonly AuthoringDiffLine[]): string {
+  if (!lines.some((line) => line.kind !== "context")) return `${path}: no change`
+  const sign = { context: " ", add: "+", remove: "-" } as const
+  return [`--- ${path}`, `+++ ${path}`, ...lines.map((line) => `${sign[line.kind]}${line.text}`)].join("\n")
+}
 
 /**
  * A harness's hooks, commands or MCP servers as Mako reads them, and the

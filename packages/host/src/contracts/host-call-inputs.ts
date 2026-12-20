@@ -6223,7 +6223,6 @@ const inputs = {
   "mako:workspace-move-put-back": () =>
     z.tuple([z.string(), z.array(z.string().min(1)).min(1).max(1_000)]),
   "mako:workspace-moves": () => z.tuple([]),
-  "mako:worktree-ahead": () => z.tuple([z.string()]),
   "mako:worktree-branches": () => z.tuple([z.string()]),
   "mako:worktree-bring-back": () => z.tuple([z.string()]),
   "mako:worktree-inventory": () => z.tuple([]),
@@ -6961,7 +6960,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:workspace-move-outcome", "workspaces"],
   ["mako:workspace-move-put-back", "workspaces"],
   ["mako:workspace-moves", "workspaces"],
-  ["mako:worktree-ahead", "workspaces"],
   ["mako:worktree-branches", "workspaces"],
   ["mako:worktree-bring-back", "workspaces"],
   ["mako:worktree-inventory", "workspaces"],

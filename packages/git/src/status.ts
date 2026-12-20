@@ -137,7 +137,7 @@ function splitBytes(output: Buffer): Buffer[] {
 }
 
 /** Byte order, which is Git's: a directory's entries sort together after `name-`. */
-export function comparePaths(a: string, b: string): number {
+function comparePaths(a: string, b: string): number {
   const length = Math.min(a.length, b.length)
   for (let at = 0; at < length; at += 1) {
     let x = a.charCodeAt(at)

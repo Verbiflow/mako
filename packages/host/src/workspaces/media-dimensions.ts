@@ -1,7 +1,7 @@
 import type { FileHandle } from "node:fs/promises"
 
 /** An image's or a video's pixel size, as its header states it. */
-export interface MediaDimensions {
+interface MediaDimensions {
   width: number
   height: number
 }
@@ -31,7 +31,7 @@ export async function mediaDimensions(file: FileHandle, head: Buffer, size: numb
 }
 
 /** PNG, GIF, WebP, BMP and SVG state their size in the first bytes; a JPEG whose size is in `head` too. */
-export function imageDimensions(head: Buffer): MediaDimensions | undefined {
+function imageDimensions(head: Buffer): MediaDimensions | undefined {
   if (head.length >= 24 && head.readUInt32BE(0) === 0x89504e47 && head.toString("ascii", 12, 16) === "IHDR")
     return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) }
   if (head.length >= 10 && (head.toString("ascii", 0, 6) === "GIF87a" || head.toString("ascii", 0, 6) === "GIF89a"))
