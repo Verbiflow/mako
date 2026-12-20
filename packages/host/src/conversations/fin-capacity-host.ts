@@ -24,6 +24,17 @@ export interface FinCapacityDeps {
   now?(): number
 }
 
+/** What the build lane reads of this machine besides its free memory (`FinCapacity.buildReading`). */
+export interface BuildReading {
+  /** One build's peak, as measured here. */
+  peakBytes: number
+  /** The builds capacity keeps room for. */
+  slots: number
+  totalBytes: number
+  /** A reading in the last half minute found memory short. */
+  pressed: boolean
+}
+
 /**
  * This device's Fins at once (`fin-capacity.ts`): its hardware and what a Fin costs here set the number, the governor
  * lowers it under sustained pressure, and the person's own number replaces both. A shortage caps either number.
@@ -158,7 +169,7 @@ export class FinCapacity {
    * here, the builds capacity keeps room for, its memory, and whether a reading in the last half minute found memory
    * short.
    */
-  buildReading(): { peakBytes: number; slots: number; totalBytes: number; pressed: boolean } {
+  buildReading(): BuildReading {
     const pressed = this.#memoryPressedAt !== undefined && this.#now() - this.#memoryPressedAt < SAMPLE_FRESH_MS
     return { peakBytes: this.#base().cost.buildMemoryBytes, slots: this.builds(), totalBytes: this.#hardware().memoryBytes, pressed }
   }

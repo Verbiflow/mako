@@ -1,11 +1,10 @@
 import assert from "node:assert/strict"
-import { BUILD_WAIT_MOST_MS, buildWaitOf, buildWaitUrl, type BuildWait } from "@mako/host/contracts/build-gate"
-import { BUILD_HOLD_MOST_MS, BUILD_LOOK_MS, BuildLane, buildFits, buildLeave, type BuildHolding, type BuildPass, type BuildRoom } from "@mako/host/conversations/build-lane"
+import { BUILD_WAIT_MOST_MS, buildWaitOf, buildWaitUrl, type BuildGate, type BuildPass, type BuildWait } from "@mako/host/contracts/build-gate"
+import { BUILD_HOLD_MOST_MS, BUILD_LOOK_MS, BuildLane, buildFits, buildLeave, type BuildHolding, type BuildRoom } from "@mako/host/conversations/build-lane"
 import { PRIOR_COST } from "@mako/host/conversations/fin-capacity"
 import { FinCapacity } from "@mako/host/conversations/fin-capacity-host"
 import { FinCostModel } from "@mako/host/conversations/fin-cost"
 import { buildCommand } from "@mako/host/conversations/fin-cost-sampler"
-import type { BuildGate } from "@mako/host/contracts/build-gate"
 import { CallBounds } from "@mako/host/harnesses/call-bounds"
 import { conversationGateAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
 import { CallNotes } from "@mako/host/harnesses/call-notes"
@@ -154,7 +153,7 @@ function world(freeGb: number) {
   assert.equal(machine.looks, looks + 1)
   assert.equal(rows.size, 0, "its row no longer says it waits")
   assert.deepEqual(lane.holding().map((held) => held.conversation), ["b", "c"])
-  console.log(`build lane: short of memory the third waited ${(third.waitedMs / 1000).toFixed(0)} s and ran when a slot freed`)
+  console.log(`build lane: short of memory the third waited ${(BUILD_LOOK_MS * 3 / 1000).toFixed(0)} s and ran when a slot freed`)
 }
 
 // ── Memory frees without a slot freeing (other work ended): the next look lets it through.
@@ -219,7 +218,7 @@ function world(freeGb: number) {
   machine.freeBytes = 7 * GB
   await clock.advance(BUILD_LOOK_MS)
   assert.equal(first[0]?.kind, "room", "the app check ended: the first in line goes")
-  assert.deepEqual(order, [], "and the one behind it waits its turn")
+  assert.equal(order.length, 0, "and the one behind it waits its turn")
   assert.ok(!lane.holding().some((held) => held.conversation === "b"), "the cancelled call holds nothing")
   await clock.advance(BUILD_HOLD_MOST_MS)
   assert.ok(order.includes("c"), "past its bound c ran")
@@ -243,7 +242,10 @@ function world(freeGb: number) {
 {
   const seen: string[] = []
   const gate: BuildGate = {
-    enter: async (conversation, command, budgetMs) => void seen.push(`enter ${conversation} ${command} ${budgetMs}`),
+    enter: async (conversation, command, budgetMs) => {
+      seen.push(`enter ${conversation} ${command} ${budgetMs}`)
+      return { kind: "room", waitedMs: 0 }
+    },
     ended: (conversation, command) => void seen.push(`ended ${conversation} ${command}`),
   }
   const context = { thread: { folder: "/w" }, conversation: "c", binding: "c", notes: new CallNotes(), pending: new PendingNotes(), holds: new WriteHolds(), builds: { gate, waitMs: 5_000 } }
@@ -258,11 +260,11 @@ function world(freeGb: number) {
 
   seen.length = 0
   const hooks = claudeCallHooks(new CallBounds("c"), undefined, undefined, { gate, conversation: "c" })
-  const call = (event: "PreToolUse" | "PostToolUse", tool: string, input: Record<string, string>) => ({ hook_event_name: event, tool_name: tool, tool_input: input, tool_use_id: "t", session_id: "s", transcript_path: "/t", cwd: "/w", ...event === "PostToolUse" && { tool_response: "", duration_ms: 1 } })
-  const signal = new AbortController().signal
-  await hooks.pre(call("PreToolUse", "Bash", { command: "npm run typecheck" }) as never, "t", { signal })
-  await hooks.pre(call("PreToolUse", "Edit", { file_path: "/w/a" }) as never, "t", { signal })
-  await hooks.post(call("PostToolUse", "Bash", { command: "npm run typecheck" }) as never, "t", { signal })
+  const base = { tool_use_id: "t", session_id: "s", transcript_path: "/t", cwd: "/w" }
+  const signal = { signal: new AbortController().signal }
+  await hooks.pre({ ...base, hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "npm run typecheck" } }, "t", signal)
+  await hooks.pre({ ...base, hook_event_name: "PreToolUse", tool_name: "Edit", tool_input: { file_path: "/w/a" } }, "t", signal)
+  await hooks.post({ ...base, hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command: "npm run typecheck" }, tool_response: "", duration_ms: 1 }, "t", signal)
   assert.deepEqual(seen, [`enter c npm run typecheck ${BUILD_WAIT_MOST_MS}`, "ended c npm run typecheck"], "Claude's hook, in process, waits the lane's whole bound")
   // Grok's client hooks over ACP: its shell's line before and after, and a hook that outlasts the wait.
   const run = (hookEventName: string, toolName: string, command: string) => ({ hookEventName, sessionId: "s", toolName, toolInput: { command } })

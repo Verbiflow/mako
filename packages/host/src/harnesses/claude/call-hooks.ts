@@ -25,6 +25,7 @@ const ToolInputSchema = z.lazy(() => z.object({
   notebook_path: z.string().optional(),
   run_in_background: z.boolean().optional(),
 }))
+type ToolInput = z.infer<typeof ToolInputSchema>
 
 /** Whether PreToolUse's answer stops the call, so it never runs. */
 /** Whether a PreToolUse answer lets the call go past the permission prompt: an Apex's own bookkeeping. */
@@ -61,8 +62,8 @@ export interface ClaudeCallHooks {
  * and where its slot frees once the call returns.
  */
 export function claudeCallHooks(bounds: CallBounds, routing?: ClaudeRouting, beforeTool?: (signal: AbortSignal, mayWrite: boolean) => Promise<void> | undefined, builds?: { gate: BuildGate; conversation: string }): ClaudeCallHooks {
-  const build = (name: string, input: unknown) => {
-    const line = builds && name === "Bash" ? ToolInputSchema.safeParse(input).data?.command : undefined
+  const build = (name: string, tool: ToolInput | undefined) => {
+    const line = builds && name === "Bash" ? tool?.command : undefined
     return builds && line ? { ...builds, line } : undefined
   }
   return {
@@ -72,14 +73,14 @@ export function claudeCallHooks(bounds: CallBounds, routing?: ClaudeRouting, bef
       // A denied call never runs, so it has nothing to wait for.
       if (routed && denies(routed)) return routed
       // A build waits for its slot before the checkpoint, so the checkpoint holds the workspace as it runs.
-      const started = build(input.tool_name, input.tool_input)
+      const tool = ToolInputSchema.safeParse(input.tool_input).data
+      const started = build(input.tool_name, tool)
       if (started) await started.gate.enter(started.conversation, started.line, BUILD_WAIT_MOST_MS, signal)
       // A tool Claude Code cancels meanwhile (the turn stopped) lets go at once.
       await beforeTool?.(signal, !NEVER_WRITE.has(input.tool_name))
       // A call routing only warns of still runs (a `git switch -c`, a server's tool Mako has its own for): it waited
       // for the checkpoint as any other does. Answered before the wait, it once wrote ahead of it.
       if (routed && !allows(routed)) return routed
-      const tool = ToolInputSchema.safeParse(input.tool_input).data
       const path = FILE_TOOLS.has(input.tool_name) ? (tool?.file_path ?? tool?.notebook_path) : undefined
       bounds.before(input.tool_use_id, path && isAbsolute(path) ? [path] : [])
       // An Apex's bookkeeping is allowed past the person's approval, and still bounded as any call (`asksNobody`).
@@ -87,11 +88,12 @@ export function claudeCallHooks(bounds: CallBounds, routing?: ClaudeRouting, bef
     },
     post: async (input) => {
       if (input.hook_event_name !== "PostToolUse" && input.hook_event_name !== "PostToolUseFailure") return {}
-      const ended = build(input.tool_name, input.tool_input)
+      const tool = ToolInputSchema.safeParse(input.tool_input).data
+      const ended = build(input.tool_name, tool)
       if (ended) ended.gate.ended(ended.conversation, ended.line)
       bounds.after(input.tool_use_id, input.hook_event_name === "PostToolUse" ? "completed" : "failed", {
         ranMs: input.duration_ms,
-        detached: ToolInputSchema.safeParse(input.tool_input).data?.run_in_background === true,
+        detached: tool?.run_in_background === true,
       })
       return {}
     },

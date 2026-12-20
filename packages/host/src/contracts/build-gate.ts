@@ -31,13 +31,26 @@ export function buildWaitOf(url: string | undefined): number {
   return Number.isFinite(said) && said > 0 ? Math.min(said, BUILD_WAIT_MOST_MS) : 0
 }
 
+/** How a build call went past the lane, and how long it waited. */
+export type BuildPass =
+  /** Not a build: it went as before. */
+  | { kind: "not-build" }
+  /** Its conversation already holds a slot: a nested or parallel build of the same call tree. */
+  | { kind: "held" }
+  /** Memory had room for it, at once or once a slot freed. */
+  | { kind: "room"; waitedMs: number }
+  /** It waited as long as it could and runs anyway. */
+  | { kind: "bound"; waitedMs: number }
+  /** Its call was cancelled while it waited: it never runs, and holds nothing. */
+  | { kind: "cancelled"; waitedMs: number }
+
 /** A call's way past the build lane, as every harness's gate takes it. */
 export interface BuildGate {
   /**
    * Resolves once `command`, run in `conversation`, may run: at once unless it's a build that memory has no room for,
    * else once a slot frees or `budgetMs` passes. A `signal` that aborts lets it go without taking a slot.
    */
-  enter(conversation: string, command: string, budgetMs: number, signal?: AbortSignal): Promise<unknown>
+  enter(conversation: string, command: string, budgetMs: number, signal?: AbortSignal): Promise<BuildPass>
   /** A shell call of `conversation` ended: a build's slot frees. Anything else is ignored. */
   ended(conversation: string, command: string): void
 }

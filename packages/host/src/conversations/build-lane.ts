@@ -1,4 +1,4 @@
-import { BUILD_WAIT_MOST_MS, type BuildGate, type BuildWait } from "../contracts/build-gate.js"
+import { BUILD_WAIT_MOST_MS, type BuildGate, type BuildPass, type BuildWait } from "../contracts/build-gate.js"
 import { buildCommand } from "./fin-cost-sampler.js"
 
 /**
@@ -62,19 +62,6 @@ export interface BuildCall {
   command: string
 }
 
-/** How a build call went past the lane, and how long it waited. */
-export type BuildPass =
-  /** Not a build: it went as before. */
-  | { kind: "not-build" }
-  /** Its conversation already holds a slot: a nested or parallel build of the same call tree. */
-  | { kind: "held" }
-  /** Memory had room for it, at once or once a slot freed. */
-  | { kind: "room"; waitedMs: number }
-  /** It waited as long as it could and runs anyway. */
-  | { kind: "bound"; waitedMs: number }
-  /** Its call was cancelled while it waited: it never runs, and holds nothing. */
-  | { kind: "cancelled"; waitedMs: number }
-
 /** A slot held: its conversation, its shell line and when it took it. */
 export interface BuildHolding {
   conversation: string
@@ -91,7 +78,12 @@ export interface BuildLaneDeps {
   waits?(conversation: string, wait: BuildWait | undefined): void
   now?(): number
   /** Timers, for a test's clock. */
-  setTimer?(run: () => void, ms: number): { cancel(): void }
+  setTimer?(run: () => void, ms: number): BuildTimer
+}
+
+/** A timer the lane can cancel: a waiter's bound, or its next look. */
+export interface BuildTimer {
+  cancel(): void
 }
 
 interface Waiter {
@@ -100,7 +92,7 @@ interface Waiter {
   until: number
   resolve(pass: BuildPass): void
   done: boolean
-  timer: { cancel(): void }
+  timer: BuildTimer
 }
 
 /**
@@ -114,7 +106,7 @@ export class BuildLane implements BuildGate {
   readonly #line: Waiter[] = []
   #looking: Promise<void> | undefined
   #again = false
-  #ticker: { cancel(): void } | undefined
+  #ticker: BuildTimer | undefined
   /** The conversations last told they wait. */
   #told = new Set<string>()
 
@@ -208,8 +200,8 @@ export class BuildLane implements BuildGate {
         if (!this.#line.length) return
         const room = await this.#room()
         const running = [...room.running]
-        for (const waiter of [...this.#line]) {
-          if (waiter.done) continue
+        // A waiter let through leaves the line, so the look walks a copy of it.
+        for (const waiter of this.#line.filter((each) => !each.done)) {
           // A conversation that took a slot meanwhile (another of its calls) lets its waiting calls through with it.
           if (this.#held.has(waiter.call.conversation)) {
             this.#through(waiter, "room")
@@ -273,7 +265,7 @@ export class BuildLane implements BuildGate {
     return this.#deps.now?.() ?? Date.now()
   }
 
-  #timer(run: () => void, ms: number): { cancel(): void } {
+  #timer(run: () => void, ms: number): BuildTimer {
     if (this.#deps.setTimer) return this.#deps.setTimer(run, ms)
     const timer = setTimeout(run, ms)
     timer.unref?.()

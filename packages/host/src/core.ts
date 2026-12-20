@@ -445,10 +445,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     keep: (folder, harness) => projectTrustIn?.keep(folder, harness),
   }
   // The build lane opens with capacity, after the harnesses: until then a build goes as it always did.
-  const buildLaneOpen: { lane?: BuildGate } = {}
+  let buildLaneOpen: BuildGate | undefined
   const buildGate: BuildGate = {
-    enter: async (conversation, command, budgetMs, signal) => buildLaneOpen.lane?.enter(conversation, command, budgetMs, signal),
-    ended: (conversation, command) => buildLaneOpen.lane?.ended(conversation, command),
+    enter: async (conversation, command, budgetMs, signal) => buildLaneOpen?.enter(conversation, command, budgetMs, signal) ?? { kind: "room", waitedMs: 0 },
+    ended: (conversation, command) => buildLaneOpen?.ended(conversation, command),
   }
   const providerHost = createHarnessHost({
     dataRoot: environment.dataRoot,
@@ -1741,7 +1741,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     others: () => buildSlots.reading().holders.length,
     waits: (conversationId, wait) => emit({ type: "build-wait", conversationId, wait: wait ?? null }),
   })
-  buildLaneOpen.lane = buildLane
+  buildLaneOpen = buildLane
   // A build call's end as its stream shows it frees its slot, for a harness whose hooks don't say after a call (Codex).
   // One started in the background holds its memory on, which the next look at free memory reads.
   const unfollowBuilds = liveToolEffects.subscribe(({ conversation, call }) => {
