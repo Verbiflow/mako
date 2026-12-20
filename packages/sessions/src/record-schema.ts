@@ -10,9 +10,7 @@ export const SchemaSnapshotSchema = z.lazy(() => z.object({ statements: z.array(
 
 /** A database's schema as one unit holds it. */
 export type SchemaSnapshot = z.infer<typeof SchemaSnapshotSchema>
-
 export const UserVersionSchema = z.lazy(() => z.object({ user_version: z.union([z.number(), z.bigint()]) }))
-
 const SchemaObjectSchema = z.lazy(() => z.object({ name: z.string(), sql: z.string().nullable() }))
 
 /**

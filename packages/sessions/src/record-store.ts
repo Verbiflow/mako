@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { createReadStream, existsSync, mkdirSync } from "node:fs"
+import { existsSync, mkdirSync } from "node:fs"
 import { mkdir, open, rename, rm, stat, writeFile } from "node:fs/promises"
 import { setImmediate as nextTurn } from "node:timers/promises"
 import { dirname, isAbsolute, join, relative } from "node:path"
@@ -20,7 +20,7 @@ import {
 import { openReadOnly, NativeStores } from "./read-only-sqlite.js"
 import { declareStoreFormat, guardStoreWrites, inspectStoreFormat, NewerStoreError, readStoreFormat, storeAccess, writeStoreFormat, type StoreStanding } from "./store-format.js"
 import { onWindows } from "./platform.js"
-import { isCarriedRoot, noteCarriedFolders } from "./record-carried.js"
+import { noteCarriedFolders } from "./record-carried.js"
 import { STREAMS_ROOT } from "./record-streams.js"
 import { DROPPED, repackStore, VERSIONS_ADDED, type RepackOptions, type RepackReport } from "./record-repack.js"
 import { IntentOwner } from "./record-intents.js"
@@ -33,6 +33,7 @@ import { atOnce, inSlices, SLICE_MS as TURN_MS, type Steps } from "./slices.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { HeldPrints, type HeldRedaction } from "./held-redaction.js"
 import { applySchema, schemaInOrder, type SchemaSnapshot, SchemaSnapshotSchema, UserVersionSchema, withoutAbsent } from "./record-schema.js"
+import { appendsOnly, Blob, carriedFile, collect, fileUnitKey, IdSchema, KeySchema, linesOf, linesUnitKey, makoFile, placements, PlacesSchema, type SessionLayout, SessionLayoutSchema, SessionRowSchema, sha256, TableNameSchema, UnitHeadSchema, type UnitRole, UnitRoleSchema, type UnitRow, UnitRowSchema, type VersionKind, VersionKindSchema } from "./record-units.js"
 
 export { decodeRow, encodeRow, taggedRow } from "./record-rows.js"
 
@@ -240,11 +241,6 @@ const LISTING = "listing"
 const WRITERS = "writers"
 /** The mark (`marks`) that says the session's children's paths are kept (`child_paths`): by a capture whose records named them, or the backfill's link (`keepChildPaths`). */
 const CHILDREN_LINKED = "children linked"
-
-const UnitRoleSchema = z.enum(["file", "row", "schema", "lines"])
-const VersionKindSchema = z.enum(["append", "replace", "delete"])
-type UnitRole = z.infer<typeof UnitRoleSchema>
-type VersionKind = z.infer<typeof VersionKindSchema>
 
 export interface CaptureInput {
   harness: string
@@ -461,8 +457,6 @@ interface RestoreFork {
 
 // Mako's index, as its rows read back.
 
-const Blob = z.instanceof(Uint8Array)
-
 const SessionSummarySchema = z.lazy(() => z.object({ harness: z.string(), nativeId: z.string(), units: z.number(), bytes: z.number() }))
 export type SessionSummary = z.infer<typeof SessionSummarySchema>
 const SessionAtSchema = z.object({ harness: z.string(), nativeId: z.string() })
@@ -628,29 +622,12 @@ const CaptureSummarySchema = z.lazy(() => z.object({
 }))
 type CaptureSummary = z.infer<typeof CaptureSummarySchema>
 
-/** Where a session's records were when it was last captured: the machine's home, each root's folder, and the columns of each database that name a path in a root. */
-const SessionLayoutSchema = z.lazy(() => z.object({
-  home: z.string(),
-  roots: z.record(z.string(), z.string()),
-  paths: z.record(z.string(), z.record(z.string(), z.array(z.string()))),
-}))
-type SessionLayout = z.infer<typeof SessionLayoutSchema>
-const SessionRowSchema = z.lazy(() => z.object({ id: z.number(), layout: z.string().nullable() }))
-
-const UnitRowSchema = z.object({
-  id: z.number(), key: z.string(), role: UnitRoleSchema, head: z.number(),
-  seen_path: z.string().nullable(), seen_identity: z.string().nullable(), seen_mtime: z.number().nullable(), seen_bytes: z.number().nullable(),
-  /** JSON: every plain path the harness may file it at (`RecordPlace.places`). */
-  places: z.string().nullable(),
-})
-type UnitRow = z.infer<typeof UnitRowSchema>
 /** A unit at the version a restore as of a time takes (`restoreAsOf`): `head` is that version, `kind` what it did. */
 const PinnedUnitSchema = UnitRowSchema.extend({ kind: VersionKindSchema, size: z.number() })
 
 /** A unit's newest version, as far as capture and restore compare it. */
 const UnitKeySchema = z.lazy(() => z.object({ id: z.number(), key: z.string() }))
 const CapturedAtSchema = z.lazy(() => z.object({ captured_at: z.number() }))
-const UnitHeadSchema = z.lazy(() => z.object({ id: z.number(), key: z.string(), role: UnitRoleSchema, head: z.number(), kind: VersionKindSchema, size: z.number(), digest: Blob.nullable() }))
 const ChunkSizeSchema = z.lazy(() => z.object({ size: z.number() }))
 const HeadRowSchema = z.lazy(() => z.object({ kind: VersionKindSchema, size: z.number(), digest: Blob.nullable(), tail: Blob.nullable() }))
 const VersionRowSchema = z.lazy(() => z.object({
@@ -675,7 +652,6 @@ const SizedVersionSchema = z.lazy(() => z.object({ kind: VersionKindSchema, size
 const ChunkPlaceSchema = z.object({ pack: z.number(), offset: z.number(), stored: z.number(), size: z.number(), codec: z.union([z.literal(0), z.literal(1)]) })
 const ChunkEntrySchema = ChunkPlaceSchema.extend({ hash: Blob })
 const CountSchema = z.lazy(() => z.object({ n: z.number() }))
-const IdSchema = z.lazy(() => z.object({ id: z.number() }))
 const PriorContentSchema = z.lazy(() => z.object({ seq: z.number(), size: z.number() }).optional())
 const NewestSeqSchema = z.lazy(() => z.object({ seq: z.number().nullable() }))
 const DataVersionSchema = z.lazy(() => z.object({ data_version: z.number() }))
@@ -688,12 +664,9 @@ const PathRowSchema = z.lazy(() => z.object({ path: z.string() }))
 const KeysMarkSchema = z.lazy(() => z.object({ through: z.string().regex(/^-?\d+$/).transform((value) => BigInt(value)), keys: z.string() }))
 type KeysMark = z.infer<typeof KeysMarkSchema>
 const KeyDigestRowSchema = z.lazy(() => z.object({ digests: z.string().nullable(), through: z.bigint().nullable() }))
-const PlacesSchema = z.lazy(() => z.array(z.string()))
 const LinesKeySchema = z.lazy(() => z.record(z.string(), z.string()))
 const SchemaStatementSchema = z.lazy(() => z.object({ sql: z.string() }))
-const TableNameSchema = z.lazy(() => z.object({ name: z.string() }))
 
-const KeySchema = z.lazy(() => z.object({ key: z.string() }))
 const HeldStampSchema = z.lazy(() => z.object({ harness: z.string(), nativeId: z.string(), stamp: z.string() }))
 const SeqSchema = z.lazy(() => z.object({ seq: z.number() }))
 const BigIntSchema = z.bigint()
@@ -5175,23 +5148,6 @@ function* capturePages(db: DatabaseSync, through: number): Generator<[number, nu
   }
 }
 
-// Keys
-
-/** A file's unit key: the one its harness gives it wherever it files it, else its plain path as the store names it. */
-export function fileUnitKey(records: Pick<SessionRecords, "place" | "roots">, path: string): string {
-  const plain = plainRecordPath(qualify(records.roots, path))
-  return records.place?.(plain)?.key ?? plain
-}
-
-function carriedFile(path: string): boolean {
-  const colon = path.indexOf(":")
-  return colon > 0 && isCarriedRoot(path.slice(0, colon))
-}
-
-function makoFile(path: string): boolean {
-  return path.startsWith(`${STREAMS_ROOT}:`) || carriedFile(path)
-}
-
 function prepareNative(places: RootPlaces, key: string): void {
   const [path = ""] = key.split("\t")
   if (path.startsWith("mako-carried:") || path.startsWith("mako-streams@")) throw new Error(`Invalid Mako record root in ${key}`)
@@ -5213,16 +5169,6 @@ async function prepareFile(places: RootPlaces, unit: Pick<UnitRow, "key" | "seen
     prepareNative(places, path)
     if (unit.places) for (const other of PlacesSchema.parse(JSON.parse(unit.places))) prepareNative(places, other)
   }
-}
-
-/** Where a file unit may be now, in every encoding: where it was last seen, then every place its harness files it. */
-function placements(seenPath: string, places: string | null): string[] {
-  const filed = places ? PlacesSchema.parse(JSON.parse(places)) : []
-  return [...new Set([plainRecordPath(seenPath), ...filed])].flatMap((place) => [place, `${place}.zst`])
-}
-
-function linesUnitKey(name: string, lines: Pick<RecordLines, "field" | "value">): string {
-  return `${name}\tlines\t${JSON.stringify({ [lines.field]: lines.value })}`
 }
 
 /** A later page may add a root or path declaration. It cannot move one
@@ -5286,45 +5232,6 @@ async function databaseFingerprint(database: RecordDatabase): Promise<string> {
   const tables = database.tables.map((table) => [table.table, table.where ?? null, (table.params ?? []).map((param) => tagged(SqlValueSchema.parse(param))), table.immutable ?? false])
   return sha256(Buffer.from(JSON.stringify([files, tables]))).toString("hex")
 }
-
-/** The lines of a JSON Lines file whose `field` is `value`, each as its own bytes and a newline, in the file's order. */
-async function linesOf(path: string, { field, value }: Pick<RecordLines, "field" | "value">): Promise<Buffer> {
-  const matching = z.object({ [field]: z.literal(value) })
-  const needle = Buffer.from(JSON.stringify(value))
-  const found: Buffer[] = []
-  let rest: Buffer = Buffer.alloc(0)
-  const take = (line: Buffer) => {
-    if (!line.includes(needle)) return
-    try {
-      if (matching.safeParse(JSON.parse(line.toString("utf8"))).success) found.push(line, NEWLINE)
-    } catch {
-      // A line the harness is still writing, or one that isn't JSON, is no session's.
-    }
-  }
-  for await (const piece of createReadStream(path)) {
-    const bytes: Buffer = rest.length ? Buffer.concat([rest, piece]) : piece
-    let start = 0
-    for (let end = bytes.indexOf(0x0a, start); end !== -1; end = bytes.indexOf(0x0a, start)) {
-      take(bytes.subarray(start, end))
-      start = end + 1
-    }
-    rest = Buffer.from(bytes.subarray(start))
-  }
-  return Buffer.concat(found)
-}
-
-const NEWLINE = Buffer.from("\n")
-
-const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest()
-
-async function collect(source: AsyncIterable<Buffer>): Promise<Buffer> {
-  const parts: Buffer[] = []
-  for await (const part of source) parts.push(part)
-  return Buffer.concat(parts)
-}
-
-/** A transcript the harness only ever appends to, so a capture can take just the new bytes. */
-const appendsOnly = (path: string) => /\.(?:jsonl|ndjson)$/.test(plainRecordPath(path))
 
 function sameSeen(seen: FileSeen, identity: string | null, mtimeMs: number | null, bytes: number | null): boolean {
   return seen.identity === identity && seen.mtimeMs === mtimeMs && seen.bytes === bytes
