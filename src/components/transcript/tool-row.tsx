@@ -205,7 +205,7 @@ function CallTook({ call }: { call: ToolCall }) {
 }
 
 /** Console's last line under a failed call, inside its frame: that it failed, its exit code and how long it ran. */
-function FailedFoot({ call }: { call: ToolCall }) {
+export function FailedFoot({ call }: { call: ToolCall }) {
   const exit = failedExitCode(call, useContext(HarnessContext))
   const took = call.startedAt !== undefined && call.endedAt !== undefined && call.endedAt >= call.startedAt ? formatDuration(call.endedAt - call.startedAt) : undefined
   return (
