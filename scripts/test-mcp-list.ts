@@ -86,6 +86,27 @@ try {
   assert.deepEqual(scoped.served("/Users/someone/shop"), [])
   console.log("ok  a server kept by a project folder's path, or by a repository's key before it filed under one, reaches the project it is now")
 
+  // Whether a stdio server runs once for every Thread: the default, unless the person switched it, which this device
+  // keeps beside the list and never in a definition that follows the account.
+  const sharing = new McpList(join(root, "sharing.json"), memorySecrets())
+  await sharing.change({ action: "put", server: { name: "ynab", enabled: true, secrets: [], transport: "stdio", command: "node", args: ["dist/index.js"] } })
+  await sharing.change({ action: "put", server: { name: "repo-tool", enabled: true, secrets: [], project: "github.com/acme/web", transport: "stdio", command: "node", args: ["tool.mjs"] } })
+  await sharing.change({ action: "put", server: { name: "remote", enabled: true, secrets: [], transport: "http", url: "https://example.com/mcp" } })
+  const shares = async (each: McpList, name: string) => each.shares((await each.server(name))!)
+  assert.deepEqual([await shares(sharing, "ynab"), await shares(sharing, "repo-tool"), await shares(sharing, "remote")], [true, false, false], "on for a server of every Thread, off for a project's, never for one Mako doesn't start")
+  await sharing.change({ action: "share", name: "ynab", shared: false })
+  await sharing.change({ action: "share", name: "repo-tool", shared: true })
+  const reread = new McpList(join(root, "sharing.json"), memorySecrets())
+  assert.deepEqual([await shares(reread, "ynab"), await shares(reread, "repo-tool")], [false, true], "the choice is kept in the file and read back")
+  assert.ok((await reread.servers()).every((server) => !("shared" in server)), "and is no part of a server's definition")
+  await sharing.change({ action: "put", server: { name: "budget", enabled: true, secrets: [], transport: "stdio", command: "node", args: ["dist/index.js"] }, replaces: "ynab" })
+  assert.equal(await shares(sharing, "budget"), false, "a renamed server keeps its choice")
+  await sharing.change({ action: "share", name: "repo-tool", shared: false })
+  await sharing.change({ action: "remove", name: "budget" })
+  assert.equal(JSON.parse(await readFile(join(root, "sharing.json"), "utf8")).shared, undefined, "a choice back at the default, or a removed server's, is forgotten")
+  await assert.rejects(sharing.change({ action: "share", name: "remote", shared: true }), /only a server Mako starts/)
+  console.log("ok  each stdio server is shared by default unless it's a project's, and the person's switch is kept on this device")
+
   // A file that isn't JSON: the launch reads no servers from it, and a change refuses rather than writing over it.
   const broken = join(root, "broken.json")
   await writeFile(broken, "{ not json")

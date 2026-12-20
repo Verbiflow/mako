@@ -45,7 +45,18 @@ function secretName(server: string, secret: string, prefix = ""): string {
   return `${prefix}${server}/${secret.toLowerCase()}`
 }
 
-const FileSchema = z.lazy(() => z.object({ version: z.literal(1), servers: z.array(z.unknown()) }))
+/**
+ * The file: its servers, and the person's choice for each stdio server that differs from `sharesByDefault` (`shared`).
+ * The choice is about this device's processes, so it stays here and never goes into a server's definition, which follows
+ * the account to builds that would pass over a server with a field they don't know.
+ */
+const FileSchema = z.lazy(() => z.object({ version: z.literal(1), servers: z.array(z.unknown()), shared: z.record(z.string(), z.boolean()).optional() }))
+
+/** A file as read: its valid servers, and the person's sharing choices by server name. */
+interface ListFile {
+  servers: McpListServer[]
+  sharing: ReadonlyMap<string, boolean>
+}
 
 export function mcpListPath(userRoot: string): string {
   return join(userRoot, "mcp-servers.json")
@@ -66,6 +77,8 @@ export class McpList {
   readonly #projects = new Map<string, Promise<readonly string[]>>()
   readonly #projectsNow = new Map<string, readonly string[]>()
   #servers: Promise<McpListServer[]> | undefined
+  /** The person's choice, by server name, where it differs from `sharesByDefault`: as last read with the servers. */
+  #sharing: ReadonlyMap<string, boolean> = new Map()
   /** The list as last read, for what a launch's grant is handed without waiting. */
   #current: McpListServer[] = []
   /** The names of the values saved (`secretName`), read once a server needs them. */
@@ -102,6 +115,7 @@ export class McpList {
       : { file: this.#local, prefix: "" }
     this.#servers = undefined
     this.#current = []
+    this.#sharing = new Map()
   }
 
   /** A new enrollment of the same person also retires earlier reads and queued changes. */
@@ -186,9 +200,10 @@ export class McpList {
    */
   servers(): Promise<McpListServer[]> {
     const scope = this.#scope
-    this.#servers ??= readList(scope.file).then((servers) => {
+    this.#servers ??= readList(scope.file).then(({ servers, sharing }) => {
       this.checkEnrollment(scope)
       this.#current = servers
+      this.#sharing = sharing
       return servers
     }, (error: Error) => {
       if (scope === this.#scope) this.#servers = undefined
@@ -200,8 +215,9 @@ export class McpList {
   /** The servers as last read, the file read now if it hasn't been: a Thread's own list at its launch, a small file. */
   now(): McpListServer[] {
     if (!this.#servers) {
-      const servers = readListNow(this.#scope.file)
+      const { servers, sharing } = readListNow(this.#scope.file)
       this.#current = servers
+      this.#sharing = sharing
       this.#servers = Promise.resolve(servers)
     }
     return this.#current
@@ -241,9 +257,9 @@ export class McpList {
     return missing.length ? { missing } : { values }
   }
 
-  /** Whether a stdio server on the list runs once for every Thread (`sharesByDefault`). */
+  /** Whether a stdio server on the list runs once for every Thread: the person's choice, else `sharesByDefault`. */
   shares(server: McpListServer): boolean {
-    return sharesByDefault(server)
+    return server.transport === "stdio" && (this.#sharing.get(server.name) ?? sharesByDefault(server))
   }
 
   /** Each server on the list that names secrets, with those whose values aren't saved. */
@@ -309,16 +325,20 @@ export class McpList {
       guard?.(servers)
       if (change.action === "secret") return this.#secret(servers, change)
       const updated = applyChange(servers, change)
+      const sharing = sharingAfter(this.#sharing, updated, change)
       // Its sign-in goes with it, forgotten here before anything else is written.
       if (change.action === "remove") {
         const removed = servers.find((server) => server.name === change.name)
         if (removed && removed.transport !== "stdio" && removed.auth === "oauth") await this.signOut?.(this.signInKey(removed.name))
       }
       this.checkEnrollment(scope)
-      await publishFile(scope.file, `${JSON.stringify({ version: 1, servers: updated }, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
+      await publishFile(scope.file, `${JSON.stringify({ version: 1, servers: updated, ...(sharing.size && { shared: Object.fromEntries(sharing) }) }, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
       this.checkEnrollment(scope)
       this.#servers = Promise.resolve(updated)
       this.#current = updated
+      this.#sharing = sharing
+      // A server's sharing is this device's alone: nothing that follows the account changed.
+      if (change.action === "share") return
       // A value no server on the list names any more is forgotten: a removed server's, or a secret it no longer needs.
       const named = new Set(updated.flatMap((server) => server.secrets.map((secret) => secretName(server.name, secret, this.#scope.prefix))))
       for (const server of servers) {
@@ -357,22 +377,44 @@ export class McpList {
 }
 
 /** The list as `readList` reads it, at once; one that isn't there or doesn't read is none. */
-function readListNow(file: string): McpListServer[] {
+function readListNow(file: string): ListFile {
   try {
-    return FileSchema.parse(JSON.parse(readFileSync(file, "utf8"))).servers.flatMap((entry) => McpListServerSchema.safeParse(entry).data ?? [])
+    return listFile(readFileSync(file, "utf8"))
   } catch {
-    return []
+    return { servers: [], sharing: new Map() }
   }
 }
 
-async function readList(file: string): Promise<McpListServer[]> {
+async function readList(file: string): Promise<ListFile> {
   const text = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return undefined
     throw error
   })
-  if (text === undefined) return []
-  const servers = FileSchema.parse(JSON.parse(text)).servers
-  return servers.flatMap((entry) => McpListServerSchema.safeParse(entry).data ?? [])
+  return text === undefined ? { servers: [], sharing: new Map() } : listFile(text)
+}
+
+function listFile(text: string): ListFile {
+  const file = FileSchema.parse(JSON.parse(text))
+  const servers = file.servers.flatMap((entry) => McpListServerSchema.safeParse(entry).data ?? [])
+  return { servers, sharing: new Map(Object.entries(file.shared ?? {})) }
+}
+
+/**
+ * The person's sharing choices after a change: one switched is kept where it differs from the server's default, and
+ * forgotten where it doesn't; a renamed server keeps its own; a removed one's goes.
+ */
+function sharingAfter(sharing: ReadonlyMap<string, boolean>, servers: readonly McpListServer[], change: Exclude<McpListChange, { action: "secret" }>): ReadonlyMap<string, boolean> {
+  const next = new Map(sharing)
+  if (change.action === "put" && change.replaces && change.replaces !== change.server.name && next.has(change.replaces)) {
+    next.set(change.server.name, next.get(change.replaces)!)
+    next.delete(change.replaces)
+  }
+  if (change.action === "share") next.set(change.name, change.shared)
+  for (const [name, shared] of next) {
+    const server = servers.find((each) => each.name === name)
+    if (!server || server.transport !== "stdio" || shared === sharesByDefault(server)) next.delete(name)
+  }
+  return next
 }
 
 function applyChange(servers: McpListServer[], change: McpListChange): McpListServer[] {
@@ -381,6 +423,12 @@ function applyChange(servers: McpListServer[], change: McpListChange): McpListSe
     return servers.filter((server) => server.name !== change.name)
   }
   if (change.action === "secret") throw new Error("A secret's value isn't part of the list.")
+  if (change.action === "share") {
+    const server = servers.find((each) => each.name === change.name)
+    if (!server) throw new Error(`Mako's list has no server named ${change.name}.`)
+    if (server.transport !== "stdio") throw new Error(`${change.name} connects to a server that's already running: only a server Mako starts runs once for every Thread.`)
+    return servers
+  }
   if (change.action === "enable") {
     if (!servers.some((server) => server.name === change.name)) throw new Error(`Mako's list has no server named ${change.name}.`)
     return servers.map((server) => (server.name === change.name ? { ...server, enabled: change.enabled } : server))
