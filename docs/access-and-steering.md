@@ -2837,7 +2837,8 @@ declares where it keeps a sign-in (`signIn` on its loader, the contract's
 and `.credentials.json`, Codex's `auth.json`, `config.toml` and the Keychain
 item its config names, Grok's `auth.json`, Devin's `credentials.toml`, Cursor's
 SDK `auth.json`, OpenCode 1's `auth.json`, and the file an Antigravity account
-Mako keeps signs in by. Every `SIGN_IN_CHECK_MS` (20 s) the host stamps each
+Mako keeps signs in by. Every `SIGN_IN_CHECK_MS` (20 s) the host asks once which harnesses are
+installed (each answer searches `PATH` for every harness's program) and stamps each
 store from its metadata alone, a file's size and time or a Keychain item's
 attributes, never what it holds; a stamp that moved for the same account reads
 the harness again (`HarnessProfiles.signInChanged`), and a discovery that fails

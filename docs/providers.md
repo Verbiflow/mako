@@ -40,7 +40,8 @@ Every harness's launch, and so every command its agent runs, starts from the per
 agy, OpenCode and Claude Code ran their agents' commands on it: no Homebrew, no `~/.local/bin`, no nvm, and a model
 that found no python3 began every command with its own `export PATH=…`. So a host on a Mac or its own Linux asks
 `$SHELL -i -l -c` for its `PATH` as it starts, as VS Code does, and a launch waits for that reading, the first at most
-10 s; it's read again once a profile file changes. Only `PATH` is taken: a profile exports sign-ins too, and a
+10 s; it's read again once a profile file changes. Launches, sign-in checks and MCP server starts ask several times a
+second while agents work, so one look at the profiles' twenty-odd files answers for a second (`MARKS_MS`). Only `PATH` is taken: a profile exports sign-ins too, and a
 harness's key reaching it would change its account with nobody choosing. Folders the host has that the shell doesn't
 list come first, and Mako's own (a pinned build, Local Control's CLI) are put ahead of all by each launch. A shell that
 fails or runs out of time is logged with why, never with what it printed, and leaves `PATH` as it was. A cloud
