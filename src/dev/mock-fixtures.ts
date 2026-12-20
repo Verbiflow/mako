@@ -381,7 +381,28 @@ export const MCP: McpRegistrySnapshot = {
       ],
       portable: true,
     },
-
+    {
+      id: "mock-mako-budget",
+      name: "budget",
+      transport: "stdio",
+      command: "node",
+      args: ["dist/index.js"],
+      envNames: [],
+      headerNames: [],
+      origins: [{ provider: "mako", account: "mako", scope: "user", provenance: "~/.mako/mcp-servers.json", enabled: true, shared: true }],
+      portable: true,
+    },
+    {
+      id: "mock-mako-browser",
+      name: "browser",
+      transport: "stdio",
+      command: "npx",
+      args: ["-y", "@example/browser-mcp"],
+      envNames: [],
+      headerNames: [],
+      origins: [{ provider: "mako", account: "mako", scope: "user", provenance: "~/.mako/mcp-servers.json", enabled: true, shared: false }],
+      portable: true,
+    },
   ],
 }
 
