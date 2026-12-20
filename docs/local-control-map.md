@@ -1,4 +1,4 @@
-# Local Control wayfinder
+# Local Control map
 
 Local Control is how agents use browsers and computers: one provider-neutral engine (`@mako/control`,
 `@mako/control-runtime`, the host's `control` domain and the patched native driver in `vendor/cua-driver`) behind
@@ -66,6 +66,20 @@ The installed app runs control workers in Electron's Node mode, and the repo
 runs them under Node. Anything a worker spawns must not inherit
 `ELECTRON_RUN_AS_NODE`, and only an installed or packaged test shows a
 mistake there.
+
+Some checks drive real windows, the installed app or a Linux image, so no CI job runs them. Run them by hand
+after changing what they cover:
+
+- Native input on a Mac (they type and click in fixture windows): `scripts/test-native-settling.mjs`,
+  `test-native-keyboard-target.mjs`, `test-native-human-input.mjs`, `test-native-menu.mjs`,
+  `test-native-file-sheet.mjs`, `test-native-terminal-acceptance.mjs`, `test-native-capture-rate.mjs` and
+  `test-native-pointer-recording.mjs`.
+- The installed app: `scripts/test-installed-browser.mjs`, `test-installed-control-agent.mjs`,
+  `test-packaged-control-mcp.mjs` and `audit-installed-control-recovery.mjs`.
+- A regular Chrome profile: `scripts/audit-browser-focus.mjs`.
+- Inside the Linux runtime image: `scripts/test-control-cli-start-cancel.mjs`.
+- Recording memory, with no UI: `npx tsx --tsconfig tsconfig.scripts.json scripts/audit-recording-render.ts`
+  (add `--defer-release` for the A/B run).
 
 The September and October 2026 workstreams (LC-01 to LC-29), their issue ledger and their dated evidence pages
 were removed on 2026-12-20 once each had landed or been superseded; `git log -- docs/local-control-history.md`
