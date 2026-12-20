@@ -258,11 +258,17 @@ export class LocalBorrowing implements Borrowing {
     return this.locked(() => this.#load(), signal)
   }
 
-  /** One change: under the lock, the state as it is on disk, the change, asks waiting for this broker's sources, and the state written back. */
+  /**
+   * One change: under the lock, the state as it is on disk, the change, asks waiting for this broker's sources, and
+   * the state written back. The change works on a copy of the lists it edits and shares everything else with the state
+   * as loaded: a step never edits a record in place, it makes the new state beside the old, so the loaded state stays
+   * as it was until the change is written. Copying the whole state took longer than the step.
+   */
   #change<T>(work: (kept: Kept) => Promise<T>, signal?: AbortSignal): Promise<T> {
     const pushes: Array<[Borrower, BorrowPush]> = []
     const done = this.locked(async () => {
-      const kept = structuredClone(await this.#load())
+      const loaded = await this.#load()
+      const kept: Kept = { state: { ...loaded.state, grants: { ...loaded.state.grants } }, waiting: [...loaded.waiting], unanswered: [...loaded.unanswered] }
       const events: LeaseEvent[] = []
       this.#effects = { events, pushes }
       try {
