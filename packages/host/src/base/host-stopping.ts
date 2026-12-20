@@ -1,8 +1,10 @@
 import { withControlProcesses } from "@mako/control-runtime/processes"
 import { hostScope as hosts, hostStopping } from "./host-scope.js"
 import { withSessionProcesses } from "@mako/sessions/processes"
+import { withSliceGate } from "@mako/sessions/slices"
 import { hostSpawn, hostFork, hostCommand } from "./host-command.js"
 import type { ExecutableTrust } from "./executable-trust.js"
+import type { InteractiveGate } from "./interactive-gate.js"
 
 /** What a stop says of work it ended that has no words of its own for it. */
 export const HOST_STOPPING_WORDS = "Mako's host is stopping. This request was not completed."
@@ -79,11 +81,14 @@ export class HostStopping {
    */
   masked: ((text: string) => string) | undefined
   maskVersion?: () => object
+  /** What this host's background work waits for between its slices: a person's calls (`InteractiveGate`), once composition makes it. */
+  interactive: InteractiveGate | undefined
 
   get signal(): AbortSignal { return this.controller.signal }
 
   run<T>(operation: () => T): T {
-    return hosts.run(this, () => withControlProcesses({ spawn: hostSpawn, fork: hostFork, command: hostCommand }, () => withSessionProcesses({ fork: hostFork }, operation)))
+    return hosts.run(this, () => withControlProcesses({ spawn: hostSpawn, fork: hostFork, command: hostCommand }, () =>
+      withSessionProcesses({ fork: hostFork }, () => withSliceGate(() => this.interactive?.turn(), operation))))
   }
 
   /** Register the owner that can actually end a wait, not just abandon its promise. */

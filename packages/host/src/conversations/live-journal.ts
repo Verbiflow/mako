@@ -34,6 +34,7 @@ import {
 import { createHash, randomUUID } from "node:crypto"
 import { openReadOnly } from "@mako/sessions/read-only-sqlite"
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs"
+import { readdir, stat } from "node:fs/promises"
 import { basename, join, resolve } from "node:path"
 import { DatabaseSync, type StatementSync } from "node:sqlite"
 import { z } from "zod"
@@ -61,6 +62,7 @@ import { baseKeptBecause, baseKeptOnceHeld, refreshedFacts, sourceOfPage, stored
 import { RECLAIM_MIN_BYTES, journalOpened, type Reclaimed } from "./journal-reclaim.js"
 import { topic } from "../base/topic.js"
 import { appendRows, prepareRangeWrite } from "./journal-append-ranges.js"
+import { BASE_HEADER_TABLES, baseHeaderOf } from "./journal-base-header.js"
 import type { JournalWriteOp, JournalWriter, JournalWrites } from "./journal-writer.js"
 import { cutOffRequests, mergedBaseSteps } from "./stream-merging.js"
 import { errorMessage } from "../base/error-message.js"
@@ -710,6 +712,12 @@ const RequestTimeSchema = z.lazy(() => z.object({ at: z.number().nonnegative().n
  */
 const MAKO_LOG_TABLE = `CREATE TABLE IF NOT EXISTS log (seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL,
   origin TEXT NOT NULL, schema INTEGER NOT NULL);`
+/**
+ * A base row at most this long is a page that names its rows, or none, and its header is read out of it in well under
+ * a millisecond. A longer one is a copy an earlier build kept whole in the row, which only a write gives a header.
+ */
+const SMALL_BASE_BYTES = 64 * 1024
+
 const LogRowSchema = z.lazy(() => z.object({
   seq: z.number().int().positive(),
   at: z.number(),
@@ -882,9 +890,8 @@ export function reviewLaunch(root: string, summary: LiveSummary, session: string
       const original = reviewedBindings(control, summary, records, tab, split, Boolean(forkParent))
       if (!original || (baseSource && (baseSource.path !== original.path || baseSource.nativeId !== original.nativeId ||
         baseSource.harness !== original.provider))) return
-      const base = database.prepare(`SELECT json_extract(value,'$.ref.harness') AS harness,
-        json_extract(value,'$.ref.nativeId') AS native, json_extract(value,'$.ref.path') AS path
-        FROM base WHERE id=1 AND json_type(value)<>'null'`).get()
+      const header = storedBaseHeader(database, true)
+      const base = header?.bytes != null && header.bytes > "null".length ? { harness: header.harness, native: header.nativeId, path: header.path } : undefined
       if (forkParent && !base) return
       if (base && (!baseSource || base.path !== original.path || base.native !== original.nativeId || base.harness !== original.provider)) return
       return createHash("sha256").update(text).update(JSON.stringify(base ?? null)).digest("hex")
@@ -1120,7 +1127,9 @@ export class LiveJournal implements Sleeper {
       CREATE TABLE IF NOT EXISTS block_appends (block_id INTEGER NOT NULL, sequence INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY (block_id, sequence));
       ${TURN_INDEX_TABLE};
       ${MAKO_LOG_TABLE};
+      ${BASE_HEADER_TABLES}
       COMMIT`)
+      backfillBaseHeader(connection)
       const activity = journalActivity(connection)
       this.moved = activity.at
       this.activityReady = activity.ready
@@ -2294,7 +2303,10 @@ function dropRowsAhead(path: string): void {
     const db = new DatabaseSync(path)
     try {
       db.exec("PRAGMA busy_timeout=5000")
-      db.exec("DELETE FROM base_entries WHERE NOT EXISTS (SELECT 1 FROM base WHERE id=1 AND json_extract(value, '$.entryRows') IS NOT NULL)")
+      // The saved header says whether the row names its rows; only a row without one is parsed (`base_header`).
+      db.exec(`DELETE FROM base_entries WHERE NOT EXISTS (SELECT 1 FROM base WHERE id=1 AND coalesce(
+        (SELECT entry_rows IS NOT NULL FROM base_header h WHERE h.id=1 AND h.bytes=octet_length(base.value)),
+        json_extract(value, '$.entryRows') IS NOT NULL))`)
     } finally {
       db.close()
     }
@@ -2453,24 +2465,57 @@ const BaseHeaderSchema = z.lazy(() => z.object({
   /** A copy kept whole: how many entries it holds. */
   entries: z.number().nullable(),
 }))
+type BaseHeader = z.infer<typeof BaseHeaderSchema>
 const RowBytesSchema = z.lazy(() => z.object({ bytes: z.number().nullable() }))
+const OptionalRowBytesSchema = RowBytesSchema.optional()
 const OptionalBaseHeaderSchema = BaseHeaderSchema.optional()
+const BASE_HEADER_COLUMNS = "bytes, start, has_earlier AS hasEarlier, preview, harness, native_id AS nativeId, path, entry_rows AS entryRows, entries"
+const BASE_HEADER_FIELDS = `octet_length(value) AS bytes, json_extract(value, '$.start') AS start, json_extract(value, '$.hasEarlier') AS hasEarlier,
+  json_extract(value, '$.preview') AS preview, json_extract(value, '$.ref.harness') AS harness, json_extract(value, '$.ref.nativeId') AS nativeId,
+  json_extract(value, '$.ref.path') AS path, json_extract(value, '$.entryRows') AS entryRows, json_array_length(value, '$.entries') AS entries`
+
+/**
+ * Gives a base row written before its journal had `base_header` its header, as a writable opening finds it: at once
+ * for a page's row, which reads in well under a millisecond. A copy kept whole gets one at its next write, which the
+ * sweep makes as it moves the copy onto its session's record; until then readers measure it by its size alone.
+ */
+function backfillBaseHeader(db: DatabaseSync): void {
+  const row = OptionalRowBytesSchema.parse(db.prepare("SELECT octet_length(value) AS bytes FROM base WHERE id=1 AND NOT EXISTS (SELECT 1 FROM base_header WHERE id=1)").get())
+  if (row?.bytes == null || row.bytes > SMALL_BASE_BYTES) return
+  db.prepare(`INSERT OR REPLACE INTO base_header SELECT id, ${baseHeaderOf("value")} FROM base WHERE id=1 AND json_valid(value)`).run()
+}
+
+/**
+ * The base row's header (`base_header`) without parsing the row. Where it has none, or one for a row of another size,
+ * a page's row is read itself; a copy kept whole is measured by its size alone, which `octet_length` reads from the
+ * row's record without loading it, unless `whole` asks for the rest (an inspection), which parses all of it.
+ */
+function storedBaseHeader(db: DatabaseSync, whole: boolean): BaseHeader | undefined {
+  const stored = OptionalRowBytesSchema.parse(db.prepare("SELECT octet_length(value) AS bytes FROM base WHERE id=1").get())
+  if (!stored) return undefined
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='base_header'").get()) {
+    const saved = OptionalBaseHeaderSchema.parse(db.prepare(`SELECT ${BASE_HEADER_COLUMNS} FROM base_header WHERE id=1`).get())
+    if (saved && saved.bytes === stored.bytes) return saved
+  }
+  if (whole || (stored.bytes ?? 0) <= SMALL_BASE_BYTES) return OptionalBaseHeaderSchema.parse(db.prepare(`SELECT ${BASE_HEADER_FIELDS} FROM base WHERE id=1`).get())
+  return { bytes: stored.bytes, start: null, hasEarlier: null, preview: null, harness: null, nativeId: null, path: null, entryRows: null, entries: null }
+}
 
 /** How many rows of a copy one step of `baseHeader` sums: a couple of milliseconds' reading. */
 const ROWS_SUMMED = 512
 
-/** The base row's page, read without decoding its entries, and the bytes of the copy it names: 0 when it names none. */
-function* baseHeader(db: DatabaseSync) {
-  const header = OptionalBaseHeaderSchema.parse(db.prepare(`SELECT length(value) AS bytes,
-    json_extract(value, '$.start') AS start, json_extract(value, '$.hasEarlier') AS hasEarlier, json_extract(value, '$.preview') AS preview,
-    json_extract(value, '$.ref.harness') AS harness, json_extract(value, '$.ref.nativeId') AS nativeId, json_extract(value, '$.ref.path') AS path,
-    json_extract(value, '$.entryRows') AS entryRows, json_array_length(value, '$.entries') AS entries FROM base WHERE id=1`).get())
+/**
+ * The base row's page, read without decoding its entries, and the bytes of the copy it names: 0 when it names none.
+ * `whole`: the page of a copy an earlier build kept whole in the row too, which parses the row (`storedBaseHeader`).
+ */
+function* baseHeader(db: DatabaseSync, whole = false) {
+  const header = storedBaseHeader(db, whole)
   if (!header) return undefined
   const kept = header.bytes !== null && header.bytes > "null".length
   // Rows past the copy's count, or under a base row that names none, are rows written ahead (`stageBase`), not a copy.
   let rows = 0
   if (kept && header.entryRows !== null) {
-    const sum = db.prepare("SELECT sum(length(value)) AS bytes FROM base_entries WHERE id >= ? AND id < ?")
+    const sum = db.prepare("SELECT sum(octet_length(value)) AS bytes FROM base_entries WHERE id >= ? AND id < ?")
     for (let from = 0; from < header.entryRows; from += ROWS_SUMMED) {
       rows += RowBytesSchema.parse(sum.get(from, Math.min(from + ROWS_SUMMED, header.entryRows))).bytes ?? 0
       yield
@@ -2493,7 +2538,7 @@ export function inspectJournal(root: string, id: string) {
     const row = metadataRow(db)
     if (!row) throw new Error("The journal has no metadata row")
     const metadata = MetadataSchema.parse(JSON.parse(row))
-    const header = atOnce(baseHeader(db))
+    const header = atOnce(baseHeader(db, true))
     const base = header?.harness && header.nativeId && header.path && header.start !== null
       ? { start: header.start, hasEarlier: Boolean(header.hasEarlier), preview: Boolean(header.preview), ref: { harness: header.harness, nativeId: header.nativeId, path: header.path } }
       : null
@@ -2898,6 +2943,12 @@ interface JournalSettlement {
   stamp: string
   /** The conversation's folder, resolved, before it's looked for on disk; absent when not even it could be read. */
   cwd?: string
+  /**
+   * The checkpoints' scope: `cwd` with its links resolved, as it stood when the journal was read, or `cwd` itself
+   * when it was gone. Kept with the reading: resolved at every pass, 2,343 journals' folders cost the host's thread
+   * a `realpathSync` and an `existsSync` each, every pass (2026-12-20).
+   */
+  scope?: string
   /** Its own work is unfinished: a request not settled, a question, a recovery, a transfer, or a status not at rest. */
   busy: boolean
   ids: string[]
@@ -2924,9 +2975,42 @@ export class SnapshotSettlementReader {
     this.#elsewhere = elsewhere
     this.#atWork = atWork
   }
-  read(): Promise<SnapshotSettlement> {
-    return inSlices(snapshotSettlementSteps(this.#root, this.#elsewhere, this.#known, this.#atWork))
+  /** Each journal's files are stamped off the host's thread first (`journalStamps`), then read a slice at a time. */
+  async read(): Promise<SnapshotSettlement> {
+    const listed = await journalStamps(this.#root)
+    return inSlices(snapshotSettlementSteps(this.#root, this.#elsewhere, this.#known, this.#atWork, listed))
   }
+}
+
+/** How many journals' files are stamped at once (`journalStamps`). */
+const STAMPS_AT_ONCE = 32
+
+/**
+ * Every journal under `root` and its files' stamp (`journalStamp`), read with the file system's own threads: two
+ * `statSync` calls a journal, 2,343 journals a pass, had held the host's (2026-12-20). Undefined when `root` is gone;
+ * a journal whose stamp couldn't be read is stamped where it's read instead. A stamp read before its journal is, and
+ * changed since, only reads it again at the next pass.
+ */
+async function journalStamps(root: string): Promise<{ names: string[]; stamps: Map<string, string> } | undefined> {
+  let names: string[]
+  try {
+    names = (await readdir(root)).filter((name) => name.endsWith(".sqlite"))
+  } catch {
+    return undefined
+  }
+  const part = async (file: string) => {
+    const info = await stat(file, { bigint: true }).catch(() => undefined)
+    return info ? `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` : "-"
+  }
+  const stamps = new Map<string, string>()
+  for (let from = 0; from < names.length; from += STAMPS_AT_ONCE) {
+    await Promise.all(names.slice(from, from + STAMPS_AT_ONCE).map(async (name) => {
+      const path = join(root, name)
+      const [database, log] = await Promise.all([part(path), part(`${path}-wal`)])
+      stamps.set(name, `${database}/${log}`)
+    }))
+  }
+  return { names, stamps }
 }
 
 /** A journal's files as they stand: any write changes its write-ahead log, a checkpoint its database. */
@@ -2969,12 +3053,25 @@ function* journalSettlement(path: string, stamp: string): Steps<JournalSettlemen
   }
 }
 
-function* snapshotSettlementSteps(root: string, elsewhere: (id: string) => boolean, known: Map<string, JournalSettlement>, atWork: (id: string) => boolean = () => false): Steps<SnapshotSettlement> {
+/** The checkpoints' scope of a conversation in `cwd`: its folder with links resolved, or as it was named once gone. */
+function settlementScope(cwd: string): string {
+  try {
+    return realpathSync(cwd)
+  } catch {
+    // A deleted cwd still holds its original scope; it is not a global evidence failure.
+    return cwd
+  }
+}
+
+/** `listed`: the journals and their stamps as `journalStamps` read them; read here, on the thread, when absent. */
+function* snapshotSettlementSteps(root: string, elsewhere: (id: string) => boolean, known: Map<string, JournalSettlement>, atWork: (id: string) => boolean = () => false,
+  listed?: { names: string[]; stamps: Map<string, string> }): Steps<SnapshotSettlement> {
   const result: SnapshotSettlement = { valid: true, settledIds: [], blockedScopes: [] }
   try {
-    if (!existsSync(root)) { known.clear(); return result }
-    const names = readdirSync(root).filter((name) => name.endsWith(".sqlite"))
-    for (const name of known.keys()) if (!names.includes(name)) known.delete(name)
+    if (listed === undefined && !existsSync(root)) { known.clear(); return result }
+    const names = listed?.names ?? readdirSync(root).filter((name) => name.endsWith(".sqlite"))
+    const present = new Set(names)
+    for (const name of known.keys()) if (!present.has(name)) known.delete(name)
     for (const name of names) {
       const id = name.slice(0, -7), path = join(root, name)
       let journal: JournalSettlement | undefined
@@ -2983,16 +3080,16 @@ function* snapshotSettlementSteps(root: string, elsewhere: (id: string) => boole
         // At work: busy, as its journal would say once read, in the scope it was read in before.
         if (read?.cwd !== undefined && !read.failed && atWork(id)) journal = { ...read, busy: true }
         else {
-          const stamp = journalStamp(path)
+          const stamp = listed?.stamps.get(name) ?? journalStamp(path)
           journal = read
           if (journal?.stamp !== stamp) {
             known.delete(name)
-            journal = yield* journalSettlement(path, stamp)
+            const settlement = yield* journalSettlement(path, stamp)
+            journal = settlement.cwd === undefined ? settlement : { ...settlement, scope: settlementScope(settlement.cwd) }
             known.set(name, journal)
           }
         }
-        // A deleted cwd still holds its original scope; it is not a global evidence failure.
-        const scope = journal.cwd !== undefined && existsSync(journal.cwd) ? realpathSync(journal.cwd) : journal.cwd
+        const { scope } = journal
         if (journal.failed) { if (scope) result.blockedScopes.push(scope) }
         else if (journal.busy || elsewhere(id)) result.blockedScopes.push(scope!)
         else result.settledIds.push(...journal.ids)

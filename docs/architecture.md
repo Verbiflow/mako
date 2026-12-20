@@ -201,8 +201,23 @@ conversations?.live`) rather than a domain importing another's files.
   `setInterval`: each job is named, runs on an unreferenced timer that varies
   by a tenth either way, skips a run while the last is still going, logs a
   failure as `jobs <name> failed`, and stops with the host.
+- **A person's calls go before background work.** Each run of a job, and the
+  journals' sweep, runs as background work (`asBackground`). Between two of
+  its slices (`inSlices`, `sliceTurn`) it waits while a call is open: a
+  window's live read, any other desk call, an agent's tool call
+  (`InteractiveGate`). A call stops holding work back once it has been open a
+  second, and one wait ends after a second, so a stream of calls slows
+  background work but never stops it. A call that background work makes for
+  itself holds nothing back. Before this, an hourly job ran 95% of the host's
+  thread for two minutes while windows' reads queued behind its slices.
 - **A held loop says what held it.** `loop event loop held` names every piece
-  of work open at a hold, most of it waiting on a process or a reply; a hold
+  of work open at a hold, most of it waiting on a process or a reply. Its
+  `utilization` is how busy the loop was over the last 10 to 20 seconds
+  (`utilizationOverMs`): most of a busy host's time goes in tasks too short
+  to be holds, about 80% on one Mac. Lines come at most one a second; the
+  holds kept out are counted in the next line (`alsoHeldSinceLastLine`,
+  `alsoHeldMs`), or in `loop more holds since the last line` once the watch
+  stops. A hold
   of five seconds or more (one second with `MAKO_HELD_LOOP_PROFILE=1`) starts
   a 10-second profile of the host's own thread once the loop turns freely
   (`HeldLoopProfiler`, at most one per 10 minutes; its start is itself a

@@ -2569,6 +2569,14 @@ so the turn can name them without writing them all at once. A native refresh
 that needs a new copy does the same and checks that the conversation
 hasn't changed during the write. Existing rows stay available while the
 journal is open. Compaction drops the ones no longer named once it closes.
+The base row's header (its page's fields, its size, how many rows it names) is
+kept as columns in `base_header`, written by triggers with the row whichever
+build writes it, so the sweep and the inspector never parse a copy an earlier
+build kept whole in the row: `json_extract` parsed all of one of 140 MB at each
+read, 1.3 s cold. A journal from before the table gets it at its first writable
+opening, with the header of a page's row; a whole copy's header comes with its
+next write, and until then it is measured by its size alone (`octet_length`,
+which reads the record without loading the row).
 `npm run bench:live-read` fails if reading a huge conversation holds the
 event loop. A journal read in a slice at a time (`LiveRecords.loadSliced`, as a
 window or a notice reads a conversation not in memory) has its rows read

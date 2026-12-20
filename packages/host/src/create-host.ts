@@ -4,6 +4,7 @@ import { onWindows } from "./base/platform.js"
 import { ExecutableTrust } from "./base/executable-trust.js"
 import { pathExtensions, windowsFolders } from "./base/executable.js"
 import { Foreground } from "./base/foreground.js"
+import { InteractiveGate } from "./base/interactive-gate.js"
 import { lstat, mkdir, rm, unlink } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
@@ -125,6 +126,8 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
   // hold of a second, as it did, for a host being looked into. Every hold still logs the work open at it.
   const loop = new EventLoopWatch({ heldLong: () => profiler.held(), longMs: process.env.MAKO_HELD_LOOP_PROFILE === "1" ? 1_000 : 5_000 })
   const foreground = new Foreground()
+  // A person's calls go before background work, which waits between its slices while one is open.
+  const interactive = new InteractiveGate()
   const jobs = new HostJobs(loop, foreground)
   // A cloud machine is made for its Thread's first start, which its routine work waits for.
   if (config.machineAgentFd !== undefined) foreground.awaitFirstStart(MACHINE_FIRST_START_CAP_MS)
@@ -142,6 +145,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
   let stopped: Promise<void> | undefined
 
   const stopping = new HostStopping()
+  stopping.interactive = interactive
   jobs.within((work) => stopping.run(work))
   if (onWindows()) {
     // The programs on the folders Windows' launches search, asked about off the thread now, so a launch finds its
@@ -162,6 +166,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
     nothingShownHere: () => core.current() !== undefined && control.started() === undefined,
     knownUnloaded: (channel, args) => (control.started() === undefined ? core.current()?.knownWithoutControl(channel, args) : undefined),
     work: loop,
+    interactive,
     held: (channel, args) => machine?.held(channel, args, readOnlyHostCalls),
     cloudMachine: config.machineAgentFd !== undefined,
     // A Session's proof stops proving it once its Thread is archived or gone; before the core loads, no Session runs here.

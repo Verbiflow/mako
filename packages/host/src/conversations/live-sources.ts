@@ -21,7 +21,7 @@ import { type CompactionRecovery, ForkPointSchema } from "../contracts/conversat
 import type { Entry } from "@mako/sessions/entries"
 import { retainMismatches } from "../base/stream-mismatches.js"
 import { pagedOf, readBack } from "./paged-entries.js"
-import { inSlices, SLICE_MS, type Steps } from "@mako/sessions/slices"
+import { inSlices, sliceTurn, SLICE_MS, type Steps } from "@mako/sessions/slices"
 
 /**
  * Waits before reading an unread base again after an error: the catalog
@@ -743,7 +743,7 @@ export class LiveSources {
     let until = performance.now() + SLICE_MS
     for (const id of journalIds(root)) {
       if (performance.now() >= until) {
-        await new Promise((resolve) => setImmediate(resolve))
+        await sliceTurn()
         until = performance.now() + SLICE_MS
       }
       try {
