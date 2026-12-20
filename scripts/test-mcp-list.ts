@@ -94,6 +94,17 @@ try {
   await assert.rejects(unread.change({ action: "put", server: { name: "x", enabled: true, secrets: [], transport: "http", url: "https://example.com/mcp" } }))
   assert.equal(await readFile(broken, "utf8"), "{ not json", "the file is left as it was")
   console.log("ok  a list file Mako can't read is never written over")
+
+  // A file from a build that ran stdio servers once for every Thread, with the person's choices in `shared`: its servers
+  // read as ever and run per grant again; the choices are passed over, and gone from the file at its next write.
+  const older = join(root, "older.json")
+  await writeFile(older, JSON.stringify({ version: 1, servers: [{ name: "notes", enabled: true, secrets: [], transport: "stdio", command: "npx", args: ["-y", "notes-mcp"] }], shared: { notes: false } }))
+  const olderList = new McpList(older, memorySecrets())
+  assert.deepEqual((await olderList.definitions()).map(({ definition }) => definition.name), ["notes"])
+  assert.deepEqual(olderList.served(), [], "projected to each harness, which starts it per session")
+  await olderList.change({ action: "enable", name: "notes", enabled: false })
+  assert.ok(!("shared" in JSON.parse(await readFile(older, "utf8"))), "the next write drops the older choices")
+  console.log("ok  a list file from a build that shared stdio servers reads as ever and loses its sharing choices at the next write")
 } finally {
   await rm(root, { recursive: true, force: true })
 }

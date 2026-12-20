@@ -51,7 +51,10 @@ text said ahead is dropped, and every clock that only ages a label is gone,
 timer and all (`everyWhileShown`: the second clocks, the rail's and the
 tabs' minutes, the wait and quiet clocks, the layout watch, the transcript's
 second's row check, the composer's minute asking which account has room). It tells its
-host, which sends it no `live-ahead`. Shown again, it tells the host, draws
+host, which sends it no `live-ahead`. A page that starts tells its host where it
+stands, shown or not, since a reload keeps the window's stream: a page reloaded
+after its window had hidden once assumed it showed, said nothing, and heard
+nothing ahead again, so a long answer painted once a paragraph. Shown again, it tells the host, draws
 the conversation once from what it last drew (`drawUndrawn`) and reads each
 clock at once. `test-window-hidden.ts` holds a hidden window to no
 projection and no tick, and to the same state on return as a window that was
@@ -244,7 +247,10 @@ Four rules hold this together, and each has a specific failure it prevents:
 - **Streamed prose is throttled, not debounced.** `useStreamedText`
   (`use-live-answer.ts`) paints through `StreamFrames`
   (`src/lib/stream-frames.ts`): the first token of a burst at once, then at
-  most every 32 ms for a paragraph, up to 90 ms for a long piece, by how much
+  most every 48 ms for a paragraph (`STREAM_FRAME_MIN_MS`, three of the frames text
+  is said ahead on: each paint is a commit, a layout, a paint and a frame the GPU
+  process presents, and every 32 ms cost about a fifth more of the app's CPU),
+  up to 90 ms for a long piece, by how much
   a paint parses (`streamFrameMs`, about 1.2 ms per 1,000 characters). A
   reply being written reads its words from its conversation itself, outside
   React, as each batch and each line said ahead lands: a paint renders that
@@ -263,16 +269,14 @@ Four rules hold this together, and each has a specific failure it prevents:
   every answer sat on its first character until the turn ended ("I", then the
   tool rows). `test-streaming-markdown.ts` holds `StreamFrames` to both, and
   `test-workspace-ui.mjs` streams a reply and requires the prose to catch up
-  while the turn is still running. What a paint brings is revealed at a
-  steady pace and fades in (`useStreamReveal`, `RevealPace`): each lump over
-  about the gap the lumps come at, whole words at a time, never more than
-  120 ms behind the page (`REVEAL_MAX_MS`, past the longest gap between two
-  paints) and all of it within 160 ms of the stream's end; at once
-  in a hidden tab or with reduced motion. It adds nothing to the page: the
-  text is there as it's painted, and CSS custom highlights (`mako-reveal-*`)
-  draw what isn't revealed yet transparent and what just was part-way to
-  the text colour, so the parse runs no more often and a row is as tall as
-  it would be without it. `test-reveal-pace.ts` holds the pace.
+  while the turn is still running. What a paint brings is drawn as it lands,
+  in full colour, the way a terminal prints it. Until 2026-12-20 it was
+  revealed at a steady pace and faded in through CSS custom highlights moved
+  on every display frame: a streaming answer asked for every frame (121 main
+  frames a second on a 120 Hz display), repainted its region 62 times a
+  second, and that alone was about a third of the app's CPU while an answer
+  streamed at 50 words a second (`docs/public-audits/2026-12-20/streaming-cpu`).
+  Drawn as it lands, a paint is the only frame a word costs.
 - **Heavy content is made once, off the page.** A code block's tokens come
   from a worker and are kept by language and source (`codeHighlights`), so a
   block mounting again draws its colours in its first render and an answer's
@@ -336,6 +340,35 @@ the process environment. A shell inside Claude Code or a router sets the
 variable for its own store, and `catalog-growth.mjs` once listed the
 developer's real sessions among its fixtures and failed on one of their
 titles (`test/catalog-growth.mjs` covers both readings).
+
+## Scrolling a long transcript
+
+The transcript is windowed (`useVirtualizer` in `conversation-timeline.tsx`,
+two turns each way, measured rows); `content-visibility: auto` is only on the
+mounted rows outside the pane (`data-sized`), not in place of the window. A
+December 2026 comparison read 83 frames over 16.7 ms per 6 s against another
+desk's 10, over a 2,000-row conversation at 2,400 px/s, and took it for the
+cost of rows coming into view. A Chromium trace of the same run said
+otherwise: of 720 frames, 630 had exactly one scroll update and 89 had none,
+none had two, a main frame took 1.3 ms at the median and 7.8 ms at p99, and
+there were no long tasks. The injector (sleep 8 ms, then post a wheel event)
+posted 105.7 events a second, 625 of its 719 gaps longer than a 120 Hz frame,
+so the count was mostly frames the injector gave nothing to scroll. Posted
+on 120 Hz deadlines instead, the same build had 21, 16 and 7 frames over
+16.7 ms per 6 s, and 2, 17 and 9 in a later series, p95 10.0–10.8 ms (the
+other desk's p95 was 10.6 ms). Measure scrolling with a paced injector, or
+the number is the injector's.
+
+What's left are scroll events of 5–22 ms where the window's range changes:
+the virtualizer renders the new rows inside the scroll event
+(`flushSync`, its default) and the row check reads their layout. Rendering
+that change as a transition (`useFlushSync: false` with the offset observer
+in `startTransition`) took the spikes away and starved instead: at 2,400 px/s
+every scroll restarted the transition, the rows never mounted, and the pane
+went blank in 5 of 11 runs. Without the transition (`useFlushSync: false`
+alone) it was no better: 4, 23 and 11 frames over 16.7 ms against 2, 17 and 9
+for the default, alternating at the same load. A paced run's long frames are
+mostly the machine's: they rose with a load of 40 to 90 on 14 cores.
 
 ## Reading history while it streams
 

@@ -7,9 +7,9 @@ import { reloadSelection } from "../src/lib/reload-selection.ts"
  * conversation held comes back from its own key (`test-draft-persistence.ts`).
  */
 const saved = new Map<string, string>()
-Object.assign(globalThis, {
-  sessionStorage: { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value), removeItem: (key: string) => saved.delete(key) },
-})
+const kept = new Map<string, string>()
+const storageOf = (map: Map<string, string>) => ({ getItem: (key: string) => map.get(key) ?? null, setItem: (key: string, value: string) => map.set(key, value), removeItem: (key: string) => map.delete(key) })
+Object.assign(globalThis, { sessionStorage: storageOf(saved), localStorage: storageOf(kept) })
 const { acpStore } = await import("../src/state/acp-state.ts")
 
 const harnesses = ["claude", "codex", "cursor", "grok", "opencode", "devin"]
@@ -35,4 +35,13 @@ assert.equal(reloadSelection(summaries, summaries[0]!.session.id, summaries[1]!.
 assert.deepEqual(reloadSelection(summaries, "elsewhere-1", null), { kind: "elsewhere", key: "elsewhere-1" }, "not listed here: restored by its own route")
 assert.equal(reloadSelection([], null, null), null, "nothing to select")
 
-console.log("Reload selection: every harness's conversation comes back selected after a reload, and New stays New")
+// The app's next start opens what it last showed, as the last desk's copy drew it, while the host still lists it.
+acpStore.set({ activeKey: summaries[1]!.session.id })
+const lastShown = kept.get("mako:last-conversation")
+assert.equal(lastShown, summaries[1]!.session.id, "the app keeps what it showed last")
+assert.deepEqual(reloadSelection(summaries, null, null, lastShown), { kind: "listed", summary: summaries[1] }, "a first start opens it")
+assert.deepEqual(reloadSelection(summaries, summaries[2]!.session.id, null, lastShown), { kind: "listed", summary: summaries[2] }, "a reload keeps its own window's")
+assert.deepEqual(reloadSelection(summaries, null, null, "gone-1"), { kind: "listed", summary: summaries.at(-1) }, "one no longer listed: the newest")
+assert.equal(reloadSelection(summaries, null, null, "new"), null, "the app last showed New: New")
+
+console.log("Reload selection: every harness's conversation comes back selected after a reload, New stays New, and a start opens what the app last showed")

@@ -11,6 +11,7 @@ import { discoverOpenCodeCatalog } from "./profile.js"
 import { openCodeBinaryTarget } from "./updates.js"
 import { openCodeProcessProbeFor } from "./process-probe.js"
 import type { OpenCodeServers } from "./servers.js"
+import type { OpenCodePool } from "./pool.js"
 import { resolveOpenCodeInstallation, openCodeExecutable, locateOpenCodeSession, OpenCodeVersions } from "./installation.js"
 import { configureOpenCodePermissions } from "./permissions.js"
 import { OPENCODE_ROUTING_VERIFIED, OPENCODE_SPAWNS } from "./routing.js"
@@ -45,6 +46,8 @@ export interface OpenCodeDriverDependencies {
   stores: NativeStores
   /** The servers this host runs, which its sessions start on and the activity probe asks. */
   servers: OpenCodeServers
+  /** Shared servers, one per folder's conversation on each (`OpenCodePool`); without it each conversation runs its own. */
+  pool?: OpenCodePool
   /** Transport fault injection at the SDK boundary. */
   fetch?: typeof globalThis.fetch
   /** Where streams go (`HarnessContext.streams`); without it none are written. */

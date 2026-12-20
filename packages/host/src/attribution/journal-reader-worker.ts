@@ -9,6 +9,7 @@ import { CheckpointFingerprints } from "./checkpoint-fingerprints.js"
 import { ACTIVITY_OVERLAPPING, JournalStore } from "./journal-store.js"
 import { changeUsage, countTurnInSlices, partition, shares, storedView, threadSummary, type JournalView } from "./queries.js"
 import { ThreadFiles, type ReferenceGit } from "./thread-files.js"
+import { threadHistory } from "./thread-history.js"
 import { turnOnlyPair, turnWriters, undoPlan } from "./turn-lines.js"
 
 /*
@@ -115,6 +116,11 @@ parentPort?.on("message", async (message) => {
     }
     if (request.data.kind === "undo-plan") {
       parentPort?.postMessage({ id, ok: true, answered: "undo-plan", value: undoPlan(viewNow(), request.data.thread, request.data.scope, request.data.checkout) })
+      return
+    }
+    if (request.data.kind === "thread-history") {
+      store ??= JournalStore.open(path, { device: "", readOnly: true })
+      parentPort?.postMessage({ id, ok: true, answered: "thread-history", value: threadHistory(store, request.data.thread, request.data.now) })
       return
     }
     if (request.data.kind === "change-usage") {

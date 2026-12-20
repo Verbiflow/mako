@@ -3,25 +3,26 @@ import { LIVE_AHEAD_MS, LIVE_FRAME_MS } from "@mako/host/contracts/live-conversa
 /**
  * How often a streaming answer repaints. The piece being written is parsed again on each paint; on 2026-10-28 that
  * cost about 1.2 ms per 1,000 characters (1.2 ms at 500, 9 ms at 8,000, 19 ms at 16,000, where the parse moves to a
- * worker). So a paint waits by the size of what it parses (`streamFrameMs`): a paragraph paints every other frame of
- * the display (`STREAM_FRAME_MIN_MS`, two of the frames a window on the host's machine hears text ahead of its batch
- * on), so a word is on the page a frame or two after the window has it; a long piece (a code block, a table) waits longer, up to
+ * worker). So a paint waits by the size of what it parses (`streamFrameMs`): a paragraph paints about 20 times a second
+ * (`STREAM_FRAME_MIN_MS`, three of the frames a window on the host's machine hears text ahead of its batch on), the
+ * first word of a burst at once; a long piece (a code block, a table) waits longer, up to
  * `STREAM_FRAME_MAX_MS`, so its parse stays a small share of the renderer's time. `STREAM_FRAME_MS` is the frame the
  * host sends a stream's batches on.
  */
 export const STREAM_FRAME_MS = LIVE_FRAME_MS
 export const STREAM_FRAME_MAX_MS = 90
 /**
- * The least between two paints: two of the frames the host says text ahead on (`LIVE_AHEAD_MS`). What a paint parses
- * is the piece being written, not the answer (`streamPieces`), and a paragraph is a few hundred characters: painted
- * every 50 ms whatever its size, a word waited three or four frames for nothing. Not every frame: a paint is also a
- * commit, a style pass and a layout, about 1.4 ms on the development build, and on each of a long answer's 1,000
- * frames that was a fifth more main-thread time than the answer took before (`npm run bench:window`), for words
- * 8 ms sooner than every other frame gives.
+ * The least between two paints: three of the frames the host says text ahead on (`LIVE_AHEAD_MS`), about 20 a second.
+ * What a paint parses is the piece being written, not the answer (`streamPieces`), so the parse is cheap; what isn't
+ * is the frame itself. Each paint is a React commit, a style pass, a layout, a paint and a frame the GPU process
+ * composites and presents, and on a scratch desk streaming 50 words a second (2026-12-20) the frames, not the words,
+ * were most of the app's CPU: painting every 32 ms cost about a fifth more of the whole app's CPU than every 48 ms, for
+ * words at most 16 ms sooner. The first word of a burst still paints at once (`StreamFrames`), so a word that arrives
+ * after a pause waits for nothing.
  */
-export const STREAM_FRAME_MIN_MS = 2 * LIVE_AHEAD_MS
+export const STREAM_FRAME_MIN_MS = 3 * LIVE_AHEAD_MS
 /**
- * Characters parsed per millisecond of frame: up to 960 characters paint every 32 ms, 1,500 every 50, 2,700 and more
+ * Characters parsed per millisecond of frame: up to 1,440 characters paint every 48 ms, 1,500 every 50, 2,700 and more
  * every 90. At 1.2 ms a thousand characters that keeps the parse a few hundredths of the renderer's time, and what a
  * paint lays out again grows with the piece too: a paragraph of 1,500 characters painted every 32 ms cost a long
  * answer a quarter more main-thread time than it took drawn every 400 ms (`npm run bench:window`).
