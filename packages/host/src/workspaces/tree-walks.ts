@@ -1,6 +1,6 @@
 import { Worker } from "node:worker_threads"
 import { z } from "zod"
-import { workerLimits } from "../base/worker-stop.js"
+import { workerLimits } from "../base/worker-limits.js"
 
 /** A walk's worker ends after this long with nothing asked; the next walk starts another. */
 const IDLE_MS = 30_000

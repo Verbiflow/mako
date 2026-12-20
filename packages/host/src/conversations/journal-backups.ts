@@ -9,7 +9,7 @@ import { syncArea } from "../base/sync-areas.js"
 import { JournalBackupStateSchema, type JournalBackupState } from "./journal-backup-state.js"
 import { journalSignature } from "./journal-retirements.js"
 import { journalIds } from "./live-journal.js"
-import { workerLimits } from "../base/worker-stop.js"
+import { workerLimits } from "../base/worker-limits.js"
 
 /** A journal last written this long ago is quiet enough to back up: one still being written waits for the next pass. */
 const QUIET_MS = 10 * 60_000

@@ -5,7 +5,7 @@ import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { topic } from "../base/topic.js"
-import { workerLimits } from "../base/worker-stop.js"
+import { workerLimits } from "../base/worker-limits.js"
 
 /** Free space a closed journal holds before it is compacted: at least this, and a quarter of the file. */
 export const RECLAIM_MIN_BYTES = 8 * 1024 * 1024

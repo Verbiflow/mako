@@ -10,7 +10,7 @@ import { publishFile } from "../../../base/published-files.js"
 import { hostLog, hostWarn } from "../../../base/host-log.js"
 import type { StorageCollection } from "../../../contracts/storage.js"
 import type { CollectContext, HarnessStorage } from "../../../usage/index.js"
-import { workerLimits } from "../../../base/worker-stop.js"
+import { workerLimits } from "../../../base/worker-limits.js"
 
 /** One agent's sweep; the largest store seen, 10.6 GB, took 72 s with its VACUUM. */
 const SWEEP_TIMEOUT_MS = 15 * 60_000

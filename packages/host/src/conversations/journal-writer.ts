@@ -2,7 +2,7 @@ import { Worker } from "node:worker_threads"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
 import { hostWarn } from "../base/host-log.js"
-import { workerLimits } from "../base/worker-stop.js"
+import { workerLimits } from "../base/worker-limits.js"
 
 /** One row a streamed flush writes: a block whole (its appends cleared), or what a block grew by, at its place among its appends. */
 export type JournalWriteOp =

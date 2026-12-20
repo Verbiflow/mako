@@ -3,7 +3,7 @@ import { redactSharedText } from "@mako/protocol/shares"
 import { scrubSecrets } from "@mako/sessions/process-log"
 import { z } from "zod"
 import { maskWritten } from "../base/written-mask.js"
-import { workerLimits } from "../base/worker-stop.js"
+import { workerLimits } from "../base/worker-limits.js"
 
 /** Each prompt and each final reply is cut to this, so a long paste can't crowd out the rest. */
 const PART_CHARS = 600

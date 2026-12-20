@@ -2,7 +2,7 @@ import { Worker } from "node:worker_threads"
 import { z } from "zod"
 import type { Options } from "@anthropic-ai/claude-agent-sdk"
 import { claudeTelemetryOptionsCompatible } from "./approval-telemetry-settings.js"
-import { workerLimits } from "../../base/worker-stop.js"
+import { workerLimits } from "../../base/worker-limits.js"
 
 /** A check that takes longer is answered "not compatible", and its worker replaced. */
 const CHECK_MS = 2_000

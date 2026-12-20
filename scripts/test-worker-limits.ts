@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process"
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { z } from "zod"
-import { HOST_NODE_OPTIONS, helperExecArgv } from "@mako/host/base/process-warnings"
+import { helperExecArgv } from "@mako/host/base/helper-options"
+import { HOST_NODE_OPTIONS } from "@mako/host/base/process-warnings"
 import { WORKER_YOUNG_MB } from "@mako/host/base/worker-stop"
 
 /**
@@ -19,7 +20,7 @@ import { WORKER_YOUNG_MB } from "@mako/host/base/worker-stop"
  */
 const probe = `
 import { getHeapSpaceStatistics } from "node:v8"
-import { releaseWorkerYoungGenerations } from "@mako/host/base/worker-stop"
+import { releaseWorkerYoungGenerations } from "@mako/host/base/worker-limits"
 import { StoppableWorker } from "@mako/host/base/worker-stop"
 const newSpace = () => getHeapSpaceStatistics().find((space) => space.space_name === "new_space").space_size / 1048576
 const churn = "let keep = []; for (let i = 0; i < 3e6; i++) { keep.push({ i, s: 'x' + i }); if (keep.length > 3e5) keep = [] }"

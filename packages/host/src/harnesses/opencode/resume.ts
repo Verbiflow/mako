@@ -7,7 +7,7 @@ import type { NativeForkSource } from "../live-driver.js"
 import type { NativeTurnReader } from "../native-turn.js"
 import type { ProviderProcessProbe } from "../../threads/index.js"
 import { openCodeRecordLocator, type OpenCodeOpening, type OpenCodeResumeRecord } from "./resume-store.js"
-import { workerLimits } from "../../base/worker-stop.js"
+import { workerLimits } from "../../base/worker-limits.js"
 
 const recordSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("available"), checkpoint: z.string(), generation: z.literal("v2") }),

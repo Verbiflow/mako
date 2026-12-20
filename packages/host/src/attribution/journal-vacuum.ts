@@ -1,6 +1,6 @@
 import { Worker } from "node:worker_threads"
 import { z } from "zod"
-import { workerLimits } from "../base/worker-stop.js"
+import { workerLimits } from "../base/worker-limits.js"
 
 /** Free pages worth a compaction as the owner opens the journal: at least this many bytes, and this share of the file. */
 const VACUUM_MIN_FREE_BYTES = 256 * 1024 * 1024

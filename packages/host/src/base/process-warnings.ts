@@ -25,18 +25,9 @@ export const HOST_HEAP_GROWTH = "--heap-growing-percent=30"
  * each as the host allocates, and keeps them: a host at rest after a day of 5,336 sessions and 8 Fins at work held
  * 128 MB of young generation with 4 MB in it. A scavenge then comes every 16 MB allocated rather than every 64, each
  * as quick, since what it copies is what's live, not what's allocated. V8 takes the flag over a worker's own
- * `maxYoungGenerationSizeMb`, so the host clears it once its own heap is made (`releaseWorkerYoungGenerations`) and
- * each worker names its size (`workerLimits`).
+ * `maxYoungGenerationSizeMb`, so the host clears it once its heap is made (`worker-limits.ts`).
  */
 export const HOST_YOUNG_GENERATION = "--max-semi-space-size=16"
-
-/** A forked helper's young generation: at V8's the watcher child kept 160 MB (`docs/architecture.md`). */
-export const HELPER_YOUNG_GENERATION = "--max-semi-space-size=2"
-
-/** A helper's options, after the host's under tsx so they win. */
-export function helperExecArgv(entry: string): string[] {
-  return [...(entry.endsWith(".ts") ? process.execArgv : []), HELPER_YOUNG_GENERATION]
-}
 
 /** Node's options for the host process, before its program. */
 export const HOST_NODE_OPTIONS: readonly string[] = [...DISABLED_HOST_WARNINGS.map(({ code }) => `--disable-warning=${code}`), HOST_HEAP_GROWTH, HOST_YOUNG_GENERATION]
