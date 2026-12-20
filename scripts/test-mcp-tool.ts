@@ -16,6 +16,9 @@ import { agentAskLine, personOnlyAsk, type AgentAsk, type AgentAskWant } from "@
 import { askCause, causeWords } from "@mako/host/contracts/ask-causes"
 import { McpProposalSchema } from "@mako/host/contracts/config-kinds"
 import type { McpActResult } from "@mako/host/contracts/mcp-tool"
+import type { McpRegistrySnapshot } from "@mako/host/contracts/mcp-skills-integrations"
+import type { AuthoringChange, AuthoringEntry, AuthoringTarget, AuthoringView } from "@mako/host/contracts/native-authoring"
+import type { NativeAuthoring } from "@mako/host/tools/native-authoring"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
 import { McpList } from "@mako/host/tools/mcp-list"
 import { McpProposals } from "@mako/host/tools/mcp-proposals"
@@ -27,7 +30,9 @@ import { McpTool, ThreadServers } from "@mako/host/tools/mcp-tool"
  * through Mako's endpoint; the project's and the person's are proposals the person approves, unless they let agents
  * add servers; a definition that holds a value is refused with which part; the values a server names are asked of the
  * person on the variables card (`server`), grouped by `secrets:<server>`, kept for that server alone, and never appear
- * in an answer, a note or a proposal. Scratch files, a real HTTP MCP server, stand-ins for the asks and the notes.
+ * in an answer, a note or a proposal. A harness's own local server for every folder moves onto the list only as the
+ * person approves, and its copies come off once its values are given. Scratch files, a real HTTP MCP server, stand-ins
+ * for the asks, the notes and two harnesses' own files.
  */
 const root = await realpath(await mkdtemp(join(tmpdir(), "mako-mcp-tool-")))
 const VALUE = "lin_api_value_for_the_proof"
@@ -59,7 +64,33 @@ const deps: ConfigProposalsDeps = {
   uuid: (name) => createHash("sha256").update(name).digest("hex").slice(0, 32),
   now: () => now,
 }
-const proposals = new McpProposals({ list, store: new ProposalFile(join(root, "proposals", "mcp.json"), McpProposalSchema), proposals: deps })
+// Two harnesses' own files for every folder, which `move` reads and takes a copy out of.
+const own = (id: string, name: string, command: string, args: string[], envNames: string[] = []): AuthoringEntry =>
+  ({ id, sourceId: "user", name, enabled: true, mcp: { transport: "stdio", command, args, envNames, headerNames: [] } })
+const harnessFiles = new Map<string, AuthoringEntry[]>([
+  ["claude", [own("c-budget", "budget", "node", ["budget.js"], ["BUDGET_TOKEN"]), own("c-notes", "notes-cli", "npx", ["notes-mcp", "--api-key", "abc123"]), own("c-clock", "clock", "npx", ["-y", "clock-mcp"])]],
+  ["codex", [own("x-budget", "budget", "node", ["budget.js"], ["BUDGET_TOKEN"])]],
+])
+const harnessView = (provider: string): AuthoringView => ({
+  provider, family: "mcp", label: provider === "claude" ? "Claude Code" : "Codex", form: "mcp", precedence: "", reload: "",
+  operations: { create: { supported: true }, edit: { supported: true }, disable: { supported: true }, remove: { supported: true }, trust: { supported: false, reason: "" } },
+  sources: [{ id: "user", scope: "user", path: join(root, provider, "config"), label: "config", rank: 0, exists: true, writable: { supported: true } }],
+  entries: harnessFiles.get(provider) ?? [],
+})
+const preview = async (_cwd: string, target: AuthoringTarget, change: AuthoringChange) =>
+  ({ target, change, path: "config", scope: "user" as const, summary: "", revision: "now", effect: "edit-file" as const, lines: [], backup: true })
+const authoring: Pick<NativeAuthoring, "catalog" | "view" | "preview" | "apply"> = {
+  catalog: async (cwd) => ({ cwd, views: [...harnessFiles.keys()].map(harnessView) }),
+  view: async (_cwd, target) => harnessView(target.provider),
+  preview,
+  apply: async (cwd, target, change, revision) => {
+    assert.equal(revision, "now", "taken out of the file as it is now")
+    if (change.kind === "remove") harnessFiles.set(target.provider, (harnessFiles.get(target.provider) ?? []).filter((entry) => entry.id !== change.entryId))
+    return { plan: await preview(cwd, target, change), backup: null, view: harnessView(target.provider) }
+  },
+}
+let snapshot: McpRegistrySnapshot = { cwd: root, generatedAt: 0, servers: [], providers: [] }
+const proposals = new McpProposals({ list, store: new ProposalFile(join(root, "proposals", "mcp.json"), McpProposalSchema), proposals: deps, authoring, home: root })
 const cards = new ProposalCards()
 cards.add("mcp", { ready: () => proposals.ready(), view: (proposal) => proposals.view(proposal) })
 let addServers = false
@@ -75,6 +106,9 @@ const tool = new McpTool({
   threads,
   list,
   proposals,
+  discover: async () => snapshot,
+  authoring,
+  home: root,
   addServers: () => addServers,
   removals: new RemovalHold(() => now),
   ask: (conversation: string, want: AgentAskWant, same: (open: AgentAskWant) => boolean) => {
@@ -170,6 +204,45 @@ try {
   assert.equal(outcome(await act("s-1", { action: "remove", name: "notes", clientKey: "r3" })), "done")
   assert.equal(outcome(await act("s-1", { action: "remove", name: "sentry", clientKey: "r4" })), "proposed", "the third removal from the list in ten minutes is held")
   console.log("ok  with agents allowed to add servers, a project's goes on the list at once; edits apply; a run of removals is held")
+
+  // A harness's own local server for every folder: list marks it, and a move is a proposal even with the switch on.
+  snapshot = { ...snapshot, servers: [{ id: "budget", name: "budget", transport: "stdio", command: "node", args: ["budget.js"], envNames: ["BUDGET_TOKEN"], headerNames: [], portable: true, origins: [{ provider: "claude", account: "", scope: "user", provenance: "config" }] }] }
+  const marked = await act("s-1", { action: "list", clientKey: "l2" })
+  assert.ok("servers" in marked && marked.servers.find((server) => server.name === "budget")?.movable === true)
+  assert.equal(outcome(await act("s-1", { action: "move", name: "notes-cli", clientKey: "m0" })), "refused secret", "a command holding a value can't move")
+  assert.equal(outcome(await act("s-1", { action: "move", name: "nowhere", clientKey: "m1" })), "refused missing")
+  const move = await act("s-1", { action: "move", name: "budget", why: "One copy for every Thread.", clientKey: "m2" })
+  assert.ok("outcome" in move && move.outcome === "proposed", "a move waits for the person whatever their switch says")
+  assert.equal(await list.server("budget"), undefined)
+  const moveCard = await cards.read("mcp", move.proposal)
+  assert.deepEqual(moveCard?.secrets, ["BUDGET_TOKEN"])
+  assert.equal(moveCard?.form?.fields.find((field) => field.label === "Moves from")?.after, "Claude Code (config); Codex (config)")
+  // Approved: on the list, run once for every Thread; the harnesses keep their copies until its value is given.
+  assert.equal((await cards.decide("mcp", move.proposal, true))?.status, "approved")
+  const placed = await list.server("budget")
+  assert.ok(placed && list.shares(placed), "on the list, it runs once for every Thread")
+  assert.equal(harnessFiles.get("claude")?.some((entry) => entry.name === "budget"), true, "no harness goes without it before its value is given")
+  assert.match(notes.at(-1)!, /approved your proposal to move the MCP server budget .*needs BUDGET_TOKEN.*keeps its own copy until they're given/)
+  const budgetAsk = asks.at(-1)!.ask
+  assert.ok(budgetAsk.want.kind === "variables" && budgetAsk.want.server === "budget")
+  // One harness's copy changed meanwhile: it stays as it is; the other's comes off once the value is given.
+  harnessFiles.set("codex", [own("x-budget", "budget", "node", ["budget.js", "--verbose"], ["BUDGET_TOKEN"])])
+  await tool.provide("budget", "BUDGET_TOKEN", VALUE)
+  await tool.provided(CONVERSATIONS["s-1"], budgetAsk.want, budgetAsk.id)
+  assert.equal(harnessFiles.get("claude")?.some((entry) => entry.name === "budget"), false, "the copy the card showed came off")
+  assert.equal(harnessFiles.get("codex")?.some((entry) => entry.name === "budget"), true, "a copy changed since stays")
+  assert.deepEqual((await proposals.ready()).proposal(move.proposal)?.moves, [], "nothing more to take off")
+  const relisted = await act("s-1", { action: "list", clientKey: "l3" })
+  assert.ok("servers" in relisted && !relisted.servers.some((server) => server.name === "budget" && server.movable), "once it's on the list it isn't offered again")
+  // One that needs no value comes off as the person approves.
+  const clock = await act("s-1", { action: "move", name: "clock", clientKey: "m3" })
+  assert.ok("outcome" in clock && clock.outcome === "proposed")
+  await cards.decide("mcp", clock.proposal, true)
+  assert.ok(await list.server("clock"))
+  assert.equal(harnessFiles.get("claude")?.some((entry) => entry.name === "clock"), false)
+  assert.match(notes.at(-1)!, /move the MCP server clock .*It's on the list, run once for every Thread, and off Claude Code \(config\)\./)
+  assert.deepEqual((await proposals.ready()).proposal(clock.proposal)?.moves, [], "nothing more to take off once its agent was told")
+  console.log("ok  a harness's own server moves onto the list only as the person approves, and its copies come off once its value is given")
 
   // No value anywhere it shouldn't be: the proposals' file, the notes, the answers.
   const kept = await readFile(join(root, "proposals", "mcp.json"), "utf8")
