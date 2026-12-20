@@ -2,6 +2,7 @@ import type { Entry } from "@mako/sessions/entries"
 import type { LiveSnapshot } from "./live-conversations.js"
 import type { LiveHistoryCursor, PromptPlace } from "./live-history.js"
 import { boundedJson } from "./history-pages.js"
+import { goalContinuePrompt, goalStartPrompt } from "./live-goals.js"
 import { nativePromptRequestIds } from "./native-prompt-identity.js"
 import { savedResumeAccount } from "./resume-account.js"
 import { opensContinuation, savedContinuation } from "./turn-continuation.js"
@@ -11,11 +12,12 @@ import { opensContinuation, savedContinuation } from "./turn-continuation.js"
  * of the history it has loaded (`docs/transcript.md`, "The prompt index"). The turn navigator draws a tick for each,
  * so the whole conversation reads as a shape, and a tick for a prompt on a page not yet loaded reads back to `from`.
  *
- * An entry carries the head of its words (`PROMPT_HEAD` characters), enough for the flyout's first lines and for the
- * window to tell the person's words from an agent's or Mako's, as it tells a loaded prompt's. The whole is read on
- * demand (`kind: "prompt"`), for Copy.
+ * An entry carries the head of its words (`PROMPT_HEAD` characters): more than a label holds (`PROMPT_LABEL_CHARS`, 512,
+ * once its spaces are folded), so a tick reads the same before its page loads and after, and enough for the window to
+ * tell the person's words from an agent's or Mako's by their opening, as it tells a loaded prompt's. Mako's goal prompts
+ * are told by their whole words, so the host says so (`goal`). The whole is read on demand (`kind: "prompt"`), for Copy.
  */
-export const PROMPT_HEAD = 280
+export const PROMPT_HEAD = 640
 
 export interface PromptIndexEntry {
   /** The id the window draws its turn under, as the projection names it (`acp-request-…`, `acp-user-…`, `native-user-…`). */
@@ -31,6 +33,8 @@ export interface PromptIndexEntry {
   length: number
   /** The names of the files sent with it. */
   attachments?: string[]
+  /** Its words are Mako's goal prompt, setting or continuing the conversation's goal: Mako's, unless the person sent them. */
+  goal?: true
   /** The cursor a window reads back to (`LiveHistoryRead` snapshot `from`, or earlier pages) to hold this prompt. */
   from: LiveHistoryCursor
 }
@@ -66,6 +70,14 @@ function attachmentNames(entry: Extract<Entry, { type: "user" }>): string[] | un
   return names?.length ? names : undefined
 }
 
+/** Whether `text` is Mako's prompt setting or continuing a goal, word for word (as `savedMakoPrompt` reads it). */
+export function goalPrompt(text: string): boolean {
+  const objective = /\n<objective>\n([\s\S]*?)\n<\/objective>\n/.exec(text)?.[1]
+  if (objective === undefined) return false
+  const words = text.trim()
+  return words === goalStartPrompt(objective) || words === goalContinuePrompt(objective)
+}
+
 /** One prompt's entry in the index. */
 export function promptEntry(entry: Extract<Entry, { type: "user" }>, key: string, place: PromptPlace, from: LiveHistoryCursor, requestId?: string): PromptIndexEntry {
   const attachments = attachmentNames(entry)
@@ -76,6 +88,7 @@ export function promptEntry(entry: Extract<Entry, { type: "user" }>, key: string
     text: entry.text.length > PROMPT_HEAD ? entry.text.slice(0, PROMPT_HEAD) : entry.text,
     length: entry.text.length,
     ...attachments && { attachments: attachments.map((name) => name.slice(0, 256)) },
+    ...goalPrompt(entry.text) && { goal: true as const },
   })
 }
 
