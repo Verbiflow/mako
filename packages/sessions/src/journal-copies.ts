@@ -61,7 +61,7 @@ function entryOf(text: string): Entry {
 }
 
 /** A journal-backed Session's copy source: the Session it names, its entries a slice at a time, and what closes it. */
-export interface JournalCopySource {
+interface JournalCopySource {
   ref: ThreadRef
   view: { total: number; translator: string; json(start: number, end: number): Promise<Uint8Array[]> }
   release: () => void

@@ -68,7 +68,7 @@ export interface CursorSdkImport {
  * expired it after the process running it died (`force_send`), or it failed
  * with the SDK's error message.
  */
-export type CursorSdkRunEnd =
+type CursorSdkRunEnd =
   | { kind: "cancelled" }
   | { kind: "expired" }
   | { kind: "failed"; error?: string }

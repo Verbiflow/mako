@@ -86,7 +86,7 @@ import { isStringValue, objectValue, stringValue, type JsonObject, type JsonValu
  */
 
 /** Tokens one model call spent, and the context it filled. */
-export interface CodexCallUsage extends HarnessTokens {
+interface CodexCallUsage extends HarnessTokens {
   context: number
 }
 
@@ -127,7 +127,7 @@ export type CodexRead =
  * start: at `mark`, among the calls placed there in the order they
  * started (`started`, epoch milliseconds), as the app-server drew them.
  */
-export interface CodexPlace {
+interface CodexPlace {
   mark: string
   started: number
 }
@@ -140,7 +140,7 @@ interface RolloutBase {
 }
 
 /** A record as the decoder reads it, before its meaning; `parseCodexRecord`. */
-export type CodexRolloutEvent = RolloutBase & (
+type CodexRolloutEvent = RolloutBase & (
   | { kind: "session_meta"; id: string; cwd?: string; startedAt?: string; threadSource?: string; forkedFrom?: string; nativeAgent?: NativeAgentOrigin }
   | { kind: "turn_context"; model?: string; cwd?: string; settings: SessionSettings }
   | { kind: "user_message_event"; text: string }
@@ -815,7 +815,7 @@ export const CodexCarrySchema = z.lazy(() => z.object({
   reviewEcho: z.string().optional(),
   reviewing: z.boolean().optional(),
 }))
-export type CodexCarry = z.infer<typeof CodexCarrySchema>
+type CodexCarry = z.infer<typeof CodexCarrySchema>
 
 export class CodexRecords {
   /** Every call drawn, by id, for the typed item that may follow it. */

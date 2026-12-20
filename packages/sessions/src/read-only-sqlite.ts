@@ -35,7 +35,7 @@ export interface ReadOnlyOpenOptions {
   timeout?: number
 }
 
-export interface OpenedReadOnly {
+interface OpenedReadOnly {
   database: DatabaseSync
   access: ReadOnlyAccess
   /** `readOnlyVersion` when it opened; a different one means a snapshot is stale. */

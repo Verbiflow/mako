@@ -1,7 +1,7 @@
 import type { RecordsLink } from "./record-sync.js"
 
 /** How long a call waits for the host to answer a link it asked to renew; past it the call goes with what it holds. */
-export const LINK_RENEWED_WITHIN_MS = 10_000
+const LINK_RENEWED_WITHIN_MS = 10_000
 
 /**
  * A records link as the catalog's process holds it, renewed in place. Its token is the host's, which only the host

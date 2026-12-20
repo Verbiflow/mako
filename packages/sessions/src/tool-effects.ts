@@ -19,7 +19,7 @@ import { z } from "zod"
  */
 
 /** The most text one effect carries in a field; a longer one is left out, never cut. */
-export const MAX_EFFECT_TEXT = 2_000_000
+const MAX_EFFECT_TEXT = 2_000_000
 /** A unified diff of one file, as `diff -u` writes it, without the `---`/`+++` header. */
 const Patch = z.string().max(MAX_EFFECT_TEXT)
 const AbsolutePath = z.string().min(1).regex(/^(?:\/|[A-Za-z]:[\\/]|\\\\)/)

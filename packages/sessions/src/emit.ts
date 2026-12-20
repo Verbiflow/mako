@@ -33,7 +33,7 @@ export interface EmitResult {
   path: string
 }
 
-export interface EmitOptions {
+interface EmitOptions {
   cwd?: string
   home?: string
   /** The provider's own root when an account moves it (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). */
@@ -488,7 +488,7 @@ export async function emitDevinSession(
   return { sessionId, path: `${path}#${sessionId}` }
 }
 
-export interface OpenCodeImport {
+interface OpenCodeImport {
   sessionId: string
   /** The working directory the session belongs to. */
   directory: string

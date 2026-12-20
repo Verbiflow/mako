@@ -28,7 +28,7 @@ export interface HostTransport {
 export type HostAnswer = z.infer<ReturnType<typeof z.json>> | undefined
 
 /** A host event as the client reads it: its type, and the rest of it unread until a reader parses it. */
-export const HostEventSchema = z.looseObject({ type: z.string() })
+const HostEventSchema = z.looseObject({ type: z.string() })
 export type HostEvent = z.infer<typeof HostEventSchema>
 
 /**

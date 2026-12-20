@@ -244,8 +244,8 @@ const CHILDREN_LINKED = "children linked"
 
 const UnitRoleSchema = z.enum(["file", "row", "schema", "lines"])
 const VersionKindSchema = z.enum(["append", "replace", "delete"])
-export type UnitRole = z.infer<typeof UnitRoleSchema>
-export type VersionKind = z.infer<typeof VersionKindSchema>
+type UnitRole = z.infer<typeof UnitRoleSchema>
+type VersionKind = z.infer<typeof VersionKindSchema>
 
 export interface CaptureInput {
   harness: string
@@ -288,7 +288,7 @@ export interface CaptureInput {
 }
 
 /** A file as `statRecord` saw it. */
-export type FileSeen = { identity: string; mtimeMs: number; bytes: number }
+type FileSeen = { identity: string; mtimeMs: number; bytes: number }
 
 /**
  * What a file's own writer knows of a rewrite of it: the file as it found it and as it left it, and which bytes it
@@ -331,7 +331,7 @@ export interface CaptureReport {
 }
 
 /** What `importSession` took: versions added, versions it already held, and the chunks it stored. */
-export interface ImportReport {
+interface ImportReport {
   versions: number
   held: number
   chunks: number
@@ -394,7 +394,7 @@ export interface RestoreInput {
   files?: (target: string) => boolean
 }
 
-export type RestoreActionKind = "skip" | "write" | "append" | "write-plain" | "delete"
+type RestoreActionKind = "skip" | "write" | "append" | "write-plain" | "delete"
 
 /** What a restore does to a file, or to a session's lines in a shared file. */
 export interface RestoreAction {
@@ -447,7 +447,7 @@ export interface RestoreReport {
 }
 
 /** What a restore wrote as a fork: enough for the caller to log it (`fork` in Mako's log) and bind it. */
-export interface RestoreFork {
+interface RestoreFork {
   /** The fork's native id: the same for the same arriving version and destination, so a second restore finds it. */
   nativeId: string
   /** Each unit the destination went on from, with the bytes from its start it shares with the arriving version, cut back to a line's end in a transcript (0 for a row). */
@@ -468,7 +468,7 @@ const SessionSummarySchema = z.lazy(() => z.object({ harness: z.string(), native
 export type SessionSummary = z.infer<typeof SessionSummarySchema>
 const SessionAtSchema = z.object({ harness: z.string(), nativeId: z.string() })
 const RecordedPathSchema = SessionAtSchema.extend({ path: z.string(), capturedAt: z.number().nullable() })
-export type RecordedPath = Omit<z.infer<typeof RecordedPathSchema>, "path">
+type RecordedPath = Omit<z.infer<typeof RecordedPathSchema>, "path">
 
 /**
  * Each path a capture named, with its session and when that session was last
@@ -621,17 +621,17 @@ const WriterVersionSchema = z.lazy(() => z.object({ kind: VersionKindSchema, at:
 const UnitSummarySchema = z.lazy(() => z.object({
   id: z.number(), key: z.string(), role: UnitRoleSchema, path: z.string().nullable(), versions: z.number(), size: z.number(), kind: VersionKindSchema,
 }))
-export type UnitSummary = z.infer<typeof UnitSummarySchema>
+type UnitSummary = z.infer<typeof UnitSummarySchema>
 
 const CaptureSummarySchema = z.lazy(() => z.object({
   harness: z.string(), nativeId: z.string(), at: z.number(), versions: z.number(), newBytes: z.number(), storedBytes: z.number(), ms: z.number(),
   waitedMs: z.number(), reads: z.number(), longestReadMs: z.number(), rowsRead: z.number(), rowsMatched: z.number(),
 }))
-export type CaptureSummary = z.infer<typeof CaptureSummarySchema>
+type CaptureSummary = z.infer<typeof CaptureSummarySchema>
 
 const SchemaSnapshotSchema = z.lazy(() => z.object({ statements: z.array(z.string()), userVersion: z.number() }))
 /** A database's schema as one unit holds it. */
-export type SchemaSnapshot = z.infer<typeof SchemaSnapshotSchema>
+type SchemaSnapshot = z.infer<typeof SchemaSnapshotSchema>
 
 /** Where a session's records were when it was last captured: the machine's home, each root's folder, and the columns of each database that name a path in a root. */
 const SessionLayoutSchema = z.lazy(() => z.object({
@@ -705,7 +705,7 @@ const SchemaObjectSchema = z.lazy(() => z.object({ name: z.string(), sql: z.stri
  * (`CREATE <kind> <name>`, no `IF NOT EXISTS`, no schema qualifier), so the name is the token after the kind,
  * in any of SQLite's quotings. Undefined for a statement of another shape.
  */
-export function schemaObjectName(statement: string): string | undefined {
+function schemaObjectName(statement: string): string | undefined {
   const kind = /^CREATE (?:UNIQUE INDEX|VIRTUAL TABLE|TABLE|INDEX|VIEW|TRIGGER) /.exec(statement)
   if (!kind) return undefined
   const rest = statement.slice(kind[0].length)
@@ -806,7 +806,7 @@ const SeqSchema = z.lazy(() => z.object({ seq: z.number() }))
 const BigIntSchema = z.bigint()
 const ForkSeedSchema = z.lazy(() => z.object({ key: z.string(), kind: VersionKindSchema, size: z.number(), digest: Blob.nullable() }))
 
-export interface StoreStats {
+interface StoreStats {
   sessions: number
   units: number
   versions: number
@@ -816,7 +816,7 @@ export interface StoreStats {
   stored: number
 }
 
-export interface VersionSummary {
+interface VersionSummary {
   seq: number
   kind: VersionKind
   at: number
@@ -1029,7 +1029,7 @@ interface CaptureIntent {
  * written in the open transaction; `stamped`, the last transaction holding
  * the stamp, not yet committed; `committed`, the capture done.
  */
-export type CaptureStep = "written" | "synced" | "sliced" | "versioned" | "stamped" | "committed"
+type CaptureStep = "written" | "synced" | "sliced" | "versioned" | "stamped" | "committed"
 
 export interface RecordStoreOptions {
   /** How this build stamps a format it raises (`storeWriter`). */

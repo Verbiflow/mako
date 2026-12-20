@@ -17,29 +17,29 @@ export interface CursorRoot {
   cwd?: string
 }
 
-export interface ParsedRoot extends CursorRoot {
+interface ParsedRoot extends CursorRoot {
   /** Blob ids of the archived windows, oldest first. */
   windows: string[]
 }
 
-export interface CursorTextPart {
+interface CursorTextPart {
   type: "text"
   text: string
 }
 
-export interface CursorReasoningPart {
+interface CursorReasoningPart {
   type: "reasoning"
   text: string
 }
 
-export interface CursorToolCallPart {
+interface CursorToolCallPart {
   type: "tool-call"
   toolName: string
   args?: JsonValue
   toolCallId?: string
 }
 
-export interface CursorToolResultPart {
+interface CursorToolResultPart {
   type: "tool-result"
   toolCallId: string
   result?: JsonValue
@@ -47,27 +47,27 @@ export interface CursorToolResultPart {
 }
 
 /** A record history can't draw, kept for the thread to name. */
-export interface CursorUnread {
+interface CursorUnread {
   kind: string
   reason: UnreadRecord["reason"]
   record: JsonValue
 }
 
-export interface CursorOtherPart {
+interface CursorOtherPart {
   type: "other"
   unread?: CursorUnread
 }
 
-export type CursorAssistantPart =
+type CursorAssistantPart =
   | CursorTextPart
   | CursorReasoningPart
   | CursorToolCallPart
   | CursorOtherPart
   | { type: "attachment"; value: AttachmentContent }
-export type CursorToolPart = CursorToolResultPart | CursorOtherPart
+type CursorToolPart = CursorToolResultPart | CursorOtherPart
 export type CursorTextContent = string | CursorTextPart[]
 
-export interface CursorUserMessage {
+interface CursorUserMessage {
   role: "user"
   attachments: AttachmentContent[]
   content: CursorTextContent
@@ -77,24 +77,24 @@ export interface CursorUserMessage {
   summary: boolean
 }
 
-export interface CursorAssistantMessage {
+interface CursorAssistantMessage {
   role: "assistant"
   content: CursorAssistantPart[]
   model?: string
 }
 
-export interface CursorToolMessage {
+interface CursorToolMessage {
   role: "tool"
   content: CursorToolPart[]
   isError: boolean
 }
 
-export interface CursorOtherMessage {
+interface CursorOtherMessage {
   role: "other"
   unread?: CursorUnread
 }
 
-export type CursorMessage =
+type CursorMessage =
   | CursorUserMessage
   | CursorAssistantMessage
   | CursorToolMessage
@@ -102,7 +102,7 @@ export type CursorMessage =
 
 export type SqliteStatementResult = ReturnType<StatementSync["get"]>
 
-export interface BlobDataRow {
+interface BlobDataRow {
   data: NodeJS.NonSharedUint8Array
 }
 

@@ -56,7 +56,7 @@ export async function noteCarriedFolders(records: string, harness: string, nativ
 }
 
 /** What capture takes from a noted folder. A private restore supplies its placement alone. */
-export interface CarriedFolder {
+interface CarriedFolder {
   /** The folder's parent: the root its files are keyed under. */
   root: string
   /** A private restore retains the original unit names across homes. */

@@ -37,7 +37,7 @@ export const AsideJobSchema = z.lazy(() => z.object({
 }))
 export type AsideJob = z.infer<typeof AsideJobSchema>
 
-export const AsideReplySchema = z.lazy(() => z.discriminatedUnion("ok", [
+const AsideReplySchema = z.lazy(() => z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true), entries: z.number(), decodeMs: z.number() }),
   z.object({ ok: z.literal(false), error: z.string() }),
 ]))

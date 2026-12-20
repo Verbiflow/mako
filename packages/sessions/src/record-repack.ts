@@ -102,7 +102,7 @@ const BATCH_BYTES = 256 * 1024 * 1024
 /** Chunks moved in one turn of the switch. */
 const SWITCH_ROWS = 2048
 
-export type RepackStep = "dropping" | "dropped" | "copied" | "placed" | "switched" | "trimming"
+type RepackStep = "dropping" | "dropped" | "copied" | "placed" | "switched" | "trimming"
 
 export interface RepackOptions {
   /** A session is grouped once no version of it is newer than this. */
@@ -132,7 +132,7 @@ export interface RepackOptions {
 export const LAYOUT_EVERY_MS = 6 * 60 * 60_000
 
 /** What the drop found no version naming, and what it did with it. */
-export interface OrphanCounts {
+interface OrphanCounts {
   /** Whether it read every version this repack: a sweep, or forgotten or abandoned chunks to find. */
   scanned: boolean
   /** Whether it looked at every chunk (a sweep), not only the candidates. */
@@ -195,7 +195,7 @@ interface Layout {
   runs: number
 }
 
-export interface RepackParts {
+interface RepackParts {
   folder: string
   packs: Packs
   /** The store's turn: no capture's transaction is open on its connection while it's held. */

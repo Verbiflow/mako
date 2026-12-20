@@ -52,12 +52,12 @@ export type OrphanVerdict =
 export const DROPPED_VERDICTS: ReadonlySet<OrphanVerdict> = new Set(["forgotten", "abandoned", "unnamed"])
 
 /** A chunk's verdict, and why, in words for the readout. */
-export interface OrphanJudgement {
+interface OrphanJudgement {
   verdict: OrphanVerdict
   reason: string
 }
 
-export interface OrphanChunk extends OrphanJudgement {
+interface OrphanChunk extends OrphanJudgement {
   hash: Buffer
   pack: number
   offset: number
@@ -210,7 +210,7 @@ export function pendingTrim(folder: string): TrimRecord | null {
  * entries dropped at its end. Captures append only to the newest pack, so
  * that's the only tail compaction never reaches.
  */
-export interface PackTail {
+interface PackTail {
   pack: number
   size: number
   /** Where its last indexed entry ends: what it's trimmed to. */
@@ -240,7 +240,7 @@ export function trimBlocker(standings: ReadonlyMap<number, { row: IntentRow; sta
   return null
 }
 
-export interface PackSpace {
+interface PackSpace {
   pack: number
   bytes: number
   /** Bytes of the entries the index names. */
@@ -248,7 +248,7 @@ export interface PackSpace {
 }
 
 /** Each pack's size against what the index names in it: the rest is dropped entries awaiting compaction and tails a write cut short left. */
-export function packSpace(db: DatabaseSync, folder: string): PackSpace[] {
+function packSpace(db: DatabaseSync, folder: string): PackSpace[] {
   const live = new Map(z.object({ pack: z.number(), live: z.number() }).array().parse(db.prepare(`SELECT pack, sum(stored) + count(*) * ${ENTRY_HEADER_BYTES} AS live FROM chunks GROUP BY pack`).all()).map((row) => [row.pack, row.live]))
   return packFiles(folder).map((file) => ({ ...file, live: live.get(file.pack) ?? 0 }))
 }

@@ -196,7 +196,7 @@ export interface CursorSdkRunEvent {
 }
 
 /** The results a run's checkpoint kept for `callIds`, asked once, when the run ends with calls still open. */
-export type CursorSettled = (callIds: ReadonlySet<string>) => ReadonlyMap<string, CursorToolResult>
+type CursorSettled = (callIds: ReadonlySet<string>) => ReadonlyMap<string, CursorToolResult>
 
 /** A run message's native identity, the same live and saved: its run, and its place among what the run streamed. */
 export function cursorSdkMessageRecord(message: CursorSdkMessage, index: number): string {
@@ -252,7 +252,7 @@ export function cursorRunEntries(
 }
 
 /** Where a run's events are kept, and who hears each saved item's rows there. */
-export type CursorRunSource = { file: string; recorded: (item: DecodedEntry | DecodedBlock, record: RecordRef | undefined) => void }
+type CursorRunSource = { file: string; recorded: (item: DecodedEntry | DecodedBlock, record: RecordRef | undefined) => void }
 
 /** `cursorRunEntries` as `Steps`, an event at a time: a Fin's run is one exchange of thousands of events, replayed at each checkpoint. */
 export function* cursorRunEntrySteps(

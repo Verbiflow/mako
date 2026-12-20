@@ -252,7 +252,7 @@ export type PendingRequest =
   | ColdRecordsPending
   | AckPending
 
-export type ParsedDaemonResponse =
+type ParsedDaemonResponse =
   | { kind: "ping"; pending: PingPending; result: DaemonStats }
   | { kind: "list"; pending: ListPending; result: ThreadRef[] }
   | { kind: "open"; pending: OpenPending; result: Thread | null }

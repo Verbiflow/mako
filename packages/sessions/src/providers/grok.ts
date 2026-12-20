@@ -864,7 +864,7 @@ function cancelledBy(trigger: string | undefined): string | undefined {
   }
 }
 
-export function grokTurnEnd(stopReason: string | undefined, result: string | undefined, meta?: JsonObject): TranscriptEvent | undefined {
+function grokTurnEnd(stopReason: string | undefined, result: string | undefined, meta?: JsonObject): TranscriptEvent | undefined {
   const cause = grokTurnCause(meta)
   if (cause !== undefined) return cause ?? undefined
   switch (stopReason) {

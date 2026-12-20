@@ -4,11 +4,11 @@ import { mediaDetails } from "./turn-media.js"
 import { isJsonObject, isStringValue, type JsonValue } from "./json-value.js"
 
 /** ACP's `locations`: the files a tool call works on. */
-export const AcpLocationsSchema = z.lazy(() => z.array(z.object({ path: z.string(), line: z.number().nullish() })))
-export type AcpLocation = z.infer<typeof AcpLocationsSchema>[number]
+const AcpLocationsSchema = z.lazy(() => z.array(z.object({ path: z.string(), line: z.number().nullish() })))
+type AcpLocation = z.infer<typeof AcpLocationsSchema>[number]
 
 /** The files a tool call works on, as links after its content. */
-export function acpLocationDetails(locations: readonly AcpLocation[] | null | undefined): ToolDetail[] {
+function acpLocationDetails(locations: readonly AcpLocation[] | null | undefined): ToolDetail[] {
   return (locations ?? []).map((location) => ({
     type: "location",
     path: location.path,
@@ -52,15 +52,15 @@ export const AcpContentBlockSchema = z.lazy(() => z.discriminatedUnion("type", [
   z.object({ type: z.literal("resource_link"), uri: z.string(), name: z.string(), title: z.string().nullish(), mimeType: z.string().nullish() }),
   z.object({ type: z.literal("resource"), resource: ResourceSchema }),
 ]))
-export type AcpContentBlock = z.infer<typeof AcpContentBlockSchema>
+type AcpContentBlock = z.infer<typeof AcpContentBlockSchema>
 
 /** One part of a tool call's `content`. */
-export const AcpToolContentSchema = z.lazy(() => z.discriminatedUnion("type", [
+const AcpToolContentSchema = z.lazy(() => z.discriminatedUnion("type", [
   z.object({ type: z.literal("content"), content: AcpContentBlockSchema }),
   z.object({ type: z.literal("diff"), path: z.string(), oldText: z.string().nullish(), newText: z.string() }),
   z.object({ type: z.literal("terminal"), terminalId: z.string() }),
 ]))
-export type AcpToolContent = z.infer<typeof AcpToolContentSchema>
+type AcpToolContent = z.infer<typeof AcpToolContentSchema>
 
 /** A `tool_call` or `tool_call_update` as ACP carries it, live or in a store that kept the wire. */
 export const AcpToolUpdateSchema = z.lazy(() => z.object({

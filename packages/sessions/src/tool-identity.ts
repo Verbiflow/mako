@@ -37,10 +37,10 @@ export const TOOL_KINDS = [
 export type ToolKind = (typeof TOOL_KINDS)[number]
 
 /** Which count a call adds to a turn's folded summary. */
-export type ToolWork = "change" | "command" | "read" | "search" | "skill" | "agent" | "plan" | "other"
+type ToolWork = "change" | "command" | "read" | "search" | "skill" | "agent" | "plan" | "other"
 
 /** What the activity line says the agent is doing while the call runs. */
-export type ToolActivity = "editing" | "searching" | "executing"
+type ToolActivity = "editing" | "searching" | "executing"
 
 interface KindInfo {
   label: string
@@ -311,7 +311,7 @@ export function bareCommand(command: string): string {
 }
 
 /** `run_terminal_command` → "Run terminal command", `askQuestion` → "Ask question". */
-export function humanToolName(name: string): string {
+function humanToolName(name: string): string {
   const words = name
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .replace(/[_\-.]+/g, " ")

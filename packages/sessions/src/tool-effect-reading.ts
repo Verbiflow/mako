@@ -25,7 +25,7 @@ import { isJsonObject, isStringValue, numberValue } from "./json-value.js"
  */
 
 /** The most text one effect carries from a call; a longer content, patch or edit is left out of the effect, never cut. */
-export const REPORTED_TEXT_LIMIT = 256 * 1024
+const REPORTED_TEXT_LIMIT = 256 * 1024
 const MAX_NAMED = 256
 const MAX_COMMAND = 64_000
 const MAX_EDITS = 256
@@ -43,7 +43,7 @@ type JsonFields = { [key: string]: JsonValue }
 export const ReportedJson = z.custom<JsonValue>((value) => value !== undefined)
 
 /** A file a call's content showed before and after, as ACP's `diff` content gives it. */
-export interface ReportedDiff {
+interface ReportedDiff {
   path: string
   /** `null` for a file the call created. */
   oldText: string | null

@@ -233,7 +233,7 @@ function uniqueName(name: string): string {
 }
 
 /** One file of a log: the current one, or a rotation, with when its last line was written at the latest. */
-export interface LogSegment {
+interface LogSegment {
   file: string
   /** When it was rotated, so no line in it is later; absent for the current file. */
   endsAt?: number

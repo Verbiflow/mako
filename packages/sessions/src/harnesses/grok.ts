@@ -366,7 +366,7 @@ export function grokSubagentTurn(finished: z.infer<typeof GrokSubagentFinished>,
  * Grok's turn, and a steer is what the person typed. Grok marks the chunk
  * itself (xai-grok-shell `session/storage`).
  */
-export function grokReplayedUser(update: AcpUserChunk): LiveUpdate | null | undefined {
+function grokReplayedUser(update: AcpUserChunk): LiveUpdate | null | undefined {
   const meta = GrokUserMeta.parse(update._meta)
   const text = update.content.type === "text" ? update.content.text : ""
   if (meta?.hostTurn)
@@ -501,7 +501,7 @@ export function grokUpdateReading(kind: string): GrokUpdateReading | undefined {
  * diff without Grok's words for it. A command's own output is already its
  * `content`, so the `Bash` result reads as before.
  */
-export const GROK_TOOL_READING: AcpToolReading = { output: grokToolOutput }
+const GROK_TOOL_READING: AcpToolReading = { output: grokToolOutput }
 
 const RawOutputKind = z.lazy(() => z.object({ type: z.string() }))
 const GrepOutput = z.lazy(() => z.object({ stdout: z.array(z.number().int().min(0).max(255)) }))
