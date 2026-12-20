@@ -304,6 +304,8 @@ function stepTimer() {
  */
 /** Parts of the core built further down `openCore`; reached before then only through `?.`, by a caller that came early. */
 interface LateParts {
+  /** The build lane (`BuildLane`), which opens with capacity after the harnesses: until then a build goes as it always did. */
+  builds?: BuildGate
   conversations?: Conversations
   /** Every Thread at any age, which every search surface asks (`ThreadIndex`). */
   threadIndex?: ThreadIndex
@@ -444,11 +446,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     trusted: async (folder, harness) => projectTrustIn?.trusted(folder, harness),
     keep: (folder, harness) => projectTrustIn?.keep(folder, harness),
   }
-  // The build lane opens with capacity, after the harnesses: until then a build goes as it always did.
-  let buildLaneOpen: BuildGate | undefined
+  const late: LateParts = {}
   const buildGate: BuildGate = {
-    enter: async (conversation, command, budgetMs, signal) => buildLaneOpen?.enter(conversation, command, budgetMs, signal) ?? { kind: "room", waitedMs: 0 },
-    ended: (conversation, command) => buildLaneOpen?.ended(conversation, command),
+    enter: async (conversation, command, budgetMs, signal) => late.builds?.enter(conversation, command, budgetMs, signal) ?? { kind: "room", waitedMs: 0 },
+    ended: (conversation, command) => late.builds?.ended(conversation, command),
   }
   const providerHost = createHarnessHost({
     dataRoot: environment.dataRoot,
@@ -470,7 +471,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const unknown = new NativeUnknown(logsRoot(environment.dataRoot))
   const mismatches = new StreamMismatches(logsRoot(environment.dataRoot), streams)
   const toolRefusals = new ToolRefusals(logsRoot(environment.dataRoot))
-  const late: LateParts = {}
   let conversationsOpen!: (conversations: Conversations) => void
   const conversationsOpened = new Promise<Conversations>((resolve) => { conversationsOpen = resolve })
   /**
@@ -1741,7 +1741,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     others: () => buildSlots.reading().holders.length,
     waits: (conversationId, wait) => emit({ type: "build-wait", conversationId, wait: wait ?? null }),
   })
-  buildLaneOpen = buildLane
+  late.builds = buildLane
   // A build call's end as its stream shows it frees its slot, for a harness whose hooks don't say after a call (Codex).
   // One started in the background holds its memory on, which the next look at free memory reads.
   const unfollowBuilds = liveToolEffects.subscribe(({ conversation, call }) => {
