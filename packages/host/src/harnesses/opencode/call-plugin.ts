@@ -11,32 +11,10 @@ export const RECORD_BYTES = 8_000_000
 export const OPENCODE_CALL_PLUGIN_ID = "mako-calls"
 
 /**
- * Mako's OpenCode plugin. For native calls, each tool call is posted to the
- * conversation server's gate (`/calls/pre`, `/calls/post`) in Claude Code's
- * hook shape. A deny is thrown, which the model reads as the call's error
- * result, and the call never runs, before OpenCode asks anyone; a note is
- * appended to the result. Proven on 2.2.3 and 2.1.4 against a scripted
- * model (2026-11-03). A gate that doesn't answer leaves the call as it was.
- *
- * For what the model saw, it records each request OpenCode prepares for its model: the `context` session hook a turn's
- * request passes through, and `compaction`'s (2.4.4 on). One line per request, in a private folder on this computer
- * (`requests`): the system blocks and tool list when they change, the model and agent, its token limit, how many
- * messages it carried, the words after the last answer, and the cuts OpenCode marked in a tool's output since. A
- * session's file stops at RECORD_BYTES. A build without session hooks records nothing, and its calls are gated as before.
+ * The plugins' recorder of what the model saw: `record(folder, kind, request)` appends one line for a request to its
+ * session's file in `folder`, as `PLUGIN_SOURCE` describes. Shared with the pool's plugin (`pool-plugin.ts`).
  */
-const PLUGIN_SOURCE = `import { appendFile, mkdir } from "node:fs/promises"
-import { join } from "node:path"
-
-const post = async (url, token, body) => {
-  try {
-    const response = await fetch(url, { method: "POST", headers: { authorization: \`Bearer \${token}\`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(8000) })
-    return response.ok ? await response.json() : {}
-  } catch {
-    return {}
-  }
-}
-
-const RECORD_BYTES = ${RECORD_BYTES}
+export const OPENCODE_REQUEST_RECORDER = `const RECORD_BYTES = ${RECORD_BYTES}
 const CUT = /\\[[^\\]]{0,200}\\bcut\\b[^\\]]{0,200}full output (?:saved to|could not be saved)[^\\]]{0,400}\\]/g
 const sessions = new Map()
 const textOf = (content) => typeof content === "string" ? content
@@ -65,7 +43,35 @@ const record = (folder, kind, request) => {
   if (session.bytes >= RECORD_BYTES) text += JSON.stringify({ at: Date.now(), kind: "stopped" }) + "\\n"
   session.writing = session.writing.then(() => appendFile(join(folder, id + ".jsonl"), text, { mode: 0o600 })).catch(() => {})
 }
+`
 
+/**
+ * Mako's OpenCode plugin. For native calls, each tool call is posted to the
+ * conversation server's gate (`/calls/pre`, `/calls/post`) in Claude Code's
+ * hook shape. A deny is thrown, which the model reads as the call's error
+ * result, and the call never runs, before OpenCode asks anyone; a note is
+ * appended to the result. Proven on 2.2.3 and 2.1.4 against a scripted
+ * model (2026-11-03). A gate that doesn't answer leaves the call as it was.
+ *
+ * For what the model saw, it records each request OpenCode prepares for its model: the `context` session hook a turn's
+ * request passes through, and `compaction`'s (2.4.4 on). One line per request, in a private folder on this computer
+ * (`requests`): the system blocks and tool list when they change, the model and agent, its token limit, how many
+ * messages it carried, the words after the last answer, and the cuts OpenCode marked in a tool's output since. A
+ * session's file stops at RECORD_BYTES. A build without session hooks records nothing, and its calls are gated as before.
+ */
+const PLUGIN_SOURCE = `import { appendFile, mkdir } from "node:fs/promises"
+import { join } from "node:path"
+
+const post = async (url, token, body) => {
+  try {
+    const response = await fetch(url, { method: "POST", headers: { authorization: \`Bearer \${token}\`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(8000) })
+    return response.ok ? await response.json() : {}
+  } catch {
+    return {}
+  }
+}
+
+${OPENCODE_REQUEST_RECORDER}
 export default {
   id: "${OPENCODE_CALL_PLUGIN_ID}",
   async setup(context) {
