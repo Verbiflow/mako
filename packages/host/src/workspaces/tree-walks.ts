@@ -17,6 +17,25 @@ const CheckoutWalkSchema = z.lazy(() => z.object({
 }))
 
 const AllocatedSchema = z.lazy(() => z.number())
+const FolderFactsSchema = z.lazy(() => z.array(z.object({
+  real: z.string().nullable(),
+  keep: z.boolean(),
+  parts: z.array(z.union([z.object({ entry: z.string(), newest: z.number(), walked: z.boolean() }), z.object({ error: z.string() })])),
+})))
+
+/**
+ * What the app-data pass reads of each folder (`tree-walk-worker.ts`): its real path (`null` unreadable), whether it
+ * holds `.keep`, and for each part its own entry and newest write, or why that couldn't be read. `walked` says the
+ * part was read now rather than taken from what was saved.
+ */
+export type FolderFacts = z.infer<typeof FolderFactsSchema>[number]
+
+/** A folder to read: its parts, each with the newest write saved for it and the entry it was saved for, if any. */
+export interface FolderAsk {
+  path: string
+  parts: { path: string; saved?: { entry: string; newest: number } }[]
+}
+
 /**
  * What a walk of a checkout found (`tree-walk-worker.ts`): its installed package folders, whether anything but Mako's
  * project file lies outside its repositories, that file's text if it's there, whether a file changed since the cutoff,
@@ -42,6 +61,7 @@ interface Asked {
 }
 
 type Job =
+  | { kind: "folders"; folders: FolderAsk[]; limit: number }
   | { kind: "allocated"; paths: string[] }
   | ({ kind: "checkout" } & CheckoutWalkJob)
 
@@ -58,6 +78,11 @@ export class TreeWalks {
   #next = 0
 
   constructor(entry = new URL("./tree-walk-worker.js", import.meta.url)) { this.#entry = entry }
+
+  /** Each folder's facts in order, reading at most `limit` entries of each part for its newest write. */
+  async folders(folders: FolderAsk[], limit: number): Promise<FolderFacts[]> {
+    return this.#ask({ kind: "folders", folders, limit }, FolderFactsSchema)
+  }
 
   /** Allocated bytes of the trees at `paths`, as `du` counts them; links are not followed. */
   async allocatedBytes(paths: readonly string[]): Promise<number> {
