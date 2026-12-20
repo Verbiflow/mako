@@ -631,6 +631,9 @@ export type BrokerResult = {
   rejected?: string
 }
 
+/** One input's result, without the state it leaves. */
+export type BrokerStepResult = Omit<BrokerResult, "state">
+
 /**
  * A need's key: its whole borrower (account, repository, Thread and place) and its correlation ID. The same Thread asking
  * from another repository or place is another borrower, decided afresh, never handed the first one's answer.
@@ -916,14 +919,19 @@ function endSpent(state: BrokerState, held: GrantState, at: number): void {
 /** The broker's one decision function. It never throws on what a caller sends: an input it won't take comes back as `rejected`. */
 export function step(previous: BrokerState, input: BrokerInput): BrokerResult {
   const state = clone(previous)
+  return { state, ...advance(state, input) }
+}
+
+/** One input, decided by changing `state`, a broker's own copy, in place. */
+function advance(state: BrokerState, input: BrokerInput): BrokerStepResult {
   const effects: BrokerEffect[] = []
-  const done = (extra: Omit<BrokerResult, "state" | "effects"> = {}): BrokerResult => {
+  const done = (extra: Omit<BrokerResult, "state" | "effects"> = {}): BrokerStepResult => {
     wake(state, effects, input.at)
     if (extra.answer && "pending" in extra.answer && extra.answer.pending === "capacity" && input.type === "borrow") {
       const key = needKey(input.need.for, input.need.correlationId)
       extra.answer = state.waiting[key] ? waitingAnswer(state, key) : (state.answers[key] ?? extra.answer)
     }
-    return { state, effects, ...extra }
+    return { effects, ...extra }
   }
   expire(state, effects, input.at)
   retire(state, input.at)
