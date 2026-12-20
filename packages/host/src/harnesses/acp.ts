@@ -67,13 +67,13 @@ import { basename } from "node:path"
 import { applyAcpSettings } from "./acp-config.js"
 import { acpObservedSettings } from "@mako/sessions/acp-decoder"
 import { AcpDecoder, acpAnswer, type AcpRecord } from "./acp-decoder.js"
-import { nativeStream, streamRuntime, withFrame } from "./native-stream.js"
+import { nativeStream, streamRuntime, withFrame, type RecordedLine } from "./native-stream.js"
 import { AcpLiveFilesWatch } from "./acp-live-files.js"
 import { AcpStallWatch } from "./acp-stall.js"
 import type { LiveUpdate } from "@mako/sessions/live-content"
 import { normalizeAcpOptions } from "@mako/sessions/model-catalog"
 import type { AcpLaunch, AcpSidePeer, AcpTuning, ProviderAcpSource } from "./acp-source.js"
-import { historyOnly, SessionUsage } from "./session-usage.js"
+import { historyOnly, SessionUsage, type UsageObservation } from "./session-usage.js"
 import { AcpModelWindow } from "./acp-usage.js"
 import type { JsonObject } from "../contracts/json.js"
 import { environmentForExecutable } from "../base/executable.js"
@@ -572,43 +572,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       for (const { decoded, line } of opening.splice(0))
         if ((decoded.sessionId ?? session.sessionId) === session.sessionId)
           withFrame(line, () => applyNotification({ ...decoded, sessionId: session.sessionId, usage: decoded.usage && historyOnly(decoded.usage) }))
-      const agents = source.agents
-      live.agents = await trace.step("observation", () => agents?.kind !== "observed" ? undefined : agents.observe({
-        nativeId: session.sessionId, cwd: workingDir, env, observedAgents: options.observedAgents,
-        publish: (agent) => {
-          if (live.startup.signal.aborted) return
-          if (agent.state.kind === "working") live.workingAgents.add(agent.nativeId)
-          else live.workingAgents.delete(agent.nativeId)
-          live.stall?.progress()
-          engine.emitAgent(live, agent)
-        },
-        spent: (tokens) => {
-          if (live.startup.signal.aborted) return
-          record({ observed: "spent", tokens })
-          observeUsage([{ kind: "spent", tokens }])
-        },
-      }))
-      if (live.startup.signal.aborted) {
-        live.agents?.dispose()
-        throw new Error("Provider disconnected while restoring child observations")
-      }
-      const files = source.liveFiles?.({ nativeId: session.sessionId, env, since: launchedAt })
-      if (files) live.liveFiles = new AcpLiveFilesWatch(files, () => live.state.status === "running", (reading) => {
-        if (reading.activity !== undefined || reading.outputs.length) live.stall?.progress()
-        if (reading.activity?.kind === "retrying" && reading.activity.retryAt !== undefined) live.stall?.waitUntil(reading.activity.retryAt)
-        if (reading.activity !== undefined) engine.activity(live, reading.activity)
-        for (const { id: call, output } of reading.outputs) {
-          const drawn: LiveUpdate = { kind: "tool-update", id: call, output }
-          withFrame(live.stream?.drawn(drawn), () => engine.emitUpdate(live, drawn))
-        }
-      })
-      const recovery = source.stallRecovery
-      if (recovery) live.stall = new AcpStallWatch(recovery.afterMs, {
-        // A turn the agent started itself has no prompt of Mako's to cancel and resume.
-        running: () => live.state.status === "running" && live.turn?.acceptsSteering === true && !live.recovering && !live.compaction && !live.providerTurn,
-        busy: () => live.openCalls.size > 0 || (live.state.backgroundTasks ?? 0) > 0 || live.workingAgents.size > 0 || live.pendingPermissions.size > 0,
-        stalled: (silentMs) => void recoverStall(live, silentMs),
-      })
+      await observeSession(live, session.sessionId, { cwd: workingDir, env, launchedAt, observedAgents: options.observedAgents, trace, record, observeUsage })
       live.configOptions = session.configOptions
       live.state.settings = acpObservedSettings(live.configOptions, session.model)
       const applied = await trace.step("settings", () => applyTuning(live, options.tuning, true))
@@ -879,6 +843,58 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     live.stream?.record({ response: "session/prompt", result: response })
     const usage = live.usage.observe(...source.promptUsage(response))
     if (usage) update(live, { usage })
+  }
+
+  /**
+   * What watches a session once it opens: its subagents (`ProviderAcpSource.agents`), the agent's own files while a
+   * turn runs (`liveFiles`), and a model that stops answering (`stallRecovery`).
+   */
+  async function observeSession(live: Live, nativeId: string, launch: {
+    cwd: string
+    env: NodeJS.ProcessEnv
+    launchedAt: number
+    observedAgents: AdmittedStartOptions["observedAgents"]
+    trace: AdmittedStartOptions["trace"]
+    record(message: AcpRecord): RecordedLine | undefined
+    observeUsage(observations: UsageObservation[]): void
+  }): Promise<void> {
+    const agents = source.agents
+    live.agents = await launch.trace.step("observation", () => agents?.kind !== "observed" ? undefined : agents.observe({
+      nativeId, cwd: launch.cwd, env: launch.env, observedAgents: launch.observedAgents,
+      publish: (agent) => {
+        if (live.startup.signal.aborted) return
+        if (agent.state.kind === "working") live.workingAgents.add(agent.nativeId)
+        else live.workingAgents.delete(agent.nativeId)
+        live.stall?.progress()
+        engine.emitAgent(live, agent)
+      },
+      spent: (tokens) => {
+        if (live.startup.signal.aborted) return
+        launch.record({ observed: "spent", tokens })
+        launch.observeUsage([{ kind: "spent", tokens }])
+      },
+    }))
+    if (live.startup.signal.aborted) {
+      live.agents?.dispose()
+      throw new Error("Provider disconnected while restoring child observations")
+    }
+    const files = source.liveFiles?.({ nativeId, env: launch.env, since: launch.launchedAt })
+    if (files) live.liveFiles = new AcpLiveFilesWatch(files, () => live.state.status === "running", (reading) => {
+      if (reading.activity !== undefined || reading.outputs.length) live.stall?.progress()
+      if (reading.activity?.kind === "retrying" && reading.activity.retryAt !== undefined) live.stall?.waitUntil(reading.activity.retryAt)
+      if (reading.activity !== undefined) engine.activity(live, reading.activity)
+      for (const { id: call, output } of reading.outputs) {
+        const drawn: LiveUpdate = { kind: "tool-update", id: call, output }
+        withFrame(live.stream?.drawn(drawn), () => engine.emitUpdate(live, drawn))
+      }
+    })
+    const recovery = source.stallRecovery
+    if (recovery) live.stall = new AcpStallWatch(recovery.afterMs, {
+      // A turn the agent started itself has no prompt of Mako's to cancel and resume.
+      running: () => live.state.status === "running" && live.turn?.acceptsSteering === true && !live.recovering && !live.compaction && !live.providerTurn,
+      busy: () => live.openCalls.size > 0 || (live.state.backgroundTasks ?? 0) > 0 || live.workingAgents.size > 0 || live.pendingPermissions.size > 0,
+      stalled: (silentMs) => void recoverStall(live, silentMs),
+    })
   }
 
   /** The launch's process exited: what watched it stops, and a session Mako didn't close fails with why. */
