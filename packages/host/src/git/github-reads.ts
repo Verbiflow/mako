@@ -191,7 +191,7 @@ const ANONYMOUS = /Authenticated requests get a higher rate limit|rate limit exc
 export function githubAnonymous(cause: unknown): boolean {
   const failure = GhFailure.safeParse(cause)
   if (!failure.success) return false
-  const response = httpResponse(failure.data.stdout ?? "")
+  const response = ghAnswer(failure.data.stdout ?? "")
   return response.headers.get("x-ratelimit-limit") === "0" || ANONYMOUS.test(`${failure.data.stderr ?? ""}\n${response.body}`)
 }
 
@@ -205,7 +205,7 @@ export function githubRateLimit(cause: unknown, now: number, resource = "core", 
   if (cause instanceof GitHubRateLimitError) return cause
   const failure = GhFailure.safeParse(cause)
   const stderr = failure.success ? failure.data.stderr ?? "" : ""
-  const response = httpResponse(failure.success ? failure.data.stdout ?? "" : "")
+  const response = ghAnswer(failure.success ? failure.data.stdout ?? "" : "")
   const { headers } = response
   if (githubAnonymous(cause)) return undefined
   const said = `${stderr}\n${response.body}`
@@ -380,11 +380,11 @@ export class GitHubReads {
     entry.value = this.send(cwd, include ? [...args, "--include", ...(validator ? ["-H", `If-None-Match: ${validator.etag}`] : [])] : args, env).catch((cause: unknown) => {
       // `gh api` exits 1 on a 304, its response on standard output: that's the unchanged answer, not a failure.
       const failed = CommandOutput.safeParse(cause)
-      if (validator && failed.success && httpResponse(failed.data.stdout).status === 304) return failed.data.stdout
+      if (validator && failed.success && ghAnswer(failed.data.stdout).status === 304) return failed.data.stdout
       throw cause
     }).then(output => {
       if (include) {
-        const response = httpResponse(output)
+        const response = ghAnswer(output)
         if (response.status === 304) {
           if (validator === undefined) throw new Error("GitHub returned an unowned conditional response")
           // An unchanged answer costs nothing of the login's limit; said apart so a budget can be read from the log.
@@ -488,8 +488,15 @@ function authOf(env?: Readonly<Record<string, string>>): string {
   return createHash("sha256").update(JSON.stringify([process.env.GH_HOST, process.env.GH_REPO, process.env.GH_CONFIG_DIR, process.env.HOME, process.env.GH_TOKEN, process.env.GITHUB_TOKEN, process.env.GH_ENTERPRISE_TOKEN, process.env.GITHUB_ENTERPRISE_TOKEN, env])).digest("hex")
 }
 
-/** `gh api --include`'s HTTP status and headers, kept out of every consumer's JSON. */
-function httpResponse(output: string) {
+/** `gh api --include`'s answer: its HTTP status and headers, apart from the body every consumer parses. */
+export interface GitHubAnswer {
+  status: number
+  headers: ReadonlyMap<string, string>
+  body: string
+}
+
+/** `gh api --include`'s status line and headers, kept out of every consumer's JSON. */
+export function ghAnswer(output: string): GitHubAnswer {
   const end = output.search(/\r?\n\r?\n/)
   const head = end >= 0 ? output.slice(0, end) : ""
   const headers = new Map<string, string>()
@@ -497,5 +504,5 @@ function httpResponse(output: string) {
     const at = line.indexOf(":")
     if (at > 0) headers.set(line.slice(0, at).toLowerCase(), line.slice(at + 1).trim())
   }
-  return { status: Number(/^HTTP\/\S+ (\d+)/.exec(head)?.[1]), headers, body: end < 0 ? output : output.slice(end).replace(/^\r?\n\r?\n/, "") }
+  return { status: Number(/^HTTP\/\S+ (\d+)/.exec(head)?.[1] ?? 0), headers, body: end < 0 ? output : output.slice(end).replace(/^\r?\n\r?\n/, "") }
 }

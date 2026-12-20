@@ -3,6 +3,7 @@ import { z } from "zod"
 import { findExecutable } from "../base/executable.js"
 import { hostCommand } from "../base/host-command.js"
 import { publishFile } from "../base/published-files.js"
+import { ghAnswer, type GitHubAnswer } from "../git/index.js"
 
 /*
  * Loose ends' read of GitHub: the pull requests this device's Threads opened that wait on the person or their Thread.
@@ -42,12 +43,6 @@ const MERGEABLE_TRIES = 2
 const MERGEABLE_WAIT_MS = 2_000
 /** Kept entries of pull requests not seen this long are dropped. */
 const KEPT_MS = 30 * 24 * 3_600_000
-
-export interface GitHubAnswer {
-  status: number
-  headers: ReadonlyMap<string, string>
-  body: string
-}
 
 /** A GraphQL variable: its text, sent typed as an integer when `int`. */
 export interface GraphVariable {
@@ -413,18 +408,6 @@ export async function readPullWaits(input: {
     })
   }
   return { waits, asked, unread }
-}
-
-/** `gh api --include`'s status line and headers, apart from its body. */
-export function ghAnswer(output: string): GitHubAnswer {
-  const end = output.search(/\r?\n\r?\n/)
-  const head = end >= 0 ? output.slice(0, end) : ""
-  const headers = new Map<string, string>()
-  for (const line of head.split(/\r?\n/).slice(1)) {
-    const at = line.indexOf(":")
-    if (at > 0) headers.set(line.slice(0, at).toLowerCase(), line.slice(at + 1).trim())
-  }
-  return { status: Number(/^HTTP\/\S+ (\d+)/.exec(head)?.[1] ?? 0), headers, body: end < 0 ? output : output.slice(end).replace(/^\r?\n\r?\n/, "") }
 }
 
 const Failed = z.lazy(() => z.object({ stdout: z.string() }))
