@@ -1069,7 +1069,7 @@ async function placedByFacts(): Promise<void> {
     // A project with no Git remote fits no other device: Mako never chooses one only to refuse it as unavailable.
     noRemote = true
     const local = await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the menu." }, harness: "codex", name: "menu", clientKey: "no-remote", cwd: mac.world.root })
-    assert.ok("refused" in local && local.refused === "budget" && local.why.includes("No other place fits it now: other devices: this project has no Git remote (origin) for them to check out"), JSON.stringify(local))
+    assert.ok("refused" in local && local.refused === "budget" && local.why.includes("No other place fits it now: other devices: another device doesn't have this project yet, and its repository has no remote another device can clone"), JSON.stringify(local))
     noRemote = false
     const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the sidebar." }, harness: "codex", name: "sidebar", clientKey: "auto", cwd: mac.world.root }))
     assert.match(fin.placedBecause ?? "", /^on Studio: here is full \(.+\), and Studio had room for \d+ more$/, JSON.stringify(fin))

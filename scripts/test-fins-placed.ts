@@ -1418,7 +1418,24 @@ async function projectFolderOnAnotherDevice(): Promise<void> {
       await partial.close()
     }
     assert.equal(asked.length, 1, "nothing more was asked of Studio")
-    console.log("project folder: a Fin placed from a project folder works in the device's own folder of the project; an old device or a member with no remote says exactly why")
+
+    // No place named and no room here: the facts weigh a device that sets up project folders and skip one that doesn't,
+    // so Mako never chooses a place only to refuse it.
+    const attic = await device(cloud, "Attic", () => "Noted.", { remoteOf: async () => undefined, folderSource: project, finLimit: () => 0 })
+    try {
+      const atticApex = await attic.world.apex("codex", "full")
+      const chosen = started(await attic.world.agents.start(atticApex.caller, { brief: { objective: "Fix the footer." }, harness: "claude", name: "footer", clientKey: "p4", cwd: attic.world.root }))
+      assert.match(chosen.placedBecause ?? "", /^on Studio: here is full/, JSON.stringify(chosen))
+      assert.equal(asked.length, 2, "Studio was asked for its folder of the project")
+      studio.offline()
+      const none = refused(await attic.world.agents.start(atticApex.caller, { brief: { objective: "Fix the header." }, harness: "claude", name: "header", clientKey: "p5", cwd: attic.world.root }))
+      assert.equal(none.refused, "budget", JSON.stringify(none))
+      assert.ok(none.why.includes("Loft: needs Mako's update to work in a project folder of several repositories") && none.why.includes("Studio: offline"), none.why)
+      assert.equal(loft.world.store.edges().all.length, 0, "Loft was never chosen")
+    } finally {
+      await attic.close()
+    }
+    console.log("project folder: a Fin placed from a project folder works in the device's own folder of the project; an old device or a member with no remote says exactly why; placement by facts weighs only devices that set project folders up")
   } finally {
     await mac.close()
     await studio.close()

@@ -540,9 +540,11 @@ out (`notWaitedOn`); a wait on such Fins alone is refused, as one that could nev
 without one, each start is a wait of its own (`test-turn-waits-engine.ts`).
 
 A start that names no place, on a device with no room, never goes to a place that would refuse it: another device
-works in its own checkout of the project's Git remote, so a project without one fits none, and a place chosen that
-refuses the project anyway becomes a fact of the "here is full" answer instead of the answer
-(`test-fins-device-notices.ts`). A message or read for a Fin placed elsewhere that its place no longer holds names
+works in its own checkout of the project's Git remote, or, for a project folder of several repositories with no origin
+of its own, in its own folder of that project when every member can be cloned and the device says it sets project
+folders up (`projectCheckout`). A device that can't is left out with why, and a place chosen that refuses the project
+anyway becomes a fact of the "here is full" answer instead of the answer (`test-fins-device-notices.ts`,
+`test-fins-placed.ts` `project-folder`). A message or read for a Fin placed elsewhere that its place no longer holds names
 the Fin and its place, not the Thread ID the place was asked about.
 
 ### When a question stops waiting

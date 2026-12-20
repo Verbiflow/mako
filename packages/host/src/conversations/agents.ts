@@ -10775,11 +10775,19 @@ export class Agents implements AgentOperations, ConversationChildren {
     const facts: string[] = []
     const fits: Array<{ place: string; free: number; name: string }> = []
     const self = places ? await places.self().catch(() => undefined) : undefined
-    // Another device works in its own checkout of the project's Git remote: with none, no device fits, whatever its room.
+    // Another device works in its own checkout of the project's Git remote, or, for a project folder of several
+    // repositories with no origin of its own, in its own folder of that project if it sets those up (`awayCheckout`).
+    // With neither, no device fits, whatever its room: Mako never chooses a place only to refuse it as unavailable.
     const cwd = input.cwd ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.cwd : undefined)
     const remote = cwd ? await this.deps.remoteOf?.(cwd).catch(() => undefined) : undefined
-    const devices = places && self && this.deps.away && remote ? await this.deps.away.devices().catch(() => []) : []
-    if (places && self && this.deps.away && !remote) facts.push("other devices: this project has no Git remote (origin) for them to check out")
+    const weighs = Boolean(places && self && this.deps.away)
+    const source: FolderSource | undefined = weighs && !remote && cwd ? await this.deps.folderSource?.(cwd).catch(() => undefined) ?? { kind: "none", why: "no-remote" } : undefined
+    const project = source?.kind === "project" && cloneableMembers(source) !== undefined
+    const devices = weighs && (remote || project) ? await this.deps.away!.devices().catch(() => []) : []
+    if (weighs && !remote && !project) {
+      const line = source && unclonableLine("another device", source)
+      facts.push(`other devices: ${line ? line.charAt(0).toLowerCase() + line.slice(1, -1) : "this project has no Git remote (origin) for them to check out"}`)
+    }
     // An API run's tree weighs only the places its key allows that accept API runs: it's never put anywhere else.
     const bound = this.bindingOf(apex)
     await Promise.all(devices.filter((device) => device.id !== self).map(async (device) => {
@@ -10787,6 +10795,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (bound && apiRunUnreachable(bound, { kind: "device", id: device.id, name: device.name, ...(device.apiRuns !== undefined && { apiRuns: device.apiRuns }) })) return void facts.push(`${device.name}: not one of this API run's places`)
       const read = await places!.capabilities({ kind: "device", device: device.id, name: device.name }, where).catch(() => undefined)
       if (!read || "refused" in read) return void facts.push(`${device.name}: offline`)
+      if (!remote && read.projectCheckout !== 1) return void facts.push(`${device.name}: needs Mako's update to work in a project folder of several repositories`)
       const free = read.slots.of - read.slots.used - this.unwritten((launch) => launch.where === where)
       if (harness && !read.harnesses.includes(harness)) return void facts.push(`${device.name}: no ${this.deps.harnessLabel(harness)} signed in`)
       if (free <= 0 || this.full(where)) return void facts.push(`${device.name}: full (${read.slots.used} of ${read.slots.of})`)
