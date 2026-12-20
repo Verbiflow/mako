@@ -3,6 +3,7 @@ import type { HostJob } from "../contracts/runtime.js"
 import { unwatchedWork, type HostWork } from "./event-loop.js"
 import type { Foreground } from "./foreground.js"
 import { hostWarn } from "./host-log.js"
+import { asBackground } from "./interactive-gate.js"
 
 export interface JobOptions {
   /** Wait before the first run, when it differs from `everyMs`. */
@@ -45,7 +46,9 @@ interface Job {
  * included, when one comes back on. Each run is work by the job's name, so a
  * run that holds the event loop is named. A run that comes due while the
  * foreground is held (a harness starting) waits until it's free, unless the
- * job runs while it's held (`runsWhileHeld`).
+ * job runs while it's held (`runsWhileHeld`). Each run is background work
+ * (`asBackground`): once running, it lets a person's calls go first between
+ * its slices.
  */
 export class HostJobs {
   private readonly jobs = new Map<string, Job>()
@@ -155,7 +158,7 @@ export class HostJobs {
     job.running = true
     job.state.runs += 1
     try {
-      await this.scope(() => this.work.run(job.state.name, () => job.run()))
+      await this.scope(() => this.work.run(job.state.name, () => asBackground(job.run)))
     } catch (error) {
       if (hostStopping()?.signal.aborted) return
       job.state.failures += 1
