@@ -243,26 +243,32 @@ export class CheckoutBorrowing {
 
   /**
    * Finishes removals cut short, renews what each worktree holds, takes again what lapsed while the device was off,
-   * and removes what was revoked, from this broker or another over the same folder.
+   * and removes what was revoked, from this broker or another over the same folder. Every lease is renewed in one
+   * change.
    */
   async keep(checkout?: string): Promise<void> {
     await this.borrowing.tick()
     await this.#queue
-    for (const item of await this.#placed()) {
-      if (checkout && item.checkout !== checkout) continue
+    // Background cleanup can pick up what fails later. A returning Thread must not start over a revoked file.
+    const tried = async (work: () => Promise<void>): Promise<boolean> => {
       try {
-        if (item.removing) {
-          await this.#unplace(item)
-          continue
-        }
-        const answer = await this.borrowing.renew(item.lease)
-        if ("lease" in answer) continue
-        if ("refusal" in answer && answer.refusal.refused === "expired") await this.#again(item)
-        else await this.#unplace(item)
+        await work()
+        return true
       } catch (error) {
-        // Background cleanup can pick up the removal later. A returning Thread must not start over a revoked file.
         if (checkout) throw error
+        return false
       }
+    }
+    const held = (await this.#placed()).filter((item) => !checkout || item.checkout === checkout)
+    for (const item of held) if (item.removing) await tried(() => this.#unplace(item))
+    const renewing = held.filter((item) => !item.removing)
+    if (!renewing.length) return
+    let answers = new Map<string, BorrowAnswer>()
+    if (!(await tried(async () => { answers = await this.borrowing.renewAll(renewing.map((item) => item.lease)) }))) return
+    for (const item of renewing) {
+      const answer = answers.get(item.lease)
+      if (!answer || "lease" in answer) continue
+      await tried(() => ("refusal" in answer && answer.refusal.refused === "expired" ? this.#again(item) : this.#unplace(item)))
     }
   }
 
