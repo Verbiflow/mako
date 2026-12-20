@@ -166,7 +166,7 @@ try {
   // A fork, as an edit makes one: the parent's history is its native record, read a page at a time, then its own prompt.
   const fork = "00000000-0000-4000-9000-000000000002"
   const recordPath = join(root, "parent.jsonl")
-  const record: Entry[] = blocksOf(300).flatMap((block) => block.type === "user" ? [{ ...block, requestId: undefined, id: `rec-${block.id}` }] : [block])
+  const record = blocksOf(300).flatMap((block): Entry[] => block.type === "user" ? [{ ...block, requestId: undefined, id: `rec-${block.id}` }] : [block])
   const page = async (path: string, before?: number, limit = 100): Promise<ThreadPage | null> => {
     if (path !== recordPath) return null
     const end = before ?? record.length
@@ -201,7 +201,7 @@ try {
   journal.close()
   let coldReader!: LiveHistoryReader
   const live = new LiveConversations({
-    appPath: root, root: host, driver: () => driver, emit: () => {},
+    appPath: root, root: host, driver: () => driver, emit: () => {}, history: async () => null,
     historyPaged: (each) => coldReader.paged(each),
     historyReleased: (each) => coldReader.released(each),
     historyLoaded: (each) => coldReader.loaded(each),
