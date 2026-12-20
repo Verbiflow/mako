@@ -63,6 +63,9 @@ export function keepDeskSnapshot(): void {
     // A blob's address dies with the page that made it.
     if (element.getAttribute("src")?.startsWith("blob:")) element.removeAttribute("src")
   }
+  // React writes a field's value as its attribute too, and a field can hold a key being pasted: the copy is kept on
+  // disk, so it keeps no field's value.
+  for (const field of copy.querySelectorAll("input")) field.removeAttribute("value")
   const html = copy.innerHTML
   if (html.length > MAX_CHARS) return
   const snapshot: DeskSnapshot = {
