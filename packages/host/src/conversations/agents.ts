@@ -2546,7 +2546,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       const group = childGroup(state)
       if (group !== "working" && group !== "queued") return []
       const last = this.quiet.lastActivity(agent.child.thread) ?? (group === "working" ? agent.since : undefined)
-      return [{ name: agent.child.name ?? agent.title ?? FIN_WORD, line: childLine(state, now) ?? "At work", ...(last !== undefined && { quietMs: now - last }) }]
+      return [{ name: agent.child.name ?? agent.title, line: childLine(state, now) ?? "At work", ...(last !== undefined && { quietMs: now - last }) }]
     })
   }
 
@@ -9597,7 +9597,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const full = [
       ...(counts.startedHour >= this.budget.hourly ? [{ windowMs: HOUR_MS, started: counts.startedHour, frees: counts.freesHour }] : []),
       ...(counts.started >= this.budget.started ? [{ windowMs: this.budget.windowMs, started: counts.started, frees: counts.frees }] : []),
-    ].sort((left, right) => (right.frees ?? Infinity) - (left.frees ?? Infinity))[0]
+    ].sort((left, right) => (right.frees ?? Infinity) - (left.frees ?? Infinity)).at(0)
     return full && startRateWords(full, full.started, full.frees, this.now())
   }
 

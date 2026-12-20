@@ -426,7 +426,7 @@ export class LimitMoves {
     }
     const found = await this.threadPlaces(conversation)
     const next = found?.places[0]
-    return next && found ? { label: next.label, harness: next.step.harness, target: await next.target(), back: next.back } : undefined
+    return next ? { label: next.label, harness: next.step.harness, target: await next.target(), back: next.back } : undefined
   }
 
   /**

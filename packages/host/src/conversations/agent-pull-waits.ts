@@ -148,7 +148,6 @@ export class PullWaits {
       if (conversation && this.deps.archived?.(conversation)) return []
       return [{ edge, report, conversation }]
     })
-    if (!open.length) return []
     return open.flatMap(({ edge, report, conversation }) => {
       const reports = store.reportsOf(edge.child)
       const claimed = store.pullWakesFor(edge.child)
