@@ -351,6 +351,11 @@ total. Every view is weighed exactly only when that total goes over budget, on a
 moves on. `scripts/bench-live-history-reads.ts` measures it: reads of 24 streaming conversations went from
 20–39 s of weighing to about 60 ms.
 
+What a working Fin shows its Apex is read on every batch it streams. Its last step is worded once per tool block
+(`lastStep`), and whether its roster entry changed compares each entry's words made once (`sameChildEntry`). A
+batch reduced onto the blocks the last one made takes that reduction's index of the turn (`turnIndexes` in
+`live-content.ts`) instead of scanning the whole turn again.
+
 ## A message and its checkpoint
 
 A message never waits for its turn's "before" checkpoint. Once it leaves the
