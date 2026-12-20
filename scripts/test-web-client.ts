@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { resolveObjectURL } from "node:buffer"
 import { createHash } from "node:crypto"
 import { zstdCompressSync } from "node:zlib"
+import { readdirSync, readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { ListedFin, ListedSession } from "@mako/protocol/thread-listing"
 import { answerVariables, setVariablesWriter } from "../src/state/project-variables"
@@ -774,6 +775,33 @@ test("the keyboard's height is the layout viewport less what's visible, as iOS 2
   assert.equal(keyboardCovers({ layoutPx: 812, visiblePx: 416 }), 396, "a Home Screen app")
   assert.equal(keyboardCovers({ layoutPx: 812, visiblePx: 812 }), 0, "no keyboard")
   assert.equal(keyboardCovers({ layoutPx: 600, visiblePx: 600.4 }), 0, "never less than none")
+})
+
+/** Each `<Composer …/>` in a source file: its name and its props, read to the tag's end past any JSX or braces inside. */
+function composerTags(source: string): string[] {
+  const tags: string[] = []
+  for (let at = source.indexOf("<Composer"); at >= 0; at = source.indexOf("<Composer", at + 1)) {
+    if (/\w/.test(source[at + "<Composer".length] ?? "")) continue
+    let depth = 0
+    let end = at + 1
+    for (; end < source.length; end++) {
+      const char = source[end]
+      if (char === "{") depth++
+      else if (char === "}") depth--
+      else if (depth === 0 && (source.startsWith("/>", end) || char === ">")) break
+    }
+    tags.push(source.slice(at, end))
+  }
+  return tags
+}
+
+test("every composer at the foot of a Thread folds its status line under the keyboard, so the box sits on it", () => {
+  // The Thread's dock and a quiet Mac's both sit on the keyboard; New's sheet keeps where the Thread will run in view.
+  const folding = readdirSync("src/web-client")
+    .filter((file) => file.endsWith(".tsx") && file !== "new-thread.tsx")
+    .flatMap((file) => composerTags(readFileSync(`src/web-client/${file}`, "utf8")).map((tag) => ({ file, tag })))
+  assert.ok(folding.length >= 2, "the dock's composer and a quiet Mac's")
+  for (const { file, tag } of folding) assert.match(tag, /\bfoldStatus\b/, `${file}: ${tag.slice(0, 80)}`)
 })
 
 test("a send made at the end of the transcript puts the on-screen keyboard away, so the reply has the screen", () => {
