@@ -1,7 +1,9 @@
 import { useEffect } from "react"
+import { toast } from "sonner"
 import type { ThreadMarkChange, WorkStatus } from "@mako/host/contracts/thread-marks"
 import { createHook, createStore } from "@/state/store"
 import type { WebClient } from "./client"
+import { markSeen } from "./read-state"
 import type { WebThread } from "./threads"
 
 /**
@@ -56,6 +58,21 @@ export function settleAskedMarks(threads: readonly WebThread[]): void {
 /** Whether the Thread's owner can be asked: its device is heard, and it isn't archived. */
 export function canMark(thread: Pick<WebThread, "quietSince" | "archived">): boolean {
   return !thread.quietSince && !thread.archived
+}
+
+/**
+ * Read: here at once, and on its owner for every device when it can be asked. The row menu's Mark as read and a
+ * row's Done swipe both settle a Thread this way, so it leaves Needs you's Finished without being archived. A refusal
+ * leaves this device's mark and says so.
+ */
+export async function markRead(client: WebClient, thread: WebThread): Promise<void> {
+  markSeen(thread.id, thread.activityAt)
+  if (!canMark(thread)) return
+  try {
+    await markOnOwner(client, thread, { unread: false })
+  } catch (error) {
+    toast.error("Not marked as read on its computer", { description: error instanceof Error ? error.message : String(error) })
+  }
 }
 
 /**

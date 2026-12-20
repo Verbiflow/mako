@@ -5,8 +5,8 @@ import { WORK_STATUSES, WORK_STATUS_WORDS, type ThreadMarkChange, type WorkStatu
 import { WorkGlyph } from "@/components/rail/work-status"
 import { whileBusy } from "./busy"
 import { useWebClient } from "./client"
-import { markSeen, markUnread } from "./read-state"
-import { canMark, markOnOwner, shownMarks, useAskedMarks } from "./thread-marks"
+import { markUnread } from "./read-state"
+import { canMark, markOnOwner, markRead, shownMarks, useAskedMarks } from "./thread-marks"
 import { askedRename } from "./renames"
 import { routeHref } from "./route"
 import { Sheet, SheetScroll } from "./sheet"
@@ -47,10 +47,10 @@ export function RowMenu({ thread, open, anchor, onDismiss, onArchive, unread }: 
   }
   const toggleUnread = () => {
     onDismiss()
-    if (unread) markSeen(thread.id, thread.activityAt)
-    else markUnread(thread.id)
     // Here at once; on its owner, for every device, when it can be asked. A refusal leaves this device's mark.
-    if (reachable) void mark({ unread: !unread }, unread ? "Not marked as read on its computer" : "Not marked as unread on its computer")
+    if (unread) return void markRead(client, thread)
+    markUnread(thread.id)
+    if (reachable) void mark({ unread: true }, "Not marked as unread on its computer")
   }
   const choose = (next: WorkStatus | null) => {
     onDismiss()
