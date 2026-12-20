@@ -53,7 +53,7 @@ export type SchedulePreset =
   | { kind: "monthly"; date: number; hour: number; minute: number }
   | { kind: "custom"; cron: string }
 
-export type SchedulePresetKind = SchedulePreset["kind"]
+type SchedulePresetKind = SchedulePreset["kind"]
 
 export const PRESET_LABELS = {
   minutes: "Every few minutes",
@@ -156,7 +156,7 @@ export function ordinal(value: number): string {
 }
 
 /** A schedule's cadence in words, without its timezone: "Every weekday at 9:00". */
-export function cadenceWords(cron: string): string {
+function cadenceWords(cron: string): string {
   const preset = presetOf(cron)
   switch (preset.kind) {
     case "minutes":
@@ -383,7 +383,7 @@ const SHORT_GITHUB = {
 } satisfies Record<Extract<AutomationTrigger, { kind: "github" }>["event"], string>
 
 /** A schedule's cadence in a row's few words: "Every 15 min", "Hourly :05", "Daily 3:00", "Weekdays 8:00", "Mon 6:00". */
-export function shortCadence(cron: string): string {
+function shortCadence(cron: string): string {
   const preset = presetOf(cron)
   switch (preset.kind) {
     case "minutes":
@@ -404,7 +404,7 @@ export function shortCadence(cron: string): string {
 }
 
 /** A trigger in a row's few words: its short cadence, or "On pull request", "On commit to main". */
-export function shortTrigger(trigger: AutomationTrigger): string {
+function shortTrigger(trigger: AutomationTrigger): string {
   switch (trigger.kind) {
     case "schedule":
       return shortCadence(trigger.cron)
@@ -504,7 +504,7 @@ export function briefText(brief: Brief): string {
 export type RunTone = "working" | "positive" | "negative" | "caution" | "attention" | "faint"
 
 /** A run's status in a word and the hue it carries. */
-export interface RunStatusWords {
+interface RunStatusWords {
   label: string
   tone: RunTone
 }
@@ -639,7 +639,7 @@ export function hasSchedule(definition: Pick<AutomationDefinition, "triggers">):
 }
 
 /** The automation's next run from its local state, else from its schedules. */
-export interface NextRun {
+interface NextRun {
   at: number
   /** The timezone of the schedule it comes from, which its words are read in. */
   zone: string

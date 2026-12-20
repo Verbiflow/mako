@@ -56,7 +56,7 @@ export function placeCounts(conversations: Iterable<PlacedConversation>) {
 }
 
 /** What Settings › Devices & sync › Devices is handed of each device: what runs there, and the account's word on it. */
-export interface DeviceEvidence {
+interface DeviceEvidence {
   runs: Map<string, DeviceRuns>
   quiet: Map<string, string>
   /** Why each quiet device went, where it said. */

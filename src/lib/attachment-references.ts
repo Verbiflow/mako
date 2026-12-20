@@ -26,7 +26,7 @@ function legacyReference(item: Pick<Attachment, "index" | "reference" | "name" |
   return `[${item.contextLabel ?? item.name}${item.index > 1 ? ` (${item.index})` : ""}]`
 }
 
-export interface AttachmentRange {
+interface AttachmentRange {
   item: Attachment
   start: number
   end: number

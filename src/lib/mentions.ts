@@ -23,7 +23,7 @@ export type Segment =
   | { kind: "context"; id: string; raw: string }
 
 export type CapabilityKind = "skill" | "mcp"
-export type CapabilitySigil = "$" | "/"
+type CapabilitySigil = "$" | "/"
 
 /** Keep workspace references as names in the prompt. Quote a path that
  * would split into several tokens or be mistaken for a different kind. */

@@ -11,7 +11,7 @@ export type ProjectQuery =
   | { kind: "repository"; repository: GitHubRepository }
   | { kind: "search"; term: string }
 
-export function isPathQuery(text: string): boolean {
+function isPathQuery(text: string): boolean {
   return /^(~|\.{1,2})(\/|$)|^\//.test(text)
 }
 

@@ -73,7 +73,7 @@ export function fileNoun(item: Pick<FileItem, "origin" | "mimeType">): string {
   return "File"
 }
 
-export function fileLabel(item: FileItem): string {
+function fileLabel(item: FileItem): string {
   return item.label ?? item.name
 }
 

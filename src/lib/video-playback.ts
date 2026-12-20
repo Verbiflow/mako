@@ -14,7 +14,7 @@ export interface PlaybackDocument<Video extends PlayableVideo> {
 }
 
 /** One player's handle on the rules; each returns nothing and does no React work. */
-export interface VideoPlayer {
+interface VideoPlayer {
   /** Within 200px of the viewport: load the metadata, so its size and length are known before play. */
   near(): void
   /** It entered or left the viewport: leaving pauses it. */

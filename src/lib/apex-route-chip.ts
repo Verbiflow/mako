@@ -11,7 +11,7 @@ export function routeWanted(text: string, apexes: readonly { conversation?: stri
 }
 
 /** Whether the draft's chip comes off (`unaddress`), and whether the router's Apex then goes on (`address`). */
-export interface ChipStep {
+interface ChipStep {
   unaddress: boolean
   address: boolean
 }

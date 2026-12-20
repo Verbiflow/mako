@@ -11,7 +11,7 @@ import {
 } from "@tanstack/react-virtual"
 
 /** What a list gives: the scroll element's own observers and scrolling are filled in. */
-export type VirtualRowsOptions<TScroll extends Element, TItem extends Element> = PartialKeys<
+type VirtualRowsOptions<TScroll extends Element, TItem extends Element> = PartialKeys<
   VirtualizerOptions<TScroll, TItem>,
   "observeElementRect" | "observeElementOffset" | "scrollToFn"
 >
@@ -22,7 +22,7 @@ export type VirtualRowsOptions<TScroll extends Element, TItem extends Element> =
  * `virtualizer` stays one object for its life and is for effects, events and row refs (`useRowRef`), never for
  * reading in render.
  */
-export interface VirtualRows<TScroll extends Element, TItem extends Element> {
+interface VirtualRows<TScroll extends Element, TItem extends Element> {
   virtualizer: Virtualizer<TScroll, TItem>
   items: VirtualItem[]
   totalSize: number

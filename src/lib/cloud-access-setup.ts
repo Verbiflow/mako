@@ -20,7 +20,7 @@ export interface SetupFacts {
 }
 
 /** One federated credential, as `az ad app federated-credential create` takes it. */
-export interface AzureCredential {
+interface AzureCredential {
   name: string
   issuer: string
   subject: string
@@ -29,10 +29,10 @@ export interface AzureCredential {
 }
 
 /** The audience AWS STS takes, and the one Entra's token exchange takes. */
-export const AWS_AUDIENCE = "sts.amazonaws.com"
-export const AZURE_AUDIENCE = "api://AzureADTokenExchange"
+const AWS_AUDIENCE = "sts.amazonaws.com"
+const AZURE_AUDIENCE = "api://AzureADTokenExchange"
 /** The audience a Vault role binds when the person names none. */
-export const VAULT_AUDIENCE = "vault"
+const VAULT_AUDIENCE = "vault"
 /** The claims every token carries, in the order the explainer lists them. */
 export const TOKEN_CLAIMS = [
   { claim: "iss", says: "the issuer above" },
@@ -77,7 +77,7 @@ export function issuerHost(issuer: string): string {
 }
 
 /** Where the issuer's signing keys and discovery document are. */
-export function issuerUrls(issuer: string) {
+function issuerUrls(issuer: string) {
   const base = issuer.replace(/\/+$/, "")
   return { jwks: `${base}/jwks`, discovery: `${base}/.well-known/openid-configuration` }
 }
@@ -107,7 +107,7 @@ const or = (value: string | undefined, placeholder: string) => (value?.trim() ? 
 /* AWS                                                                 */
 /* ------------------------------------------------------------------ */
 
-export interface AwsSetup {
+interface AwsSetup {
   /** The AWS account's 12-digit ID; a placeholder until typed. */
   accountId?: string
   roleName?: string
@@ -224,7 +224,7 @@ export function awsTemplate(facts: SetupFacts, setup: AwsSetup): string {
 /* Google Cloud                                                        */
 /* ------------------------------------------------------------------ */
 
-export interface GcpSetup {
+interface GcpSetup {
   /** The Google Cloud project's ID and number; placeholders until typed. */
   projectId?: string
   projectNumber?: string
@@ -289,7 +289,7 @@ export function gcpCommands(facts: SetupFacts, setup: GcpSetup): string {
 /* Azure                                                               */
 /* ------------------------------------------------------------------ */
 
-export interface AzureSetup {
+interface AzureSetup {
   /** The app registration's client ID; a placeholder until typed. */
   clientId?: string
   subscriptionId?: string
@@ -344,7 +344,7 @@ export function azureCommands(facts: SetupFacts, setup: AzureSetup): string {
 /* Vault                                                               */
 /* ------------------------------------------------------------------ */
 
-export interface VaultSetup {
+interface VaultSetup {
   mount?: string
   role?: string
   namespace?: string

@@ -17,7 +17,7 @@ export function sessionName(facts: Pick<SessionFacts, "title">, harness: string)
 }
 
 /** Who a Session is in a short phrase, its harness and whether it's a fork: "Cursor", "Cursor fork". */
-export function sessionWho(facts: Pick<SessionFacts, "fork">, harness: string): string {
+function sessionWho(facts: Pick<SessionFacts, "fork">, harness: string): string {
   return facts.fork ? `${harness} fork` : harness
 }
 
@@ -47,7 +47,7 @@ function forkPhrase(facts: SessionFacts, parent: string | undefined, harness: st
 }
 
 /** When the person last worked in it, for a sentence: "last message 4 minutes ago", "started 2 hours ago". */
-export function workedPhrase(facts: SessionFacts, now: number): string {
+function workedPhrase(facts: SessionFacts, now: number): string {
   const at = lastWorked(facts)
   const verb = facts.promptedAt !== undefined ? "last message" : facts.harnessWroteAt !== undefined ? "active" : "started"
   return `${verb} ${copyAge(at, now)}`
@@ -67,7 +67,7 @@ export function sessionBrief(facts: SessionFacts, now: number, harness: string, 
 }
 
 /** How it stands and since when, at a bar's width: "Asleep · Oct 12", "Idle · 4h". */
-export function standingBrief(facts: SessionFacts, now: number): string {
+function standingBrief(facts: SessionFacts, now: number): string {
   return `${STANDING_WORDS[sessionStanding(facts, now)]} · ${formatRelative(lastWorked(facts))}`
 }
 
@@ -85,7 +85,7 @@ export function asleepFoldWords(folded: number): string {
 }
 
 /** The composer's line over its field: where the words go, how that Session stands, and what it was forked from. */
-export interface SendsToLine {
+interface SendsToLine {
   words: string
   standing: string
   forked: string | undefined
@@ -104,7 +104,7 @@ export function sendsToLine(facts: SessionFacts, harness: string, parent: string
 }
 
 /** How long a resting Session has rested, for a sentence: "20 days", "a day", "5 hours". */
-export function restedFor(milliseconds: number): string {
+function restedFor(milliseconds: number): string {
   const hours = Math.floor(milliseconds / 3_600_000)
   if (hours < 24) return hours <= 1 ? "an hour" : `${hours} hours`
   const days = Math.floor(hours / 24)

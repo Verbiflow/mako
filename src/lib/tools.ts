@@ -27,7 +27,7 @@ const identities = new WeakMap<Block | Entry, ToolIdentity>()
  * mutated, when a call changes, so a long transcript re-resolves only the call
  * that moved.
  */
-export function cachedToolIdentity(owner: Block, source: ToolSource): ToolIdentity {
+function cachedToolIdentity(owner: Block, source: ToolSource): ToolIdentity {
   const cached = identities.get(owner)
   if (cached) return cached
   const identity = identifyTool(source)
@@ -303,7 +303,7 @@ export function makoCallRefusal(call: Pick<ToolCall, "tool" | "isError" | "resul
 }
 
 /** What the person did to an agent's computer use, when a call ended on it: paused it by taking over, or stopped it. */
-export type PersonHold = "paused" | "stopped"
+type PersonHold = "paused" | "stopped"
 
 /**
  * A computer call the person held back: it ended because they took over the window it drove or pressed Stop, which
@@ -553,7 +553,7 @@ export function primaryArgument<Content>(value: Content): string {
   return ""
 }
 
-export interface ToolExecutionOutput {
+interface ToolExecutionOutput {
   status: string
   duration?: string
   output: string
@@ -592,7 +592,7 @@ export function argAt<Content>(
   return stringContent(parseToolArguments(value)?.[key])
 }
 
-export function booleanArgAt<Content>(
+function booleanArgAt<Content>(
   value: Content,
   key: string
 ): boolean | undefined {

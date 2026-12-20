@@ -20,7 +20,7 @@ export function unreadSummary(report: Pick<UnreadReport, "rows" | "records" | "s
   return `Mako couldn't read ${parts.join(" and ")}, shown by the harness version that wrote them.${unknown}`
 }
 
-export interface UnreadRowWords {
+interface UnreadRowWords {
   version: string
   /** Where the version comes from, for its tip. */
   versionDetail: string

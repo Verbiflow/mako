@@ -1,7 +1,7 @@
 import type { RailNav } from "@/state/prefs"
 
 /** A row of the rail's fixed top, by what it runs or opens (`data-rail-top-row`). */
-export type RailTopRow = "session.new" | "apex.new" | "view.command-palette" | "inbox" | "pulls" | "automations" | "setup"
+type RailTopRow = "session.new" | "apex.new" | "view.command-palette" | "inbox" | "pulls" | "automations" | "setup"
 
 /**
  * The rail's top rows, top to bottom: New thread always; New Apex wherever its form is; then Search, the Inbox, Pull

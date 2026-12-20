@@ -18,7 +18,7 @@ export { chipLabel, threadLabel } from "./chip-label"
  * A label is one unit. An edit that reaches inside it removes the whole
  * conversation, as Backspace does at its end.
  */
-export interface DraftSpan {
+interface DraftSpan {
   draftStart: number
   draftEnd: number
   viewStart: number
@@ -30,7 +30,7 @@ export interface DraftView {
   spans: DraftSpan[]
 }
 
-export type DraftPiece = Segment & { start: number }
+type DraftPiece = Segment & { start: number }
 
 /** The draft in reading order, each piece with its offset; a record's anchor is a `context` piece. */
 export function draftPieces(text: string): DraftPiece[] {
@@ -91,12 +91,12 @@ export function toViewOffset(view: DraftView, offset: number, toStart = false): 
   return offset + shift
 }
 
-export interface TextRange {
+interface TextRange {
   start: number
   end: number
 }
 
-export interface DraftEdit {
+interface DraftEdit {
   draft: string
   /** Where the caret goes in the edited draft. */
   caret: number

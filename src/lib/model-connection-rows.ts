@@ -14,7 +14,7 @@ import {
  * Apart from the components, so `test-model-connection-rows.tsx` checks them without a window.
  */
 
-export const CONNECTION_GROUPS: ReadonlyArray<{ kind: ModelConnectionKind; title: string; note: string }> = [
+const CONNECTION_GROUPS: ReadonlyArray<{ kind: ModelConnectionKind; title: string; note: string }> = [
   { kind: "subscription", title: "Subscriptions", note: "Sign in with the plan you already pay for." },
   { kind: "gateway", title: "Gateways", note: "Paste a key; its models appear under every harness that takes them." },
   { kind: "local", title: "Local", note: localWords("Models running on this Mac, which your agents reach on localhost.") },
@@ -52,7 +52,7 @@ export function providerRowStatus(
 }
 
 /** An endpoint's host, as a row names it. */
-export function endpointHost(url: string): string {
+function endpointHost(url: string): string {
   try {
     return new URL(url).host
   } catch {

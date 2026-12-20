@@ -1,7 +1,7 @@
 import type { ThreadWorktree, WorktreeSummary } from "@mako/host/contracts/thread-worktrees"
 
 /** What a rail row's worktree mark shows: the branch's state as a glyph, never a hue. */
-export type WorktreeMarkState =
+type WorktreeMarkState =
   | { kind: "branch" }
   | { kind: "ahead"; ahead: number }
   | { kind: "pull"; number: number; draft: boolean }

@@ -184,7 +184,7 @@ export function runtimeRowView(
 }
 
 /** A vendor release newer than the build this Mako runs, in the row's words. */
-export function releasedWords(info: HarnessUpdateInfo): string | undefined {
+function releasedWords(info: HarnessUpdateInfo): string | undefined {
   if (!info.newerRelease) return undefined
   return `${info.releaseOf ? `${info.releaseOf} ` : ""}${info.newerRelease} is out · Mako is checking it`
 }

@@ -34,13 +34,13 @@ export function carriedFileState(file: CarriedFileView, now = Date.now()): strin
 }
 
 /** A part's or a question's words: what it says first, then why. */
-export interface CarriedWords {
+interface CarriedWords {
   title: string
   detail: string
 }
 
 /** The move's question: its words and its two answers. */
-export interface CarriedQuestion extends CarriedWords {
+interface CarriedQuestion extends CarriedWords {
   decline: string
   accept: string
 }

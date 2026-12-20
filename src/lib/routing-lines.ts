@@ -33,7 +33,7 @@ export function automationTaskLine(words: Pick<TaskHeader, "via" | "why" | "move
  * router was unsure of, the Apexes it could be (`unsure`), each a Send to; in an Apex's Thread, "Sent to Mobile ·
  * why" (`sent`), with Move to a Thread for the person's own message. Nothing for a message no router touched.
  */
-export type RoutedHere =
+type RoutedHere =
   | { kind: "moved"; words: string }
   | { kind: "unsure"; words: string; could: Apex[] }
   | { kind: "sent"; words: string; own: boolean }

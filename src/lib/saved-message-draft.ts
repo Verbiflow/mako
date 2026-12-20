@@ -11,7 +11,7 @@ import type { ProposedPlan } from "@mako/sessions/content"
  * chips, read the way the transcript reads it (`readSent`), and the files it
  * carried. The request and its native delivery receipt stay intact.
  */
-export interface SavedMessageDraft {
+interface SavedMessageDraft {
   text: string
   attachments: Attachment[]
   plans: ProposedPlan[]

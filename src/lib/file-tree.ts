@@ -12,7 +12,7 @@ import type { GitFile } from "@/lib/types"
  * with only those files beneath, and no nesting: the flat list editors offer.
  */
 
-export interface TreeDir {
+interface TreeDir {
   kind: "dir"
   key: string
   /** The collapsed label, e.g. `src/components/rail`. */
@@ -28,7 +28,7 @@ export interface TreeDir {
   staged: number
 }
 
-export interface TreeFile {
+interface TreeFile {
   kind: "file"
   key: string
   /** Just the file name; the directory is implied by its parent row. */

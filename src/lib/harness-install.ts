@@ -8,7 +8,7 @@ import type {
  * harness picker and the line above the composer. Decided from the host's reading alone, so a click in one place
  * shows its progress and its outcome in all of them. Kept React-free so the words can be checked without a renderer.
  */
-export interface MissingHarness {
+interface MissingHarness {
   /** The runtime key the install runs under: the harness's own row. */
   id: string
   /** What Mako would run here; none when none of the harness's installers can run on this machine. */
@@ -23,7 +23,7 @@ export interface MissingHarness {
 }
 
 /** How long a finished install still offers its next step, signing in, before it reads as an ordinary harness. */
-export const RECENT_INSTALL_MS = 10 * 60_000
+const RECENT_INSTALL_MS = 10 * 60_000
 
 /** The harness as its install reads, or nothing once it's installed or before its first reading. */
 export function missingHarness(

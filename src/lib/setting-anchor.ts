@@ -87,4 +87,4 @@ export function revealSetting(target: SettingTarget, root: () => ParentNode | nu
 }
 
 /** As long as `setting-reveal` runs in `index.css`. */
-export const REVEAL_MS = 2_200
+const REVEAL_MS = 2_200

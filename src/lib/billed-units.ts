@@ -5,7 +5,7 @@ import { formatUsd } from "@/lib/format"
 const DIGITS = { credits: 2, ACUs: 4 } satisfies Record<BillingUnit, number>
 
 /** One unit's amount as the harness shows it: "1.50 credits", "0.2500 ACUs". */
-export function unitWords(amount: number, unit: BillingUnit): string {
+function unitWords(amount: number, unit: BillingUnit): string {
   const digits = DIGITS[unit]
   const words = amount.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })
   return `${words} ${unit === "credits" && amount === 1 ? "credit" : unit === "ACUs" && amount === 1 ? "ACU" : unit}`

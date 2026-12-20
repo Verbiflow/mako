@@ -1,5 +1,5 @@
 /** One run of words in a word diff: kept, removed or added. */
-export interface WordRun {
+interface WordRun {
   mark: "same" | "add" | "remove"
   text: string
 }

@@ -4,7 +4,7 @@ import type { UsageBalance, UsageResetCredits, UsageWindow } from "@/lib/types"
 const HOUR = 60
 
 /** "5-hour", "Daily", "Weekly", "Monthly": the name a plan page uses (`limitPeriod`). */
-export function usageWindowPeriod(minutes: number): string {
+function usageWindowPeriod(minutes: number): string {
   return limitPeriod(minutes).replace(/^\S/, (first) => first.toUpperCase())
 }
 

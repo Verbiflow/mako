@@ -67,7 +67,7 @@ export interface FormItem {
   mark: FormMark
 }
 
-export type PromptBlockKey = "objective" | "doneWhen" | "boundaries" | "output"
+type PromptBlockKey = "objective" | "doneWhen" | "boundaries" | "output"
 
 export interface PromptBlock {
   key: PromptBlockKey
@@ -89,16 +89,16 @@ export interface FormTrigger extends FormItem {
   trigger?: AutomationTrigger
 }
 
-export type FormSectionKey = "start" | "thread" | "limits" | "result"
+type FormSectionKey = "start" | "thread" | "limits" | "result"
 
-export interface FormSection {
+interface FormSection {
   key: FormSectionKey
   title: string
   fields: FormField[]
   changed: boolean
 }
 
-export interface AutomationForm {
+interface AutomationForm {
   name: FormField
   prompt: { blocks: PromptBlock[]; changed: boolean }
   triggers: { items: FormTrigger[]; changed: boolean }
@@ -145,7 +145,7 @@ export const FORM_LABELS = {
 } as const
 
 /** "If this Mac is off", or the device's or nothing for the cloud, which is never off. */
-export function whenAwayLabel(place: string): string | undefined {
+function whenAwayLabel(place: string): string | undefined {
   if (place === "cloud") return undefined
   if (place.startsWith("device:")) return `If ${place.slice("device:".length)} is off`
   return localWords("If this Mac is off")
@@ -182,7 +182,7 @@ function dayIndex(wall: { year: number; month: number; day: number }): number {
 }
 
 /** A trigger's sentence, and the same schedule as written when the sentence says it in the person's own time. */
-export interface TriggerWords {
+interface TriggerWords {
   text: string
   note?: string
 }
@@ -234,7 +234,7 @@ function cadence(preset: Extract<ReturnType<typeof presetOf>, { hour: number }>,
 }
 
 /** A trigger as the form says it, with its condition; a schedule in the person's own time. */
-export function triggerFormWords(trigger: AutomationTrigger, now = Date.now(), local = localZone()): TriggerWords {
+function triggerFormWords(trigger: AutomationTrigger, now = Date.now(), local = localZone()): TriggerWords {
   if (trigger.kind !== "schedule") return { text: triggerWithCondition(trigger) }
   const words = scheduleWords(trigger.cron, trigger.timezone, now, local)
   return { ...words, text: trigger.runWhen ? `${words.text}, only if ${lowerFirst(trigger.runWhen)}` : words.text }
@@ -367,7 +367,7 @@ function sectionFields(key: FormSectionKey, definition: JsonValue | undefined, w
 type Mark = "same" | "remove" | "add"
 
 /** Each of `before` and `after` kept, removed or added, by their longest common run. */
-export function sequenceDiff(before: readonly string[], after: readonly string[]): Array<{ mark: Mark; text: string }> {
+function sequenceDiff(before: readonly string[], after: readonly string[]): Array<{ mark: Mark; text: string }> {
   const a = before
   const b = after
   const table: number[][] = Array.from({ length: a.length + 1 }, () => Array.from({ length: b.length + 1 }, () => 0))
@@ -456,7 +456,7 @@ function compareTriggers(before: FormTrigger[], after: FormTrigger[]): FormTrigg
   return [...items, ...removed.map((each): FormTrigger => ({ ...each, mark: "removed", was: each.text }))]
 }
 
-export interface FormWords {
+interface FormWords {
   harnessLabel: (id: string) => string
   /** An Apex's name by its handle. */
   nameOf?: (handle: string) => string | undefined

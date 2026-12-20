@@ -32,7 +32,7 @@ export function isTestFile(path: string): boolean {
 }
 
 /** The files a list shows, and how many test files were folded out of it. */
-export interface FoldedFiles<File> {
+interface FoldedFiles<File> {
   shown: readonly File[]
   folded: number
 }

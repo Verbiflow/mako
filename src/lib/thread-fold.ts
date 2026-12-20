@@ -117,14 +117,14 @@ export function presenceStatusOf(status: ThreadStatus): AcpPresence["status"] | 
 }
 
 /** One Session of a folded Thread, as its row reports it. */
-export interface FoldedSession {
+interface FoldedSession {
   key: string
   harness: string
   status: ThreadStatus
 }
 
 /** What a folded row says about its Sessions together. */
-export interface FoldedThreadState {
+interface FoldedThreadState {
   /** The row's mark: the Session that most needs you, else one still going, else one with news. */
   status: ThreadStatus
   /** Every Session, in tab order. */
