@@ -381,6 +381,27 @@
   background: var(--hairline);
 }
 
+/* An input in words, when a call's own row doesn't say it: each argument's name, then its value, four lines at most. */
+[data-chat-style="console"] [data-tool-arg] {
+  display: flex;
+  gap: 1ch;
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-tool-arg] > dt {
+  flex: none;
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] [data-tool-arg] > dd {
+  min-width: 0;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+
 /* ---------- a thought: ✻ in the gutter; opened, its words on the column a step down */
 
 [data-chat-style="console"] [data-thinking] > button {

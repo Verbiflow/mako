@@ -9,6 +9,7 @@ import {
   bodyIsResult,
   formatToolArguments,
   hasToolArguments,
+  toolArgumentLines,
   makoCallRefusal,
   personHold,
   personHoldWords,
@@ -405,6 +406,7 @@ export function Ending({ call }: { call: ToolCall }) {
 function DefaultBody({ call, dense }: { call: ToolCall; dense: boolean }) {
   const steps = useRunningSteps(call)
   const links = useBackgroundLinks()
+  const consoleLook = useContext(ChatStyleContext) === "console"
   // A refusal opens onto its reasons in words: what was asked is its row's, and its JSON says nothing more.
   const refused = makoCallRefusal(call)
   if (refused) return <p data-tool-refusal className="max-w-prose text-ui text-muted-foreground">{refused}</p>
@@ -416,7 +418,11 @@ function DefaultBody({ call, dense }: { call: ToolCall; dense: boolean }) {
   return (
     <div className="space-y-2">
       {said.length ? <SaidList said={said} /> : null}
-      {args ? (
+      {args && consoleLook ? (
+        <CopyableBlock label="input" text={input}>
+          <ArgumentLines call={call} />
+        </CopyableBlock>
+      ) : args ? (
         <CopyableBlock label="input" text={input}>
           <pre className="bg-raised px-2 py-1.5 font-mono text-label leading-relaxed break-words whitespace-pre-wrap text-muted-foreground">
             {input}
@@ -434,6 +440,20 @@ function DefaultBody({ call, dense }: { call: ToolCall; dense: boolean }) {
       ) : null}
       <Ending call={call} />
     </div>
+  )
+}
+
+/** Console's input: each argument on its own line, its name then its value, never the JSON they came in. */
+function ArgumentLines({ call }: { call: ToolCall }) {
+  return (
+    <dl data-tool-args>
+      {toolArgumentLines(call.arguments).map(([name, value]) => (
+        <div key={name} data-tool-arg>
+          <dt>{name}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
   )
 }
 
