@@ -45,6 +45,11 @@ export interface McpProxyDeps {
   signInNeeded?(conversationId: string, server: string, thread: boolean): void
   /** A cloud machine's host: what a server waits on (a value, a sign-in) lives on the person's device, and a client hears so. */
   onMachine?: boolean
+  /**
+   * The `PATH` a stdio server starts with: the person's login shell's, as every harness's launch gets it. An app opened
+   * from the Finder has launchd's, where a server's `node` or `uvx` isn't found.
+   */
+  path?(): Promise<string | undefined>
 }
 
 export class McpProxy {
@@ -236,7 +241,8 @@ export class McpProxy {
       // A server of every Thread starts in the person's home; a project's, and one a grant runs alone, in the checkout.
       const cwd = (shared && server.project === undefined ? undefined : this.#deps.cwd(conversationId)) ?? homedir()
       const key = createHash("sha256").update(JSON.stringify([server.command, server.args, Object.entries(values.values).sort(([left], [right]) => left.localeCompare(right)), cwd, shared ? null : grant])).digest("hex")
-      await this.#stdio.hold(key, grant, { name: server.name, command: server.command, args: server.args, values: values.values, cwd, linger: shared ? SHARED_LINGER_MS : 0 })
+      const path = await this.#deps.path?.()
+      await this.#stdio.hold(key, grant, { name: server.name, command: server.command, args: server.args, values: values.values, cwd, linger: shared ? SHARED_LINGER_MS : 0, ...(path && { path }) })
       // Closed while it started: its hold goes with it.
       if (this.#held.get(grant) !== servers) {
         this.#stdio.release(grant)

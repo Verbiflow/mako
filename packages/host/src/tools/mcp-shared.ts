@@ -31,6 +31,8 @@ export interface StdioSpec {
   args: readonly string[]
   /** Its own variables, beside the default environment and nothing else of the host's. */
   values: Readonly<Record<string, string>>
+  /** The `PATH` it finds its command on: the person's login shell's, as a harness's launch has it. */
+  path?: string
   cwd: string
   /** How long it outlives its last grant: a launch soon after joins it instead of starting it again. 0 for a grant's own. */
   linger: number
@@ -95,7 +97,7 @@ class Upstream {
 
   async #connect(): Promise<{ client: Client; transport: StdioClientTransport }> {
     const { Client, StdioClientTransport, getDefaultEnvironment } = this.#sdk
-    const transport = new StdioClientTransport({ command: this.spec.command, args: [...this.spec.args], env: { ...getDefaultEnvironment(), ...this.spec.values }, cwd: this.spec.cwd, stderr: "ignore" })
+    const transport = new StdioClientTransport({ command: this.spec.command, args: [...this.spec.args], env: { ...getDefaultEnvironment(), ...(this.spec.path && { PATH: this.spec.path }), ...this.spec.values }, cwd: this.spec.cwd, stderr: "ignore" })
     // It may ask back what a harness answers: each request goes to the session whose call is in flight (`#ask`).
     const client = new Client({ name: "mako", version: "1.0.0" }, { capabilities: { sampling: {}, elicitation: {}, roots: {} } })
     client.fallbackRequestHandler = (request, extra) => this.#ask(request, extra.signal)
