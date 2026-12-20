@@ -405,6 +405,38 @@ try {
     revision = 2
     await still.refresh()
     assert.equal(rounds, 2, "moved, it is")
+    // A round reuses its Thread's last plan while its conversation and this device's worktrees stand: a plan checks
+    // every worktree of this device (`assertMovePlace`), for every Thread at work, every round.
+    let places = 1
+    let planned = 0
+    let refuse = false
+    const steadyWork = { conversationId: "c-8", thread: "local-8", harness: "codex" }
+    const steady = new CloudReadiness({ file: join(root, "steady.json"), git, scratch: join(root, "steady-scratch"), account: () => account, enabled: async () => true,
+      working: () => [steadyWork], revision: () => revision, places: () => places, leaving: () => false,
+      plan: async () => {
+        planned += 1
+        if (refuse) throw new Error("A tab in this Thread works outside its worktree.")
+        return { thread: "local-8", folder, repository, paths: [], harness: "codex" }
+      }, sendRecords: async () => [], newCloudThread: () => "t-steady" })
+    const turnEnds = () => steady.flush([steadyWork], Date.now() + 5_000)
+    await steady.refresh()
+    assert.equal(planned, 1, "its first round plans")
+    await turnEnds()
+    await turnEnds()
+    assert.equal(planned, 1, "rounds with nothing moved reuse that plan")
+    places = 2
+    await turnEnds()
+    assert.equal(planned, 2, "a worktree of this device changed: planned again")
+    await turnEnds()
+    assert.equal(planned, 2)
+    revision = 3
+    await turnEnds()
+    assert.equal(planned, 3, "its conversation moved: planned again")
+    refuse = true
+    places = 3
+    await turnEnds()
+    await turnEnds()
+    assert.equal(planned, 5, "a plan that refused isn't kept: each round asks again")
   }
   console.log("PASS: agents at work are handed off one move per Thread, named by the handoff; the sleep is held until the handoff answers or its deadline; Threads at work stand by in the cloud with only what changed, taken once by their move")
 } finally {
