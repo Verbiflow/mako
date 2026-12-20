@@ -407,7 +407,13 @@ cannot supply a path, device or account. Archived Sessions stay out of the resul
    A Session created in March and active yesterday belongs to yesterday. The range selects Sessions, not messages.
    The list includes each Session once, with its Thread ID. It orders by last activity, then Session ID. Pass
    `next` as `cursor` without dates to continue the same selection. A new arrival appears on a fresh list.
-   The default and maximum `limit` are 20. Narrow the dates if the local and recent selection exceeds 8,192 Sessions.
+   The default and maximum `limit` are 20; a larger one reads as 20. Narrow the dates if the local and recent selection exceeds 8,192 Sessions.
+
+`limit` counts on the other actions too: `search` shows that many hits a page (at most 25) and `turns` lists that many
+of the newest turns (at most 80). Only `since`, `until`, `cursor` and `sessions` belong to `list` and `batch`, and the
+refusal names the one sent. A range like `12.7-9`, whose end is below its turn, reads entries 7–9 of turn 12, as agents
+write it; `12.7-14` still reads from entry 7 of turn 12 to turn 14. A payload ref naming a field its entry lacks
+(`/input` of a reply) reads the field it has and says so (`test-thread-history.ts`).
 2. `action: "batch"` accepts `sessions: [{session: "…"}, {session: "…"}]` with up to four IDs. Each returns a page
    of newest-first excerpts. An optional literal `query` matches case-insensitively. For each Session with a
    `next`, pass it as that item's `cursor` and repeat the same query. An empty page can have a next page.
