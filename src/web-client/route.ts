@@ -100,7 +100,7 @@ export function goTo(next: WebRoute, base: string): void {
  */
 export type WebForm = "desk" | "tablet" | "phone"
 
-export const WIDE_QUERY = "(min-width: 768px)"
+const WIDE_QUERY = "(min-width: 768px)"
 const DESK_QUERY = "(min-width: 768px) and (pointer: fine) and (hover: hover)"
 
 function formNow(): WebForm {

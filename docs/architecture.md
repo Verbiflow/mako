@@ -64,7 +64,10 @@ Inside the package, `contracts/` is the wire and imports only itself;
 reports, the platform, secrets, the lifecycle, the scheduler, the lock, heavy
 packages) and imports only itself and the contracts. Each domain is a folder
 that reaches another domain only through its entry, `<domain>/index.ts`, and
-files directly in `src/` compose the host. A domain too large to read and
+files directly in `src/` compose the host. `openCore` in `core.ts` runs the core's steps in order; each step
+is a `core-*.ts` file that wires one domain or one path (the cloud's conversations, the event fan-out) and hands
+back what later steps take, and a value a step needs before the step that makes it is a field of `LateParts`
+(`core-parts.ts`), read with `?.`. A domain too large to read and
 run in one stretch of the host's thread has a second entry for those files
 alone, `<domain>/load.ts`: its modules in parts, the last its `index.ts`,
 which `create-host.ts` imports a part a turn of the loop before the core

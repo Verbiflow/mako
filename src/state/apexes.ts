@@ -33,7 +33,7 @@ import { createHook, createStore } from "@/state/store"
  * and which reader's rules the Overview previews. The host tells every window `apexes`, `apex-plan` and `apex-rules`
  * as they change; what's shown here is what it said last.
  */
-export interface ApexesState {
+interface ApexesState {
   byThread: Readonly<Record<string, ApexEntry>>
   loaded: boolean
   plans: Readonly<Record<string, string>>
@@ -216,7 +216,7 @@ export async function putMemory(memory: Memory): Promise<boolean> {
 }
 
 /** An Apex's digest from its roster and plan, as the host builds its note: the same function, so they can't differ. */
-export function useApexDigest(apex: ApexEntry | undefined, seenAt = apex?.seenAt): ApexDigest {
+function useApexDigest(apex: ApexEntry | undefined, seenAt = apex?.seenAt): ApexDigest {
   const fins = useRailAcp((state) => (apex ? threadChildren(state, apex.thread) : NONE))
   const plan = useApexes((state) => (apex ? state.plans[apex.thread] : undefined))
   return useMemo(() => apexDigest(fins, plan, seenAt), [fins, plan, seenAt])
@@ -227,7 +227,7 @@ export function useApexDigest(apex: ApexEntry | undefined, seenAt = apex?.seenAt
  * finished since the person last looked is drawn there alone, and joins Done or Failed once it's been read, so one Fin
  * is never two rows of the same Overview.
  */
-export interface ApexNews {
+interface ApexNews {
   digest: ApexDigest
   /** The Fins New draws, by Thread (`newFins`). */
   fresh: ReadonlySet<string>
@@ -241,7 +241,7 @@ export function useApexNews(apex: ApexEntry | undefined): ApexNews {
 }
 
 /** How long a digest is open before what's new in it counts as read. */
-export const SEEN_AFTER_MS = 4_000
+const SEEN_AFTER_MS = 4_000
 
 /**
  * What a digest on screen counts as new: what finished since the person last read it, as it stood when it opened, so
@@ -274,7 +274,7 @@ export async function draftApexDescription(conversation: string): Promise<string
 }
 
 /** Drafts whose routed Apex the person took off: not offered again for that draft until it's sent or cleared. */
-export const routeDismissedStore = createStore<{ drafts: Readonly<Record<string, string>> }>({ drafts: {} })
+const routeDismissedStore = createStore<{ drafts: Readonly<Record<string, string>> }>({ drafts: {} })
 export const useRouteDismissed = createHook(routeDismissedStore)
 
 /** The person took a routed Apex off this draft: keep it a new Thread. `routed` is the Thread it was routed to. */
@@ -299,7 +299,7 @@ export type ApexDialog =
   | { mode: "promote-folder"; folder: { id: string; name: string; threads: readonly string[]; project?: string } }
   | null
 /** `anchor`: the control pressed to open it (New Apex, a menu's row): the form opens there (`pressedAnchor`). */
-export const apexDialogStore = createStore<{ open: ApexDialog; anchor: Element | PressedPlace | null }>({ open: null, anchor: null })
+const apexDialogStore = createStore<{ open: ApexDialog; anchor: Element | PressedPlace | null }>({ open: null, anchor: null })
 export const useApexDialog = createHook(apexDialogStore)
 
 export function openNewApex(folder?: string, cluster?: { key: string; name: string }, from?: { suggestion: string; name: string }): void {
@@ -396,7 +396,7 @@ export async function releaseFromApex(fin: { thread: string; title: string }, ap
  * A message the person addressed to an Apex from `@` in another composer, a new Thread's included: it goes to that
  * Apex's conversation as theirs, and the Apex opens. Kept by the composer's draft until sent or cleared.
  */
-export interface ApexAddressee {
+interface ApexAddressee {
   thread: string
   name: string
   conversation: string
@@ -484,7 +484,6 @@ export async function answerPlan(thread: string, section: string, index: number,
 /** Each Apex's Between Apexes list as its host last said it (`mako:apex-between`), by Thread. */
 const betweenStore = createStore<{ rows: Readonly<Record<string, readonly BetweenRow[]>> }>({ rows: {} })
 export const useBetween = createHook(betweenStore)
-export const betweenApexesStore = betweenStore
 
 /** The reads under way, by Thread: the lines of one transcript that ask at once share one. */
 const betweenReads = new Map<string, Promise<void>>()

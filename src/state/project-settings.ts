@@ -37,7 +37,7 @@ export const APPS_SECTION = "apps"
 export const PROJECT_APP_PART = "project-app"
 export const PROJECT_SETUP_PART = "project-setup"
 export const PROJECT_ENVIRONMENT_PART = "project-environment"
-export type ProjectPart = "app" | "setup" | "environment"
+type ProjectPart = "app" | "setup" | "environment"
 
 /** Settings, open on one project's page, at its app or its setup when asked, or on the list of projects. */
 export function openProjectSettings(root?: string, part?: ProjectPart): void {
@@ -67,7 +67,7 @@ export function useProjectRoots(): string[] {
 }
 
 /** Every project: those the rail lists, and those the person hid from it, as Settings › Projects & Git groups them. */
-export interface ProjectGroups {
+interface ProjectGroups {
   active: string[]
   hidden: string[]
 }

@@ -48,7 +48,7 @@ export interface PrefetchLaunch {
   exchange?: readonly PrefetchStep[]
 }
 
-export interface PrefetchStep {
+interface PrefetchStep {
   /** One or more lines, written as they are. */
   send: string
   /** What a line the process wrote, parsed as JSON, matches when it answers this step. */

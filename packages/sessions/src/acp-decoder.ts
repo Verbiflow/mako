@@ -27,7 +27,7 @@ export interface AcpSessionPatch {
  * client folds these into the desk's `Decoded`; a store that kept the wire
  * folds the content into saved history.
  */
-export type AcpDecoded =
+type AcpDecoded =
   | { kind: "update"; update: LiveUpdate }
   | { kind: "state"; patch: AcpSessionPatch }
   | { kind: "unknown"; type: string; reason: "unknown"; raw: Raw }
@@ -42,8 +42,8 @@ function userWords(said: string): Extract<LiveUpdate, { kind: "user" }> {
 const state = (patch: AcpSessionPatch): AcpDecoded => ({ kind: "state", patch })
 const unknown = (type: string, raw: Raw): AcpDecoded => ({ kind: "unknown", type, reason: "unknown", raw })
 
-export type AcpToolCallUpdate = Extract<SessionUpdate, { sessionUpdate: "tool_call" }>
-export type AcpToolCallChange = Extract<SessionUpdate, { sessionUpdate: "tool_call_update" }>
+type AcpToolCallUpdate = Extract<SessionUpdate, { sessionUpdate: "tool_call" }>
+type AcpToolCallChange = Extract<SessionUpdate, { sessionUpdate: "tool_call_update" }>
 export type AcpUserChunk = Extract<SessionUpdate, { sessionUpdate: "user_message_chunk" }>
 
 /** The plan handover a harness layers on ACP's updates, opened once per session. Pure. */
@@ -97,7 +97,7 @@ export interface AcpDecoderHooks<Plans extends AcpPlanDecoder = AcpPlanDecoder> 
   plans?(): Plans
 }
 
-export interface AcpEffectsReading {
+interface AcpEffectsReading {
   harness: string
   cwd?(update: AcpToolUpdate): string | undefined
 }
@@ -109,7 +109,7 @@ export interface AcpEffectsReading {
  * read once, from the update that ends it, so they are the same live and
  * from a store that kept the wire, however the agent split its updates.
  */
-export class AcpCallEffects {
+class AcpCallEffects {
   private readonly calls = new Map<string, ReportedCall>()
   private readonly reading: AcpEffectsReading
 
@@ -161,7 +161,7 @@ function observedSettings(options: ModelOption[], model: string | undefined): Se
 }
 
 /** What an update needs beyond itself: the session's settings and the harness's reading of a tool. */
-export interface AcpUpdateContext {
+interface AcpUpdateContext {
   settings?: SessionSettings
   toolName?: string
   /** The harness counts this finished tool as failed though its status does not say so. */

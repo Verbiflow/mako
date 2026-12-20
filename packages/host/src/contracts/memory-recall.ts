@@ -8,8 +8,8 @@ import { liveMemory, MEMORY_SCOPES, notedMemories, wordSet, type Memory, type Me
  */
 
 /** How many lessons `memory_recall` answers when the call names no `limit`, and the most it answers. */
-export const RECALL_LIMIT = 8
-export const RECALL_MAX = 20
+const RECALL_LIMIT = 8
+const RECALL_MAX = 20
 
 /** A word as recall compares it: lowercased, and a plural's or a tense's ending taken off a longer word. */
 function stem(word: string): string {
@@ -25,7 +25,7 @@ function stems(text: string): Set<string> {
 }
 
 /** What `memory_recall` asks: words to match, one scope, how many. */
-export interface RecallAsk {
+interface RecallAsk {
   query?: string
   scope?: MemoryScope
   limit?: number
@@ -35,7 +35,7 @@ export interface RecallAsk {
 const SPECIFIC = { folder: 0, "you-folder": 1, you: 2 } as const satisfies Record<MemoryScope, number>
 
 /** What recall found: the lessons, most relevant first, and how many more matched past the limit. */
-export interface Recalled {
+interface Recalled {
   found: Memory[]
   more: number
 }

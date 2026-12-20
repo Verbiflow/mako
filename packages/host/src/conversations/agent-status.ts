@@ -6,7 +6,7 @@ import { CHILD_GROUPS, childGroup, type ChildGroup } from "../contracts/children
 import type { LiveRequest, LiveSnapshot } from "../contracts/live-conversations.js"
 import type { LiveSessionState, TokenCounts } from "../contracts/providers-acp.js"
 import { addBilled, BILLING_UNITS, contextOf, spendBetween, type BilledUnits, type TurnSpend } from "../contracts/usage-ledger.js"
-import { age } from "./agent-tool-compact.js"
+import { age, cut } from "./agent-tool-compact.js"
 
 /**
  * `agents_status`'s answer, worked out from facts the engine already holds (`Agents.status`): each Fin's state and
@@ -35,7 +35,7 @@ export interface StatusFinFacts {
 }
 
 /** A queued Fin's reason, from its state (`queuedWords` says the same in words). */
-export function statusWait(state: ChildState): StatusWait | undefined {
+function statusWait(state: ChildState): StatusWait | undefined {
   if (state.kind !== "queued") return undefined
   if (state.refused || state.held || state.apexStopped) return "held"
   if (state.after?.length) return "after"
@@ -50,7 +50,6 @@ function statusGroup(fin: StatusFinFacts): ChildGroup {
 /** The Fins that count for the person and the Apex first: what needs someone, then work, waits and failures. */
 const NAMED: ReadonlySet<ChildGroup> = new Set(["needs", "working", "queued", "failed"])
 
-const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text)
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim()
 
 function whyOf(fin: StatusFinFacts, now: number): string | undefined {

@@ -63,15 +63,15 @@ import { threads } from "@/state/threads"
  * A harness with neither has no plan mode in Mako; Cursor runs as Agent and
  * still proposes plans with its own plan tool.
  */
-export type PlanControl =
+type PlanControl =
   | { kind: "none" }
   | { kind: "setting"; option: string; active: boolean; locked?: string }
   | { kind: "mode"; mode: LiveSessionMode; active: boolean; locked?: string }
 
 /** Where the session the composer answers is: running, starting, resumed from a thread, or not started. */
-export type PlanPhase = "live" | "starting" | "thread" | "new"
+type PlanPhase = "live" | "starting" | "thread" | "new"
 
-export interface PlanInputs {
+interface PlanInputs {
   phase: PlanPhase
   options: readonly ModelOption[]
   settings: SessionSettings

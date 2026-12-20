@@ -27,7 +27,7 @@ interface Look {
 let chosen: Look = { theme: undefined, background: appearanceBackground(undefined), sidebar: sidebarInEffect(undefined) }
 let previewing: Partial<Look> | undefined
 /** The background on the page, and whether the chrome is glass, so its still counterpart lies behind the whole window. */
-export const backgroundStore = createStore<{ background: BackgroundId; glass: boolean }>({ background: chosen.background, glass: false })
+const backgroundStore = createStore<{ background: BackgroundId; glass: boolean }>({ background: chosen.background, glass: false })
 
 /**
  * Whether glass holds for `theme` (Mako's own for none): the palette's text reads on the chrome at the background's
@@ -94,7 +94,7 @@ export function pageThemeTokens(): Record<string, string> {
   return Object.fromEntries(Object.entries(PAGE_THEME_TOKENS).map(([name, token]) => [name, style.getPropertyValue(token).trim()]))
 }
 
-/** Tells what draws colours of its own (a terminal's canvas) that the page's colours changed. */
+/** Tells what draws colours of its own (the Output dock's canvas, an HTML preview's frame) that the page's colours changed. */
 export function themePainted(): void {
   document.dispatchEvent(new Event(THEME_PAINTED))
 }

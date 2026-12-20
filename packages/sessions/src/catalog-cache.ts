@@ -3,6 +3,7 @@ import { sep } from "node:path"
 import { onDemandCatalogPaths } from "./catalog-identity.js"
 import type { ThreadRef } from "./format.js"
 import { ThreadRefSchema } from "./thread-schema.js"
+import { isJsonObject, readNumber, readString, type JsonValue } from "./json-value.js"
 
 export interface CacheEntry {
   bytes: number
@@ -23,13 +24,6 @@ export function nativeTranscriptPath(path: string): string {
     ? path.replaceAll("/", sep) : path
 }
 
-type JsonScalar = boolean | number | string | null
-type JsonValue = JsonScalar | JsonRecord | JsonValue[]
-
-interface JsonRecord {
-  [key: string]: JsonValue | undefined
-}
-
 /** The on-demand reader's last native rows, for display while it starts. Only the reader can add kept history. */
 export async function savedNativeRows(identity: string): Promise<ThreadRef[]> {
   const raw = await readFile(onDemandCatalogPaths(identity).cache, "utf8").catch(() => undefined)
@@ -44,12 +38,12 @@ export function parseCache(raw: string): Map<string, CacheEntry> | null {
   try {
     const value: JsonValue = JSON.parse(raw)
     if (
-      !isJsonRecord(value) ||
+      !isJsonObject(value) ||
       readNumber(value, "version") !== CATALOG_CACHE_VERSION
     )
       return null
     const stored = value.entries
-    if (!isJsonRecord(stored)) return null
+    if (!isJsonObject(stored)) return null
     const entries = new Map<string, CacheEntry>()
     for (const [path, candidate] of Object.entries(stored)) {
       // Re-peek only these files. Keeping the old key would list the same file twice.
@@ -65,7 +59,7 @@ export function parseCache(raw: string): Map<string, CacheEntry> | null {
 }
 
 function parseCacheEntry(value: JsonValue | undefined): CacheEntry | null {
-  if (!isJsonRecord(value)) return null
+  if (!isJsonObject(value)) return null
   const bytes = readNumber(value, "bytes")
   const mtimeMs = readNumber(value, "mtimeMs")
   if (bytes === undefined || mtimeMs === undefined) return null
@@ -87,26 +81,3 @@ function parseCachedThreadRef(value: JsonValue | undefined): ThreadRef | null {
   const parsed = ThreadRefSchema.safeParse(value)
   return parsed.success ? parsed.data : null
 }
-
-function isJsonRecord(value: JsonValue | undefined): value is JsonRecord {
-  return Object.prototype.toString.call(value) === "[object Object]"
-}
-
-function isStringValue(value: JsonValue | undefined): value is string {
-  return Object.prototype.toString.call(value) === "[object String]"
-}
-
-function isNumberValue(value: JsonValue | undefined): value is number {
-  return Object.prototype.toString.call(value) === "[object Number]"
-}
-
-function readString(record: JsonRecord, key: string): string | undefined {
-  const value = record[key]
-  return isStringValue(value) ? value : undefined
-}
-
-function readNumber(record: JsonRecord, key: string): number | undefined {
-  const value = record[key]
-  return isNumberValue(value) && Number.isFinite(value) ? value : undefined
-}
-

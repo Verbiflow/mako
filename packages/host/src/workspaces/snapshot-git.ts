@@ -99,7 +99,7 @@ function environment(
  */
 export const STREAMED_BLOBS = ["-c", "core.bigFileThreshold=1"] as const
 /** What one Git command of a checkpoint may print: a listing of every file of a large repository fits. */
-export const SNAPSHOT_OUTPUT_BYTES = 64 * 1024 * 1024
+const SNAPSHOT_OUTPUT_BYTES = 64 * 1024 * 1024
 
 export async function snapshotGit(
   git: Git,

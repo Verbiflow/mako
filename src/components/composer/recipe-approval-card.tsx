@@ -3,6 +3,7 @@ import { AskCard, AskChoice } from "@/components/composer/ask-stepper"
 import { cn } from "@/lib/utils"
 import { approvalTitle, useApproveRecipe } from "@/state/recipe-approval"
 import type { RecipeApprovalView } from "@/state/thread-app"
+import { upperFirst } from "@/lib/format"
 
 /**
  * A committed recipe's card above the composer (`recipe-approval-slot.tsx`): every command it would run, what it sets
@@ -38,7 +39,7 @@ export function RecipeApproval({ cwd, approval }: { cwd: string; approval: Recip
 /** Why it waits, and every command it runs, what it sets and what it copies. */
 export function RecipeApprovalDetails({ approval, tall = false }: { approval: RecipeApprovalView; tall?: boolean }) {
   const why = approval.draft
-    ? `${approval.draft.by ? capitalized(approval.draft.by) : "An agent"} saved ${approval.file} below full access. Mako runs none of it, not even in that Thread, until you approve these commands; another save asks again.`
+    ? `${approval.draft.by ? upperFirst(approval.draft.by) : "An agent"} saved ${approval.file} below full access. Mako runs none of it, not even in that Thread, until you approve these commands; another save asks again.`
     : `Anyone who can push to the repository can change ${approval.file}. Mako runs none of it, installs included, until you approve these commands; an edit asks again.`
   return (
     <>
@@ -67,6 +68,3 @@ export function RecipeApprovalDetails({ approval, tall = false }: { approval: Re
   )
 }
 
-function capitalized(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1)
-}

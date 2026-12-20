@@ -1,6 +1,7 @@
-import { existsSync, realpathSync } from "node:fs"
+import { realpath } from "node:fs/promises"
 import { isAbsolute, join, relative } from "node:path"
 import { hostLog } from "../base/host-log.js"
+import { present } from "../base/present.js"
 import type { ForkInput } from "../contracts/conversation-control.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
 import type { MoveHaste, MoveOutcome } from "../contracts/workspace-moves.js"
@@ -58,11 +59,11 @@ async function intoWorktree<T, A = undefined>(deps: ConversationMoveDeps, id: st
   }
   const from = project ?? source.session.cwd
   const worktree = await deps.worktrees.prepareFork(id, owner, from, source.session.title)
-  const inside = relative(realpathSync(from), realpathSync(source.session.cwd))
+  const inside = relative(await realpath(from), await realpath(source.session.cwd))
   const nested = inside && !inside.startsWith("..") && !isAbsolute(inside) ? join(worktree.cwd, inside) : worktree.cwd
   let entered: T | undefined
   try {
-    entered = await enter(existsSync(nested) ? nested : worktree.cwd)
+    entered = await enter(await present(nested) ? nested : worktree.cwd)
   } catch (error) {
     await deps.worktrees.abandon(owner).catch(() => undefined)
     throw error

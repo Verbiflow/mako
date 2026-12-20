@@ -8,6 +8,7 @@ import { READ_BUSY_TIMEOUT_MS } from "./sqlite-busy.js"
 import type { RecordDatabase } from "../harness-records.js"
 import type { NativeStores } from "../read-only-sqlite.js"
 import { atOnce, type Steps } from "../slices.js"
+import { stringValue } from "../json-value.js"
 
 export type { CursorRootContext, CursorToolResult }
 export { parseRootContext }
@@ -67,7 +68,7 @@ export interface CursorSdkImport {
  * expired it after the process running it died (`force_send`), or it failed
  * with the SDK's error message.
  */
-export type CursorSdkRunEnd =
+type CursorSdkRunEnd =
   | { kind: "cancelled" }
   | { kind: "expired" }
   | { kind: "failed"; error?: string }
@@ -98,19 +99,6 @@ export interface CursorSdkRun {
 /** The key under which the import record sits in the agent's `metadata_json`. */
 export const CURSOR_SDK_IMPORT_METADATA_KEY = "makoImport"
 
-function openReadOnly(stores: NativeStores, path: string): DatabaseSync | null {
-  try {
-    return stores.open(path, { timeout: READ_BUSY_TIMEOUT_MS })
-  } catch {
-    return null
-  }
-}
-
-function text(value: SQLOutputValue | undefined): string | undefined {
-  return Object.prototype.toString.call(value) === "[object String]"
-    ? String(value)
-    : undefined
-}
 
 function count(value: SQLOutputValue | undefined): number {
   return Object.prototype.toString.call(value) === "[object Number]"
@@ -130,7 +118,7 @@ export function checkpointBlobId(raw: string | undefined): string | undefined {
   if (!raw) return undefined
   try {
     const parsed: { blobId?: string } = JSON.parse(raw)
-    return text(parsed.blobId)
+    return stringValue(parsed.blobId)
   } catch {
     return undefined
   }
@@ -143,12 +131,12 @@ function importRecord(raw: string | undefined): CursorSdkImport | undefined {
       JSON.parse(raw)
     const record = parsed[CURSOR_SDK_IMPORT_METADATA_KEY]
     if (!record) return undefined
-    const path = text(record.path)
-    const identity = text(record.identity)
-    const agentId = text(record.agentId)
+    const path = stringValue(record.path)
+    const identity = stringValue(record.identity)
+    const agentId = stringValue(record.agentId)
     if (!path || !identity || !agentId) return undefined
     const imported: CursorSdkImport = { path, identity, agentId }
-    const revision = text(record.revision)
+    const revision = stringValue(record.revision)
     if (revision) imported.revision = revision
     return imported
   } catch {
@@ -168,12 +156,12 @@ export function cursorSdkDirectoryName(agentId: string): string {
  * which is why the directory rather than the store answers.
  */
 export function cursorSdkAgentIdForDirectory(stores: NativeStores, indexPath: string, directoryName: string): string | null {
-  const database = openReadOnly(stores, indexPath)
+  const database = stores.openIfReadable(indexPath, { timeout: READ_BUSY_TIMEOUT_MS })
   if (!database) return null
   try {
     const rows = database.prepare("SELECT agent_id FROM agents").all()
     for (const row of rows) {
-      const candidate = text(row["agent_id"])
+      const candidate = stringValue(row["agent_id"])
       if (candidate && cursorSdkDirectoryName(candidate) === directoryName) return candidate
     }
     return null
@@ -191,7 +179,7 @@ function modelParams(raw: string | undefined): CursorSdkModelSelection["params"]
     if (!Array.isArray(parsed)) return undefined
     const params: { id: string; value: string }[] = []
     for (const entry of parsed) {
-      const id = text(entry.id)
+      const id = stringValue(entry.id)
       const value = entry.value
       if (id && value !== undefined && value !== null)
         params.push({ id, value: String(value) })
@@ -216,21 +204,21 @@ function agentRuns(database: DatabaseSync, agentId: string): CursorSdkRun[] {
   const runs: CursorSdkRun[] = []
   for (const row of rows) {
     if (!("latest_checkpoint_ref_json" in row)) return []
-    const runId = text(row["run_id"])
+    const runId = stringValue(row["run_id"])
     if (!runId) continue
-    const status = text(row["status"])
+    const status = stringValue(row["status"])
     const run: CursorSdkRun = { runId, running: status === undefined || !TERMINAL.has(status), evented: row["evented"] === 1 }
-    const end = runEnd(status, text(row["error_code"]))
+    const end = runEnd(status, stringValue(row["error_code"]))
     if (end) run.end = end
-    const startRootId = checkpointBlobId(text(row["start_checkpoint_ref_json"]))
+    const startRootId = checkpointBlobId(stringValue(row["start_checkpoint_ref_json"]))
     if (startRootId) run.startRootId = startRootId
-    const rootId = checkpointBlobId(text(row["latest_checkpoint_ref_json"]))
+    const rootId = checkpointBlobId(stringValue(row["latest_checkpoint_ref_json"]))
     if (rootId && rootId !== startRootId) run.rootId = rootId
-    const model = text(row["model"])
+    const model = stringValue(row["model"])
     if (model) run.model = model
-    const startedAt = text(row["started_at"])
+    const startedAt = stringValue(row["started_at"])
     if (startedAt) run.startedAt = startedAt
-    const endedAt = end?.kind === "cancelled" ? text(row["cancelled_at"]) : end?.kind === "expired" ? undefined : text(row["finished_at"])
+    const endedAt = end?.kind === "cancelled" ? stringValue(row["cancelled_at"]) : end?.kind === "expired" ? undefined : stringValue(row["finished_at"])
     if (endedAt) run.endedAt = endedAt
     runs.push(run)
   }
@@ -266,7 +254,7 @@ const RUN_EVENTS_A_PAGE = 256
  * Fin replays its run, and its thousands of events read in one stretch held the sync daemon's loop for seconds.
  */
 export function* cursorSdkRunEventSteps(stores: NativeStores, indexPath: string, runId: string): Steps<CursorSdkRunEvent[]> {
-  const database = openReadOnly(stores, indexPath)
+  const database = stores.openIfReadable(indexPath, { timeout: READ_BUSY_TIMEOUT_MS })
   if (!database) return []
   const events: CursorSdkRunEvent[] = []
   try {
@@ -350,7 +338,7 @@ export class CursorSdkRunCheckpoints {
     const latest = refs.latest
     const wanted = new Set([...callIds].filter((id) => this.looked.get(id)?.ref !== latest))
     if (!wanted.size) return new Map()
-    const store = openReadOnly(this.stores, cursorSdkStorePath(this.stateRoot, this.agentId))
+    const store = this.stores.openIfReadable(cursorSdkStorePath(this.stateRoot, this.agentId), { timeout: READ_BUSY_TIMEOUT_MS })
     if (!store) return new Map()
     try {
       const blobs = store.prepare("SELECT data FROM blobs WHERE id = ?")
@@ -381,11 +369,11 @@ export class CursorSdkRunCheckpoints {
   }
 
   private refs(): { start: string | undefined; latest: string | undefined } | undefined {
-    const index = openReadOnly(this.stores, cursorSdkIndexPath(this.stateRoot))
+    const index = this.stores.openIfReadable(cursorSdkIndexPath(this.stateRoot), { timeout: READ_BUSY_TIMEOUT_MS })
     if (!index) return undefined
     try {
       const row = index.prepare("SELECT start_checkpoint_ref_json AS start, latest_checkpoint_ref_json AS latest FROM runs WHERE run_id = ?").get(this.runId)
-      return { start: checkpointBlobId(text(row?.["start"])), latest: checkpointBlobId(text(row?.["latest"])) }
+      return { start: checkpointBlobId(stringValue(row?.["start"])), latest: checkpointBlobId(stringValue(row?.["latest"])) }
     } catch {
       return undefined
     } finally {
@@ -401,18 +389,18 @@ export class CursorSdkRunCheckpoints {
  * reading, or the stores can't be read.
  */
 export function readCursorSdkContext(stores: NativeStores, stateRoot: string, agentId: string): CursorRootContext | undefined {
-  const index = openReadOnly(stores, cursorSdkIndexPath(stateRoot))
+  const index = stores.openIfReadable(cursorSdkIndexPath(stateRoot), { timeout: READ_BUSY_TIMEOUT_MS })
   if (!index) return undefined
   let rootId: string | undefined
   try {
-    rootId = checkpointBlobId(text(index.prepare("SELECT latest_checkpoint_ref_json AS latest FROM agents WHERE agent_id = ?").get(agentId)?.["latest"]))
+    rootId = checkpointBlobId(stringValue(index.prepare("SELECT latest_checkpoint_ref_json AS latest FROM agents WHERE agent_id = ?").get(agentId)?.["latest"]))
   } catch {
     return undefined
   } finally {
     index.close()
   }
   if (!rootId) return undefined
-  const store = openReadOnly(stores, cursorSdkStorePath(stateRoot, agentId))
+  const store = stores.openIfReadable(cursorSdkStorePath(stateRoot, agentId), { timeout: READ_BUSY_TIMEOUT_MS })
   if (!store) return undefined
   try {
     const row = parseBlobDataRow(store.prepare("SELECT data FROM blobs WHERE id = ?").get(rootId))
@@ -435,7 +423,7 @@ export function readCursorSdkAgent(
   indexPath: string,
   agentId: string
 ): CursorSdkAgentRecord | null {
-  const database = openReadOnly(stores, indexPath)
+  const database = stores.openIfReadable(indexPath, { timeout: READ_BUSY_TIMEOUT_MS })
   if (!database) return null
   try {
     const agent = database
@@ -449,29 +437,29 @@ export function readCursorSdkAgent(
         "SELECT status, model, model_params_json, (SELECT COUNT(*) FROM runs WHERE agent_id = ?) AS turns FROM runs WHERE agent_id = ? ORDER BY turn_number DESC LIMIT 1"
       )
       .get(agentId, agentId)
-    const modelId = text(run?.["model"])
-    const runStatus = text(run?.["status"])
+    const modelId = stringValue(run?.["model"])
+    const runStatus = stringValue(run?.["status"])
     const record: CursorSdkAgentRecord = {
       agentId,
-      cwd: text(agent["workspace_ref"]) ?? "",
-      status: statusOf(text(agent["status"])),
+      cwd: stringValue(agent["workspace_ref"]) ?? "",
+      status: statusOf(stringValue(agent["status"])),
       turns: count(run?.["turns"]),
       running: runStatus !== undefined && !TERMINAL.has(runStatus),
       runs: agentRuns(database, agentId),
     }
-    const name = text(agent["name"])
+    const name = stringValue(agent["name"])
     if (name) record.name = name
-    const rootId = checkpointBlobId(text(agent["latest_checkpoint_ref_json"]))
+    const rootId = checkpointBlobId(stringValue(agent["latest_checkpoint_ref_json"]))
     if (rootId) record.rootId = rootId
-    const createdAt = text(agent["created_at"])
+    const createdAt = stringValue(agent["created_at"])
     if (createdAt) record.createdAt = createdAt
-    const updatedAt = text(agent["updated_at"])
+    const updatedAt = stringValue(agent["updated_at"])
     if (updatedAt) record.updatedAt = updatedAt
-    const imported = importRecord(text(agent["metadata_json"]))
+    const imported = importRecord(stringValue(agent["metadata_json"]))
     if (imported) record.imported = imported
     if (modelId) {
       record.model = { id: modelId }
-      const params = modelParams(text(run?.["model_params_json"]))
+      const params = modelParams(stringValue(run?.["model_params_json"]))
       if (params) record.model.params = params
     }
     return record
@@ -488,12 +476,12 @@ export function readCursorSdkAgent(
  * turn's end on the host's thread can't afford on an index of millions of events.
  */
 export function readCursorSdkAgentRoot(stores: NativeStores, indexPath: string, agentId: string): { rootId?: string } | null {
-  const database = openReadOnly(stores, indexPath)
+  const database = stores.openIfReadable(indexPath, { timeout: READ_BUSY_TIMEOUT_MS })
   if (!database) return null
   try {
     const agent = database.prepare("SELECT latest_checkpoint_ref_json FROM agents WHERE agent_id = ?").get(agentId)
     if (!agent) return null
-    const rootId = checkpointBlobId(text(agent["latest_checkpoint_ref_json"]))
+    const rootId = checkpointBlobId(stringValue(agent["latest_checkpoint_ref_json"]))
     return rootId ? { rootId } : {}
   } catch {
     return null
@@ -516,7 +504,7 @@ export interface CursorSdkAgentStamp {
  * its runs move only when that agent does.
  */
 export function readCursorSdkAgentStamps(stores: NativeStores, indexPath: string): Map<string, CursorSdkAgentStamp> | null {
-  const database = openReadOnly(stores, indexPath)
+  const database = stores.openIfReadable(indexPath, { timeout: READ_BUSY_TIMEOUT_MS })
   if (!database) return null
   try {
     const runs = new Map<string, { count: number; updatedAt?: string }>()
@@ -524,15 +512,15 @@ export function readCursorSdkAgentStamps(stores: NativeStores, indexPath: string
       for (const row of database
         .prepare("SELECT agent_id, COUNT(*) AS runs, MAX(updated_at) AS updated_at FROM runs GROUP BY agent_id")
         .all()) {
-        const agentId = text(row["agent_id"])
-        if (agentId) runs.set(agentId, { count: count(row["runs"]), updatedAt: text(row["updated_at"]) })
+        const agentId = stringValue(row["agent_id"])
+        if (agentId) runs.set(agentId, { count: count(row["runs"]), updatedAt: stringValue(row["updated_at"]) })
       }
     } catch {
       // An index without runs stamps agents by their own rows.
     }
     const stamps = new Map<string, CursorSdkAgentStamp>()
     for (const row of database.prepare("SELECT * FROM agents").all()) {
-      const agentId = text(row["agent_id"])
+      const agentId = stringValue(row["agent_id"])
       if (!agentId) continue
       const run = runs.get(agentId)
       const facts = Object.keys(row).sort().map((key) => [key, row[key]])
@@ -542,7 +530,7 @@ export function readCursorSdkAgentStamps(stores: NativeStores, indexPath: string
         .slice(0, 16)
       const updatedMs = Math.max(
         0,
-        ...[text(row["updated_at"]), run?.updatedAt]
+        ...[stringValue(row["updated_at"]), run?.updatedAt]
           .map((value) => (value ? Date.parse(value) : NaN))
           .filter((value) => Number.isFinite(value))
       )
@@ -562,13 +550,13 @@ export function readCursorSdkAgentStamps(stores: NativeStores, indexPath: string
  * and this is the cheapest honest guess at which one.
  */
 export function newestCursorSdkAgentId(stores: NativeStores, indexPath: string): string | null {
-  const database = openReadOnly(stores, indexPath)
+  const database = stores.openIfReadable(indexPath, { timeout: READ_BUSY_TIMEOUT_MS })
   if (!database) return null
   try {
     const row = database
       .prepare("SELECT agent_id FROM agents ORDER BY updated_at DESC LIMIT 1")
       .get()
-    return text(row?.["agent_id"]) ?? null
+    return stringValue(row?.["agent_id"]) ?? null
   } catch {
     return null
   } finally {
@@ -626,7 +614,7 @@ export function removeCursorSdkAgent(stores: NativeStores, indexPath: string, ma
     let agentId: string | undefined
     const rows = database.prepare("SELECT agent_id FROM agents").all()
     for (const row of rows) {
-      const candidate = text(row["agent_id"])
+      const candidate = stringValue(row["agent_id"])
       if (candidate && cursorSdkDirectoryName(candidate) === match.directoryName) {
         agentId = candidate
         break

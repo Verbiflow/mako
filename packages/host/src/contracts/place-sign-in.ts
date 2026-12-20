@@ -28,7 +28,7 @@ export const PlaceSignInWaitSchema = z.lazy(() => z.object({ id: z.string().min(
 export type PlaceSignInWait = z.infer<typeof PlaceSignInWaitSchema>
 
 /** A sign-in begun there: what the client shows of it. Never a token. */
-export const PlaceSignInLoginSchema = z.lazy(() => z.object({
+const PlaceSignInLoginSchema = z.lazy(() => z.object({
   id: z.string(),
   harness: z.string(),
   /** The harness's sign-in page, opened on the client that asked. */
@@ -41,7 +41,7 @@ export const PlaceSignInLoginSchema = z.lazy(() => z.object({
 export type PlaceSignInLogin = z.infer<typeof PlaceSignInLoginSchema>
 
 /** How a sign-in there ended: signed in (the harness runs on it there from now), cancelled, or failed with why. */
-export const PlaceSignInEndSchema = z.lazy(() => z.discriminatedUnion("kind", [
+const PlaceSignInEndSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("signed-in"), email: z.string().optional() }),
   z.object({ kind: z.literal("cancelled") }),
   z.object({ kind: z.literal("failed"), why: z.string() }),

@@ -71,13 +71,13 @@ const HoldRowSchema = z.object({
 const StaleHoldsSchema = z.lazy(() => z.array(HoldRowSchema.extend({ provider: z.string(), native_id: z.string() })))
 const ConversationEndpointSchema = z.lazy(() => z.object({ conversationId: z.string(), socket: z.string() }))
 
-export interface SessionMemoryEntry {
+interface SessionMemoryEntry {
   settings?: SessionSettings
   modeId?: string
   updatedAt: number
 }
 
-export interface SessionHold {
+interface SessionHold {
   hostLabel: string
   hostPid: number
   conversationId: string
@@ -119,7 +119,7 @@ export interface SessionMemoryHost {
   label: string
 }
 
-export interface SessionMemoryOptions {
+interface SessionMemoryOptions {
   now?: () => number
   /** The host's own ledger: another host's commits are looked for once in a turn of the loop (`owns`). */
   versionPerTurn?: boolean
@@ -159,8 +159,8 @@ export const HOLD_STALE_MS = 3 * 60_000
 /** How long no build may write `conversation_routes` before a current one retires it. */
 export const LEGACY_ROUTES_RETIRE_MS = 14 * 24 * 60 * 60_000
 export const LEGACY_ROUTES_RETIRED = localWords("This copy of Mako is older than the conversation ledger on this Mac. Update Mako to keep working in conversations.")
-export const HOLD_HEARTBEAT_MS = 30_000
-export const ANNOTATION_CACHE_MS = 2_000
+const HOLD_HEARTBEAT_MS = 30_000
+const ANNOTATION_CACHE_MS = 2_000
 
 /** Why a host that only reads a newer Mako's ledger doesn't continue a session it would have to hold. */
 function declinedHold(format: StoreFormat): NewerStoreReadOnlyError {

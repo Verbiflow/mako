@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { OPENCODE_IMPORTED_MODEL, openCodeImport } from "../dist/emit.js"
+import { openCodeImport } from "../dist/emit.js"
+import { OPENCODE_IMPORTED_MODEL } from "../dist/providers/opencode.js"
 import { entriesFromMessages } from "../dist/entry-sink.js"
 import { NativeStores } from "../dist/read-only-sqlite.js"
 

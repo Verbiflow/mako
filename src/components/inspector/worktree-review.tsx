@@ -12,8 +12,7 @@ import { usePrefs } from "@/state/prefs"
 import { actions, useSession } from "@/state/session"
 import { viewer } from "@/state/viewer"
 import { readWorktreeReviewDiffs, updateFromMain, useLeavingWorktrees, useWorktreeReview, useRepositoryWorktree, useWorktreeSummaries } from "@/state/worktrees"
-
-const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`
+import { plural } from "@/lib/format"
 
 /**
  * A worktree Thread's whole branch, above its working tree: what it has done

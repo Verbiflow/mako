@@ -7,11 +7,6 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, "../..")
 
 /**
- * The web client as one ES library with its own React: `startWebApp` and the stylesheet, and `startShareViewer`, a shared
- * Thread's page, from an entry of its own. Its conversation (the desk's transcript and live state) is a chunk of its
- * own, read after the list paints.
- */
-/**
  * The desk's artwork (`public/artwork`) is the app's to serve at `/artwork`, as the desk's own window serves its public
  * folder: an import of one for its address (`?url`) is that address, and `build.mjs` puts the files beside the bundle
  * for the app to copy there. Inlined, a library build would carry them in its first script.
@@ -23,6 +18,11 @@ const artwork = {
   load: (id: string) => (id.startsWith("\0/artwork/") ? `export default ${JSON.stringify(id.slice(1, -"?url".length))}` : undefined),
 }
 
+/**
+ * The web client as one ES library with its own React: `startWebApp` and the stylesheet, and `startShareViewer`, a shared
+ * Thread's page, from an entry of its own. Its conversation (the desk's transcript and live state) is a chunk of its
+ * own, read after the list paints.
+ */
 export default mergeConfig(
   desk,
   defineConfig({

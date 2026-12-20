@@ -4,7 +4,7 @@ import type { McpRegistrySnapshot, McpTransport, SkillRegistrySnapshot } from "@
 import { mcpItems, skillItems } from "@/lib/composer-capabilities"
 
 /** One thing a new message's agent loads, with what it costs where Mako knows it. */
-export interface LoadItem {
+interface LoadItem {
   name: string
   /** How it reaches the agent, in a few words. */
   how: string
@@ -12,12 +12,12 @@ export interface LoadItem {
   chars?: number
 }
 
-export interface LoadGroup {
+interface LoadGroup {
   title: string
   items: LoadItem[]
 }
 
-export interface AgentLoadInput {
+interface AgentLoadInput {
   harness: string
   transports: readonly McpTransport[]
   skills: SkillRegistrySnapshot | null

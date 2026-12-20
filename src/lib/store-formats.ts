@@ -1,4 +1,5 @@
 import type { SharedStore, StoreStandingRow } from "@mako/host/contracts/store-formats"
+import { upperFirst } from "@/lib/format"
 
 /**
  * One line for a shared store a newer Mako changed: which Mako, what this
@@ -42,19 +43,15 @@ export function makoNeeded(stamp: string | undefined): string {
   return `Mako ${stamp} or later`
 }
 
-function capitalized(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1)
-}
-
 /**
  * "A newer Mako (0.163.0) updated your Threads; this one can show them but
  * not change them. Update Mako to edit." Null for a store this build writes.
  */
 export function storeLine(row: StoreStandingRow): string | null {
   const words = WORDS[row.store]
-  if (row.access === "read") return `${capitalized(newerMako(row.writtenBy))} updated ${words.noun}; this one ${words.reads}. ${words.update}`
+  if (row.access === "read") return `${upperFirst(newerMako(row.writtenBy))} updated ${words.noun}; this one ${words.reads}. ${words.update}`
   const [need, them, are] = words.plural ? ["need", "them", "they are"] : ["needs", "it", "it is"]
-  if (row.access === "refused") return `${capitalized(words.noun)} ${need} ${makoNeeded(row.readableFrom)}, so this one leaves ${them} as ${are}. Update Mako to open ${them}.`
+  if (row.access === "refused") return `${upperFirst(words.noun)} ${need} ${makoNeeded(row.readableFrom)}, so this one leaves ${them} as ${are}. Update Mako to open ${them}.`
   return null
 }
 

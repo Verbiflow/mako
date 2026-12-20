@@ -3,9 +3,9 @@ import type { NativeAgent } from "@/lib/types"
 import type { SubagentStanding } from "@/lib/tools"
 
 /** Agents started in one response read as one row from this many on. */
-export const AGENT_GROUP_MIN = 2
+const AGENT_GROUP_MIN = 2
 
-export type CallItem = { kind: "call"; call: ToolCall } | { kind: "agents"; id: string; calls: ToolCall[] }
+type CallItem = { kind: "call"; call: ToolCall } | { kind: "agents"; id: string; calls: ToolCall[] }
 
 /**
  * A response's calls, with the agents it started together gathered into one
@@ -61,7 +61,7 @@ const COUNT_WORDS = [
 ] as const
 
 /** A group's title ("4 agents") and its counts by standing, each a word and how many. */
-export interface AgentGroupWords {
+interface AgentGroupWords {
   title: string
   counts: Array<{ word: string; count: number }>
 }

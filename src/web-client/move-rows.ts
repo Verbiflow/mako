@@ -17,7 +17,7 @@ export type DeviceCheck = { kind: "installing"; harness: string } | { kind: "sai
  * whose Mako takes no such move, Install <harness> for one it lacks, Sign in for one signed out, or Use <harness> for
  * the one ready there when the Thread's can't go on there. Undefined `check`: not yet answered, "Checking…".
  */
-export interface MovePlaceRow {
+interface MovePlaceRow {
   line: string | undefined
   ready: boolean
   check: string | undefined

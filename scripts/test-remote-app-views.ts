@@ -21,7 +21,7 @@ import { cloudHold, releaseCloud } from "../src/state/cloud-recovery"
 import { RemoteAppViews } from "../src/web-client/app-views"
 import { Gateway } from "../src/web-client/gateway"
 import { WebConversations } from "../src/web-client/conversations"
-import { appsStore, appKey, followLegacyApp } from "../src/web-client/previews"
+import { appsStore, appKey } from "../src/web-client/previews"
 
 const settle = async () => { for (let i = 0; i < 100; i++) await Promise.resolve() }
 class Clock implements RefetchClock {
@@ -80,7 +80,6 @@ const session = await gateway.connectClient({ kind: "client", client: "web", dev
 const webGateway = new Gateway({ origin: "https://fixture.invalid", connect: async () => { throw new Error("No HTTP, token or account is used") } })
 mock.method(webGateway.session, "subscribe", (request: Parameters<typeof webGateway.session.subscribe>[0]) => session.subscribe(request))
 let lastView = ""
-let oldOwner = false
 let lose = 0
 let asleep = false
 let recovery = false
@@ -94,7 +93,6 @@ mock.method(webGateway.session, "call", (operation: Operation) => {
   const call = fromHostOperation(operation)
   if (call.kind === "call" && call.channel === "mako:conversation-app-demand") {
     lastView = RemoteAppDemandSchema.parse(call.args[1]).view
-    if (oldOwner) return Promise.resolve({ v: operation.v, id: operation.id, ok: false, problem: problem("not-found", "This host has no such call", operation.correlationId, "not-applied", { detail: operation.op }) })
   }
   return session.call(operation)
 })
@@ -157,20 +155,20 @@ stop(); apps.close(); reads.dispose()
 await settle()
 await clock.tick(REMOTE_APP_LEASE_MS + 1)
 assert.equal(clock.timers.size, 0)
-// Same legacy policy extracted from #810's hook, compared with the hint reader on the same gateway and clock.
-interface Measurement { state: "running" | "starting"; policy: "legacy" | "hints" | "older-owner" | "no-stream"; dataReads: number; controls: number; hiddenDataReads: number }
+// The hint reader against the same reader whose hints never arrive, which falls back to visible reads, on one gateway and clock.
+interface Measurement { state: "running" | "starting"; policy: "hints" | "no-stream"; dataReads: number; controls: number; hiddenDataReads: number }
 const resumeStream = conversations.followMac(device, conversation)
 await settle()
 const comparison: Measurement[] = []
 for (const state of ["running", "starting"] as const) {
-  for (const policy of ["legacy", "hints", "older-owner", "no-stream"] as const) {
+  for (const policy of ["hints", "no-stream"] as const) {
     await clock.tick(REMOTE_APP_LEASE_MS + 1)
-    phase = state; oldOwner = policy === "older-owner"; dropHints = policy === "no-stream"
+    phase = state; dropHints = policy === "no-stream"
     const pages = Array.from({ length: 3 }, () => new ViewRefetch(clock))
     const owners = pages.map((page) => new RemoteAppViews(client, page, clock))
     for (const receiver of owners) recipients.add(receiver)
     const before = snapshots
-    const stops = pages.map((page, index) => policy === "legacy" ? followLegacyApp(client, owner, "/fixture/app", page) : owners[index]!.watch(conversation, owner, "/fixture/app"))
+    const stops = owners.map((each) => each.watch(conversation, owner, "/fixture/app"))
     await clock.tick(45_000)
     for (const page of pages) page.setVisible(false)
     await settle()
@@ -189,17 +187,14 @@ for (const state of ["running", "starting"] as const) {
   }
 }
 for (const state of ["running", "starting"]) {
-  const before = comparison.find((row) => row.state === state && row.policy === "legacy")!
+  const polled = comparison.find((row) => row.state === state && row.policy === "no-stream")!
   const after = comparison.find((row) => row.state === state && row.policy === "hints")!
-  const fallback = comparison.find((row) => row.state === state && row.policy === "older-owner")!
   assert.equal(after.dataReads, 6, "each view reads once on opening and once on return; renewals are data-free")
-  assert.ok(after.dataReads < before.dataReads)
-  assert.equal(comparison.find((row) => row.state === state && row.policy === "no-stream")?.dataReads, before.dataReads, "an accepted RPC without a delivered stream retains visible reads")
-  assert.equal(fallback.dataReads, before.dataReads, "an older owner retains the original visible policy")
+  assert.ok(after.dataReads < polled.dataReads, "an accepted RPC without a delivered stream retains visible reads")
 }
-console.log("REMOTE_APP_POLICY_COMPARISON", JSON.stringify({ virtualSecondsPerCase: 120, viewOwners: 3, visibleSeconds: 60, hiddenSeconds: 60, result: comparison, scope: "Actual legacy/hint readers and methods over in-process gateway; controlled clocks, no real browser or hosted gateway/CPU claim" }))
+console.log("REMOTE_APP_POLICY_COMPARISON", JSON.stringify({ virtualSecondsPerCase: 120, viewOwners: 3, visibleSeconds: 60, hiddenSeconds: 60, result: comparison, scope: "Actual hint readers and methods over in-process gateway; controlled clocks, no real browser or hosted gateway/CPU claim" }))
 
-oldOwner = false; dropHints = false
+dropHints = false
 lose = 1
 const began = calls
 await assert.rejects(ownerCall(client.gateway, browser, owner, "mako:thread-app", ["/fixture/app"], { passive: true }), RuntimeDisconnectedError)

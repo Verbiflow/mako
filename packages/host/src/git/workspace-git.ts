@@ -6,18 +6,6 @@ import { pathInside, worktreePathKey } from "../contracts/worktree-paths.js"
 import { QUIET_FOLDERS } from "../base/quiet-folders.js"
 import type { GitBinarySide, GitRemoteInput, GitRemoteResult, GitCommitEntry, GitCommitFile, GitDiff, GitFile, GitFileStatus, GitStatus, SearchOptions } from "../contracts/git-workspace-search.js"
 
-/** Resolves once every Git write Mako queued for `root` has finished. */
-export async function waitForIndexWrites(git: Git, root: string, signal: AbortSignal): Promise<void> {
-  const repository = await git.openRepository(root, signal)
-  if (!repository) throw new Error("This folder is not a Git repository")
-  signal.throwIfAborted()
-  await new Promise<void>((resolve, reject) => {
-    const abort = () => reject(signal.reason)
-    signal.addEventListener("abort", abort, { once: true })
-    repository.settled().then(resolve, resolve).finally(() => signal.removeEventListener("abort", abort))
-  })
-}
-
 /** The file against HEAD: one staged as new stays added however it was edited since. */
 function fileStatus(entry: StatusEntry): GitFileStatus {
   if (entry.conflicted) return "conflicted"
@@ -69,7 +57,7 @@ function diffBytes(diff: GitDiff): number {
 const PREVIEW_SET = { files: 25, bytes: 512 * 1024, ms: 5_000, concurrency: 4 }
 
 /** A path to preview, and where it was before a rename. */
-export interface PreviewPath {
+interface PreviewPath {
   path: string
   from?: string
 }

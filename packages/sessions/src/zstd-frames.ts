@@ -63,7 +63,7 @@ export class ZstdFrameError extends Error {
 }
 
 /** What a zstd frame's header says of it: not a frame, a frame that names no content size, or its content size. */
-export type FrameHeader = { kind: "not a frame" } | { kind: "no size" } | { kind: "sized"; size: number }
+type FrameHeader = { kind: "not a frame" } | { kind: "no size" } | { kind: "sized"; size: number }
 
 /** The magic number every zstd frame opens with. */
 const ZSTD_MAGIC = 0xfd2fb528

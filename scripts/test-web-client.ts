@@ -10,6 +10,7 @@ import { webVariablesWriter } from "../src/web-client/variables-writer"
 import { threadChildren } from "../src/state/apex-fins"
 import { rollup } from "@mako/host/contracts/children"
 import { foldThreads, openingSession, projectOf, sessionTarget, subtitle } from "../src/web-client/threads"
+import { listedApexOf } from "@mako/host/contracts/listed-conversations"
 import { railGroups } from "../src/web-client/rail-groups"
 import { askedMarksStore, settleAskedMarks, shownMarks } from "../src/web-client/thread-marks"
 import { parseRoute, routeHref, type WebRoute } from "../src/web-client/route"
@@ -18,7 +19,6 @@ import { applyPreferenceWrites, PreferenceWritesSchema, type PreferencesAnswer }
 import { WebPreferences, webPreference, webPreferencesStore } from "../src/web-client/account-preferences"
 import { WebClient } from "../src/web-client/client"
 import { Gateway, GatewayError, SignedOutError, type WebConnection } from "../src/web-client/gateway"
-import { webGitHubAuthorships } from "../src/web-client/github-authorship"
 import { renewAtMs } from "@mako/protocol"
 import { deviceOf, errorReading, note, openingThread, readingsStore, readingWords } from "../src/web-client/probe"
 import { endedUnread, rowDetail } from "../src/web-client/rows"
@@ -41,7 +41,6 @@ import { FRESH_RETURN_MS, newerBuild, QUIET_AFTER_MS, quietMoment, takeOnReturn 
 import { AT_END_PX, DISMISS_DRAG_PX, dragPutsKeyboardAway, keyboardCovers, keyboardGoesAfterSend } from "../src/web-client/keyboard"
 import { newDraftKey, noteSending, openingText, readDraft, settleSending, threadDraftKey, writeDraft } from "../src/web-client/drafts"
 import { answeredWords, awaitsLink, dockStatus, linkAction, linkWords, statusWords, workingWords, type DockStatusInput } from "../src/web-client/dock-status"
-import { RECONNECT_QUIET_MS, RESTART_AFTER_MS, reconnectStageAt } from "../src/lib/reconnect-stages"
 import { anyUnconfirmed, nextLoss } from "../src/web-client/link-loss"
 import { DELIVERY_WORDS, deliveryOf, type Sending } from "../src/web-client/delivery"
 import { SAY_WAKING_MS, wakeThread, wakingNow, wakingStore } from "../src/web-client/wake"
@@ -138,10 +137,22 @@ function row(n: number, fields: Partial<ListedSession>): ListedSession {
 
 const devices = new Map([[STUDIO, { id: STUDIO, kind: "desktop", name: "Studio", platform: "macOS" }]])
 
-test("a gateway without who commits are authored as says so with no error, and any other failure stays one", async () => {
-  const answering = (status: number) => webGitHubAuthorships({ rest: async () => { throw new GatewayError(status, "No such route", undefined) } }, "u1")
-  assert.equal(await answering(404).read(), null)
-  await assert.rejects(answering(500).read(), GatewayError)
+test("a Fin placed on another device goes under the Apex whose row names it, as listedApexOf reads it, and one list folds once", () => {
+  const fin = (n: number): ListedFin => ({ thread: uuid(900 + n), name: `fin-${n}`, harness: "claude", state: { kind: "idle" }, startedAt: at(1) })
+  const apex = row(1, { thread: uuid(800), threadTitle: "Lead", fins: [fin(1), fin(2)] })
+  // A second Session of the Apex's own Thread names its Fins too; a Thread never sits under itself.
+  const twin = row(2, { thread: uuid(800), fins: [fin(1)] })
+  const placed = row(3, { thread: uuid(901), runsOn: { kind: "device", deviceId: STUDIO } })
+  const self = row(4, { thread: uuid(902), fins: [fin(2), fin(3)] })
+  const alone = row(5, { thread: uuid(903) })
+  const list = { rows: [apex, twin, placed, self, alone], devices, quiet: new Map(), waiting: new Map(), archived: [] }
+  const folded = foldThreads(list)
+  for (const listed of [...folded.threads, ...folded.placed])
+    for (const session of listed.sessions) assert.deepEqual(session.summary.parent, listedApexOf(session.row, list.rows), session.row.thread)
+  // A Thread whose own row names it among its Fins goes under the other Apex that does; a Fin of a Fin under that Fin.
+  assert.deepEqual(folded.placed.map((thread) => [thread.id, thread.apex?.thread]).sort(), [[uuid(901), uuid(800)], [uuid(902), uuid(800)], [uuid(903), uuid(902)]])
+  assert.equal(foldThreads(list), folded, "the list, the desk and each open Thread share one fold of a list")
+  assert.notEqual(foldThreads({ ...list }), folded, "a changed list folds again")
 })
 
 test("one row per Thread, folded by its ID, the ones that need the person first", () => {
@@ -726,10 +737,6 @@ test("a start runs in the access the person chose for its harness, the one their
     assert.deepEqual(await readAccessChoices(gateway), { codex: { mode: "access:ask", access: "ask" } })
     assert.deepEqual(await chooseAccess(gateway, "claude", claude.modes[2]!), { codex: { mode: "access:ask", access: "ask" }, claude: { mode: "bypassPermissions", access: "full" } })
     assert.deepEqual(sent, [{ method: "GET", path: "/v1/access", body: undefined }, { method: "PATCH", path: "/v1/access", body: { choices: { claude: { mode: "bypassPermissions", access: "full" } } } }])
-    // A cloud that doesn't keep them yet: no choices, and a start names no mode.
-    // SAFETY: as above; every request is answered as a gateway without the route answers it.
-    globalThis.fetch = (async () => new Response(JSON.stringify({ title: "Not found" }), { status: 404, headers: { "content-type": "application/problem+json" } })) as typeof fetch
-    assert.equal(await readAccessChoices(gateway), undefined)
   } finally {
     globalThis.fetch = fetched
     gateway.close()
@@ -1206,7 +1213,6 @@ test("the capsule says one thing, by priority, and Working only once the host st
 })
 
 test("a lost link follows the desk's stages: quiet, then Try now, then Reload, and offline never reloads", () => {
-  assert.deepEqual([0, RECONNECT_QUIET_MS - 1, RECONNECT_QUIET_MS, RESTART_AFTER_MS - 1, RESTART_AFTER_MS].map(reconnectStageAt), ["quiet", "quiet", "long", "long", "restart"])
   const reconnecting = { kind: "reconnecting" } as const
   const offline = { kind: "offline" } as const
   assert.deepEqual((["quiet", "long", "restart"] as const).map((stage) => linkAction(reconnecting, stage)), [undefined, "try", "reload"])

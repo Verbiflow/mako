@@ -10,7 +10,7 @@ import { useState } from "react"
  * - What the field wrote itself (`saving`), and what it started from, coming back aren't newer: a save shown at once,
  *   or put back when the host refused it, is the field's own.
  */
-export interface SyncedText {
+interface SyncedText {
   /** The words in the field. */
   text: string
   /** The value they were read from, or last settled against. */
@@ -58,7 +58,7 @@ export function keptOver(field: SyncedText, saved: string): SyncedText {
   return { ...field, base: saved, mine: [...field.mine, saved] }
 }
 
-export interface SyncedField {
+interface SyncedField {
   text: string
   edited: boolean
   /** A newer value the person's unsaved words differ from (`newerThan`). */

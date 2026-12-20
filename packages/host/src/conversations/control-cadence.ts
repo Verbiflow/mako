@@ -41,7 +41,7 @@ export interface ReminderCadence {
 }
 
 /** The standing lines a prompt carries, and what its process will have heard once it does. */
-export interface StandingNote {
+interface StandingNote {
   lines: string[]
   said: ControlSaid
 }
@@ -85,7 +85,7 @@ export function standingLines(
 }
 
 /** Where a prompt goes: the binding, the start of its process, its native session and the folder it works in. */
-export interface NoteTarget {
+interface NoteTarget {
   bindingId: string
   generation: number
   nativeId: string | undefined

@@ -13,7 +13,7 @@ import { hostLog, hostWarn } from "@mako/host/base/host-log"
 import type { DesktopHandlers } from "./desktop-link.js"
 import { electronWindowCapturer } from "./window-capture-electron.js"
 
-export interface LiveVideoAnswersInput {
+interface LiveVideoAnswersInput {
   /** Where the page (`live-video.html`, `live-video-page.js`) and its preload were built. */
   directory: string
   /** A frame for the host: a session's unit, a dropped picture or its end. */
@@ -22,7 +22,7 @@ export interface LiveVideoAnswersInput {
   page(id: string): WebContents | undefined
 }
 
-export interface LiveVideoAnswers {
+interface LiveVideoAnswers {
   handlers: DesktopHandlers
   /** End every session: the host they were for went away. */
   forget(): void

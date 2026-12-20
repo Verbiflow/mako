@@ -2,7 +2,7 @@ import { z } from "zod"
 import type { JsonObject, JsonValue } from "../../contracts/json.js"
 
 /** What Codex's app-server says for a folder, one question each; a request it fails throws. */
-export interface CodexAsk {
+interface CodexAsk {
   hooks(cwd: string): Promise<JsonObject>
   config(cwd: string): Promise<JsonObject>
   plugins(cwd: string): Promise<JsonObject>

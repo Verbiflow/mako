@@ -47,7 +47,7 @@ export function ThreadChips({ conversation, harness, children }: { conversation:
 }
 
 /** What the composer draws of a Thread's settings: the chip for its control row, the access for its status line. */
-export interface ChipsSaid {
+interface ChipsSaid {
   chip?: ReactNode
   access?: ReactNode
 }
@@ -468,7 +468,7 @@ function NewSessions({ harness, modes, thread, asked }: { harness: string; modes
     if (!asked) return
     let alive = true
     readAccessChoices(client.gateway).then(
-      (found) => alive && setChoices(found ?? {}),
+      (found) => alive && setChoices(found),
       () => alive && setChoices({})
     )
     return () => {

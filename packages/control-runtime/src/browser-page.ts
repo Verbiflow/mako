@@ -22,7 +22,7 @@ const LayoutMetricsSchema = z.lazy(() => z.object({
   cssContentSize: rectangle,
   cssVisualViewport: viewport,
 }))
-export type LayoutMetrics = z.infer<typeof LayoutMetricsSchema>
+type LayoutMetrics = z.infer<typeof LayoutMetricsSchema>
 export interface ElementBox {
   x: number
   y: number
@@ -122,7 +122,7 @@ export async function screenshotGeometry(
   }
 }
 
-export type NavigationWait = "load" | "domcontentloaded" | "commit"
+type NavigationWait = "load" | "domcontentloaded" | "commit"
 
 /** Subscribe before navigation so even a cached document cannot outrun the waiter. */
 export async function navigatePage(

@@ -18,7 +18,7 @@ export interface TraceAccountDevice {
 }
 
 /** What reading another device's logs is checked by: the pairing both devices made (`DeviceTrustHost`). */
-export interface TraceTrust {
+interface TraceTrust {
   callerAuth(target: string, call: { thread: string; action: string; digest: string }): Promise<CarriedAuth | undefined>
   refresh(): Promise<void>
   check(call: { via: string; thread: string; label: string; carried: CarriedAuth; action: string; needs: undefined; existingOnly: true; digest: () => Promise<string> }): Promise<{ run: true; trust: string } | { run: false; why: string }>

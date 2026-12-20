@@ -67,12 +67,12 @@ export type NotificationPermission =
 
 /** The packaged Mac app's notification settings helper (`usage/mac-banners.ts`). */
 export const BANNER_HELPER = "mako-notification-status"
-export const BannerReadoutSchema = z.lazy(() => z.object({
+const BannerReadoutSchema = z.lazy(() => z.object({
   authorization: z.enum(["authorized", "provisional", "ephemeral", "denied", "not-determined", "timeout", "unknown"]),
   alert: z.enum(["enabled", "disabled", "not-supported", "unknown"]),
   alertStyle: z.enum(["none", "banner", "alert", "unknown"]).optional(),
 }))
-export type BannerReadout = z.infer<typeof BannerReadoutSchema>
+type BannerReadout = z.infer<typeof BannerReadoutSchema>
 
 /** Authorized with alert style "None" shows nothing: denied. */
 export function permissionFromReadout(readout: BannerReadout): NotificationPermission | null {

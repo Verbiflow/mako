@@ -175,7 +175,7 @@ function finAdmission(route: CloudRoute): boolean {
 }
 
 /** When a reading is read again: soon from a cloud that doesn't say its changes, otherwise as `FIN_LIMITS_*_MS` say. */
-export function finLimitsRefreshAt(status: CloudFinStatus, now: number): number {
+function finLimitsRefreshAt(status: CloudFinStatus, now: number): number {
   if (status.revision === undefined) return now + CLOUD_FIN_LIMITS_MS
   const nextDay = (Math.floor(now / 86_400_000) + 1) * 86_400_000
   return Math.min(now + (status.runningSandboxes > 0 ? FIN_LIMITS_RUNNING_MS : FIN_LIMITS_IDLE_MS), nextDay)
@@ -270,11 +270,11 @@ export type DeviceCode = {
   expiresAt: string
 }
 const DevicesSchema = z.lazy(() => z.object({ devices: z.array(CloudDeviceSchema), current: z.string() }))
-/** Where on GitHub its person gives the cloud access to a repository: a GitHub page, or nothing. */
-/** What the account says of its registrations: only why one no longer fires (a GitHub trigger whose access went) is read here. */
 /** A page of the account's runs, each read alone (`CloudRunSchema`) so one this build can't read isn't the page's end. */
 const RunsPageSchema = z.lazy(() => z.object({ runs: z.array(z.unknown()).max(5000), next: z.number().int().nonnegative() }))
+/** What the account says of its registrations: only why one no longer fires (a GitHub trigger whose access went) is read here. */
 const AutomationIssuesSchema = z.lazy(() => z.object({ automations: z.array(z.object({ project: z.string(), id: z.string(), issue: z.string().max(1000).optional() }).loose()).max(1000) }).loose())
+/** Where on GitHub its person gives the cloud access to a repository: a GitHub page, or nothing. */
 const InstallSchema = z.url({ protocol: /^https$/, hostname: /^github\.com$/ }).optional().catch(undefined)
 /** Read leniently: a state this build doesn't know reads as the cloud not saying. */
 const BaseStandingSchema = z.lazy(() => z.union([
@@ -300,8 +300,10 @@ const WAITING_REFUSALS = [403, 404, 409]
 export type WaitingClaim = { granted: true } | { granted: false; status: number; why: string }
 const BrowserSessionsSchema = z.lazy(() => z.object({ sessions: z.array(CloudBrowserSessionSchema) }))
 const EndedSchema = z.lazy(() => z.object({ ended: z.number().int().nonnegative() }))
-/** What the cloud answers a Thread made or made again with; only whether its machine is ready is read. */
-/** `ended`: a Thread standing by that the cloud ended unused; the device stands by with a new one. */
+/**
+ * What the cloud answers a Thread made or made again with; only whether its machine is ready is read.
+ * `ended`: a Thread standing by that the cloud ended unused; the device stands by with a new one.
+ */
 const CreatedThreadSchema = z.lazy(() => z.object({ ready: z.boolean().optional(), ended: z.boolean().optional() }).loose())
 const ProblemSchema = z.lazy(() => z.object({ title: z.string(), detail: z.string().optional() }).partial())
 
@@ -359,9 +361,6 @@ export function cloudLegacyFiles(dataRoot: string): LegacyFiles {
   }
 }
 
-/** A Thread this Mac's runtime runs, and under which generation: claimed again when its link comes back. */
-export type RuntimeClaim = { threadId: string; generation: number }
-
 /**
  * Where this Mac's runtime keeps the numbers and owed events of the API run logs it writes (`RunLogStore`), and which
  * of them it owes anything as it starts, so they go at its first enrolment.
@@ -369,7 +368,7 @@ export type RuntimeClaim = { threadId: string; generation: number }
 export type RuntimeOutbox = { numbers: LocalSeqStore; owed: OwedEventStore; held(): ThreadClaim[] }
 
 /** A file a lent session made, as its lease lists it (the contract's `Artifact`): by name, hash and size, never contents. */
-export const BorrowArtifactSchema = ArtifactSchema
+const BorrowArtifactSchema = ArtifactSchema
 export type BorrowArtifact = Artifact
 
 /** How this Mac serves the host to the cloud as a runtime: the host's own dispatcher, behind the protocol. */
@@ -469,7 +468,6 @@ const GitHubAccessAnswerSchema = z.lazy(() => z.object({
   install: z.string().regex(/^https:\/\/github\.com\//).optional(),
 }))
 
-/** A saved key the account gives a desktop to keep (`POST …/sign-ins/:harness/take`): a key account's key alone. */
 /** The account's skills as a device reads them (`GET …/skills`). */
 const SkillListSchema = z.lazy(() => z.object({ skills: z.array(z.object({ name: z.string(), description: z.string(), hash: z.string(), files: z.array(z.object({ path: z.string(), sha256: z.string(), bytes: z.number() })) })), revision: z.number().int() }))
 
@@ -477,6 +475,7 @@ const SkillListSchema = z.lazy(() => z.object({ skills: z.array(z.object({ name:
 const TakenGitHubTokenSchema = z.lazy(() => z.object({ token: z.string().min(1), login: z.string().min(1) }))
 
 
+/** A saved key the account gives a desktop to keep (`POST …/sign-ins/:harness/take`): a key account's key alone. */
 const TakenKeySchema = z.lazy(() => z.object({
   payload: z.union([
     z.object({ savedApiKey: z.string().min(1).max(4096) }).strict(),
@@ -488,7 +487,7 @@ const TakenKeySchema = z.lazy(() => z.object({
 /** The account's switch to move a quiet device's Threads to the cloud by itself (`/v1/handoff/auto-continue`). */
 const AutoContinueSchema = z.lazy(() => z.object({ on: z.boolean() }))
 
-export class CloudAccountError extends Error {
+class CloudAccountError extends Error {
   constructor(message: string) {
     super(message)
     this.name = "CloudAccountError"
@@ -1392,7 +1391,6 @@ export class CloudAccounts {
     await this.#call("sign-ins.remove-account", "DELETE", `${this.#signInsPath()}/${harness}/accounts/${encodeURIComponent(account)}`)
   }
 
-  /** "Open pull requests as me": who the account's own GitHub token belongs to, or null while it's off. Never the token. */
   /** The skills that follow the account; undefined from a cloud without them, or with no account here. */
   async skillList(): Promise<AccountSkillList | undefined> {
     if ((await this.signInsBlocked()) !== undefined) return undefined
@@ -2728,17 +2726,17 @@ export class CloudAccounts {
     return this.#connectionToken().catch(() => undefined)
   }
 
+  /** Internal selected-project publication only; not exposed as a model/UI move action. */
+  async sourceProjectControl(input: SourceProjectCommand) {
+    return SourceProjectReceiptSchema.parse(await (await this.#call("source-project.control", "POST", SOURCE_PROJECT_PATH, input)).json())
+  }
+
   /**
    * Calls and subscriptions through the cloud as this device, to a Thread, a runtime or the account. Each connection
    * opens when first used, with a token from the same supply as the links, and renews it in its socket. One the cloud
    * ends for an expired token opens again on the next call; one ended because this device was removed signs it out.
    * Signing out closes every session.
    */
-  /** Internal selected-project publication only; not exposed as a model/UI move action. */
-  async sourceProjectControl(input: SourceProjectCommand) {
-    return SourceProjectReceiptSchema.parse(await (await this.#call("source-project.control", "POST", SOURCE_PROJECT_PATH, input)).json())
-  }
-
   session(changed?: (runtime: string, state: DirectRouteState) => void): ClientSessionOverSockets & { operationLog?: OperationLog } {
     const cloud = this.#require()
     const sockets = clientSessionOverSockets(

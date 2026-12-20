@@ -63,7 +63,7 @@ import { openSettings } from "@/lib/open-settings"
 
 const EMPTY_COMMANDS: LiveSessionCommand[] = []
 
-export type MentionKind = "@" | "/" | "#"
+type MentionKind = "@" | "/" | "#"
 
 interface Row {
   /** The text inserted into the draft. */

@@ -24,7 +24,7 @@ export interface DiscoveryOptions {
   signal?: AbortSignal
 }
 
-export interface DiscoveryProcess {
+interface DiscoveryProcess {
   child: ChildProcessWithoutNullStreams
   exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>
   phase(name: string): void

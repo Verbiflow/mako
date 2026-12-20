@@ -2,7 +2,7 @@ import type { OpenCode } from "@opencode/client"
 import type { SessionModel } from "@mako/sessions/settings"
 
 /** What the probe asks of a server's API: the sessions it has running. */
-export interface OpenCodeServerApi {
+interface OpenCodeServerApi {
   session: Pick<ReturnType<typeof OpenCode.make>["session"], "active">
 }
 
@@ -38,7 +38,7 @@ export class OpenCodeFirstStarts {
 }
 
 /** A server's place among this host's, from its spawn. */
-export interface OpenCodeServer {
+interface OpenCodeServer {
   /** Its API is up, so it can say what it runs. */
   answers(api: OpenCodeServerApi): void
   exited(): void

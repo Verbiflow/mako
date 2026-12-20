@@ -5,9 +5,9 @@ import type { HostWork } from "./event-loop.js"
 import { hostLog, hostWarn } from "./host-log.js"
 
 /** When a domain loads: in the background once the socket answers, or at the first call that needs it. */
-export type DomainLoad = HostDomain["load"]
+type DomainLoad = HostDomain["load"]
 
-export interface DomainManifest<Service> {
+interface DomainManifest<Service> {
   load: DomainLoad
   /** The domains of packages/host/src it builds, whose methods are its own. */
   covers: readonly string[]
@@ -33,7 +33,7 @@ interface Entry {
   load(reason: string): Promise<void>
 }
 
-export interface HostDomainsOptions {
+interface HostDomainsOptions {
   /** `MAKO_HOST_LOAD=all`: every domain loads after the socket listens, to rule laziness out. */
   loadAll: boolean
   /** `MAKO_TRACE_MODULES=1`: every module load is logged with its time and the domain that caused it. */

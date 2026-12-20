@@ -14,7 +14,7 @@ export function coveredAttachments(base: ThreadPage): ReadonlyMap<number, number
   return attachmentRows.get(base.ref)
 }
 
-export interface MergedBase {
+interface MergedBase {
   base: ThreadPage
   /** The merge of the base's live part with the blocks it covers; absent when they weren't merged. */
   merge?: StreamMerge
@@ -24,7 +24,7 @@ export interface MergedBase {
   supplied?: number
 }
 
-export interface MergeOptions {
+interface MergeOptions {
   /** A native fork's inherited turns, as its parent shows them (below). */
   inherited?: readonly Entry[]
   /** The requests whose turns were cut off (`cutOffRequests`): what they streamed and the record lacks stays, where the harness declares it. */

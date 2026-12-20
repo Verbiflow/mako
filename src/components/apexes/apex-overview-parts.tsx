@@ -165,7 +165,7 @@ function leaveField(): void {
 }
 
 /** Who keeps a plan and rules: a deliberate Apex, or a Thread that leads Fins, by its Thread and the name it's shown by. */
-export type NotesKeeper = Pick<ApexEntry, "thread" | "name">
+type NotesKeeper = Pick<ApexEntry, "thread" | "name">
 
 /** The plan as the Overview last read it, read once it's shown and kept by the host's `apex-plan`. */
 function usePlan(apex: NotesKeeper): string | undefined {

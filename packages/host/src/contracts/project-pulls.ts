@@ -157,7 +157,7 @@ export function boardKey(repository: string, number: number): string {
  * Open pull requests by their next step, then the week's history. Ready to merge leads: it's the one a press finishes.
  * Waiting on review shows only where GitHub says branch rules hold a green one back.
  */
-export const PULL_SECTIONS = [
+const PULL_SECTIONS = [
   { key: "ready", label: "Ready to merge", folded: false },
   { key: "attention", label: "Needs attention", folded: false },
   { key: "checks", label: "Waiting on checks", folded: false },
@@ -166,14 +166,14 @@ export const PULL_SECTIONS = [
   { key: "merged", label: "Merged", folded: true },
   { key: "closed", label: "Closed", folded: true },
 ] as const
-export type PullSection = (typeof PULL_SECTIONS)[number]["key"]
+type PullSection = (typeof PULL_SECTIONS)[number]["key"]
 
-export const ISSUE_SECTIONS = [
+const ISSUE_SECTIONS = [
   { key: "needs-you", label: "Assigned to you", folded: false },
   { key: "open", label: "Open", folded: false },
   { key: "closed", label: "Recently closed", folded: true },
 ] as const
-export type IssueSection = (typeof ISSUE_SECTIONS)[number]["key"]
+type IssueSection = (typeof ISSUE_SECTIONS)[number]["key"]
 
 type Placed = Pick<BoardPull, "state" | "draft" | "checks" | "review" | "reviewRequested" | "mine" | "mergeable">
 
@@ -215,7 +215,7 @@ export function needsYou(pull: Placed): boolean {
   return pull.reviewRequested || (pull.mine && pullTrouble(pull) !== undefined)
 }
 
-export function issueSection(issue: Pick<BoardIssue, "state" | "assigned">): IssueSection {
+function issueSection(issue: Pick<BoardIssue, "state" | "assigned">): IssueSection {
   if (issue.state === "closed") return "closed"
   return issue.assigned ? "needs-you" : "open"
 }
@@ -233,7 +233,7 @@ function byRecency<Row extends { updatedAt: number; closedAt?: number; number: n
 }
 
 /** Within the history window: what isn't merged or closed always is. */
-export function inHistory(row: { closedAt?: number; state: string }, now: number): boolean {
+function inHistory(row: { closedAt?: number; state: string }, now: number): boolean {
   return row.state === "open" || (row.closedAt !== undefined && now - row.closedAt <= BOARD_HISTORY_MS)
 }
 

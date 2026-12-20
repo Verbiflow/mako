@@ -24,7 +24,7 @@ interface SharesState {
 }
 
 /** A place on the screen, as a click's target measured it: what the Share panel is anchored to. */
-export type ShareAnchor = { x: number; y: number; width: number; height: number; side?: "right" | "bottom" }
+type ShareAnchor = { x: number; y: number; width: number; height: number; side?: "right" | "bottom" }
 
 /** Where a click asked for the Share panel: its target's box, or the window's middle for none. */
 export function anchorOf(target: EventTarget | null): ShareAnchor {
@@ -76,7 +76,7 @@ export async function copyShareLink(share: Pick<ShareListing, "url">): Promise<b
 }
 
 /** What sharing calls on: the account's shares, made, changed and stopped, and a conversation's earlier turns kept. */
-export type ShareBridge = Pick<MakoBridge, "shares" | "shareThread" | "changeShare" | "stopShare" | "keepMade">
+type ShareBridge = Pick<MakoBridge, "shares" | "shareThread" | "changeShare" | "stopShare" | "keepMade">
 
 let shareBridge: () => Promise<ShareBridge> = async () => getMako()
 

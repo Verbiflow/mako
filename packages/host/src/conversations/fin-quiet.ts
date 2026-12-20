@@ -1,6 +1,6 @@
 import { QUIET_MS } from "../contracts/children.js"
 
-export interface QuietWatchDeps {
+interface QuietWatchDeps {
   now(): number
   /** A timer that runs `run` once after `ms`, and its cancel (`AgentsDeps.later`). */
   later(ms: number, run: () => void): () => void

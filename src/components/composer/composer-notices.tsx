@@ -17,6 +17,7 @@ import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "@/component
 import { useRegistry } from "@/extend/registry"
 import { noticeProducers, orderNotices, type ComposerNotice, type ComposerNoticeAction, type ComposerNoticeProps, type ComposerNoticeTone, type NoticeProducer, type NoticeRegistration } from "@/extend/notices"
 import { cn } from "@/lib/utils"
+import { upperFirst } from "@/lib/format"
 
 const GLYPHS = {
   progress: { icon: Spinner, className: "text-muted-foreground" },
@@ -391,16 +392,11 @@ function NoticeDetail({ notice, open, onOpenChange }: { notice: ComposerNotice; 
       </PopoverTrigger>
       <PopoverContent side="top" align="end" sideOffset={8} className="w-96 max-w-[calc(100vw-2rem)] gap-1.5 p-3 text-ui">
         <p className="text-ui text-foreground">{notice.title}</p>
-        {notice.description ? <p className="text-label leading-relaxed text-muted-foreground">{sentence(notice.description)}</p> : null}
+        {notice.description ? <p className="text-label leading-relaxed text-muted-foreground">{upperFirst(notice.description)}</p> : null}
         {notice.detail ? <NoticeBody>{notice.detail}</NoticeBody> : null}
       </PopoverContent>
     </Popover>
   )
-}
-
-/** The line's continuation, said on its own: a capital to start it. */
-function sentence(words: string): string {
-  return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
 function NoticeBody({ children }: { children: ReactNode }) {

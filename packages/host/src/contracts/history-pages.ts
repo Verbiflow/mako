@@ -219,7 +219,7 @@ function shownRequest(request: ShownRequest): ShownRequest {
  * resources (`shownManifest`) or a completed request held its attachments' bytes (`savedAttachments`). A 122 MB Fin's
  * first read was 10 MB, 4.7 MB of it its transfers' and merges' manifests.
  */
-export function shownSnapshot(snapshot: LiveSnapshot): LiveSnapshot {
+function shownSnapshot(snapshot: LiveSnapshot): LiveSnapshot {
   const requests = snapshot.requests.some((request) => request.context?.some((manifest) => manifest.resources) || savedAttachments(request))
     ? snapshot.requests.map(shownRequest)
     : snapshot.requests

@@ -6,7 +6,7 @@ import { onLinux } from "./platform.js"
  * When a Linux machine runs out of memory, its kernel ends the process with the highest `oom_score`, which is its
  * share of memory plus its `oom_score_adj` (-1000 to 1000). Mako's host keeps the score its service gave it
  * (`OOMScoreAdjust` in `mako-host.service`, the machine agent's unit on a cloud machine), and every child it starts
- * takes this one: a harness, its tools and builds, a terminal's shell. This makes the kernel prefer ending a child
+ * takes this one: a harness, its tools and builds, a Thread's apps and checks. This makes the kernel prefer ending a child
  * so the host can keep running the other Threads and say what happened in this one.
  * Raising a score needs no privilege, whatever the host's own score is, and a child's own children inherit it.
  */

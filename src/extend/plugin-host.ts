@@ -50,11 +50,11 @@ import { plugins, type LoadedPlugin } from "@/extend/plugin-registry"
  *     a component rather than like restarting a service.
  */
 
-export const MAKO_UI_EXTENSION_API_VERSION = 1
+const MAKO_UI_EXTENSION_API_VERSION = 1
 const MAX_REGISTRATIONS_PER_EXTENSION = 256
 
 /** What a plugin module is handed. Nothing else is reachable from one. */
-export interface MakoApi {
+interface MakoApi {
   apiVersion: typeof MAKO_UI_EXTENSION_API_VERSION
   React: typeof React
   registerCommand: (command: DeskCommand) => void

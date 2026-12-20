@@ -15,7 +15,8 @@ import { COMPACT_LIVE_FORM, WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import type { NativeAgent, NativeAgentRoster } from "@mako/host/contracts/native-agents"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { WorkingSet, workingThreads, type WorkingSnapshot } from "@mako/host/conversations/cloud-handoffs"
-import { changesChildNatives, HELD_BY_TABLE, heldBy, rewritesEdgeRecord, ThreadStore, writesExecutions } from "@mako/host/threads/store"
+import { ThreadStore } from "@mako/host/threads/store"
+import { changesChildNatives, HELD_BY_TABLE, heldBy, rewritesEdgeRecord, writesExecutions } from "@mako/host/threads/store-tables"
 import { readFileSync } from "node:fs"
 import { SessionMemory } from "@mako/host/threads/session-memory"
 import { DatabaseSync } from "node:sqlite"
@@ -376,7 +377,7 @@ try {
   // one added to the schema without a line here fails, as does the connection used outside the store's opening,
   // where a write would pass `sql` unseen.
   {
-    const source = ["store.ts", "thread-split.ts"].map((name) => readFileSync(new URL(`../packages/host/src/threads/${name}`, import.meta.url), "utf8"))
+    const source = ["store.ts", "store-tables.ts", "thread-split.ts"].map((name) => readFileSync(new URL(`../packages/host/src/threads/${name}`, import.meta.url), "utf8"))
     const tables = new Set(source.flatMap((text) => [...text.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?([a-z_]+)/g)].map((found) => found[1]!)))
     tables.delete("background_agents")
     assert.ok(tables.size > 30)

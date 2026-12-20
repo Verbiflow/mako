@@ -17,7 +17,7 @@ import { decodeControlVideo, type ControlVideoPacket } from "./contracts/control
 const KEY =
   "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlOM76uxn6r87F7Enj20vPwhmRsJLp3NwQblCsQnzOQt/tmjXLQ45TOPCrICPyMXJQ+NRga/3LfWZX1GwGyY/7Ah7Gfz+G30jzBoV/ASq3BXsou/k8HBi/vCmceusQpsilOpoDOqjVUO5Yb36pFuuLmicbT07xE4mdX9p6kNiQnxB5Gio1epTxKAUpWXBg+4FMrDdll3zPjKi/ubg0xbEPGU82rnBPEo/60870FmCIXB51vLxsGIHJisIRLvaCtfOZyiJFLRujSNBtZ750XcMbtrIuv5W7WZzOaZ05xFS45EgnQeGmeUN8oITACOLi8Psx2wE8+oHVaTCgJRAFsI5zwIDAQAB"
 /** Chromium's id for an extension with this key: the first 128 bits of the key's SHA-256, each hex digit as a letter a–p. */
-export const MACHINE_CAPTURE_EXTENSION_ID = createHash("sha256").update(Buffer.from(KEY, "base64")).digest("hex").slice(0, 32)
+const MACHINE_CAPTURE_EXTENSION_ID = createHash("sha256").update(Buffer.from(KEY, "base64")).digest("hex").slice(0, 32)
   .replace(/./g, (digit) => String.fromCharCode(97 + parseInt(digit, 16)))
 const OFFSCREEN_URL = `chrome-extension://${MACHINE_CAPTURE_EXTENSION_ID}/offscreen.html`
 

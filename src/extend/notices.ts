@@ -91,7 +91,7 @@ export function registerNotice(id: string, use: NoticeProducer, order = 0): () =
 const RANK = { danger: 0, caution: 0, attention: 0, progress: 1, info: 2, success: 2 } satisfies Record<ComposerNoticeTone, number>
 
 /** Where a notice goes in the stack: urgent first, then work under way, then the rest. */
-export function noticeRank(notice: Pick<ComposerNotice, "tone" | "priority">): number {
+function noticeRank(notice: Pick<ComposerNotice, "tone" | "priority">): number {
   return notice.priority ?? RANK[notice.tone]
 }
 

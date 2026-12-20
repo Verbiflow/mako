@@ -5,7 +5,7 @@ import type { LiveBatch, LiveSummary } from "@mako/host/contracts/live-conversat
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { acpStore, railAcpStore } from "../src/state/acp-state"
 import { applyLiveBatch, listLive } from "../src/state/live-recovery"
-import { atWorkOf, QUEUED_AFTER_MS, queuedAt, queuedSince, waitingOf, waitingWords } from "../src/state/waiting"
+import { atWorkOf, queuedAt, waitingOf, waitingWords } from "../src/state/waiting"
 
 /**
  * What a conversation waits on at its transcript's end (`waitingOf`): its Fins at work by name, the first two and a
@@ -76,11 +76,9 @@ assert.equal(waitingOf(acpStore.get(), "c-2").items.length, 0, "a conversation w
 {
   const queued = { requests: [{ id: "r1", createdAt: T, text: "Later", attachments: [], status: "queued" as const }] }
   assert.equal(queuedAt(queued), T)
-  assert.equal(queuedSince(queued, T + QUEUED_AFTER_MS - 1), undefined, "under a minute the line says nothing")
-  assert.equal(queuedSince(queued, T + QUEUED_AFTER_MS), T, "at a minute it says since when")
-  assert.equal(queuedSince({ requests: [{ ...queued.requests[0]!, status: "held" as const }] }, T + 5 * QUEUED_AFTER_MS), T, "a held message is waiting too")
-  assert.equal(queuedSince({ requests: [{ ...queued.requests[0]!, status: "dispatching" as const }] }, T + 5 * QUEUED_AFTER_MS), undefined, "a sent one isn't")
-  assert.equal(queuedSince(undefined, T), undefined)
+  assert.equal(queuedAt({ requests: [{ ...queued.requests[0]!, status: "held" as const }] }), T, "a held message is waiting too")
+  assert.equal(queuedAt({ requests: [{ ...queued.requests[0]!, status: "dispatching" as const }] }), undefined, "a sent one isn't")
+  assert.equal(queuedAt(undefined), undefined)
 }
 
 console.log("PASS: the waiting line's items come from the roster, first two by name past three, and no streamed batch builds them again")

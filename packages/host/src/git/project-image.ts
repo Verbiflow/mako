@@ -13,7 +13,7 @@ import { isAbsolute, join } from "node:path"
  * past `MAX_BYTES`, or whose bytes aren't the picture its name says, is passed over; a folder with none answers
  * undefined, and the project wears its GitHub owner's avatar or a generated icon.
  */
-export const IMAGE_PLACES = [".github", "", "assets", "public", "public/icons", "static", "app", "src/app", "docs", "build", "resources", "images", "img", "media"] as const
+const IMAGE_PLACES = [".github", "", "assets", "public", "public/icons", "static", "app", "src/app", "docs", "build", "resources", "images", "img", "media"] as const
 
 const MAX_BYTES = 300_000
 

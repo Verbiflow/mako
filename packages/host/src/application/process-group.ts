@@ -8,7 +8,7 @@ import { z } from "zod"
 import { preferKilledForMemory } from "../base/memory-kills.js"
 
 /** How long a stopped step's process group has between SIGTERM and SIGKILL. */
-export const GROUP_STOP_GRACE_MS = 5000
+const GROUP_STOP_GRACE_MS = 5000
 
 /** After SIGKILL, how long to wait for the group to be reaped before giving up on it. */
 const GROUP_REAP_MS = 5000
@@ -34,7 +34,7 @@ export interface GroupRunOptions {
   niceness?: number
 }
 
-export interface GroupRunResult {
+interface GroupRunResult {
   /** The step's exit code; null when a signal ended it. */
   code: number | null
   /** Why it was stopped, or null when it ended by itself. */
@@ -49,7 +49,7 @@ const run = promisify(execFile)
  * last member gone and not yet reaped, as it does for a live member Mako may not signal, so EPERM alone says neither. A
  * table that can't be read shows nothing, and the group counts as alive.
  */
-export async function groupHoldsNothingAlive(group: number): Promise<boolean> {
+async function groupHoldsNothingAlive(group: number): Promise<boolean> {
   const table = await run("ps", ["-A", "-o", "pgid=,stat="], { maxBuffer: 16 * 1024 * 1024, timeout: 5_000 }).catch(() => undefined)
   if (!table) return false
   return table.stdout.split("\n").every((row) => {

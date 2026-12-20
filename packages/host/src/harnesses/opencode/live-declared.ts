@@ -31,7 +31,7 @@ export const OPENCODE_NATIVE_IDENTITY = {
 const PREFETCH_CATALOG_MS = 20_000
 
 /** A start's environment before its conversation's own: Mako's agent variables out, the launch tier's preset in. */
-export function prefetchEnvironment(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function prefetchEnvironment(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env = { ...base }
   delete env.CLAUDECODE
   delete env.CLAUDE_CODE_ENTRYPOINT

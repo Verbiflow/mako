@@ -38,7 +38,7 @@ export interface PullWait {
   observed?(reading: PullReading | null): void
 }
 
-export interface PullWatchDeps {
+interface PullWatchDeps {
   /** What waits now: every open Fin's latest report's retained pull request dependencies. */
   waits(): readonly PullWait[]
   read(target: PullTarget): Promise<PullReading | null>

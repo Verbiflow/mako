@@ -233,7 +233,7 @@ export function useThreadIsApex(thread: string | undefined): boolean {
 }
 
 /** What `+` makes, in the words its tab, its receipt and its button say. */
-export interface DraftWords {
+interface DraftWords {
   /** The `+` button and the draft's tab. */
   tab: string
   /** The receipt over an empty draft: "New Thread beside …". */

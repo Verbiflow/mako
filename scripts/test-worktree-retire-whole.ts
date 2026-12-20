@@ -12,7 +12,7 @@ import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { PROJECT_CHECKOUT_FILE, projectCheckoutText, retiredRef, type WorktreeRestored } from "@mako/host/contracts/thread-worktrees"
 import { ThreadStore } from "@mako/host/threads/store"
 import { ThreadWorktreeService } from "@mako/host/workspaces/thread-worktrees"
-import { generatedEntry, keptIgnored, rebuildable } from "@mako/host/workspaces/worktree-rebuildable"
+import { keptIgnored, rebuildable } from "@mako/host/workspaces/worktree-rebuildable"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
 /**
@@ -150,8 +150,8 @@ try {
   await nestedSources()
   // ── Which ignored files may go with a worktree: only what an install or a build makes again, from an explicit list ──
   {
-    assert.ok(["dist/", "packages/host/dist/", "tsconfig.tsbuildinfo", "pkg/__pycache__/", "node_modules/", "x.egg-info/", "app/.next/"].every(generatedEntry))
-    assert.ok(![".env.local", ".env", "notes/", "build.log", "screenshot.png", "local.db", ".cache/", ".turbo/", "target/", ".venv/", "recordings/"].some(generatedEntry),
+    assert.ok(["dist/", "packages/host/dist/", "tsconfig.tsbuildinfo", "pkg/__pycache__/", "node_modules/", "x.egg-info/", "app/.next/"].every((entry) => rebuildable(entry) !== undefined))
+    assert.ok(![".env.local", ".env", "notes/", "build.log", "screenshot.png", "local.db", ".cache/", ".turbo/", "target/", ".venv/", "recordings/"].some((entry) => rebuildable(entry) !== undefined),
       "caches that take a long run, environments, secrets, databases and the person's files are kept")
     assert.equal(rebuildable("node_modules/"), "installed packages")
     assert.equal(rebuildable("dist/"), "build output")

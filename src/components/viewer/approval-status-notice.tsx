@@ -11,7 +11,7 @@ import type { ComposerNotice } from "@/extend/notices"
  * bar for a frame and take it away, so the click's own news is the approval
  * card going and the live step naming the call that now runs.
  */
-export const APPROVAL_SENDING_SHOWN_AFTER_MS = 1_000
+const APPROVAL_SENDING_SHOWN_AFTER_MS = 1_000
 
 /** The newest answer's receipt above the composer, while it says something a person must know; dismissed per receipt state. */
 export function useApprovalStatusNotice(): ComposerNotice | null {

@@ -28,7 +28,7 @@ const RETURNED = ["content-type", "mcp-session-id", "mcp-protocol-version"] as c
 const NOT_THROUGH_MAKO = -32601
 
 /** One list of servers a conversation reaches through Mako: Mako's own, or its Thread's (`ThreadServers`). */
-export type ServedList = Pick<McpList, "listed" | "served" | "values" | "signInKey"> & Partial<Pick<McpList, "enrollment">>
+type ServedList = Pick<McpList, "listed" | "served" | "values" | "signInKey"> & Partial<Pick<McpList, "enrollment">>
 
 export interface McpProxyDeps {
   list: ServedList

@@ -9,7 +9,7 @@ export interface NativeLaunch {
   credential: ExecutionCredential
 }
 
-export type NativeLaunchCredentials =
+type NativeLaunchCredentials =
   | { kind: "resolved"; resolve(env: NodeJS.ProcessEnv): Promise<NativeLaunch> }
   | { kind: "unavailable"; reason: string }
 
@@ -56,7 +56,7 @@ export interface NativePrompt {
  * is the command line's own default and so goes unstated. A dropped option
  * is reported to the user; an implicit one is verified by `describe`.
  */
-export interface PreparedRun {
+interface PreparedRun {
   options: NativeRunOptions
   dropped: string[]
   implicit?: string[]

@@ -46,7 +46,7 @@ export function cursorConfigOptions(
 export type CursorEffect = { type: "agent"; agent: NativeAgentObservation }
 
 /** What the decoder reads from the live session: the account's models and the plan setting. */
-export interface CursorDecoderView {
+interface CursorDecoderView {
   readonly models: SessionModel[]
   readonly state: Pick<LiveSessionState, "settings">
 }

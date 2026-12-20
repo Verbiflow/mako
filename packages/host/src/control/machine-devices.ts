@@ -15,7 +15,7 @@ import type { AccountDevice, RemoteControlDeps } from "./remote-control.js"
  */
 
 /** The machine's link to the account: where it is, the machine's name, and the credential it calls with. */
-export type MachineAccountLink = { gatewayUrl: string; machine: string; credential: string }
+type MachineAccountLink = { gatewayUrl: string; machine: string; credential: string }
 
 /** How long a call waits for the account: an operation's own deadline on the device, and the way there and back. */
 const CALL_MS = 75_000

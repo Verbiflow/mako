@@ -10,7 +10,7 @@ import { PROPOSAL_FIELDS } from "./config-proposals.js"
 export const SKILL_SCOPES = ["thread", "project", "you"] as const
 export type SkillToolScope = (typeof SKILL_SCOPES)[number]
 
-export type SkillAction = "list" | "read" | "create" | "edit" | "remove"
+type SkillAction = "list" | "read" | "create" | "edit" | "remove"
 
 export interface SkillActInput {
   action: SkillAction

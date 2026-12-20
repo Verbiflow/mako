@@ -4,7 +4,7 @@ import { unwatchedWork, type HostWork } from "../base/event-loop.js"
 import { hostLog } from "../base/host-log.js"
 
 /** Observed boundaries, not guesses about work inside an opaque native request. */
-export type ProviderLaunchPhase =
+type ProviderLaunchPhase =
   | "launch" | "configuration" | "account" | "runtime-discovery"
   | "mcp-preparation" | "observation" | "spawn" | "handshake"
   | "authentication" | "human-sign-in" | "human-trust" | "model-discovery"

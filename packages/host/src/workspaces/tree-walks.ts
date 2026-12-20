@@ -45,7 +45,7 @@ export interface FolderAsk {
 export type CheckoutWalk = z.infer<typeof CheckoutWalkSchema>
 
 /** A checkout to walk: its folder, its repositories, where Mako's project file would be, and what counts as recent. */
-export interface CheckoutWalkJob {
+interface CheckoutWalkJob {
   path: string
   members: string[]
   marker: string

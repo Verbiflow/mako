@@ -10,7 +10,7 @@ const SIGNED_FILES = "mako-file://asset/"
 /** What `POST /v1/previews` answers. */
 const FilesGrantSchema = z.lazy(() => z.object({ url: z.url() }))
 
-export interface OwnerFilesOptions {
+interface OwnerFilesOptions {
   /** The gateway's address, while this Mac is signed in to a cloud. */
   gateway(): URL | undefined
   /** A connection token, asked for each new address, so a renewed one is used at once. */

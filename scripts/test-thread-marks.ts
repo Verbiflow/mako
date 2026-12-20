@@ -7,7 +7,8 @@ import type { Actor } from "@mako/host/contracts/thread-identity"
 import { DONE_FOLDS_AFTER_MS, ThreadMarkChangeSchema, foldsAsDone, marksNothing } from "@mako/host/contracts/thread-marks"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { doneEndsAtWork, turnCarrier } from "@mako/host/threads/mark-methods"
-import { HELD_BY_TABLE, ThreadOperationConflictError, ThreadStore, type JournalFacts } from "@mako/host/threads/store"
+import { ThreadOperationConflictError, ThreadStore, type JournalFacts } from "@mako/host/threads/store"
+import { HELD_BY_TABLE } from "@mako/host/threads/store-tables"
 
 /**
  * What the person marks a Thread with (`contracts/thread-marks.ts`), in the Thread store: a status and Mark as unread

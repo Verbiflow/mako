@@ -209,7 +209,7 @@ export const VISIBILITY_LIMIT_MS = 150
  * The longest the host may hold one action: the longest glide, with room for the click's release before it and the
  * call's round trip beside it.
  */
-export const HOLD_LIMIT_MS = GLIDE_MAX_MS + 150
+const HOLD_LIMIT_MS = GLIDE_MAX_MS + 150
 
 /**
  * Tells the host where the pointer goes before a native action, and waits while the host holds it. Every failure

@@ -16,7 +16,7 @@ import { CHECKOUT_GRANTS, checkoutSource, LOCAL_DEVICE } from "./checkout-borrow
 import { localWords } from "@mako/protocol/computer-words"
 
 /** One of this device's own brokers, as Setup reads and answers it: the worktrees' checkouts, the saved secrets. */
-export type LocalBroker = Pick<LocalBorrowing, "device" | "account" | "grants" | "leases" | "events" | "asks" | "answer" | "revoke">
+type LocalBroker = Pick<LocalBorrowing, "device" | "account" | "grants" | "leases" | "events" | "asks" | "answer" | "revoke">
 
 /**
  * A project's Setup as this device reads it: this device's own place from the recipe (its carry, prepare and

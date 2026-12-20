@@ -7,7 +7,7 @@ import { z } from "zod"
  * approval was answered with the approval's own choice; a new session opened
  * with the plan in its draft is not built until that draft is sent.
  */
-export const PlanBuildSchema = z.object({
+const PlanBuildSchema = z.object({
   at: z.number(),
   /** The live conversation the implementation went to. */
   conversation: z.string().optional(),

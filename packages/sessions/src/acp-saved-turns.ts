@@ -9,7 +9,7 @@ import { turnEntries, userEntry } from "./live-entries.js"
 import type { ProviderTurnCause } from "./provider-turn.js"
 import type { Entry, EntryOf, RecordRef } from "./entries.js"
 import { joined } from "./entries.js"
-import { EntrySink } from "./entry-sink.js"
+import { EntrySink, itemsOf } from "./entry-sink.js"
 
 /**
  * The saved updates the shared decoder reads, screened for every field
@@ -68,7 +68,7 @@ export function acpSavedRefusal(kind: string): UnreadRecord["reason"] | undefine
 
 export const SavedAcpUpdateSchema = z.looseObject({ sessionUpdate: z.string() })
 /** A saved `session/update` as its store keeps it, before the screen; hooks read its `_meta` too. */
-export type SavedAcpNotification = z.infer<typeof SavedAcpNotificationSchema>
+type SavedAcpNotification = z.infer<typeof SavedAcpNotificationSchema>
 export const SavedAcpNotificationSchema = z.lazy(() => z.looseObject({ sessionId: z.string(), update: SavedAcpUpdateSchema }))
 
 /** A saved `session/update` the shared decoder reads, or nothing for a kind it leaves to the reader. */
@@ -79,7 +79,7 @@ export function acpSavedNotification(saved: SavedAcpNotification): SessionNotifi
 }
 
 /** The person's message for a turn, joined from the chunks its store split it into. */
-export interface SavedPrompt {
+interface SavedPrompt {
   at?: string
   /** The id a message steered into this turn names. */
   id?: string
@@ -321,10 +321,6 @@ export class AcpSavedTurns {
     }
     return entries
   }
-}
-
-function itemsOf(message: DecodedEntry): readonly (DecodedEntry | DecodedBlock)[] {
-  return message.kind === "assistant" ? message.blocks : [message]
 }
 
 function promptUpdate(prompt: SavedPrompt): LiveUpdate {

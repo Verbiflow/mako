@@ -215,7 +215,7 @@ export async function answerAsk(folder: string, ask: SetupAsk, answer: AskAnswer
   return (await act(folder, `ask:${ask.id}`, { act: "answer", ask: ask.id, answer })).done
 }
 
-export function toolRequest(tool: string, version: string | undefined, by?: string): string {
+function toolRequest(tool: string, version: string | undefined, by?: string): string {
   const named = version ? `${tool} ${version}` : tool
   return `Add ${named} to this project's recipe prepare, so every Thread has it without installing it again${by ? ` (${by} needed it)` : ""}. Prove the recipe and publish it.`
 }

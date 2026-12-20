@@ -15,12 +15,12 @@ import { PROMPT_SUGGESTIONS } from "@mako/host/contracts/prompt-suggestions"
  * cannot work. Windows once kept their own choice in the `commitModel`
  * preference; the first read hands it to the host.
  */
-export type CommitModelStatus =
+type CommitModelStatus =
   | { kind: "unknown" }
   | { kind: "connected" }
   | { kind: "disconnected"; reason: string }
 
-export interface ResolvedCommitModel {
+interface ResolvedCommitModel {
   /** The model a draft would run with, or nothing when none can. */
   model: string | undefined
   /** That model and who runs it, as a person reads them. */

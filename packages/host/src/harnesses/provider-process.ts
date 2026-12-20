@@ -34,7 +34,7 @@ export function workingDirectoryExists(cwd: string): boolean {
   return statSync(cwd, { throwIfNoEntry: false })?.isDirectory() ?? false
 }
 
-export type ProviderSpawnOptions = Omit<SpawnOptions, "stdio" | "cwd"> & { cwd?: string }
+type ProviderSpawnOptions = Omit<SpawnOptions, "stdio" | "cwd"> & { cwd?: string }
 
 /**
  * Starts a provider's process: the harness CLI, app-server, SDK child or
@@ -129,7 +129,7 @@ export function providerProcessGone(child: ChildProcess): boolean {
 }
 
 /** How ending a provider process came out: Node saw it exit, or it was still there a grace after SIGKILL and may still write. */
-export type ProviderProcessEnd = "exited" | "outlived"
+type ProviderProcessEnd = "exited" | "outlived"
 
 /**
  * A close that couldn't prove its process gone. Whoever holds the process's place keeps it, and closes again once

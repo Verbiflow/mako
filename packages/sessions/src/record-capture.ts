@@ -39,7 +39,7 @@ interface Pending {
   tookMs: number
 }
 
-export interface RecordCaptureOptions {
+interface RecordCaptureOptions {
   home?: string
   gapMs?: number
   /** The streams folder (`record-streams.ts`) whose files of each session are taken with its records. */

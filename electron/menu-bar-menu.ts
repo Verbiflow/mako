@@ -38,12 +38,12 @@ const PENDING_WORDS = {
 } satisfies Record<LifecycleAction, { line: string; cancel: string; doing: string }>
 
 /** The agents worth a row: a Thread's turn, never Mako's own housekeeping (its update build, a Fin's report on its way). */
-export function menuBarAgents(lifecycle: LifecycleState | null): LifecycleWork[] {
+function menuBarAgents(lifecycle: LifecycleState | null): LifecycleWork[] {
   return (lifecycle?.work ?? []).filter((item) => item.id !== "local-build" && !item.id.startsWith("notice:"))
 }
 
 /** The menu bar item's icon, with its dot or without, and its tooltip. */
-export interface MenuBarLook {
+interface MenuBarLook {
   working: boolean
   tooltip: string
 }
@@ -133,7 +133,7 @@ export function lifecycleCommandFor(action: "quit" | "restart-now" | "restart", 
 }
 
 /** "Stops Review Studio on port 20053", "Stops vite and 2 more": the processes a restart or quit ends; undefined for none. */
-export function processesLine(background: readonly LifecycleBackground[]): string | undefined {
+function processesLine(background: readonly LifecycleBackground[]): string | undefined {
   const labels = background.flatMap((item) => item.processes.map((process) => process.label))
   const count = background.reduce((total, item) => total + item.processes.length + item.unnamed, 0)
   if (!count) return undefined

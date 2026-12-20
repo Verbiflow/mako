@@ -47,7 +47,7 @@ export const CONVERSATION_MEMORY = { bytes: 128 * 1024 * 1024, recent: 2, sweepM
  * Apex's Fins, all read in as the host starts) weigh next to nothing, fit any budget, and hold this each for the host's
  * life. One let go is its listing's line, and read back in under a millisecond (p95 1 ms at 43 KB, 3 ms at 170 KB).
  */
-export const RESIDENT_HELD_BYTES = 160 * 1024
+const RESIDENT_HELD_BYTES = 160 * 1024
 
 /**
  * One reader loading this many conversations from disk between two sweeps is
@@ -87,7 +87,7 @@ interface Unloaded {
 }
 
 /** What the records ask of the conversations they let go. */
-export interface RecordHooks {
+interface RecordHooks {
   /** Work for the conversation outside its resident: a start, a refresh, a stop, a provider switch. */
   busy(resident: Resident): boolean
   flush(resident: Resident): void
@@ -111,7 +111,7 @@ export interface RecordHooks {
  * budget has no room for it and nothing is using it.
  */
 /** What the fork index keeps of each fork (`LiveRecords.forks`). */
-export interface ForkFacts {
+interface ForkFacts {
   parentId: string
   /** `ForkInput.point`, as its journal keeps it. */
   point: string
@@ -600,8 +600,6 @@ export class LiveRecords {
    * it's in memory, being read in or let go, or when its last host wrote it running or sending; then the window's read
    * makes it resident as before. One the last host left is shown as reading it in would leave it (`afterRestart`); one
    * this host let go, exactly as it went (`reload`).
-   */
-  /**
    * `releasing`: read one whose closed journal is still being let go of, as a search does. Its file is kept for the
    * read (a cold journal's opening is `journalOpened`, which keeps a releasing journal from tidying it); a window's
    * view waits for the release instead.
@@ -900,7 +898,7 @@ export class LiveRecords {
         if (!entries) break
         const warm = warmFrom(entries, (entry) => this.weights.entry(entry) / 2)
         const end = table === "blocks" ? Math.min(warm, runningFrom(resident)) : warm
-        while (at < end && isPaged(entries[at]!)) at++
+        while (at < end && isPaged(entries[at])) at++
         if (at >= end) break
         const until = performance.now() + PAGE_SLICE_MS
         try {
@@ -956,12 +954,12 @@ export class LiveRecords {
     return true
   }
 
-  /** Nothing is swept from here on; the host is stopping. */
   /** Whether the host has begun to stop, these conversations or the host while it still starts. */
   stopping(): boolean {
     return this.stopped || Boolean(this.dependencies.stopping?.())
   }
 
+  /** Nothing is swept from here on; the host is stopping. */
   stop(): Promise<void> {
     this.stopped = true
     // Old unloaded journals can still be waiting on pages or checkpoint connections. None may start tidying after
@@ -1176,7 +1174,7 @@ function afterRestart(previous: LiveSnapshot, root: string, endsWithTurn: (provi
 function warmFrom(entries: readonly Entry[], chars: (entry: Entry) => number): number {
   let total = 0
   for (let index = entries.length - 1; index >= 0; index--) {
-    const entry = entries[index]!
+    const entry = entries[index]
     if (isPaged(entry)) return index + 1
     total += chars(entry)
     if (total > WARM_CHARS) return index + 1

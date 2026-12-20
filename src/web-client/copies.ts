@@ -11,7 +11,7 @@ import { IndexedCopyStore } from "./copy-store"
 import { sessionOf } from "./threads"
 
 /** The copies this page read lately, newest last: what Diagnostics says of how the last one was read. */
-export const copyReadsStore = createStore<{ reads: readonly CopyRead[] }>({ reads: [] })
+const copyReadsStore = createStore<{ reads: readonly CopyRead[] }>({ reads: [] })
 export const useCopyReads = createHook(copyReadsStore)
 const READS_SAID = 4
 

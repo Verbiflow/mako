@@ -9,7 +9,7 @@ import { z } from "zod"
  * (`ReleaseTimelines`).
  */
 
-export const REGISTRY_TIMEOUT_MS = 4_000
+const REGISTRY_TIMEOUT_MS = 4_000
 
 export async function registryJson<T>(url: string, schema: z.ZodType<T>, options: { limit: number; headers?: Record<string, string>; what: string }): Promise<T> {
   const response = await hostFetch(url, { headers: options.headers ?? { accept: "application/json" }, signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS) })

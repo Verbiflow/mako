@@ -8,7 +8,7 @@ import { z } from "zod"
  * under a key the host resolves from its environment, its own encrypted
  * store, the SDK's file, or the CLI's keychain login.
  */
-export const ProviderConnectionSourceSchema = z.enum([
+const ProviderConnectionSourceSchema = z.enum([
   "account",
   "env",
   "mako",
@@ -19,7 +19,7 @@ export type ProviderConnectionSource = z.infer<
   typeof ProviderConnectionSourceSchema
 >
 
-export const ProviderConnectionStateSchema = z.lazy(() => z.discriminatedUnion("status", [
+const ProviderConnectionStateSchema = z.lazy(() => z.discriminatedUnion("status", [
   z.object({ status: z.literal("unavailable"), message: z.string() }),
   z.object({
     status: z.literal("signed-out"),

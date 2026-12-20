@@ -68,7 +68,7 @@ export const CONTRACT_AREAS = {
 export type ContractArea = keyof typeof CONTRACT_AREAS
 
 /** What an entry reads: the definition, with what `installHarness` resolved of it. */
-export interface ContractInput {
+interface ContractInput {
   definition: HarnessDefinition
   capabilities: LiveCapabilities
   usage: HarnessUsage

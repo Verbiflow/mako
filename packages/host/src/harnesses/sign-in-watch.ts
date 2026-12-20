@@ -31,14 +31,14 @@ export async function fileStamps(paths: readonly string[]): Promise<string> {
 }
 
 /** What `SignInWatch` asks of the host's profiles. */
-export interface WatchedProfiles {
+interface WatchedProfiles {
   /** A sign-in store of `harness` moved: its models are read again, and a failure is no longer answered by the old list. */
   signInChanged(harness: string): Promise<void>
   /** Reads `harness` again when its held answer says it isn't signed in and is older than `everyMs`, less often the longer it stays so. */
   recheck(harness: string, everyMs: number): Promise<void>
 }
 
-export interface SignInWatchDeps {
+interface SignInWatchDeps {
   loaders(): readonly ProviderProfileLoader[]
   /** The environment the harness's selected account runs in. */
   env(harness: string): Promise<NodeJS.ProcessEnv>

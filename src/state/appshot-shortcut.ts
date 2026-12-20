@@ -47,7 +47,7 @@ export type Flight =
   | { id: string; phase: "landing"; app: string; image: string; icon?: string }
 
 /** A press Settings asked for, to show the keys reach Mako; `at` is when it started or arrived. */
-export interface AppshotCheck {
+interface AppshotCheck {
   phase: "waiting" | "reached"
   at: number
 }

@@ -353,7 +353,7 @@ async function readThreadWindow(path: string, from: number | undefined, version:
   throw new Error("The conversation kept changing while its history was refreshed. Try opening it again.")
 }
 
-export function isOptimisticEcho(entry: ViewedThreadEntry): boolean {
+function isOptimisticEcho(entry: ViewedThreadEntry): boolean {
   return entry.type === "user" && entry.echo === true
 }
 

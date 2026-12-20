@@ -65,7 +65,7 @@ export function skillDeliveryOrigin(
 }
 
 /** Where a handover came from, as prose: a provider's name from the snapshot, or the universal root. */
-export function skillSourceProse(
+function skillSourceProse(
   from: string,
   providers: readonly SkillProviderStatus[]
 ): string {
@@ -105,7 +105,7 @@ export function skillDeliveryFor(
 export const SKILLS_BLOCK_CHARS = 2_000
 
 /** A skill the `skills` block names: one its harness doesn't load itself. */
-export interface ListedSkill {
+interface ListedSkill {
   name: string
   description: string
 }

@@ -16,7 +16,7 @@ export type CredentialHold = <Value>(key: string, read: () => Promise<Value>, cu
  * again: from the store's own stamp of when it was last written. False wherever that can't be told surely. With it, a
  * held read is kept standing while a conversation is warm (`CredentialRevisions.refresh`); without it, a read only ages.
  */
-export type StillCurrent<Value> = (value: Value, readAt: number) => Promise<boolean>
+type StillCurrent<Value> = (value: Value, readAt: number) => Promise<boolean>
 
 /** Reads straight through: what an adapter is given where nothing is held. */
 export const unheld: CredentialHold = (_key, read) => read()

@@ -306,7 +306,7 @@ const MACHINE_ALLOWED_CALLS: readonly string[] = [
 export const MACHINE_ALLOWED: ReadonlySet<string> = new Set(MACHINE_ALLOWED_CALLS)
 
 /** How the gateway names a runtime's calls (`gatewayClientId`): `gateway:runtime:<runtime>`. */
-export const MACHINE_CALLER = "gateway:runtime:"
+const MACHINE_CALLER = "gateway:runtime:"
 
 /** Why a runtime was refused a call that is the person's or a Thread's agent's. */
 export const MACHINE_REFUSED = "A machine runs no Thread here, so it calls neither as the person nor as a Thread's agent"
@@ -325,7 +325,7 @@ export const MACHINE_REFUSED = "A machine runs no Thread here, so it calls neith
  * takes the account's word on who sent one (`from`) from this caller only, and holds it to the Fin's own start, place
  * and Apex before it keeps anything.
  */
-export const GATEWAY_RUNTIME = "gateway:"
+const GATEWAY_RUNTIME = "gateway:"
 
 /**
  * What the gateway itself asks of a host: of a machine as it packs a Thread off it, whether a conversation runs, and

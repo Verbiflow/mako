@@ -29,11 +29,11 @@ import {
  */
 
 /** A remote that hasn't answered by now is treated as unreachable; the reading uses what was fetched before. */
-export const SOURCE_FETCH_TIMEOUT_MS = 15_000
+const SOURCE_FETCH_TIMEOUT_MS = 15_000
 
 type Checkout = Extract<UpdateSource, { kind: "checkout" }>
 
-export interface ReadSourceOptions {
+interface ReadSourceOptions {
   /** Fetch the upstream before comparing. */
   fetch: boolean
   /** The running build's revision, and whether it carried uncommitted changes. */

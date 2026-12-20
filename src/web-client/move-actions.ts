@@ -15,7 +15,7 @@ import type { WebThread } from "./threads"
 export type MoveMac = { deviceId: string; name: string }
 
 /** A move asked of a Mac, by its ID: the Thread, the conversation it was asked from, which way and which Mac. */
-export interface MoveAsk {
+interface MoveAsk {
   thread: string
   conversation: string
   way: MoveWay
@@ -53,7 +53,7 @@ export async function installOnDevice(client: WebClient, device: MoveMac, harnes
 }
 
 /** How long this browser waits before asking again after a move's answer was lost: soon, then less and less often. */
-export const ASK_AGAIN_MS = [2_000, 5_000, 10_000, 30_000] as const
+const ASK_AGAIN_MS = [2_000, 5_000, 10_000, 30_000] as const
 
 /**
  * Asks the Mac to move a Thread up to the cloud (`mako:thread-move`), or to bring it back from there

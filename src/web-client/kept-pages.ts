@@ -1,4 +1,5 @@
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import { asked, databaseOpener, done } from "./indexed-db"
 
 /**
  * The newest page of the last few Threads this browser read, kept in IndexedDB by account, so the next visit draws a
@@ -9,7 +10,7 @@ import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
  */
 const STORED = { name: "mako-pages", version: 1, pages: "pages" } as const
 /** How many Threads' pages are kept per account: the ones read last. */
-export const PAGES_KEPT = 8
+const PAGES_KEPT = 8
 
 interface KeptPage {
   key: string
@@ -18,23 +19,10 @@ interface KeptPage {
   page: LiveSnapshot
 }
 
-let opened: Promise<IDBDatabase | null> | undefined
-
-function open(): Promise<IDBDatabase | null> {
-  opened ??= new Promise((resolve) => {
-    if (!("indexedDB" in globalThis)) return resolve(null)
-    const request = indexedDB.open(STORED.name, STORED.version)
-    request.onupgradeneeded = () => {
-      const db = request.result
-      if (!db.objectStoreNames.contains(STORED.pages)) db.createObjectStore(STORED.pages, { keyPath: "key" }).createIndex("account", "account")
-    }
-    request.onsuccess = () => resolve(request.result)
-    // A browser that refuses it (a private window) keeps nothing: a Thread opens from its owner, as before.
-    request.onerror = () => resolve(null)
-    request.onblocked = () => resolve(null)
-  })
-  return opened
-}
+/** A browser that refuses IndexedDB (a private window) keeps nothing: a Thread opens from its owner. */
+const open = databaseOpener(STORED.name, STORED.version, (db) => {
+  if (!db.objectStoreNames.contains(STORED.pages)) db.createObjectStore(STORED.pages, { keyPath: "key" }).createIndex("account", "account")
+})
 
 const keyOf = (account: string, conversation: string) => `${account}:${conversation}`
 
@@ -66,19 +54,4 @@ export async function forgetPages(account: string): Promise<void> {
   const store = write.objectStore(STORED.pages)
   for (const key of await asked<IDBValidKey[]>(store.index("account").getAllKeys(account))) store.delete(key)
   await done(write)
-}
-
-function asked<Result>(request: IDBRequest<Result>): Promise<Result> {
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error ?? new Error("IndexedDB refused a read"))
-  })
-}
-
-function done(transaction: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    transaction.oncomplete = () => resolve()
-    transaction.onerror = () => reject(transaction.error ?? new Error("IndexedDB refused a write"))
-    transaction.onabort = () => reject(transaction.error ?? new Error("IndexedDB dropped a write"))
-  })
 }

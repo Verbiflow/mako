@@ -80,7 +80,7 @@ export function entryModel(entry: ModelEntry, profile: HarnessProfile | undefine
   return model?.id ?? (resolved.model.kind === "known" ? String(resolved.model.value) : undefined)
 }
 
-export type RowAvailability =
+type RowAvailability =
   | { kind: "loading"; label: string; reason: string }
   /** `retry`: signed in, and its models didn't load; asking again is the one thing to do. */
   | { kind: "unavailable"; label: string; reason: string; retry?: true }

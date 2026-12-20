@@ -117,7 +117,7 @@ export function makoPrompts(requests: readonly LiveRequest[]): Map<string, MakoP
  * A part of a message several went as (`LiveRequest.joined`), drawn as who wrote it: Mako's line, an agent's card, the
  * person's own message, or plain words. `at` is when a folded part was sent, as its separator says.
  */
-export type FoldedPromptPart = (
+type FoldedPromptPart = (
   | { kind: "pull"; line: string; url?: string }
   | { kind: "wait"; line: string; detail?: string }
   | { kind: "agent"; words: AgentWords; raw: string }

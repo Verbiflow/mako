@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
 /** How long a folder takes to fold away (`duration-200` on its rows' grid), and a little past it. */
-export const FOLD_MS = 250
+const FOLD_MS = 250
 
 /**
  * Whether what folds away under a header is drawn: while it's open, and for the length of its fold after it closes.

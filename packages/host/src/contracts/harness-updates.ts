@@ -19,7 +19,6 @@ export const HarnessUpdateChannelSchema = z.enum([
   "managed",
   "manual",
 ])
-export type HarnessUpdateChannel = z.infer<typeof HarnessUpdateChannelSchema>
 
 export const HarnessUpdateCommandSchema = z.lazy(() => z.object({
   label: z.string(),
@@ -39,7 +38,6 @@ export const HarnessUpdateResultSchema = z.lazy(() => z.object({
   /** Why it failed, in Mako's sentence; what the updater itself printed is worded (`updateFailureWords`) and logged. */
   message: z.string().optional(),
 }))
-export type HarnessUpdateResult = z.infer<typeof HarnessUpdateResultSchema>
 
 /** The sentences a failed update or install is said in; anything else an updater printed is the log's. */
 const UPDATE_FAILURES: ReadonlyArray<readonly [RegExp, string]> = [

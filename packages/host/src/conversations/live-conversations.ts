@@ -134,7 +134,6 @@ const SETTLE_EVERY_MS = 15 * 60_000
 const SAVE_AGAIN_MS = 5_000
 /** The longest a timer waits; a held message due later is armed for again when this fires. */
 const MAX_TIMER_MS = 2_147_483_647
-/** What a conversation in memory is working on, as the lifecycle lists it; undefined while it works on nothing. */
 /**
  * A conversation's work's status alone, as `residentWork` says it, read with an early exit and nothing built: it's asked
  * after every flush of every working conversation (`noteWork`).
@@ -178,6 +177,7 @@ function residentBackground(resident: Resident): LifecycleBackground | undefined
   }
 }
 
+/** What a conversation in memory is working on, as the lifecycle lists it; undefined while it works on nothing. */
 function residentWork(resident: Resident): LifecycleWork | undefined {
   const status = residentWorkStatus(resident)
   if (!status) return undefined
@@ -190,7 +190,6 @@ function residentWork(resident: Resident): LifecycleWork | undefined {
 
 const startingWork = (id: string): LifecycleWork => ({ id, token: id, title: "Starting an agent", provider: "", cwd: "", status: "finishing", stoppable: false })
 
-/** Owns durable conversation intent and observation. Providers still own execution. */
 /** A continuation of a turn a usage limit cut: it can wait days, so it holds no place, and takes one again to go on. */
 function limitCut(request: LiveRequest): boolean {
   return request.continues !== undefined && request.retry?.cause === "rate-limited"
@@ -231,7 +230,7 @@ function withPlanReturn(previous: LiveSessionState, next: LiveSessionState): Liv
 export const STOP_DEADLINE_MS = 10_000
 
 /** A conversation read cold for a search, or why it isn't (`LiveConversations.coldSearch`). */
-export type ColdSearch = { journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | { refused: ColdRefusal }
+type ColdSearch = { journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | { refused: ColdRefusal }
 
 interface PendingStop {
   request: string | null
@@ -239,6 +238,7 @@ interface PendingStop {
   result?: Promise<boolean>
 }
 
+/** Owns durable conversation intent and observation. Providers still own execution. */
 export class LiveConversations {
   private readonly cancelling = new WeakMap<Resident, PendingStop>()
   private readonly stops = new Map<string, { requestId: string; result: Promise<boolean> }>()
@@ -734,12 +734,6 @@ export class LiveConversations {
     return this.records.get(id)?.snapshot
   }
 
-  /**
-   * Whether this host runs a turn of `id` or is sending it one: its harness runs a turn, a message is being sent, the
-   * message next in line goes once its harness is up (`nextQueued`), or Mako continues a turn cut short. A message
-   * nothing here will send (behind a paused one, behind a failed turn, waiting for this Mac's account, or with no
-   * harness and none opening) is not work, however long it waits.
-   */
   /** Whether Pause all stands, and since when. */
   pauseAllState(): { at: number } | null {
     return this.pausedAll ? { at: this.pausedAll.at } : null
@@ -797,6 +791,12 @@ export class LiveConversations {
     return resumed
   }
 
+  /**
+   * Whether this host runs a turn of `id` or is sending it one: its harness runs a turn, a message is being sent, the
+   * message next in line goes once its harness is up (`nextQueued`), or Mako continues a turn cut short. A message
+   * nothing here will send (behind a paused one, behind a failed turn, waiting for this Mac's account, or with no
+   * harness and none opening) is not work, however long it waits.
+   */
   atWork(id: string): boolean {
     const resident = this.records.get(id)
     if (!resident) return false
@@ -959,12 +959,12 @@ export class LiveConversations {
     return this.records.owners.get(bindingId) ?? bindingId
   }
 
-  /** Whether the conversation is in memory; one only on disk runs nothing, and `snapshot` would read it in. */
   /** Lets go of conversation `id` now when nothing is using it, as the memory budget would; false when it can't. */
   letGo(id: string): boolean {
     return this.records.release(id)
   }
 
+  /** Whether the conversation is in memory; one only on disk runs nothing, and `snapshot` would read it in. */
   loaded(id: string): boolean {
     return this.records.has(id)
   }
@@ -1347,13 +1347,6 @@ export class LiveConversations {
   }
 
   /**
-   * A message is admitted in the order messages for its conversation arrived, whatever each waits on first. A send
-   * resolves its model's settings before `submit` (a folder's real path, the account's environment, at worst a
-   * discovery), and that takes longer for one send than the next: a phone's message overtook the laptop's sent a moment
-   * before it, and a person's second message could overtake their first. Each send's wait starts as it arrives, so
-   * they overlap; only admission waits for the ones ahead. One refused lets the next go.
-   */
-  /**
    * Keeps a message's attachments before it is admitted: hashed and copied off this thread (`LiveAssets.hold`), so
    * admitting it, which runs in one turn, only takes the kept files by the message's ID. A caller that doesn't is
    * still served; its files are then copied as it's admitted.
@@ -1376,6 +1369,13 @@ export class LiveConversations {
     this.assets.release(requestId)
   }
 
+  /**
+   * A message is admitted in the order messages for its conversation arrived, whatever each waits on first. A send
+   * resolves its model's settings before `submit` (a folder's real path, the account's environment, at worst a
+   * discovery), and that takes longer for one send than the next: a phone's message overtook the laptop's sent a moment
+   * before it, and a person's second message could overtake their first. Each send's wait starts as it arrives, so
+   * they overlap; only admission waits for the ones ahead. One refused lets the next go.
+   */
   admitInOrder<Ready, Admitted>(id: string, ready: Promise<Ready>, admit: (ready: Ready) => Admitted): Promise<Admitted> {
     // Its refusal is this send's own answer, read once the sends ahead are in; until then nothing else watches it.
     ready.catch(() => undefined)
@@ -1589,11 +1589,6 @@ export class LiveConversations {
   }
 
   /**
-   * Releases every held request whose time has come, in conversations loaded
-   * or not; run by the host's `held-wakes` job. A released request goes as a
-   * Resume would: queued, and the session reopened when its process went.
-   */
-  /**
    * One timer for every held message's time, armed for the soonest: each commit that gives a message a time arms it
    * earlier (`flush`), and each time it fires it sends what's due and arms for the next (`wakeDue`). Undefined `at`
    * reads the soonest from every conversation's listing, as the host's start does.
@@ -1752,6 +1747,11 @@ export class LiveConversations {
     return moved
   }
 
+  /**
+   * Releases every held request whose time has come, in conversations loaded
+   * or not; run by the host's `held-wakes` job. A released request goes as a
+   * Resume would: queued, and the session reopened when its process went.
+   */
   wakeDue(now = Date.now()): string[] {
     const due = this.records.listing().filter((summary) => summary.wakeAt !== undefined && summary.wakeAt <= now).map((summary) => summary.session.id)
     let failed = false
@@ -3356,7 +3356,6 @@ export class LiveConversations {
     }
   }
 
-  /** Commits what changed to the journal and tells every window, in one batch. */
   /** What each conversation's work was last said to be (`noteWork`), so only a move is said. */
   private readonly workSaid = new Map<string, string>()
 
@@ -3368,6 +3367,7 @@ export class LiveConversations {
     this.dependencies.workMoved?.(id)
   }
 
+  /** Commits what changed to the journal and tells every window, in one batch. */
   private flush(resident: Resident, committed?: () => void): void {
     try {
       this.write(resident, committed)

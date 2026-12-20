@@ -46,7 +46,7 @@ const CountRow = z.lazy(() => z.object({ n: z.number() }))
  * The header a backup carries. Only the conversation's content and the binding that resumes it: requests, approvals,
  * control state, launch and ownership proofs and Mako's log stay on the device (docs/cold-journal-safety.md).
  */
-export const JournalBackupHeaderSchema = z.lazy(() => z.object({
+const JournalBackupHeaderSchema = z.lazy(() => z.object({
   version: z.literal(1),
   conversation: z.uuid(),
   createdAt: z.number(),
@@ -60,7 +60,7 @@ export const JournalBackupHeaderSchema = z.lazy(() => z.object({
   baseSupplied: z.number().int().nonnegative().optional(),
   rows: z.object({ base: z.number().int().nonnegative(), blocks: z.number().int().nonnegative(), bytes: z.number().int().nonnegative(), sha256: Digest }),
 }))
-export type JournalBackupHeader = z.infer<typeof JournalBackupHeaderSchema>
+type JournalBackupHeader = z.infer<typeof JournalBackupHeaderSchema>
 
 export { JournalBackupStateSchema, type JournalBackupState } from "./journal-backup-state.js"
 
@@ -93,7 +93,7 @@ function frame(table: "base" | "block", index: number, value: string): Buffer {
 }
 
 /** A closed journal's content, read in one read transaction: its header (but for the rows' totals) and its frames. */
-export interface JournalContent {
+interface JournalContent {
   header: Omit<JournalBackupHeader, "rows">
   counts: { base: number; blocks: number }
   frames(): Generator<Buffer>
@@ -104,7 +104,7 @@ export interface JournalContent {
  * Reads the journal at `path` without writing it. Refuses one whose last turn's appends aren't folded in yet or that
  * keeps its base in an older single-row layout: both settle on their own and are read at their next change.
  */
-export function readJournalContent(path: string, conversation: string): JournalContent {
+function readJournalContent(path: string, conversation: string): JournalContent {
   const { database } = openReadOnly(path)
   try {
     database.exec("BEGIN")
@@ -248,7 +248,7 @@ async function pushUnit(remote: RecordRemote, conversation: string, unit: Omit<R
 }
 
 /** The account holds versions of this backup that this device didn't send or doesn't remember sending. */
-export class JournalBackupConflict extends Error {
+class JournalBackupConflict extends Error {
   readonly unit: string
   readonly head: number
   constructor(unit: string, head: number) {
@@ -259,7 +259,7 @@ export class JournalBackupConflict extends Error {
 }
 
 /** What one backup pass did for a journal. */
-export type JournalBackupResult =
+type JournalBackupResult =
   | { state: "unchanged" }
   | { state: "verified"; backup: JournalBackupState; sent: number; appended: boolean; bytes: number }
 
@@ -418,7 +418,7 @@ export async function downloadBackup(remote: RecordRemote, conversation: string)
 }
 
 /** The frames of a rows stream, checked to be whole and in order. */
-export function parseFrames(rows: Buffer) {
+function parseFrames(rows: Buffer) {
   const base: string[] = []
   const blocks: string[] = []
   let at = 0

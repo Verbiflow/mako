@@ -8,7 +8,7 @@ import { localWords } from "@mako/protocol/computer-words"
  */
 
 /** A device as these words need it: its name and whether its link is up. */
-export interface PlaceDeviceState {
+interface PlaceDeviceState {
   name: string
   online: boolean
   self: boolean

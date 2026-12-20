@@ -8,7 +8,7 @@ import { boostPoints, byRank, matchFields, parseQuery, prepare, recencyBoost, TI
 export type PaletteGroup = "needs" | "threads" | "fins" | "projects" | "pulls" | "automations" | "actions" | "settings" | "models" | "agent" | "files"
 
 /** The groups in the order they're drawn when they match equally well, and what each is headed. */
-export const GROUPS: ReadonlyArray<{ id: PaletteGroup; label: string }> = [
+const GROUPS: ReadonlyArray<{ id: PaletteGroup; label: string }> = [
   { id: "needs", label: "Needs you" },
   { id: "threads", label: "Threads" },
   { id: "fins", label: "Fins" },
@@ -22,7 +22,7 @@ export const GROUPS: ReadonlyArray<{ id: PaletteGroup; label: string }> = [
   { id: "files", label: "Files" },
 ]
 const GROUP_ORDER = new Map(GROUPS.map((group, index) => [group.id, index]))
-export const GROUP_LABEL = new Map(GROUPS.map((group) => [group.id, group.label]))
+const GROUP_LABEL = new Map(GROUPS.map((group) => [group.id, group.label]))
 /** Inside a project with nothing typed: its actions (New Thread there) above its Threads. */
 const SCOPED_ORDER = new Map<PaletteGroup, number>((["actions", "needs", "threads", "fins", "automations"] satisfies PaletteGroup[]).map((group, index) => [group, index]))
 const EMPTY_ORDER = new Map<PaletteGroup, number>((["needs", "threads", "fins", "actions", "projects", "settings", "automations", "models", "agent", "pulls", "files"] satisfies PaletteGroup[]).map((group, index) => [group, index]))
@@ -43,7 +43,7 @@ export const CATEGORIES: ReadonlyArray<{ id: PaletteCategory; label: string; pla
  * A leading character narrows the search, as typed: `>` actions, `#` pull requests, `@` Threads and Fins, `/` the
  * agent's own commands.
  */
-export interface PalettePrefix {
+interface PalettePrefix {
   groups: readonly PaletteGroup[]
   label: string
 }
@@ -113,7 +113,7 @@ export interface PaletteSection {
   more: number
 }
 
-export interface SearchInput {
+interface SearchInput {
   items: readonly PaletteItem[]
   query: string
   category: PaletteCategory
@@ -145,7 +145,7 @@ const EMPTY_LIMIT = new Map<PaletteGroup, number>([
 ])
 
 /** A prefix typed at the start, and the query after it. */
-export interface PrefixSplit {
+interface PrefixSplit {
   prefix?: string
   rest: string
 }
@@ -255,7 +255,7 @@ export function flatRows(sections: readonly PaletteSection[]): PaletteRow[] {
  * changes prepares only what changed (`keepPrepared`), so 5,000 Threads aren't folded again on each.
  */
 const prepared = new Map<string, Prepared>()
-export function preparedText(text: string): Prepared {
+function preparedText(text: string): Prepared {
   let held = prepared.get(text)
   if (!held) {
     held = prepare(text)

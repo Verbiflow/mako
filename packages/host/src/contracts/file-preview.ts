@@ -34,7 +34,7 @@ interface PreviewFormat {
   mimeTypes: readonly string[]
 }
 
-export const FILE_PREVIEW_FORMATS: readonly PreviewFormat[] = [
+const FILE_PREVIEW_FORMATS: readonly PreviewFormat[] = [
   {
     id: "word",
     extensions: ["docx"],

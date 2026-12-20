@@ -97,7 +97,7 @@ export interface CursorCheckpointSweep {
   stamp?: CursorSweepStamp
 }
 
-export type CursorSweepReason =
+type CursorSweepReason =
   | "not in the index"
   | "running"
   | "recent"
@@ -107,7 +107,7 @@ export type CursorSweepReason =
   | "no room to compact"
   | "dry run"
 
-export interface CursorCollectOptions {
+interface CursorCollectOptions {
   stateRoot: string
   stores: NativeStores
   /** The `agent-<sha256>` folders to sweep; every agent's when absent. */
@@ -128,7 +128,7 @@ export interface CursorCollectOptions {
 }
 
 /** A store as a pass left it: its size and when it was last written, its WAL included, and the marking that left it so. */
-export interface CursorSweepStamp {
+interface CursorSweepStamp {
   size: number
   mtimeMs: number
   /** `COLLECT_RULE` of the pass: a store left by an older marking is swept again. */
@@ -141,7 +141,7 @@ export const CURSOR_QUIET_MS = 30 * 60_000
 /** A run the index calls running whose agent wrote nothing for a day is a dead process's; no live run is that still. */
 export const STALE_RUN_MS = 24 * 60 * 60_000
 /** The marking's version: 2 stopped following a prompt's state and quoted ids to roots, and kept compaction readings. */
-export const COLLECT_RULE = 2
+const COLLECT_RULE = 2
 const BATCH_ROWS = 256
 export const VACUUM_MIN_BYTES = 64 * 1024 * 1024
 const VACUUM_SHARE = 8
@@ -151,7 +151,7 @@ const VACUUM_SHARE = 8
  * in the file: on 2026-12-01 one Mac's 76 stores held 0.68 GB free after their pass, none over the line.
  */
 export const DORMANT_MS = 24 * 60 * 60_000
-export const DORMANT_VACUUM_MIN_BYTES = 16 * 1024 * 1024
+const DORMANT_VACUUM_MIN_BYTES = 16 * 1024 * 1024
 const DORMANT_VACUUM_SHARE = 16
 /** How deep the marking follows nested protobuf messages. */
 const MAX_DEPTH = 8
@@ -492,7 +492,7 @@ function metaIds(database: DatabaseSync): string[] {
 }
 
 /** The ids a blob names: by protobuf field, and as text (a 64-character hex id anywhere in its bytes). */
-export interface NamedIds {
+interface NamedIds {
   fields: Set<string>
   text: Set<string>
 }
@@ -618,7 +618,7 @@ function stampOf(store: string): CursorSweepStamp {
  * (`SessionCatalog.hold`), it says whether the capture took the agent as it is: the same reading on both sides is a
  * capture of exactly what's on disk, which is what lets `retireCursorSdkAgent` remove it.
  */
-export interface CursorAgentReading {
+interface CursorAgentReading {
   agentId: string
   /** The rows and the store, reduced to one comparable string. */
   stamp: string
@@ -668,7 +668,7 @@ function agentReading(index: DatabaseSync, stateRoot: string, agentId: string, n
   }
 }
 
-export type CursorRetireOutcome =
+type CursorRetireOutcome =
   | { outcome: "removed"; bytes: number }
   | { outcome: "kept"; reason: "not in the index" | "running" | "recent" | "moved" | "unremovable" }
 
@@ -707,7 +707,7 @@ function folderBytes(folder: string): number {
   }
 }
 
-export interface CursorIndexCompaction {
+interface CursorIndexCompaction {
   outcome: "vacuumed" | "skipped"
   reason?: "running" | "recent" | "small" | "no room to compact" | "unreadable"
   fileBefore: number

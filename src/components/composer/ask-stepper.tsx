@@ -17,7 +17,7 @@ import { askLater, askNow, isLater, useAskLater } from "@/state/ask-later"
 const CHOICE = "pressable flex h-7 min-w-0 items-center gap-1.5 px-2 text-label transition-colors duration-100 disabled:opacity-50"
 
 /** How a choice reads: the one to take first, a choice among equals, the one picked in a form, or a refusal. */
-export type ChoiceTone = "primary" | "quiet" | "selected" | "refuse"
+type ChoiceTone = "primary" | "quiet" | "selected" | "refuse"
 
 const TONES = {
   primary: "bg-foreground text-background hover:opacity-90",
@@ -82,7 +82,7 @@ export function AskSend({ ready, busy, label = "Send", onSend, className }: { re
 }
 
 /** "2 of 4" with the steps either side; nothing for a single ask. */
-export function AskSteps({ at, count, onStep }: { at: number; count: number; onStep: (index: number) => void }) {
+function AskSteps({ at, count, onStep }: { at: number; count: number; onStep: (index: number) => void }) {
   if (count <= 1) return null
   const step = "pressable grid size-6 place-items-center text-faint transition-colors duration-100 hover:bg-fill-hover hover:text-foreground disabled:opacity-30 disabled:hover:bg-transparent"
   return (

@@ -281,9 +281,9 @@ export function threadToolSchema(tool: ThreadToolDefinition): z.ZodType {
 
 /** A move's answer as a door relays it: the JSON the host sent, a refusal named by `refused`. */
 export const ThreadMoveAnswerSchema = z.lazy(() => z.looseObject({ refused: z.string().optional(), outcome: z.string().optional() }))
-export type ThreadMoveAnswer = z.infer<typeof ThreadMoveAnswerSchema>
+type ThreadMoveAnswer = z.infer<typeof ThreadMoveAnswerSchema>
 
-export interface ThreadToolDoor {
+interface ThreadToolDoor {
   /** Calls the host as a client would, its answer parsed (`ThreadMoveAnswerSchema`). */
   invoke(channel: ThreadToolDefinition["channel"], args: unknown[]): Promise<ThreadMoveAnswer>
   caller(): AgentCaller

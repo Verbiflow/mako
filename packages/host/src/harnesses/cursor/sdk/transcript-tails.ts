@@ -30,7 +30,7 @@ export function cursorTranscriptFolder(cwd: string, agentId: string, env: NodeJS
  * while it writes, so what the holder finds unfinished, nobody is finishing.
  * Returns whether it cut the file.
  */
-export function recoverTranscript(file: string): boolean {
+function recoverTranscript(file: string): boolean {
   const prefix = `${basename(file)}.mako-`
   let names: string[] = []
   try {

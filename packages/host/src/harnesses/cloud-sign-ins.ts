@@ -109,7 +109,7 @@ function problemOf(cause: unknown): string {
  * sent by name, and what machines whose Thread is pinned to one of them ask for. `pinned`: the accounts the account's
  * cloud Threads are pinned to, as the person's own devices started or moved them there (never as a machine says).
  */
-export type CloudSignInsListed = { signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number; accounts?: CloudAccountListing[]; wanted?: CloudWantedAccount[]; pinned?: CloudWantedAccount[] }
+type CloudSignInsListed = { signIns: CloudSignInListing[]; kept: CloudKeptSignIn[]; revision?: number; accounts?: CloudAccountListing[]; wanted?: CloudWantedAccount[]; pinned?: CloudWantedAccount[] }
 
 /**
  * A list from a cloud that says its changes is read again on that word (`heard`), at a wake, after this Mac changed

@@ -19,7 +19,7 @@ import { readdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 /** A column's value, worded for reading: a blob as UTF-8 when it is valid UTF-8, else base64. */
-export const OriginalValueSchema = z.lazy(() => z.discriminatedUnion("type", [
+const OriginalValueSchema = z.lazy(() => z.discriminatedUnion("type", [
   z.object({ type: z.literal("null") }),
   z.object({ type: z.literal("integer"), text: z.string() }),
   z.object({ type: z.literal("real"), text: z.string() }),
@@ -30,7 +30,7 @@ export type OriginalValue = z.infer<typeof OriginalValueSchema>
 
 const Key = z.lazy(() => z.record(z.string(), z.union([z.string(), z.number()])))
 
-export const OriginalPartSchema = z.lazy(() => z.discriminatedUnion("kind", [
+const OriginalPartSchema = z.lazy(() => z.discriminatedUnion("kind", [
   /** A run of a file's plain bytes, `[from, to)`. */
   z.object({ kind: z.literal("range"), file: z.string(), from: z.number(), to: z.number(), text: z.string() }),
   /** A row, by its key; `columns` is null when the database no longer has it. */

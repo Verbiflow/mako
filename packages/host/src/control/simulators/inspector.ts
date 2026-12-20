@@ -12,7 +12,7 @@ import type { Run } from "./setup.js"
  * `webinspectord_sim` socket; that process runs from the simulator's own folder, `CoreSimulator/Devices/<UDID>`.
  */
 
-export const SAFARI = "com.apple.mobilesafari"
+const SAFARI = "com.apple.mobilesafari"
 const DEVICE_FOLDER = /\/CoreSimulator\/Devices\/([0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})\//i
 const CALL_MS = 15_000
 const CONSOLE_KEPT = 500
@@ -62,7 +62,7 @@ const EvaluatedSchema = z.lazy(() => z.object({
 }).loose())
 
 /** A Chrome DevTools Protocol session to one page, over the hub. */
-export class CdpSession {
+class CdpSession {
   #socket: WebSocket | undefined
   readonly #pending = new Map<number, Pending>()
   readonly #listeners = new Map<string, Set<(params: Json) => void>>()
@@ -150,7 +150,7 @@ export class CdpSession {
 }
 
 /** A console message or uncaught error, as `simulator_read` says it. */
-export interface ConsoleEntry {
+interface ConsoleEntry {
   cursor: number
   at: number
   level: string
@@ -163,7 +163,7 @@ export interface ConsoleEntry {
  * can take them. Run as the page's bootstrap script when WebKit takes one, so a page's first readings are kept too,
  * and again on every read, which is a no-op once it's there.
  */
-export const READINGS_SCRIPT = `(() => {
+const READINGS_SCRIPT = `(() => {
   if (window.__makoReadings) return
   const kept = (window.__makoReadings = [])
   addEventListener("mako:reading", (event) => {
@@ -173,7 +173,7 @@ export const READINGS_SCRIPT = `(() => {
 })()`
 
 /** What a page read reports, measured in the page. */
-export const PAGE_SCRIPT = `(() => {
+const PAGE_SCRIPT = `(() => {
   ${READINGS_SCRIPT};
   const describe = (element) => {
     if (!element || element === document.body || element === document.documentElement) return element ? element.tagName.toLowerCase() : null

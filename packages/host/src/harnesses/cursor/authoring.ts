@@ -1,18 +1,13 @@
 import { join } from "node:path"
 import { CURSOR_VOCABULARY } from "@mako/sessions/harnesses"
-import type { AuthoringEntry } from "../../contracts/native-authoring.js"
 import { hostPlatform } from "../../base/platform.js"
 import {
   gitRoot,
-  hookDocument,
   hookFileEdit,
   jsonDocument,
   jsonMcpRemove,
   nameListSwitch,
   namesAt,
-  parseHookEntryId,
-  parseMcpEntryId,
-  readHooks,
   readMcpServers,
   readOnly,
   realOr,
@@ -23,6 +18,7 @@ import {
   type ProviderAuthoringCapability,
   type ProviderMcpEditing,
 } from "../../tools/index.js"
+import { hookChangeSource, mcpChangeSource, readHookFiles } from "../authoring-sources.js"
 
 /**
  * Cursor's hooks and MCP servers, as SDK 1.0.31 reads them with the
@@ -45,7 +41,7 @@ import {
 const EVENTS = "absent" in CURSOR_VOCABULARY.concepts.hooks ? [] : [...CURSOR_VOCABULARY.concepts.hooks.events]
 const CLAUDE = readOnly("Claude Code's settings, which Cursor also runs hooks from. Edit them under Claude Code.")
 
-export const CURSOR_HOOKS: HookDialect = {
+const CURSOR_HOOKS: HookDialect = {
   layout: "flat",
   root: ["hooks"],
   typeKey: "type",
@@ -116,17 +112,10 @@ export function createCursorHooks(): ProviderAuthoringCapability {
       return sources
     },
     read(sources) {
-      const problems: { sourceId: string; problem: string }[] = []
-      const entries = sources.flatMap((source): AuthoringEntry[] => {
-        try { return readHooks(source.spec.scope === "imported" ? CLAUDE_SETTINGS : CURSOR_HOOKS, source, hookDocument(source), () => true) }
-        catch (error) { problems.push({ sourceId: source.spec.id, problem: error instanceof Error ? error.message : "Unreadable" }); return [] }
-      })
-      return { entries, off: [], problems }
+      return readHookFiles(sources, (source) => source.spec.scope === "imported" ? CLAUDE_SETTINGS : CURSOR_HOOKS)
     },
     change(sources, change) {
-      const sourceId = change.kind === "create" ? change.sourceId : parseHookEntryId(change.entryId).sourceId
-      const source = sources.find((entry) => entry.spec.id === sourceId)
-      if (!source) throw new Error("That file is no longer one Cursor reads here. Reload and try again.")
+      const source = hookChangeSource(sources, change, "Cursor")
       return hookFileEdit(CURSOR_HOOKS, source, change)
     },
   }
@@ -170,14 +159,11 @@ export function createCursorMcpEditing(): ProviderMcpEditing {
       return { entries, off: [], problems }
     },
     change(sources, change) {
-      if (change.kind !== "enable" && change.kind !== "remove") throw new Error("Cursor's servers can be turned off and on, or removed, here.")
-      const { sourceId, name } = parseMcpEntryId(change.entryId)
-      const source = sources.find((entry) => entry.spec.id === sourceId)
-      if (!source) throw new Error("That file is no longer one Cursor reads here. Reload and try again.")
-      if (change.kind === "remove") return jsonMcpRemove(source, ["mcpServers"], name)
+      const { server, name, source } = mcpChangeSource(sources, change, "Cursor")
+      if (server.kind === "remove") return jsonMcpRemove(source, ["mcpServers"], name)
       const state = sources.find((entry) => entry.spec.scope === "local")
       if (!state) throw new Error("Cursor keeps this project's switches in mcp-disabled.json, which Mako couldn't place.")
-      return nameListSwitch(state, [], name, change.enabled, name)
+      return nameListSwitch(state, [], name, server.enabled, name)
     },
   }
 }

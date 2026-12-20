@@ -15,6 +15,7 @@ import { listedOwner, type ListedOwner } from "@mako/host/contracts/listed-conve
 import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { z } from "zod"
+import { JsonSchema } from "@mako/protocol/ids"
 import { applyLiveBatch, hydrateLive, keepLivePages, listLive, previewKeptPage, unloadLive } from "@/state/live-recovery"
 import { keepPage, keptPage } from "./kept-pages"
 import { watchLiveResidency } from "@/state/live-residency"
@@ -52,11 +53,11 @@ const FILES_KEPT_MS = 30 * 60_000
 const RECENT_TRANSCRIPTS = { bytes: 32 * 1024 * 1024, recent: 4 }
 /** A Mac found off by a call it couldn't take is read from its copy this long before it's asked again, as a Mac's window does. */
 const ASLEEP_MS = 15_000
-/** What a browser asks a Mac of an Apex it keeps, by its Thread: only what any device may ask another of one (`gateway-allowed.ts`). */
 /** An Apex call names its Thread first. */
 const ApexCallSchema = z.tuple([z.string().min(1)]).rest(z.unknown())
 /** A plan as a Mac answers a read, a check or an answer of it (`ApexPlanReading`); a refusal isn't one. */
 const PlanReadingSchema = z.object({ text: z.string() }).loose()
+/** What a browser asks a Mac of an Apex it keeps, by its Thread: only what any device may ask another of one (`gateway-allowed.ts`). */
 const APEX_CALLS: ReadonlySet<string> = new Set(["mako:apex-plan-read", "mako:apex-plan-check", "mako:apex-plan-answer", "mako:apex-seen"])
 /** Where a Thread belongs, asked of the Mac that holds it, by the Thread its first argument names (`BELONGING_CALLS`). */
 const BELONGING: ReadonlySet<string> = new Set(Object.values(BELONGING_CALLS))
@@ -72,7 +73,6 @@ const ApexFolderSchema = z.object({ cwd: z.string() }).loose()
 /** The conversation or the Apex's Thread a call names first. */
 const NamedFirstSchema = z.string()
 
-/** A move's step as its owner's stream carries it (`thread-move-step`, `thread-return-step`): read as far as its kind. */
 /** A running js call's steps as its owner relays them (`SessionReport`'s `#relaySteps`); `steps: null` once it answered. */
 const ToolStepsEventSchema = z.object({
   type: z.literal("tool-steps"),
@@ -81,31 +81,31 @@ const ToolStepsEventSchema = z.object({
     total: z.number().int(),
   }).nullable(),
 })
+/** A move's step as its owner's stream carries it (`thread-move-step`, `thread-return-step`): read as far as its kind. */
 const MoveStepEventSchema = z.object({ type: z.enum(["thread-move-step", "thread-return-step"]), move: z.string(), step: z.object({ kind: z.string() }).loose() })
 
 /** One owner's stream as this browser follows it: its conversations, and how many follow each. */
 type Follow = { subscription?: Subscription; conversations: Set<string>; holds: Map<string, number>; stopped: boolean }
+const BoardRequestSchema = z.object({ folders: z.array(z.string()).max(64), kind: z.enum(["pulls", "issues"]), why: z.enum(["look", "refresh"]).optional() })
+const BoardPullSchema = z.object({ repository: z.string(), number: z.number() })
+/** A host's board as the browser merges it: its lists, each row passed on as the host wrote it. */
+const BoardAnswerSchema = z.object({
+  viewer: z.string().optional(),
+  projects: z.array(JsonSchema),
+  repositories: z.record(z.string(), JsonSchema),
+  pulls: z.array(JsonSchema),
+  issues: z.array(JsonSchema),
+})
+
+/** How long after a newest page is read it's kept for the next visit (`kept-pages.ts`). */
+const KEEP_AFTER_MS = 1_000
+
 /**
  * The browser's conversations, each answered by its owner through the gateway exactly as a Mac's window answers
  * another device's: the host's own operations, by the routing every client shares (`conversationCallId`), with the
  * same repeats (`sendWithRepeats`), and their live updates from the owner's stream. What the renderer asks of a host
  * that isn't a conversation's (a workspace, a terminal, a folder) has no host here and is refused by name.
  */
-const JsonValue: z.ZodType<Json> = z.lazy(() => z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(JsonValue), z.record(z.string(), JsonValue)]))
-const BoardRequestSchema = z.object({ folders: z.array(z.string()).max(64), kind: z.enum(["pulls", "issues"]), why: z.enum(["look", "refresh"]).optional() })
-const BoardPullSchema = z.object({ repository: z.string(), number: z.number() })
-/** A host's board as the browser merges it: its lists, each row passed on as the host wrote it. */
-const BoardAnswerSchema = z.object({
-  viewer: z.string().optional(),
-  projects: z.array(JsonValue),
-  repositories: z.record(z.string(), JsonValue),
-  pulls: z.array(JsonValue),
-  issues: z.array(JsonValue),
-})
-
-/** How long after a newest page is read it's kept for the next visit (`kept-pages.ts`). */
-const KEEP_AFTER_MS = 1_000
-
 export class WebConversations {
   readonly bridge: MakoBridge
   readonly #appHint: ((owner: Owner, hint: RemoteAppHint) => void) | undefined
@@ -197,6 +197,9 @@ export class WebConversations {
       if (BELONGING.has(channel)) return this.#belongingCall(channel, args)
       if (channel === "mako:project-board") return this.#board(args)
       if (channel === "mako:board-pull" || channel === "mako:board-issue") return this.#boardPull(channel, args)
+      // What only the computer a conversation runs on knows is asked there, though the call may name no conversation
+      // of its own: which files a transcript's words name, and its harness's models and settings in its folder (by the
+      // conversation open, the one its composer sends to). A phone has neither files nor harnesses.
       const active = channel === "mako:harness-tuning" ? acpStore.get().activeKey : undefined
       const conversation = conversationCallId(channel, args) ?? (active && this.#row(active) ? active : undefined)
       // With no listed owner, draw the words unchecked. Never use the front conversation for another's links.
@@ -339,11 +342,6 @@ export class WebConversations {
     if (acpStore.get().conversations[conversation]?.kind === "live" && [...this.#follows.values()].some((follow) => follow.conversations.has(conversation))) this.#sync(conversation, true)
   }
 
-  /**
-   * What only the computer a conversation runs on knows, asked there though the call names no conversation of its own:
-   * which files a transcript's words name (by the conversation they're from), and its harness's models and settings in
-   * its folder (by the conversation open, the one its composer sends to). A phone has neither files nor harnesses.
-   */
   /**
    * A call about a deliberate Apex the account lists, by its Thread: asked of the device that keeps it, as the phone's
    * digest asks it (only what a device may ask another of an Apex: `APEX_CALLS`). Its

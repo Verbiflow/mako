@@ -47,12 +47,12 @@ import { OperationLog } from "./operation-log.js"
  */
 
 /** At most this many direct connections at once: a person's own devices, a few windows each. */
-export const DIRECT_CONNECTIONS_MOST = 64
+const DIRECT_CONNECTIONS_MOST = 64
 export { DIRECT_FRAME_BYTES }
 /** A socket whose buffered sends pass this is a client too slow to follow; it's closed, and follows again. */
 const BUFFERED_MOST = 8 * 1024 * 1024
 
-export type DirectServerOptions = {
+type DirectServerOptions = {
   runtimeId: string
   /** The account this device is signed in to: a token for any other is refused. */
   account(): string | undefined

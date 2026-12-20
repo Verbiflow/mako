@@ -91,7 +91,7 @@ export async function moveToCloud(conversationId: string, handOff = false, to?: 
  * What fixes a move to a device that lacks the Thread's harness: installing it there, by its action's words
  * (`placeHarnessWords`); `installing` while that install runs.
  */
-export type DeviceMoveFix = { harness: string; action: string; installing?: true }
+type DeviceMoveFix = { harness: string; action: string; installing?: true }
 
 /**
  * Reads the device a move was refused by for the Thread's harnesses, and keeps the install of the first one it lacks
@@ -393,7 +393,7 @@ const LEFT_WHY = {
 } satisfies Record<MoveCarried["left"][number]["why"], string>
 
 /** What a move took besides its worktree, and what stayed, as a sentence or two; nothing when it was only its worktree. */
-export function carriedSentence(carried: MoveCarried | undefined): string | undefined {
+function carriedSentence(carried: MoveCarried | undefined): string | undefined {
   if (!carried) return undefined
   const files = (count: number) => `${count} ${count === 1 ? "file" : "files"}`
   const went = [
@@ -410,7 +410,7 @@ export function carriedSentence(carried: MoveCarried | undefined): string | unde
 }
 
 /** How a way back landed where it wasn't simply laid down, as a sentence or two; nothing when it was. */
-export function landedSentence(landed: ReturnLanded | undefined): string | undefined {
+function landedSentence(landed: ReturnLanded | undefined): string | undefined {
   if (!landed) return undefined
   const files = (count: number) => `${count} ${count === 1 ? "file" : "files"}`
   const name = (path: string) => path.split("/").at(-1) ?? path

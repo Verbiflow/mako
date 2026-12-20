@@ -49,8 +49,6 @@ const fixtureReads = [
   "mako:stream-original",
   /** Reads a turn from the harness's own record on disk, through the read-only stores; starts nothing. */
   "mako:model-trace",
-  /** Lists a session's child agents from the stores and the archive; reads no transcript. */
-  "mako:thread-children",
   /** Formats a fixture Session's history from memory or the profile's own record. */
   "mako:transcript-document",
   "mako:thread-archives",
@@ -123,7 +121,7 @@ export const fixtureCloudHostCalls: ReadonlySet<string> = new Set<string>([
  * built from older source. They stop only that host. Pages never get them:
  * the dev proxy and the desktop's windows refuse them before the socket.
  */
-export const fixtureLauncherHostCalls: ReadonlySet<string> = new Set<string>([
+const fixtureLauncherHostCalls: ReadonlySet<string> = new Set<string>([
   "mako:lifecycle-command",
 ])
 

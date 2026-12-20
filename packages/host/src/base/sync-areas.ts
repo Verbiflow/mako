@@ -39,7 +39,7 @@ type SyncReport = { area: string; label: string } & (
 const reports = topic<SyncReport>("mako:sync-areas")
 
 /** An operation an area times: it ends once, by its first outcome. */
-export interface SyncOp {
+interface SyncOp {
   end(outcome: Omit<SyncOutcome, "op" | "ids" | "durationMs">): void
 }
 

@@ -39,7 +39,7 @@ function denies(output: SyncHookJSONOutput): boolean {
   return specific?.hookEventName === "PreToolUse" && specific.permissionDecision === "deny"
 }
 
-export interface ClaudeCallHooks {
+interface ClaudeCallHooks {
   pre: HookCallback
   post: HookCallback
 }

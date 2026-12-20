@@ -5,7 +5,7 @@ import { cacheShare } from "./usage-figures"
 import { cn } from "@/lib/utils"
 
 /** One part of a whole: its name, its size, how it reads, and its swatch. */
-export interface ShareSegment {
+interface ShareSegment {
   key: string
   label: string
   value: number

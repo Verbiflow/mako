@@ -44,7 +44,7 @@ interface WorktreesState {
   folderMap: FolderMap
 }
 
-export interface OutsideWorktree extends LinkedCheckout {
+interface OutsideWorktree extends LinkedCheckout {
   /** Undefined while detached, or until its head has been read. */
   branch: string | undefined
 }
@@ -572,7 +572,7 @@ export async function readWorktreeInventory(): Promise<WorktreeInventory> {
 }
 
 /** Counts the host's word that sizes an inventory asked for are measured (`worktree-sizes`): whoever shows one reads it again. */
-export const worktreeSizesMeasured = createStore<{ rounds: number }>({ rounds: 0 })
+const worktreeSizesMeasured = createStore<{ rounds: number }>({ rounds: 0 })
 export const useWorktreeSizesMeasured = createHook(worktreeSizesMeasured)
 
 export function worktreeSizesWereMeasured(): void {

@@ -10,7 +10,7 @@ const HELD_OPEN = 400
  * life: a reopened app shows answers folded again. `read` holds the folds opened at least once: a line stands out
  * for a failure behind it only until then.
  */
-export const turnFoldsStore = createStore<{ open: ReadonlySet<string>; read: ReadonlySet<string> }>({ open: new Set(), read: new Set() })
+const turnFoldsStore = createStore<{ open: ReadonlySet<string>; read: ReadonlySet<string> }>({ open: new Set(), read: new Set() })
 export const useTurnFolds = createHook(turnFoldsStore)
 
 export function turnFoldKey(source: string | undefined, exchange: string, part: number): string {

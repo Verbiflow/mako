@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { appDataFor } from "../base/host-environment.js"
 import { headlessNodeExecutable } from "../base/headless-node.js"
-import { HOST_LOG_MAX_BYTES } from "../base/host-log.js"
+import { LOG_MAX_BYTES } from "@mako/sessions/process-log"
 import { HOST_NODE_OPTIONS } from "../base/process-warnings.js"
 import { ensurePrivateDirectory } from "../base/private-directory.js"
 import { probeRuntime, settleRuntime } from "./connection.js"
@@ -77,7 +77,7 @@ export function runtimeLocation(dataRoot: string) {
  * through startup and loses writes to a hard exit; this keeps what comes
  * before it, and native crashes it never sees.
  */
-export function runtimeOutputPath(dataRoot: string): string {
+function runtimeOutputPath(dataRoot: string): string {
   return join(resolve(dataRoot), "logs", "host-output.log")
 }
 
@@ -85,7 +85,7 @@ async function openRuntimeOutput(path: string): Promise<FileHandle | null> {
   try {
     await mkdir(dirname(path), { recursive: true })
     const size = await stat(path).then((entry) => entry.size, () => 0)
-    if (size > HOST_LOG_MAX_BYTES) await rename(path, `${path}.1`)
+    if (size > LOG_MAX_BYTES) await rename(path, `${path}.1`)
     const handle = await open(path, "a")
     await handle.write(`--- ${new Date().toISOString()} host launch\n`)
     return handle
@@ -110,7 +110,7 @@ export interface RuntimeLaunch {
  * plain Node. The host learns the executable, to record how to start it
  * again and to start the agent views app with it.
  */
-export interface HostCommand {
+interface HostCommand {
   executable: string
   args: string[]
   env: NodeJS.ProcessEnv

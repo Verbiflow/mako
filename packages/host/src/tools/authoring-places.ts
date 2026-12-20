@@ -1,6 +1,7 @@
-import { readFile, realpath, stat } from "node:fs/promises"
+import { readFile, realpath } from "node:fs/promises"
 import { dirname, isAbsolute, join, relative, resolve } from "node:path"
 import type { AuthoringSupport } from "../contracts/native-authoring.js"
+import { present } from "../base/present.js"
 
 /**
  * Where harnesses look for project configuration: the repository a folder
@@ -17,7 +18,7 @@ export function readOnly(reason: string): AuthoringSupport {
 /** The nearest folder at or above `cwd` that holds `.git` (a folder, or a linked worktree's file), or null. */
 export async function gitRoot(cwd: string): Promise<string | null> {
   for (let folder = resolve(cwd); ; folder = dirname(folder)) {
-    if (await stat(join(folder, ".git")).then(() => true, () => false)) return folder
+    if (await present(join(folder, ".git"))) return folder
     if (dirname(folder) === folder) return null
   }
 }

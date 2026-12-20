@@ -150,7 +150,7 @@ export const ContextManifestSchema = z.lazy(() => z.object({
   outdated: OutdatedRestoreSchema.optional(),
 }))
 export type ContextManifest = z.infer<typeof ContextManifestSchema>
-export const TransferStateSchema = z.lazy(() => z.discriminatedUnion("kind", [
+const TransferStateSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("queued") }),
   z.object({ kind: z.literal("preparing") }),
   z.object({
@@ -228,7 +228,7 @@ const ActionCompactionRecoverySchema = CompactionRecoveryBaseSchema.extend({
   state: z.union([CompactionFinalStateSchema, z.object({ kind: z.literal("retry") }),
     z.object({ kind: z.literal("reconcile"), actionId: z.string().uuid(), deadline: z.number(), at: z.number() })]),
 })
-export const NativeCompactionRecoverySchema = CompactionRecoveryBaseSchema.extend({
+const NativeCompactionRecoverySchema = CompactionRecoveryBaseSchema.extend({
   origin: z.literal("native"),
   requestId: z.string().uuid(),
   state: CompactionFinalStateSchema,
@@ -236,7 +236,7 @@ export const NativeCompactionRecoverySchema = CompactionRecoveryBaseSchema.exten
 export const CompactionRecoverySchema = z.lazy(() => z.union([ActionCompactionRecoverySchema, NativeCompactionRecoverySchema]))
 export type CompactionRecovery = z.infer<typeof CompactionRecoverySchema>
 
-export const ContextTransferSchema = z.lazy(() => z.object({
+const ContextTransferSchema = z.lazy(() => z.object({
   /** The original prompt's identity survives its conversion to a queued request on reconnect. */
   requestDigest: z.string().optional(),
   inputDigest: z.string().optional(),
@@ -288,7 +288,7 @@ export function retiredMove(transfer: ContextTransfer, error: string): ContextTr
   return { ...transfer, retry: undefined, state: { kind: "failed", error, removed: true } }
 }
 /** What a native session's transcript holds of Mako's note (`ConversationControl.noteHeard`). */
-export const NoteHeardSchema = z.lazy(() => z.object({
+const NoteHeardSchema = z.lazy(() => z.object({
   bindingId: z.string(),
   nativeId: z.string(),
   cwd: z.string(),

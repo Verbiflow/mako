@@ -22,13 +22,13 @@ import { windowsHelperLines, windowsHelperSync } from "./windows-helper.js"
  * identity (volume serial and file index, which no other file can take), while its size and times are unchanged; it
  * asks off its thread for every program on its folders as it starts, and asks again only for one it hasn't seen.
  */
-export interface TrustOptions {
+interface TrustOptions {
   env: NodeJS.ProcessEnv
   home: string
 }
 
 /** A verdict on a program: where it really is, to start, when it's trusted. */
-export type ProgramVerdict = { trusted: true; real: string; identity: string } | { trusted: false; why: string }
+type ProgramVerdict = { trusted: true; real: string; identity: string } | { trusted: false; why: string }
 
 /** Kept this long, while the program's file is the same one and unchanged. */
 const VERDICT_MS = 10 * 60_000
@@ -170,7 +170,7 @@ export class ExecutableTrust {
  * Whether `path` is one of `folders` or inside one, in any case as Windows names them, each by its long name through
  * any link (`C:\Users\RUNNER~1` is `C:\Users\runner-admin`).
  */
-export function underAny(path: string, folders: readonly string[]): boolean {
+function underAny(path: string, folders: readonly string[]): boolean {
   const lower = withoutTrailingSeparators(realPath(path).toLowerCase())
   return folders.some((folder) => {
     const base = withoutTrailingSeparators(realPath(folder).toLowerCase())

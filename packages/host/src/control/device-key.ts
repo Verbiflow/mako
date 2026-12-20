@@ -33,7 +33,7 @@ const SIGN = { name: "ECDSA", hash: "SHA-256" } as const
 const KEYCHAIN_SERVICE = "Mako device key"
 
 /** A hybrid key's ML-DSA-65 half: how it's held, its SPKI and its signature. */
-export interface DeviceKeyHalf extends MlDsaHalf {
+interface DeviceKeyHalf extends MlDsaHalf {
   readonly posture: KeyPosture
 }
 
@@ -44,7 +44,7 @@ export interface DeviceKey extends TrustSigner {
 }
 
 /** A key made but not yet this device's: `commit` makes it so, once the list has it. */
-export type NextKey = { key: DeviceKey; commit: () => Promise<void> }
+type NextKey = { key: DeviceKey; commit: () => Promise<void> }
 
 const HeldSchema = {
   enclave: z.object({ posture: z.literal("secure-enclave"), spki: z.string(), blob: z.string() }),
@@ -61,7 +61,7 @@ const StoredSchema = z.lazy(() => z.discriminatedUnion("posture", [
 ]))
 type Stored = z.infer<typeof StoredSchema>
 
-export type DeviceKeyPlaces = {
+type DeviceKeyPlaces = {
   /** `HostEnvironment.userRoot`: the key's record is `devices/key-<device>.json` there. */
   userRoot: string
   /** The Secure Enclave helper, on a Mac that has it built (`deviceKeyHelper`). */
@@ -117,7 +117,7 @@ async function softwareMlDsa(pkcs8: string, posture: KeyPosture): Promise<Device
   return { spki: half.spki, posture, sign: half.sign }
 }
 
-export function deviceKeyFile(userRoot: string, device: string): string {
+function deviceKeyFile(userRoot: string, device: string): string {
   return join(userRoot, "devices", `key-${device.replace(/[^\w.-]/g, "_")}.json`)
 }
 

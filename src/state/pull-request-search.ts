@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { getMako } from "@/lib/bridge"
 import { useGitHub } from "@/state/github"
 import { useSession } from "@/state/session"
-import { GITHUB_SEARCH_DEBOUNCE_MS, watchGitHubSearch, type GitHubSearchStatus, type GitHubSearchView } from "@/state/github-search"
+import { watchGitHubSearch, type GitHubSearchStatus, type GitHubSearchView } from "@/state/github-search"
 import { matchPullRequests, pullSearchFailure, type PullRequestListing } from "@/lib/pull-request-mentions"
 import type { PullRequestSearchRequest } from "@mako/host/contracts/pull-request-search"
 
@@ -12,7 +12,7 @@ import type { PullRequestSearchRequest } from "@mako/host/contracts/pull-request
  * in, narrowed, while the next answer comes.
  */
 
-export type PullRequestSearchStatus = GitHubSearchStatus
+type PullRequestSearchStatus = GitHubSearchStatus
 
 export interface PullRequestSearchView {
   status: PullRequestSearchStatus
@@ -24,11 +24,9 @@ export interface PullRequestSearchView {
   reason?: string
 }
 
-export const PULL_SEARCH_DEBOUNCE_MS = GITHUB_SEARCH_DEBOUNCE_MS
+const IDLE_PULL_SEARCH: PullRequestSearchView = { status: "idle", pulls: [] }
 
-export const IDLE_PULL_SEARCH: PullRequestSearchView = { status: "idle", pulls: [] }
-
-export interface PullSearchWatch {
+interface PullSearchWatch {
   /** The workspace's Git root; none means there is no repository to ask about. */
   root: string | undefined
   /** What follows `#`; null when no menu is asking. */

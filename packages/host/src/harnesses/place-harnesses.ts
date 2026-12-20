@@ -7,7 +7,7 @@ import { PlaceSignInStartedSchema, PlaceSignInWaitedSchema, PLACE_SIGN_IN_WAIT_M
 import type { HarnessProfile } from "../contracts/providers-acp.js"
 import type { HarnessActInput } from "../contracts/thread-tools.js"
 
-export interface PlaceHarnessReadings {
+interface PlaceHarnessReadings {
   /** The harnesses this host knows, in its own order. */
   harnesses: readonly string[]
   updates: HarnessUpdates

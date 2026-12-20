@@ -14,7 +14,7 @@ function change(next: (places: ApexPlaces) => ApexPlaces): void {
 }
 
 /** Each list of Apexes as the rail draws it now, by folder id and `""` for the top level: what a drag or Manual keeps. */
-export function shownApexLists(): ShownApexLists {
+function shownApexLists(): ShownApexLists {
   const shown = new Map<string, string[]>()
   for (const slot of document.querySelectorAll<HTMLElement>(".thread-jump-scope [data-apex-places] [data-apex-slot]")) {
     if (slot.closest("[inert]")) continue

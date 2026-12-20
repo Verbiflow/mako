@@ -6,7 +6,7 @@ import { createHook, createStore } from "@/state/store"
  * resolved against the threads list and the live store at draw time, so a
  * background turn never wakes the strip to carry news it only displays.
  */
-export interface ThreadTabsState {
+interface ThreadTabsState {
   tabs: string[]
 }
 

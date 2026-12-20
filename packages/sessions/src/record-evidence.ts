@@ -54,7 +54,7 @@ import type { SessionProvider } from "./providers/types.js"
  */
 
 /** Where a reader looks: the home the stores are under, the host's installed readings, and the folders a CLI can be run from. */
-export interface EvidenceContext {
+interface EvidenceContext {
   home: string
   /** `runtime-updates.json` (`makoRuntimeReadings()`): a binary's version, read by the host, while it's unchanged. */
   readings?: string | null
@@ -297,7 +297,7 @@ interface DevinAppLaunch {
 const DEVIN_APP_SPAWN = /\[devin-cli\] Spawning process: (\/.+?) acp\b/
 
 /** Each Devin.app launch, oldest first, with the CLI its windows' `Devin ACP.log` say they spawned. */
-export function devinAppLaunches(logs: string): DevinAppLaunch[] {
+function devinAppLaunches(logs: string): DevinAppLaunch[] {
   return readdirSafe(logs).flatMap((name) => {
     const at = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})$/.exec(name)
     if (!at) return []
@@ -334,7 +334,7 @@ function cursorEditorWrites(database: string, id: string): Writes | null {
 }
 
 /** Each Cursor launch, from its log folder's name (`20260928T222005`, local time) and the version its `main.log` names, oldest first; null where the log names none. */
-export function cursorLaunches(logs: string): { since: number; version: string | null }[] {
+function cursorLaunches(logs: string): { since: number; version: string | null }[] {
   return readdirSafe(logs).flatMap((name) => {
     const at = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})$/.exec(name)
     if (!at) return []
@@ -440,7 +440,7 @@ const DevinLogCacheSchema = z.lazy(() => z.record(z.string(), z.object({ size: z
 type DevinLogCache = z.infer<typeof DevinLogCacheSchema>
 
 /** Each Devin CLI session its logs name, with the versions of the processes that did. A gzipped log never changes again, so it's read once and kept in `cache`. */
-export async function devinLogIndex(folder: string, cache: string | null): Promise<Map<string, Set<string>>> {
+async function devinLogIndex(folder: string, cache: string | null): Promise<Map<string, Set<string>>> {
   let kept: DevinLogCache = {}
   if (cache) {
     try {
@@ -499,7 +499,7 @@ const GROK_LINE = /"pid":(\d+),"ver":"([^"]{1,64})"/
 const GROK_SESSION = /"sessionId":"([^"]{1,128})"/
 
 /** Each Grok session its log names, with the versions of the processes that did: every line carries its process and version, and a session's lines its id. */
-export async function grokLogIndex(files: readonly string[]): Promise<Map<string, Set<string>>> {
+async function grokLogIndex(files: readonly string[]): Promise<Map<string, Set<string>>> {
   const index = new Map<string, Set<string>>()
   for (const file of files) {
     if (!existsSync(file)) continue
@@ -520,7 +520,7 @@ export async function grokLogIndex(files: readonly string[]): Promise<Map<string
 // Installs.
 
 /** One place a harness's CLI is installed, and what it held from when: one entry for a binary replaced in place, one per kept build for a folder of versioned builds. */
-export interface InstallLocation {
+interface InstallLocation {
   where: string
   timeline: { version: string; since: number }[]
 }
@@ -555,9 +555,9 @@ function candidateFolders(context: EvidenceContext): string[] {
  * can't be told apart, so none is trusted.
  */
 /** Every install found, or why installs can't be told apart. */
-export type InstallTimeline = { ok: true; found: InstallLocation[] } | { ok: false; why: string }
+type InstallTimeline = { ok: true; found: InstallLocation[] } | { ok: false; why: string }
 
-export function installTimeline(bins: readonly string[], declared: readonly (string | null)[], layout: Layout | null, context: EvidenceContext): InstallTimeline {
+function installTimeline(bins: readonly string[], declared: readonly (string | null)[], layout: Layout | null, context: EvidenceContext): InstallTimeline {
   const locations = new Map<string, InstallLocation>()
   let readings: z.infer<typeof ReadingsSchema> = {}
   try {

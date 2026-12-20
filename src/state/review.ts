@@ -57,7 +57,6 @@ interface ReviewState {
 
 /** Where a window kept its notes before the host did; read once, handed to the host, then removed. */
 const KEY = "mako.review.v1"
-const LEGACY_KEY = "pi.review.v1"
 
 export const reviewStore = createStore<ReviewState>({ held: {}, comments: [], drafts: [], picks: new Map() })
 export const useReview = createHook(reviewStore)
@@ -159,7 +158,7 @@ function adoptKept(): Promise<void> {
   adopting ??= (async () => {
     let raw: string | null
     try {
-      raw = localStorage.getItem(KEY) ?? localStorage.getItem(LEGACY_KEY)
+      raw = localStorage.getItem(KEY)
     } catch {
       return
     }
@@ -178,7 +177,6 @@ function adoptKept(): Promise<void> {
       for (const folder of new Set(kept.map((comment) => comment.workspace)))
         await getMako().diffCommentWrite({ folder }, { op: "adopt", comments: kept.filter((comment) => comment.workspace === folder) })
       localStorage.removeItem(KEY)
-      localStorage.removeItem(LEGACY_KEY)
     } catch {
       // Kept where it was; the next window to start hands it over.
     }

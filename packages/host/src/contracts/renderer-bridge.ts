@@ -102,7 +102,6 @@ import type {
 import type { NoticeRoute } from "./notice-route.js"
 import type { LiveAction, LiveActionInput } from "./live-actions.js"
 import type { SessionSettings } from "@mako/sessions/settings"
-import type { ChildTranscripts } from "@mako/sessions/children"
 import type { EntryOriginal } from "@mako/sessions/record-original"
 import type { RecordRef } from "@mako/sessions/entries"
 import type { NativeRequest, NativeRequestInput } from "./native-requests.js"
@@ -143,7 +142,7 @@ import type { HarnessUpdateInfo } from "./harness-updates.js"
 import type { UpdateState, UsageSummary } from "./automations-usage-updates.js"
 import type { AutomationDraft, AutomationElsewhere, AutomationHook, AutomationProjectReading, AutomationProposal, AutomationRun, AutomationRunNowResult, AutomationRunOf, AutomationsReading, AutomationTemplate } from "./automations.js"
 import type { ConfigProposalView, ProposalKind } from "./config-proposals.js"
-import type { Entry, ModelInfo, SessionState, SessionSummary, Thread, ThreadContextOptions, ThreadFileContext, ThreadPage, ThreadRef, ThreadRunState, ThinkingLevel } from "./conversation-session.js"
+import type { Entry, ModelInfo, SessionState, SessionSummary, Thread, ThreadFileContext, ThreadPage, ThreadRef, ThreadRunState, ThinkingLevel } from "./conversation-session.js"
 import type { StorageBudgetSettings, StorageReport } from "./storage.js"
 import type { BootPayload, ExternalThreadActivity, HostEvent, TabSnapshot } from "./host-events-boot.js"
 import type { Capabilities, IntegrationCatalogSnapshot, MakoComputerPermissions, McpListChange, McpRegistrySnapshot, McpSyncPreview, McpSyncTarget, SkillReference, SkillRegistrySnapshot, SkillSyncPreview, SkillSyncTarget } from "./mcp-skills-integrations.js"
@@ -173,7 +172,6 @@ export interface BridgeTransport {
   resolveFileUrl(url: string): string
 }
 
-/** The same wire methods are used by Electron preload and the local web desk. */
 /**
  * Electron's wrapper around anything a host handler throws:
  * `Error invoking remote method 'mako:read-live-file': Error: ENOENT …`.
@@ -188,6 +186,7 @@ const HOST_INVOKE_PREFIX =
  */
 const TOO_MANY_ARGUMENTS = /"code":\s*"too_big"|Too big: expected array to have/
 
+/** The same wire methods are used by Electron preload and the local web desk. */
 export function createMakoBridge(transport: BridgeTransport) {
   /**
    * A host error reaches the UI as the host's own sentence.
@@ -223,11 +222,8 @@ export function createMakoBridge(transport: BridgeTransport) {
   /** This connection's host refused `mako:worktree-summaries` for having an argument: it's from before the form that takes one. */
   let summariesTakeNoForm = false
 
-  function threadContexts(
-    paths: string[],
-    options?: ThreadContextOptions
-  ): Promise<Array<ThreadFileContext | null>> {
-    return invokeTrustedHost("mako:thread-contexts", paths, options)
+  function threadContexts(paths: string[]): Promise<Array<ThreadFileContext | null>> {
+    return invokeTrustedHost("mako:thread-contexts", paths)
   }
 
   const api = {
@@ -307,7 +303,6 @@ export function createMakoBridge(transport: BridgeTransport) {
     worktreeUpdate: (path: string) => invokeTrustedHost<WorktreeUpdate>("mako:worktree-update", path),
     worktreeRemoval: (path: string) => invokeTrustedHost<WorktreeRemoval>("mako:worktree-removal", path),
     skipWorktree: (conversationId: string) => invokeTrustedHost<void>("mako:worktree-skip", conversationId),
-    worktreeAhead: (path: string) => invokeTrustedHost<number | null>("mako:worktree-ahead", path),
     snapshotBudget: () => invokeTrustedHost<SnapshotBudgetReport>("mako:snapshot-budget"),
     setSnapshotBudget: (settings: SnapshotBudgetSettings) => invokeTrustedHost<SnapshotBudgetReport>("mako:snapshot-budget-set", settings),
     threadScratch: () => invokeTrustedHost<ThreadScratchReport>("mako:thread-scratch"),
@@ -474,13 +469,6 @@ export function createMakoBridge(transport: BridgeTransport) {
     threadOriginal: (path: string, id: string) =>
       invokeTrustedHost<EntryOriginal | null>("mako:thread-original", path, id),
     threadContexts,
-    /** A session's child agents: each one's link, where its transcript is, and how much of it this Mac holds. */
-    threadChildren: (path: string) =>
-      invokeTrustedHost<ChildTranscripts | null>("mako:thread-children", path),
-    /** Live entries of one child's transcript, beside the viewer's follow, as `thread-entries` under its path. */
-    followChildThread: (path: string, fromByte: number) =>
-      invokeTrustedHost<void>("mako:thread-child-follow", path, fromByte),
-    unfollowChildThread: () => invokeTrustedHost<void>("mako:thread-child-unfollow"),
     followThread: (path: string, fromByte: number) =>
       invokeTrustedHost<void>("mako:thread-follow", path, fromByte),
     unfollowThread: () => invokeTrustedHost<void>("mako:thread-unfollow"),

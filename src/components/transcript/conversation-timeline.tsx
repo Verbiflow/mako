@@ -1995,12 +1995,16 @@ function Timeline({
     // message until the next touch, worst while it still glides. Stopping the scroll for a frame makes it take the end.
     const settleShrink = () => {
       const height = node.scrollHeight
-      const shrank = height < lastHeight
+      // A rounded height can tick down a pixel while nothing got shorter.
+      const shrank = height < lastHeight - 1
       lastHeight = height
       const end = Math.max(0, height - node.clientHeight)
       // Safari may already read back the clamped offset while still drawing the old one, so a drop in height near the
-      // end counts though the offset looks right; one far above the end leaves a reader's own glide alone.
-      if (!(shrank && node.scrollTop > end - node.clientHeight) && node.scrollTop <= end) return
+      // end counts though the offset looks right; one far above the end leaves a reader's own glide alone. Within a
+      // pixel past `end` is the end itself: on a dense display the offset stops on a fraction of a pixel and the height
+      // is rounded, so a followed end with a fractional height read as past its end each paint, and was stopped and
+      // set back, a frame and a layout more for every paint of a streaming answer.
+      if (!(shrank && node.scrollTop > end - node.clientHeight) && node.scrollTop < end + 1) return
       // A scrollbar that takes width (Linux, Windows, a Mac set to always show them) gives that width back while the
       // scroll is stopped: the pane and every line in it resize inside the observer that called this, which Chromium
       // reports as a ResizeObserver loop, and the column flows twice in a frame. Its gutter is kept for that frame.
@@ -2506,10 +2510,14 @@ function Timeline({
           onScroll={onScroll}
           onScrollEnd={() => {
             if (touching.current) return
-            if (userScrolling.current || scrollMotion.current) onScroll()
+            const reader = userScrolling.current || scrollMotion.current
+            if (reader) onScroll()
             userScrolling.current = false
             scrollMotion.current = false
-            reportReading.current()
+            // The end followed as an answer grows ends a scroll each paint; its report is paced like the scroll's own.
+            const node = viewport.current
+            if (!reader && pinned.current && node && node.scrollTop === lastOwnScrollTop.current) reportGrowth.current()
+            else reportReading.current()
           }}
           onKeyDown={(event) => {
             if (

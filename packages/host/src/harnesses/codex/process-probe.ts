@@ -5,21 +5,6 @@ import { CodexSessionActivity } from "./session-activity.js"
 import { probeOpenFiles } from "../open-files-probe.js"
 import type { ProviderProcessProbe } from "../../threads/index.js"
 
-export function parseCodexOpenSessionPaths(
-  output: string,
-  root: string
-): string[] {
-  const prefix = `n${root.replace(/[\\/]$/, "")}/`
-  return [
-    ...new Set(
-      output
-        .split("\n")
-        .filter((line) => line.startsWith(prefix) && line.endsWith(".jsonl"))
-        .map((line) => line.slice(1))
-    ),
-  ]
-}
-
 /** Which open rollouts run a turn, each read again only when it grew. */
 export function createCodexProcessProbe(): ProviderProcessProbe {
   const activity = new CodexSessionActivity()

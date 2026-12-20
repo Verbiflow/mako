@@ -129,7 +129,7 @@ export function folderIsCold(folder: ThreadFolder, before: string): boolean {
 }
 
 /** What says a folder has nothing to list, beyond what the folder holds itself. */
-export interface FolderRest {
+interface FolderRest {
   now: number
   /** Whether no row of the folder would be drawn: its Threads all pinned or folded as Done, and no conversation in it. */
   rowless(folder: ThreadFolder): boolean
@@ -277,7 +277,7 @@ export function showsInRecent(
 }
 
 /** Where a thread sits in "latest activity" order, and why it sits there. */
-export interface RailRank {
+interface RailRank {
   at: string
   active: boolean
 }
@@ -416,7 +416,7 @@ export function settledFolderRanks(ranks: FolderRanks, kept: FolderRanks): Folde
 }
 
 /** A folder just revealed (`revealFolder`): the folder's key, the tab its new Thread opened in, and when. */
-export interface FolderReveal {
+interface FolderReveal {
   key: string
   tab: string | null
   at: number
@@ -452,7 +452,7 @@ export function folderClosed(cold: boolean, collapsed: boolean, revealed: boolea
 }
 
 /** What a press on a folder's header does, as `folderPress` says it. */
-export interface FolderPress {
+interface FolderPress {
   release: boolean
   toggle: boolean
 }

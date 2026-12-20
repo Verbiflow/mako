@@ -15,6 +15,7 @@ import {
   unfollowEnvironmentSetup,
   useEnvironmentSetup,
 } from "@/state/environment-setup"
+import { minutesAgo } from "@/lib/format"
 
 /**
  * A project's setup, in Settings › Projects & Git › Environment: what the recipe runs once (setup, which the cloud snapshot
@@ -88,7 +89,7 @@ function Setup({ view, busy, failed }: { view: EnvironmentSetupView; busy: strin
 function refreshHint(view: EnvironmentSetupView): string {
   const last = view.refresh
   if (!last) return "Before the app starts, and as a cloud machine wakes."
-  return last.ok ? localWords(`Last ran on this Mac ${ago(last.at)}, ${seconds(last.ms)}.`) : localWords(`Last run on this Mac stopped: ${last.failed ?? "a step failed"}.`)
+  return last.ok ? localWords(`Last ran on this Mac ${minutesAgo(last.at)}, ${seconds(last.ms)}.`) : localWords(`Last run on this Mac stopped: ${last.failed ?? "a step failed"}.`)
 }
 
 function Steps({ title, hint, empty, children }: { title: string; hint: string; empty: string; children: ReactNode[] }) {
@@ -195,7 +196,7 @@ function statusWords(status: Extract<EnvironmentSetupView["cloud"], { status: un
     const since = `for ${seconds(Date.now() - status.building.since)}`
     return status.building.kind === "test" ? `Testing the setup at ${status.building.ref ?? "a ref"}, ${since}` : `Building ${since}`
   }
-  if (current) return `Built ${ago(current.madeAt)}${what ? ` with ${what}` : ""}${current.commit ? ` at ${current.commit.slice(0, 7)}` : ""}`
+  if (current) return `Built ${minutesAgo(current.madeAt)}${what ? ` with ${what}` : ""}${current.commit ? ` at ${current.commit.slice(0, 7)}` : ""}`
   if (status.state === "waiting") return "Waits for room to build; cloud Threads clone meanwhile"
   return "Not built yet; the first cloud Thread asks for it"
 }
@@ -230,7 +231,7 @@ function BuildRow({ root, build, open, onToggle }: { root: string; build: SetupB
             build.ok ? "passed" : failedStep ? `${failedStep.name} ${failedStep.timedOut ? "ran out of time" : `exited ${failedStep.code ?? ""}`.trim()}` : build.failed ?? "failed",
           ].filter(Boolean).join(" · ")}
         </span>
-        <span className="shrink-0 text-label text-faint tabular-nums">{seconds(build.ms)} · {ago(build.finishedAt)}</span>
+        <span className="shrink-0 text-label text-faint tabular-nums">{seconds(build.ms)} · {minutesAgo(build.finishedAt)}</span>
       </button>
       <Collapse open={open}>
         <div className="mb-2 max-h-72 overflow-auto bg-raised px-3 py-2">
@@ -260,7 +261,7 @@ function TestSetup({ root, busy, building }: { root: string; busy: string | unde
       }}
     >
       <Field value={ref} onChange={(event) => setRef(event.target.value)} placeholder="Branch or commit" aria-label="Branch or commit to test the setup at" className="w-48 font-mono text-label" data-setup-test-ref />
-      <Action size="xs" tone="outline" type="submit" data-setup-action="test" disabled={!asked || busy !== undefined || building}>
+      <Action size="xs" tone="tonal" type="submit" data-setup-action="test" disabled={!asked || busy !== undefined || building}>
         {busy === "test" || building ? "Testing…" : "Test setup"}
       </Action>
     </form>
@@ -273,12 +274,3 @@ function seconds(ms: number): string {
   return `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1_000)} s`
 }
 
-function ago(at: number): string {
-  const minutes = Math.round((Date.now() - at) / 60_000)
-  if (minutes < 1) return "just now"
-  if (minutes < 60) return `${minutes} min ago`
-  const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${hours} ${hours === 1 ? "hour" : "hours"} ago`
-  const days = Math.round(hours / 24)
-  return `${days} ${days === 1 ? "day" : "days"} ago`
-}

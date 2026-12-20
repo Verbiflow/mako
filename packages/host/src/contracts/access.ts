@@ -20,7 +20,7 @@ export type AccessEnforcement =
   /** Mako answers the agent's tool requests the tier covers, as they come, on top of one of the agent's own modes. */
   | "mako"
 
-export interface AccessTierInfo {
+interface AccessTierInfo {
   tier: AccessTier
   label: string
   summary: string

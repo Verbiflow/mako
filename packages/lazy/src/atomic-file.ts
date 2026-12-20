@@ -10,7 +10,7 @@ import { onWindows } from "./platform.js"
  * was what the first renamed into place: an empty record a reader then failed to parse (2026-12-05).
  * `scripts/check-atomic-writes.mjs`, in `npm run lint`, refuses a temporary file built by hand.
  */
-export interface AtomicWriteOptions {
+interface AtomicWriteOptions {
   /** The file's mode; 0600 unless said. */
   mode?: number
   /**

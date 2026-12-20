@@ -108,7 +108,7 @@ export interface StorageReclaimer {
   reclaim(items: readonly ReclaimItem[], consent: "now" | "approve"): Promise<Map<string, true | string>>
 }
 
-export interface StorageDeps {
+interface StorageDeps {
   /** `~/.mako` and the app's data folder: every part is a folder at the top of one. */
   roots: readonly string[]
   collectors: () => readonly HarnessStorage[]

@@ -2,7 +2,7 @@
 export type LandWith = "merge" | "pull"
 
 /** What Since main offers as its one landing action. */
-export type LandState =
+type LandState =
   /** Uncommitted changes or a merge under way: the commit box and the conflict come first, so nothing to land yet. */
   | { kind: "busy" }
   /** Nothing committed that its project's branch lacks. */
@@ -13,7 +13,7 @@ export type LandState =
   /** Everything it committed is in its project's branch: the worktree can go. */
   | { kind: "landed" }
 
-export interface LandFacts {
+interface LandFacts {
   /** Commits the project's branch doesn't have. */
   commits: number
   /** Tracked files with changes not committed. */

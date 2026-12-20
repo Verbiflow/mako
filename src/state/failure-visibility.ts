@@ -6,7 +6,7 @@ import { scrollReaderTo } from "@/lib/reader-scroll"
  * reader can see needs no second line above the composer; one scrolled away,
  * or in a turn not drawn, does.
  */
-export const failureVisibilityStore = createStore<{ visible: ReadonlySet<string> }>({ visible: new Set() })
+const failureVisibilityStore = createStore<{ visible: ReadonlySet<string> }>({ visible: new Set() })
 export const useFailureVisibility = createHook(failureVisibilityStore)
 
 export function failureKey(conversation: string, request: string): string {

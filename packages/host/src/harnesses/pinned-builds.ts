@@ -97,7 +97,7 @@ const DOWNLOAD_MS = 15 * 60_000
 
 export type PinnedProgress = { harness: string; version: string; received: number; size: number }
 
-export type PinnedBuildsOptions = {
+type PinnedBuildsOptions = {
   /** The folder of Mako's copies: `<user root>/harness-builds`. */
   root: string
   /** This release's manifest. */
@@ -110,7 +110,7 @@ export type PinnedBuildsOptions = {
 }
 
 /** A build in place: its folder and executable. */
-export type PlacedBuild = { harness: string; version: string; folder: string; executable: string }
+type PlacedBuild = { harness: string; version: string; folder: string; executable: string }
 
 /**
  * Mako's copies in one folder: put in place from the manifest, checked by sha256, kept while a manifest here names
@@ -383,7 +383,7 @@ export async function placedBuilds(root: string): Promise<string[]> {
 }
 
 /** What `fetchOwnCopies` reads and runs: the harnesses' readings (`RuntimeUpdates`). */
-export interface OwnCopyReadings {
+interface OwnCopyReadings {
   refresh(): Promise<HarnessUpdates>
   install(provider: string): Promise<HarnessUpdateInfo>
 }

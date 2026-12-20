@@ -55,7 +55,7 @@ const ROUNDS = 1003
 const IV = Buffer.alloc(16, " ")
 const derive = promisify(pbkdf2)
 
-export interface ChromiumSafeStorageInput {
+interface ChromiumSafeStorageInput {
   appName: string
   keychain: Keychain
   platform?: NodeJS.Platform

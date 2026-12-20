@@ -1,5 +1,6 @@
 import type { TaskHeader } from "@mako/host/contracts/automation-task-words"
 import { ROUTED_TO_THREAD, ownerNow, type RoutingRecord } from "@mako/host/contracts/routing"
+import { upperFirst } from "@/lib/format"
 
 /**
  * What the router's lines in a transcript say and offer (`routing-lines.tsx`), apart from the component so
@@ -33,7 +34,7 @@ export function automationTaskLine(words: Pick<TaskHeader, "via" | "why" | "move
  * router was unsure of, the Apexes it could be (`unsure`), each a Send to; in an Apex's Thread, "Sent to Mobile ·
  * why" (`sent`), with Move to a Thread for the person's own message. Nothing for a message no router touched.
  */
-export type RoutedHere =
+type RoutedHere =
   | { kind: "moved"; words: string }
   | { kind: "unsure"; words: string; could: Apex[] }
   | { kind: "sent"; words: string; own: boolean }
@@ -54,8 +55,7 @@ export function routedHere(record: RoutingRecord, conversation: string | undefin
 
 /** "Billing alerts" from the router's "billing alerts": a cluster's words as a name, its first letter up. */
 export function clusterName(cluster: string): string {
-  const words = cluster.trim().replace(/\s+/g, " ")
-  return words.charAt(0).toUpperCase() + words.slice(1)
+  return upperFirst(cluster.trim().replace(/\s+/g, " "))
 }
 
 /** The Inbox's proposal from a cluster of unowned work: "New Apex: Billing alerts?". */

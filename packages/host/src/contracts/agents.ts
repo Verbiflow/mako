@@ -46,11 +46,11 @@ export const LEAD_WORD = "lead"
  * `MAKO_SESSION_ID`), `linked` named afterwards (`agents_link`), or
  * `attached` by the person.
  */
-export const ChildOriginSchema = z.enum(["started", "discovered", "linked", "attached"])
+const ChildOriginSchema = z.enum(["started", "discovered", "linked", "attached"])
 export type ChildOrigin = z.infer<typeof ChildOriginSchema>
 
 /** What a Fin is to the Thread that started it; `lead` starts and coordinates Fins of its own, and hears their digests. */
-export const ChildRoleSchema = z.enum(["worker", "reviewer", "verifier", "researcher", "lead"])
+const ChildRoleSchema = z.enum(["worker", "reviewer", "verifier", "researcher", "lead"])
 export type ChildRole = z.infer<typeof ChildRoleSchema>
 /** The role of a Fin that leads Fins of its own, as stored edges, rosters and the tools' `role` keep the word. */
 export const LEAD_ROLE = "lead" satisfies ChildRole
@@ -179,7 +179,7 @@ export type Placed = z.infer<typeof PlacedSchema>
  * Compact, structured Decision Packet compiled from the parent conversation and inherited verbatim by sub-Fins so
  * workers never lose product intent or re-introduce explicitly rejected alternatives.
  */
-export const DecisionPacketSchema = z.lazy(() => z.object({
+const DecisionPacketSchema = z.lazy(() => z.object({
   /** What we are trying to achieve and the user's framing. */
   goal: z.string().min(1).max(4_000).optional(),
   /** Key architectural, UX, or product decisions made in the parent conversation and why. */
@@ -218,7 +218,7 @@ export type WakeOn = z.infer<typeof WakeOnSchema>
  * harness, model, access, folder and branch) is its Thread's and Session's,
  * read there: a child continued on another harness is that Thread's fact.
  */
-export const ChildSpecSchema = z.lazy(() => z.object({
+const ChildSpecSchema = z.lazy(() => z.object({
   brief: BriefSchema,
   harness: z.string().min(1).max(64).optional(),
   model: z.string().min(1).max(256).optional(),
@@ -286,7 +286,7 @@ export function decisionWords(decision: Pick<FinDecision, "question" | "on" | "a
  * A pull request as a report or GitHub names it: its repository (`owner/name`) and number from its URL, which is kept,
  * or from `owner/name#12`; `#12` alone names no repository. Undefined for words that name no pull request.
  */
-export interface PullRef {
+interface PullRef {
   repository?: string
   number: number
   url?: string
@@ -446,7 +446,7 @@ export function idleFor(state: ChildState, at: number, now: number): number | un
  * builds started keeps its exit status. Its end is written once and never
  * reopened.
  */
-export const FollowedRunSchema = z.lazy(() => z.object({
+const FollowedRunSchema = z.lazy(() => z.object({
   harness: z.string().min(1).max(64),
   /** Native origin retained on historical discoveries, even once they leave the managed Fin lifecycle. */
   nativeAgent: NativeAgentOriginSchema.optional(),
@@ -473,7 +473,7 @@ export type FollowedRun = z.infer<typeof FollowedRunSchema>
 
 const HarnessName = z.string().min(1).max(64)
 /** A step of a Fin's fallback order it took (`fallbackOrder`): another account of its harness, a connection's model on it, or the next harness. */
-export const FinStepSchema = z.discriminatedUnion("why", [
+const FinStepSchema = z.discriminatedUnion("why", [
   z.object({ why: z.literal("account"), harness: HarnessName, account: z.string().min(1).max(320), label: z.string().max(320) }),
   z.object({ why: z.literal("connection"), harness: HarnessName, connection: z.string().min(1).max(64), connectionName: z.string().max(120), model: z.string().min(1).max(300) }),
   z.object({ why: z.literal("harness"), harness: HarnessName }),
@@ -516,7 +516,7 @@ export type FinTurn = z.infer<typeof FinTurnSchema>
  * back there (when the person chose continue) or is offered to (wait or ask). `to` is where the limit sent it
  * (`placeKey`): a Thread on any other place was moved since by the person, and stays.
  */
-export const FinBackSchema = z.lazy(() => z.object({
+const FinBackSchema = z.lazy(() => z.object({
   harness: z.string().min(1).max(100),
   account: z.string().min(1).max(200).optional(),
   model: z.string().min(1).max(200).optional(),
@@ -911,7 +911,7 @@ export interface ChildJournal {
  * which its harness took. `reported`: it reported a newer result or question from a later turn. `stopped`,
  * `archived`, `moved`: its work there ended or went elsewhere. `repaired`: a host found it already passed at its start.
  */
-export const ASIDE_REASONS = ["message", "reported", "stopped", "archived", "moved", "repaired"] as const
+const ASIDE_REASONS = ["message", "reported", "stopped", "archived", "moved", "repaired"] as const
 export type AsideReason = (typeof ASIDE_REASONS)[number]
 
 /**
@@ -1107,7 +1107,7 @@ export function reportAsk(report: Report): FinAsk {
 }
 
 /** A roster entry's id for a child: stable for its whole life, whatever runs its turns. */
-export function childEntryId(child: ThreadId): string {
+function childEntryId(child: ThreadId): string {
   return `mako-child:${child}`
 }
 
@@ -1483,7 +1483,7 @@ export interface AgentsCapabilities {
  * repositories, which the device finds its own folder of or clones whole (`PlaceProject`, sent only to
  * a host that says `projectCheckout`); `folder` instead when it's there already (a cloud Thread's clone).
  */
-export interface PlaceWorkspace {
+interface PlaceWorkspace {
   remote?: string
   project?: PlaceProject
   branch?: string
@@ -1689,7 +1689,7 @@ export interface ApexMailCall {
 export type ApexMailAcked = { heard: true; deduped?: true } | { refused: "stale-owner" | "unknown-recipient" | "archived"; why: string }
 
 /** A refusal is an answer, not an error, so every door says it the same way. */
-export type AgentRefusalReason =
+type AgentRefusalReason =
   | "place-unavailable"
   | "access"
   | "budget"

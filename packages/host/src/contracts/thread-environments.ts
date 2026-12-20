@@ -56,7 +56,7 @@ export interface ThreadRecipeProcess {
   port?: number
 }
 
-export type ThreadRecipeSummary =
+type ThreadRecipeSummary =
   /** `unapproved`: the project commits a recipe the person hasn't approved as it's written, so none of it runs. */
   | { kind: "none"; unapproved?: true }
   | {

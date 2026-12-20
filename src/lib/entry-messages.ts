@@ -24,7 +24,7 @@ export interface PlanStep {
  * - `live`, a live conversation's blocks: messages are named by where their
  *   entry stands, and the last one streams while the turn runs.
  */
-export type EntrySource =
+type EntrySource =
   | { kind: "saved"; start?: number; provider?: string; token?: string; path?: string }
   | {
       kind: "live"
@@ -34,7 +34,7 @@ export type EntrySource =
       cursor?: { start: number; turn: number; plan: PlanStep[]; offset?: number; token?: string }
     }
 
-export interface EntryMessages {
+interface EntryMessages {
   messages: ChatMessage[]
   /** The absolute index of each message's first entry; a message holds every entry up to the next one's. */
   starts: number[]

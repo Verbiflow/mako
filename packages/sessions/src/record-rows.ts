@@ -362,3 +362,8 @@ export function decodeRow(bytes: Buffer): RecordRow {
 }
 
 export const quoted = (name: string) => `"${name.replaceAll(`"`, `""`)}"`
+
+/** Whether the database has a table of that name. */
+export function hasTable(db: DatabaseSync, name: string): boolean {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name))
+}

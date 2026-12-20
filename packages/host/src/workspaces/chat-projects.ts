@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { present } from "../base/present.js"
 import { lstat, realpath, rename, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, sep } from "node:path"
@@ -14,7 +14,7 @@ import { expandPath, trimmedPath, typedWholePath, wholePathAdvice } from "./proj
 import { localWords } from "@mako/protocol/computer-words"
 
 /** A chat to turn into a project: its folder under `~/Mako/Chats`, and where the project goes (`~/…` or `/…`). */
-export const ChatProjectRequestSchema = z.lazy(() => z.object({ folder: z.string().min(1).max(4096), to: z.string().min(1).max(4096) }).strict())
+const ChatProjectRequestSchema = z.lazy(() => z.object({ folder: z.string().min(1).max(4096), to: z.string().min(1).max(4096) }).strict())
 export type ChatProjectRequest = z.infer<typeof ChatProjectRequestSchema>
 
 /** Whether `path` is `folder` or inside it; on Windows in any case, as its file system names them. */
@@ -80,7 +80,7 @@ export async function makeChatProject(
     const code = error instanceof Error && "code" in error ? String(error.code) : ""
     throw new Error(code === "EXDEV" ? "Pick a place on the same disk as your home folder; the chat moves, it isn't copied." : `The folder didn't move: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
   }
-  if (!existsSync(join(target, ".git"))) {
+  if (!(await present(join(target, ".git")))) {
     const git = (await findExecutable("git")) ?? "git"
     await hostCommand(git, ["init", "--quiet"], { cwd: target, timeout: 20_000 }).catch((error: Error) => hostWarn("projects", "a chat's new project wasn't made a repository", { error: error.message }))
   }

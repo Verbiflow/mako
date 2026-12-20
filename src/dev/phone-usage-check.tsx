@@ -19,7 +19,7 @@ const mode = search.get("mode")
 const read: UsageRead = mode === "fail"
   ? { kind: "failed", why: "The account couldn't be reached." }
   : mode === "none"
-    ? { kind: "none", at: now }
+    ? { kind: "read", answer: { places: [] }, at: now }
     : { kind: "read", answer: phoneUsageAnswer(now), at: now }
 
 createRoot(document.getElementById("root")!).render(

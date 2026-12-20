@@ -121,7 +121,7 @@ interface Card {
   hint?: () => void
 }
 
-export interface CardHint {
+interface CardHint {
   text: string
   /** The person closed the hint: it isn't shown again for these keys and this app. */
   dismiss: () => void

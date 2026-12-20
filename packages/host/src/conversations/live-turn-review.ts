@@ -38,7 +38,7 @@ export interface TurnReviewLedger {
   mako(write: MakoWrite): MakoWriting
 }
 
-export interface TurnReviewHost {
+interface TurnReviewHost {
   /** Absent where Git isn't (a test's host): the review reads, and an undo is refused. */
   git?: Git
   ledger(): TurnReviewLedger | undefined

@@ -8,7 +8,7 @@ import { Shimmer } from "@/components/ui/shimmer"
 import { Skeleton } from "@/components/ui/skeleton"
 import { changeWithAgent } from "@/state/recipe-change"
 import { cn } from "@/lib/utils"
-import { ago, carriedFileState, carriedOffWords, listed } from "@/lib/carried-files-words"
+import { carriedFileState, carriedOffWords, listed } from "@/lib/carried-files-words"
 import { decideCarriedFiles, keepCarriedFile, readCarriedFiles, useCarriedFiles } from "@/state/carried-files"
 import { useCloudAccount } from "@/state/cloud-account"
 import { PROJECT_APP_PART } from "@/state/project-settings"
@@ -22,8 +22,8 @@ import { TerminalSquareIcon } from "lucide-react"
 import type { RecipeApprovalView } from "@mako/host/contracts/thread-app"
 import { RecipeApprovalDetails } from "@/components/composer/recipe-approval-card"
 import { approvalTitle, useApproveRecipe } from "@/state/recipe-approval"
+import { minutesAgo, plural } from "@/lib/format"
 
-const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`
 function close() {
   window.dispatchEvent(new CustomEvent("mako:close-settings"))
 }
@@ -102,7 +102,6 @@ function runsSummary(recipe: RecipeView): string {
   const checks = [recipe.checks.quick, recipe.checks.full].filter(Boolean).length
   return [shown || "No processes", checks ? plural(checks, "check") : ""].filter(Boolean).join(" · ")
 }
-
 
 /**
  * A recipe the person hasn't approved as it's written (committed with the project, or a draft an agent below full
@@ -298,7 +297,7 @@ function VersionRow({ entry }: { entry: RecipeVersionView }) {
           {entry.current ? <Chip>Every Thread runs it</Chip> : entry.state === "draft" ? <Chip>This folder’s draft</Chip> : null}
         </span>
         <span className="shrink-0 text-label text-faint tabular-nums">
-          {entry.state === "draft" ? `Saved ${ago(entry.savedAt)}` : `Published ${ago(entry.publishedAt ?? entry.savedAt)}`}
+          {entry.state === "draft" ? `Saved ${minutesAgo(entry.savedAt)}` : `Published ${minutesAgo(entry.publishedAt ?? entry.savedAt)}`}
         </span>
       </div>
       {entry.reason ? <p className="mt-1 text-label leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{entry.reason}</p> : null}
@@ -453,11 +452,11 @@ function Files({ entries }: { entries: RecipeView["carry"] }) {
 function RecipeSource({ state }: { state: ReadyRecipe }) {
   const where =
     state.draft
-      ? `Version ${state.version ?? ""}, a draft saved${state.savedAt ? ` ${ago(state.savedAt)}` : ""} that only this folder's app runs until an agent proves and publishes it.`
+      ? `Version ${state.version ?? ""}, a draft saved${state.savedAt ? ` ${minutesAgo(state.savedAt)}` : ""} that only this folder's app runs until an agent proves and publishes it.`
       : state.account
       ? localWords(`${state.version ? `Version ${state.version}, kept` : "Kept"} by your account for every branch, on this Mac and on cloud machines${state.earlier ? `; ${plural(state.earlier, "earlier version")} kept` : ""}.`)
       : state.source === "mako"
-      ? `${state.version ? `Version ${state.version}, saved` : "Saved"} in Mako${state.savedAt ? ` ${ago(state.savedAt)}` : ""}, for every branch${state.earlier ? `; ${plural(state.earlier, "earlier version")} kept` : ""}.`
+      ? `${state.version ? `Version ${state.version}, saved` : "Saved"} in Mako${state.savedAt ? ` ${minutesAgo(state.savedAt)}` : ""}, for every branch${state.earlier ? `; ${plural(state.earlier, "earlier version")} kept` : ""}.`
       : "Committed with the project as .mako/recipe.json, so it changes with the branch."
   return (
     <div className="flex items-center gap-3 pt-4">

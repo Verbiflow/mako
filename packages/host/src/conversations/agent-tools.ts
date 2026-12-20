@@ -115,7 +115,7 @@ type AgentCallArgument = AgentCaller | AgentsPlaceInput | AgentsCancelInput | Ag
 const ArgsJson = z.lazy(() => z.array(z.json()))
 
 /** A turn's wait (`wait` on the `mako` server), which the agents engine keeps. */
-export interface TurnWaitOperations {
+interface TurnWaitOperations {
   turnWait(caller: AgentCaller, input: TurnWaitInput): Promise<TurnWaitResult>
 }
 

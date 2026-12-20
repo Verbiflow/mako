@@ -24,12 +24,12 @@ const RunRecordSchema = z.lazy(() => z.object({
   /** The child's own start, as wall-clock milliseconds. */
   startedAt: z.number(),
 }))
-export type CursorRunRecord = z.infer<typeof RunRecordSchema>
+type CursorRunRecord = z.infer<typeof RunRecordSchema>
 
 /** `ps` start times are whole seconds, and Node's time origin follows exec by its bootstrap. */
 const START_TOLERANCE_MS = 5_000
 
-export function cursorRunRecordPath(stateRoot: string, agentId: string): string {
+function cursorRunRecordPath(stateRoot: string, agentId: string): string {
   return join(stateRoot, "mako-runs", `${basename(cursorSdkAgentDirectory(stateRoot, agentId))}.json`)
 }
 
@@ -59,10 +59,10 @@ export function settleCursorRun(stateRoot: string, agentId: string, runId: strin
   if (read(path)?.runId === runId) rmSync(path, { force: true })
 }
 
-export type CursorRunOwnerGone = (record: CursorRunRecord) => Promise<boolean>
+type CursorRunOwnerGone = (record: CursorRunRecord) => Promise<boolean>
 
 /** Proved gone, never presumed: a start time that cannot be read keeps the run. */
-export const cursorRunOwnerGone: CursorRunOwnerGone = async (record) => {
+const cursorRunOwnerGone: CursorRunOwnerGone = async (record) => {
   try {
     return !(await processIdentityMatches({ pid: record.pid, startedAt: record.startedAt, signal: AbortSignal.timeout(3_000), toleranceMs: START_TOLERANCE_MS }))
   } catch {

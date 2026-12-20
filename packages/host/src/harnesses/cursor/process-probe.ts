@@ -7,25 +7,6 @@ import type {
   ProviderProcessProbe,
 } from "../../threads/index.js"
 
-export function parseCursorOpenSessionPaths(
-  output: string,
-  roots: string[]
-): string[] {
-  const prefixes = roots.map((root) => `n${root.replace(/[\\/]$/, "")}/`)
-  return [
-    ...new Set(
-      output
-        .split("\n")
-        .filter(
-          (line) =>
-            line.endsWith("/store.db") &&
-            prefixes.some((prefix) => line.startsWith(prefix))
-        )
-        .map((line) => line.slice(1))
-    ),
-  ]
-}
-
 function sessions(paths: string[]): ProviderActivitySession[] {
   return paths.map((path) => ({ path, status: "open" }))
 }

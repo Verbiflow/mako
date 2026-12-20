@@ -4,7 +4,7 @@ import { ReadOnlyConnection } from "@mako/sessions/read-only-sqlite"
 import type { UsageHarness } from "./summary.js"
 
 /** The times a Session ran elsewhere, plus the newest call here seen during this summary. */
-export interface MovedSession {
+interface MovedSession {
   away: { after: number; through: number }[]
   lastHere?: number
 }

@@ -60,7 +60,7 @@ export function copyLegacyStore(stores: NativeStores, sourcePath: string, stateR
 }
 
 /** What the index needs to know about an agent for `agents.create`. */
-export interface ImportedAgentDocument {
+interface ImportedAgentDocument {
   agentId: string
   cwd: string
   name: string | null
@@ -70,7 +70,7 @@ export interface ImportedAgentDocument {
 }
 
 /** The SDK's free-form `sdkMetadata`, as Mako writes it: its import record and the legacy blob key. */
-export type ImportedSdkMetadata = {
+type ImportedSdkMetadata = {
   [CURSOR_SDK_IMPORT_METADATA_KEY]: CursorSdkImport
   blobEncryptionKey?: string
 }
@@ -123,7 +123,7 @@ export interface KnownAgent {
  * — the fork's import gets a fresh id, and a later open of the same fork
  * finds it through the import record.
  */
-export interface ImportAgentTarget {
+interface ImportAgentTarget {
   agentId: string
   /** The index already holds this import; open it instead of copying again. */
   existing: boolean

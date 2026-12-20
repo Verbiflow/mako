@@ -35,9 +35,9 @@ import type { RemoteSimulatorHost } from "./host.js"
 export type SimulatorHostCall = (channel: `mako:simulators-${string}`, args: readonly unknown[]) => Promise<object>
 
 /** How long a list waits for another Mac before saying it didn't answer: one slow Mac never holds up the panel. */
-export const REMOTE_LIST_MS = 3_000
+const REMOTE_LIST_MS = 3_000
 /** How long any other call waits: a boot and a page load on the other Mac fit, a Mac gone quiet doesn't. */
-export const REMOTE_CALL_MS = 60_000
+const REMOTE_CALL_MS = 60_000
 
 /**
  * Another of the person's Macs, as this Mac reaches its simulators: through its runtime link (`d-<device>`), by the

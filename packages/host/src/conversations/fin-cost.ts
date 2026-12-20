@@ -5,7 +5,7 @@ import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
 import { PRIOR_COST, type FinCost } from "./fin-capacity.js"
 
 /** One reading of a working Fin's processes: the cores they used over the reading's window and the memory they hold. */
-export interface FinCostSample {
+interface FinCostSample {
   harness: string
   cores: number
   /** Their physical footprint (`FinCostSampler`). */
@@ -17,7 +17,7 @@ export interface FinCostSample {
 }
 
 /** A window past this many cores is a build's, whatever its processes are named. */
-export const BUILD_CORES = 1.5
+const BUILD_CORES = 1.5
 /** Readings before a harness's own estimate counts in full; until then it's blended with `PRIOR_COST`. */
 const TRUSTED_AFTER = 60
 /** How far each reading moves an estimate: about a few days of readings at one every 10 s while Fins work. */

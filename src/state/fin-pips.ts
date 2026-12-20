@@ -1,4 +1,3 @@
-import { finsWord } from "@mako/host/contracts/agents"
 import { childLine, childStateOf, finGroup, orderedChildren, personQuestions, questionWords, rollupLabel, rollupLine, rosterChildren, type Rollup } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { threadAsking, threadRollup } from "@/state/fin-rollup"
@@ -10,7 +9,7 @@ import { usePrefs } from "@/state/prefs"
  * Apex, `q` queued, `i` idle, `f` failed, `d` done. A string, so a row's selector compares it by value and repaints only when a
  * pip changes.
  */
-export type Pips = string
+type Pips = string
 
 const byChildren = new WeakMap<readonly NativeAgent[], Pips>()
 
@@ -63,7 +62,7 @@ export interface ApexAsk {
   more: number
 }
 
-export function useApexAsk(thread: string | undefined): ApexAsk | undefined {
+function useApexAsk(thread: string | undefined): ApexAsk | undefined {
   return apexAskOf(useNeedsYouFins(thread))
 }
 
@@ -105,13 +104,6 @@ export function useShownApexAsk(thread: string | undefined, apex: boolean, worki
 export function pipsCounts(pips: Pips): Rollup {
   const count = (letter: string) => pips.split(letter).length - 1
   return { total: pips.length, needs: count("n"), working: count("w") + count("l"), queued: count("q"), idle: count("i"), failed: count("f"), done: count("d") }
-}
-
-/** Beside the pips: how many Fins, and the done and idle ones the pips leave out. The desk's rail and the phone's list say it alike. */
-export function settledWords(pips: Pips): string {
-  const { done, idle, total } = pipsCounts(pips)
-  if (done + idle === 0 || done + idle === total) return finsWord(total)
-  return [finsWord(total), done ? `${done} done` : "", idle ? `${idle} idle` : ""].filter(Boolean).join(" · ")
 }
 
 /** An Apex's Fins as its row reads them: whether any works (the ring), their counts and those in words (the tip), and whether it's open. */

@@ -23,7 +23,7 @@ import { serverFingerprint } from "./mcp-proposals.js"
  * goes up, one changed only in the account comes down, and where both changed the account's stands. Never on a turn's
  * path: the ten-minute look with skills and rules, and a look soon after the list changes here.
  */
-export interface McpListAccountDeps {
+interface McpListAccountDeps {
   list: Pick<McpList, "servers" | "change">
   /** The account's list, and writing it; undefined with no account to follow. */
   read(): AccountMcpList | undefined

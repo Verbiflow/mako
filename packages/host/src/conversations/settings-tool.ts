@@ -11,7 +11,7 @@ import { RunOutSchema } from "../contracts/fin-tuning.js"
 import { AFTER_ACT, type SettingsInput, type SettingsResult } from "../contracts/thread-tools.js"
 import type { AgentAskGate } from "./agent-ask-gate.js"
 
-export interface SettingsToolDeps {
+interface SettingsToolDeps {
   /** The conversation a Session's agent runs in here. */
   conversationOf(session: string): string | undefined
   tier(conversationId: string): AccessTier | undefined

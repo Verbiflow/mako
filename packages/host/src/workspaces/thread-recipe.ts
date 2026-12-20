@@ -187,7 +187,6 @@ const refreshStepSchema = z.lazy(() => z.object({
   /** How long it may run; five minutes when left out. A refresh is meant to be fast. */
   timeoutSeconds: z.number().int().min(1).max(3_600).optional(),
 }).strict())
-export type RefreshStep = z.infer<typeof refreshStepSchema>
 /** How long a refresh step runs when its recipe doesn't say. */
 export const REFRESH_DEFAULT_SECONDS = 300
 
@@ -290,7 +289,7 @@ export const RecipeSchema = z.lazy(() => z.object({
 export type Recipe = z.infer<typeof RecipeSchema>
 
 /** Where a recipe runs: this computer or a cloud machine, and what that computer is. */
-export type RecipePlace = "local" | "cloud"
+type RecipePlace = "local" | "cloud"
 export type RecipeWhere = { place: RecipePlace; platform: "mac" | "linux" | "other" }
 /** What a place can't run of a recipe: each process with what it needs, and the targets that need one of them. */
 export type RecipeAbsent = { processes: Array<{ name: string; needs: "linux" | "mac" }>; targets: string[] }
@@ -306,7 +305,7 @@ function runsOn(platform: RecipeProcess["platform"], where: RecipeWhere): boolea
  * version are the recipe's in every place, so a check passes or fails for the same reasons on the laptop and on a
  * machine.
  */
-export type RecipeInPlace = { recipe: Recipe; absent: RecipeAbsent }
+type RecipeInPlace = { recipe: Recipe; absent: RecipeAbsent }
 export function recipeIn(recipe: Recipe, where: RecipeWhere): RecipeInPlace {
   const place = recipe.places?.[where.place]
   const absent: RecipeAbsent = { processes: [], targets: [] }
@@ -341,7 +340,6 @@ export function perThreadValues(recipe: Recipe): string[] {
   const values = [recipe.values, ...Object.values(recipe.processes).map((process) => process.values ?? {})].flatMap(Object.entries)
   return [...new Set(values.filter(([, text]) => text.includes("{thread}")).map(([name, text]) => `${name} (${text})`))]
 }
-export type RecipeTarget = z.infer<typeof targetSchema>
 export type RecipeProcess = z.infer<typeof processSchema>
 export type CheckTier = keyof Recipe["checks"]
 
@@ -420,7 +418,7 @@ export function recipeFingerprint(recipe: Recipe): string {
 }
 
 /** One command a recipe runs, with where in the recipe it's written (`processes.web.command`) and a name a person reads. */
-export interface RecipeCommand {
+interface RecipeCommand {
   path: string
   label: string
   command: string
@@ -768,7 +766,7 @@ export async function appDraft(file: string, app: AppKey): Promise<RecipeVersion
   return record?.state === "draft" ? record : undefined
 }
 
-export interface SavedDraft {
+interface SavedDraft {
   file: string
   /** The draft now, or the published version when what was saved is what's published. */
   version: RecipeVersion
@@ -1014,7 +1012,7 @@ const SyncedSchema = z.lazy(() => z.object({ authority: z.string(), change: z.nu
 
 /** How a store took its project's versions from the authority: what changed, and what of its own it gave or set aside. */
 /** `pushed`: the authority says each change to the project on the account's stream (`RecipeChanges.pushed`). */
-export type RecipeSync = { change: number; taken: number; adopted?: number; setAside?: string; pushed?: true }
+type RecipeSync = { change: number; taken: number; adopted?: number; setAside?: string; pushed?: true }
 
 /** The store's mirror of `authority`, if it has ever taken one: the project is the account's from then on. */
 export async function syncedWith(file: string): Promise<z.infer<typeof SyncedSchema> | undefined> {
@@ -1030,7 +1028,7 @@ export async function syncedWith(file: string): Promise<z.infer<typeof SyncedSch
  * them, never stitched in, and the account's are the project's. The cursor is written last, so a sync cut short
  * takes the same changes again.
  */
-export async function syncRecipe(file: string, authority: RecipeAuthority, now = Date.now()): Promise<RecipeSync> {
+async function syncRecipe(file: string, authority: RecipeAuthority, now = Date.now()): Promise<RecipeSync> {
   const folder = recipeVersions(file)
   await mkdir(folder, { recursive: true, mode: 0o700 })
   const synced = await syncedWith(file)
@@ -1096,10 +1094,10 @@ function repositoryOf(authority: RecipeAuthority | undefined): string | undefine
 }
 
 /** A project the account keeps whose authority can't be reached now: a version saved or published here would be numbered apart from the others. */
-export class RecipeUnreachableError extends Error {}
+class RecipeUnreachableError extends Error {}
 
 /** Whether a refusal says the account doesn't keep recipes for this caller (signed out, or no cloud), not that it can't be reached. */
-export type RecipeAuthorityOf = (checkout: string) => Promise<RecipeAuthority | undefined>
+type RecipeAuthorityOf = (checkout: string) => Promise<RecipeAuthority | undefined>
 
 /**
  * The projects the account keeps the recipes of, as one host works with them: the authority for a checkout's

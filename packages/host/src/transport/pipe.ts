@@ -66,7 +66,7 @@ export function publishedHostPipe(directory: string, identity: string): string {
  * (an older start's, or none), which no client reaches; undefined for any other socket (a Unix socket, a test's own
  * pipe), whose privacy doesn't rest on it.
  */
-export function hostPipeSecret(socket: string, env: NodeJS.ProcessEnv = process.env): string | null | undefined {
+function hostPipeSecret(socket: string, env: NodeJS.ProcessEnv = process.env): string | null | undefined {
   const identity = HOST_PIPE.exec(socket)?.[1]
   if (!identity) return undefined
   const kept = readKeptPipe(pipeFile(windowsRuntimeDirectory(identity, env)), prefix(identity))
@@ -74,13 +74,13 @@ export function hostPipeSecret(socket: string, env: NodeJS.ProcessEnv = process.
 }
 
 /** How a client starts a connection to the host: `http.request`'s `createConnection`. */
-export type RuntimeConnect = NonNullable<ClientRequestArgs["createConnection"]>
+type RuntimeConnect = NonNullable<ClientRequestArgs["createConnection"]>
 
 /**
  * Where `http.request` reaches the host: a socket's path, or a connection it makes. With a connection of its own the
  * request has no agent: Node's agents (`agent: false` makes one) open sockets themselves and pass this one by.
  */
-export type RuntimeConnection = { socketPath: string } | { createConnection: RuntimeConnect; agent: undefined }
+type RuntimeConnection = { socketPath: string } | { createConnection: RuntimeConnect; agent: undefined }
 
 /**
  * What `http.request` needs to reach the host on `socket`: its path, for a Unix socket or another pipe; for a

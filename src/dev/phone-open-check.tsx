@@ -13,6 +13,7 @@ import type { LiveRequest, LiveSnapshot } from "@/lib/types"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { listedOwner, listedSummary } from "@mako/host/contracts/listed-conversations"
 import { WebClient, WebClientContext } from "@/web-client/client"
+import { RemoteAppViews } from "@/web-client/app-views"
 import LiveSession from "@/web-client/live-session"
 import { useOpenConversation } from "@/web-client/open-conversation"
 import { readingsStore } from "@/web-client/probe"
@@ -148,6 +149,8 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
     },
   }),
 })
+// The started client's app follower, as its constructor makes it.
+Object.assign(client, { appViews: new RemoteAppViews(client) })
 
 const screenStore = createStore({ open: false })
 const useScreen = createHook(screenStore)

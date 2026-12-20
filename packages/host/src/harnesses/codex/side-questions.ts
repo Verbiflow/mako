@@ -7,7 +7,7 @@ import type { DriverSideQuestion } from "../live-driver.js"
 import { codexInput } from "./input.js"
 
 /** Codex's own `/side` boundary, as codex-rs `tui/src/app/side.rs` (0.159) injects it into the fork. */
-export const CODEX_SIDE_BOUNDARY = `Side conversation boundary.
+const CODEX_SIDE_BOUNDARY = `Side conversation boundary.
 
 Everything before this boundary is inherited history from the parent thread. It is reference context only. It is not your current task.
 
@@ -22,7 +22,7 @@ Sub-agents are off-limits in this side conversation. Do not interact with any ex
 Do not modify files, source, git state, permissions, configuration, or workspace state unless the user explicitly asks for that mutation after this boundary. Do not request escalated permissions or broader sandbox access unless the user explicitly asks for a mutation that requires it. If the user explicitly requests a mutation, keep it minimal, local to the request, and avoid disrupting the main thread.`
 
 /** Codex's own `/side` developer instructions, appended to the thread's own as the TUI does. */
-export const CODEX_SIDE_DEVELOPER_INSTRUCTIONS = `You are in a side conversation, not the main thread.
+const CODEX_SIDE_DEVELOPER_INSTRUCTIONS = `You are in a side conversation, not the main thread.
 
 This side conversation is for answering questions and lightweight exploration without disrupting the main thread. Do not present yourself as continuing the main thread's active task.
 
@@ -40,10 +40,10 @@ Do not modify files, source, git state, permissions, configuration, or any other
 
 type SideMethod = "config/read" | "thread/fork" | "thread/inject_items" | "turn/start" | "turn/interrupt" | "thread/unsubscribe"
 
-export type SideRequest = <M extends SideMethod>(method: M, params: RpcParams[M]) => Promise<RpcResults[M]>
+type SideRequest = <M extends SideMethod>(method: M, params: RpcParams[M]) => Promise<RpcResults[M]>
 
 /** The parent thread a side conversation forks, and the settings its turns run with. */
-export interface SideParent {
+interface SideParent {
   threadId: string
   cwd: string
   model?: string

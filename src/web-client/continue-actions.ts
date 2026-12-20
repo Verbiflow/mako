@@ -18,7 +18,7 @@ import type { WebSession, WebThread } from "./threads"
  */
 
 /** Whether a Session's Thread may continue in the cloud now, by every device's one rule, and why not in words. */
-export type ContinueChoice = { offer: true; mac: MoveMac } | { offer: false; why: ContinueRefusal; text: string }
+type ContinueChoice = { offer: true; mac: MoveMac } | { offer: false; why: ContinueRefusal; text: string }
 
 /**
  * The offer as the list says it: the Session's row and its Thread's, the quiet Macs and which of them take a continue
@@ -49,7 +49,7 @@ export async function askContinueOffer(client: WebClient, session: string): Prom
 export const webContinues = new ContinueRecorder()
 
 /** The account's continue routes as this browser asks them: the press shown busy, a refusal read as its answer. */
-export function gatewayContinueAsk(gateway: Pick<Gateway, "rest">): ContinueAsk {
+function gatewayContinueAsk(gateway: Pick<Gateway, "rest">): ContinueAsk {
   return async ({ method, path, correlationId, first }) => {
     try {
       const answer = gateway.rest(method, path, method === "POST" ? {} : undefined, { correlationId })

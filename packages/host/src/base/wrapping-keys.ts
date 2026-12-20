@@ -51,7 +51,7 @@ export function keyHolder(executable = process.execPath): string {
   return createHash("sha256").update("mako-key-holder\0").update(executable).digest("base64url").slice(0, 22)
 }
 
-export interface KeychainWrappingKeysInput {
+interface KeychainWrappingKeysInput {
   /** `HostEnvironment.appName`, or the desktop's `app.getName()`: the same name, so each finds the other's item. */
   appName: string
   /** The keychain as this process (`processKeychain`, `persistent`), so the item it makes is its own. */

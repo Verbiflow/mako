@@ -120,7 +120,7 @@ export function localPlaceUpdate({ state, current, source }: LocalPlaceAnswer): 
 }
 
 /** This host's Mako, as it says it to another device (`PlaceVersion`): its version, its build where it has one. */
-export interface PlaceSelf {
+interface PlaceSelf {
   version: string
   build?: string | undefined
   revision?: string | null | undefined
@@ -132,7 +132,7 @@ function said(version: string | undefined): { version?: string } {
 }
 
 /** A call to another of the person's devices' host, by the device's ID, over the account's link (`placeLink`). */
-export type PlaceUpdateCall = (device: string, channel: string, args: JsonValue[]) => Promise<JsonValue | undefined>
+type PlaceUpdateCall = (device: string, channel: string, args: JsonValue[]) => Promise<JsonValue | undefined>
 
 /**
  * `mako:place-update` and `mako:place-version` on this device, and `mako:device-update`, a window's: another device's

@@ -26,7 +26,7 @@ export const CLAUDE_TRANSCRIPT_NOTIFICATIONS = "(transcript notifications)"
  */
 
 /** The session the decoder reads; the driver's live state is one. */
-export interface ClaudeDecoderView {
+interface ClaudeDecoderView {
   readonly state: Pick<LiveSessionState, "currentMode" | "usage" | "settings" | "commands" | "backgroundTasks">
   /** Set when this process resumes a session; `totals` are its last totals Mako kept, when it has them. */
   readonly restores?: { totals?: NativeTotals }

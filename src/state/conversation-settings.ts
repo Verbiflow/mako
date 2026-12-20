@@ -1,14 +1,13 @@
 import type { ConversationSettings } from "@mako/host/contracts/turn-continuation"
 import { getMako, hasBridge } from "@/lib/bridge"
-import { createHook, createStore } from "@/state/store"
+import { createStore } from "@/state/store"
 
 /**
  * The person's conversation settings the host keeps, because the host acts on
  * them with no window open (`LiveRestarts`): whether Mako continues the turns
  * its own quit, restart or update cut short. Null until read.
  */
-export const conversationSettingsStore = createStore<{ settings: ConversationSettings | null }>({ settings: null })
-export const useConversationSettings = createHook(conversationSettingsStore)
+const conversationSettingsStore = createStore<{ settings: ConversationSettings | null }>({ settings: null })
 
 export const conversationSettings = {
   async load(): Promise<void> {

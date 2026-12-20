@@ -13,6 +13,7 @@ import { levelDbEntries, levelDbFolder, snappyDecompress } from "./leveldb-text.
 import { openReadOnly } from "./read-only-sqlite.js"
 import { JsonValueSchema, jsonStoreAccess, unknownFields, type JsonValue } from "./store-format.js"
 import { sendToChild } from "./child-input.js"
+import { quoted } from "./record-rows.js"
 
 /**
  * Attachment files Mako keeps, given back once nothing can name them. Three
@@ -89,7 +90,7 @@ const OVERLAP = 512
 /** The longest name head read after a tail. */
 const HEAD_CHARS = 120
 
-export type FolderKind = "archive" | "live" | "staged"
+type FolderKind = "archive" | "live" | "staged"
 const KINDS: readonly FolderKind[] = ["archive", "live", "staged"]
 
 /** A readable store of a browser a desk may have run in; `chromium` is a LevelDB folder of which only loopback origins are read. */
@@ -117,7 +118,7 @@ export interface AttachmentReaders {
   unreadable: { path: string; why: string }[]
 }
 
-export interface AttachmentSweepOptions {
+interface AttachmentSweepOptions {
   /** The archive's folder; its attachments are `assets/` in it. */
   archive: string
   /** The folder every build of this user shares (`~/.mako`); the archive's parent by default. */
@@ -145,7 +146,7 @@ export interface AttachmentSweepControl {
   yieldToPerson(): Promise<void>
 }
 
-export interface AttachmentSweepPassOptions {
+interface AttachmentSweepPassOptions {
   /** Move, restore and delete; without it the pass only reports what it would do. */
   sweep: boolean
   /** Tests stop the process here: after a file moved into the trash, before the pass goes on. */
@@ -160,7 +161,7 @@ export interface FilesAndBytes {
 }
 
 /** One folder's standing after a pass. */
-export interface FolderReport {
+interface FolderReport {
   kind: FolderKind
   path: string
   files: number
@@ -326,7 +327,7 @@ export function namesIn(bytes: Uint8Array, tails: readonly Tail[], into: Set<str
 }
 
 /** The names `text` holds, found as `namesIn` finds them; a head is copied out, never kept as a slice of a large string. */
-export function namesInText(text: string, tails: readonly Tail[], into: Set<string>): void {
+function namesInText(text: string, tails: readonly Tail[], into: Set<string>): void {
   for (const anchor of anchorsOf(tails)) {
     if (anchor.width !== 1) continue
     const word = anchor.tails[0]!.word
@@ -774,8 +775,8 @@ export const NamesJobSchema = z.lazy(() => z.object({
   shared: z.string(),
   parts: PartsSchema,
 }))
-export type NamesJob = z.infer<typeof NamesJobSchema>
-export const NamesReplySchema = z.lazy(() => z.discriminatedUnion("ok", [
+type NamesJob = z.infer<typeof NamesJobSchema>
+const NamesReplySchema = z.lazy(() => z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true), found: z.array(z.string()), parts: PartsSchema.optional(), peakRss: z.number().optional(), rss: z.number().optional() }),
   z.object({ ok: z.literal(false), error: z.string() }),
 ]))
@@ -1148,10 +1149,6 @@ async function stampOf(path: string, kind: SourceKind): Promise<string | null> {
   const own = await part(path)
   if (own === null) return null
   return kind === "text" ? own : `${own}|${(await part(`${path}-wal`)) ?? "-"}`
-}
-
-function quoted(name: string): string {
-  return `"${name.replaceAll('"', '""')}"`
 }
 
 function zero(): FilesAndBytes {

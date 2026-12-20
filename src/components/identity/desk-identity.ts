@@ -9,7 +9,7 @@ export type SignInMethod = NonNullable<CloudPerson["signedInWith"]>
  * need both IDs; `connected` is a login with nothing to compare it with,
  * because the account has no GitHub user or hasn't said yet.
  */
-export type AccountGitHub =
+type AccountGitHub =
   | { kind: "same" | "connected" | "other"; login: string }
   | { kind: "missing"; installed: boolean }
   | { kind: "checking" }

@@ -10,7 +10,7 @@ import { AFTER_ACT, type HarnessActInput, type HarnessActResult } from "../contr
 import type { AgentAskGate } from "./agent-ask-gate.js"
 import { OnceByKey } from "./once-by-key.js"
 
-export interface HarnessToolDeps {
+interface HarnessToolDeps {
   /** The conversation a Session's agent runs in here. */
   conversationOf(session: string): string | undefined
   tier(conversationId: string): AccessTier | undefined

@@ -133,10 +133,16 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
   or they reset it), and no React state moves it. Every gated animation (the
   marks, spinners, the Shiver bar) moves in steps, 30 a second, on one grid
   (`motion-steps.ts`, loaded with the first to move): the compositor draws
-  nothing for a frame where nothing changed, and a shimmer's sweep
-  moves on every other step, so a working Apex on
+  nothing for a frame where nothing changed, so a working Apex on
   screen costs the GPU process 6–7% of a core where it cost 15% at the
-  display's 120 Hz (`npm run audit:desk -- --phases motion`). Keep each loop
+  display's 120 Hz (`npm run audit:desk -- --phases motion`). A `Shimmer`
+  label's bright crest is a copy of its words under a mask, both sliding on
+  the compositor (`.shimmer-crest`): the words never repaint, where a sweep
+  set from script repainted each label's row 15 times a second (the working
+  Apex painted 51 times a second, now 7). A moving mark holds a layer of its
+  own (`will-change: transform`), so what paints after it isn't promoted for
+  overlapping its animation: renderer tiles 153 → 115 MB on the working Apex
+  (`npm run audit:desk -- --phases layers`). Keep each loop
   a whole number of thirtieths of a second long. `npm run bench:live-marks`
   holds 500 moving marks, and the desk at 500 more Apexes watched in one load
   with its marks stopped and then moving, to no React commit, no layout and

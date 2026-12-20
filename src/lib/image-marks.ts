@@ -87,7 +87,7 @@ export type MarkContext = Pick<
 }
 
 /** A label's weight (the window's semibold) and the family it's set in, which the editor reads off the window. */
-export function labelFont(size: number, family: string): string {
+function labelFont(size: number, family: string): string {
   return `640 ${size}px ${family}`
 }
 

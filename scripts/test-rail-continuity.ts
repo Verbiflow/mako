@@ -3,7 +3,7 @@ import type { PreferenceName, PreferenceValue, PreferenceValues } from "@mako/ho
 
 const writes: Array<[PreferenceName, PreferenceValue<PreferenceName>]> = []
 const legacy = {
-  railGrouping: "recent", railScope: "workspace", railScopeMigrated: true, railOrganiseMigrated: true,
+  railGrouping: "recent", railScope: "workspace", railOrganiseMigrated: true,
   railDensity: "compact", railSortBy: "name", agentHarnessFilter: ["claude"], railNav: { inbox: false },
   hiddenProjects: ["/old"], pinnedProjects: ["/old"], pinnedThreads: ["/old/session"],
 }

@@ -45,7 +45,7 @@ export class WorktreeThreadState {
         const homes = roots.map(root => join(root, "conversations")).filter(root => existsSync(join(root, `${id}.sqlite`)))
         // Multiple unowned copies are not a license to choose whichever one looks finished.
         if (homes.length !== 1) return undefined
-        const state = this.deps.journal ? this.deps.journal(join(homes[0]!, `${id}.sqlite`)) : storedRetirementState(homes[0]!, id)
+        const state = this.deps.journal ? this.deps.journal(join(homes[0], `${id}.sqlite`)) : storedRetirementState(homes[0], id)
         if (!state?.finished) return undefined
         ends.push(state.at)
       }

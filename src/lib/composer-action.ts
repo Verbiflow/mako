@@ -44,7 +44,7 @@ export function composerActionKind({
   return steer ? "steer" : "queue"
 }
 
-export type ComposerEnterAction = "queue" | "steer"
+type ComposerEnterAction = "queue" | "steer"
 
 /**
  * What Enter does while a turn runs. Steering needs a running turn the

@@ -58,8 +58,3 @@ export function remindAtReset(conversationKey: string, at: number): void {
   }
   wait()
 }
-
-/** Whether a reminder for this reset is set, for the menu's checkmark. */
-export function remindsAt(conversationKey: string, at: number): boolean {
-  return reminders.has(`${conversationKey}:${at}`)
-}

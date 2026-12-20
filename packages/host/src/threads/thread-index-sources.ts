@@ -10,7 +10,7 @@ import { journalExcerpt, type JournalExcerpt } from "./thread-index-text.js"
  * Thread's name, creation, Fin parent and which journals and native files are its, and each journal for its excerpt.
  * Both are opened read-only (`openReadOnly`), so the index never takes a lock their writers wait on.
  */
-export interface LocalThreads {
+interface LocalThreads {
   patches: ThreadIndexPatch[]
   /** Each journal's Thread, by conversation ID. */
   journals: Map<string, string>

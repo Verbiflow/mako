@@ -16,8 +16,8 @@ import { z } from "zod"
  */
 
 /** A colour as a theme names it: hex, or oklch with lightness 0–1 (or a percentage), chroma and hue in degrees. */
-export const ThemeColorSchema = z.lazy(() => z.string().trim().toLowerCase().regex(/^(?:#[0-9a-f]{3}|#[0-9a-f]{6}|oklch\(\s*(?:0|1|0?\.\d+|1\.0+|\d{1,2}(?:\.\d+)?%|100%)\s+(?:0|0?\.\d+)\s+(?:\d{1,3}(?:\.\d+)?)\s*\))$/, "a colour is #rrggbb, #rgb or oklch(L C H)"))
-export type ThemeColor = string
+const ThemeColorSchema = z.lazy(() => z.string().trim().toLowerCase().regex(/^(?:#[0-9a-f]{3}|#[0-9a-f]{6}|oklch\(\s*(?:0|1|0?\.\d+|1\.0+|\d{1,2}(?:\.\d+)?%|100%)\s+(?:0|0?\.\d+)\s+(?:\d{1,3}(?:\.\d+)?)\s*\))$/, "a colour is #rrggbb, #rgb or oklch(L C H)"))
+type ThemeColor = string
 
 /**
  * One mode's tokens. `background` is the window's chrome (`--shell`), `surface` a pane (`--surface`), `text` the ink
@@ -36,7 +36,7 @@ export const ThemeModeSchema = z.lazy(() => z.object({
   accent: ThemeColorSchema,
   border: ThemeColorSchema.optional(),
 }).strict())
-export type ThemeMode = z.infer<typeof ThemeModeSchema>
+type ThemeMode = z.infer<typeof ThemeModeSchema>
 
 /** A theme's name: a few words, as the person or an agent called it. */
 export const ThemeNameSchema = z.lazy(() => z.string().trim().min(1).max(40).regex(/^[\p{L}\p{N}][\p{L}\p{N} '’-]*$/u, "a theme's name is letters, digits, spaces, hyphens and apostrophes"))
@@ -59,7 +59,7 @@ export const PaletteSeedsSchema = z.lazy(() => z.object({
   accentHue: z.number().min(0).max(360),
   accentChroma: z.number().min(0).max(0.16),
 }).strict())
-export type PaletteSeeds = z.infer<typeof PaletteSeedsSchema>
+type PaletteSeeds = z.infer<typeof PaletteSeedsSchema>
 
 const chroma = (value: number) => Math.round(value * 10_000) / 10_000
 const color = (lightness: number, c: number, hue: number) => `oklch(${lightness} ${chroma(c)} ${Math.round(hue * 10) / 10 % 360})`
@@ -100,7 +100,7 @@ export const BACKGROUNDS = [
   { id: "swell", name: "Swell", moves: false },
 ] as const
 export type BackgroundId = (typeof BACKGROUNDS)[number]["id"]
-export const DEFAULT_BACKGROUND: BackgroundId = "engraving"
+const DEFAULT_BACKGROUND: BackgroundId = "engraving"
 const BackgroundSchema = z.lazy(() => z.enum(["engraving", "moonlit", "tide", "still", "aurora", "swell"] satisfies BackgroundId[]))
 
 /** The background `appearance` names, today's engraving for none or one this build doesn't know. */
@@ -165,12 +165,11 @@ const ChoiceSchema = z.lazy(() => z.object(choiceFields()).strict())
  * Who changed the look last when it wasn't the person: the Thread whose agent did, and what was in effect before, which
  * Undo puts back. The person's own choice carries none.
  */
-export const AppearanceBySchema = z.lazy(() => z.object({
+const AppearanceBySchema = z.lazy(() => z.object({
   thread: z.string().min(1).max(256),
   title: z.string().max(120),
   previous: ChoiceSchema.nullable(),
 }).strict())
-export type AppearanceBy = z.infer<typeof AppearanceBySchema>
 
 /**
  * The `appearance` preference: the palette in effect, by name, with its tokens when it isn't a built-in one, and the
@@ -244,7 +243,7 @@ export function appearanceName(appearance: Appearance | undefined): string {
 type Lab = readonly [number, number, number]
 
 /** A colour the schema took, in OKLab. */
-export function toOklab(color: ThemeColor): Lab {
+function toOklab(color: ThemeColor): Lab {
   const value = color.trim().toLowerCase()
   if (value.startsWith("#")) {
     const hex = value.length === 4 ? value.slice(1).split("").map((digit) => digit + digit).join("") : value.slice(1)
@@ -269,7 +268,7 @@ function linearToOklab(r: number, g: number, b: number): Lab {
 }
 
 /** Relative luminance (WCAG), the colour clipped into sRGB as a display shows it. */
-export function luminance([L, a, b]: Lab): number {
+function luminance([L, a, b]: Lab): number {
   const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
   const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
   const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3
@@ -306,7 +305,7 @@ function resolved(mode: ThemeMode) {
 }
 
 /** WCAG AA: 4.5 for text, 3 for an accent that marks a control and for the faint ink of hints. */
-export const CONTRAST = { text: 4.5, muted: 4.5, faint: 3, accent: 3 } as const
+const CONTRAST = { text: 4.5, muted: 4.5, faint: 3, accent: 3 } as const
 
 /**
  * Why a theme can't be worn, in a sentence each, or none: each mode's text must read on its background, surface,

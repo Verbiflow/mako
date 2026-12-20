@@ -10,9 +10,9 @@ import type { McpListServer } from "./mcp-skills-integrations.js"
  */
 
 /** A server's name on Mako's list: what every harness's config can hold, and a segment of a secret's name. */
-export const MCP_SERVER_NAME = /^[a-z0-9][a-z0-9_.-]{0,63}$/
+const MCP_SERVER_NAME = /^[a-z0-9][a-z0-9_.-]{0,63}$/
 /** A secret's name: an environment variable's or a header's. */
-export const MCP_SECRET_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+const MCP_SECRET_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 const RESERVED = new Set([MAKO_THREAD_SERVER, MAKO_COMPUTER_SERVER, MAKO_EXTERNAL_SERVER])
 
 export const McpServerNameSchema = z.string().regex(MCP_SERVER_NAME, "A name is lowercase letters, digits, `_`, `.` and `-`, up to 64").refine((name) => !RESERVED.has(name), "That name is Mako's own")
@@ -45,7 +45,7 @@ export const McpProposalSchema = z.lazy(() => z.object({
 export type McpProposal = z.infer<typeof McpProposalSchema>
 
 /** The rule layers an agent may propose a change to: the project's (`folder`) and the person's two. */
-export const PROPOSED_LAYERS = ["folder", "you-folder", "you"] as const
+const PROPOSED_LAYERS = ["folder", "you-folder", "you"] as const
 export type ProposedLayer = (typeof PROPOSED_LAYERS)[number]
 
 /** An agent's change to one of the rule layers (`rule-layers.json`): the layer's words before and after. */
@@ -61,7 +61,7 @@ export const RuleProposalSchema = z.lazy(() => z.object({
 export type RuleProposal = z.infer<typeof RuleProposalSchema>
 
 /** A hook as an agent asks for it: what fires it and the command it runs. */
-export const HookDraftSchema = z.lazy(() => z.object({
+const HookDraftSchema = z.lazy(() => z.object({
   kind: z.literal("hook"),
   event: z.string().min(1).max(80),
   matcher: z.string().max(400).optional(),

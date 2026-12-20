@@ -24,7 +24,7 @@ interface BlockSlot {
 }
 
 /** An image or document block, in a prompt, a reply or a tool's result. */
-export interface ClaudeAttachmentBlock {
+interface ClaudeAttachmentBlock {
   type: "image" | "document"
   title?: string | null
   source: { type: string; media_type?: string; data?: string; url?: string; text?: string }

@@ -337,7 +337,7 @@ export function createBrowserToolsServer(
   return server
 }
 
-export async function startBrowserToolsServer(): Promise<void> {
+async function startBrowserToolsServer(): Promise<void> {
   const server = createBrowserToolsServer()
   const close = () => {
     void server.close().catch(reportStartupFailure)

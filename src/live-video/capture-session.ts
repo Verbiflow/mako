@@ -139,7 +139,7 @@ export class CaptureSession implements Session {
 }
 
 /** At most `box`, at least 2×2: a floor below the ceiling keeps the source's own size and shape (see `captureTrack`). */
-export function captureLimits(box: Box): MediaTrackConstraints {
+function captureLimits(box: Box): MediaTrackConstraints {
   return {
     width: { min: 2, max: Math.min(box?.width ?? CONTROL_VIDEO_SIZE_LIMIT, CONTROL_VIDEO_SIZE_LIMIT) },
     height: { min: 2, max: Math.min(box?.height ?? CONTROL_VIDEO_SIZE_LIMIT, CONTROL_VIDEO_SIZE_LIMIT) },

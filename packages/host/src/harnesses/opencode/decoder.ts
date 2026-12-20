@@ -18,7 +18,7 @@ import { openCodeIgnores } from "./notices.js"
 import { OPENCODE_REQUESTS, openCodeRequest, openCodeRequestSession, type OpenCodeRequest } from "./requests.js"
 
 /** OpenCode's own error on a failed execution or compaction. */
-export interface OpenCodeError { type: string; message: string; failureEvidence: ProviderFailureEvidence }
+interface OpenCodeError { type: string; message: string; failureEvidence: ProviderFailureEvidence }
 
 /** A notice OpenCode enqueued for itself, which may start a turn of its own. */
 export interface OpenCodeNotice {
@@ -102,7 +102,7 @@ const CATALOG_LISTS = {
 } as const satisfies Record<string, Extract<OpenCodeEffect, { type: "catalog" }>["changed"]>
 
 /** What the decoder reads from the live session. */
-export interface OpenCodeDecoderView {
+interface OpenCodeDecoderView {
   readonly launchAccess: AccessTier
   /** The selected model's context window, once the catalog names it. */
   contextSize(): number | undefined

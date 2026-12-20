@@ -41,7 +41,7 @@ const FileSchema = z.lazy(() => z.object({
 }))
 type UserFile = z.infer<typeof FileSchema>
 
-export interface UserAutomationsOptions {
+interface UserAutomationsOptions {
   /** The person's timezone now: a shipped schedule is read in it. */
   timezone(): string
   defaults?: readonly ShippedDefault[]

@@ -48,7 +48,7 @@ export interface VideoHelperOptions {
   content?: "screen" | "camera"
 }
 
-export interface VideoHelperEvents {
+interface VideoHelperEvents {
   unit(packet: ControlVideoPacket): void
   ended(reason: string): void
 }

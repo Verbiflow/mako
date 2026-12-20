@@ -52,7 +52,7 @@ const RESULT_READS = 20
 /** The most of a result read: a search's answer and its sources, a workflow's logs. */
 const RESULT_BYTES = 64 * 1024
 
-export interface AgyRetry {
+interface AgyRetry {
   attempt: number
   /** Gemini's status and words, or agy's own when it isn't an API error. */
   reason: string
@@ -78,7 +78,7 @@ export function agyRetry(line: string): AgyRetry | undefined {
 /** `watches`: a timer showing the task it waits on, whose file is another call's. */
 interface RunningCall { id: string; startedAt: number; task?: string; watches?: true }
 
-export interface AgyLiveFilesInput {
+interface AgyLiveFilesInput {
   nativeId: string
   env: NodeJS.ProcessEnv
   /** Host epoch ms the launch started: a log or task file older than it is another launch's. */

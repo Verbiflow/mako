@@ -35,7 +35,7 @@ export interface ReadOnlyOpenOptions {
   timeout?: number
 }
 
-export interface OpenedReadOnly {
+interface OpenedReadOnly {
   database: DatabaseSync
   access: ReadOnlyAccess
   /** `readOnlyVersion` when it opened; a different one means a snapshot is stale. */
@@ -141,6 +141,15 @@ export class NativeStores {
     if (this.strict) return openReadOnly(path, options).database
     const { DatabaseSync } = process.getBuiltinModule("node:sqlite")
     return new DatabaseSync(path, options.timeout === undefined ? { readOnly: true } : { readOnly: true, timeout: options.timeout })
+  }
+
+  /** `open`, or null when the database can't be opened (missing, locked past the timeout, not SQLite). */
+  openIfReadable(path: string, options: ReadOnlyOpenOptions = {}): DatabaseSync | null {
+    try {
+      return this.open(path, options)
+    } catch {
+      return null
+    }
   }
 
   /** Throws `ReadOnlyStoreError` for `store` when strict. */

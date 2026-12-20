@@ -40,7 +40,7 @@ export interface Machine {
   thumbnail(path: string, size: number): Promise<Buffer | null>
 }
 
-export interface AbsentMachine {
+interface AbsentMachine {
   readonly kind: "absent"
   readonly reason: string
 }
@@ -55,7 +55,7 @@ export interface CommandResult {
   stdout: string
 }
 
-export interface CommandOptions {
+interface CommandOptions {
   input?: string
   /** How long the command may take; the default suits commands that return at once. */
   timeoutMs?: number
@@ -68,7 +68,7 @@ export interface CommandOptions {
 export type RunCommand = (command: string, args: string[], options?: CommandOptions) => Promise<CommandResult>
 
 /** Whether an executable of this name is on the machine's `PATH`. */
-export type FindCommand = (command: string) => Promise<boolean>
+type FindCommand = (command: string) => Promise<boolean>
 
 const runCommand: RunCommand = (command, args, options = {}) =>
   new Promise((resolve, reject) => {
@@ -156,11 +156,11 @@ function gvariantString(value: string): string {
   return `'${value.replace(/[\\']/g, (character) => `\\${character}`)}'`
 }
 
-export function hasGraphicalSession(env: NodeJS.ProcessEnv): boolean {
+function hasGraphicalSession(env: NodeJS.ProcessEnv): boolean {
   return [env.DISPLAY, env.WAYLAND_DISPLAY].some((value) => value !== undefined && value.trim().length > 0)
 }
 
-export interface LinuxMachineInput {
+interface LinuxMachineInput {
   env: NodeJS.ProcessEnv
   run?: RunCommand
   find?: FindCommand
@@ -242,7 +242,7 @@ export function absentMachine(reason: string): AbsentMachine {
   return { kind: "absent", reason }
 }
 
-export interface MachineProbe {
+interface MachineProbe {
   platform: NodeJS.Platform
   env: NodeJS.ProcessEnv
   run?: RunCommand

@@ -11,13 +11,6 @@ export const RECONNECT_QUIET_MS = 10_000
 /** Lost this long, trying again hasn't brought it back: a restart (the phone's reload) instead. */
 export const RESTART_AFTER_MS = 60_000
 
-/** The stage of a loss `lostFor` milliseconds old. */
-export function reconnectStageAt(lostFor: number): ReconnectStage {
-  if (lostFor >= RESTART_AFTER_MS) return "restart"
-  if (lostFor >= RECONNECT_QUIET_MS) return "long"
-  return "quiet"
-}
-
 export function reconnectStageRank(stage: ReconnectStage): number {
   return stage === "quiet" ? 0 : stage === "long" ? 1 : 2
 }

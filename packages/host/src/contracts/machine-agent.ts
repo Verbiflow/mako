@@ -205,7 +205,6 @@ export const AgentMessageSchema = z.lazy(() => z.discriminatedUnion("type", [
 ]))
 export type AgentMessage = z.infer<typeof AgentMessageSchema>
 
-/** The machine runtime as the host sees it, for the agent's state page and the host's log. */
 /**
  * What a snapshot's builder ran of the recipe's setup (protocol 13): where the recipe came from, its version when the
  * account keeps it, each step's end and the end of the output. The builder holds no secret, so the log holds none.
@@ -222,6 +221,7 @@ export type PreparedSetup = {
 /** The recipe's refresh as the machine last ran it: when, why, how it ended; its output stays on the machine. */
 export type MachineRefresh = { at: string; why: string; ok: boolean; ms: number; failed?: string }
 
+/** The machine runtime as the host sees it, for the agent's state page and the host's log. */
 export type MachineRuntimeState = {
   /** `none` before the agent's first link, `silent` after an unlink. */
   link: "none" | "connecting" | "connected" | "offline" | "silent"

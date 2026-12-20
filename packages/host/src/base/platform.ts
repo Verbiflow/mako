@@ -9,7 +9,7 @@ import type { ProcessPlatform } from "../contracts/platform.js"
  * a test can see every such place and `check-host-platform.mjs` keeps the
  * list of files that read `process.platform` themselves from growing.
  */
-export type HostPlatform = "darwin" | "linux" | "win32" | "other"
+type HostPlatform = "darwin" | "linux" | "win32" | "other"
 
 export function hostPlatform(): HostPlatform {
   const platform = process.platform

@@ -21,7 +21,7 @@ import { EASE_OUT, EASE_SWIFT, motionMs, reducedMotion } from "@/lib/motion"
  * clock, linear in how much of the sidebar is out, so reading the sidebar's own translation says where the rest are.
  */
 
-export type SlideSide = "left" | "right"
+type SlideSide = "left" | "right"
 type Anchor = "start" | "center" | "end"
 
 interface Running {
@@ -40,7 +40,7 @@ function shownNow(panel: HTMLElement, distance: number): number | undefined {
 }
 
 /** Stops a sidebar's slide where it is and puts back what it borrowed (the pane's shadow). */
-export function stopSlide(panel: HTMLElement): void {
+function stopSlide(panel: HTMLElement): void {
   const slide = running.get(panel)
   if (!slide) return
   running.delete(panel)
@@ -82,7 +82,7 @@ const shift = (x: number): Keyframe => ({ transform: x ? `translate3d(${x}px, 0,
  * Slides `panel` in (`opening`) or out beside `pane`, which is already laid out for the end of it. Resolves `true`
  * once it rests, `false` if another slide caught it first.
  */
-export function slideSide({
+function slideSide({
   side,
   opening,
   panel,
@@ -177,7 +177,7 @@ function conceal(panel: HTMLElement, hidden: boolean): void {
 }
 
 /** Where a sliding sidebar is: in the tree (`present`), and laid over its pane on its way out (`leaving`). */
-export interface SidePresence {
+interface SidePresence {
   present: boolean
   leaving: boolean
 }

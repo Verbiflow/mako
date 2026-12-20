@@ -1,5 +1,6 @@
 import { CopyManifestSchema, MemoryCopyStore, type CopyManifest, type CopyStore } from "@mako/sessions/copy-reader"
 import { z } from "zod"
+import { asked, databaseOpener, done } from "./indexed-db"
 
 /** Where this browser keeps the copies it read (`CopyStore`): a few Sessions' chunks, for opening them again offline. */
 const STORED = { name: "mako-copies", version: 1, manifests: "manifests", chunks: "chunks" } as const
@@ -13,23 +14,10 @@ const KeptManifestSchema = z.object({ key: z.string(), manifest: CopyManifestSch
  */
 export class IndexedCopyStore implements CopyStore {
   readonly #memory = new MemoryCopyStore()
-  #db: Promise<IDBDatabase | null> | undefined
-
-  #open(): Promise<IDBDatabase | null> {
-    this.#db ??= new Promise((resolve) => {
-      if (!("indexedDB" in globalThis)) return resolve(null)
-      const request = indexedDB.open(STORED.name, STORED.version)
-      request.onupgradeneeded = () => {
-        const db = request.result
-        if (!db.objectStoreNames.contains(STORED.manifests)) db.createObjectStore(STORED.manifests, { keyPath: "key" })
-        if (!db.objectStoreNames.contains(STORED.chunks)) db.createObjectStore(STORED.chunks)
-      }
-      request.onsuccess = () => resolve(request.result)
-      request.onerror = () => resolve(null)
-      request.onblocked = () => resolve(null)
-    })
-    return this.#db
-  }
+  readonly #open = databaseOpener(STORED.name, STORED.version, (db) => {
+    if (!db.objectStoreNames.contains(STORED.manifests)) db.createObjectStore(STORED.manifests, { keyPath: "key" })
+    if (!db.objectStoreNames.contains(STORED.chunks)) db.createObjectStore(STORED.chunks)
+  })
 
   async manifest(key: string): Promise<CopyManifest | undefined> {
     const db = await this.#open()
@@ -88,19 +76,4 @@ export class IndexedCopyStore implements CopyStore {
     for (const hash of chunks) write.objectStore(STORED.chunks).delete(hash)
     await done(write)
   }
-}
-
-function asked<Result>(request: IDBRequest<Result>): Promise<Result> {
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error ?? new Error("IndexedDB refused a read"))
-  })
-}
-
-function done(transaction: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    transaction.oncomplete = () => resolve()
-    transaction.onerror = () => reject(transaction.error ?? new Error("IndexedDB refused a write"))
-    transaction.onabort = () => reject(transaction.error ?? new Error("IndexedDB dropped a write"))
-  })
 }

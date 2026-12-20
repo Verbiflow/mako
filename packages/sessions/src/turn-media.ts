@@ -61,7 +61,7 @@ export function mediaKind(path: string): MediaKind | undefined {
 }
 
 /** The kind of media a MIME type names. */
-export function mediaKindOfType(mimeType: string): MediaKind | undefined {
+function mediaKindOfType(mimeType: string): MediaKind | undefined {
   const type = mimeType.toLowerCase().split(";", 1)[0]!.trim()
   if (type.startsWith("image/")) return "image"
   if (type.startsWith("video/")) return "video"
@@ -97,7 +97,7 @@ export type MediaReport = z.infer<typeof MediaReportSchema>
  */
 const MediaMetaSchema = z.lazy(() => z.object({ [MEDIA_META]: MediaReportSchema }).optional().catch(undefined))
 /** A result's `_meta` as its decoder kept it: any JSON. */
-export type ResultMeta = z.infer<ReturnType<typeof z.json>> | undefined
+type ResultMeta = z.infer<ReturnType<typeof z.json>> | undefined
 
 /**
  * The media a tool result's `_meta` states, as the call's detail. Every
@@ -117,7 +117,7 @@ export function mediaDetails(meta: ResultMeta): ToolDetail[] {
 }
 
 /** How the turn's records say a file came about, strongest first. */
-export type MediaEvidence = "shown" | "attached" | "produced" | "wrote" | "named"
+type MediaEvidence = "shown" | "attached" | "produced" | "wrote" | "named"
 
 const STRENGTH = { shown: 0, attached: 1, produced: 2, wrote: 3, named: 4 } satisfies Record<MediaEvidence, number>
 
@@ -150,7 +150,7 @@ export interface MediaCandidate {
 }
 
 /** The parts of a tool call this reads: a tool entry, or a transcript row drawn from one. */
-export type MediaCall = Pick<EntryOf<"tool">, "id" | "status" | "input" | "details" | "attachments" | "effects" | "at" | "endedAt">
+type MediaCall = Pick<EntryOf<"tool">, "id" | "status" | "input" | "details" | "attachments" | "effects" | "at" | "endedAt">
 
 const ShowInput = z.lazy(() => z.object({
   files: z.array(z.object({ path: AbsolutePath, caption: z.string().trim().min(1).max(500).optional().catch(undefined) })).min(1).max(64),
@@ -159,7 +159,7 @@ const ShowInput = z.lazy(() => z.object({
 }))
 
 /** Whether `identity` is Mako's `show`, however the harness named or wrapped it. */
-export function isShowCall(identity: ToolIdentity | undefined): boolean {
+function isShowCall(identity: ToolIdentity | undefined): boolean {
   return identity?.server === "mako" && identity.tool === "show"
 }
 
@@ -261,7 +261,7 @@ export function callMedia(call: MediaCall, identity?: ToolIdentity): MediaCandid
 }
 
 /** What `callMedia` reads of a call, without its bulk (`mediaFacts`). */
-export type MediaFacts = Pick<MediaCall, "effects" | "details" | "attachments"> & { attachmentsOmitted?: number }
+type MediaFacts = Pick<MediaCall, "effects" | "details" | "attachments"> & { attachmentsOmitted?: number }
 
 /**
  * The parts of a call `callMedia` reads, for a preview of a call too large

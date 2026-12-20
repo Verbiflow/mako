@@ -13,7 +13,7 @@ import { finsAsChildren, rollup } from "./children.js"
  */
 
 /** How a list shows a Session's state, as a session's status: `waiting` is a turn at work, with what it waits on said beside. */
-export const LISTED_STATUS = { working: "running", waiting: "running", idle: "ready", failed: "failed", moving: "starting" } as const satisfies Record<ListedState, LiveSummary["session"]["status"]>
+const LISTED_STATUS = { working: "running", waiting: "running", idle: "ready", failed: "failed", moving: "starting" } as const satisfies Record<ListedState, LiveSummary["session"]["status"]>
 /**
  * The same, for a row of a quiet device (`QuietDevice`): nothing there runs or answers for anyone else, so nothing is
  * shown at work or waiting on the person; a message to it waits in the account until the device is back.

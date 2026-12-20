@@ -47,9 +47,9 @@ import {
   resolveExecutable,
 } from "../base/executable.js"
 
-export type FreshOptions = NativeRunOptions
+type FreshOptions = NativeRunOptions
 
-export interface NativeRunResult {
+interface NativeRunResult {
   state: ThreadRunState
   text: string
 }
@@ -81,7 +81,7 @@ interface Preparation extends OwnedSessionClaim {
 }
 const MAX_REMEMBERED_RUNS = 600
 
-export interface NativeRunHooks {
+interface NativeRunHooks {
   /** Same assessment owner as live reconnect; evaluated after preparing the actual launch environment. */
   assessResume?(ref: ThreadRef): Promise<ResumeVerdict>
   /** Atomic cooperating-host ownership claim; release when the native process settles. */
@@ -93,7 +93,7 @@ export interface NativeRunHooks {
 }
 
 /** The settings a prepared command line carries, without the run's own fields. */
-export function preparedSettings(options: NativeRunOptions): SessionSettings {
+function preparedSettings(options: NativeRunOptions): SessionSettings {
   const settings: SessionSettings = {}
   if (options.model) settings.model = options.model
   if (options.options && Object.keys(options.options).length) settings.options = options.options

@@ -88,6 +88,22 @@ a covered window; only motion rests. A loading bar's glint (`Skeleton`,
 left on screen in a hidden window draws nothing either. `npm run test:window-cover` covers a
 window with another app's of its exact bounds and holds what the page hears.
 
+What the GPU process holds is read by `npm run audit:desk -- --phases layers`:
+its footprint, Chromium's memory dump (shared images, the display's swap
+chain and render passes, the renderer's tiles by layer and those freed but
+kept), the page's composited layers with the reason for each, and what
+paints each second. A plain Thread holds about 80 MB. The working Apex held
+about 550 MB. Two causes in the page: the moving marks' badges drew whatever
+was painted after them into layers of their own (fixed by giving a moving
+mark its own layer, `index.css`), and the shimmer repainted its rows (now a
+compositor crest). The rest of the gap is Metal memory Chromium doesn't
+name: 8 MB blocks the OS counts as the GPU process's (`footprint -v`), none
+on a plain Thread and 43–45 of them on the working Apex (about 350 MB), with
+Skia's Graphite or Ganesh alike, and fewer when another page drew in that GPU
+process first. Compare footprints only between runs of the same phases, each
+the median of several, and read the memory dump for what a change moved. `--phases windows` prices one more desk window: a hidden agent view,
+or a second window of the person's.
+
 Four rules hold this together, and each has a specific failure it prevents:
 
 - **Select the narrowest slice.** `useSession((s) => s.meta)` in the transcript
@@ -175,7 +191,14 @@ Four rules hold this together, and each has a specific failure it prevents:
   memory cleanup and bookmarks go by) is set up once per pane and said on the
   reader's input and when the turns on the page change, at most once a second
   while a followed answer grows: nothing measures the page for a streamed
-  frame but the end being followed. A conversation keeps at most 24 MB of
+  frame but the end being followed. That holds for the `scrollend` each of the
+  transcript's own follow scrolls ends with too, which until 2026-12-20 asked
+  for the report at once, about 10 a second while an answer streamed. A
+  followed end within a pixel of `scrollHeight - clientHeight` is the end: on a
+  dense display the offset stops on half a pixel and the height is rounded, and
+  read as past its end, each paint of a streaming answer stopped the scroll
+  for Safari's shrink fix (`settleShrink`) and set it back in a frame of its
+  own. A conversation keeps at most 24 MB of
   finished turns (`CONVERSATION_MEMORY` in `live-residency.ts`), the one being
   read included: what's on screen, near it, read in the last minute or still
   at work stays, and the rest come back as the reader nears them. Preserve

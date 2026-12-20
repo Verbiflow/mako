@@ -37,7 +37,7 @@ export interface DesktopUpdates {
   dispose(): void
 }
 
-export interface DesktopUpdatesInput {
+interface DesktopUpdatesInput {
   version: string
   /**
    * A signed, packaged app. Squirrel can't tell a development or unsigned

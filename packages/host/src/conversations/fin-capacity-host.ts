@@ -10,7 +10,7 @@ import type { WarmReading } from "./warm-limit.js"
 /** How long a reading of what Fins took stands when none comes after it: a few of the engine's looks. It says nothing of now past that. */
 const SAMPLE_FRESH_MS = 30_000
 
-export interface FinCapacityDeps {
+interface FinCapacityDeps {
   /** This machine's load and pressure (`MacCapacity`). */
   read(): Promise<MacReading>
   costs: FinCostModel

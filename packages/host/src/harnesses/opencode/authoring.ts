@@ -12,7 +12,6 @@ import {
   jsonMcpRemove,
   jsonMcpSwitch,
   moduleFolderEdit,
-  parseMcpEntryId,
   readCommandFolder,
   readConfigCommands,
   readMcpServers,
@@ -25,6 +24,7 @@ import {
   type ProviderMcpEditing,
   type ReadSource,
 } from "../../tools/index.js"
+import { mcpChangeSource } from "../authoring-sources.js"
 
 /**
  * OpenCode's plugins, commands and MCP servers, as 2.x reads them.
@@ -174,12 +174,9 @@ export function createOpenCodeMcpEditing(): ProviderMcpEditing {
       return { entries, off: [], problems }
     },
     change(sources, change) {
-      if (change.kind !== "enable" && change.kind !== "remove") throw new Error("OpenCode's servers can be turned off and on, or removed, here.")
-      const { sourceId, name } = parseMcpEntryId(change.entryId)
-      const source = sources.find((entry) => entry.spec.id === sourceId)
-      if (!source) throw new Error("That file is no longer one OpenCode reads here. Reload and try again.")
+      const { server, name, source } = mcpChangeSource(sources, change, "OpenCode")
       const written = form(source, name)
-      return change.kind === "remove" ? jsonMcpRemove(source, written.root, name) : jsonMcpSwitch(source, written.root, name, written.switchKey, change.enabled)
+      return server.kind === "remove" ? jsonMcpRemove(source, written.root, name) : jsonMcpSwitch(source, written.root, name, written.switchKey, server.enabled)
     },
   }
 }

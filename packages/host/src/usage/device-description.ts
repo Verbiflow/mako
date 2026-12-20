@@ -3,7 +3,7 @@ import { hostname } from "node:os"
 import { devicePlatform, onMac } from "../base/platform.js"
 
 /** How a device names itself on its account's device list. */
-export type DeviceDescription = { name: string; platform: string; appVersion: string }
+type DeviceDescription = { name: string; platform: string; appVersion: string }
 
 /**
  * This device as its account lists it: the name `name` gives, else on a Mac the one people gave it in System

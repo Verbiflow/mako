@@ -21,7 +21,7 @@ import { onWindows } from "./platform.js"
  * file, and the next writer into that folder deletes it once its process is
  * gone (a live one's is never touched).
  */
-export interface PublishOptions {
+interface PublishOptions {
   /** The file's mode when it is created; the staged file is always new, so this is its mode after a replace too. */
   mode?: number
   /** The mode of any folder made for it. */

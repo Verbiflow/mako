@@ -148,7 +148,7 @@ export class LoginPath {
 }
 
 /** The absolute folders printed between the two marks, without repeats, or undefined when there are none. */
-export function foldersBetween(stdout: string, mark: string): string[] | undefined {
+function foldersBetween(stdout: string, mark: string): string[] | undefined {
   const start = stdout.indexOf(mark)
   const end = start === -1 ? -1 : stdout.indexOf(mark, start + mark.length)
   if (end === -1) return undefined

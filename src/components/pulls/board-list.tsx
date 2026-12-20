@@ -25,7 +25,7 @@ const PANEL_MERGED = 3
 
 type Row = BoardPull | BoardIssue
 
-export interface BoardListProps {
+interface BoardListProps {
   place: BoardPlace
   kind: "pulls" | "issues"
   rows: readonly Row[]

@@ -44,7 +44,7 @@ export interface FallbackConnection {
 }
 
 /** One of the person's harnesses, in their order (Settings › Models). */
-export interface FallbackHarness {
+interface FallbackHarness {
   harness: string
   /** It offers a mode at or below the Fin's access (`childMode`). */
   fits: boolean
@@ -193,7 +193,7 @@ export function placeWords(step: FallbackStep, fromHarness: string, label: (harn
 export const WAITED_UNTIL = "Waited until "
 
 /** A waited-out limit's line: its label and why. */
-export interface WaitedWords {
+interface WaitedWords {
   label: string
   detail: string
 }
@@ -214,7 +214,7 @@ export function movedLine(move: FinMove, label: (harness: string) => string, now
 }
 
 /** What one notice says of a limit, for a whole tree: what ran out, until when, what moved where and what stopped or waits. */
-export interface LimitFacts {
+interface LimitFacts {
   harness: string
   account?: string
   until?: number
@@ -266,7 +266,7 @@ export const isLimitAsk = (id: string) => id.startsWith(LIMIT_ASK)
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 /** A notice in two parts: who is out until when, as a transcript's line heads it, and the window it hit and what that did to the tree. */
-export interface LimitNoticeWords {
+interface LimitNoticeWords {
   ran: string
   did: string
 }

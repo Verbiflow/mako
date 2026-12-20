@@ -25,6 +25,7 @@ import { childMode, type Brief } from "@mako/host/contracts/agents"
 import type { LiveSessionMode } from "@mako/host/contracts/providers-acp"
 import { localWords } from "@mako/protocol/computer-words"
 import { placementWords } from "@/lib/automation-placement-words"
+import { upperFirst } from "@/lib/format"
 
 /**
  * An automation in words: each trigger as a sentence ("Every weekday at 9:00 in Europe/London", "When a release is
@@ -53,7 +54,7 @@ export type SchedulePreset =
   | { kind: "monthly"; date: number; hour: number; minute: number }
   | { kind: "custom"; cron: string }
 
-export type SchedulePresetKind = SchedulePreset["kind"]
+type SchedulePresetKind = SchedulePreset["kind"]
 
 export const PRESET_LABELS = {
   minutes: "Every few minutes",
@@ -156,7 +157,7 @@ export function ordinal(value: number): string {
 }
 
 /** A schedule's cadence in words, without its timezone: "Every weekday at 9:00". */
-export function cadenceWords(cron: string): string {
+function cadenceWords(cron: string): string {
   const preset = presetOf(cron)
   switch (preset.kind) {
     case "minutes":
@@ -264,11 +265,6 @@ export function whenAgo(at: number, now = Date.now()): string {
   if (ago < DAY) return `${Math.floor(ago / (60 * MINUTE))}h ago`
   if (ago < 7 * DAY) return `${Math.floor(ago / DAY)}d ago`
   return DATE.format(at)
-}
-
-/** A full date and time, for a title: "Thu, 20 Nov, 09:00". */
-export function whenExactly(at: number): string {
-  return new Date(at).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
 }
 
 /* ------------------------------------------------------------------ */
@@ -388,7 +384,7 @@ const SHORT_GITHUB = {
 } satisfies Record<Extract<AutomationTrigger, { kind: "github" }>["event"], string>
 
 /** A schedule's cadence in a row's few words: "Every 15 min", "Hourly :05", "Daily 3:00", "Weekdays 8:00", "Mon 6:00". */
-export function shortCadence(cron: string): string {
+function shortCadence(cron: string): string {
   const preset = presetOf(cron)
   switch (preset.kind) {
     case "minutes":
@@ -409,7 +405,7 @@ export function shortCadence(cron: string): string {
 }
 
 /** A trigger in a row's few words: its short cadence, or "On pull request", "On commit to main". */
-export function shortTrigger(trigger: AutomationTrigger): string {
+function shortTrigger(trigger: AutomationTrigger): string {
   switch (trigger.kind) {
     case "schedule":
       return shortCadence(trigger.cron)
@@ -444,10 +440,6 @@ export function shortTriggers(definition: Pick<AutomationDefinition, "triggers">
 
 export function lowerFirst(words: string): string {
   return words ? words.charAt(0).toLowerCase() + words.slice(1) : words
-}
-
-export function upperFirst(words: string): string {
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : words
 }
 
 /* ------------------------------------------------------------------ */
@@ -509,7 +501,7 @@ export function briefText(brief: Brief): string {
 export type RunTone = "working" | "positive" | "negative" | "caution" | "attention" | "faint"
 
 /** A run's status in a word and the hue it carries. */
-export interface RunStatusWords {
+interface RunStatusWords {
   label: string
   tone: RunTone
 }
@@ -570,8 +562,6 @@ export function causeWords(cause: AutomationCause): string {
   }
 }
 
-export const EVENT_SOURCE_WORDS = { github: "GitHub", slack: "Slack", linear: "Linear", sentry: "Sentry", webhook: "Webhook" } as const
-
 /** What its `runWhen` check said, for a run's row: "Checked: …" for a pass; a skip says it as its why. */
 export function runWhenWords(run: AutomationRun): string | undefined {
   if (!run.runWhen) return undefined
@@ -584,8 +574,7 @@ const AWAY_STEP_WORDS = { devices: "another device", cloud: "the cloud", wait: "
 export function whenAwayWords(start: Pick<AutomationStart, "whenAway">): string {
   const order = awayOrderOf(start)
   if (!order.length) return "Skip it"
-  const words = order.map((step) => AWAY_STEP_WORDS[step]).join(", then ")
-  return words.charAt(0).toUpperCase() + words.slice(1)
+  return upperFirst(order.map((step) => AWAY_STEP_WORDS[step]).join(", then "))
 }
 
 /** The line a run's row says under its status: the result's summary, or why it didn't run. */
@@ -646,7 +635,7 @@ export function hasSchedule(definition: Pick<AutomationDefinition, "triggers">):
 }
 
 /** The automation's next run from its local state, else from its schedules. */
-export interface NextRun {
+interface NextRun {
   at: number
   /** The timezone of the schedule it comes from, which its words are read in. */
   zone: string

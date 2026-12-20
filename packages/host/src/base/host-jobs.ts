@@ -5,7 +5,7 @@ import type { Foreground } from "./foreground.js"
 import { hostWarn } from "./host-log.js"
 import { asBackground } from "./interactive-gate.js"
 
-export interface JobOptions {
+interface JobOptions {
   /** Wait before the first run, when it differs from `everyMs`. */
   firstAfterMs?: number
   /** Runs only while one of these is on; the job holds no timer, and so never wakes the host, while none is. */

@@ -171,7 +171,7 @@ export type RuntimeInfo = z.output<typeof RuntimeInfoSchema>
  * connection it was already tearing down; treating it as absent races its
  * lock and treating it as a failure aborts work that only needed to wait.
  */
-export type RuntimeProbe =
+type RuntimeProbe =
   | { state: "absent" }
   | { state: "closing" }
   | { state: "ready"; info: RuntimeInfo }
@@ -215,7 +215,7 @@ export async function runtimeInfo(socket: string): Promise<RuntimeInfo | null> {
   throw new RuntimeDisconnectedError(false)
 }
 
-export type RuntimeCallOptions = {
+type RuntimeCallOptions = {
   timeoutMs?: number
   onTransfer?: (transfer: RuntimeTransfer) => void
   history?: boolean

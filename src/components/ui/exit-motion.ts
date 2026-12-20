@@ -20,7 +20,7 @@ import { EASE_OUT, EASE_SWIFT, motionMs, reducedMotion } from "@/lib/motion"
  */
 
 /** The copy's own travel: a row or card sinking a little (`sink`), a menu shrinking toward its corner (`shrink`), a floating card dropping (`drop`). */
-export type ExitMotion = "sink" | "shrink" | "drop"
+type ExitMotion = "sink" | "shrink" | "drop"
 
 export interface ExitOptions {
   motion?: ExitMotion

@@ -29,7 +29,7 @@ export function timeOf(iso: string | undefined): number | undefined {
 }
 
 /** A response's token counts, as the harness names them. */
-export interface RecordedUsage {
+interface RecordedUsage {
   input?: number | undefined
   output?: number | undefined
   cacheRead?: number | undefined

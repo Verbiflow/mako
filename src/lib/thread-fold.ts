@@ -26,9 +26,6 @@ export interface ThreadFold {
 
 export const EMPTY_FOLD: ThreadFold = { byLead: new Map(), hidden: new Set() }
 
-/** Marks a folded row shows; the tip names every Session. */
-export const FOLD_GLYPHS = 3
-
 export function foldRowSession(row: FoldRow): string | undefined {
   return row.kind === "native" ? row.ref.sessionId : row.presence.sessionId
 }
@@ -120,14 +117,14 @@ export function presenceStatusOf(status: ThreadStatus): AcpPresence["status"] | 
 }
 
 /** One Session of a folded Thread, as its row reports it. */
-export interface FoldedSession {
+interface FoldedSession {
   key: string
   harness: string
   status: ThreadStatus
 }
 
 /** What a folded row says about its Sessions together. */
-export interface FoldedThreadState {
+interface FoldedThreadState {
   /** The row's mark: the Session that most needs you, else one still going, else one with news. */
   status: ThreadStatus
   /** Every Session, in tab order. */
@@ -226,8 +223,4 @@ export function sessionStateText(status: ThreadStatus): string {
     case "idle":
       return "idle"
   }
-}
-
-export function sessionRunning(status: ThreadStatus): boolean {
-  return status.kind === "working" || status.kind === "external-active"
 }

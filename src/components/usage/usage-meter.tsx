@@ -97,7 +97,7 @@ function PaceAndReset({ reading, now }: { reading: MeterReading; now: number }) 
  * When the window resets, in a column: the reset's mark and when, "in 2h 13m" today and "Wed 9:12 AM" this week, so
  * the column holds it whole at a menu's width. "just reset" once it has.
  */
-export function ResetWhen({ reading, now, className }: { reading: MeterReading; now: number; className?: string }) {
+function ResetWhen({ reading, now, className }: { reading: MeterReading; now: number; className?: string }) {
   const when = reading.refilled ? "just reset" : reading.resetsAt !== null ? resetWhen(reading.resetsAt, now) : null
   return (
     <span className={cn("flex shrink-0 items-center justify-end gap-1 text-faint", className)}>

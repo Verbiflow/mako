@@ -6,7 +6,7 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { openSettings } from "@/lib/open-settings"
 
 /** How long a plugin runtime that didn't load waits before it's asked again, once. */
-export const PLUGINS_RETRY_MS = 2_000
+const PLUGINS_RETRY_MS = 2_000
 
 /** Settings › Integrations, where each plugin's error is on its row. */
 function openPlugins() {

@@ -1493,7 +1493,6 @@ export function installMockBridge() {
         { number: 801, title: "Typo in the README", branch: "patch-1", draft: false, author: "outside-contributor", updatedAt: ago(120), cross: true },
       ]
     },
-    worktreeAhead: async () => null,
     worktreeInventory: async () => (scene === "rail" ? railInventory(removedWorktrees) : { worktrees: [], spares: { count: 0, bytes: null } }),
     ...mockStorage(),
     worktreeReview: async (path: string): Promise<WorktreeReview> => {
@@ -2853,9 +2852,6 @@ export function installMockBridge() {
     setDaemonLogin: async () => {},
     followThread: async () => {},
     unfollowThread: async () => {},
-    threadChildren: async () => null,
-    followChildThread: async () => {},
-    unfollowChildThread: async () => {},
     harnessDescriptors: async () => fixtureHarnesses.map((entry) => ({ ...entry, ...MOCK_MODES.get(entry.provider) })),
     resolveContinuation: async (path: string) => {
       const snapshot = await window.mako!.liveAttach(path)

@@ -6,6 +6,7 @@ import { openReadOnly } from "./read-only-sqlite.js"
 import type { ThreadRef } from "./format.js"
 import type { RecordStore } from "./record-store.js"
 import type { InstalledReading, RecordWriterRule } from "./record-writers.js"
+import { quoted } from "./record-rows.js"
 
 /**
  * Where a harness keeps one session (`SessionProvider.records`): its files,
@@ -219,8 +220,6 @@ export function tableColumns(path: string): Map<string, string[]> {
   }
   return tables
 }
-
-const quoted = (name: string) => `"${name.replaceAll(`"`, `""`)}"`
 
 /** One `?` per value, for an `IN (…)` list. */
 export const placeholders = (values: readonly unknown[]) => values.map(() => "?").join(", ")

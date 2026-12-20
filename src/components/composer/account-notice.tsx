@@ -202,7 +202,7 @@ export function useLimitBackNotice(): ComposerNotice | null {
  * starts or moves this Thread to an account with room (`agentsAccountRoom`). A new Thread starts pinned there; an idle
  * one moves there and stays. Sending anyway holds the message for the reset.
  */
-export function accountRoomNotice(room: AccountRoomLine, now = Date.now(), reset?: ResetOffer | null): ComposerNotice {
+function accountRoomNotice(room: AccountRoomLine, now = Date.now(), reset?: ResetOffer | null): ComposerNotice {
   const to = room.instead
   const resetAction = reset ? [resetNoticeAction(reset, !to)] : []
   return {

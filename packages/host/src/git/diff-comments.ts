@@ -235,7 +235,7 @@ export function declareDiffCommentMethods(methods: MethodTable, comments: DiffCo
 }
 
 /** What the `diff_comments` tool needs of the host. */
-export interface DiffCommentToolDeps {
+interface DiffCommentToolDeps {
   comments: DiffComments
   git: Git
   /** The conversation's folder; undefined when Mako isn't running it. */

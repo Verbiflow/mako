@@ -7,7 +7,7 @@ import { localWords } from "@mako/protocol/computer-words"
 /** How often a served session says it's alive: well inside its lease's window, so one late beat never loses it. */
 export const LEND_BEAT_MS = SESSION_HEARTBEAT_MS / 2
 
-export interface LendingDeps {
+interface LendingDeps {
   /** This device in the account, as leases name it; undefined while signed out. */
   device(): Promise<string | undefined>
   /** Answers an ask on the account's routes, the broker's decision back. */

@@ -12,7 +12,7 @@ import { cursorSdkIndexRecords, deleteCursorSdkRows } from "./cursor-sdk-index.j
 import { cursorSdkIndexPath, cursorSdkStorePath } from "./cursor-sdk-paths.js"
 import { checkCursorRecovery, checkCursorSchema, matchCursorRows, requireCursor, restoreCursorRows, UnsafeCursorRecovery } from "./cursor-sdk-recovery.js"
 
-export interface CursorSdkRecovery {
+interface CursorSdkRecovery {
   stateRoot: string
   stores: NativeStores
   agentId: string
@@ -26,14 +26,14 @@ export interface CursorSdkRecovery {
   verify: () => boolean
 }
 
-export interface CursorSdkCooling extends CursorSdkRecovery {
+interface CursorSdkCooling extends CursorSdkRecovery {
   /** The exclusive activity cutoff in UTC epoch milliseconds. */
   beforeMs: number
   /** Refresh native child membership after comparison and before the checkpoint lock. */
   records(): Promise<SessionRecords | null>
 }
 
-export type CursorSdkColdResult =
+type CursorSdkColdResult =
   | { outcome: "removed" | "restored" | "present"; bytes: number }
   | { outcome: "kept"; reason: string }
 

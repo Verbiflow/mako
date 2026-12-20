@@ -114,7 +114,7 @@ export interface Harnesses {
   tools: ToolHarnesses
 }
 
-export interface HarnessesDeps {
+interface HarnessesDeps {
   host: ProviderHost
   appRoot: string
   /** What the host keeps per user (`HostEnvironment.userRoot`): the models each harness offered, its installed readings, release dates. */
@@ -205,7 +205,7 @@ export function openHarnesses({ host, appRoot, userRoot, catalog, live, emit, jo
   }
 }
 
-export interface HarnessMethodsDeps {
+interface HarnessMethodsDeps {
   harnesses: Harnesses
   /** The folder of the tab in front, where a tuning asked without one is read. */
   workspace(): Promise<string>

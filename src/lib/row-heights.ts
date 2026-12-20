@@ -76,7 +76,7 @@ const StoredSchema = z.object({
 })
 
 /** Where the sizes are kept across a reload: the window's `localStorage`, or a test's. */
-export interface RowHeightStorage {
+interface RowHeightStorage {
   getItem(key: string): string | null
   setItem(key: string, value: string): void
 }

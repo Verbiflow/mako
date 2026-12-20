@@ -9,13 +9,13 @@ import type { AccessTier } from "../contracts/access.js"
 export const PLAN_APPROVAL_TITLE = "Build the proposed plan?"
 
 /** A notification as captured for the decoder (`MAKO_NATIVE_CAPTURE`). */
-export interface AcpNotificationRecord {
+interface AcpNotificationRecord {
   method: string
   params: object
 }
 
 /** A request the agent waits on, as captured for the decoder. */
-export interface AcpRequestRecord {
+interface AcpRequestRecord {
   request: string
   params: object
 }
@@ -24,7 +24,7 @@ export interface AcpRequestRecord {
  * The agent's reply to a request that opens a session (`session/new`, `session/load`) or a prompt, as captured for the
  * decoder; or a compaction Mako confirmed from the agent's store (`STORE_COMPACTED`), recorded where it completed.
  */
-export interface AcpResponseRecord {
+interface AcpResponseRecord {
   response: "session/new" | "session/load" | "session/prompt" | "store/compacted"
   result: object
 }

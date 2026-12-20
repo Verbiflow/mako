@@ -262,15 +262,8 @@ export { attachmentFiles } from "./attachment-files.js"
 export type { ColdProof, WarmProof, RecordLines, RecordPlace, RecordRoot, SessionRecords } from "./harness-records.js"
 export { extraRoot } from "./record-roots.js"
 export { EntryOriginalSchema, readOriginal, readStreamOriginal, type EntryOriginal, type OriginalPart, type OriginalValue } from "./record-original.js"
-export {
-  RecordStore,
-  type CaptureInput,
-  type CaptureReport,
-  type RestoreInput,
-  type RestoreReport,
-  type RestoreAction,
-  type RestoreRows,
-} from "./record-store.js"
+export { RecordStore, type CaptureInput, type CaptureReport } from "./record-store.js"
+export type { RestoreInput, RestoreReport, RestoreAction, RestoreRows } from "./record-restore.js"
 
 export * from "./settings.js"
 export * from "./events.js"

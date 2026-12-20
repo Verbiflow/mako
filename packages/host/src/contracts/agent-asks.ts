@@ -60,7 +60,7 @@ export const VARIABLES_ASKED_MAX = 8
  * does (`VariablePut`), where it's hidden from then on; the ask's answer never carries one, and the agent hears only the
  * names. `cwd`: the folder it applies in; `thread`: the Thread a `thread` variable is for.
  */
-export const VariablesWantSchema = z.object({
+const VariablesWantSchema = z.object({
   kind: z.literal("variables"),
   names: z.array(z.string().min(1).max(64)).min(1).max(VARIABLES_ASKED_MAX),
   why: z.string().max(300),

@@ -11,7 +11,7 @@ const BOOT_MS = 180_000
 const RECORD_STOP_MS = 15_000
 
 /** A simctl command that ran and failed, in simctl's own words. */
-export class SimctlFailure extends Error {
+class SimctlFailure extends Error {
   override readonly name = "SimctlFailure"
   readonly args: readonly string[]
   readonly code: number | null
@@ -43,19 +43,19 @@ export function screenInPoints(profile: DeviceScreen): DeviceScreen {
 }
 
 /** `simctl list devicetypes -j`: where each type's bundle is, so its profile can be read. */
-export function parseDeviceTypeBundles(stdout: string): Map<string, string> {
+function parseDeviceTypeBundles(stdout: string): Map<string, string> {
   const parsed = DeviceTypes.safeParse(JSON.parse(stdout))
   return new Map((parsed.data?.devicetypes ?? []).flatMap((type) => (type.bundlePath ? [[type.identifier, type.bundlePath] as const] : [])))
 }
 
 /** A device type's `profile.plist`, as `plutil -convert json` prints it. */
-export function parseProfile(stdout: string): DeviceScreen | undefined {
+function parseProfile(stdout: string): DeviceScreen | undefined {
   const parsed = Profile.safeParse(JSON.parse(stdout))
   return parsed.success ? { width: parsed.data.mainScreenWidth, height: parsed.data.mainScreenHeight, scale: parsed.data.mainScreenScale } : undefined
 }
 
 /** A device type's `capabilities.plist`, where Xcode 27 keeps the screen its `profile.plist` no longer says. */
-export function parseCapabilities(stdout: string): DeviceScreen | undefined {
+function parseCapabilities(stdout: string): DeviceScreen | undefined {
   const screen = Capabilities.safeParse(JSON.parse(stdout)).data?.capabilities.ScreenDimensionsCapability
   return screen && { width: screen["main-screen-width"], height: screen["main-screen-height"], scale: screen["main-screen-scale"] }
 }

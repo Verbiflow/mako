@@ -26,10 +26,10 @@ import { issueKey, type BoardIssueDetail, type BoardIssueRequest } from "@mako/h
  * conditional requests, so two views asking at once cost one request per list.
  */
 
-export const SHOWN_EVERY_MS = 2 * 60_000
-export const GLANCE_EVERY_MS = 5 * 60_000
+const SHOWN_EVERY_MS = 2 * 60_000
+const GLANCE_EVERY_MS = 5 * 60_000
 
-export interface BoardState {
+interface BoardState {
   /** Each project folder's repositories, by key. */
   projects: Readonly<Record<string, readonly string[]>>
   repositories: Readonly<Record<string, BoardRepository>>
@@ -49,7 +49,7 @@ export const useBoardStore = createHook(boardStore)
 const slot = (folder: string, kind: BoardKind) => `${folder}\0${kind}`
 
 /** Takes a reading in: its repositories' rows replace what was held of them, other repositories' stay. */
-export function takeBoard(state: BoardState, board: Board, at: number): Partial<BoardState> {
+function takeBoard(state: BoardState, board: Board, at: number): Partial<BoardState> {
   const projects = { ...state.projects }
   const readAt = { ...state.readAt }
   for (const project of board.projects) {
@@ -93,7 +93,7 @@ export async function readBoard(folders: readonly string[], kind: BoardKind, why
 }
 
 /** When the folders were all last read for a kind: the oldest of them, 0 when one never was. */
-export function boardAge(state: Pick<BoardState, "readAt">, folders: readonly string[], kind: BoardKind): number {
+function boardAge(state: Pick<BoardState, "readAt">, folders: readonly string[], kind: BoardKind): number {
   return folders.reduce((oldest, folder) => Math.min(oldest, state.readAt[slot(folder, kind)] ?? 0), Infinity)
 }
 
@@ -121,7 +121,7 @@ export function useBoardWatch(folders: readonly string[], kind: BoardKind, mode:
   }, [key, kind, mode])
 }
 
-export interface BoardView<Row> {
+interface BoardView<Row> {
   /** Each folder's repositories, by key; a folder not read yet is absent. */
   projects: { folder: string; repositories: string[] }[]
   repositories: BoardRepository[]

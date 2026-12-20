@@ -11,7 +11,7 @@ import { ROLE_PREFERENCE, type PreferenceName, type PreferenceValue } from "../c
 import type { PreferenceOffers } from "./preferences.js"
 
 /** The preferences that follow the person's account (`PreferenceStore`), as the Fin settings read and change them. */
-export interface FinPreferences {
+interface FinPreferences {
   value<Name extends PreferenceName>(name: Name): PreferenceValue<Name> | undefined
   readonly owner: string
   /** When the edit in effect was made; 0 or undefined when that isn't known. */

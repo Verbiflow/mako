@@ -5,7 +5,7 @@ import { publishFile } from "../../base/published-files.js"
 import { workspaceBases } from "../../tools/index.js"
 
 /** The plugin's name: Claude names its skills `mako:<name>`, each with `<name>` as an alias. */
-export const THREAD_PLUGIN_NAME = "mako"
+const THREAD_PLUGIN_NAME = "mako"
 
 const MANIFEST = JSON.stringify({ name: THREAD_PLUGIN_NAME, description: "The skills of this Thread and its project that Claude Code doesn't read itself, from Mako.", version: "1.0.0" })
 

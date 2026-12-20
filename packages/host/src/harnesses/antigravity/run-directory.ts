@@ -45,9 +45,9 @@ function hostClaims(): Map<string, { at: number }> {
 }
 
 /** The app data dirs live agy processes run in, by `--app-data-dir`, any home's; undefined when the table can't be read. */
-export type RunningAgyDirectories = () => Promise<ReadonlySet<string> | undefined>
+type RunningAgyDirectories = () => Promise<ReadonlySet<string> | undefined>
 
-export interface AgyRunDirectory {
+interface AgyRunDirectory {
   /** The app data dir to launch with: the account's own folder, or one of Mako's beside it. */
   directory: string
   /** Its agy exited: the folder is free again. */
@@ -205,7 +205,7 @@ async function linkPosixFile(target: string, at: string): Promise<void> {
 }
 
 /** The `--app-data-dir` of each agy process running, from the process table: Mako's, another host's, any home's. */
-export async function runningAgyDirectories(): Promise<ReadonlySet<string> | undefined> {
+async function runningAgyDirectories(): Promise<ReadonlySet<string> | undefined> {
   try {
     const rows = onWindows()
       ? parseWindowsTable((await hostCommand(windowsPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_TABLE_SCRIPT], { maxBuffer: 32 * 1024 * 1024, timeout: 30_000, windowsHide: true })).stdout)

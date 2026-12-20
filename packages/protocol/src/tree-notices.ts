@@ -1,7 +1,7 @@
 import { z } from "zod"
 import type { Capability } from "./borrow.js"
 import type { Actor, Operation, Reply, Target } from "./envelope.js"
-import type { Json } from "./ids.js"
+import { canonicalJson } from "./canonical-json.js"
 import { Payload } from "./payload.js"
 import { PROTOCOL_VERSION } from "./version.js"
 
@@ -311,14 +311,8 @@ export function sameTreeNotice(left: TreeNotice, right: TreeNotice): boolean {
 
 /** The bytes both sides hash to compare an acknowledged report without exchanging its contents. */
 export function treeNoticeIdentity(notice: TreeNotice): string {
-  return canonical(JSON.parse(JSON.stringify({ ...notice, standing: undefined })))
-}
-
-function canonical(value: Json | undefined): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`
-  if (value instanceof Object)
-    return `{${Object.entries(value).filter(([, each]) => each !== undefined).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)).map(([key, each]) => `${JSON.stringify(key)}:${canonical(each)}`).join(",")}}`
-  return JSON.stringify(value)
+  // A report keeps fields this build doesn't know (`.loose()`, typed unknown), so it's read back as JSON to be one.
+  return canonicalJson(JSON.parse(JSON.stringify({ ...notice, standing: undefined })))
 }
 
 /** Which word of a Fin's host on how the Fin stands this is: the host that said it, by its generation, and its count of sayings. */
@@ -423,7 +417,7 @@ export function treeEdgeRefusalText(reason: TreeEdgeRefusal): string {
 
 /** Whether two records are the same record: the same start, Apex, child and place. */
 export function sameTreeEdge(left: TreeEdge, right: TreeEdge): boolean {
-  return canonical(JSON.parse(JSON.stringify(left))) === canonical(JSON.parse(JSON.stringify(right)))
+  return canonicalJson(left) === canonicalJson(right)
 }
 
 /**

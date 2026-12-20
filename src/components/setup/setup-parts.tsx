@@ -43,7 +43,7 @@ const DOT = {
   neutral: "bg-faint",
 } as const satisfies Record<SyncTone, string>
 
-export function SyncDot({ tone }: { tone: SyncTone }) {
+function SyncDot({ tone }: { tone: SyncTone }) {
   return <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", DOT[tone])} />
 }
 

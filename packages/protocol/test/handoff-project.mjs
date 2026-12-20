@@ -1,27 +1,11 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { randomUUID } from "node:crypto"
-import { ProjectManifestSchema, SlotRequestSchema, ReadyReceiptSchema, plainProtocolValue, readCapableRole } from "../dist/handoff-project.js"
-function manifest() {
-  return { version: 2, move: randomUUID(), sourceThread: randomUUID(), destination: "t-test", project: "/Users/fixture/project",
-    sessions: [{ session: randomUUID(), ownershipGeneration: 7 }], slots: [
-      { slot: "primary", kind: "primary", url: "https://github.com/Owner/Primary", repositoryId: "R1", path: "/Users/fixture/project/primary", checkpoint: "a".repeat(64) },
-      { slot: "secondary", kind: "secondary", url: "https://github.com/Owner/Secondary", repositoryId: "REPO_SECONDARY", path: "/Users/fixture/project/secondary", checkpoint: "b".repeat(64) }] }
-}
-test("schema canonicalizes registry order and GitHub case", () => { const m = manifest(); m.slots.reverse(); const parsed = ProjectManifestSchema.parse(m); assert.equal(parsed.slots[0].slot, "primary"); assert.equal(parsed.slots[0].url, "https://github.com/owner/primary") })
-for (const url of ["https://github.com:443/O/R", "https://github.com/O/R?x", "https://github.com/O/%52", "https://other.invalid/O/R", "https://github.com/O/R.git"]) test("repository aliases/redirect targets refused: " + url, () => { const m = manifest(); m.slots[1].url = url; assert.equal(ProjectManifestSchema.safeParse(m).success, false) })
-test("slot-only DTO refuses runtime-supplied URL/path/account/mode", () => { for (const field of ["url", "path", "account", "mode"]) assert.equal(SlotRequestSchema.safeParse({ grant: randomUUID(), digest: "a".repeat(64), revision: 1, slot: "secondary", operation: randomUUID(), [field]: "not-authority" }).success, false) })
-test("clone-ready cannot claim an applied checkpoint", () => {
-  const m = manifest(), receipt = { phase: "ready-for-arrival", binding: { grant: m.move, digest: "a".repeat(64), revision: 1, runtime: {
-    machine: "m-test", machineGeneration: 3, boot: "BOOT", destination: "t-test", agent: { preparationVersion: 2, build: "AGENT", sourceDigest: "a".repeat(64) }, host: { preparationVersion: 2, build: "HOST", sourceDigest: "a".repeat(64) } } },
-    operation: randomUUID(), slots: m.slots.map((slot) => ({ slot: slot.slot, repositoryId: slot.repositoryId, path: slot.path, state: "clone-ready" })) }
-  assert.equal(ReadyReceiptSchema.safeParse(receipt).success, true)
-  Object.assign(receipt.slots[0], { checkpoint: "c".repeat(64) })
-  assert.equal(ReadyReceiptSchema.safeParse(receipt).success, false)
-})
+import { ProjectSlotSchema, plainProtocolValue } from "../dist/handoff-project.js"
+const slot = () => ({ slot: "primary", kind: "primary", url: "https://github.com/Owner/Primary", repositoryId: "R1", path: "/Users/fixture/project/primary", checkpoint: "a".repeat(64) })
+test("a slot's repository reads in GitHub's case", () => assert.equal(ProjectSlotSchema.parse(slot()).url, "https://github.com/owner/primary"))
+for (const url of ["https://github.com:443/O/R", "https://github.com/O/R?x", "https://github.com/O/%52", "https://other.invalid/O/R", "https://github.com/O/R.git"]) test("repository aliases/redirect targets refused: " + url, () => assert.equal(ProjectSlotSchema.safeParse({ ...slot(), url }).success, false))
 test("data copier refuses hostile nested getter before execution", () => { let invoked = 0; const nested = Object.defineProperty({}, "secret", { enumerable: true, get() { invoked++; return "SYNTHETIC_CANARY" } }); assert.throws(() => plainProtocolValue({ nested }), /bad-input/); assert.equal(invoked, 0) })
 test("data copier bounds cyclic/oversized/nondata inputs", () => { const cyclic = {}; cyclic.self = cyclic; for (const value of [cyclic, { huge: "x".repeat(32769) }, { callback() {} }, Object.assign(new Date(), { value: "x" })]) assert.throws(() => plainProtocolValue(value), /bad-input/) })
-test("read capability never treats unknown role/object as authorization", () => { for (const role of ["read", "triage", "write", "maintain", "admin"]) assert.equal(readCapableRole(role), true); for (const role of ["none", "unknown", {}, null]) assert.equal(readCapableRole(role), false) })
 test("60KB aggregate refuses before any JSON serialization", () => {
   const original = JSON.stringify; let calls = 0
   try { JSON.stringify = (...args) => { calls++; return original(...args) }; assert.throws(() => plainProtocolValue({ a: "x".repeat(20000), b: "x".repeat(20000), c: "x".repeat(20000) }), /bad-input/) }
@@ -51,14 +35,6 @@ test("proxy ownKeys failure propagates; parser does not promise synchronous pree
   assert.throws(() => plainProtocolValue(proxy), (value) => value === error)
 })
 
-test("read-role boundary never reads hostile caller properties", () => {
-  let reads = 0
-  const role = new Proxy({}, { get() { reads++; throw new Error("unexpected-role-read") } })
-  assert.equal(readCapableRole(role), false)
-  const revoked = Proxy.revocable({}, {}); revoked.revoke()
-  assert.equal(readCapableRole(revoked.proxy), false)
-  assert.equal(reads, 0)
-})
 test("node and depth caps remain separate from the byte cap", () => {
   assert.equal(plainProtocolValue(Array(4095).fill(null)).length, 4095)
   assert.throws(() => plainProtocolValue(Array(4096).fill(null)), /bad-input/)

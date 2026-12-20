@@ -35,7 +35,7 @@ export const ExecutionCredentialSchema = z.lazy(() => z.union([
 ]))
 export type ExecutionCredential = z.infer<typeof ExecutionCredentialSchema>
 
-export const AccountConfirmationSchema = z.lazy(() => z.union([
+const AccountConfirmationSchema = z.lazy(() => z.union([
   z.object({ kind: z.literal("matches"), principal: z.string().min(1) }),
   z.object({ kind: z.literal("differs"), principal: z.string().min(1), expected: z.string().min(1) }),
   unavailable,

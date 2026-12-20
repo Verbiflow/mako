@@ -19,7 +19,7 @@ const TokenCountsSchema = z.lazy(() => z.object({
   reasoning: z.number().nonnegative().optional(),
 }))
 
-export const HelperRunSchema = z.object({
+const HelperRunSchema = z.object({
   id: z.string(),
   at: z.number(),
   purpose: z.enum(HELPER_PURPOSES),
@@ -106,7 +106,7 @@ export function helperSource(run: Pick<HelperRun, "purpose">): string {
 }
 
 /** A helper run's session in the ledger; the summary's session count leaves these out. */
-export const HELPER_SESSION_PREFIX = "helper:"
+const HELPER_SESSION_PREFIX = "helper:"
 
 /** A helper run as a usage event: its source names its purpose, so Settings › Usage lists each apart. */
 export const HELPER_RUNS: JsonlReader<null> = {

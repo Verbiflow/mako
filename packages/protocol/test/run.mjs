@@ -67,7 +67,6 @@ import {
   encodeOperation,
   encodeReply,
   encodeRuntimeFrame,
-  mayRetry,
   negotiate,
   nextStep,
   offeredCredential,
@@ -139,26 +138,6 @@ describe("cursor", () => {
     assert.deepEqual(nextStep(4, { seq: 4 }), { kind: "duplicate" })
     assert.deepEqual(nextStep(4, { seq: 2 }), { kind: "duplicate" })
     assert.deepEqual(nextStep(4, { seq: 7 }), { kind: "gap", after: 4 })
-  })
-})
-
-describe("retries", () => {
-  const unavailable = (outcome) =>
-    problem("owner-unavailable", "gone", "c-1", outcome)
-  test("anything but a passing outage is final", () => {
-    for (const replay of ["read", "replay", "never"])
-      assert.equal(
-        mayRetry(replay, problem("conflict", "no", "c-1", "not-applied")),
-        false
-      )
-  })
-  test("reads and settled operations retry through an outage, whatever happened", () => {
-    for (const replay of ["read", "replay"])
-      assert.equal(mayRetry(replay, unavailable("unknown")), true)
-  })
-  test("an operation only the person can judge retries only if it never ran", () => {
-    assert.equal(mayRetry("never", unavailable("not-applied")), true)
-    assert.equal(mayRetry("never", unavailable("unknown")), false)
   })
 })
 

@@ -37,7 +37,7 @@ export const ListedWindowsSchema = z.lazy(() =>
   })
 )
 
-export type ListedWindows = z.infer<typeof ListedWindowsSchema>
+type ListedWindows = z.infer<typeof ListedWindowsSchema>
 export type ListedWindow = ListedWindows["windows"][number]
 
 /** A strip no taller or wider than a toolbar, or a tooltip: never what covers a window's content. */

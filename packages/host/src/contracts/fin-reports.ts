@@ -7,7 +7,7 @@ import { ASK_OPTIONS, AskOptionSchema } from "./native-agents.js"
  * from, never the digest's words. Which Fin (its Thread, name and harness), what it did, the line the digest gave
  * it, and for an ask its question, options and recommendation; for a finished one what it made.
  */
-export const FinReportCardSchema = z.lazy(() => z.object({
+const FinReportCardSchema = z.lazy(() => z.object({
   /** The report's own ID, which a Fin's open ask for the person carries too (`FinAsk.id`). */
   report: z.string().min(1).max(600),
   fin: z.string().min(1).max(200),
@@ -56,7 +56,7 @@ export function appendFinReports(text: string, reports: readonly FinReportCard[]
 }
 
 /** A wake's words and the reports it carried as data. */
-export interface FinReportsRead {
+interface FinReportsRead {
   text: string
   reports: FinReportCard[]
 }

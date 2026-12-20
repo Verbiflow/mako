@@ -99,7 +99,7 @@ function sourceChanged(entry: PreviewEntry, source: PreviewSource): boolean {
   )
 }
 
-export interface PreviewBox {
+interface PreviewBox {
   width: number
   height: number
 }
@@ -135,7 +135,7 @@ export interface PreviewCapture {
 const DISPLAY_KEY = JSON.stringify(["display"])
 
 /** How a preview's remote viewers are sent video: the encoder for a tab's frames, and the captures beside them. */
-export interface PreviewVideoOptions extends BrowserVideoOptions {
+interface PreviewVideoOptions extends BrowserVideoOptions {
   capture?: PreviewCapture
   /** The host's frame server, which windows take a tab's frames from where its transport can send them there. */
   frames?: PreviewFrameStreams
@@ -146,7 +146,7 @@ export interface PreviewVideoOptions extends BrowserVideoOptions {
 export type PreviewBrowser = Pick<BrowserService, "previewStream" | "previewResized" | "previewPoster"> &
   Partial<Pick<BrowserService, "previewTap" | "previewUntap" | "previewPointer">>
 /** What previews need of the frame server (`PreviewFrames`); casting only where it casts browsers itself. */
-export type PreviewFrameStreams = Pick<PreviewFrames, "open" | "close"> & Partial<Pick<PreviewFrames, "cast" | "resize">>
+type PreviewFrameStreams = Pick<PreviewFrames, "open" | "close"> & Partial<Pick<PreviewFrames, "cast" | "resize">>
 
 /** A native snapshot as the viewer shows it: JPEG, at most 1440 pixels wide; none for an image too large to decode. */
 export async function previewThumbnail(image: ControlImage): Promise<ControlImage | null> {

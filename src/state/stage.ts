@@ -32,7 +32,7 @@ const CLOSED: TabStage = {
   presentation: "beside",
 }
 
-export const stageStore = createStore<StageState>({ byTab: {} })
+const stageStore = createStore<StageState>({ byTab: {} })
 export const useStage = createHook(stageStore)
 
 export function stageOf(tabId: string): TabStage {

@@ -15,7 +15,7 @@ export function age(ms: number): string {
   return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`
 }
 
-const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text)
+export const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text)
 
 /** What compaction reads of a listed Fin (`AgentStrip`, a Shiver mate, a summary row); every other field passes through. */
 const ListedRowSchema = z.lazy(() => z.looseObject({
@@ -119,12 +119,12 @@ function compactMove(answer: AgentAnswer): AgentAnswer {
   const rows = moved.map(movedRow)
   const [first] = rows
   const keys = [...new Set(rows.flatMap((row) => Object.keys(row)))].filter((key) => key !== "name")
-  const same = keys.filter((key) => first![key] !== undefined && rows.every((row) => JSON.stringify(row[key]) === JSON.stringify(first![key])))
-  const each = Object.fromEntries(same.map((key) => [key, first![key]]))
+  const same = keys.filter((key) => first[key] !== undefined && rows.every((row) => JSON.stringify(row[key]) === JSON.stringify(first[key])))
+  const each = Object.fromEntries(same.map((key) => [key, first[key]]))
   const differing = rows.map((row, index) => {
     const own = Object.fromEntries(Object.entries(row).filter(([key]) => !same.includes(key)))
     // A sentence only some Fins hear reads with its own name again.
-    return "hears" in own ? { ...own, hears: moved[index]!.hears } : own
+    return "hears" in own ? { ...own, hears: moved[index].hears } : own
   })
   return { ...answer, each, moved: differing }
 }
@@ -165,4 +165,16 @@ export function statusForModel(answer: AgentAnswer, detail: boolean): AgentAnswe
     if ((row.state === "working" || row.state === "unconfirmed") && (row.report?.startsWith("done ") || row.report?.startsWith("progress "))) delete row.report
   }
   return { ...result, list, spend, ...(unconfirmedWhy && { unconfirmedWhy }) }
+}
+
+/** A note's first sentence on one line, clipped to `max`. */
+export function noteLine(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, " ").trim()
+  const sentence = /^(.+?[.!?])(?:\s|$)/.exec(flat)?.[1] ?? flat
+  return sentence.length > max ? `${sentence.slice(0, max - 1).trimEnd()}…` : sentence
+}
+
+/** `text` cut to `max` characters, an ellipsis saying so. */
+export function clipped(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text
 }

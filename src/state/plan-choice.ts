@@ -63,7 +63,7 @@ export function restorePendingPlan(target: ComposerTarget, conversation: string)
 }
 
 /** The part of a start that carries plan mode. */
-export interface PlanStart {
+interface PlanStart {
   modeId?: string
   launchModeId?: string
   tuning: SessionSettings

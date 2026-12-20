@@ -23,7 +23,7 @@ export function asBackground<Result>(work: () => Result): Result {
 }
 
 /** Whether the running code is background work's (`asBackground`). */
-export function inBackground(): boolean {
+function inBackground(): boolean {
   return backgroundWork.getStore() === true
 }
 

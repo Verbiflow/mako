@@ -420,7 +420,7 @@ export class LiveHibernation {
     // A process whose close failed hibernates as a closed one does: its admission closes it again until it's gone, and
     // the wake that follows waits for that (`AdmittedLiveDriver.lingering`). Only one nothing closes again keeps the provider as it was.
     const kept = closes.find((result, index) => {
-      const { key: bindingId, connection } = connections[index]!
+      const { key: bindingId, connection } = connections[index]
       return result.status === "rejected" && !connection.driver.lingering?.(bindingId)
     })
     if (kept?.status === "rejected") {

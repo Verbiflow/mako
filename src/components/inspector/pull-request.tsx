@@ -193,7 +193,7 @@ function BehindBranch({ behind, upstream }: { behind: number; upstream?: string 
  * title and description yourself is the override, and nothing is published
  * until its button is pressed.
  */
-export function ComposePull({
+function ComposePull({
   base,
   startedFrom,
   branch,

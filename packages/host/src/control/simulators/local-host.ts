@@ -39,7 +39,7 @@ import { Simctl, type DeviceScreen, type Recording, screenInPoints } from "./sim
 import { toolPackage, toolsRoot } from "./tools.js"
 
 /** What Settings' try opens: Mako's web app, as a phone opens it. */
-export const MAKO_WEB_APP = "https://app.runmako.co"
+const MAKO_WEB_APP = "https://app.runmako.co"
 const TRY_MS = 120_000
 const SWIPE_MS = 300
 const PINCH_MS = 400
@@ -57,7 +57,7 @@ export interface LocalInput extends InputSocket {
 }
 
 /** A screen's capture as the host keeps it: a frame source it can end when the simulator goes down. */
-export interface LocalCapture extends SimulatorFrameSource {
+interface LocalCapture extends SimulatorFrameSource {
   end(reason: string): void
 }
 
@@ -95,7 +95,7 @@ export function localDriving(options: { dataRoot: string; hub: { entry: string; 
   }
 }
 
-export interface LocalSimulatorHostOptions {
+interface LocalSimulatorHostOptions {
   /** The setup line; `refresh` reads it again, as after a boot. */
   setup: (refresh?: boolean) => Promise<SimulatorSetup>
   /** Where shots and recordings are written. */

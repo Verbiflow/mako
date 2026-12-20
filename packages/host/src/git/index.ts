@@ -28,7 +28,7 @@ export { WorkspaceGit, previewDiffs, treeDiff, treeFiles } from "./workspace-git
 export { hostGit } from "./host-git.js"
 export { CommitAttribution, type CommitAttributionSettings } from "./commit-attribution.js"
 export { PullRequestCredit } from "./pull-request-credit.js"
-export { GitHubRateLimitError, LIMIT_CHECK_EVERY_MS } from "./github-reads.js"
+export { ghAnswer, GitHubRateLimitError, LIMIT_CHECK_EVERY_MS, type GitHubAnswer } from "./github-reads.js"
 export { discoverRepositories, MAX_PROJECT_REPOSITORIES, projectRepositories } from "./repository-discovery.js"
 export { checkoutStatuses, type CheckoutStatuses } from "./checkout-status.js"
 export { editPull, forgetGitHubReads, githubApi, openPullsFrom, githubStatus, listBranchPulls, listPullHeads, readPull, PullReadError, RequiredChecks, type GitHubRunner, type PullTarget } from "./github.js"
@@ -40,7 +40,7 @@ export { registerIssueTools, type IssueToolDeps } from "./issue-tools.js"
 
 export { UtilityRunWhen } from "./automation-run-when.js"
 
-export interface GitMethodsDeps {
+interface GitMethodsDeps {
   /** Thread worktrees remember each branch's pull request; a new or merged one makes them read it again. */
   worktrees: { forgetPulls(): void } | null
   withHost<T>(run: (host: GitTab) => T | Promise<T>): Promise<T>

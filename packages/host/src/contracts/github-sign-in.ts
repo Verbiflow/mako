@@ -8,7 +8,7 @@ export type GitHubSignInEnd = { signedIn: true } | { signedIn: false; reason: st
  * Who the person's cloud Threads are on GitHub, as the account says it: from their sign-in with GitHub, or linked by
  * Connect GitHub. Mako's GitHub App gives a cloud machine a repository's token only for a GitHub user who can read it.
  */
-export const GitHubCloudAccountSchema = z.lazy(() => z.object({
+const GitHubCloudAccountSchema = z.lazy(() => z.object({
   id: z.string().regex(/^\d{1,20}$/),
   login: z.string().min(1).max(100).nullable(),
   source: z.enum(["sign-in", "linked"]),

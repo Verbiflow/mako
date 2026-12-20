@@ -19,7 +19,7 @@ import { compareVersions } from "./runtime-version.js"
  * reads that file, so nothing waits on the network.
  */
 
-export const RELEASES_FILE = "releases.json"
+const RELEASES_FILE = "releases.json"
 
 const ReleaseSchema = z.lazy(() => z.object({ version: z.string(), at: z.number() }))
 const TimelineSchema = z.lazy(() => z.object({
@@ -29,7 +29,7 @@ const TimelineSchema = z.lazy(() => z.object({
   checkedAt: z.number(),
   releases: z.array(ReleaseSchema),
 }))
-export type ReleaseTimeline = z.infer<typeof TimelineSchema>
+type ReleaseTimeline = z.infer<typeof TimelineSchema>
 
 const TimelinesSchema = z.lazy(() => z.record(z.string(), TimelineSchema))
 export type ReleaseTimelines = z.infer<typeof TimelinesSchema>
@@ -82,9 +82,9 @@ export function npmTimelineKey(npmPackage: string): string {
  * builds 0.2.93, 1.0.3, 1.0.4 and 1.0.46 were each installed after npm
  * published them.
  */
-export const RELEASE_MARGIN_MS = 24 * 60 * 60 * 1000
+const RELEASE_MARGIN_MS = 24 * 60 * 60 * 1000
 
-export type ReleaseBound = { ok: true; upTo: string; newest: { version: string; at: number } } | { ok: false; why: string }
+type ReleaseBound = { ok: true; upTo: string; newest: { version: string; at: number } } | { ok: false; why: string }
 
 /**
  * The newest version `timeline` had published by `last` (plus the margin),

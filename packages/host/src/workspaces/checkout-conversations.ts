@@ -1,4 +1,4 @@
-import { statSync } from "node:fs"
+import { stat } from "node:fs/promises"
 import type { CheckoutConversations } from "./thread-worktrees.js"
 import type { WorkspaceConversations } from "./conversations.js"
 
@@ -29,7 +29,7 @@ export function checkoutConversations(
       const stayed: string[] = []
       for (const session of open(from)) {
         const there = `${to}${session.cwd.slice(from.length)}`
-        const cwd = statSync(there, { throwIfNoEntry: false })?.isDirectory() ? there : to
+        const cwd = (await stat(there).catch(() => undefined))?.isDirectory() ? there : to
         if (await live.relocate(session.id, cwd) === undefined) stayed.push(named(session))
       }
       return stayed

@@ -8,7 +8,7 @@ import { createHook, createStore } from "@/state/store"
  * mirrors its answers, and while a build runs reads them again every few seconds until it ends.
  */
 /** A build's log as read: its text, or why it couldn't be. */
-export type SetupLogRead = { kind: "read"; text: string } | { kind: "failed"; why: string }
+type SetupLogRead = { kind: "read"; text: string } | { kind: "failed"; why: string }
 
 interface EnvironmentSetupState {
   byFolder: Record<string, EnvironmentSetupView>
@@ -19,7 +19,7 @@ interface EnvironmentSetupState {
   logs: Record<string, Record<string, SetupLogRead>>
 }
 
-export const environmentSetupStore = createStore<EnvironmentSetupState>({ byFolder: {}, busy: {}, failed: {}, logs: {} })
+const environmentSetupStore = createStore<EnvironmentSetupState>({ byFolder: {}, busy: {}, failed: {}, logs: {} })
 export const useEnvironmentSetup = createHook(environmentSetupStore)
 
 /** How often a build under way is read again. */

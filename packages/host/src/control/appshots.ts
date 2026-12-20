@@ -12,7 +12,7 @@ import { hostLog } from "../base/host-log.js"
 export { frontmostPid }
 
 /** A window as the system's capturer sees it. */
-export interface CapturedWindow {
+interface CapturedWindow {
   windowId: number
   name: string
   thumbnail?: ControlImage
@@ -37,7 +37,7 @@ export interface WindowCapturer {
  * broker (`DriverBroker`), the same owner every task's session goes through,
  * and its once-per-daemon warm-up.
  */
-export interface AppshotDriver {
+interface AppshotDriver {
   connect(): Promise<ComputerDriverClient>
   warm(): Promise<void>
 }

@@ -22,7 +22,7 @@ import { whenIdle } from "@/lib/idle"
  * The projection a shown conversation renders adds about as much again as its
  * blocks weigh, which this budget leaves room for.
  */
-export const WINDOW_MEMORY: ResidencyBudget = { bytes: 64 * 1024 * 1024, recent: 2 }
+const WINDOW_MEMORY: ResidencyBudget = { bytes: 64 * 1024 * 1024, recent: 2 }
 
 /**
  * What one conversation keeps of its finished turns, the one being read included. Past it, the turns read longest ago
