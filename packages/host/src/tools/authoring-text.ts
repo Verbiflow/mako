@@ -380,10 +380,3 @@ export function diffLines(before: string, after: string): AuthoringDiffLine[] {
     lines.push({ kind: "context", text: left[index] ?? "", before: index + 1, after: index + 1 + shift })
   return lines
 }
-
-/** The diff as `diff -u` would print its one hunk, for the doctor and for logs. */
-export function unifiedDiff(path: string, lines: readonly AuthoringDiffLine[]): string {
-  if (!lines.some((line) => line.kind !== "context")) return `${path}: no change`
-  const sign = { context: " ", add: "+", remove: "-" } as const
-  return [`--- ${path}`, `+++ ${path}`, ...lines.map((line) => `${sign[line.kind]}${line.text}`)].join("\n")
-}
