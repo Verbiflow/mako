@@ -20,6 +20,8 @@ const CLONE_MS = 15 * 60_000
 /** How long a look at whether this device reaches a remote may take: a move's weighing waits on it. */
 const REACH_MS = 20_000
 const LOOKUP_LIMIT = 3
+/** The most folders a look for this device's own folder of a project asks the identity of. */
+const SAME_PROJECT_CANDIDATES = 256
 // Beyond the recent checkout hint budget, defer to a foreground search instead of making a duplicate.
 const BACKGROUND_CANDIDATES = 1_024
 
@@ -50,7 +52,9 @@ export interface PlacedCheckoutsDeps {
   projects: string
   /** Folders this device already works in (its Threads' project folders), each maybe a checkout of the remote asked for. */
   known(): readonly string[]
-  worktrees?(): readonly Pick<ThreadWorktree, "repoRoot" | "project">[]
+  worktrees?(): readonly Pick<ThreadWorktree, "repoRoot" | "project" | "path">[]
+  /** A folder's project identity as the account records it (`ProjectIdentities`): another device's project is found here by it. */
+  identity?(folder: string): Promise<string | undefined>
 }
 
 /** `text` without the slashes it ends with, read by hand: a pattern for it slows down on a long run of them. */
@@ -292,6 +296,36 @@ export class PlacedCheckouts {
     }
     const sources = peer && members.length > 1 ? await this.sources(candidates, slots.map(slot => slot.key)) : partial
     return this.clone(name, members, access, peer, sources)
+  }
+
+  /**
+   * Another device's project folder of several repositories, for a Thread it starts here (`mako:place-checkout`): this
+   * device's own folder of the same project by the identity the account records for it (`identity`), which may hold
+   * more or fewer of its repositories, at other folders inside, since the account takes a folder sharing most of a
+   * project's repositories as that project (`settleProjectFolder`); else a folder holding each member at its path, else
+   * every member cloned into a new folder named for the project (`findProject`). Only a project folder its Threads
+   * work in, one it cloned, or one its Thread worktrees were made from counts, never a Thread's worktree: a new Thread
+   * there would work in another's branch.
+   */
+  async findSameProject({ name, identity, members }: { name: string; identity?: string | undefined; members: readonly Member[] }): Promise<Found> {
+    const read = this.deps.identity
+    if (identity && read) {
+      const worktrees = (this.deps.worktrees?.() ?? []).map((row) => row.path)
+      const folders = new Set<string>()
+      for (const row of this.deps.worktrees?.() ?? []) folders.add(row.project)
+      for (const folder of await this.candidates()) folders.add(folder)
+      for (const folder of this.deps.known()) folders.add(dirname(folder))
+      let asked = 0
+      for (const folder of folders) {
+        if (asked >= SAME_PROJECT_CANDIDATES) break
+        if (worktrees.some((path) => within(kept(path), kept(folder)))) continue
+        // A repository is a project of its own; the project folder holding it is the one asked for.
+        if (await lstat(join(folder, ".git")).then(() => true, () => false)) continue
+        asked += 1
+        if (await read(folder).catch(() => undefined) === identity) return { folder }
+      }
+    }
+    return this.findProject(name, members)
   }
 
   find(remote: string, access?: DesktopGitAccess, peer = false): Promise<Found> {

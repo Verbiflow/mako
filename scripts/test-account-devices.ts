@@ -28,7 +28,8 @@ import {
   runPlace,
 } from "@mako/host/contracts/account-devices"
 import { listedSummary } from "@mako/host/contracts/listed-conversations"
-import { choosable, CLOUD_PLACE, defaultPlace, HERE_PLACE, noRemoteLine, placeLine, placeList } from "@mako/host/contracts/run-places"
+import { choosable, CLOUD_PLACE, defaultPlace, HERE_PLACE, placeLine, placeList } from "@mako/host/contracts/run-places"
+import { cloneableMembers, setUpLine, unclonableLine, type FolderSource } from "@mako/host/contracts/place-checkout"
 import { cloneableRemote } from "@mako/host/contracts/place-checkout"
 import { PlaceHarnessesSchema, placeHarnessBlock, placeHarnessWords } from "@mako/host/contracts/place-harnesses"
 import type { HarnessProfile } from "@mako/host/contracts/providers-acp"
@@ -177,7 +178,24 @@ test("the places a new Thread can start: this Mac, the others that can take one 
   assert.equal(defaultPlace(browser, "studio")?.key, "box", "remembered but quiet: the first that can")
   assert.equal(defaultPlace(browser, "loft")!.key, "loft")
   assert.equal(defaultPlace(browser, "nas")!.key, "box", "remembered but behind: the first that can")
-  assert.equal(noRemoteLine("build-box"), "This project has no remote build-box can clone")
+})
+
+test("a device without the project says what it would clone, or exactly why it can't, never that it's away", () => {
+  const project = (members: { path: string; remote?: string }[]): Extract<FolderSource, { kind: "project" }> => ({ kind: "project", name: "monorepo", members })
+  const whole = project([{ path: "docs", remote: "https://github.com/acme/docs.git" }, { path: "mako", remote: "git@github.com:acme/mako.git" }, { path: "api", remote: "https://github.com/acme/api" }])
+  assert.equal(unclonableLine("build-box", whole), undefined)
+  assert.deepEqual(cloneableMembers(whole), whole.members)
+  assert.equal(setUpLine(whole), "Uses its folder of this project, or clones its 3 repositories there")
+  assert.equal(unclonableLine("build-box", project([{ path: "docs" }, { path: "mako", remote: "https://github.com/acme/mako.git" }])), "build-box doesn't have this project yet, and docs has no remote build-box can clone.")
+  assert.equal(unclonableLine("build-box", project([{ path: "docs" }, { path: "web", remote: "/Users/someone/web.git" }, { path: "mako", remote: "https://github.com/acme/mako.git" }])), "build-box doesn't have this project yet, and docs and web have no remote build-box can clone.")
+  assert.equal(unclonableLine("build-box", project([{ path: "docs" }, { path: "web" }])), "build-box doesn't have this project yet, and its repositories have no remote build-box can clone.")
+  assert.equal(cloneableMembers(project([{ path: "docs" }, { path: "mako", remote: "https://github.com/acme/mako.git" }])), undefined, "all or nothing")
+  assert.equal(unclonableLine("build-box", { kind: "none", why: "no-remote" }), "build-box doesn't have this project yet, and its repository has no remote build-box can clone.")
+  assert.equal(unclonableLine("build-box", { kind: "none", why: "not-git" }), "build-box doesn't have this folder, and it isn't a Git repository build-box can clone.")
+  assert.equal(unclonableLine("build-box", { kind: "repository", remote: "git@github.com:acme/shop.git" }), undefined)
+  assert.match(unclonableLine("build-box", { kind: "repository", remote: "/Users/someone/shop.git" })!, /remote is a folder on this computer/)
+  for (const line of [unclonableLine("build-box", { kind: "none", why: "too-many" })!, unclonableLine("build-box", project([{ path: "docs" }]))!])
+    assert.doesNotMatch(line, /offline|asleep|off since|unavailable|reconnect/i)
 })
 
 test("each row that can't take a Thread offers what brings its device back: an action from here, else what to do on it", async () => {

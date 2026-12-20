@@ -30,7 +30,6 @@ Object.assign(globalThis, {
         writes.push([name, value])
         snapshot = { ...snapshot, [name]: value }
       },
-      folderRemote: async (folder: string) => remotes.get(folder) ?? null,
       // As the host answers (`ProjectIdentities`): a repository's folder by its remote.
       projectIdentities: async (folders: string[]) => Object.fromEntries(folders.map((folder) => [folder, portableProjectName(remotes.get(folder) ?? "") ?? null])),
     },

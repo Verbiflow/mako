@@ -6,6 +6,7 @@ import type { WakeFacts, WakeWaited } from "@mako/protocol/wake"
 import type { BackupEntry, BackupRestore } from "./backup-history.js"
 import type { DeviceAccessView } from "./device-access.js"
 import type { CloudStartPlan } from "./cloud-start.js"
+import type { FolderSource } from "./place-checkout.js"
 import type { PlaceHarnesses, PlaceInstall } from "./place-harnesses.js"
 import type { DeviceFollowState, PlaceUpdate } from "./place-update.js"
 import type { PlaceSignInInput, PlaceSignInStarted, PlaceSignInWaited } from "./place-sign-in.js"
@@ -690,7 +691,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     projectSync: (scope: ProjectSyncScope, enabled?: boolean) => invokeTrustedHost<boolean>("mako:project-sync", scope, enabled),
     projectLink: (request: ProjectRequest, local: string) => invokeTrustedHost<string | null>("mako:project-link", request, local),
     projectHere: (request: ProjectRequest, approved?: ProjectPreview) => invokeTrustedHost<ProjectHere>("mako:project-here", request, approved),
-    folderRemote: (folder: string) => invokeTrustedHost<string | null>("mako:folder-remote", folder),
+    folderSource: (folder: string) => invokeTrustedHost<FolderSource>("mako:folder-source", folder),
     projectIdentities: (folders: string[]) => invokeTrustedHost<Record<string, string | null>>("mako:project-identities", folders),
     deviceHarnesses: (device: string) => invokeTrustedHost<PlaceHarnesses>("mako:device-harnesses", device),
     deviceHarnessInstall: (device: string, harness: string) => invokeTrustedHost<PlaceInstall>("mako:device-harness-install", device, harness),

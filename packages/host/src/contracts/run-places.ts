@@ -125,11 +125,6 @@ function sinceWords(since: number, now: number): string {
   return `${day}, ${time}`
 }
 
-/** Why a project can't start on another device: it has no remote there to clone. */
-export function noRemoteLine(name: string): string {
-  return `This project has no remote ${name} can clone`
-}
-
 /**
  * The place a start goes to unless the person picks: the one they last chose while it can still take one, else the
  * first that can.
