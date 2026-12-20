@@ -12,6 +12,7 @@ import {
   liveLeases,
   standingGrants,
   step,
+  stepAll,
   type Actor,
   type BorrowAnswer,
   type BorrowPush,
@@ -117,8 +118,29 @@ export class LocalBorrowing implements Borrowing {
     return this.#change(async (kept) => (await this.#step(kept, { type: "renew", lease, at: this.#now() })).answer ?? { refusal: { refused: "unavailable", reason: "error" } })
   }
 
+  /**
+   * Renews every lease named, in one change: the state is read and written once however many there are. A device's
+   * worktrees hold thousands; renewed one change each, a pass held the host's thread for minutes.
+   */
+  renewAll(leases: readonly string[]): Promise<Map<string, BorrowAnswer>> {
+    return this.#change(async (kept) => {
+      const at = this.#now()
+      const results = await this.#stepAll(kept, leases.map((lease) => ({ type: "renew", lease, at })))
+      return new Map(leases.map((lease, index) => [lease, results[index]?.answer ?? { refusal: { refused: "unavailable", reason: "error" } }]))
+    })
+  }
+
   release(lease: string): Promise<void> {
     return this.#change(async (kept) => void (await this.#step(kept, { type: "release", lease, at: this.#now() })))
+  }
+
+  /** Releases every lease named, in one change. */
+  releaseAll(leases: readonly string[]): Promise<void> {
+    if (!leases.length) return Promise.resolve()
+    return this.#change(async (kept) => {
+      const at = this.#now()
+      await this.#stepAll(kept, leases.map((lease) => ({ type: "release", lease, at })))
+    })
   }
 
   revoke(grant: string, by: Actor, signal?: AbortSignal): Promise<void> {
@@ -294,6 +316,14 @@ export class LocalBorrowing implements Borrowing {
     const result = step(kept.state, input)
     kept.state = result.state
     return this.#follow(kept, input, result)
+  }
+
+  /** Inputs decided in one step, each result followed as `#step` follows its one. */
+  async #stepAll(kept: Kept, inputs: readonly BrokerInput[]): Promise<BrokerStepResult[]> {
+    const { state, results } = stepAll(kept.state, inputs)
+    kept.state = state
+    for (const [index, result] of results.entries()) await this.#follow(kept, inputs[index]!, result)
+    return results
   }
 
   /** A step's effects: its log lines and pushes kept for the change, and its asks to this broker's sources answered. */
