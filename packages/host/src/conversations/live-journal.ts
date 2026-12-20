@@ -61,6 +61,7 @@ import { baseKeptBecause, baseKeptOnceHeld, refreshedFacts, sourceOfPage, stored
 import { RECLAIM_MIN_BYTES, journalOpened, type Reclaimed } from "./journal-reclaim.js"
 import { topic } from "../base/topic.js"
 import { appendRows, prepareRangeWrite } from "./journal-append-ranges.js"
+import { BASE_HEADER_TABLES, baseHeaderOf } from "./journal-base-header.js"
 import type { JournalWriteOp, JournalWriter, JournalWrites } from "./journal-writer.js"
 import { cutOffRequests, mergedBaseSteps } from "./stream-merging.js"
 import { errorMessage } from "../base/error-message.js"
@@ -710,6 +711,12 @@ const RequestTimeSchema = z.lazy(() => z.object({ at: z.number().nonnegative().n
  */
 const MAKO_LOG_TABLE = `CREATE TABLE IF NOT EXISTS log (seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, value TEXT NOT NULL,
   origin TEXT NOT NULL, schema INTEGER NOT NULL);`
+/**
+ * A base row at most this long is a page that names its rows, or none, and its header is read out of it in well under
+ * a millisecond. A longer one is a copy an earlier build kept whole in the row, which only a write gives a header.
+ */
+const SMALL_BASE_BYTES = 64 * 1024
+
 const LogRowSchema = z.lazy(() => z.object({
   seq: z.number().int().positive(),
   at: z.number(),
@@ -1120,7 +1127,9 @@ export class LiveJournal implements Sleeper {
       CREATE TABLE IF NOT EXISTS block_appends (block_id INTEGER NOT NULL, sequence INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY (block_id, sequence));
       ${TURN_INDEX_TABLE};
       ${MAKO_LOG_TABLE};
+      ${BASE_HEADER_TABLES}
       COMMIT`)
+      backfillBaseHeader(connection)
       const activity = journalActivity(connection)
       this.moved = activity.at
       this.activityReady = activity.ready
@@ -2453,24 +2462,57 @@ const BaseHeaderSchema = z.lazy(() => z.object({
   /** A copy kept whole: how many entries it holds. */
   entries: z.number().nullable(),
 }))
+type BaseHeader = z.infer<typeof BaseHeaderSchema>
 const RowBytesSchema = z.lazy(() => z.object({ bytes: z.number().nullable() }))
+const OptionalRowBytesSchema = RowBytesSchema.optional()
 const OptionalBaseHeaderSchema = BaseHeaderSchema.optional()
+const BASE_HEADER_COLUMNS = "bytes, start, has_earlier AS hasEarlier, preview, harness, native_id AS nativeId, path, entry_rows AS entryRows, entries"
+const BASE_HEADER_FIELDS = `octet_length(value) AS bytes, json_extract(value, '$.start') AS start, json_extract(value, '$.hasEarlier') AS hasEarlier,
+  json_extract(value, '$.preview') AS preview, json_extract(value, '$.ref.harness') AS harness, json_extract(value, '$.ref.nativeId') AS nativeId,
+  json_extract(value, '$.ref.path') AS path, json_extract(value, '$.entryRows') AS entryRows, json_array_length(value, '$.entries') AS entries`
+
+/**
+ * Gives a base row written before its journal had `base_header` its header, as a writable opening finds it: at once
+ * for a page's row, which reads in well under a millisecond. A copy kept whole gets one at its next write, which the
+ * sweep makes as it moves the copy onto its session's record; until then readers measure it by its size alone.
+ */
+function backfillBaseHeader(db: DatabaseSync): void {
+  const row = OptionalRowBytesSchema.parse(db.prepare("SELECT octet_length(value) AS bytes FROM base WHERE id=1 AND NOT EXISTS (SELECT 1 FROM base_header WHERE id=1)").get())
+  if (row?.bytes == null || row.bytes > SMALL_BASE_BYTES) return
+  db.prepare(`INSERT OR REPLACE INTO base_header SELECT id, ${baseHeaderOf("value")} FROM base WHERE id=1 AND json_valid(value)`).run()
+}
+
+/**
+ * The base row's header (`base_header`) without parsing the row. Where it has none, or one for a row of another size,
+ * a page's row is read itself; a copy kept whole is measured by its size alone, which `octet_length` reads from the
+ * row's record without loading it, unless `whole` asks for the rest (an inspection), which parses all of it.
+ */
+function storedBaseHeader(db: DatabaseSync, whole: boolean): BaseHeader | undefined {
+  const stored = OptionalRowBytesSchema.parse(db.prepare("SELECT octet_length(value) AS bytes FROM base WHERE id=1").get())
+  if (!stored) return undefined
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='base_header'").get()) {
+    const saved = OptionalBaseHeaderSchema.parse(db.prepare(`SELECT ${BASE_HEADER_COLUMNS} FROM base_header WHERE id=1`).get())
+    if (saved && saved.bytes === stored.bytes) return saved
+  }
+  if (whole || (stored.bytes ?? 0) <= SMALL_BASE_BYTES) return OptionalBaseHeaderSchema.parse(db.prepare(`SELECT ${BASE_HEADER_FIELDS} FROM base WHERE id=1`).get())
+  return { bytes: stored.bytes, start: null, hasEarlier: null, preview: null, harness: null, nativeId: null, path: null, entryRows: null, entries: null }
+}
 
 /** How many rows of a copy one step of `baseHeader` sums: a couple of milliseconds' reading. */
 const ROWS_SUMMED = 512
 
-/** The base row's page, read without decoding its entries, and the bytes of the copy it names: 0 when it names none. */
-function* baseHeader(db: DatabaseSync) {
-  const header = OptionalBaseHeaderSchema.parse(db.prepare(`SELECT length(value) AS bytes,
-    json_extract(value, '$.start') AS start, json_extract(value, '$.hasEarlier') AS hasEarlier, json_extract(value, '$.preview') AS preview,
-    json_extract(value, '$.ref.harness') AS harness, json_extract(value, '$.ref.nativeId') AS nativeId, json_extract(value, '$.ref.path') AS path,
-    json_extract(value, '$.entryRows') AS entryRows, json_array_length(value, '$.entries') AS entries FROM base WHERE id=1`).get())
+/**
+ * The base row's page, read without decoding its entries, and the bytes of the copy it names: 0 when it names none.
+ * `whole`: the page of a copy an earlier build kept whole in the row too, which parses the row (`storedBaseHeader`).
+ */
+function* baseHeader(db: DatabaseSync, whole = false) {
+  const header = storedBaseHeader(db, whole)
   if (!header) return undefined
   const kept = header.bytes !== null && header.bytes > "null".length
   // Rows past the copy's count, or under a base row that names none, are rows written ahead (`stageBase`), not a copy.
   let rows = 0
   if (kept && header.entryRows !== null) {
-    const sum = db.prepare("SELECT sum(length(value)) AS bytes FROM base_entries WHERE id >= ? AND id < ?")
+    const sum = db.prepare("SELECT sum(octet_length(value)) AS bytes FROM base_entries WHERE id >= ? AND id < ?")
     for (let from = 0; from < header.entryRows; from += ROWS_SUMMED) {
       rows += RowBytesSchema.parse(sum.get(from, Math.min(from + ROWS_SUMMED, header.entryRows))).bytes ?? 0
       yield
@@ -2493,7 +2535,7 @@ export function inspectJournal(root: string, id: string) {
     const row = metadataRow(db)
     if (!row) throw new Error("The journal has no metadata row")
     const metadata = MetadataSchema.parse(JSON.parse(row))
-    const header = atOnce(baseHeader(db))
+    const header = atOnce(baseHeader(db, true))
     const base = header?.harness && header.nativeId && header.path && header.start !== null
       ? { start: header.start, hasEarlier: Boolean(header.hasEarlier), preview: Boolean(header.preview), ref: { harness: header.harness, nativeId: header.nativeId, path: header.path } }
       : null
