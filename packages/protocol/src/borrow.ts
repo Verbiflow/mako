@@ -857,8 +857,14 @@ function endLease(state: BrokerState, effects: BrokerEffect[], id: string, why: 
     for (const artifact of artifacts) if (!named(artifact.hash)) effects.push({ effect: "unreferenced", grant: held.lease.grant, version: artifact.hash })
   }
   const { grant, version } = held.lease
-  if (held.lease.mode === "copy" && !Object.values(state.leases).some((other) => !other.ended && other.lease.grant === grant && other.lease.version === version))
+  if (held.lease.mode === "copy" && !anyLease(state, (other) => !other.ended && other.lease.grant === grant && other.lease.version === version))
     effects.push({ effect: "unreferenced", grant, version })
+}
+
+/** Whether a lease held matches, looked at in place: ending each of a pass's leases copied the whole list once each. */
+function anyLease(state: BrokerState, matches: (held: LeaseState) => boolean): boolean {
+  for (const id in state.leases) if (matches(state.leases[id]!)) return true
+  return false
 }
 
 function endGrant(state: BrokerState, effects: BrokerEffect[], id: string, end: GrantEnd): void {
