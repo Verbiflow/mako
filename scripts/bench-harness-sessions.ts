@@ -64,8 +64,11 @@ async function descendants(): Promise<Measured[]> {
     }
   }
   walk(process.pid)
-  if (process.platform === "darwin" && found.length) {
-    const read = await run("footprint", ["-f", "bytes", "--noCategories", ...found.flatMap(({ row }) => ["-p", String(row.pid)])], { maxBuffer: 1 << 24 })
+  // An exited child its parent hasn't reaped yet holds no memory, and `footprint` refuses the whole list over one.
+  for (const each of found) if (each.row.command.startsWith("<defunct>")) each.footprint = 0
+  const living = found.filter(({ footprint }) => footprint === undefined)
+  if (process.platform === "darwin" && living.length) {
+    const read = await run("footprint", ["-f", "bytes", "--noCategories", ...living.flatMap(({ row }) => ["-p", String(row.pid)])], { maxBuffer: 1 << 24 })
       .then(({ stdout }) => stdout, () => "")
     for (const match of read.matchAll(/\[(\d+)\]:.*?Footprint:\s*(\d+)\s*B/g)) {
       const each = found.find(({ row }) => row.pid === Number(match[1]))
@@ -239,6 +242,8 @@ try {
       await Promise.all(conversations.map((each) => each.close()))
       await delay(2_000)
       report.allClosed = summarize(await descendants())
+      // As the host quits: a server a driver keeps for the next conversation ends here, before the home is removed.
+      driver.stop?.()
       await Promise.all(conversations.map((each) => each.model?.close()))
       await (await sharedModel)?.close()
     }
