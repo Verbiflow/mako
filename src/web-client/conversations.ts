@@ -15,7 +15,8 @@ import { listedOwner, type ListedOwner } from "@mako/host/contracts/listed-conve
 import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { z } from "zod"
-import { applyLiveBatch, hydrateLive, listLive, unloadLive } from "@/state/live-recovery"
+import { applyLiveBatch, hydrateLive, keepLivePages, listLive, previewKeptPage, unloadLive } from "@/state/live-recovery"
+import { keepPage, keptPage } from "./kept-pages"
 import { watchLiveResidency } from "@/state/live-residency"
 import { acp } from "@/state/acp"
 import { toolStepped } from "@/state/tool-steps"
@@ -102,12 +103,19 @@ const BoardAnswerSchema = z.object({
   issues: z.array(JsonValue),
 })
 
+/** How long after a newest page is read it's kept for the next visit (`kept-pages.ts`). */
+const KEEP_AFTER_MS = 1_000
+
 export class WebConversations {
   readonly bridge: MakoBridge
   readonly #appHint: ((owner: Owner, hint: RemoteAppHint) => void) | undefined
   readonly #appsReconnected: ((owner: Owner) => void) | undefined
   readonly #gateway: Gateway
   readonly #deviceId: string
+  /** The account whose Threads these are: what this browser keeps of them is kept under it (`kept-pages.ts`). */
+  readonly #account: string
+  /** Pages read and not kept yet, by conversation: kept a moment after, the newest of a burst once. */
+  readonly #keeping = new Map<string, ReturnType<typeof setTimeout>>()
   readonly #row: (conversation: string) => ListedSession | undefined
   readonly #listeners = new Set<(event: HostEvent) => void>()
   /** Sessions a terminal or another app runs, opened on their owner as the list named them, by conversation. */
@@ -124,12 +132,23 @@ export class WebConversations {
   readonly #asleep = new Map<string, number>()
   readonly #waking = new Map<string, ReturnType<typeof setTimeout>>()
 
-  constructor(options: { gateway: Gateway; deviceId: string; row: (conversation: string) => ListedSession | undefined; appHint?: (owner: Owner, hint: RemoteAppHint) => void; appsReconnected?: (owner: Owner) => void }) {
+  constructor(options: { gateway: Gateway; deviceId: string; account: string; row: (conversation: string) => ListedSession | undefined; appHint?: (owner: Owner, hint: RemoteAppHint) => void; appsReconnected?: (owner: Owner) => void }) {
     this.#appHint = options.appHint
     this.#appsReconnected = options.appsReconnected
     this.#gateway = options.gateway
     this.#deviceId = options.deviceId
+    this.#account = options.account
     this.#row = options.row
+    // Every newest page read is kept for the next visit, a moment later so a burst of reads (a resync, a reconnect)
+    // is kept once and the work stays off the frame that draws it.
+    keepLivePages((page) => {
+      const conversation = page.session.id
+      clearTimeout(this.#keeping.get(conversation))
+      this.#keeping.set(conversation, setTimeout(() => {
+        this.#keeping.delete(conversation)
+        keepPage(this.#account, page).catch((error) => console.warn("[mako] a Thread's page wasn't kept for the next visit", error))
+      }, KEEP_AFTER_MS))
+    })
     this.#copies = new WebCopies({ gateway: options.gateway, retold: (conversation) => this.#retold(conversation) })
     this.#watchQuiet()
     const answers: ClientAnswers<undefined> = {
@@ -488,6 +507,10 @@ export class WebConversations {
     // What this page kept of it paints at once; the read that catches it up says "Syncing…" while it runs.
     acp.activate(conversation, false)
     this.#sync(conversation, false)
+    // Nothing held (a cold start): the page this browser kept on its last visit draws as soon as it's read from
+    // storage, until the owner's answer replaces it.
+    if (!acpStore.get().conversations[conversation]?.hydrated)
+      void keptPage(this.#account, conversation).then((page) => page && previewKeptPage(conversation, page), () => undefined)
     return () => {
       stop()
       if (acpStore.get().activeKey === conversation) acp.deactivate()

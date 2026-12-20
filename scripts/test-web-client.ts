@@ -552,7 +552,7 @@ test("opening beside a Thread keeps its own worktree and refuses a change during
     assert.throws(() => checkStart(account.id, uuid(8), first), /Reconnect|checkout changed/)
     assert.equal(checkStart(account.id, STUDIO, first).folder, first.folder)
     const { threads } = foldThreads(accountListStore.get())
-    const web = new WebConversations({ gateway, deviceId: uuid(7), row: (id) => rows.find((each) => each.conversation === id) })
+    const web = new WebConversations({ gateway, deviceId: uuid(7), account: uuid(2), row: (id) => rows.find((each) => each.conversation === id) })
     for (const split of [first, sibling]) {
       const opened = openingSession(threads.find((each) => each.id === split.thread)!)
       assert.equal(opened.row.session, split.session)
@@ -1195,7 +1195,7 @@ test("a sent message says how its delivery stands, and never Delivered on a gues
 test("the web bridge preserves both hold outcomes and typing cannot wake the held Thread again", async t => {
   const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
   const held = row(504, {})
-  const web = new WebConversations({ gateway, deviceId: uuid(1), row: () => held })
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => held })
   let outcome: "unknown" | "not-applied" = "not-applied"
   const calls = t.mock.method(gateway.session, "call", async (operation: Operation) => ({
     v: operation.v, id: operation.id, ok: false as const,

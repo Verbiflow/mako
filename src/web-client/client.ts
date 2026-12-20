@@ -13,6 +13,7 @@ import { setShareBridge } from "@/state/thread-shares"
 import { setVariablesWriter } from "@/state/project-variables"
 import { webVariablesWriter } from "./variables-writer"
 import { webWakeDriver } from "./wake-web"
+import { forgetPages } from "./kept-pages"
 
 /** What the page that hosts the client gives it: where the gateway is, and this browser's sign-in. */
 export interface WebClientOptions {
@@ -108,7 +109,7 @@ export class WebClient {
    */
   conversations(): Promise<WebConversations> {
     this.#conversations ??= import("./conversations").then(({ WebConversations }) => {
-      const conversations = new WebConversations({ gateway: this.gateway, deviceId: this.deviceId, row: (conversation) => this.list.byConversation(conversation), appHint: (owner, hint) => this.appViews.heard(owner, hint), appsReconnected: (owner) => this.appViews.reconnected(owner) })
+      const conversations = new WebConversations({ gateway: this.gateway, deviceId: this.deviceId, account: this.account.id, row: (conversation) => this.list.byConversation(conversation), appHint: (owner, hint) => this.appViews.heard(owner, hint), appsReconnected: (owner) => this.appViews.reconnected(owner) })
       window.mako = conversations.bridge
       this.#loaded = conversations
       return conversations
@@ -140,6 +141,7 @@ export class WebClient {
   /** Ends this browser's sign-in everywhere, and forgets what it kept to paint the next visit. */
   async signOut(): Promise<void> {
     this.list.forget()
+    await forgetPages(this.account.id).catch(() => undefined)
     this.stop()
     await this.options.signOut()
   }

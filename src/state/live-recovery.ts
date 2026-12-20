@@ -515,6 +515,36 @@ export function refreshReconnectedOwner(id: string): Promise<boolean> {
   return hydrateLive(id)
 }
 
+/**
+ * Where a window keeps the newest page of each conversation it reads, for its next visit (the web's IndexedDB,
+ * `kept-pages.ts`): told each page a read of the head took in. Unset, nothing is kept.
+ */
+let keptPages: ((page: LiveSnapshot) => void) | undefined
+
+/** Keeps every newest page read through `keep` until the returned function is called. */
+export function keepLivePages(keep: (page: LiveSnapshot) => void): () => void {
+  keptPages = keep
+  return () => {
+    if (keptPages === keep) keptPages = undefined
+  }
+}
+
+/**
+ * A page this window kept from an earlier visit, drawn while the read that opens the conversation is out, as a copy's
+ * preview is: the stream's cursor, pending messages and hydration are left alone, so the owner's snapshot replaces it
+ * whole. Nothing is drawn over a transcript already shown, or once that read has answered.
+ */
+export function previewKeptPage(id: string, page: LiveSnapshot): boolean {
+  const current = acpStore.get().conversations[id]
+  if (current?.kind !== "live" || current.hydrated || current.readRefusal || current.blocks.length || !fetching.has(id)) return false
+  if (page.session.id !== id || (current.threadId && page.threadId !== current.threadId)) return false
+  receiveLive(id, { from: "answer" }, () => replaceAcpConversation(id, {
+    ...current, base: page.base, blocks: page.blocks,
+    projection: projectLive(page, current.projection, current.pendingPrompts),
+  }))
+  return true
+}
+
 export async function hydrateLive(id: string, quiet = false, checkHold = false, opening = false): Promise<boolean> {
   if (!hasBridge() || (!checkHold && cloudHold(id))) return false
   const existing = fetching.get(id)
@@ -560,7 +590,10 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
         const held = acpStore.get().conversations[id]
         if (held?.kind === "live") dropHeld(held)
       }
-      else if (snapshot) applyLiveSnapshot(snapshot, undefined, covers, fresh && !read.moved)
+      else if (snapshot) {
+        applyLiveSnapshot(snapshot, undefined, covers, fresh && !read.moved)
+        if (!snapshot.copy) keptPages?.(snapshot)
+      }
       else {
         pending.delete(id)
         // A listed Session can outlive a readable journal. Its status alone cannot
