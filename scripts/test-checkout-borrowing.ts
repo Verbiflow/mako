@@ -212,7 +212,8 @@ assert.equal((await lapsing.borrowing.leases()).length, 0)
     })
     return broker
   }
-  const indexOf = (name: string) => JSON.parse(readFileSync(join(root, name, "placed.json"), "utf8"))
+  // A broker that never placed anything has no index on disk: a read doesn't write one.
+  const indexOf = (name: string) => (existsSync(join(root, name, "placed.json")) ? JSON.parse(readFileSync(join(root, name, "placed.json"), "utf8")) : [])
   const staging = () => readdirSync(join(root, "worktrees")).filter((name) => name.startsWith("."))
   const emptied = () => staging().every((name) => readdirSync(join(root, "worktrees", name)).length === 0)
 

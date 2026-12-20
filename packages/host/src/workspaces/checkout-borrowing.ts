@@ -459,7 +459,7 @@ export class CheckoutBorrowing {
     const placed = folder ? (JSON.parse((await readFile(join(folder, "placed.json"), "utf8").catch(() => "")) || "[]") as Placed[]) : this.#memory
     const { keep, value } = await change(placed)
     if (!folder) this.#memory = keep
-    else await writeFileAtomically(join(folder, "placed.json"), JSON.stringify(keep), { mode: 0o600 })
+    else if (keep !== placed) await writeFileAtomically(join(folder, "placed.json"), JSON.stringify(keep), { mode: 0o600 })
     return value
   }
 }
