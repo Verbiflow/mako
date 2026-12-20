@@ -367,8 +367,9 @@ load average, and the person's own work, the busy cores the Fins' own
 processes weren't measured to take, presses only while it leaves fewer idle
 cores than their reserve: on 2026-11-05 six short `git status` at a time
 held this 14-core Mac's load at 18 with 5 cores idle. Every Mako app check holds
-one of the builds capacity keeps room for (`BuildSlots`). A suite started
-directly by a harness shell runs outside those slots. What's shared (the
+one of the builds capacity keeps room for (`BuildSlots`). A build or test run
+an agent starts from its own shell goes through the build lane at its call's
+gate instead (below). What's shared (the
 device's room for Fins, its build slots, a base to land on) speaks one
 vocabulary (`contracts/leases.ts`): a holder, a hold limit, release when the
 work ends, and a line served by priority class, then round robin across
@@ -916,6 +917,49 @@ so a `wait` start and what waits `after` it hold
 (`test:fin-turn-ends`; `AgentsDeps.reportAsks`, which `AgentsWorld` leaves
 off unless a test passes `reportAsks`, so a script of one turn per Fin keeps
 its subject).
+
+### The build lane
+
+Builds several agents start at once are what push a Mac into compression,
+swap and jetsam, not the agents: three `tsgo` type checks held 12.3 GB on a
+36 GB Mac, and agent commands peaked at 8 GB within an hour. So a build or
+test run an agent starts from its shell takes a slot at the call's gate,
+before it runs (`BuildLane`, `conversations/build-lane.ts`). A shell line is a
+build when any of its commands is one `buildProcess` reads as a build, or a
+package's build tool run through its runner (`npx tsc`, `pnpm exec vitest`):
+`buildCommand`.
+
+- **With room nothing waits.** The only build goes without a look at the
+  machine. Past it, a build goes at once while free memory (`freeMemory`:
+  macOS's `kern.memorystatus_level`, Linux's `MemAvailable`), less what each
+  running build may still take before its measured peak
+  (`FinCost.buildMemoryBytes`, less what its processes hold now,
+  `buildBytes`), less a margin of a sixteenth of memory, still holds one more
+  peak (`buildFits`). A machine read short of memory in the last half minute
+  takes no second build. Where free memory can't be read, capacity's build
+  count is the bound. The app checks' slots count as running builds.
+- **Without room it waits, bounded.** It waits in line until a slot frees,
+  a look every 2 s finds room, or 3 minutes pass (`BUILD_WAIT_MOST_MS`), and
+  then runs anyway. Its row says so: "Waiting to run npm run typecheck · for a
+  build slot · 2 running" (`build-wait`).
+- **One slot per call tree.** A conversation that holds a slot passes again at
+  once, so a build that runs a build, a subagent's build or a second call of
+  the same turn takes no second slot and never waits on its own.
+- **Released when the call ends.** A post hook, or the stream's finished
+  command for a harness without one (Codex), frees the slot; a slot whose end
+  is never heard frees after 15 minutes. A build sent to the background frees
+  its slot when its call returns, and the memory it holds is what the next
+  look reads.
+
+Each harness's way in says how long its hook may be held, so a wait always
+ends before the harness gives up on Mako: Claude's in-process PreToolUse
+callback (timeout 200 s), Codex's, Devin's and agy's command hooks before a
+call (`curl -m 200`, posting to `/calls/<event>?wait=180000`; Codex gives a
+PreToolUse hook 600 s by default), OpenCode's plugin (OpenCode sets no timeout
+of its own), Grok's `pre_tool_use` client hook over ACP (200 s), and any ACP
+agent's permission ask before a command (`kind: "execute"`), whose allowed
+answer waits. Cursor's shell runs inside its SDK's child process, which has no
+hook that can wait, so its builds aren't gated.
 
 A wait armed by a Fin records the request that armed it (`originRequest`).
 When that turn completes without a report, Mako keeps the wait's description
