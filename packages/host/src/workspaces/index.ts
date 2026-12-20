@@ -20,7 +20,6 @@ import { basename, dirname, join } from "node:path"
 import { declareSessionMethods, type SessionMethodsDeps } from "./session-methods.js"
 import type { MethodTable } from "../base/methods.js"
 import type { HostJobs, JobDemand } from "../base/host-jobs.js"
-import { TreeWalks } from "./tree-walks.js"
 import { WorktreeRetention, WORKTREE_RETENTION_MS } from "./worktree-retention.js"
 import { SUMMARY_PASS_MS } from "./thread-worktrees.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -391,8 +390,6 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     return paths
   }
 
-  // The retention passes' walks of whole trees share one worker, off the main thread.
-  const walks = new TreeWalks()
   const retention = !deps.readOnly && store && shared && worktrees ? new WorktreeRetention({
     file: join(shared, "worktree-retention.json"),
     root: worktrees.root,
@@ -426,7 +423,6 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       await processes?.forgetPrepared(path)
       for (const row of store.worktrees()) if (row.path !== path && pathInside(path, row.path)) await processes?.forgetPrepared(row.path)
     },
-    walks,
   }) : null
   if (!deps.readOnly && shared && store) {
     const owned = {
@@ -459,9 +455,9 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       fin: (thread) => store.edges().of(thread) !== undefined,
       ancestorsClosed: (thread) => threadDataAncestorsClosed(store, deps.archived, thread),
       whose: (app) => whoseApp(app),
-      runningApps: async () => {
+      appRunning: async (app) => {
         if (!processes) throw new Error("Running apps are unavailable.")
-        return (await processes.activeRead()).map((running) => running.app)
+        return (await processes.activeRead()).some((running) => running.app === app)
       },
       using: async (path) => {
         if (!deps.retirementUsers) throw new Error("Live-use checks are unavailable.")
@@ -470,7 +466,6 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       openFiles,
       idleDays: scratchDays,
       registered: (thread) => existsSync(join(shared, "scratch-owners", `${thread}.json`)),
-      walks,
     })
   }
   // Reconsider registered worlds left by a crash once conversations have opened, then hourly; with them, what Threads
@@ -566,7 +561,6 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       await worktrees?.closeSummaries()
       await borrowing?.borrowing.close()
       await deps.liveHistory?.close()
-      await walks.close()
     },
   }
 }

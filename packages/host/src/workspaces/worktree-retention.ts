@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { lstat, mkdir, readFile, realpath, rename, rm, rmdir } from "node:fs/promises"
+import { lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir } from "node:fs/promises"
 import { dirname, join, sep } from "node:path"
 import { relativeInFolder, strictlyInside } from "../base/real-folders.js"
 import { setImmediate } from "node:timers/promises"
@@ -10,7 +10,6 @@ import type { ThreadId } from "../contracts/thread-identity.js"
 import type { ReclaimItem } from "../contracts/storage.js"
 import type { RetiredWork, ThreadWorktree, WorktreeRetentionReport, WorktreeRetentionSettings, WorktreeRetirement } from "../contracts/thread-worktrees.js"
 import { PROJECT_CHECKOUT_FILE, projectCheckoutText, worktreeCheckout } from "../contracts/thread-worktrees.js"
-import { TreeWalks } from "./tree-walks.js"
 
 export const WORKTREE_RETENTION_MS = 60 * 60_000
 export const MIN_RETIREMENT_PASS_MS = 10 * 60_000
@@ -33,8 +32,6 @@ const FinishedFinsSchema = z.lazy(() => z.object({ keep: z.boolean() }))
 const ProjectCheckoutSchema = z.lazy(() => z.object({ project: z.string().min(1) }))
 /** A path is at most a few KB; a larger file by that name is nothing Mako wrote, and isn't read. */
 const MARKER_MAX_BYTES = 16 * 1024
-/** A checkout with more entries than this isn't judged in one pass; it's kept. */
-const WALK_LIMIT = 50_000
 
 interface Deps {
   file: string
@@ -64,8 +61,6 @@ interface Deps {
    */
   remove(path: string, finished: boolean, person?: boolean): Promise<void>
   packagesRemoved(path: string): Promise<void>
-  /** Where a checkout's files are walked: the host's one walk worker, or one of this store's own. */
-  walks?: TreeWalks
   now?(): number
 }
 
@@ -77,17 +72,13 @@ interface Deps {
 export class WorktreeRetention {
   readonly store = "worktrees"
   readonly #deps: Deps
-  readonly #walks: TreeWalks
   #pass: Promise<WorktreeRetentionReport> | undefined
   #last: WorktreeRetentionReport | undefined
   #event: NodeJS.Timeout | undefined
   #closed = false
   #lastStart: number | undefined
 
-  constructor(deps: Deps) {
-    this.#deps = deps
-    this.#walks = deps.walks ?? new TreeWalks()
-  }
+  constructor(deps: Deps) { this.#deps = deps }
 
   async settings(): Promise<WorktreeRetentionSettings> {
     const text = await readFile(this.#deps.file, "utf8").catch((error: NodeJS.ErrnoException) => {
@@ -244,14 +235,12 @@ export class WorktreeRetention {
   // Discard unrelated handles once for the whole plan. Each removal still gets a fresh, complete snapshot.
   async #previewFiles(): Promise<string[]> {
     const relevant: string[] = []
-    // A prefix test first: `strictlyInside` resolves both paths, and lsof lists tens of thousands.
-    const inside = `${this.#deps.root}${sep}`
     for (const [index, file] of (await this.#deps.openFiles()).entries()) {
       if (index && index % 512 === 0) {
         await setImmediate()
         this.#checkOpen()
       }
-      if (file.startsWith(inside) && strictlyInside(this.#deps.root, file)) relevant.push(file)
+      if (strictlyInside(this.#deps.root, file)) relevant.push(file)
     }
     return relevant
   }
@@ -359,22 +348,41 @@ export class WorktreeRetention {
       this.#checkOpen()
       if (!open) throw new Error("Open-file state is unavailable.")
       if (open.some(file => relativeInFolder(path, file) !== undefined) || (await this.#deps.using(path)).length) throw new Error("A process, provider, terminal or app still has the checkout open.")
-      // Every entry of the checkout is read on the walk worker; only what it found comes back here.
-      const walked = await this.#walks.checkout({
-        path, members: members.map((member) => member.path), marker: join(path, PROJECT_CHECKOUT_FILE), markerMaxBytes: MARKER_MAX_BYTES, cutoff, limit: WALK_LIMIT,
-      })
-      for (const packages of walked.packages) {
-        result.packages.push(packages.path)
-        result.packageIdentities.push(packages)
+      let recent = false
+      let visited = 0
+      const walk = async (folder: string): Promise<void> => {
+        for (const entry of await readdir(folder, { withFileTypes: true })) {
+          this.#checkOpen()
+          if (++visited > 50_000) throw new Error("The checkout is too large to inspect in one pass; it was kept.")
+          if (entry.name === ".git") continue
+          const file = join(folder, entry.name)
+          const install = entry.name === "node_modules" || (entry.name === ".venv" && await lstat(join(file, "pyvenv.cfg")).then(info => info.isFile(), () => false))
+          if (install) {
+            if (!entry.isDirectory() || await realpath(file) !== file) throw new Error("Installed packages use a shared or linked folder.")
+            const info = await lstat(file)
+            result.packages.push(file)
+            result.packageIdentities.push({ path: file, device: info.dev, inode: info.ino })
+            continue
+          }
+          const inRepository = members.some(member => strictlyInside(member.path, file) || (entry.isDirectory() && (member.path === file || strictlyInside(file, member.path))))
+          let marker = false
+          if (!inRepository && entry.isFile() && file === join(path, PROJECT_CHECKOUT_FILE)) {
+            // Mako's own file, to the byte, whichever project it names: a checkout started from another Thread's is
+            // recorded as made from that one (`first.project`) and names the project that one is of.
+            const text = (await lstat(file)).size <= MARKER_MAX_BYTES ? await readFile(file, "utf8") : ""
+            marker = namesProject(text)
+          }
+          if (!inRepository && !marker) result.checkoutSkip = "Files outside the repositories keep this project checkout."
+          if (!entry.isSymbolicLink()) {
+            if (entry.isDirectory()) await walk(file)
+            else if ((await lstat(file)).mtimeMs > cutoff) recent = true
+          }
+        }
       }
-      // Mako's own file, to the byte, whichever project it names: a checkout started from another Thread's is recorded
-      // as made from that one (`first.project`) and names the project that one is of.
-      if (walked.outside || (walked.markerText !== undefined && !namesProject(walked.markerText))) result.checkoutSkip = "Files outside the repositories keep this project checkout."
-      if (walked.stopped !== undefined) {
-        result.packageSkip = walked.stopped
-        result.checkoutSkip ??= walked.stopped
+      try { await walk(path) } catch (error) {
+        result.packageSkip = error instanceof Error ? error.message : "Installed package folders could not be inspected."
+        result.checkoutSkip ??= result.packageSkip
       }
-      const recent = walked.recent
       this.#checkOpen()
       const privateIgnored = (member: ThreadWorktree, entries: string[]) => entries.some(entry => !result.packages.some(packages => packages === join(member.path, entry.replace(/\/$/, "")) || strictlyInside(packages, join(member.path, entry))))
       // No Git calls, fetches or quiet-period tests gate package reclamation.
