@@ -228,14 +228,64 @@ export function cloudWords(limits: CloudFinLimits): string {
   return parts.length ? parts.join(" · ") : "By your plan"
 }
 
+/**
+ * This device's Fins at work against how many it runs at once, as every answer says them: `agents_status` `room.here`,
+ * a start's `atOnce`, and a refused or queued start's words, all read from one count (`Agents.deviceRoom`).
+ *
+ * A Fin is at work while a turn of it runs: launching, sent, running, or a retry Mako sends by itself, and it isn't
+ * waiting on the person. Only those hold a place, here or in a tree. One that shows as working with no turn running
+ * (waiting on its own Fins, on a wait it armed, on a command it left running, on its move or a usage limit's reset)
+ * holds none, or a lead's Fins would wait for the lead: it's counted as waiting, apart (`room.tree.waiting`).
+ *
+ * The number moves while Fins run: pressure lowers it a step at a time and the cost of the harnesses at work sets it.
+ * Fins already at work keep going when it drops, and a Fin given new work goes on without waiting for room, so
+ * `working` can pass `of`: `why` then says so.
+ */
+export interface DeviceRoom {
+  /** Fins at work on this device, every Thread's, with other places' work it runs in a Fin's place (`lent`). */
+  working: number
+  /** How many it runs at once now: its capacity, or the person's own number. */
+  of: number
+  /** Of `working`: Fins outside the asking Thread's tree. */
+  others?: number
+  /** Of `working`: other places' work this device runs in a Fin's place. */
+  lent?: number
+  /** While `of` is below its usual number, or `working` is past it: why, in words. */
+  why?: string
+}
+
+/** What `working` holds besides the asker's own tree's Fins: " (2 of them other Threads', 1 another place's work it runs)". */
+function deviceParts(parts: { others?: number; lent?: number }): string {
+  const said = [...parts.others ? [`${parts.others} of them other Threads'`] : [], ...parts.lent ? [`${parts.lent} another place's work it runs`] : []]
+  return said.length ? ` (${said.join(", ")})` : ""
+}
+
+/** Why a device can have more Fins at work than it takes now. */
+const FINS_PAST = "Fins already at work keep going when the number drops, and a Fin given new work goes on without waiting for room; a new start waits until fewer are at work"
+
+/**
+ * How a device's Fins at work stand against its number, in one sentence: what the count holds, a number lowered for
+ * now and why, and Fins past it and why they run. A count lowered for now reads like a bug as "4 of the 1", and one
+ * past its number as "8 of the 7".
+ */
+export function deviceRoomWords(working: number, limit: Extract<FinPlaceLimit, { place: "device" }>, parts: { others?: number; lent?: number } = {}): string {
+  const of = limit.atOnce
+  const past = working - of
+  const pastWords = past > 0 ? `${past} past it: ${FINS_PAST}` : ""
+  if (!limit.lowered && past <= 0) return `${working} of the ${of} Fins this device runs at once ${working === 1 ? "is" : "are"} at work${deviceParts(parts)}`
+  const counted = `${working} Fin${working === 1 ? " is" : "s are"} at work on this device${deviceParts(parts)}`
+  if (!limit.lowered) return `${counted}, ${past} past the ${of} it runs at once now: ${FINS_PAST}`
+  return `${counted}, and it takes ${of} at once for now, not its usual ${limit.lowered.normal}: ${limit.lowered.why}${pastWords ? `. ${pastWords}` : ""}`
+}
+
+/** `DeviceRoom.why`: said only while the number is lowered or passed, so a plain count carries no words. */
+export function deviceRoomWhy(working: number, limit: Extract<FinPlaceLimit, { place: "device" }>, parts: { others?: number; lent?: number } = {}): string | undefined {
+  return limit.lowered || working > limit.atOnce ? deviceRoomWords(working, limit, parts) : undefined
+}
+
 /** Why a place takes no more Fins now, in the words a refused start or a queued one says; undefined while it has room. */
-export function placeFull(limit: FinPlaceLimit, working: number): string | undefined {
-  if (limit.place === "device") {
-    if (working < limit.atOnce) return undefined
-    // A count lowered for now reads like a bug as "4 of the 1": say what it normally is, why it's lower and how it comes back.
-    if (limit.lowered) return `${working} Fin${working === 1 ? " is" : "s are"} at work here, and this device takes ${limit.atOnce} at once for now, not its usual ${limit.lowered.normal}: ${limit.lowered.why}`
-    return `${working} of the ${limit.atOnce} Fins this device runs at once are at work`
-  }
+export function placeFull(limit: FinPlaceLimit, working: number, parts: { others?: number; lent?: number } = {}): string | undefined {
+  if (limit.place === "device") return working < limit.atOnce ? undefined : deviceRoomWords(working, limit, parts)
   if (limit.unavailable) return "the account's cloud limits could not be confirmed"
   if (limit.atOnce !== undefined && working >= limit.atOnce) return `${working} of the ${limit.atOnce} cloud Fins the person's plan runs at once are at work`
   if (limit.dailySpendCents !== undefined && (limit.spentTodayCents ?? 0) + (limit.reservedTodayCents ?? 0) >= limit.dailySpendCents)
