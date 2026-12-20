@@ -280,8 +280,7 @@ daemon and keeps its supersession notices only for a daemon without it; it
 refuses a daemon whose `contract_version` is not `0.8.x`.
 
 The patch applies on top of `release.patch` +24 (it builds on +24's retained
-transports, so not to the upstream base alone). Evidence:
-[driver-snapshots](../../docs/audits/2026-10-12/driver-snapshots/README.md).
+transports, so not to the upstream base alone).
 
 +24 releases input a dead daemon left held on macOS: each
 key or button press is journaled beside the socket before it is posted, the
@@ -310,15 +309,12 @@ receipts; continuation requires observation. This is reactive recovery, with
 23–99 ms between the fixture's activation notifications. Physical typing and
 general proactive prevention remain unproven. Wayland drag duration is now
 honored; four packaged scale/rotation/load workflows pass with forty hidden jobs.
-See the [current evidence](../../docs/audits/2026-09-23/local-control-focus15/README.md).
 
 +mako.14 fixes fractional-scale pointer coordinates and rotated/mirrored native
 screenshots on Wayland. It uses compositor logical geometry and lossless pixel
 transforms. Eleven packaged Sway workflows pass, including combined 150% scale
 and 90° rotation. This does not extend acceptance to untested compositor families
-or prove general Mac focus-steal prevention. Direct Mac comparisons and rejected
-approaches are recorded in the
-[continuation report](../../docs/audits/2026-09-23/local-control-focus14/README.md).
+or prove general Mac focus-steal prevention.
 
 This release adds owned exact-window recording: ScreenCaptureKit on macOS and
 XComposite on X11. Physical cursors are excluded. Actual native click, move, drag and scroll
@@ -345,8 +341,7 @@ passes complete jobs and X11 recording under OrbStack translation.
 Native AMD +19 acceptance covers X11 jobs/gestures/recording, Sway scale and
 rotation and standalone lifecycle.
 Linux +24 is packaged for ARM64 and x64 and passes the same suites on ARM64 (plus
-labwc/Weston/KWin, GNOME 46 and the CLI/lifecycle jobs) and on translated x64
-([evidence](../../docs/audits/2026-09-26/linux24/README.md)). Native x64 has not
+labwc/Weston/KWin, GNOME 46 and the CLI/lifecycle jobs) and on translated x64. Native x64 has not
 rerun on +24. The held-input journal is macOS-only.
 
 `node scripts/package-control-driver.mjs <checkout>` signs the Mac build and checks
@@ -412,8 +407,6 @@ Mako and `@mako/control`. This selects an isolated daemon; it does not install
 or update CuaDriver.app. The test checks raw values through public MCP calls
 against an independently written Cocoa state file.
 
-Acceptance evidence and remaining gates:
-[background-control-fixes](../../docs/audits/2026-09-22/background-control-fixes/README.md).
 Release integration, signed packaging, multiple native windows, hidden windows,
 popups and concurrent foreground typing remain required before broader keyboard
 support is enabled. Patch provenance is upstream Cua (MIT); preserve its license

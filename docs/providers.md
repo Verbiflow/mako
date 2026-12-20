@@ -2936,8 +2936,7 @@ record will have until it lands; its notifications keep only what no record
 holds: status, errors, usage, notices, approvals and the driver's effects. A
 command its sandbox refused (no item in 0.159.3) and a code cell's MCP
 calls (no response item) draw from their records like any call
-(`refused-command.json`, `code-mode.json`,
-`docs/audits/2026-10-12/codex-one-decoder`).
+(`refused-command.json`, `code-mode.json`).
 
 A marker about the harness's setup rather than the current turn (an MCP
 server that didn't start, a configuration warning, an imported setting, a

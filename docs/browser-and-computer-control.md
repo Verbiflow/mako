@@ -34,8 +34,7 @@ Linux deployment recipe, not another package implementation. Build with
 public imports/types, relocation, workers, cleanup and release boundaries.
 `packages/control-runtime/src/browser-tools-main.ts` is a focused regression harness,
 not a managed or runtime-recognized server.
-`packages/control/test` covers the pure layer; `docs/audits/2026-09-14/`
-holds the measurements the design rests on.
+`packages/control/test` covers the pure layer.
 
 Every provider receives a task-owned `mako-control` CLI and private session file.
 `ControlSessions` starts the worker; provider environments receive PATH/session
@@ -910,9 +909,7 @@ warmed once.
 flight, the last calls' timings and the processes on the driver's side,
 never their contents. `packages/control-runtime/test/driver-broker.mjs`
 covers it against a fake daemon, `scripts/benchmark-control-driver.mjs`
-measures the topology, and the audits are
-`docs/audits/2026-10-12/control-driver-broker.md` and
-`docs/audits/2026-10-12/driver-snapshots/README.md`.
+measures the topology.
 
 ## Granting computer use on a Mac: the permission card
 
