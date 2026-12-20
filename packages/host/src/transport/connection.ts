@@ -52,7 +52,7 @@ function disconnection(error: Error): RuntimeDisconnectedError | null {
  */
 const OWN_CONNECTION = { agent: false } as const
 /** Any event line's channel, read before its head is parsed: a line on a channel this build doesn't read is passed over. */
-const EVENT_CHANNEL = z.object({ channel: z.string() })
+const EVENT_CHANNEL = z.lazy(() => z.object({ channel: z.string() }))
 
 interface RuntimeRequest<Reply> {
   socket: string

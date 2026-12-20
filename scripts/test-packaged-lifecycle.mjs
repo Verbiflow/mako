@@ -539,7 +539,6 @@ try {
   execFileSync("codesign", ["--verify", "--deep", "--strict", app], {
     stdio: "pipe",
   })
-  const launchedAt = Date.now()
   const launch = await startPackage()
   report.phases.push({ phase: "packaged-launch", ...launch })
   const permissions = await bridge("computerPermissions", [])
