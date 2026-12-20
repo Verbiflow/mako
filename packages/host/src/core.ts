@@ -17,11 +17,8 @@ import { withHostClient } from "./base/host-client.js"
 import type { ThreadRef } from "@mako/sessions"
 import { unreadCounts } from "@mako/sessions/unread-index"
 import { watchWake } from "./base/wake.js"
-import { Advertiser, ADVERTISE_EVERY_MS, linkAdvertisement } from "./base/advertiser.js"
-import { deviceProbe, probeCapabilities, type SimulatorFacts } from "./base/capabilities.js"
-import { setupStep } from "./contracts/simulator-setup.js"
 import { declareTelemetryMethods, type MachineGatewayLink } from "./usage/index.js"
-import { machinePreferences, CliReadings, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
+import { machinePreferences, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
 import { hostPlatform, onMac } from "./base/platform.js"
@@ -56,6 +53,7 @@ import { openSessions } from "./core-sessions.js"
 import { openAccount } from "./core-account.js"
 import { openCoreThreads } from "./core-threads.js"
 import { openCoreBase } from "./core-base.js"
+import { advertiseThisMac } from "./core-advertiser.js"
 
 /** How long after start the held messages the last host left are first looked at for their time. */
 const HELD_WAKES_AFTER_START_MS = 2_000
@@ -437,59 +435,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const { cloudConversations, checkpointsFile, cloudBoards } = openCloudConversations({ git, late, environment, fixtureDesk, config, emit, variableValues, deviceTrust, staged, providerHost, syncReadings, telemetry, shell, web, conversationsOpened, carriedFiles, globalInstructions, workspaceClients, threads, catalog, reportWindow, methods, harnesses, uploads })
   const { opened, oneShotRoutes, helperOrigin } = await openCoreConversations({ late, workspaces, controlSessions, control, environment, providerHost, preferences, harnesses, preferenceListeners, config, checkoutRepositories, children, deviceInventory, publicationOwner, enrollment, threads, reportWindow, reportedRows, shell, rulesRoot, rulesEdited, rulesAccount, variableValues, sessions, owner, streams, writeHolds, fixtureDesk, machinePeers, machineLink, machineRunner, deviceTrust, finDefaults, machineRules, globalInstructions, carryHome, finCapacity, lent, buildSlots, methods, cloudConversations, cloudMachine, git, telemetry, emit, tools, linkMentionedIssues, movesUnderWay, admission, trace, conversationsOpen, recipes, followedChanged })
   const { live, runs, native } = opened
-  // What this Mac can serve another place (its OS, Xcode, simulators, emulators, GPU, CLIs) and its room, said to the
-  // account's broker on its runtime link and to its own: on a change, as the link enrols, and hourly. Only what the
-  // person lends is said, by the grants that stand here and at the account. A cloud machine and a fixture desk lend nothing.
-  if (config.machineAgentFd === undefined && !fixtureDesk) {
-    const simulatorFacts = async (): Promise<SimulatorFacts | undefined> => {
-      // Only a Mac has Xcode and iOS simulators to say: elsewhere there are none, as control's own reading would find.
-      if (!onMac()) return undefined
-      const { simulators, simulatorSetup } = await control.load(localWords("what this Mac can serve"))
-      const [listed, setup] = await Promise.all([simulators.list({ kind: "person" }), simulatorSetup.read()])
-      if ("refused" in listed) return undefined
-      const here = listed.hosts.find((host) => host.kind === "local")
-      if (!here) return undefined
-      const xcode = setupStep(setup, "xcode")?.xcode?.version
-      return { ios: here.platforms.ios, simulators: listed.simulators.filter((simulator) => simulator.hostId === here.id), ...(xcode && { xcode }) }
-    }
-    const brokers = async () => {
-      const saved = await secrets.borrowing()
-      return [workspaces.worktrees?.borrowing.borrowing, saved].filter((broker) => broker !== undefined)
-    }
-    const clis = new CliReadings({ installed: () => harnesses.updates.snapshot(), processes: providerHost.discovery })
-    const advertiser = new Advertiser({
-      probe: () => probeCapabilities(deviceProbe(simulatorFacts, () => clis.read())),
-      lending: async () => {
-        const [here, account] = await Promise.all([
-          brokers().then((found) => Promise.all(found.map((broker) => broker.grants()))),
-          late.cloud?.borrow?.grants().catch(() => null),
-        ])
-        return [...here.flat(), ...(account ?? [])]
-      },
-      devices: async () => {
-        const [found, account] = await Promise.all([brokers(), late.cloud?.deviceId().catch(() => undefined)])
-        return [...found.map((broker) => broker.device), ...(account ? [account] : [])]
-      },
-      room: () => {
-        const capacity = finCapacity.reading()
-        return { slots: { used: opened.agents?.workingHere() ?? 0, of: capacity.atOnce }, load: capacity.why }
-      },
-      sinks: [
-        (advertisement) => late.cloud?.advertise?.(linkAdvertisement(advertisement, ownCapabilities())) ?? false,
-        async ({ capabilities, slots }) => {
-          await Promise.all((await brokers()).map((broker) => broker.advertise(capabilities, slots)))
-        },
-      ],
-      log: (message, fields) => hostLog("borrowing", message, fields),
-    })
-    late.advertiser = advertiser
-    jobs.every(localWords("advertise what this Mac can serve"), ADVERTISE_EVERY_MS / 12, () => advertiser.probe(), { firstAfterMs: 10_000 })
-    // Its room moves only while agents work here (its Fins' places, and the capacity the room watch reads then): looked
-    // at every 15 s then, and once as work starts or ends. An idle Mac's room stands still and says nothing.
-    jobs.every(localWords("advertise this Mac's room"), 15_000, () => advertiser.roomChanged(), { needs: [atWork] })
-    atWork.onChange(() => advertiser.roomChanged())
-    jobs.every(localWords("advertise what this Mac can serve, hourly"), ADVERTISE_EVERY_MS / 4, () => advertiser.due())
-  }
+  advertiseThisMac({ config, fixtureDesk, control, secrets, workspaces, harnesses, providerHost, late, finCapacity, opened, ownCapabilities, jobs, atWork })
   // A message held until a time (a usage limit's reset) sends itself within a tick of it, across restarts.
   // Held messages' times: one timer, armed for the soonest (`LiveConversations.armWakes`), once the host has started.
   // What waited on the last host's own reading of a session is read again at once (`readAgainAfterRestart`).
