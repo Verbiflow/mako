@@ -5,7 +5,7 @@ import type { HarnessDescriptor } from "@/lib/types"
 
 export type Standing = "works" | "own" | "lacks" | "gap"
 
-export interface CapabilityRow {
+interface CapabilityRow {
   key: string
   label: string
   standing: Standing

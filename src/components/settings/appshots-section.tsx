@@ -17,7 +17,7 @@ import {
 } from "@mako/host/contracts/appshot-shortcut"
 import { Action, Keys, ListCard, Segmented, SettingRow, Toggle } from "@/components/ui/kit"
 import { chordFromEvent, formatChord, keysFor, useCommands } from "@/extend/commands"
-import { formatRelative } from "@/lib/format"
+import { formatAgo } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import {
   beginAppshotRecording,
@@ -520,14 +520,9 @@ const REASONS = {
   hourly: "hourly",
 } as const satisfies Record<AppshotCheckReason, string>
 
-function ago(at: number): string {
-  const relative = formatRelative(at)
-  return relative === "now" ? "just now" : `${relative} ago`
-}
-
 function checkLine(check: AppshotShortcutCheck): string {
   const result = check.result === "clash" && check.clash ? `taken (${check.clash.by})` : check.result === "busy" ? "skipped, keys in use" : check.result
-  return `${result} · ${REASONS[check.reason]} · ${check.ms} ms · ${ago(check.at)}`
+  return `${result} · ${REASONS[check.reason]} · ${check.ms} ms · ${formatAgo(check.at)}`
 }
 
 /**
@@ -566,7 +561,7 @@ export function AppshotShortcutReadout() {
         ))}
         {press ? (
           <p>
-            Last press {ago(press.at)}:{" "}
+            Last press {formatAgo(press.at)}:{" "}
             {press.evidence ? `${press.evidence.app} came to the front ${press.evidence.afterMs} ms after it` : "no other app came to the front"}
           </p>
         ) : null}

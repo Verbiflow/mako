@@ -14,13 +14,14 @@ import type { ThreadsState } from "@/state/thread-state"
 import { threadsStore } from "@/state/threads"
 import { refreshWorktrees, worktreeAt, worktreesStore } from "@/state/worktrees"
 import { movedToast, stayingLine, workspaceMoveFor } from "@/state/workspace-moves"
+import { plural } from "@/lib/format"
 
 /**
  * Whether the conversation on screen can move into a worktree now: it needs
  * an answer to go on from, and while one is being written (`running`) its
  * move can only be queued.
  */
-export type MoveReadiness = "ready" | "running" | "unanswered" | "loading" | "unsupported"
+type MoveReadiness = "ready" | "running" | "unanswered" | "loading" | "unsupported"
 
 type Source =
   | { kind: "live"; live: NonNullable<ReturnType<typeof activeLiveAcp>> }
@@ -57,10 +58,6 @@ export function moveReadiness(acp: AcpState, threads: ThreadsState): MoveReadine
   return lastAnswer(source.viewing) ? "ready" : "unanswered"
 }
 
-function count(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`
-}
-
 /** The Sessions a move brings along, as the menu names them; `undefined` before the host has said which. */
 function along(hold: WorkspaceMoveHold | undefined): { named: string; many: boolean } | undefined {
   const companions = hold?.companions
@@ -72,7 +69,7 @@ function along(hold: WorkspaceMoveHold | undefined): { named: string; many: bool
 }
 
 /** The composer's offer to move the Thread on screen onto its own branch: what it says, and whether it can be chosen now. */
-export interface MoveOffer {
+interface MoveOffer {
   detail: string
   disabled: boolean
 }
@@ -112,12 +109,12 @@ export function moveOffer(ready: MoveReadiness, hold: WorkspaceMoveHold | undefi
   }
   // With the journal's word, only the Thread's own changes come; the rest is said to stay.
   if (shares) {
-    const own = shares.thread.files ? `its ${count(shares.thread.files, "changed file", "changed files")}` : ""
+    const own = shares.thread.files ? `its ${plural(shares.thread.files, "changed file", "changed files")}` : ""
     const coming = others && own ? `${others.named} and ${own} come along` : others ? `${others.named} ${others.many ? "come" : "comes"} along` : own ? `${own.charAt(0).toUpperCase()}${own.slice(1)} ${shares.thread.files === 1 ? "comes" : "come"} along` : ""
     const staying = stayingLine(shares)
     return { detail: [`Moves the thread to a worktree on a new branch`, coming, staying].filter(Boolean).join(". "), disabled: false }
   }
-  const files = place.changed ? `the ${count(place.changed, "changed file", "changed files")}` : ""
+  const files = place.changed ? `the ${plural(place.changed, "changed file", "changed files")}` : ""
   const coming = others && files ? `${others.named} and ${files} come along` : others ? `${others.named} ${others.many ? "come" : "comes"} along` : files ? `${files.charAt(0).toUpperCase()}${files.slice(1)} come${place.changed === 1 ? "s" : ""} along` : ""
   return { detail: `Moves the thread to a worktree on a new branch${coming ? `. ${coming}` : ""}`, disabled: false }
 }

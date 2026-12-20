@@ -13,6 +13,7 @@ import {
   type TranscriptEvent,
   type TurnCause,
 } from "@mako/sessions/events"
+import { plural } from "@/lib/format"
 
 /**
  * What the transcript says for each event it draws between messages, in
@@ -212,10 +213,6 @@ export function eventWords(note: TranscriptEvent): EventWords {
   }
   if (GENERIC_LABELS.has(note.label) && note.detail) return said(glyphOf(note), note.detail, undefined, note.tone)
   return said(glyphOf(note), note.label, note.detail, note.tone)
-}
-
-function plural(count: number, one: string, many = `${one}s`): string {
-  return `${count} ${count === 1 ? one : many}`
 }
 
 function strongest(notes: readonly TranscriptEvent[]): EventTone | undefined {

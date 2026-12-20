@@ -58,7 +58,7 @@ function apply(entry: Observed, running: boolean) {
  * `setWindowCovered`), and then this stand-in steps aside: a covered window rests at once, and one in view keeps
  * moving however long it goes without focus, since frozen marks beside the person's editor would read as stopped work.
  */
-let unattendedMs = 120_000
+const unattendedMs = 120_000
 let attended = true
 let unattendedTimer: ReturnType<typeof setTimeout> | undefined
 /** Whether other windows wholly cover this one, where the desktop app says; `null` where nothing does. */
@@ -101,12 +101,6 @@ export function windowCovered(): boolean {
 export function onWindowCovered(listener: () => void): () => void {
   coverListeners.add(listener)
   return () => coverListeners.delete(listener)
-}
-
-/** How long an unattended window keeps moving, counted from now: a check's stand-in for two minutes of nobody. */
-export function setUnattendedAfter(ms: number): void {
-  unattendedMs = ms
-  attention()
 }
 
 /** Focus, or a pointer or key in the window: the person may be looking. */

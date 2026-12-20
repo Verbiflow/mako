@@ -1,4 +1,4 @@
-import type { CloudTurnOn, TurnOnStep, TurnOnStepId, TurnOnStepOf } from "@mako/host/contracts/cloud-turn-on"
+import type { CloudTurnOn, TurnOnStepId, TurnOnStepOf } from "@mako/host/contracts/cloud-turn-on"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { desktop } from "@/state/desktop"
 import { actions } from "@/state/session"
@@ -95,15 +95,4 @@ export const cloudTurnOn = {
 
 export function stepOf<Id extends TurnOnStepId>(turnOn: CloudTurnOn | undefined, id: Id): TurnOnStepOf<Id> | undefined {
   return turnOn?.steps.find((step): step is TurnOnStepOf<Id> => step.id === id)
-}
-
-/** Steps still going by themselves, and the ones that need the person or are stuck. */
-export type OpenSteps = { working: TurnOnStep[]; yours: TurnOnStep[]; stuck: TurnOnStep[] }
-
-export function openSteps(turnOn: CloudTurnOn): OpenSteps {
-  return {
-    working: turnOn.steps.filter((step) => step.state === "working"),
-    yours: turnOn.steps.filter((step) => step.state === "yours"),
-    stuck: turnOn.steps.filter((step) => step.state === "stuck"),
-  }
 }

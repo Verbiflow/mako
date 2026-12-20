@@ -32,7 +32,7 @@ export function continueNoticeChoice(choice: ListedContinueChoice, fins?: readon
 }
 
 /** A step that ends the continue: nothing more comes of its op. */
-export function continueEnded(step: ThreadContinueStep): boolean {
+function continueEnded(step: ThreadContinueStep): boolean {
   return step.kind === "continued" || step.kind === "failed"
 }
 

@@ -36,7 +36,7 @@ interface Shown {
   barSize: { width: number; height: number }
 }
 
-export interface AgentDriveOptions {
+interface AgentDriveOptions {
   /** Where `agent-drive.html`, its script and the bar's preload were built. */
   directory: string
   /** The Mac helper (`mako-sleep-watch`), where it exists. Without it nothing is drawn: no pause, no glow. */

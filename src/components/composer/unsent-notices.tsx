@@ -4,8 +4,7 @@ import { takeRejectedDraft, useDrafts } from "@/state/drafts"
 import { takeInterruptedSend, useSendRecovery } from "@/state/send-recovery"
 import { restoreUnsent } from "@/lib/saved-message-draft"
 import { UnsentList } from "./unsent-list"
-
-const plural = (count: number) => (count === 1 ? "1 message" : `${count} messages`)
+import { plural } from "@/lib/format"
 
 /**
  * One line while a send this window began was cut off before the host
@@ -27,7 +26,7 @@ export function useInterruptedSendsNotice({ draftKey }: ComposerNoticeProps): Co
   return {
     id: "interrupted-sends",
     tone: "caution",
-    title: `${plural(drafts.length)} may not have been delivered`,
+    title: `${plural(drafts.length, "message")} may not have been delivered`,
     description: "check the conversation before sending again",
     detail: <UnsentList drafts={drafts} take={takeInterruptedSend} dismissLabel="Dismiss recovery copy" />,
     actions: [{
@@ -56,7 +55,7 @@ export function useRejectedDraftsNotice({ draftKey }: ComposerNoticeProps): Comp
   return {
     id: `rejected-drafts:${draftKey}`,
     tone: "caution",
-    title: drafts.length === 1 ? "Message not sent" : `${plural(drafts.length)} not sent`,
+    title: drafts.length === 1 ? "Message not sent" : `${plural(drafts.length, "message")} not sent`,
     description: newest.text.slice(0, 120) || "Attachments",
     detail: drafts.length > 1 ? <UnsentList drafts={drafts} take={takeRejectedDraft} dismissLabel="Dismiss unsent message" /> : undefined,
     actions: [{

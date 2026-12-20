@@ -87,7 +87,7 @@ export function CloudHarnessLine({ block }: { block: CloudHarnessBlock }) {
  * setup for, with Let an agent set it up. Each with the one action that changes it, and nothing when there's nothing
  * to say but where it starts.
  */
-export function CloudStartLine({ folder }: { folder: string }) {
+function CloudStartLine({ folder }: { folder: string }) {
   const plan = useCloudStart((state) => state.byFolder[folder])
   const settingUp = useCloudStart((state) => state.settingUp[folder])
   const bring = useRunPlace((state) => state.bring)

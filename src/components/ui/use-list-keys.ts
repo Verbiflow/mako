@@ -12,7 +12,7 @@ export function walkedRows(root: HTMLElement | null): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>("[data-list-row]")].filter((row) => !row.closest("[inert]"))
 }
 
-export interface ListKeys {
+interface ListKeys {
   /** Where the rows are. */
   root: RefObject<HTMLElement | null>
   /** Listening: the page is showing and nothing covers it. */

@@ -29,7 +29,8 @@ Object.defineProperty(globalThis, "window", {
 
 const { PullRequestDetailSchema } = await import("../src/lib/context-detail.js")
 const { pullRequestDetail, pullMentionReason, pullSearchFailure, rankPullRequests, matchPullRequests } = await import("../src/lib/pull-request-mentions.js")
-const { watchPullRequestSearch, PULL_SEARCH_DEBOUNCE_MS } = await import("../src/state/pull-request-search.js")
+const { watchPullRequestSearch } = await import("../src/state/pull-request-search.js")
+const { GITHUB_SEARCH_DEBOUNCE_MS } = await import("../src/state/github-search.js")
 type View = import("../src/state/pull-request-search.js").PullRequestSearchView
 
 const listing = (number: number, title: string, head: string, author: string | undefined, updatedAt: string): PullRequestListing => ({
@@ -92,7 +93,7 @@ try {
   assert.deepEqual(typed.views.map((view) => view.status), ["loading"])
   await flush()
   assert.equal(searches.length, 0, "nothing is asked before the pause")
-  mock.timers.tick(PULL_SEARCH_DEBOUNCE_MS - 1)
+  mock.timers.tick(GITHUB_SEARCH_DEBOUNCE_MS - 1)
   await flush()
   assert.equal(searches.length, 0)
   mock.timers.tick(1)
@@ -107,7 +108,7 @@ try {
   searches.length = 0
   const abandoned = watch("/r", "logi")
   abandoned.stop()
-  mock.timers.tick(PULL_SEARCH_DEBOUNCE_MS)
+  mock.timers.tick(GITHUB_SEARCH_DEBOUNCE_MS)
   await flush()
   assert.equal(searches.length, 0)
   assert.deepEqual(abandoned.views.map((view) => view.status), ["loading"])

@@ -1,10 +1,11 @@
 import { limitPeriod } from "@mako/host/contracts/limit-window"
 import type { UsageBalance, UsageResetCredits, UsageWindow } from "@/lib/types"
+import { upperFirst } from "@/lib/format"
 
 const HOUR = 60
 
 /** "5-hour", "Daily", "Weekly", "Monthly": the name a plan page uses (`limitPeriod`). */
-export function usageWindowPeriod(minutes: number): string {
+function usageWindowPeriod(minutes: number): string {
   return limitPeriod(minutes).replace(/^\S/, (first) => first.toUpperCase())
 }
 
@@ -44,7 +45,7 @@ export function balanceText(balance: UsageBalance): string {
 /** "pro" and "X Premium+" alike read as a plan name. */
 export function planText(plan: string): string {
   return plan.length > 0 && plan === plan.toLowerCase()
-    ? plan.charAt(0).toUpperCase() + plan.slice(1)
+    ? upperFirst(plan)
     : plan
 }
 

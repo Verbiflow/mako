@@ -20,7 +20,7 @@ export interface DraftSelection {
 /** How an edit joins the step before it: typing and deleting run on, anything else is a step of its own. */
 export type DraftStepKind = "typing" | "deleting" | "whole"
 
-export interface DraftTravel {
+interface DraftTravel {
   text: string
   selection: DraftSelection
 }

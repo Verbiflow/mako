@@ -419,7 +419,7 @@ function DraftMark({ active = false }: { active?: boolean }) {
   )
 }
 
-export function GitRemoteNotice({ cwd, branch }: { cwd: string; branch: string }) {
+function GitRemoteNotice({ cwd, branch }: { cwd: string; branch: string }) {
   const state = useGitPush(cwd, branch)
   const behind = useSession(s => s.git?.behind ?? 0)
   const conflicts = useSession(s => s.git?.files.filter(file => file.status === "conflicted").length ?? 0)

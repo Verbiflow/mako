@@ -5,7 +5,7 @@ import type { NoticeRoute } from "@mako/host/contracts/notice-route"
  * it when it's a setting rather than the person's own choice. Routing is never silent: when the Mac's banners won't
  * show, the person reads that their asks go to their phone, and why.
  */
-export interface NoticeRouteWords {
+interface NoticeRouteWords {
   line: string
   /** `allow`: macOS hasn't asked about banners yet; `settings`: System Settings turned them off; `sign-in`: no cloud. */
   action?: "allow" | "settings" | "sign-in"

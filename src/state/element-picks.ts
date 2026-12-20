@@ -35,7 +35,7 @@ type Targets =
   | { kind: "ready"; value: ElementPickTargets }
   | { kind: "error"; message: string }
 
-export interface ActivePick {
+interface ActivePick {
   id: string
   /** The tab's title or host, for the line above the composer. */
   place: string
@@ -86,7 +86,7 @@ function showsAddress(url: string, address: { host: string; port: number }): boo
   }
 }
 
-export interface OrderedTabs {
+interface OrderedTabs {
   /** Tabs showing the Thread's own app. */
   app: ElementPickTab[]
   other: ElementPickTab[]

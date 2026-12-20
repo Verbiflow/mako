@@ -21,7 +21,7 @@ import { WindowCapturePreview } from "./window-capture"
 import { memo, useEffect, useMemo, useRef, useState } from "react"
 import { cn } from "@/lib/utils"
 import { useCompactRow } from "@/components/composer/use-compact-row"
-import { fileDir, fileName } from "@/lib/format"
+import { fileDir, fileName, plural } from "@/lib/format"
 import {
   readGitConflictContext,
   type GitConflictSnapshot,
@@ -120,9 +120,6 @@ function RemoveButton({
     </button>
   )
 }
-
-const plural = (count: number, one: string) =>
-  `${count} ${one}${count === 1 ? "" : "s"}`
 
 /** A line a person scanning output would read as the failure. */
 const FAILURE_LINE = /\b(error|failed|fatal|exception|panic)\b|✗|✘/i
@@ -720,35 +717,5 @@ function ImageThumb({ url, alt, onUnavailable }: { url: string; alt: string; onU
       data-ready={shown === "ready" || undefined}
       className="size-full object-cover opacity-0 transition-opacity duration-150 data-ready:opacity-100"
     />
-  )
-}
-
-/** An attachment's place in the draft: `[web output]` with the brackets gone into the fill's air. */
-export function InlineAttachment({
-  item,
-  reference,
-}: {
-  item: Attachment
-  reference: string
-}) {
-  const bracketed = reference.startsWith("[") && reference.endsWith("]")
-  return (
-    <span
-      data-attachment-reference
-      data-pending={item.pending || undefined}
-      data-error={item.error ? "" : undefined}
-      aria-hidden
-      className="ref-token"
-    >
-      {bracketed ? (
-        <>
-          <span className="ref-bracket">[</span>
-          {reference.slice(1, -1)}
-          <span className="ref-bracket">]</span>
-        </>
-      ) : (
-        reference
-      )}
-    </span>
   )
 }

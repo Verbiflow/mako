@@ -471,7 +471,7 @@ export function harnessDefaults(
 }
 
 /** True when `settings` start a new conversation exactly as Mako's recommendation for `harness` does. */
-export function isRecommendedDefault(harness: string, profile: HarnessProfile | undefined, settings: SessionSettings): boolean {
+function isRecommendedDefault(harness: string, profile: HarnessProfile | undefined, settings: SessionSettings): boolean {
   const recommended = harnessDefaults(harness, profile, undefined).resolved.settings
   const chosen = harnessDefaults(harness, profile, { source: "saved", settings }).resolved.settings
   if (recommended.model !== chosen.model) return false

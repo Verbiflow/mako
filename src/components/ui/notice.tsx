@@ -12,7 +12,7 @@ import { Collapse } from "@/components/ui/collapse"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 
-export type NoticeTone = "progress" | "info" | "success" | "caution" | "danger"
+type NoticeTone = "progress" | "info" | "success" | "caution" | "danger"
 
 const GLYPHS = {
   progress: { icon: Spinner, className: "text-muted-foreground" },

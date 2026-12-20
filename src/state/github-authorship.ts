@@ -20,7 +20,7 @@ export const desktopGitHubAuthorships: GitHubAuthorships = {
 }
 
 /** Words under each choice, as every device says them; `hasToken` is undefined until the token's state is known. */
-export function authorshipWords(as: CommitAuthor, hasToken: boolean | undefined): string {
+function authorshipWords(as: CommitAuthor, hasToken: boolean | undefined): string {
   if (as === "mako") return "Commits name Mako's bot, with you as co-author."
   return hasToken ? "Commits name you, and pull requests open with your GitHub token." : "Commits name you."
 }

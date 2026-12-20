@@ -40,7 +40,7 @@ export interface SentMessage {
 }
 
 /** The marker a sent item stands at in the words, for the ones that have a place there. */
-export function itemMarker(item: SentItem): string | null {
+function itemMarker(item: SentItem): string | null {
   if (item.kind === "conversation") return marker("Conversation", item.n, item.conversation.title)
   if (item.kind === "file") return marker(fileNoun(item.file), item.n, item.file.label ?? item.file.name)
   if (item.kind === "detail") {

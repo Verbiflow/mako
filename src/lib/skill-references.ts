@@ -40,7 +40,7 @@ export interface SkillAppendixEntry {
   from?: string
 }
 
-export interface ParsedSkillAppendix {
+interface ParsedSkillAppendix {
   body: string
   skills: SkillAppendixEntry[]
 }

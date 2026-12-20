@@ -6,7 +6,7 @@ import { useVisible } from "@/components/transcript/use-visible"
 import { pageFrameUrl } from "@mako/host/contracts/page-url"
 
 /** The tallest a page grows inline; past it the page scrolls inside its frame, and the lightbox shows it whole. */
-export const HTML_FRAME_INLINE_MAX = 960
+const HTML_FRAME_INLINE_MAX = 960
 /** The frame's height before the page reports its own. */
 const HTML_FRAME_INITIAL = 360
 

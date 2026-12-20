@@ -73,7 +73,7 @@ export function fileNoun(item: Pick<FileItem, "origin" | "mimeType">): string {
   return "File"
 }
 
-export function fileLabel(item: FileItem): string {
+function fileLabel(item: FileItem): string {
   return item.label ?? item.name
 }
 
@@ -136,21 +136,6 @@ export function readFile(item: WireItem): FileItem {
 
 function lines(detail: CommentDetail): string {
   return detail.startLine === detail.endLine ? `${detail.startLine}` : `${detail.startLine}-${detail.endLine}`
-}
-
-function baseName(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1)
-}
-
-export function detailLabel(detail: ContextDetail): string {
-  if (detail.kind === "comment")
-    return `${baseName(detail.path)}:${detail.startLine === detail.endLine ? detail.startLine : `${detail.startLine}–${detail.endLine}`}`
-  if (detail.kind === "element") return detail.component ?? (detail.name ? `${detail.tag} “${detail.name}”` : detail.tag)
-  if (detail.kind === "quote") {
-    const flat = detail.text.replace(/\s+/g, " ").trim()
-    return `“${flat.length > 36 ? `${flat.slice(0, 35).trimEnd()}…` : flat}”`
-  }
-  return `#${detail.number} ${detail.title}`
 }
 
 export const DETAIL_NOUN = { comment: "Comment", element: "Element", quote: "Quote", "pull-request": "Pull request", issue: "Issue" } as const satisfies Record<ContextDetail["kind"], string>

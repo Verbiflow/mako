@@ -17,7 +17,7 @@ function place(hit: ThreadIndexHit): string | undefined {
 }
 
 /** One Thread from the index: its name and when it was last worked in; under it the words that matched, or where it is. */
-export function IndexedRow({ hit }: { hit: ThreadIndexHit }) {
+function IndexedRow({ hit }: { hit: ThreadIndexHit }) {
   const where = place(hit)
   return (
     <button

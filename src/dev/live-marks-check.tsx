@@ -7,8 +7,8 @@ import { MARK_STATES } from "./live-marks-states"
 import "../index.css"
 
 /*
- * Every state of the live mark as a rail row wears it, lit and not, at the rail's 20 px and the phone's 28 px, for
- * `test-live-marks-ui.mjs`. `?theme=light` draws it light. `?still=<ms>` stops every animation at that point of the
+ * Every state of the live mark as a rail row wears it, lit and not, at the rail's 20 px and the phone's 28 px, at
+ * `scripts/live-marks.html`. `?theme=light` draws it light. `?still=<ms>` stops every animation at that point of the
  * shared clock, for screenshots and filmstrips. `?bench=<n>` draws n rows in a scroller, almost all of them moving,
  * for the render-cost bench (`&state=` fills every row with one state): `window.liveMarkBench()` counts the animations
  * running and paused.

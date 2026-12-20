@@ -44,7 +44,7 @@ export function readout(amount: UsageAmount, metric: UsageMetric): string {
  * peak, so the tallest bar is never drawn past the plot.
  */
 /** A chart's vertical scale: its top and the gridlines up to it. */
-export interface ChartScale {
+interface ChartScale {
   max: number
   ticks: number[]
 }

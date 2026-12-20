@@ -8,6 +8,7 @@ import { proposalForm } from "@/lib/proposal-form"
 import { homeRelative } from "@/lib/skill-matrix"
 import { cn } from "@/lib/utils"
 import { decideConfigProposal, readConfigProposal } from "@/state/config-proposals"
+import { upperFirst } from "@/lib/format"
 
 const BUTTON = "pressable flex h-7 items-center gap-1.5 px-2.5 text-label transition-colors disabled:opacity-50 [&_svg]:size-3"
 
@@ -19,7 +20,7 @@ function whereWords(view: ConfigProposalView): string {
     case "mcp":
       return view.scope === "you" ? `MCP server ${view.target}, for every Thread` : `MCP server ${view.target}, for this project's Threads`
     case "rule":
-      return view.target.charAt(0).toUpperCase() + view.target.slice(1)
+      return upperFirst(view.target)
     case "hook":
       return `Hook ${view.target}, ${view.scope === "you" ? "in your settings" : "in this project's files"}`
     case "memory":

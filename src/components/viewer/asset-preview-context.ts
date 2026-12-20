@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect } from "react"
 import type { FileContents } from "@/lib/types"
 
 export type AssetView = "preview" | "source"
-export interface AssetPreviewOwner {
+interface AssetPreviewOwner {
   enlarged: boolean
   setEnlarged(open: boolean): void
   resolved(file: FileContents | undefined, mode: AssetView, error?: string): void

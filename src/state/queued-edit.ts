@@ -60,7 +60,7 @@ function putEdit(edit: QueuedEdit): void {
 }
 
 /** What this window last heard of the queue an edit is in: the live conversation's requests, or the native ones. */
-export interface HeardQueue {
+interface HeardQueue {
   /** Undefined while the conversation isn't read. */
   live: readonly LiveRequest[] | undefined
   native: readonly NativeRequest[]

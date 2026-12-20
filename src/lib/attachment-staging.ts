@@ -3,7 +3,7 @@ import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
 import type { Attachment } from "./attachments"
 
 /** What staging needs of the bridge; a test passes one that counts what crosses it. */
-export interface StagingBridge {
+interface StagingBridge {
   pathForFile?(file: File): string | null
   stageFilePath(sourcePath: string): Promise<StagedFile>
   stageFile(name: string, base64: string): Promise<StagedFile>
@@ -14,7 +14,7 @@ export interface StagingBridge {
  * The browser's own encoder, off the main thread — not a fromCharCode loop
  * that freezes the composer for the length of a video.
  */
-export function blobBase64(blob: Blob): Promise<string> {
+function blobBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onerror = () => reject(reader.error ?? new Error("read failed"))

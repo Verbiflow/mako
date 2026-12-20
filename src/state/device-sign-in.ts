@@ -23,7 +23,7 @@ interface DeviceSignInState {
   byKey: Readonly<Record<string, DeviceSignIn>>
 }
 
-export const deviceSignInStore = createStore<DeviceSignInState>({ byKey: {} })
+const deviceSignInStore = createStore<DeviceSignInState>({ byKey: {} })
 export const useDeviceSignIn = createHook(deviceSignInStore)
 
 function put(key: string, signIn: DeviceSignIn | undefined): void {

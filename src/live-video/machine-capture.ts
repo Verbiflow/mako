@@ -15,7 +15,7 @@ import { liveVideoEncoderAvailable } from "@/lib/live-video-encoder"
 import { CaptureSession, captureTrack, type Box } from "./capture-session"
 
 /** What the host calls, through `Runtime.evaluate` in this document. */
-export interface MachineCapture {
+interface MachineCapture {
   open(session: string, tab: string, fps: number, box: Box): Promise<string>
   key(session: string): void
   rate(session: string, bitrate: number): void

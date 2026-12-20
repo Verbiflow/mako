@@ -14,7 +14,7 @@ const ATTACH_WAIT_MS = 10_000
 const RETRY_FIRST_MS = 500
 const RETRY_LAST_MS = 5_000
 
-export type SecretKeyHandoverResult = "not-wanted" | "handed" | "unavailable"
+type SecretKeyHandoverResult = "not-wanted" | "handed" | "unavailable"
 
 /**
  * What the desktop opens the data key with: its own wrapping key, and, LEGACY,

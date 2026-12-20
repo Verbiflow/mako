@@ -28,7 +28,7 @@ export function sessionRuntime(
 }
 
 /** The installation a harness would run, when it is too old for Mako's client. */
-export interface TooOld {
+interface TooOld {
   id: string
   installed: string
   oldest?: string
@@ -59,7 +59,7 @@ export function tooOldText(label: string, runtime: TooOld): string {
 }
 
 /** A shared feature the installed CLI is too old for, with the version it needs. */
-export interface FeatureFloor {
+interface FeatureFloor {
   id: string
   installed: string
   needs: string

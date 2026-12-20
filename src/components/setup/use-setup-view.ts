@@ -3,7 +3,7 @@ import type { SetupView } from "@mako/host/contracts/setup"
 import { readSetup, useSetup } from "@/state/setup"
 
 /** Reads the folder's Setup when shown, and again when the window comes back to the front. */
-export type SetupViewRead = { view: SetupView | undefined; failed: string | undefined }
+type SetupViewRead = { view: SetupView | undefined; failed: string | undefined }
 
 export function useSetupView(folder: string | undefined): SetupViewRead {
   const view = useSetup((state) => (folder ? state.byFolder[folder] : undefined))

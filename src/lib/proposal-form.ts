@@ -6,7 +6,7 @@ import { compareItems, type FormField, type FormItem } from "@/lib/automation-fo
  * rule:"), its settings as labelled fields and its prose as rules or paragraphs, each marked in place against what it
  * said before (the automation form's marks, `automation-form.ts`). Never a file's lines.
  */
-export interface ProposalFormRead {
+interface ProposalFormRead {
   lead: string
   fields: FormField[]
   /** Rules or paragraphs; for rules, only those that change, with the rest as `kept`. */

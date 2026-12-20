@@ -56,7 +56,7 @@ export const HOURLY_MS = 60 * 60_000
 const IDLE_SECONDS = 30
 const NOT_IDLE_RETRY_MS = 5 * 60_000
 
-export interface ScheduleClock {
+interface ScheduleClock {
   now(): number
   /** Runs `run` after `ms`, unreferenced; returns its cancel. */
   after(ms: number, run: () => void): () => void
@@ -234,7 +234,7 @@ export function keptEvidence(known: AppshotPressEvidence | null, found: AppshotP
   return known && known.pid === frontPid ? known : null
 }
 
-export interface RunningApplication {
+interface RunningApplication {
   pid: number
   bundleId: string | null
 }

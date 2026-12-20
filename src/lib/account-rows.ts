@@ -121,7 +121,7 @@ export const QUIET_USE = "opacity-0 transition-opacity duration-100 group-focus-
  * What a harness's header says on its right, in one place: a state, or the one thing to press. Installing and
  * updating are the installation's own (its Install line, its update beside the version), so the slot holds the rest.
  */
-export type HarnessSlot =
+type HarnessSlot =
   | { kind: "ready" }
   | { kind: "signing-in" }
   | { kind: "choose" }
@@ -145,7 +145,7 @@ export function harnessSlot(input: {
 }
 
 /** One harness's next steps on its way to being usable: installing it, then signing it in. */
-export interface SetUpStep {
+interface SetUpStep {
   harness: string
   install: boolean
   signIn: boolean
@@ -183,7 +183,7 @@ export function checkedModelsWords(models: readonly { id: string; name?: string 
 }
 
 /** What a web account row says at its end, the same table as the desk's (`rowEnd`), from what a Mac tells another device. */
-export type WebRowEnd = { kind: "signed-out" } | { kind: "out"; until: number } | { kind: "resets"; at: number } | { kind: "use" } | { kind: "quiet" }
+type WebRowEnd = { kind: "signed-out" } | { kind: "out"; until: number } | { kind: "resets"; at: number } | { kind: "use" } | { kind: "quiet" }
 
 export function webRowEnd(account: PlaceHarness["accounts"][number], several: boolean, reading: UsageLimitReading | undefined, now: number): WebRowEnd {
   if (account.signedOut) return { kind: "signed-out" }

@@ -60,7 +60,7 @@ function untilWords(until: number, now: number): string {
 }
 
 /** A quota as a row says it, and its tip. */
-export interface QuotaWords {
+interface QuotaWords {
   /** "62% left", "out until 3:10 PM". */
   text: string
   /** Which limit it is: "62% of the 5-hour limit left". */
@@ -84,7 +84,7 @@ export function quotaLow(quota: ModelQuota): boolean {
 }
 
 /** A model's list price as the picker draws it: its tier of four, and the rates it comes from, with their table. */
-export interface ModelPriceReading {
+interface ModelPriceReading {
   tier: PriceTier
   title: string
 }

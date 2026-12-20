@@ -45,7 +45,7 @@ export interface RequestRecovery {
   more: RecoveryAction[]
 }
 
-export interface RecoveryContext {
+interface RecoveryContext {
   /** The harness's display name. */
   provider: string
   /** A compaction this request asked for finished: a full context may now fit. */

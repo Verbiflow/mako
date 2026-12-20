@@ -18,7 +18,7 @@ export interface ResetOffer {
  * every window it's out on (`resetCovering`), or, where its reading lags the refusal and shows none spent, a full reset.
  * None on a harness that spends no resets, or an account holding none that would do.
  */
-export function resetForLimit(usage: AccountUsage | undefined, now: number, model?: string): ResetCreditOption | undefined {
+function resetForLimit(usage: AccountUsage | undefined, now: number, model?: string): ResetCreditOption | undefined {
   if (usage?.status !== "ok") return undefined
   const spent = spentWindows(usage, now, model)
   if (spent.length) return resetCovering(usage.resetCredits, spent)

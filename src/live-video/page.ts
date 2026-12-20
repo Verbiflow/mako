@@ -8,7 +8,7 @@ import { browserCodecs, LiveVideoEncoder, liveVideoEncoderAvailable, type LiveFr
 import { CaptureSession, captureTrack, encoderEvents, type Emit, type Session } from "./capture-session"
 
 /** What the preload gives the page (`electron/live-video-preload.ts`). */
-export interface LiveVideoBridge {
+interface LiveVideoBridge {
   send(event: LiveVideoPageEvent): void
   listen(handler: (ask: LiveVideoPageAsk) => void): void
 }
@@ -25,7 +25,7 @@ declare global {
  * one that waits is replaced by a newer one. `ImageDecoder` decodes a JPEG to the YUV the encoder takes, with no RGB
  * between.
  */
-export class FramesSession implements Session {
+class FramesSession implements Session {
   readonly #session: string
   readonly #emit: Emit
   readonly #encoder: LiveVideoEncoder
@@ -98,7 +98,7 @@ async function decodeJpeg(data: Uint8Array<ArrayBuffer>): Promise<VideoFrame> {
 }
 
 /** Answers the main process's asks on `bridge` until the page closes. */
-export function serveLiveVideo(bridge: LiveVideoBridge): void {
+function serveLiveVideo(bridge: LiveVideoBridge): void {
   const sessions = new Map<string, Session>()
   const emit: Emit = (event) => {
     if (event.type === "ended") {

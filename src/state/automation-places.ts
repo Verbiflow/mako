@@ -21,7 +21,7 @@ const RUNS_HOST = new Set<CloudDevice["kind"]>(["desktop", "runtime"])
  * The places an automation can run, live while a caller shows them: this device first, then the account's other
  * devices online first and most recently seen next, then the cloud. Signed out, this device and the cloud only.
  */
-export interface PlaceChoices {
+interface PlaceChoices {
   choices: PlaceChoice[]
   /** This device's name in the account; undefined signed out. */
   self: string | undefined
@@ -44,7 +44,7 @@ export function usePlaceChoices(): PlaceChoices {
 }
 
 /** The places, ordered: this device, the others online first then by when they were last seen, the cloud. */
-export function placeChoices(devices: readonly CloudDevice[], selfId: string | undefined, selfName: string | undefined): PlaceChoice[] {
+function placeChoices(devices: readonly CloudDevice[], selfId: string | undefined, selfName: string | undefined): PlaceChoice[] {
   const others = devices
     .filter((device) => device.id !== selfId && RUNS_HOST.has(device.kind))
     .map((device) => ({ device, online: device.link?.up === true }))

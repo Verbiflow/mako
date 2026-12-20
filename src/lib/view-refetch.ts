@@ -1,10 +1,10 @@
 /** The existing stores own values; this only owns when their readers run. */
-export type RefetchDomain = "apps" | "sync" | "output" | "preview" | "devices" | "updates" | "account" | "providers"
+type RefetchDomain = "apps" | "sync" | "output" | "preview" | "devices" | "updates" | "account" | "providers"
 export interface RefetchClock {
   now(): number
   after(run: () => void, ms: number): () => void
 }
-export interface RefetchRead {
+interface RefetchRead {
   scope: string
   domain: RefetchDomain
   key?: string

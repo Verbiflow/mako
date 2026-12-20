@@ -23,7 +23,7 @@ export type Segment =
   | { kind: "context"; id: string; raw: string }
 
 export type CapabilityKind = "skill" | "mcp"
-export type CapabilitySigil = "$" | "/"
+type CapabilitySigil = "$" | "/"
 
 /** Keep workspace references as names in the prompt. Quote a path that
  * would split into several tokens or be mistaken for a different kind. */
@@ -141,11 +141,6 @@ function parseContextAnchor(body: string): string | null {
   } catch {
     return null
   }
-}
-
-export function hasReferences(text: string): boolean {
-  TOKEN.lastIndex = 0
-  return LEADING_SLASH.test(text) || TOKEN.test(text)
 }
 
 export function hasThreadToken(text: string, harness: string, id: string): boolean {

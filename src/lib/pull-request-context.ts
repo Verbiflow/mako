@@ -17,7 +17,7 @@ const PullRequestSnapshotSchema = z.object({
   failing: z.array(z.string()),
 })
 
-export type PullRequestSnapshot = z.infer<typeof PullRequestSnapshotSchema>
+type PullRequestSnapshot = z.infer<typeof PullRequestSnapshotSchema>
 
 /** The snapshot `pullRequestContext` wrote, read back for its tile; null for anything else. */
 export function readPullRequestContext(text: string): PullRequestSnapshot | null {

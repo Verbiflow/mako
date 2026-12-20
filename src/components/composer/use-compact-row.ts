@@ -1,9 +1,9 @@
 import { useEffect, type RefObject } from "react"
 
-export type OverflowEdges = "none" | "start" | "end" | "both"
+type OverflowEdges = "none" | "start" | "end" | "both"
 
 /** Which edges of a horizontal scroller hide content. */
-export function overflowEdges(input: {
+function overflowEdges(input: {
   scrollLeft: number
   scrollWidth: number
   clientWidth: number
@@ -21,7 +21,7 @@ export function overflowEdges(input: {
  * The smallest compaction level at which the row fits, or `max` when none
  * does. `fits(0)` is the row with every label showing.
  */
-export function compactLevel(fits: (level: number) => boolean, max: number): number {
+function compactLevel(fits: (level: number) => boolean, max: number): number {
   for (let level = 0; level < max; level++) if (fits(level)) return level
   return max
 }

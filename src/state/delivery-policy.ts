@@ -1,7 +1,7 @@
 import { hostInterruption, isHostReconnectingError } from "@mako/host/contracts/host-connection"
 
 /** How long one try of a message may wait for the host's answer before it waits in the outbox instead. */
-export const DELIVERY_PATIENCE_MS = 20_000
+const DELIVERY_PATIENCE_MS = 20_000
 
 /** A try the host hadn't answered within `DELIVERY_PATIENCE_MS`: the host may still take it, under the same ID. */
 export class DeliveryWaitError extends Error {

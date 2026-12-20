@@ -7,7 +7,7 @@ import { shallowEqual } from "@/state/store"
  * binding is pinned to, else the one Settings selects, which is also where a new Thread starts. `conversation` is set
  * when a live Thread of the harness is in view, so a pick moves that Thread rather than every one.
  */
-export interface ThreadAccount {
+interface ThreadAccount {
   /** The live Thread of the harness in view, whose account a pick moves. */
   conversation?: string
   elsewhere?: string

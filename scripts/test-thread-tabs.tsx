@@ -23,7 +23,7 @@ Object.assign(globalThis, {
 })
 
 const { renderToStaticMarkup } = await import("react-dom/server")
-const { EMPTY_FOLD, foldThreads, foldedThreadState, presenceThreadStatus, sameFoldedThreadState, sessionRunning, sessionStateText } = await import("../src/lib/thread-fold")
+const { EMPTY_FOLD, foldThreads, foldedThreadState, presenceThreadStatus, sameFoldedThreadState, sessionStateText } = await import("../src/lib/thread-fold")
 const { apexHistory, draftWords, sessionTabTitle, stripTabTitle, threadSessionTabs } = await import("../src/state/thread-sessions")
 const { apexesStore } = await import("../src/state/apexes")
 const { carrySplitDrafts, discardSessionDraft, leaveSessionDraft, putSessionDraft, rowThread, sessionDraftKey, threadGroupsStore } = await import("../src/state/thread-groups")
@@ -102,7 +102,7 @@ assert.equal(mixed.status.kind, "working", "work under way outranks an unread an
 assert.equal(mixed.readyBeside, true, "the unread answer is still shown")
 assert.equal(mixed.priority, 3, "the rail still ranks the Thread by its unread answer")
 assert.deepEqual(mixed.sessions.map((session) => [session.harness, sessionStateText(session.status)]), [["claude", "answer ready"], ["codex", "working"]])
-assert.deepEqual(mixed.sessions.map((session) => sessionRunning(session.status)), [false, true], "only the running Session's mark moves")
+assert.deepEqual(mixed.sessions.map((session) => session.status.kind === "working" || session.status.kind === "external-active"), [false, true], "only the running Session's mark moves")
 const asking = foldedThreadState([members[0]!, { kind: "live", key: "ask", presence: presence("ask", "grok", third, "needs-permission") }], () => ({ kind: "review", at: 1, unread: true }))
 assert.equal(asking.status.kind, "needs-permission", "an approval outranks everything")
 assert.equal(asking.readyBeside, true)

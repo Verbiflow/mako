@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import { ArrowLeftIcon, CloudIcon, CopyIcon, PencilLineIcon, PlayIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 import { AutomationRuns } from "@/components/automations/automation-runs"
 import { WeekLine } from "@/components/automations/automation-week"
@@ -12,9 +12,8 @@ import { useApexNamed } from "@/state/apexes"
 import { automationOwner, isUserAutomations, type AutomationTrigger } from "@mako/host/contracts/automations"
 import { useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
-import { approvedNow, automations, automationView, useAutomations } from "@/state/automations"
+import { approvedNow, automations, automationView, definitionJson, useAutomations } from "@/state/automations"
 import { AutomationFormView, DefinitionChange } from "@/components/automations/automation-form-view"
-import { z } from "zod"
 import { automationsBack, duplicateAutomation, editAutomation, goAutomations } from "@/state/automations-view"
 
 /**
@@ -22,12 +21,13 @@ import { automationsBack, duplicateAutomation, editAutomation, goAutomations } f
  * trigger as its sentence, a schedule's next three runs), what it does and starts with, and its runs. Keys: E edits,
  * R runs it now, T turns it on or off, D duplicates; Escape goes back to the list.
  */
-const JSON_VALUE = z.json()
-
 export function AutomationPage({ project, id }: { project: string; id: string }) {
   useHarnessIdentity()
   const view = useAutomations((state) => automationView(state, project, id))
-  const proposals = useAutomations((state) => state.projects.find((reading) => reading.project === project)?.proposals.filter((proposal) => proposal.automation === id && proposal.change !== "create"))
+  const projectProposals = useAutomations((state) => state.projects.find((reading) => reading.project === project)?.proposals)
+  const proposals = useMemo(() => projectProposals?.filter((proposal) => proposal.automation === id && proposal.change !== "create"), [projectProposals, id])
+  const shownDefinition = view?.definition
+  const shown = useMemo(() => shownDefinition && definitionJson(shownDefinition), [shownDefinition])
   const [now] = useState(() => Date.now())
   useEffect(() => {
     if (!view) return
@@ -62,7 +62,6 @@ export function AutomationPage({ project, id }: { project: string; id: string })
   const note = standingNote(view)
   const pending = (proposals ?? []).filter((proposal) => proposal.status === "pending")
   const decided = (proposals ?? []).filter((proposal) => proposal.status !== "pending").slice(0, 5)
-  const shown = JSON_VALUE.parse(JSON.parse(JSON.stringify(definition)))
   return (
     <div data-automation-page={definition.id} className="flex min-h-0 flex-1 flex-col">
       <header className="flex shrink-0 items-center gap-2 px-5 pt-3 pb-2">

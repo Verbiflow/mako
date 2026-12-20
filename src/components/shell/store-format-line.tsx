@@ -25,7 +25,7 @@ export function StoreFormatLine({ row, className, update = true }: { row: StoreS
  * ready, check for one on a release build, and otherwise open Updates,
  * where a local or development build says how it updates.
  */
-export function UpdateMako() {
+function UpdateMako() {
   const { label, disabled: busy, onClick: act } = useUpdateMakoAction()
   return (
     <button

@@ -7,7 +7,7 @@ import { providerStore } from "@/state/providers"
 import { threadsStore } from "@/state/thread-store"
 
 /** Signed in, or still being asked: a slow start never skips an agent. */
-export function isSignedIn(profile: HarnessProfile | undefined): boolean {
+function isSignedIn(profile: HarnessProfile | undefined): boolean {
   return Boolean(profile && (profile.pending || profile.available))
 }
 

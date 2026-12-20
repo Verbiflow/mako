@@ -14,7 +14,7 @@ interface CloudStartState {
   settingUp: Record<string, string>
 }
 
-export const cloudStartStore = createStore<CloudStartState>({ byFolder: {}, settingUp: {} })
+const cloudStartStore = createStore<CloudStartState>({ byFolder: {}, settingUp: {} })
 export const useCloudStart = createHook(cloudStartStore)
 
 /** Each folder's read under way, so a burst of Git changes asks once at a time and once more after. */

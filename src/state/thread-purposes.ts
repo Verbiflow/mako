@@ -2,12 +2,12 @@ import type { ThreadPurpose } from "@mako/host/contracts/thread-purposes"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
 
-export interface ThreadPurposesState {
+interface ThreadPurposesState {
   /** What Mako started each Thread for, by Thread ID; most Threads have none. */
   byThread: Readonly<Record<string, ThreadPurpose>>
 }
 
-export const threadPurposesStore = createStore<ThreadPurposesState>({ byThread: {} })
+const threadPurposesStore = createStore<ThreadPurposesState>({ byThread: {} })
 export const useThreadPurposes = createHook(threadPurposesStore)
 
 /** Each list is the whole set, so a load answered after a newer event is dropped. */

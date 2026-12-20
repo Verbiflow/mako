@@ -25,7 +25,7 @@ export type WakeState =
 export type WakeTarget = { id?: string | undefined; name: string; quiet?: boolean }
 
 /** How the client's Wake answers a surface: a key for a device's state, the state a key stands for, and its changes. */
-export interface WakeReader {
+interface WakeReader {
   key(device: WakeTarget | undefined): string
   stateOf(key: string): WakeState
   need?(): void

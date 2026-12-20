@@ -3,7 +3,7 @@ import type { ContinuationPlan } from "@mako/host/contracts/thread-continuation"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
 
-export interface StoreFormatsState {
+interface StoreFormatsState {
   /** Each shared store's format for this build, from the host; empty until the first answer. */
   stores: readonly StoreStandingRow[]
 }
