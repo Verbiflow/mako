@@ -347,8 +347,8 @@ function ForegroundCommand({ call }: { call: ToolCall }) {
   // A command's output is what Compact tool calls (Settings › General) is for: the most common call there is.
   const dense = usePrefs((prefs) => prefs.denseTools)
   return (
-    <div className="space-y-1.5">
-      <div className="flex gap-2 font-mono text-label leading-[1.6] text-foreground/90">
+    <div data-run className="space-y-1.5">
+      <div data-run-command className="flex gap-2 font-mono text-label leading-[1.6] text-foreground/90">
         <span className="shrink-0 text-muted-foreground select-none">$</span>
         <span className="whitespace-pre-wrap">{command}</span>
       </div>

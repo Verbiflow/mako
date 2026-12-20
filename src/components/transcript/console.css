@@ -402,6 +402,38 @@
   overflow: hidden;
 }
 
+/* A command reads as a fence: ```sh, the command, a dotted rule, what it printed, ```. */
+[data-chat-style="console"] [data-run]::before,
+[data-chat-style="console"] [data-run]::after {
+  display: block;
+  color: var(--cn-ink-3);
+  user-select: none;
+}
+[data-chat-style="console"] [data-run]::before {
+  content: "```sh";
+}
+[data-chat-style="console"] [data-run]::after {
+  content: "```";
+}
+[data-chat-style="console"] [data-run] > * {
+  margin-block: 0;
+}
+[data-chat-style="console"] [data-run-command] {
+  gap: 1ch;
+  line-height: var(--cn-lh);
+  color: var(--cn-ink);
+}
+[data-chat-style="console"] [data-run-command]:not(:last-child) {
+  background: var(--cn-lead) left bottom / 100% 1px no-repeat;
+}
+[data-chat-style="console"] [data-run] pre:has(> [data-tree-row]) {
+  margin-left: 0;
+  padding-left: 0;
+}
+[data-chat-style="console"] [data-run] [data-tree-row]::before {
+  content: none;
+}
+
 /* A diff on the text's grid: its numbers and sign a cell each, a long line wrapping inside the measure, never past. */
 [data-chat-style="console"] [data-diff] {
   overflow-x: hidden;
