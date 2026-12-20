@@ -312,11 +312,6 @@ export function azureCredentials(facts: SetupFacts): AzureCredential[] {
   })
 }
 
-/** One credential as `az ad app federated-credential create` takes it. */
-export function azureCredential(facts: SetupFacts, index = 0): string {
-  return JSON.stringify(azureCredentials(facts)[index], null, 2)
-}
-
 /** az commands: an app registration and its service principal, the federated credentials, and a role to grant. */
 export function azureCommands(facts: SetupFacts, setup: AzureSetup): string {
   const client = or(setup.clientId, "<CLIENT_ID>")

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { getMako } from "@/lib/bridge"
 import { useGitHub } from "@/state/github"
 import { useSession } from "@/state/session"
-import { GITHUB_SEARCH_DEBOUNCE_MS, watchGitHubSearch, type GitHubSearchStatus, type GitHubSearchView } from "@/state/github-search"
+import { watchGitHubSearch, type GitHubSearchStatus, type GitHubSearchView } from "@/state/github-search"
 import { matchPullRequests, pullSearchFailure, type PullRequestListing } from "@/lib/pull-request-mentions"
 import type { PullRequestSearchRequest } from "@mako/host/contracts/pull-request-search"
 
@@ -23,8 +23,6 @@ export interface PullRequestSearchView {
   /** Why there are no rows, in a sentence, when `unavailable`. */
   reason?: string
 }
-
-export const PULL_SEARCH_DEBOUNCE_MS = GITHUB_SEARCH_DEBOUNCE_MS
 
 const IDLE_PULL_SEARCH: PullRequestSearchView = { status: "idle", pulls: [] }
 
