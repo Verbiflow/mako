@@ -6,7 +6,19 @@ This page holds the Files view, its index, and watching. It was a section of AGE
 
 Everything the host watches goes through one watcher child
 (`workspaces/watch-backend.ts`): one FSEvents stream per distinct folder and
-ignore list, which parcel shares, plus the child's canary. The canary calls
+ignore list, which parcel shares, plus the child's canary. So a person with
+300 worktrees has one child, not 300. The host's probes (`ps`, `lsof`, the
+process table: `childProcessReader`) run in the same child
+(`SharedWatcherChild`), which runs while either holds it: they had a child of
+their own, 30 to 60 MB on a Mac. A probe takes no part in parcel's lock, so
+sharing costs the watches nothing; a probe that runs out of time fails alone
+and leaves the child to the watches, whose canary restarts one that's stuck.
+Reads of history stay in children of their own (`childHistory`, one for
+history and one for turns' checkpoints): a read holds parcel's lock until the
+system has replayed it, which would hold every subscribe behind it, and a
+stuck one is ended by ending its child. Each goes after half a minute
+unused, the checkpoints' after 15 minutes while turns may run, so a turn's
+mark doesn't wait for a child to start. The canary calls
 delivery silent only after 30 s with nothing heard, and reports how late beats
 arrive otherwise: a degraded fseventsd delivers in batches, seconds apart,
 with nothing lost. That is a fault, not a busy Mac. One a month up held 24 GB
