@@ -15,7 +15,8 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
   gutter of the shell (`Divider`, whose bar shows only under the pointer), and
   a pane's sections by tone and spacing, never a hairline. The composer is
   one box in the transcript's column, a tone up from the pane and floated by a
-  soft shadow, never outlined, the same in a new Thread, an existing one, a resting pane and the
+  soft shadow, never outlined (Console's chat style frames its draft in a hairline, as a terminal's prompt line:
+  `docs/transcript.md`, "Chat style"), the same in a new Thread, an existing one, a resting pane and the
   web app's on every form (`composer-frame.tsx`, which `web-client/composer.tsx`
   draws too: a phone's and an iPad's take a finger's sizes, a 36 px send and a
   44 px control row and status line, and keep their mic; a Thread's status
