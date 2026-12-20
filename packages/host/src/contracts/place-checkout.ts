@@ -20,17 +20,16 @@ const ProjectMemberSchema = z.lazy(() => z.object({
  *   never one that's there). A device on a build before this refuses the input as malformed (`#startOn` says it needs
  *   Mako's update).
  */
-export const PlaceCheckoutInputSchema = z.lazy(() => z.union([
-  z.object({ remote: z.string().min(1) }),
-  z.object({
-    project: z.object({
-      name: z.string().min(1).max(255),
-      identity: z.string().min(1).max(300).optional(),
-      members: z.array(ProjectMemberSchema).min(1).max(PROJECT_FOLDER_REPOSITORIES),
-    }),
-  }),
-]))
+export const PlaceCheckoutInputSchema = z.lazy(() => z.union([z.object({ remote: z.string().min(1) }), z.object({ project: PlaceProjectSchema })]))
 export type PlaceCheckoutInput = z.infer<typeof PlaceCheckoutInputSchema>
+
+/** A project folder of several repositories as another device sets it up: its name, its identity and each member. */
+export const PlaceProjectSchema = z.lazy(() => z.object({
+  name: z.string().min(1).max(255),
+  identity: z.string().min(1).max(300).optional(),
+  members: z.array(ProjectMemberSchema).min(1).max(PROJECT_FOLDER_REPOSITORIES),
+}))
+export type PlaceProject = z.infer<typeof PlaceProjectSchema>
 
 /** The checkout's folder on this device, or why there's none (a clone that failed, a remote that's a path). */
 export const PlaceCheckoutSchema = z.lazy(() => z.union([z.object({ folder: z.string() }), z.object({ refused: z.string() })]))

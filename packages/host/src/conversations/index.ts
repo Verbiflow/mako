@@ -37,7 +37,7 @@ import type { Git } from "@mako/git"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { isFolder, localFolderPath } from "../base/folder-return.js"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import type { Admission } from "../base/admission.js"
 import { readPull, RequiredChecks } from "../git/index.js"
 import type { SessionSettings } from "@mako/sessions/settings"
@@ -161,7 +161,6 @@ export { CheckoutRepositories, ListedRepositories } from "./listed-repositories.
 export type { ListedJournal } from "./live-records.js"
 export { CloudMoves, namedUuid } from "./cloud-moves.js"
 export { CloudStartPlans } from "./cloud-start-plan.js"
-export { folderSource } from "./folder-source.js"
 export { CloudContinues } from "./cloud-continues.js"
 export { CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, workingThreads, WorkingSet } from "./cloud-handoffs.js"
 export { QuietSessions } from "./quiet-sessions.js"
@@ -709,13 +708,20 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   const machineFins = deps.machineNotices && !deps.cloudFinProof ? new MachineCloudFins(deps.machineNotices) : undefined
   void machineFins?.read()
   const folderRemote = (folder: string) => deps.git.output(folder, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined)
+  // The project folder a folder stands for: a Thread's worktree of a project folder stands for that folder.
+  const projectFolder = (folder: string) => {
+    const made = threads.store?.worktrees() ?? []
+    const found = worktreeIn(made, folder)
+    const named = found ? projectFolderOf(found, folder, made) : folder
+    return threads.origins.projectFolder(named) ?? named
+  }
+  // What another device clones for a folder, a project folder named as the person named it rather than its worktree's branch.
+  const sourceOf = async (folder: string): Promise<FolderSource> => {
+    const source = await folderSource(deps.git, folder)
+    return source.kind === "project" ? { ...source, name: basename(projectFolder(folder)) } : source
+  }
   const projectIdentities = new ProjectIdentities({
-    project: (folder) => {
-      const made = threads.store?.worktrees() ?? []
-      const found = worktreeIn(made, folder)
-      const named = found ? projectFolderOf(found, folder, made) : folder
-      return threads.origins.projectFolder(named) ?? named
-    },
+    project: projectFolder,
     // A worktree of a project folder holds one checkout of each of its repositories, each with the folder as its project.
     projectFolders: () => (threads.store?.worktrees() ?? []).flatMap((worktree) => pathInside(worktree.project, worktree.repoRoot) && checkoutKey(worktree.project) !== checkoutKey(worktree.repoRoot) ? [worktree.project] : []),
     ...deps.recordedProjectFolders && { recorded: deps.recordedProjectFolders },
@@ -872,6 +878,10 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.relayedTrust && { relayedTrust: deps.relayedTrust }),
       remoteOf: folderRemote,
       checkoutOf: (remote) => checkouts.find(remote),
+      // A Fin started elsewhere from a project folder: this device's own folder of the project, or its repositories cloned.
+      folderSource: sourceOf,
+      projectIdentity: (folder) => projectIdentities.identity(folder),
+      projectCheckoutOf: (project) => checkouts.findSameProject(project),
       verifySource: (folder, source) => verifyFinSource(deps.git, folder, source),
       // A device takes a Thread moved from another (`DeviceArrivals`); a cloud machine takes them from its cloud Thread alone.
       ...(deps.account && !deps.machineNotices && { deviceMoves: DEVICE_MOVES_VERSION }),
@@ -1087,7 +1097,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     route: (channel, args) => shared ? shared.route(channel, args) : Promise.resolve({ handled: false }),
     checkouts,
     projectLinks: new ProjectLinks(environment.userRoot),
-    folderSource: (folder) => folderSource(deps.git, folder),
+    folderSource: sourceOf,
     projectIdentities,
     harnessLabel: (harness) => harnessLabel(host, harness),
     nativeRouting: () => nativeRoutingReadings(host),
