@@ -157,7 +157,9 @@ if (process.versions.electron && process.env.MAKO_DESK_AUDIT_COVER) {
   const env = { ...process.env, MAKO_DESK_AUDIT: JSON.stringify(settings) }
   delete env.ELECTRON_RUN_AS_NODE
   try {
-    const child = spawn(resolve("node_modules/.bin/electron"), ["--js-flags=--expose-gc", root], { stdio: "inherit", env })
+    // `MAKO_DESK_AUDIT_SWITCHES`: Chromium switches for the window's Electron, to measure one (`--disable-features=SkiaGraphite`).
+    const switches = (process.env.MAKO_DESK_AUDIT_SWITCHES ?? "").split(" ").filter(Boolean)
+    const child = spawn(resolve("node_modules/.bin/electron"), ["--js-flags=--expose-gc", ...switches, root], { stdio: "inherit", env })
     process.exitCode = await new Promise((done, fail) => {
       child.once("error", fail)
       child.once("exit", (code) => done(code ?? 1))
@@ -1071,9 +1073,13 @@ const PHASES = {
       desk.window.setAlwaysOnTop(true, "floating")
       desk.window.showInactive()
     }
+    const { app } = await import("electron")
     const quiet = await open("", { shown: true })
     show(quiet)
     readings.thread = await layerReading(quiet)
+    // What Chromium draws with here (`chrome://gpu`'s feature status and the GPU's own words), once its GPU process is up.
+    const info = await app.getGPUInfo("complete").catch(() => ({}))
+    readings.features = { ...app.getGPUFeatureStatus(), skiaBackend: info.auxAttributes?.skiaBackendType ?? info.skiaBackendType ?? null, renderer: info.auxAttributes?.glRenderer ?? null, displayType: info.auxAttributes?.displayType ?? null }
     await quiet.close()
     const variants = JSON.parse(process.env.MAKO_DESK_AUDIT_LAYER_VARIANTS || '{"apex":""}')
     for (const [name, css] of Object.entries(variants)) {
@@ -1111,6 +1117,10 @@ async function gpuFootprint() {
   }
   const totalOf = (text) => Number(/Footprint:\s+(\d+) B/.exec(text)?.[1] ?? NaN)
   const out = outs.sort((a, b) => totalOf(a) - totalOf(b))[2]
+  if (process.env.MAKO_DESK_AUDIT_TRACES) {
+    const verbose = await new Promise((done) => execFile("footprint", ["-p", String(pid), "-v", "-f", "bytes"], { maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => done(error ? "" : stdout)))
+    await (await import("node:fs/promises")).writeFile(join(process.env.MAKO_DESK_AUDIT_TRACES, `footprint-${Date.now()}.txt`), verbose)
+  }
   const total = /Footprint:\s+(\d+) B/.exec(out)
   if (!total) return null
   const MB = 1024 * 1024
