@@ -410,13 +410,13 @@ function askKey(ask: Ask): string {
   return ask.kind === "question" ? ask.id : ask.kind === "agent" ? ask.ask.id : ask.permission.id
 }
 
-/** The card above the composer: an approval's answers, a question's, or an agent that went before it was answered. */
 /** How a question card takes the words typed in the composer: it hands the dock its answerer while it's shown. */
 type AnswerTyped = (answer: ((text: string) => boolean) | null) => void
 
+/** The card above the composer: an approval's answers, a question's, or an agent that went before it was answered. */
 function AskCard({ ask, conversation, harness, answerTyped }: { ask: Ask; conversation: string; harness: string; answerTyped: AnswerTyped }) {
   return (
-    <div className="web-ask" data-ask={ask.kind} data-permission-card={ask.kind === "question" ? ask.id : ask.kind === "agent" ? ask.ask.id : ask.permission.id}>
+    <div className="web-ask" data-ask={ask.kind} data-permission-card={askKey(ask)}>
       {ask.kind === "agent" ? (
         <AgentAskCard ask={ask.ask} conversation={conversation} harness={harness} />
       ) : ask.kind === "gone" ? (
