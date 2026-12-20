@@ -102,6 +102,8 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
 
   // A row opens only onto what its line can't say (`toolOpens`), or onto a body a view gives it.
   const opens = Boolean(Body) || toolOpens(call)
+  // A diff is what an edit did; in Console it's the whole body, never the call's input or its "Applied" line under it.
+  const diff = call.details?.some((detail) => detail.type === "diff")
   const line = (
     <>
       <LeadSlot open={open} opens={opens} glyph={<CallGlyph call={call} icon={view?.icon} />} />
@@ -167,9 +169,9 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
       {open && opens ? (
         <div data-tool-body className="ml-1.75 space-y-2 border-l border-hairline py-1.5 pl-3.75">
           {!rest && call.details?.length ? <ToolDetails details={call.details} /> : null}
-          {!rest && (Body && !call.details?.some((detail) => detail.type === "diff") ? (
+          {!rest && (Body && !diff ? (
             <Body call={call} expanded />
-          ) : (
+          ) : consoleLook && diff && !call.isError ? null : (
             <DefaultBody call={call} dense={dense} />
           ))}
           {!rest && call.attachments?.length ? (
