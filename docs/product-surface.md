@@ -644,7 +644,17 @@ by the same identity (`projectKeyOf`), for projects on GitHub.
 
 A heading with no folder of this device's says its identity's name (`projectIdentityName`: `tools` for
 `github.com/acme/tools`), never the other device's folder, which can be a worktree named for its branch. A project
-folder's identity names only its first repository, so its heading keeps the folder's own name.
+folder's identity names only its first repository, so its heading says the name the account recorded with it
+(`projects.folders`, the folder's name where it was first seen), on every device and whatever this device's folder
+is called: a Windows PC's `mako` folder and a Mac's `platform` folder of one project are both headed `platform`. One
+recorded without a name keeps the folder's own name.
+
+Another device's row can arrive without its project's identity: its owner hasn't read it yet, it came over a link or
+the account's list from before identities (link version 43), or from the copy the account keeps. A row of that device
+inside a folder it listed as a project folder of several repositories (a Thread in one of its worktrees, listed by the
+repository inside the project folder) files under that project folder, as its owner's host files it
+(`elsewhereIdentities` in `project-names.ts`). One with nothing to go by keeps a heading of its own: a cloud machine's
+clone of one repository on its own, or a folder a cloud machine lists from another device it can't read.
 
 A heading's "Older Cloud copies" are its project's, from any folder of it (a worktree or clone since removed too), not
 only from the heading's own folder. A project with only Cloud copies of this device's older Threads (its folders here
@@ -689,7 +699,9 @@ matches for that group. Desktop Thread ages use the rail clock there too. The pa
 and device, keeping the other computer’s full path out of the result.
 
 Only duplicate project headings add a short parent folder label. If those parents repeat or could show a
-home directory, a number distinguishes the rows instead. The hint is only for display.
+home directory, a number distinguishes the rows instead. Where another device lists one of them, each says its device
+("Local" for this one's) and a number only among the headings that one device has twice ("a cloud machine · #2"), so
+this device's one heading of a name is never "Local · #4". The hint is only for display.
 By project keeps the New thread (+) button and project menu visible beside each project name, even on
 devices without hover. Long names fade before the buttons. A folded project can still show its attention dot.
 
