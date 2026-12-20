@@ -25,6 +25,19 @@ const own = {
       .then(([{ McpServer }, { StdioServerTransport }]) => ({ McpServer, StdioServerTransport }))),
   /** MCP's client SDK on stdio, for a server on Mako's list that the host starts (`tools/mcp-proxy.ts`). */
   mcpStdioClient: lazyPackage("@modelcontextprotocol/sdk stdio client", () => import("@modelcontextprotocol/sdk/client/stdio.js")),
+  /**
+   * MCP's client on stdio and its low-level server on Streamable HTTP, for a stdio server on Mako's list that the host
+   * runs once and every grant reaches through a front of its own (`tools/mcp-shared.ts`).
+   */
+  mcpShared: lazyPackage("@modelcontextprotocol/sdk shared stdio server", () =>
+    Promise.all([
+      import("@modelcontextprotocol/sdk/client/index.js"),
+      import("@modelcontextprotocol/sdk/client/stdio.js"),
+      import("@modelcontextprotocol/sdk/server/index.js"),
+      import("@modelcontextprotocol/sdk/server/streamableHttp.js"),
+      import("@modelcontextprotocol/sdk/types.js"),
+    ]).then(([{ Client }, { StdioClientTransport, getDefaultEnvironment }, { Server }, { StreamableHTTPServerTransport }, { ResultSchema, ServerRequestSchema, ServerNotificationSchema, McpError, ErrorCode }]) =>
+      ({ Client, StdioClientTransport, getDefaultEnvironment, Server, StreamableHTTPServerTransport, ResultSchema, ServerRequestSchema, ServerNotificationSchema, McpError, ErrorCode }))),
   /** MCP's OAuth client steps, for the person's sign-in to a server Mako serves (`tools/mcp-oauth.ts`). */
   mcpAuth: lazyPackage("@modelcontextprotocol/sdk OAuth client", () => import("@modelcontextprotocol/sdk/client/auth.js")),
   /** MCP's client SDK on every transport, for the person's servers Mako lists and calls for a harness with a tool budget (`tools/tool-overflow.ts`). */
