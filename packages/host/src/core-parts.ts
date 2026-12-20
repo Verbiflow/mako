@@ -27,9 +27,7 @@ import type { RunArtifacts } from "./media/index.js"
 import type { DeviceFollow, Updates, Application } from "./application/index.js"
 import type { HostOwner } from "./create-host.js"
 
-
 export type WebHost = Awaited<ReturnType<typeof startWebHost>>
-
 
 /** What the host gives its core: the socket, the method table, and the domains that load on their own. */
 export interface CoreShell {
@@ -73,7 +71,6 @@ export interface CoreShell {
   /** The host's named work, for its event loop watch. */
   work: HostWork
 }
-
 
 /** Parts of the core built further down `openCore`; reached before then only through `?.`, by a caller that came early. */
 export interface LateParts {
