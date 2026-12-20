@@ -5,7 +5,7 @@ import type { WebForm } from "./route"
 import { useDeskSideLeaving } from "./desk-side-leaving"
 
 /** What a side layer draws, held through its way out, and the element that moves. */
-export interface SideLayer<Open> {
+interface SideLayer<Open> {
   layer: RefObject<HTMLDivElement | null>
   shown: Open | null
 }

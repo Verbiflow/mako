@@ -90,7 +90,7 @@ function lastExchange(): string | undefined {
   return live?.projection?.exchanges.at(-1)?.id
 }
 
-export interface DockProps {
+interface DockProps {
   conversation: string
   harness: string
   target: SendTarget

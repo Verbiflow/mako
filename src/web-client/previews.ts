@@ -215,8 +215,8 @@ export function withPath(address: string, path: string): string {
  * What the Thread on screen asks to preview: its app (a server, or the first), or a link from its transcript. Opened
  * from the capsule, the cards or a link, and closed by the sheet.
  */
-export type PreviewAsk = { port?: number; path?: string; at: number }
-export const previewAskStore = createStore<{ conversation?: string; ask?: PreviewAsk }>({})
+type PreviewAsk = { port?: number; path?: string; at: number }
+const previewAskStore = createStore<{ conversation?: string; ask?: PreviewAsk }>({})
 export const usePreviewAsk = createHook(previewAskStore)
 
 /** Opens the preview of the conversation on screen, at a server or a path. */

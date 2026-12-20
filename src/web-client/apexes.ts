@@ -39,13 +39,13 @@ interface WebApexesState {
 }
 
 export const webApexesStore = createStore<WebApexesState>({ byDevice: {}, plans: {}, plansAt: {}, listed: {} })
-export const useWebApexes = createHook(webApexesStore)
+const useWebApexes = createHook(webApexesStore)
 
 /**
  * Every deliberate Apex the account's rows list, by Thread, on devices only: one whose owner is quiet carries since
  * when. A Thread listed by two rows (it moved, both still listed) is the newer `at`.
  */
-export function listedWebApexes(rows: readonly ListedSession[], quiet: ReadonlyMap<string, string>) {
+function listedWebApexes(rows: readonly ListedSession[], quiet: ReadonlyMap<string, string>) {
   const byThread: Record<string, ListedWebApex> = {}
   for (const row of rows) {
     if (!row.apex || row.runsOn.kind !== "device") continue
@@ -80,7 +80,7 @@ export function webPlanOf(state: Pick<WebApexesState, "plans" | "plansAt" | "lis
 }
 
 /** An Apex's profile as this page shows it: its owner's own entry, with what the account lists of it since. */
-export function webApexOf(state: Pick<WebApexesState, "byDevice" | "listed">, deviceId: string | undefined, thread: string): ApexEntry | undefined {
+function webApexOf(state: Pick<WebApexesState, "byDevice" | "listed">, deviceId: string | undefined, thread: string): ApexEntry | undefined {
   const live = deviceId ? state.byDevice[deviceId]?.find((apex) => apex.thread === thread) : undefined
   const listed = state.listed[thread]
   if (!listed || (deviceId && listed.deviceId !== deviceId)) return live
@@ -190,7 +190,7 @@ export async function loadWebApexes(client: WebClient, deviceId: string, again =
   }
 }
 
-export async function loadWebPlan(client: WebClient, deviceId: string, thread: string): Promise<void> {
+async function loadWebPlan(client: WebClient, deviceId: string, thread: string): Promise<void> {
   try {
     const read = await macCall<ApexPlanReading>(client.gateway, client.deviceId, deviceId, "mako:apex-plan-read", [thread], { passive: true })
     heardWebPlan(thread, read.text)
@@ -346,7 +346,7 @@ export async function webRoute(client: Pick<WebClient, "gateway" | "deviceId" | 
 }
 
 /** Pause all on each Mac that runs an Apex of the person's, as the phone's header holds it: since when, by Mac. */
-export const webPausedStore = createStore<{ byDevice: Readonly<Record<string, { at: number } | null>> }>({ byDevice: {} })
+const webPausedStore = createStore<{ byDevice: Readonly<Record<string, { at: number } | null>> }>({ byDevice: {} })
 export const useWebPaused = createHook(webPausedStore)
 
 /** Whether each of `macs` stands paused, read once a screen shows the header. */

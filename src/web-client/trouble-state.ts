@@ -7,7 +7,7 @@ import { CLOUD, useReach, type Reached } from "./reach"
 import { useForm, type WebForm } from "./route"
 
 /** "Checking…" stays this long at least, so a quick answer reads as a check and not a flicker. */
-export const CHECKING_MS = 600
+const CHECKING_MS = 600
 
 /** Whether the browser says it has a network, as it changes. */
 export function useOnline(): boolean {
@@ -25,10 +25,10 @@ export function useOnline(): boolean {
 }
 
 /** What a diagnosis quotes of a hop that failed: why, when, and under which correlation ID. */
-export type HopFailure = { message: string; at: number; correlationId?: string; outcome?: string }
+type HopFailure = { message: string; at: number; correlationId?: string; outcome?: string }
 
 /** How Mako Cloud stands, with why when it failed. */
-export type CloudReach = { state: HopState; failure?: HopFailure }
+type CloudReach = { state: HopState; failure?: HopFailure }
 
 /**
  * Mako Cloud as this browser knows it, one fact for the list and every Thread alike: the account's live stream while

@@ -259,7 +259,7 @@ function fold(id: string, sessions: WebSession[], archived?: ArchivedThread): We
  * The account's Threads as the list shows them: the ones it follows, the archived cloud Threads apart, and the Fins
  * placed on other devices, each under its Apex (`WebThread.apex`), never among the Threads.
  */
-export interface FoldedThreads {
+interface FoldedThreads {
   readonly threads: readonly WebThread[]
   readonly archived: readonly WebThread[]
   readonly placed: readonly WebThread[]
@@ -339,7 +339,7 @@ export function sessionsByLastWorked(thread: WebThread): WebSession[] {
 }
 
 /** A Thread's Sessions as its list shows them, and how many wait folded behind one line. */
-export interface SessionListRows {
+interface SessionListRows {
   shown: WebSession[]
   folded: number
 }
@@ -360,7 +360,7 @@ export function ownerOf(session: WebSession): Owner {
 }
 
 /** Where a Thread or Session runs, said in one line (`placeLine`): its words, and the glyph at their head. */
-export interface PlaceLine {
+interface PlaceLine {
   text: string
   place: RunPlace
 }

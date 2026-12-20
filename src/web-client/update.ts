@@ -28,7 +28,7 @@ const CARRIED_KEY = "mako:web:carried-draft"
 const CarriedSchema = z.object({ path: z.string(), text: z.string() })
 
 /** What a reload would interrupt right now. */
-export interface Moment {
+interface Moment {
   /** Since the person last touched, clicked, scrolled or typed, in ms. */
   sinceInput: number
   /** A sheet, menu or dialog is open. */

@@ -61,23 +61,23 @@ export function changedRequests(requests: readonly LiveRequest[]): LiveRequest[]
 }
 
 /** Past either, a file's diff waits behind "Load diff": a phone draws it only when asked. */
-export const LOAD_LIMITS = { lines: 400, chars: 24_000 } as const
+const LOAD_LIMITS = { lines: 400, chars: 24_000 } as const
 
 /** Whether the record alone already says the file is too long to draw unasked, so it isn't even read. */
 export function largeByRecord(file: ReviewFile): boolean {
   return (file.added ?? 0) + (file.removed ?? 0) + file.unsure > LOAD_LIMITS.lines
 }
 
-export type RowKind = " " | "-" | "+"
+type RowKind = " " | "-" | "+"
 
 /** A stretch of characters inside a line, `[start, end)`. */
-export interface WordRange {
+interface WordRange {
   start: number
   end: number
 }
 
 /** Who wrote a changed row, drawn only in a block another writer shares. */
-export interface RowWriter {
+interface RowWriter {
   writer: TurnWriter
   thread?: string
   /** On the last row of one writer's stretch: how many lines the stretch has. */
@@ -95,7 +95,7 @@ export interface DiffRow {
   writer?: RowWriter
 }
 
-export interface DiffHunkView {
+interface DiffHunkView {
   oldStart: number
   newStart: number
   rows: DiffRow[]

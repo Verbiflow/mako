@@ -43,7 +43,7 @@ export function swipeRelease({ offset, velocity, width, actions = ACTION_PX }: {
 /** The row now open on its action, if any: one at a time, and a touch anywhere else in the list shuts it. */
 let openRow: { row: HTMLElement; close: () => void } | undefined
 
-export interface RowGestureHandlers {
+interface RowGestureHandlers {
   /** A tap: the finger lifted where it came down, soon. */
   onTap(): void
   /** Held still for half a second: the row's menu. */

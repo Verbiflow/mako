@@ -47,7 +47,7 @@ export function ThreadChips({ conversation, harness, children }: { conversation:
 }
 
 /** What the composer draws of a Thread's settings: the chip for its control row, the access for its status line. */
-export interface ChipsSaid {
+interface ChipsSaid {
   chip?: ReactNode
   access?: ReactNode
 }

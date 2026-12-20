@@ -23,7 +23,7 @@ export interface SetupFacts {
 }
 
 /** What a step's tap does. */
-export interface SetupActs {
+interface SetupActs {
   onNew: () => void
   onSettings: () => void
   install: () => void

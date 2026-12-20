@@ -3,7 +3,7 @@ import type { AccountListState } from "./account-list"
 export type ConnectStep = "install" | "sign-in" | "connect"
 
 /** Where an account stands with its Macs: none yet, one that joined but hasn't been heard from, or one that's there. */
-export interface MacConnection {
+interface MacConnection {
   /** The newest Mac that joined, if any. */
   mac?: { id: string; name: string }
   /** It's there: it listed what it runs, or answered. */

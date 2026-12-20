@@ -43,7 +43,7 @@ export function hungFins(roster: readonly NativeAgent[], placed: readonly WebThr
 }
 
 /** The list's two sections: the Threads that lead, and the rest. */
-export interface ListSections<T> {
+interface ListSections<T> {
   leading: readonly T[]
   rest: readonly T[]
 }

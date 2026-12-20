@@ -5,7 +5,7 @@ import { projectOf } from "./threads"
 
 /** What the Thread on screen is, for its Setup: its project as the account broker names it, and the place it runs. */
 /** A Thread's project, as the account broker names it, and where it runs, in the words `ThreadSetup` places it by. */
-export type ThreadSetupPlace = { project: string | undefined; elsewhere: string | undefined }
+type ThreadSetupPlace = { project: string | undefined; elsewhere: string | undefined }
 
 export function useThreadSetupPlace(conversation: string | undefined): ThreadSetupPlace {
   const cwd = useAcp((state) => (conversation ? state.conversations[conversation]?.cwd : undefined))

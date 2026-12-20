@@ -10,7 +10,7 @@ import { asked, databaseOpener, done } from "./indexed-db"
  */
 const STORED = { name: "mako-pages", version: 1, pages: "pages" } as const
 /** How many Threads' pages are kept per account: the ones read last. */
-export const PAGES_KEPT = 8
+const PAGES_KEPT = 8
 
 interface KeptPage {
   key: string
