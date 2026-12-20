@@ -39,6 +39,8 @@ export const UnitRowSchema = z.object({
 
 export type UnitRow = z.infer<typeof UnitRowSchema>
 export const UnitHeadSchema = z.lazy(() => z.object({ id: z.number(), key: z.string(), role: UnitRoleSchema, head: z.number(), kind: VersionKindSchema, size: z.number(), digest: Blob.nullable() }))
+export const FingerprintSchema = z.lazy(() => z.object({ fingerprint: z.string() }))
+export const SessionAtSchema = z.object({ harness: z.string(), nativeId: z.string() })
 export const IdSchema = z.lazy(() => z.object({ id: z.number() }))
 export const PlacesSchema = z.lazy(() => z.array(z.string()))
 export const TableNameSchema = z.lazy(() => z.object({ name: z.string() }))
@@ -117,3 +119,6 @@ export interface Head {
   digest: Buffer | null
   tail: Buffer | null
 }
+
+/** The mark (`marks`) that keeps every version that wrote the session (`SessionWriters`), as its versions' `writer` columns say. */
+export const WRITERS = "writers"
