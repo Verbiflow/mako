@@ -208,8 +208,6 @@ export class ConfigProposals<P extends ProposalCore> {
 
   /** Its agent hears the decision as Mako's note, once: a note that couldn't go is tried again at the next tick. */
   async tell(proposal: P): Promise<void> {
-    // Marked on the copy kept now, which keeps what its kind's `changed` recorded after the decision.
-    const kept = () => this.#store.proposal(proposal.id) ?? proposal
     try {
       if (proposal.from) {
         // Its agent is in a cloud Thread: that Thread's host hears how it went, and tells it.
@@ -218,10 +216,10 @@ export class ConfigProposals<P extends ProposalCore> {
         if (proposal.status === "pending") return
         await forward.settle(proposal.from.thread, proposal.id, { status: proposal.status, ...(proposal.note && { note: proposal.note }) })
       } else await this.#deps.tell(proposal.by.conversation, this.#deps.uuid(`proposal\0${proposal.id}\0decided`), this.#kind.note(proposal))
-      this.#store.putProposal({ ...kept(), told: true })
+      this.#store.putProposal({ ...proposal, told: true })
     } catch (error) {
       hostWarn("proposals", "a proposal's agent couldn't be told", { kind: this.#kind.name, proposal: proposal.id, error: error instanceof Error ? error.message : String(error) })
-      this.#store.putProposal({ ...kept(), told: false })
+      this.#store.putProposal({ ...proposal, told: false })
     }
     await this.#store.save()
   }

@@ -41,16 +41,6 @@ export const McpProposalSchema = z.lazy(() => z.object({
   cwd: z.string().min(1).max(4096).optional(),
   before: McpListServerSchema.optional(),
   after: McpListServerSchema.optional(),
-  /**
-   * A move (`mcp` tool, `move`): the harnesses' own copies it takes off once it's on the list, by entry. One comes off
-   * only while it still runs what `after` does; emptied once they're off, or left as they are.
-   */
-  moves: z.array(z.object({
-    provider: z.string().min(1).max(64),
-    /** The harness's name and its file, for the card. */
-    from: z.string().min(1).max(400),
-    entry: z.string().min(1).max(512),
-  })).max(8).optional(),
 }))
 export type McpProposal = z.infer<typeof McpProposalSchema>
 

@@ -13,9 +13,8 @@ import type { McpListServer, McpRegistrySnapshot } from "../contracts/mcp-skills
 import type { McpActInput, McpActResult, McpListed, McpToolScope } from "../contracts/mcp-tool.js"
 import { McpList } from "./mcp-list.js"
 import type { McpOAuth } from "./mcp-oauth.js"
-import { sameServer, serverFingerprint, type McpProposals } from "./mcp-proposals.js"
+import { serverFingerprint, type McpProposals } from "./mcp-proposals.js"
 import { parseMcpDefinition } from "./mcp-registry.js"
-import type { NativeAuthoring } from "./native-authoring.js"
 import { CREDENTIAL_TEXT } from "./skill-folder.js"
 
 /**
@@ -62,9 +61,6 @@ export interface McpToolDeps {
   proposals: McpProposals
   /** The harnesses' own servers for a folder, as last listed (`McpRegistry.discoverKept`). */
   discover?(cwd: string): Promise<McpRegistrySnapshot>
-  /** The harnesses' own servers for every folder, as their files say them now, read in this device's home: what `move` proposes. */
-  authoring?: Pick<NativeAuthoring, "catalog">
-  home?: string
   /** Sign-ins of the servers that ask for one (`McpOAuth`). */
   oauth?: Pick<McpOAuth, "needsSignIn" | "signedIn" | "begin" | "signOut">
   /**
@@ -118,7 +114,6 @@ export class McpTool {
     const listed = await this.#deps.list.server(name)
     this.#deps.list.checkEnrollment(enrollment)
     const reachable = listed && (listed.project === undefined || listed.project === project) ? listed : undefined
-    if (input.action === "move") return this.#move(conversation, input, name, Boolean(listed || inThread))
     if (input.action === "add") {
       if (inThread || listed) return { refused: "invalid", why: `A server named ${name} is there already${listed && !reachable ? ", for another project" : ""}: edit it, or pick another name.` }
       const scope = input.scope ?? "thread"
@@ -211,7 +206,6 @@ export class McpTool {
     }
     const missing = ((await list.missing()).get(server) ?? []).filter((name) => want.names.includes(name))
     if (missing.length) throw new Error(`${namesWords(missing)} ${missing.length === 1 ? "has" : "have"} no value yet.`)
-    if (!want.thread) await this.#deps.proposals.valuesGiven(server)
     await this.#deps.tell(conversation, `mcp-values\0${ask}\0provided`, `Provided ${namesWords(want.names)} for ${server}. Mako serves ${server} to your harness from its next start; you never see the values.`)
   }
 
@@ -271,41 +265,6 @@ export class McpTool {
     return { outcome: "proposed", proposal: proposal.id, status: "pending", expiresAt: new Date(proposal.expiresAt).toISOString(), next: PROPOSED_NEXT }
   }
 
-  /**
-   * A harness's own local server for every folder, proposed for the person's list, where it runs once for every Thread.
-   * Always a proposal, whatever their switch for agents' servers says: it changes a harness's own file. Its card says
-   * where it's taken from; the harnesses' copies that run the same come off once it's there with its values
-   * (`McpProposals`), so no harness goes without it meanwhile.
-   */
-  async #move(conversation: string, input: McpActInput, name: string, taken: boolean): Promise<McpActResult> {
-    if (this.#deps.onMachine) return { refused: "unavailable", why: "A cloud machine's harnesses keep their own servers; a move is made on the person's device." }
-    if (taken) return { refused: "invalid", why: `A server named ${name} is on Mako's list already.` }
-    const copies = await this.#copies(name)
-    const first = copies[0]?.entry.mcp
-    if (!first?.command) return { refused: "missing", why: `No harness keeps a local server named ${name} for every folder: list marks the ones that can move.` }
-    const built = this.#build(name, { action: "add", command: first.command, args: first.args ?? [], secrets: first.envNames, clientKey: input.clientKey }, undefined, undefined)
-    if ("refused" in built) return built.refused === "secret" ? { refused: "secret", why: `${name}'s command holds what looks like a key or a token, and Mako's list keeps only a value's name, so it can't move as it is.` } : built
-    const moves = copies.filter((copy) => copy.entry.mcp && sameServer(copy.entry.mcp, built)).map((copy) => ({ provider: copy.provider, from: copy.from, entry: copy.entry.id }))
-    const title = this.#deps.titleOf?.(conversation)
-    const harness = this.#deps.harnessOf?.(conversation)
-    const proposal = await (await this.#deps.proposals.ready()).offer(conversation, input.clientKey, { ...(title && { title }), ...(harness && { harness }), ...(input.why && { why: input.why }) },
-      () => ({ change: "create" as const, scope: "you" as const, name, after: built, moves }),
-      (id) => ({ kind: "proposal", proposal: id, of: "mcp", change: "create", target: name }))
-    return { outcome: "proposed", proposal: proposal.id, status: "pending", expiresAt: new Date(proposal.expiresAt).toISOString(), next: PROPOSED_NEXT }
-  }
-
-  /** Each harness's own copy of a local server it keeps for every folder, in a file it lets Mako take one out of. */
-  async #copies(name: string) {
-    const { authoring, home } = this.#deps
-    if (!authoring || !home) return []
-    const catalog = await authoring.catalog(home).catch(() => undefined)
-    return (catalog?.views ?? []).filter((view) => view.family === "mcp" && view.operations.remove.supported).flatMap((view) => {
-      const sources = new Map(view.sources.filter((source) => source.scope === "user" && !source.problem).map((source) => [source.id, source]))
-      return view.entries.filter((entry) => entry.name === name && entry.mcp?.transport === "stdio" && sources.has(entry.sourceId))
-        .map((entry) => ({ provider: view.provider, from: `${view.label} (${sources.get(entry.sourceId)!.label})`, entry }))
-    })
-  }
-
   /** What a change's answer adds of the values it waits on: asked of the person, or, on a cloud machine, where they live. */
   #needs(asked: readonly string[]): string {
     if (!asked.length) return ""
@@ -327,10 +286,7 @@ export class McpTool {
     const servers: McpListed[] = [
       ...await Promise.all(ownServers.map((server) => row(own, server, "thread", ownMissing.get(server.name)))),
       ...await Promise.all(listed.filter((server) => server.project === undefined || server.project === project).map((server) => row(this.#deps.list, server, server.project === undefined ? "you" : "project", missing.get(server.name)))),
-      ...(snapshot?.servers ?? []).filter((server) => !onMakoList(server)).map((server): McpListed => ({
-        name: server.name, scope: "harness", transport: server.transport, on: server.origins.some((origin) => origin.enabled !== false),
-        ...(!this.#deps.onMachine && server.transport === "stdio" && server.origins.some((origin) => origin.scope === "user") && McpServerNameSchema.safeParse(server.name).success && !listed.some((each) => each.name === server.name) && { movable: true as const }),
-      })),
+      ...(snapshot?.servers ?? []).filter((server) => !onMakoList(server)).map((server): McpListed => ({ name: server.name, scope: "harness", transport: server.transport, on: server.origins.some((origin) => origin.enabled !== false) })),
     ]
     const waiting = this.#deps.onMachine && servers.some((server) => server.waiting?.length)
     return { outcome: "listed", servers: servers.slice(0, LISTED), ...(servers.length > LISTED && { more: servers.length - LISTED }), ...(waiting && { note: ON_THE_DEVICE }) }

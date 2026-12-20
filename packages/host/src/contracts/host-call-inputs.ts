@@ -4282,7 +4282,6 @@ const inputs = {
           z.literal("remove"),
           z.literal("add"),
           z.literal("edit"),
-          z.literal("move"),
         ]),
         name: z.string().optional(),
         scope: z
@@ -4337,11 +4336,6 @@ const inputs = {
           action: z.literal("enable"),
           name: z.string(),
           enabled: z.boolean(),
-        }),
-        z.object({
-          action: z.literal("share"),
-          name: z.string(),
-          shared: z.boolean(),
         }),
         z.object({ action: z.literal("remove"), name: z.string() }),
         z.object({

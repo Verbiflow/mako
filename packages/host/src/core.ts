@@ -3042,8 +3042,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       list: mcpList,
       store: new ProposalFile(join(environment.dataRoot, "proposals", "mcp.json"), McpProposalSchema),
       proposals: proposalDeps,
-      authoring: tools.authoring,
-      home: homedir(),
     })
     late.mcpProposals = servers
     proposalCards.add("mcp", { ready: () => servers.ready(), view: (proposal) => servers.view(proposal) })
@@ -3083,8 +3081,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       onMachine: config.machineAgentFd !== undefined,
       proposals: servers,
       discover: (cwd) => tools.mcp.discoverKept(cwd),
-      authoring: tools.authoring,
-      home: homedir(),
       addServers: () => preferences.value("agents.addServers") === true,
       removals,
       ask: (conversation, want, same) => late.agentAsks!.ask(conversation, want, same),
