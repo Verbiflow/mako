@@ -290,11 +290,6 @@
    */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-swift: cubic-bezier(0.2, 0, 0, 1);
-
-  /* The tool-status label spring; surfaces may retune locally. */
-  --tool-motion-spring: 480ms;
-  --tool-motion-fade: 240ms;
-  --tool-motion-blur: 2px;
 }
 
 :root {
@@ -735,12 +730,6 @@ diffs-container {
     cursor: not-allowed;
   }
 
-  /* A drag handle should say which way it moves before it is grabbed. */
-  [data-panel-resize-handle-id],
-  .resize-x {
-    cursor: ew-resize;
-  }
-
   /* The title strip is draggable, so it must not offer a text caret. */
   .drag-region {
     cursor: default;
@@ -894,23 +883,6 @@ diffs-container {
     min-width: 0 !important;
   }
 
-  /*
-   * Glass. A preview floating over the transcript is a pane of frosted
-   * glass rather than a framed card: the scene behind shows through
-   * blurred, one specular rim catches light along the top edge, and the
-   * caption is a strip of the same material laid over the image instead
-   * of a bar beneath it. No border — the elevation ring is the edge.
-   */
-  .glass-panel {
-    background: color-mix(in oklab, var(--popover) 76%, transparent);
-    -webkit-backdrop-filter: blur(24px) saturate(1.4);
-    backdrop-filter: blur(24px) saturate(1.4);
-    box-shadow:
-      var(--elevation-floating),
-      inset 0 0 0 0.5px var(--hairline),
-      inset 0 1px 0 0 var(--glass-rim);
-  }
-
   .glass-control {
     background: color-mix(in oklab, var(--popover) 70%, transparent);
     -webkit-backdrop-filter: blur(12px) saturate(1.3);
@@ -948,15 +920,6 @@ diffs-container {
       animation: none;
       transition: none;
     }
-  }
-
-  /* Hairlines drawn at half a pixel, outside the border box. */
-  .hairline-t {
-    box-shadow: inset 0 0.5px 0 0 var(--hairline);
-  }
-
-  .hairline-b {
-    box-shadow: inset 0 -0.5px 0 0 var(--hairline);
   }
 
   /*
@@ -2026,7 +1989,6 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 .ref-token[data-pending] { opacity: 0.6; }
 /* A sigil or bracket the reference was typed with, kept for the caret's sake but not read. */
 .ref-token .ref-sigil { color: var(--faint); }
-.ref-token .ref-bracket { color: transparent; }
 
 /*
  * Loading text, and the words of a call while it runs. A crest of light
@@ -2307,32 +2269,6 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 }
 
 /*
- * A label that changes in place — "Reading…" becoming "Read" — as one
- * object rather than two elements swapping. Both labels stack in a single
- * grid cell; the container springs its width (interpolate-size lets `auto`
- * animate) while the labels crossfade, with the blur resolving before the
- * fade so the incoming text sharpens as it lands.
- */
-.status-swap {
-  display: inline-grid;
-  width: auto;
-  transition: width var(--tool-motion-spring) var(--ease-out);
-}
-
-.status-swap > * {
-  grid-area: 1 / 1;
-  transition:
-    opacity var(--tool-motion-fade) var(--ease-out),
-    filter calc(var(--tool-motion-fade) * 0.8) var(--ease-out);
-}
-
-.status-swap > [data-stale] {
-  opacity: 0;
-  filter: blur(calc(var(--tool-motion-blur) * 0.45));
-  pointer-events: none;
-}
-
-/*
  * Edge fades are toggled by the existing scroll handlers. Chromium otherwise
  * recomputes scroll-driven animation styles every frame while nothing moves.
  */
@@ -2464,12 +2400,6 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 
   .skeleton::after {
     display: none;
-  }
-
-  .status-swap,
-  .status-swap > * {
-    transition: opacity 120ms ease !important;
-    filter: none;
   }
 }
 
@@ -3060,11 +2990,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 .agent-surface:has(.composer-input:focus) .ocean-light .ocean-engraving,
 .agent-surface:has(.composer-input:focus) .ocean-grain,
 .agent-surface:has(.composer-input:focus) .ocean-fin-glint,
-.agent-surface:has(.composer-input:focus) .aurora-band,
-.ocean-preview:has(textarea:focus) .ocean-light,
-.ocean-preview:has(textarea:focus) .ocean-light .ocean-engraving,
-.ocean-preview:has(textarea:focus) .ocean-grain,
-.ocean-preview:has(textarea:focus) .ocean-fin-glint {
+.agent-surface:has(.composer-input:focus) .aurora-band {
   animation-play-state: paused;
 }
 
@@ -3108,33 +3034,6 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 
 @media (prefers-reduced-motion: reduce) {
   .ocean-light, .ocean-light .ocean-engraving, .ocean-grain, .ocean-fin-glint, .aurora-band { animation: none; }
-}
-
-.ocean-preview {
-  position: relative;
-  isolation: isolate;
-  height: 440px;
-  overflow: hidden;
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-}
-
-.ocean-preview .ocean-scene {
-  bottom: 0;
-}
-
-.ocean-preview .ocean-engraving,
-.ocean-preview .ocean-fin {
-  bottom: 0;
-}
-
-.ocean-preview-selected {
-  height: 100%;
-  border: 0;
-}
-
-.ocean-preview-controls {
-  transition: border-color 120ms var(--ease-out), background-color 120ms var(--ease-out);
 }
 
 .usage-dither {
