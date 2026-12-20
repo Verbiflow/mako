@@ -185,7 +185,7 @@ import {
   LEGACY_SHIVER_SCOPE,
 } from "../contracts/agent-tools.js"
 import { variablesCause } from "../contracts/ask-causes.js"
-import { agentWords, answerText, capitalized, COLLIDE_FILES, collisionLine, mergeDecisionPacket, scopeDriftLine, sharingWords, FOCUS_MS, isBrief, apexAsk, apexNote, briefText, askWords, CHILD_GROUPS, childGroup, childLine, childStateOf, finName, FIN_REPORT_ASK, FIN_STOP_ASK, fromApex, HANDED_OVER_NOTE, membershipLine, openAsk, type OpenAsk, PASSED_ON_NOTE, passedOn, personsApproval, personsOwn, QUIET_MS, quietLine, rollup, stoodFor, YOUR_LEAD, type InstructionEdits } from "../contracts/children.js"
+import { agentWords, answerText, capitalized, COLLIDE_FILES, collisionLine, mergeDecisionPacket, sharingWords, FOCUS_MS, isBrief, apexAsk, apexNote, briefText, askWords, CHILD_GROUPS, childGroup, childLine, childStateOf, finName, FIN_REPORT_ASK, FIN_STOP_ASK, fromApex, HANDED_OVER_NOTE, membershipLine, openAsk, type OpenAsk, PASSED_ON_NOTE, passedOn, personsApproval, personsOwn, QUIET_MS, quietLine, rollup, stoodFor, YOUR_LEAD, type InstructionEdits } from "../contracts/children.js"
 import { KeyedAdmission } from "../base/keyed-admission.js"
 import { FinRestarts } from "./fin-restarts.js"
 import type { FinAtWork } from "./fin-cost-sampler.js"
@@ -230,6 +230,7 @@ import { QuietWatch } from "./fin-quiet.js"
 import { UnwaitedWork, type LeftWork } from "./unwaited-work.js"
 import { statedWrites } from "@mako/sessions/tool-effects"
 import { FinCollisions, type Mate } from "./fin-collisions.js"
+import { FinScopeDrift } from "./fin-scope-drift.js"
 import type { ToolEffects } from "@mako/sessions/tool-effects"
 import { TurnWaits } from "./turn-waits.js"
 import { SHIVER_STEPS_MAX, SHIVER_WAIT, shiverWaitNote, shiverWaitSeconds, turnWaitItemKey, turnWaitItemWords, turnWaitDescription, turnWaitLine, turnWaitMet, turnWaitMovedNote, type ShiverFin, type TurnWait, type TurnWaitItem, type TurnWaitLine } from "../contracts/turn-waits.js"
@@ -255,10 +256,6 @@ import { PollAnswers, turnOf } from "../base/poll-answers.js"
 import { AFTER_LIST, AFTER_READ, AFTER_WAIT_TIMEOUT, FINS_WAKE, unchangedNext } from "../contracts/poll-words.js"
 import type { Apexes } from "./apexes.js"
 import { apexDescription, BETWEEN_APEXES_MS, descriptionParts, type ApexStandingLines, type ApexStart } from "../contracts/apexes.js"
-
-/** The most files kept as one Fin's stated writes for its `outsideTouches` audit, and the most Fins kept. */
-const FIN_WRITES_PATHS = 1_024
-const FIN_WRITES_KEPT = 256
 
 /** The standing line of the person's rules for where each Fin runs (`finPolicyNote`), among Mako's note's. */
 export const FIN_ROUTING_LINE = "fin-routing"
@@ -1185,10 +1182,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly closesSent = new Map<string, readonly string[]>()
   /** What each `agents_answer` key did, so a retry answers the same. */
   private readonly answers = new Map<string, AgentsAnswered>()
-  /** Mid-flight cross-Fin `touches` drift warnings already sent once (`fin:other`). */
-  private readonly scopeDrifted = new Set<string>()
-  /** The files each Fin that named its touches stated it wrote (`wrote`), whatever its folder: its `outsideTouches` audit. */
-  private readonly finWrites = new Map<string, Set<string>>()
   private readonly answerCounts = { apex: 0, passed: 0, refused: 0, person: 0 }
   private latest = new Map<string, Report>()
   /**
@@ -1246,6 +1239,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly quietSteps = new Map<string, { since: number; step?: string; running?: true }>()
   /** Threads of one Shiver that changed the same file in one folder, from the writes their calls state (`FinCollisions`). */
   readonly collisions: FinCollisions
+  /** Fins that write outside the touches they named (`FinScopeDrift`). */
+  private readonly scopeDrift: FinScopeDrift
   /** Per conversation, the keys of its starts refused for overlap, and when: a retry under one asks nobody (`startRetries`). */
   private readonly overlapRetries = new Map<string, Map<string, number>>()
   /** Conversations that aren't a Fin's, so activity in them costs a set lookup: emptied when the edges change. */
@@ -1396,6 +1391,22 @@ export class Agents implements AgentOperations, ConversationChildren {
       quiet: (child, since) => this.tellQuiet(child, since),
       heard: (child) => this.quietChanged(child),
       ...(deps.quietMs !== undefined && { quietMs: deps.quietMs }),
+    })
+    this.scopeDrift = new FinScopeDrift({
+      store: () => this.store(),
+      cwdOf: (child) => {
+        const conversation = this.conversationOf(child)
+        return conversation ? this.deps.live.session(conversation)?.cwd : undefined
+      },
+      stateOf: (edge) => this.stateOf(edge),
+      frontOf: (thread, started) => this.frontOf(thread, started),
+      rootOf: (thread) => this.rootOf(thread),
+      harnessOf: (edge) => this.harnessOf(edge),
+      harnessLabel: (harness) => this.deps.harnessLabel(harness),
+      notice: (conversation, apex, notice) => this.wakes.notice(conversation, apex, notice),
+      ...(deps.changedFiles && { changedFiles: (child, cwd) => deps.changedFiles!(child, cwd) }),
+      generation: this.generation,
+      now: () => this.now(),
     })
     this.collisions = new FinCollisions({
       now: () => this.now(),
@@ -4375,7 +4386,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // A done Fin that named its touches: the files it edited outside them, as a line of its digest, never a refusal.
     let outsideTouches: string[] | undefined
     if (input.status === "done" && !edge.placed && edge.asked.touches?.length) {
-      const outside = this.outsideTouchesOf(edge, await this.editedFilesOf(edge))
+      const outside = await this.scopeDrift.outsideTouches(edge)
       if (outside.length) outsideTouches = outside.slice(0, 64)
     }
     const id = `report:${edge.child}:${input.clientKey}`
@@ -9459,124 +9470,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!thread) return
     this.collisions.wrote(thread, paths)
     const edge = this.store()?.edges().of(thread)
-    // Only a Fin that named its touches is audited against them, so only its writes are kept: at most FIN_WRITES_PATHS
-    // each, for the FIN_WRITES_KEPT Fins that wrote last.
-    if (!edge || edge.closedAt !== undefined || !edge.asked.touches?.length) return
-    const held = this.finWrites.get(thread) ?? new Set<string>()
-    for (const path of paths) {
-      if (held.size >= FIN_WRITES_PATHS) break
-      held.add(path)
-    }
-    this.finWrites.delete(thread)
-    this.finWrites.set(thread, held)
-    if (this.finWrites.size > FIN_WRITES_KEPT) this.finWrites.delete(this.finWrites.keys().next().value!)
-    this.checkScopeDrift(edge, paths)
-  }
-
-  /** Repo-relative path for `path` in `root`, mapping any Mako worktree back to its main checkout. */
-  private repoRelativePath(path: string, root: string): string | undefined {
-    const worktrees = this.store()?.worktrees() ?? []
-    const inMain = (candidate: string): string => {
-      const tree = worktrees.find((worktree) => within(worktree.path, candidate))
-      return !tree ? candidate : candidate === tree.path ? tree.repoRoot : under(tree.repoRoot, insideOf(tree.path, candidate))
-    }
-    const mainRoot = inMain(root)
-    const mainPath = inMain(path)
-    return mainPath === mainRoot ? "" : within(mainRoot, mainPath) ? insideOf(mainRoot, mainPath) : undefined
-  }
-
-  /** Repo-relative files a Fin edited, combining live `statedWrites` and optional worktree git status. */
-  private async editedFilesOf(edge: ThreadParent): Promise<string[]> {
-    const conversation = this.conversationOf(edge.child)
-    const cwd = conversation ? this.deps.live.session(conversation)?.cwd : undefined
-    const found = new Set<string>()
-    if (cwd) {
-      for (const abs of this.finWrites.get(edge.child) ?? []) {
-        const rel = this.repoRelativePath(abs, cwd)
-        if (rel) found.add(rel)
-      }
-      const extra = await this.deps.changedFiles?.(edge.child, cwd).catch(() => undefined)
-      for (const file of extra ?? []) {
-        const normalized = touchPath(file)
-        if (normalized) found.add(normalized)
-      }
-    }
-    return [...found]
-  }
-
-  /** Edited repo-relative paths that do not meet `edge.asked.touches`. */
-  private outsideTouchesOf(edge: ThreadParent, edited: readonly string[]): string[] {
-    const conversation = this.conversationOf(edge.child)
-    const cwd = conversation ? this.deps.live.session(conversation)?.cwd : undefined
-    const declared = (edge.asked.touches ?? []).flatMap((touch) => {
-      const rel = touch.startsWith("/") && cwd ? this.repoRelativePath(touch, cwd) : touchPath(touch)
-      return rel === undefined ? [] : [rel]
-    })
-    if (!declared.length) return []
-    return edited.filter((file) => !meetings([file], declared).length)
-  }
-
-  /**
-   * Real-time soft scope-drift watcher: alerts `edge`'s lead once per pair if `edge` edits files outside its own
-   * declared `touches` that fall inside another active Fin's declared `touches` (same-Shiver or cross-Apex, across
-   * worktrees). Never hard-blocks edits and ignores files no other Fin owns to avoid lockfile/barrel noise.
-   */
-  private checkScopeDrift(edge: ThreadParent, writtenPaths: readonly string[]): void {
-    const store = this.store()
-    if (!store || !edge.asked.touches?.length) return
-    const conversation = this.conversationOf(edge.child)
-    const cwd = conversation ? this.deps.live.session(conversation)?.cwd : undefined
-    if (!cwd) return
-    const edited = writtenPaths.flatMap((path) => {
-      const rel = this.repoRelativePath(path, cwd)
-      return rel ? [rel] : []
-    })
-    const outside = this.outsideTouchesOf(edge, edited)
-    if (!outside.length) return
-    const front = this.frontOf(edge.parent, edge.parentSession)
-    if (!front) return
-    if ((edge.asked.wake ?? "decisions") !== "decisions") return
-    for (const other of store.edges().all) {
-      if (other.child === edge.child || other.closedAt !== undefined || other.placed || !other.asked.touches?.length) continue
-      const state = this.stateOf(other)
-      if (state.kind !== "starting" && state.kind !== "working" && state.kind !== "blocked" && state.kind !== "queued") continue
-      const theirConv = this.conversationOf(other.child)
-      const theirCwd = theirConv ? this.deps.live.session(theirConv)?.cwd : undefined
-      if (!theirCwd || this.repoRelativePath(theirCwd, cwd) === undefined) continue
-      const base = this.repoRelativePath(theirCwd, cwd)!
-      const theirs = other.asked.touches.flatMap((touch) => {
-        const rel = touch.startsWith("/") ? this.repoRelativePath(touch, cwd) : touchPath(touch)
-        return rel === undefined ? [] : [base && !touch.startsWith("/") ? `${base}/${rel}` : rel]
-      })
-      const hit = meetings(outside, theirs)
-      if (!hit.length) continue
-      const key = `${edge.child}:${other.child}`
-      if (this.scopeDrifted.has(key)) continue
-      this.scopeDrifted.add(key)
-      const otherLabel = other.parent === edge.parent
-        ? `fin:${other.name}`
-        : `${store.apex(this.rootOf(other.parent))?.name ?? "another Thread"}'s fin:${other.name}`
-      const shown = hit.slice(0, COLLIDE_FILES)
-      const scopeDrift = { with: otherLabel, files: shown, more: hit.length - shown.length }
-      const report: Report = {
-        id: `scope-drift:${edge.child}:${other.child}`,
-        child: ThreadIdSchema.parse(edge.child),
-        status: "progress",
-        summary: scopeDriftLine(scopeDrift),
-        implicit: true,
-        ownerGeneration: this.generation,
-        at: this.now(),
-      }
-      hostLog("agents", "fin scope drift into active fin touches", { fin: edge.name, other: other.name, files: hit.length })
-      this.wakes.notice(front, this.rootOf(edge.parent), {
-        id: `notice:${report.id}`,
-        report,
-        label: `"${edge.name}" (${this.deps.harnessLabel(this.harnessOf(edge))})`,
-        fin: { name: edge.name, harness: this.harnessOf(edge) },
-        from: store.thread(edge.child)?.sessions[0] ?? edge.parentSession,
-        scopeDrift,
-      })
-    }
+    if (edge && edge.closedAt === undefined) this.scopeDrift.wrote(edge, paths)
   }
 
   /**
