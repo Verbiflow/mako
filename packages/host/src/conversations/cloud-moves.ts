@@ -485,7 +485,7 @@ export type CloudMovesOptions = {
   /** The Thread's paths outside its folder that its journal ties to it (`Attribution.changes`' footprint, with evidence). */
   outside?(thread: ThreadId): OutsideCandidate[]
   /** The Thread's file history (`Attribution.threadHistory`), carried so the side it lands on resolves its files alike. */
-  history?(thread: ThreadId): ThreadFileHistory | undefined
+  history?(thread: ThreadId): Promise<ThreadFileHistory> | undefined
   /** The Thread's notes files and the profile of the Apex it is (`Apexes.carriedNotes`), which its carry takes. */
   notes?(thread: ThreadId): CarriedNotes | undefined
   /** The person's own instruction files, once they said they go to cloud machines (`CloudGlobalInstructions.carried`). */
@@ -2449,7 +2449,7 @@ export class CloudMoves {
       }
       const { read, left } = await readOutside(this.#options.outside?.(plan.thread) ?? [], plan.project ?? plan.folder, !!plan.transfer)
       left.push(...skipped)
-      const history = this.#options.history?.(plan.thread)
+      const history = await this.#options.history?.(plan.thread)
       const tree = plan.takesTree || this.#options.carriesTree?.() ? this.#options.carriedTree?.(plan.thread) : undefined
       if (plan.groupDevice && plan.group && plan.handoff && !tree) throw new Error("The selected Fin report routes are missing.")
       if (tree && plan.groupDevice && plan.group && plan.handoff) {

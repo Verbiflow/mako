@@ -852,6 +852,44 @@ test("a turn's count journals what was heard and never forces or waits on a resc
   await w.tracker.close()
 })
 
+test("a file back at its commit keeps no copy in the stat cache, and a root going to sleep lets go of one it kept", async () => {
+  // On the person's journal 117,730 stat rows pinned contents HEAD already had, 154 MB of blobs collection never dropped.
+  const HOUR = 3_600_000
+  const w = await world({ "src/a.ts": "export const a = 1\n", "src/b.ts": "export const b = 1\n" }, { sleepAfterMs: HOUR })
+  const row = (path: string) => w.tracker.rootStates().get("repo")!.stats.get(path)
+  const stored = (path: string) => w.tracker.store.stats("repo").get(path)
+  w.write("src/a.ts", "export const a = 2\n")
+  await w.tracker.settled()
+  assert.ok(row("src/a.ts")?.ref, "an uncommitted file's content is the stat cache's")
+  w.clock.advance(1_000)
+  w.write("src/a.ts", "export const a = 1\n")
+  await w.tracker.settled()
+  assert.equal(row("src/a.ts")?.ref, null, "back at its commit, Git keeps its content")
+  assert.equal(stored("src/a.ts")?.ref, null)
+  // A row an earlier build pinned to HEAD's content, as the next start reads it back.
+  w.tracker.store.saveStat("repo", "src/b.ts", { ...row("src/b.ts")!, ref: contentRef(new TextEncoder().encode("export const b = 1\n")) })
+  await w.tracker.close()
+  const again = await w.open()
+  await again.track({ id: "repo", path: w.repo, kind: "workspace" })
+  await again.settled()
+  assert.ok(again.store.stats("repo").get("src/b.ts")?.ref, "the pinned row came back")
+  w.clock.advance(2 * HOUR)
+  assert.deepEqual(await again.sleepIdle(), [w.repo])
+  assert.equal(again.store.stats("repo").get("src/b.ts")?.ref, null, "a root going to sleep lets go of a copy of HEAD's content")
+  // What changes next is still measured from HEAD's content.
+  w.clock.advance(1_000)
+  await again.track({ id: "repo", path: w.repo, kind: "workspace" })
+  await again.settled()
+  w.clock.advance(1_000)
+  w.write("src/b.ts", "export const b = 2\n")
+  await again.settled()
+  const last = again.changes(0).at(-1)!
+  assert.equal(last.path, "src/b.ts")
+  assert.equal(last.kind, "modify", "a change to a clean file reads its before from HEAD")
+  assert.deepEqual(last.lines, { added: 1, removed: 1 })
+  await again.close()
+})
+
 test("a quiet root sleeps, and what changed while it slept is attributed when a turn wakes it, as after a restart", async () => {
   // On 2026-11-12 the person's tracker held 154 roots' stat caches, a million rows, most of them finished Threads'
   // worktrees. A root asleep lets its cache go and stays tracked: its wake reads what changed as a restart does.

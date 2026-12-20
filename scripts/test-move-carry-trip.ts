@@ -196,7 +196,7 @@ try {
     send: async (): Promise<SentRecords[]> => [{ harness: "codex", nativeId: "n-1", holdings: { "codex:n-1.jsonl": 3 }, versions: 1, held: 0, chunks: 1, bytes: 10, requests: 1, ms: 1 }],
     scratch: join(root, "machine-scratch"),
     outside: () => [],
-    history: () => history,
+    history: async () => history,
     tree: () => tree,
   }
   const device = randomUUID()

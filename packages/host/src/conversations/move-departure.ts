@@ -66,7 +66,7 @@ export type MoveDepartureDeps = {
   /** The Thread's paths outside its folder that this machine's journal ties to it (`Attribution.changes`' footprint, with evidence). */
   outside?(thread: ThreadId): OutsideCandidate[]
   /** The Thread's file history on this machine (`Attribution.threadHistory`), carried back with it. */
-  history?(thread: ThreadId): ThreadFileHistory | undefined
+  history?(thread: ThreadId): Promise<ThreadFileHistory> | undefined
   /** The Thread's notes files on this machine (`Apexes.carriedNotes`), carried back with it. */
   tree?(thread: ThreadId): MoveTree | undefined
   notes?(thread: ThreadId): CarriedNotes | undefined
@@ -273,7 +273,7 @@ export async function sendThreadCarry(deps: ThreadCarryDeps, at: { folder: strin
     const changed = read.filter((each) => came.get(each.entry.path)?.sha256 !== each.entry.sha256)
     const gone: string[] = []
     for (const path of came.keys()) if (!(await lstat(path).catch(() => undefined))) gone.push(path)
-    const history = deps.history?.(thread)
+    const history = await deps.history?.(thread)
     // Its notes go back whole; the device keeps its own Apex profile.
     const tree = deps.tree?.(thread)
     const files = deps.notes?.(thread)?.files
