@@ -374,14 +374,6 @@ export function conversationServers(tools: ConversationTools): Array<{ name: str
   return servers
 }
 
-/**
- * How media reaches the person, on its own. A launch's words are
- * `launchBlocks`: the primer when it's on, and this line when it's off.
- */
-export function conversationInstructions(tools: ConversationTools | undefined): string | undefined {
-  return tools?.makoUrl ? SHOW_MEDIA_LINE : undefined
-}
-
 /** Why an unattended start (`ProviderStartOptions.unattended`) that needed a person to sign in failed. */
 export const UNATTENDED_SIGN_IN = "It isn't signed in here, and nobody is here to sign it in."
 

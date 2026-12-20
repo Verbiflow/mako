@@ -140,7 +140,6 @@ const SdkAuthStatusSchema = z.lazy(() => z.discriminatedUnion("status", [
     apiKeyExpiresAtMs: z.number().optional(),
   }),
 ]))
-export type SdkAuthStatus = z.infer<typeof SdkAuthStatusSchema>
 
 /** How the SDK classified a failure; the host turns this into user guidance. */
 const SdkErrorKindSchema = z.enum([
@@ -152,7 +151,6 @@ const SdkErrorKindSchema = z.enum([
   "not-found",
   "unknown",
 ])
-export type SdkErrorKind = z.infer<typeof SdkErrorKindSchema>
 
 /** Closed native error codes only; nested error text can contain endpoints or secrets. */
 export const CursorNetworkCauseSchema = z.enum([
@@ -354,7 +352,6 @@ const SdkResponseSchema = z.lazy(() => z.union([
   z.object({ id: z.number(), ok: z.literal(true), result: JsonValueSchema.optional() }),
   z.object({ id: z.number(), ok: z.literal(false), error: SdkWireErrorSchema }),
 ]))
-export type SdkResponse = z.infer<typeof SdkResponseSchema>
 
 // ---------------------------------------------------------------------------
 // Events: child → host, unsolicited.

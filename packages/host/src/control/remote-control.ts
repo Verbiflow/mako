@@ -1446,8 +1446,3 @@ export class RemoteControl {
 function safeName(name: string): string {
   return name.replace(/[^\w.-]+/g, "-").replace(/^\.+/, "").slice(0, 120) || "file"
 }
-
-/** The access a Thread's session runs at, as the caller stamps it; never wider than the person gave. */
-export function remoteTier(tier: AccessTier | undefined): RemoteCaller["tier"] {
-  return tier ?? "ask"
-}
