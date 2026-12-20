@@ -3268,7 +3268,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       scratch: join(environment.dataRoot, "cloud", "checkpoints"),
       account: () => checkpointAccount(late.cloud),
       off: () => cloudHandOffs.checkpointsOffBecause(),
-      threads: () => checkpointThreads(reportedRows()?.rows ?? [], (conversation) => live.activeRequest(conversation)),
+      // The list the account's report keeps (`inventory`), not one made again for each checkpoint.
+      threads: () => checkpointThreads(sessions.inventory() ?? [], (conversation) => live.activeRequest(conversation)),
       threadOf: (conversation) => threads.store?.journalPlacement(conversation)?.thread,
       plan: (conversation) => cloudMoves.readyPlan(conversation),
       ledger: readinessLedger,
