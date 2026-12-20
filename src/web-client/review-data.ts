@@ -2,6 +2,7 @@ import type { GitDiff } from "@mako/host/contracts/git-workspace-search"
 import type { TurnFileHunks, TurnFileWriters } from "@mako/host/contracts/turn-review"
 import { getMako } from "@/lib/bridge"
 import { hunksFromParsed } from "./review-model"
+import { databaseOpener } from "./indexed-db"
 
 /*
  * A turn's diffs, read as fast as a phone can show them. Each file's
@@ -84,22 +85,10 @@ const ownerSource: HunksSource = {
 
 /** IndexedDB, opened once; a browser that refuses it (a private window) just keeps nothing past the page. */
 class DeviceCache implements DeviceStore {
-  #db: Promise<IDBDatabase | null> | undefined
+  readonly #open = databaseOpener(STORED.name, STORED.version, (db) => {
+    if (!db.objectStoreNames.contains(STORED.store)) db.createObjectStore(STORED.store, { keyPath: "key" })
+  })
   #sizes: Promise<Map<string, { chars: number; at: number }>> | undefined
-
-  #open(): Promise<IDBDatabase | null> {
-    this.#db ??= new Promise((resolve) => {
-      if (!("indexedDB" in globalThis)) return resolve(null)
-      const request = indexedDB.open(STORED.name, STORED.version)
-      request.onupgradeneeded = () => {
-        if (!request.result.objectStoreNames.contains(STORED.store)) request.result.createObjectStore(STORED.store, { keyPath: "key" })
-      }
-      request.onsuccess = () => resolve(request.result)
-      request.onerror = () => resolve(null)
-      request.onblocked = () => resolve(null)
-    })
-    return this.#db
-  }
 
   async #index(): Promise<Map<string, { chars: number; at: number }>> {
     this.#sizes ??= this.#open().then(
