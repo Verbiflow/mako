@@ -206,6 +206,8 @@ const last = look ? "Summarize the retry change" : "Go. And add a short note to 
 const blocks: Block[] = look ? lookThread(10) : Array.from({ length: repeat }, (_, round) => thread(round)).flat()
 const requests: LiveRequest[] = []
 if (look && search.has("live")) {
+  // The live turn began a few seconds ago, as a shot of one being written would find it.
+  clock = Date.now() - 55_000
   blocks.push(
     user(last, request),
     text("The retry now backs off from half a second, doubling to a thirty-second cap, and a 429 that carries Retry-After waits as long as the server asked before the queue sends that batch again in order. The retry now backs off from half a second, doubling to a thirty-second cap, and a 429 that carries Retry-After waits as long as the server asked before the queue sends that batch again in order. The retry"),

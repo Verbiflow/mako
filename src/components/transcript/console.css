@@ -153,6 +153,27 @@
 [data-chat-style="console"] [data-byline] [data-message-avatar] {
   display: none;
 }
+/*
+ * A running turn's line is its status line: under what's being written, by the cursor, a turning star in the gutter
+ * and how long it has worked, as a terminal agent's is. The composer's bar already names who; the line says only time.
+ */
+[data-chat-style="console"] [data-byline="working"] {
+  order: 1;
+}
+[data-chat-style="console"] [data-byline="working"] > span:not([data-turn-clock]),
+[data-chat-style="console"] [data-byline="working"] [data-turn-clock] > [aria-hidden] {
+  display: none;
+}
+[data-chat-style="console"] [data-byline="working"]::before {
+  content: "✻";
+  position: absolute;
+  left: calc(0px - var(--cn-gut));
+  top: 0;
+  width: 2ch;
+  text-align: center;
+  color: var(--cn-ink-2);
+  animation: cn-spin 1.6s linear infinite;
+}
 
 /* The answer's rows sit a half line apart, not a paragraph. */
 [data-chat-style="console"] [data-exchange] > .gap-4,
@@ -860,7 +881,8 @@
 /* Asked for less motion, it stands still: a running call is a plain dot, a thought its star. */
 @media (prefers-reduced-motion: reduce) {
   [data-chat-style="console"] :is([data-transcript-tool][data-tool-state="running"], [data-thinking="live"]) [data-lead]::before,
-  [data-chat-style="console"] [data-live-step]:not([data-agent-activity="waiting"]) > div > [data-lead]::before {
+  [data-chat-style="console"] [data-live-step]:not([data-agent-activity="waiting"]) > div > [data-lead]::before,
+  [data-chat-style="console"] [data-byline="working"]::before {
     animation: none;
   }
   [data-chat-style="console"] [data-transcript-tool][data-tool-state="running"] [data-lead]::before {
