@@ -176,7 +176,7 @@ export function openHarnesses({ host, appRoot, userRoot, catalog, live, emit, jo
   const signIns = new SignInWatch({
     loaders: () => host.profiles.list(),
     env: (harness) => accounts.env(harness, process.env),
-    installed: (harness) => installed().has(harness),
+    installed,
     profiles,
   })
   jobs.every("harness-sign-ins", SIGN_IN_CHECK_MS, () => signIns.check(), { needs: [subscribed] })
