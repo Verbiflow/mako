@@ -471,6 +471,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       openFiles,
       idleDays: scratchDays,
       registered: (thread) => existsSync(join(shared, "scratch-owners", `${thread}.json`)),
+      walks,
     })
   }
   // Reconsider registered worlds left by a crash once conversations have opened, then hourly; with them, what Threads

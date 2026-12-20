@@ -7,6 +7,7 @@ import type { ReclaimClass, ReclaimItem } from "../contracts/storage.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { hostLog } from "../base/host-log.js"
 import { OpenFileIndex } from "./open-file-index.js"
+import { TreeWalks } from "./tree-walks.js"
 
 /** How many entries a look for recent writes reads in one folder before it judges by those it read. */
 const RECENT_WALK_LIMIT = 20_000
@@ -46,6 +47,8 @@ interface Deps {
    * 2026-11-30 one held 21 GB of build output. Without it, every `scratch` is taken as registered, as before.
    */
   registered?(thread: ThreadId): boolean
+  /** Where tree walks run: the host's one walk worker, or one of this store's own. */
+  walks?: TreeWalks
   now?(): number
 }
 
@@ -72,9 +75,13 @@ interface Look {
 export class AppDataRetention {
   readonly store = "app-data"
   readonly #deps: Deps
+  readonly #walks: TreeWalks
   #pass: Promise<AppDataPass> | undefined
 
-  constructor(deps: Deps) { this.#deps = deps }
+  constructor(deps: Deps) {
+    this.#deps = deps
+    this.#walks = deps.walks ?? new TreeWalks()
+  }
 
   #now(): number { return (this.#deps.now ?? Date.now)() }
 
@@ -101,7 +108,7 @@ export class AppDataRetention {
     const pass: AppDataPass = { removed: 0, freedBytes: 0, kept: 0 }
     if (!items.length) return pass
     const sizes = new Map<string, number>()
-    for (const item of items) sizes.set(item.id, await allocatedBytes(item.parts ?? [item.path]))
+    for (const item of items) sizes.set(item.id, await this.#walks.allocatedBytes(item.parts ?? [item.path]))
     const outcome = await this.reclaim(items, "now")
     const kept: string[] = []
     for (const item of items) {
@@ -244,20 +251,6 @@ export interface AppDataPass {
   removed: number
   freedBytes: number
   kept: number
-}
-
-/** Allocated bytes of the trees at `paths`, as `du` counts them; links are not followed. */
-async function allocatedBytes(paths: readonly string[]): Promise<number> {
-  let total = 0
-  const queue = [...paths]
-  while (queue.length) {
-    const path = queue.pop()!
-    const info = await lstat(path).catch(() => undefined)
-    if (!info) continue
-    total += info.blocks * 512
-    if (info.isDirectory()) for (const name of await readdir(path).catch((): string[] => [])) queue.push(join(path, name))
-  }
-  return total
 }
 
 /** The newest modification time in a tree, reading at most `RECENT_WALK_LIMIT` entries; links are not followed. */
