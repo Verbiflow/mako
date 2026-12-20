@@ -808,11 +808,18 @@ project… moves a chat's folder out of Chats, `git init`s it and moves its conv
 "N to resolve", whose popover holds the MCP, sync, unopened, turn-on and store-format lines and their fixes (its dot
 violet only for a sign-in). Finish setting up (`setup-checklist.ts`) reads real facts, sits above the footer until
 done or put away, and stays in the palette and the account menu. The phone and iPad list (`src/web-client/list.tsx`)
-draws the same anatomy at touch size (52 px rows on a phone, 44 on an iPad, 20 px tiles and fins): projects with their
+draws the same anatomy at touch size (52 px rows on a phone, 44 on an iPad, 20 px tiles and fins; on a phone a waiting
+Thread's ask stands under its title, as Mail puts a preview under its sender, where an iPad's rail keeps it beside the
+title): projects with their
 tiles (`rail-groups.ts`), an Apex's Fins on the same elbows, status glyphs and "N done", Mark as unread and Status in
 the long-press menu sent to the owner (`thread-marks.ts`), and on the phone a Finish setting up card of what the
 browser knows (`setup-steps.ts`); `test-web-client.ts` holds the grouping, the hung Fins (`hung-fins.ts`), the marks
-sent and read once, and the card's steps. A phone is opened for half a minute at a time, so its list starts with what
+sent and read once, and the card's steps. Search in the phone's bar is the desk's palette; the keyboard comes up with
+the tap (`holdKeyboard` in `keyboard.ts` focuses a stand-in field inside the tap, since iOS raises the keyboard only
+for a focus made during one, and the palette's field takes it over once its code has loaded). Under a finger the
+palette's field is 16px, because it's portaled out of the phone app's type scale and iOS zooms the page into a
+smaller field; on a phone it sits under the status bar with its list ending above the keyboard, its tabs one line
+each and its rows 44 px. `scripts/test-phone-reach-ui.mjs` holds these on the mock Apex scene. A phone is opened for half a minute at a time, so its list starts with what
 needs the person (`needs-you-section.tsx`): Needs you, each waiting Thread a card that says what it asks in full (an
 approval's command, a question's words) with its answer under a thumb, Allow once and Deny or the question's two to
 four answers, sent to the Session's owner in place (`WebConversations.peek` reads the first three waiting Sessions
