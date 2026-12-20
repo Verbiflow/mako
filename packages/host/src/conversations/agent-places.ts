@@ -81,7 +81,7 @@ export function deviceNamed(devices: readonly PlaceDevice[], self: string, name:
   const others = devices.filter((device) => device.id !== self).map((device) => device.name)
   if (!found.length) return { why: `No device of this account is named ${name}. ${others.length ? `Its other devices: ${others.join(", ")}.` : "It has no other device: add one with mako-host join."}` }
   if (found.length > 1) return { why: `${found.length} devices of this account are named ${name} (${found.map((device) => `${device.name}${device.platform ? `, ${device.platform}` : ""}`).join("; ")}), so the place is ambiguous. Rename one in Settings › Devices & sync › Devices, then name it.` }
-  const device = found[0]!
+  const device = found[0]
   return { here: device.id === self, device }
 }
 
@@ -390,7 +390,7 @@ export class AgentPlaces {
       return { lost: "The placed Fin's source receipt did not match; its outcome must be recovered under the same operation." }
     if (!placed.success) return { refused: "unavailable", why: `${name} answered the start with something this Mako can't read: ${z.prettifyError(placed.error)}` }
     // SAFETY: PlacedAnswerSchema holds every field of AgentsPlaced to its type; `state` is one of ChildState's kinds.
-    return placed.data as AgentsPlaced
+    return placed.data
   }
 
   /**
@@ -427,7 +427,7 @@ export class AgentPlaces {
       const cancelled = CancelledSchema.safeParse(answer)
       if (!cancelled.success) return { refused: "unavailable", why: `${name} answered the stop with something this Mako can't read: ${z.prettifyError(cancelled.error)}` }
       // SAFETY: PlacedAnswerSchema holds every field of AgentsPlaced to its type; `state` is one of ChildState's kinds.
-      return { cancelled: true, ...(cancelled.data.fin && { fin: cancelled.data.fin as AgentsPlaced }) }
+      return { cancelled: true, ...(cancelled.data.fin && { fin: cancelled.data.fin }) }
     } catch (error) {
       return awayRefusal({ error }, name, "be stopped")
     }

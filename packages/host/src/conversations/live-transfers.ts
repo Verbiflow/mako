@@ -793,7 +793,7 @@ export class LiveTransfers {
       // for that process. Taken back instead, the conversation kept a process that takes no input and refused every
       // message, or prepared its destination again at every attempt (2026-12-10). Only one nothing closes again is.
       const kept = closes.find((result, index) => {
-        const [dormantId, dormant] = retiring[index]!
+        const [dormantId, dormant] = retiring[index]
         return result.status === "rejected" && !dormant.driver.lingering?.(dormantId)
       })
       const lingering = new Set(retiring.filter((_, index) => closes[index]?.status === "rejected").map(([dormantId]) => dormantId))

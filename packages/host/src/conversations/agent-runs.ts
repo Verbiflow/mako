@@ -980,7 +980,7 @@ const toolSteps = new WeakMap<Entry, { harness: string; step: string }>()
 /** What its Session last shows it doing, worded as the transcript's tool rows are (`identifyTool`). */
 export function lastStep(entries: readonly Entry[], harness: string): string | undefined {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index]!
+    const entry = entries[index]
     if (entry.type === "tool") {
       const known = toolSteps.get(entry)
       if (known?.harness === harness) return known.step
@@ -1000,7 +1000,7 @@ export function lastStep(entries: readonly Entry[], harness: string): string | u
 /** The start of its last reply, which a finished run shows as how it went. */
 function finalSummary(entries: readonly Entry[]): string | undefined {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index]!
+    const entry = entries[index]
     if (entry.type === "text" && entry.text.trim()) return clip(entry.text.replace(/^[#>*\-\s]+/, ""), SUMMARY_CHARS)
     if (entry.type === "user") return undefined
   }

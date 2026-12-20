@@ -727,7 +727,7 @@ export class CloudCheckpoints {
   }
 
   #hourly(now: number): number {
-    while (this.#sent.length && this.#sent[0]!.at < now - 60 * 60_000) this.#sent.shift()
+    while (this.#sent.length && this.#sent[0].at < now - 60 * 60_000) this.#sent.shift()
     return this.#sent.reduce((total, each) => total + each.bytes, 0)
   }
 
@@ -873,7 +873,7 @@ export async function checkoutWork(git: Git, checkout: string, required = false)
   }
   const sizes = await mapLimit(untracked, 32, (relative) => stat(join(checkout, relative)).then((each) => each.size, () => 0))
   for (const [i, relative] of untracked.entries()) {
-    if (sizes[i]! <= DEVICE_CHECKPOINT_FILE_MAX_BYTES) continue
+    if (sizes[i] <= DEVICE_CHECKPOINT_FILE_MAX_BYTES) continue
     if (required) throw new Error(`${relative} exceeds the ${DEVICE_CHECKPOINT_FILE_MAX_BYTES / 1024 ** 2} MiB file limit. Move it separately or ignore it if the Thread can run without it.`)
     left.push({ path: join(checkout, relative), relative, why: "too-large" })
   }
@@ -914,8 +914,8 @@ export async function unpushedSecret(git: Git, checkout: string, scan: SecretSca
   const fields = listed.stdout.toString("utf8").split("\0").filter(Boolean)
   const added: ScreenedBlob[] = []
   for (let i = 0; i + 1 < fields.length; i += 2) {
-    const [, mode, , blob] = fields[i]!.replace(/^\n+/, "").split(" ")
-    if (mode?.startsWith("100") && blob) added.push({ path: fields[i + 1]!, blob })
+    const [, mode, , blob] = fields[i].replace(/^\n+/, "").split(" ")
+    if (mode?.startsWith("100") && blob) added.push({ path: fields[i + 1], blob })
   }
   const named = added.find((each) => namedLikeSecret(each.path))
   if (named) return named.path
@@ -944,14 +944,14 @@ export function checkpointThreads(rows: readonly ReportedSession[], activeReques
   }
   return [...byThread].map(([thread, sessions]) => ({
     thread,
-    conversation: sessions[0]!.conversation,
+    conversation: sessions[0].conversation,
     sessions: sessions.map((row) => ({ session: row.session, generation: row.generation })),
     running: sessions.flatMap((row) => {
       const request = activeRequest(row.conversation)
       return request && UuidSchema.safeParse(request).success && UuidSchema.safeParse(row.conversation).success ? [{ conversation: row.conversation, request }] : []
     }),
     activityAt: Math.max(...sessions.map((row) => Date.parse(row.activityAt) || 0)),
-    project: sessions[0]!.project?.folder ?? sessions[0]!.folder!,
+    project: sessions[0].project?.folder ?? sessions[0].folder!,
   }))
 }
 

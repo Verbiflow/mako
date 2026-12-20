@@ -793,8 +793,8 @@ export class SessionReporter {
       return at ? { ...row, changedAt: at } : row
     })
     for (let start = 0; start < Math.max(said.length, 1); start += LISTED_PER_FRAME) batches.push({ listed: said.slice(start, start + LISTED_PER_FRAME), gone: [] })
-    batches[0]!.gone = gone
-    if (fresh) batches[0]!.owned = rows.map(({ session, generation }) => ({ session, generation }))
+    batches[0].gone = gone
+    if (fresh) batches[0].owned = rows.map(({ session, generation }) => ({ session, generation }))
     return batches
   }
 
@@ -856,7 +856,7 @@ export class ReportWindow {
   update(ref: ThreadRef): boolean {
     const index = this.#paths.get(ref.path)
     if (index === undefined) return false
-    const held = this.rows[index]!
+    const held = this.rows[index]
     if (held.parent?.thread !== ref.parent?.thread) return false
     if (held.threadId !== ref.threadId || held.sessionId !== ref.sessionId || held.harness !== ref.harness || held.nativeId !== ref.nativeId) return false
     this.rows[index] = ref
@@ -929,7 +929,7 @@ export class ReportWindow {
     for (const sessions of store.threadConversations(threads).values())
       for (const journals of sessions) for (const id of journals) only.add(id)
     const natives: ThreadRef[] = []
-    for (const thread of threads) for (const index of this.#threads.get(thread) ?? []) natives.push(this.rows[index]!)
+    for (const thread of threads) for (const index of this.#threads.get(thread) ?? []) natives.push(this.rows[index])
     return { threads, only, natives }
   }
 }
@@ -1367,7 +1367,7 @@ export class SessionPublisher {
       this.#shownAt.push(this.#now())
       if (this.#shownAt.length > SHOWN_PER_SECOND) this.#shownAt.shift()
       this.#publish()
-    }, this.#shownAt.length < SHOWN_PER_SECOND ? 0 : Math.max(0, this.#shownAt[0]! + 1_000 - this.#now()))
+    }, this.#shownAt.length < SHOWN_PER_SECOND ? 0 : Math.max(0, this.#shownAt[0] + 1_000 - this.#now()))
   }
 
   /** Reports on the owning link what changed since the last report there, from a change or deadline. */
@@ -1455,7 +1455,7 @@ export class SessionPublisher {
     // A link whose full list was held back hears it once it can go, without every row again.
     if (full && this.#ownedOwed === current.link && !reports[0]?.owned) {
       if (!reports.length) reports.push({ listed: [], gone: [] })
-      reports[0]!.owned = rows.map(({ session, generation }) => ({ session, generation }))
+      reports[0].owned = rows.map(({ session, generation }) => ({ session, generation }))
     }
     if (!reports.length && stuck.length) reports.push({ listed: [], gone: [] })
     if (!reports.length) {
@@ -1468,7 +1468,7 @@ export class SessionPublisher {
     for (const report of reports) {
       if (standing) {
         report.owned?.push(...standing)
-        report.gone = report.gone.filter(row => !publication!.unvouched!.has(row.session))
+        report.gone = report.gone.filter(row => !publication.unvouched!.has(row.session))
       } else if (publication?.review) {
         if (report.owned) {
           const kept = new Set(report.owned.map(row => row.session))
@@ -1481,8 +1481,8 @@ export class SessionPublisher {
       report.reportedAt = new Date(now).toISOString()
     }
     if (stuck.length) {
-      const said = new Set(reports[0]!.gone.map(row => row.session))
-      reports[0]!.gone.push(...stuck.filter(row => !said.has(row.session)))
+      const said = new Set(reports[0].gone.map(row => row.session))
+      reports[0].gone.push(...stuck.filter(row => !said.has(row.session)))
     }
     if (reports.every((report) => current.served.sessions(report))) {
       this.#reporter.sent(rows, now)
@@ -1496,7 +1496,7 @@ export class SessionPublisher {
           for (const row of report.listed) {
             this.#unconfirmed.delete(row.session)
             if (row.displayRevision === undefined || row.move || row.state === "moving" || row.capture || this.#behind(row) === false) continue
-            const due = now + PUBLICATION_CHECKS[0]!
+            const due = now + PUBLICATION_CHECKS[0]
             this.#unconfirmed.set(row.session, { row, due, attempt: 0 })
             this.#checkAt = Math.min(this.#checkAt, due)
           }
@@ -1579,7 +1579,7 @@ export class SessionPublisher {
     }
     // At capacity, only a full report can refill an opening or choose what an arrival displaces.
     if (listed.length === LISTED_PER_OWNER && (rows.length < listed.length || rows.some((row, index) => {
-      const previous = listed[index]!
+      const previous = listed[index]
       return row !== previous && ((busyRow(previous) && !busyRow(row)) || row.activityAt < previous.activityAt)
     }))) return undefined
     if (rows.length + bySession.size > LISTED_PER_OWNER) return undefined

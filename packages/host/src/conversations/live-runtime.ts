@@ -304,7 +304,7 @@ export function launchCalls(dependencies: Pick<Dependencies, "threads" | "builds
 export function callThreadOf(store: Pick<ThreadStore, "journalPlacement" | "worktrees"> | undefined, conversation: string, cwd: string, environment: ThreadEnvironment | undefined, builds?: CallThread["builds"], startRetries?: readonly string[]): CallThread {
   const recipe = environment?.recipe
   const thread = store?.journalPlacement(conversation)?.thread
-  const found = thread ? worktreeAt(store!.worktrees().filter((worktree) => worktree.thread === thread), cwd) : undefined
+  const found = thread ? worktreeAt(store.worktrees().filter((worktree) => worktree.thread === thread), cwd) : undefined
   const checkout = found && checkoutOf(found.worktree)
   return {
     folder: cwd,

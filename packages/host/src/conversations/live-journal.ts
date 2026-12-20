@@ -486,7 +486,7 @@ function storedBaseOf(rows: BaseRows | null): StoredBase | null {
   for (const message of grouped.entries) starts.push(starts.at(-1)! + itemsIn(message))
   const entries = entriesFromMessages(grouped.entries)
   const { start } = grouped
-  const entryIndex = (message: number) => start + starts[Math.max(0, Math.min(message - start, grouped.entries.length))]!
+  const entryIndex = (message: number) => start + starts[Math.max(0, Math.min(message - start, grouped.entries.length))]
   const total = entryIndex(Math.min(grouped.total, start + grouped.entries.length)) + Math.max(0, grouped.total - start - grouped.entries.length)
   return { base: { ...grouped, entries, total }, entryIndex, whole: true }
 }
@@ -621,7 +621,7 @@ function appendedTo(previous: readonly LiveRequest[] | undefined, next: readonly
       continue
     }
     if (added) return false
-    while (at < previous.length && previous[at]!.id !== request.id) at++
+    while (at < previous.length && previous[at].id !== request.id) at++
     if (at === previous.length) return false
     at++
   }
@@ -674,7 +674,7 @@ function appendValue(before: Entry | undefined, block: Entry, growth?: ToolGrowt
   if (!prior?.ranges || !next?.ranges || prior.file !== next.file || prior.rows || next.rows) return
   let keep = 0
   while (keep < prior.ranges.length && keep < next.ranges.length) {
-    const a = prior.ranges[keep]!, b = next.ranges[keep]!
+    const a = prior.ranges[keep], b = next.ranges[keep]
     if (a !== b && (a[0] !== b[0] || a[1] !== b[1])) break
     keep++
   }
@@ -1270,7 +1270,7 @@ export class LiveJournal implements Sleeper {
           upsert.run(index, JSON.stringify(queued.blocks[index]))
           clear.run(index)
           this.appends.delete(index)
-          const turn = turnRowOf(queued.blocks[index]!)
+          const turn = turnRowOf(queued.blocks[index])
           if (turn) db.prepare(TURN_INDEX_PUT).run(index, ...turn)
           else db.prepare(TURN_INDEX_DROP).run(index)
         }
@@ -1327,7 +1327,7 @@ export class LiveJournal implements Sleeper {
     const counts = new Map<number, number>()
     const from = changedEntryStart(previous.blocks, blocks)
     for (let index = from; index < blocks.length; index++) {
-      const block = blocks[index]!
+      const block = blocks[index]
       const before = previous.blocks[index]
       if (block === before) continue
       const count = this.appends.get(index) ?? 0
@@ -1488,7 +1488,7 @@ export class LiveJournal implements Sleeper {
     let exact = true
     let at = from
     for (; at < to && performance.now() < until; at++) {
-      const entry = blocks[at]!
+      const entry = blocks[at]
       const paged = this.pager.page(entry, "blocks", at, inlineChars)
       if (paged !== entry) {
         // A plain row was written from this entry as JSON. Never infer
@@ -1511,7 +1511,7 @@ export class LiveJournal implements Sleeper {
     let exact = true
     let at = from
     for (; at < to && performance.now() < until; at++) {
-      const entry = entries[at]!
+      const entry = entries[at]
       if (this.closed) break
       const held = this.baseRows[at] === entry
       if (!held && (this.rowsNamed !== false || this.staging || this.baseRowsCut || this.baseRows.length)) continue
@@ -1571,7 +1571,7 @@ export class LiveJournal implements Sleeper {
     const order = this.ordered ? this.db.prepare("SELECT keys FROM request_order WHERE id=1").get() : undefined
     const keys = order ? KeyListSchema.safeParse(JSON.parse(RowKeysSchema.parse(order).keys)).data : undefined
     if (keys) {
-      for (let index = keys.length - 1; index >= 0; index--) if (ran(CutRowSchema.safeParse(facts.get(keys[index]!)).data)) break
+      for (let index = keys.length - 1; index >= 0; index--) if (ran(CutRowSchema.safeParse(facts.get(keys[index])).data)) break
     } else {
       for (const row of this.db.prepare("SELECT json_extract(value, '$.status') AS status, json_extract(value, '$.interruption.reason') AS reason FROM requests ORDER BY rowid DESC").iterate()) if (ran(CutRowSchema.safeParse(row).data)) break
     }
@@ -1796,13 +1796,13 @@ export class LiveJournal implements Sleeper {
         clear.run(index)
         counts.set(index, 0)
         // Its line of the turn index, in the same transaction as the block: neither is ever there without the other.
-        const turn = turnRowOf(blocks[index]!)
+        const turn = turnRowOf(blocks[index])
         if (turn) this.kept(TURN_INDEX_PUT).run(index, ...turn)
         else this.kept(TURN_INDEX_DROP).run(index)
       }
       const from = previous ? changedEntryStart(previous.blocks, blocks) : 0
       for (let index = from; index < blocks.length; index++) {
-        const block = blocks[index]!
+        const block = blocks[index]
         const before = previous?.blocks[index]
         if (block === before) continue
         const count = this.appends.get(index) ?? 0
@@ -1941,7 +1941,7 @@ export class LiveJournal implements Sleeper {
     const rows = new Map<number, Entry>()
     let at = from
     for (; at < to && (until === undefined || performance.now() < until); at++) {
-      const entry = entries[at]!
+      const entry = entries[at]
       if (this.baseRows[at] === entry) continue
       const value = JSON.stringify(entry)
       this.pager.detach("base", at, entry)

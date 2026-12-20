@@ -389,7 +389,7 @@ export class AgentWakes {
   /** A digest of its own in the Apex's queue, held for its burst's window; `heldSince`: behind a full one held for the Fins still at work, until its time. */
   private start(conversation: string, notices: Notice[], ready: ParentReady, heldSince?: number): void {
     const now = this.now()
-    const request = notices[0]!.wake ?? namedUuid(`wake:${conversation}:${notices.map((notice) => notice.report.id).join("\n")}`)
+    const request = notices[0].wake ?? namedUuid(`wake:${conversation}:${notices.map((notice) => notice.report.id).join("\n")}`)
     const window = notices.some((notice) => notice.settledOnly) ? RESULT_COALESCE_MS : WAKE_COALESCE_MS
     // An idle Apex hears the first at once; the next waits out its window from when the last digest went, so what
     // comes after it while its turn on it runs (queued for that turn's end, `ready`) or soon after is one digest more,
@@ -419,9 +419,9 @@ export class AgentWakes {
     const hold = ready === "paused" ? "paused" : since !== undefined ? { at: since + bound, since } : ready === "idle" && due > now ? { at: due } : undefined
     const lines = this.deps.takeLines?.(conversation) ?? []
     try {
-      if (!notices[0]!.wake) this.deps.assign(notices.map((notice) => notice.report.id), request)
+      if (!notices[0].wake) this.deps.assign(notices.map((notice) => notice.report.id), request)
       hostLog("agents", "digest start assigned", { conversation, request, notices: notices.length })
-      this.deps.admit(conversation, request, this.words(conversation, notices, lines), notices, { kind: "agent", session: SessionIdSchema.parse(notices[0]!.from) }, hold, lines)
+      this.deps.admit(conversation, request, this.words(conversation, notices, lines), notices, { kind: "agent", session: SessionIdSchema.parse(notices[0].from) }, hold, lines)
     } catch (error) {
       // The Apex's conversation refused it for now (a switch or a move under way): asked again after the window.
       hostWarn("agents", "a digest could not be queued yet; it's asked again", { conversation, error: errorMessage({ error }) })

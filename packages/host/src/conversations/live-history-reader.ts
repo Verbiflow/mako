@@ -729,7 +729,7 @@ export class LiveHistoryReader {
 /** Puts each entry's paged copy where `entries` holds the entry warm, so the warm one can go. */
 function swapPaged(entries: Entry[]): void {
   for (let index = 0; index < entries.length; index++) {
-    const paged = pagedOf(entries[index]!)
+    const paged = pagedOf(entries[index])
     if (paged) entries[index] = paged
   }
 }

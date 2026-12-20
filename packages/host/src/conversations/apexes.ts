@@ -529,7 +529,7 @@ export class Apexes {
         conversation: way === "in" ? message.conversation : this.deps.agents()?.conversationFor(message.thread) ?? message.conversation,
       }
     })
-    const first = (text: string) => text.split("\n", 1)[0]!.slice(0, 200)
+    const first = (text: string) => text.split("\n", 1)[0].slice(0, 200)
     for (const out of store.mailOut()) {
       const mail = MailOutSchema.safeParse(JSON.parse(out.record)).data?.mail
       if (!mail || mail.from.thread !== thread) continue
@@ -619,7 +619,7 @@ export class Apexes {
       .map(([folder, count]) => ({ folder, name: basename(folder), fins: count }))
     if (areas.length < 2) return undefined
     // Keyed by the second area: the one a new Apex would take, and what × waves off.
-    return { key: suggestionKey({ apex, folder: areas[1]!.folder }), apex, name, areas }
+    return { key: suggestionKey({ apex, folder: areas[1].folder }), apex, name, areas }
   }
 
   // ── Making one ──

@@ -235,7 +235,7 @@ export async function instructionEdits(git: Git, folder: string): Promise<Instru
     if (!result || result.truncated) continue
     const records = result.stdout.toString("utf8").split("\0")
     for (let index = 0; index < records.length; index += 1) {
-      const record = records[index]!
+      const record = records[index]
       if (record.length < 4) continue
       // A rename or copy is followed by the path it came from.
       if (/^[RC]/.test(record)) index += 1

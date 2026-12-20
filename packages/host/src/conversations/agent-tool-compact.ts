@@ -119,12 +119,12 @@ function compactMove(answer: AgentAnswer): AgentAnswer {
   const rows = moved.map(movedRow)
   const [first] = rows
   const keys = [...new Set(rows.flatMap((row) => Object.keys(row)))].filter((key) => key !== "name")
-  const same = keys.filter((key) => first![key] !== undefined && rows.every((row) => JSON.stringify(row[key]) === JSON.stringify(first![key])))
-  const each = Object.fromEntries(same.map((key) => [key, first![key]]))
+  const same = keys.filter((key) => first[key] !== undefined && rows.every((row) => JSON.stringify(row[key]) === JSON.stringify(first[key])))
+  const each = Object.fromEntries(same.map((key) => [key, first[key]]))
   const differing = rows.map((row, index) => {
     const own = Object.fromEntries(Object.entries(row).filter(([key]) => !same.includes(key)))
     // A sentence only some Fins hear reads with its own name again.
-    return "hears" in own ? { ...own, hears: moved[index]!.hears } : own
+    return "hears" in own ? { ...own, hears: moved[index].hears } : own
   })
   return { ...answer, each, moved: differing }
 }

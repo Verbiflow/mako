@@ -72,7 +72,7 @@ function withoutTrailingSlashes(text: string): string {
 export function remoteKey(remote: string): string {
   const text = withoutTrailingSlashes(remote.trim()).replace(/\.git$/, "")
   const scp = /^(?:[^@/\s]+@)?([^:/\s]+):(?!\/\/)(.+)$/.exec(text)
-  if (scp && !text.includes("://")) return `${scp[1]!.toLowerCase()}/${scp[2]!.replace(/^\/+/, "")}`.toLowerCase()
+  if (scp && !text.includes("://")) return `${scp[1].toLowerCase()}/${scp[2].replace(/^\/+/, "")}`.toLowerCase()
   try {
     const url = new URL(text)
     if (url.protocol === "file:") return `file:${decodeURIComponent(url.pathname)}`
@@ -180,7 +180,7 @@ export class PlacedCheckouts {
       const grant = github && permission && permission !== "public"
         ? this.explicit(repositories.map(row => row.remote), async id => id === preview.device && await current()) : undefined
       const access = { ...grant, current: grant?.current ?? current, preparation }
-      const first = repositories[0]!
+      const first = repositories[0]
       const result = await (first.path ? this.findProject(name, repositories, access) : this.find(first.remote, access))
       return await current() ? result : { refused: "The project changed. Reopen it and check its repositories." }
     }

@@ -123,7 +123,7 @@ export async function readBack(entries: readonly Entry[]): Promise<readonly Entr
   let read: Entry[] | undefined
   let until = performance.now() + READ_BACK_SLICE_MS
   for (let index = 0; index < entries.length; index++) {
-    const entry = entries[index]!
+    const entry = entries[index]
     if (isPaged(entry)) (read ??= [...entries])[index] = { ...entry }
     if (performance.now() >= until) {
       await new Promise((resolve) => setImmediate(resolve))

@@ -1239,7 +1239,7 @@ export class CloudMoves {
     const branch = await this.#options.git.run({ cwd: state.folder, args: ["symbolic-ref", "--short", "--quiet", "HEAD"], codes: [0, 1, 128] })
       .then((read) => (read.code === 0 ? read.stdout.toString("utf8").trim() : undefined), () => undefined)
     const plan: Plan = {
-      move, thread, asked: state.sessions[0]!.conversation, cloudThread: state.cloudThread, folder: state.folder,
+      move, thread, asked: state.sessions[0].conversation, cloudThread: state.cloudThread, folder: state.folder,
       repository: CloudRepositorySchema.parse(state.repository), others: [], phase: "released", began: Date.now(), timings: {},
       sessions: state.sessions.map((carried) => {
         const session = this.#options.session(carried.conversation)
@@ -1557,7 +1557,7 @@ export class CloudMoves {
       if (owner?.state !== "here" || owner.owner.kind !== "device") throw new Error("The owner of a selected Session changed.")
       return owner.generation
     }
-    const placements = await mapLimit(children.map((child, i) => ({ child, fin: group[i]! })), CLOUD_FIN_CONCURRENCY, async ({ child, fin }) => {
+    const placements = await mapLimit(children.map((child, i) => ({ child, fin: group[i] })), CLOUD_FIN_CONCURRENCY, async ({ child, fin }) => {
       const edge = this.#options.finEdge?.(child.thread)
       if (!edge || edge.op !== child.following?.op || edge.parent !== parent.thread || !parent.sessions.some(session => session.session === edge.parentSession))
         throw new Error("The Fin selection changed. Choose the Fins again.")
@@ -1566,7 +1566,7 @@ export class CloudMoves {
         group: parent.move, child: child.thread, move: child.move, sessions: child.sessions.map(({ session }) => ({ id: session, generation: generation(session) })),
       })
       child.binding = moving
-      const where = { moving, harness: child.sessions[0]!.harness, folder: child.folder, repository: child.repository }
+      const where = { moving, harness: child.sessions[0].harness, folder: child.folder, repository: child.repository }
       const op = finMoveOp(moving)
       child.cloudThread = await cloudFinThread(op)
       const start = { thread: child.cloudThread, op, inputSha256: await finMoveDigest(where) }
@@ -1890,7 +1890,7 @@ export class CloudMoves {
       await this.#confirm(plan, answer)
       // A continue's start, the checkout the cloud began from, is known once its machine arrived.
       if (plan.continued && !plan.checkpoint) {
-        const state = continued?.start ? continued : await this.#account().continueState?.(plan.sessions[0]!.session, plan.move).catch(() => undefined)
+        const state = continued?.start ? continued : await this.#account().continueState?.(plan.sessions[0].session, plan.move).catch(() => undefined)
         if (state?.start) plan.checkpoint = state.start
       }
       plan.phase = "claimed"

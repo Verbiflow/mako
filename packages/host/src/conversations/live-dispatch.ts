@@ -157,7 +157,7 @@ export function foldQueued(requests: readonly LiveRequest[], next: LiveRequest, 
   }
   if (!fits(next)) return undefined
   // What's ahead of `next` is a digest waiting out its window, taken only if it fits beside `next`.
-  if (line.length > 1 && !fits(line[0]!)) line.shift()
+  if (line.length > 1 && !fits(line[0])) line.shift()
   for (const request of requests.slice(at + 1)) {
     if (request.status !== "queued" && request.status !== "held") continue
     if (request.status === "held" && !windowedDigest(request)) break
@@ -327,7 +327,7 @@ export class LiveDispatch {
       return at !== undefined && at > now - MINUTE_MS && !refused ? [{ at, asks: digestAsks(candidate.digest!.notices) }] : []
     }).sort((left, right) => left.at - right.at)
     if (recent.length < WAKES_PER_MINUTE) return false
-    let at = recent[recent.length - WAKES_PER_MINUTE]!.at + MINUTE_MS
+    let at = recent[recent.length - WAKES_PER_MINUTE].at + MINUTE_MS
     if (digestAsks(request.digest!.notices)) {
       const asked = recent.filter((sent) => sent.asks).at(-1)
       if (!asked || asked.at + ASK_EVERY_MS <= now) return false

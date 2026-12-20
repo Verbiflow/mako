@@ -92,8 +92,8 @@ export async function reviewFork(root: string, parent: string, id: string, sessi
     const files = [parent, id].map(key => join(directory, Key.parse(key) + ".sqlite"))
     const stamp = () => JSON.stringify(files.map(version))
     const evidence = stamp()
-    const source = await inSlices(read(files[0]!, forkReviewSource))
-    if (!source || source.session.id !== parent || !await inSlices(read(files[1]!, db => inherited(db, id, session, source)))) return
+    const source = await inSlices(read(files[0], forkReviewSource))
+    if (!source || source.session.id !== parent || !await inSlices(read(files[1], db => inherited(db, id, session, source)))) return
     const current = () => {
       try { return evidence === stamp() } catch { return false }
     }

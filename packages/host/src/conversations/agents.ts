@@ -4007,7 +4007,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         ...(edge.placed && edge.asked.place && { where: edge.asked.place }),
         startedAt: edge.createdAt,
         ...(state.kind === "working" && reading.quiet && { quietSince: reading.quiet.since }),
-        ...(latest && { report: { status: latest.status, ...(latest.unfinished && { unfinished: true as const }), line: latest.unfinished ? latest.summary.split("\n", 1)[0]! : reportPhase(latest) ?? latest.summary.split("\n", 1)[0]!, at: latest.at } }),
+        ...(latest && { report: { status: latest.status, ...(latest.unfinished && { unfinished: true as const }), line: latest.unfinished ? latest.summary.split("\n", 1)[0] : reportPhase(latest) ?? latest.summary.split("\n", 1)[0], at: latest.at } }),
         ...(pulls.length && { prs: pulls }),
         ...(limit && { limit }),
       })
@@ -4032,7 +4032,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     let unread = 0
     let counted = 0
     for (const [index, each] of threads.entries()) {
-      const { conversations: buckets, whole } = held[index]!
+      const { conversations: buckets, whole } = held[index]
       if (whole) counted += 1
       else unread += 1
       spent.push(...buckets)
@@ -4109,7 +4109,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     visit(thread, undefined, 0)
     const held = await this.heldSpend(threads, this.standings(), this.now())
-    return threadSpendOf(threads.map((each, index) => ({ ...(each.fin && { fin: each.fin }), ...(each.under && { under: true }), buckets: held[index]!.conversations.flat(), whole: held[index]!.whole })))
+    return threadSpendOf(threads.map((each, index) => ({ ...(each.fin && { fin: each.fin }), ...(each.under && { under: true }), buckets: held[index].conversations.flat(), whole: held[index].whole })))
   }
 
   /** Each harness's account as memory holds it (`AgentsDeps.standing`), read once for each account a caller asks of. */
@@ -4145,7 +4145,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const routeIn = (conversation: string) => (harness: string) => routes.get(`${conversation}\u0000${harness}`) ?? "unknown"
     return threads.map((each, index) => {
       if (each.placed) return { conversations: [], whole: false }
-      const buckets = conversations[index]!.map((conversation) => {
+      const buckets = conversations[index].map((conversation) => {
         const held = live.held(conversation)
         return conversationBuckets(held, live.session(conversation), routeIn(conversation), this.deps.price, now, held && settingsIn(held)?.model)
       })
@@ -4428,7 +4428,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (input.status === "progress" && !report.handoff) {
       const reports = this.store()!.reportsOf(edge.child)
       let from = reports.length
-      while (from > 0 && reports[from - 1]!.status === "progress") from -= 1
+      while (from > 0 && reports[from - 1].status === "progress") from -= 1
       const said = reports.slice(from).flatMap((each) => each.waitingOn ?? [])
       if (awaitedAnew(said, report.waitingOn).length) report.awaits = true
     }
@@ -4494,7 +4494,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (!this.deps.readPull) return { wait, state: "unavailable", why: "This host has no PR reader; no automatic wake was registered. Keep an explicit outcome owner or arrange a verified external notification." }
       if (!this.pullWaitHolds(edge.child, report.id, pull.key)) return { wait, state: "inactive", why: "This is no longer the Fin's current open wait; no new wake was registered." }
       const retained = pullWaitReports(this.store()!.reportsOf(edge.child), pull.key)
-      const prefix = `pull-wake:${edge.child}:${retained[0]!.id}:${pull.key}:observation:`
+      const prefix = `pull-wake:${edge.child}:${retained[0].id}:${pull.key}:observation:`
       if (claimed.some(({ wait: key }) => key.startsWith(prefix) || retained.some((entry) => key === `pull-wake:${edge.child}:${entry.id}:${pull.key}`))) return { wait, state: "claimed", why: "An observed outcome has a durable delivery claim; this does not prove the Fin has heard it. Equivalent narration retains the dependency. New observations have separate claims; legacy claims without a cursor require withdrawing and re-registering the wait to re-arm it." }
       return { wait, state: "registered" }
     })
@@ -4658,7 +4658,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // One kept already was counted as it was sent: a repeat of it past the limit still answers the first.
     const recent = store.apexMessage(request) ? [] : store.apexSends(sender.thread, target.thread, now - HOUR_MS)
     if (kind !== "answer" && recent.length >= APEX_SENDS_PER_HOUR) {
-      const minutes = Math.max(1, Math.ceil((recent[0]! + HOUR_MS - now) / 60_000))
+      const minutes = Math.max(1, Math.ceil((recent[0] + HOUR_MS - now) / 60_000))
       return this.refuse(op, "rate-limited", `${name} had ${APEX_SENDS_PER_HOUR} messages from you in the last hour; the next can go in ${minutes} min. Put everything into one message then, or decide it yourself. Nothing was sent.`)
     }
     const conversation = target.conversation
@@ -4847,7 +4847,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const listed = this.elsewhereApexes(caller)
     const words = ref.trim().toLowerCase()
     const byName = listed.filter((apex) => apex.thread === ref.trim() || apex.session === ref.trim() || apex.name.trim().toLowerCase() === words)
-    if (byName.length === 1) return byName[0]!
+    if (byName.length === 1) return byName[0]
     if (byName.length > 1) return { refused: "unknown-apex", why: `${byName.length} Apexes are named ${ref}: name one by its handle: ${byName.map((apex) => `${APEX_PREFIX}${threadHandle(apex.thread, apex.folder)}`).join(", ")}. Nothing was sent.` }
     const code = handleCode(ref)
     if (code === undefined) return undefined
@@ -7506,7 +7506,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // result or question woke its Apex for (`awaits`), when it names nothing new.
     const reports = this.store()!.reportsOf(report.child)
     let from = reports.length
-    while (from > 0 && reports[from - 1]!.status === "progress") from -= 1
+    while (from > 0 && reports[from - 1].status === "progress") from -= 1
     const since = reports.slice(from)
     if (since.some((each) => each.awaits) && othersOnly(since.filter((each) => each.id !== report.id).flatMap((each) => each.waitingOn ?? []), report.waitingOn)) return false
     if (this.deps.readPull && report.waitingOn?.some((item) => waitedPull(item) !== undefined)) return false
@@ -8191,7 +8191,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private waitsOn(thread: ThreadId, conversation: string): string | undefined {
     const own = this.store()!.edges().children(thread).filter((child) => !child.closedAt && WAITED_ON.has(this.stateOf(child).kind))
     const parts: string[] = []
-    if (own.length === 1) parts.push(`its ${FIN_WORD} ${own[0]!.name}`)
+    if (own.length === 1) parts.push(`its ${FIN_WORD} ${own[0].name}`)
     else if (own.length) parts.push(`its ${own.length} ${FIN_WORD}s (${own.map((child) => child.name).join(", ")})`)
     if (!own.length && this.wakes.waits(conversation)) parts.push(`what its ${FIN_WORD}s reported, which comes to it next`)
     if (this.deps.movePending?.(conversation)) parts.push("its move into its own worktree")
@@ -9206,7 +9206,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     let turn: string | undefined
     if (held) {
       for (let i = held.requests.length - 1; i >= 0; i--) {
-        const request = held.requests[i]!
+        const request = held.requests[i]
         if (request.status === "queued" || request.status === "held" || request.status === "canceled") continue
         turn = request.id
         break
@@ -9553,7 +9553,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private sharingOf(edge: ThreadParent): string | undefined {
     const pairs = this.collisions.of(edge.child)
     for (let index = pairs.length - 1; index >= 0; index -= 1) {
-      const pair = pairs[index]!
+      const pair = pairs[index]
       const mate = pair.a === edge.child ? pair.b : pair.a
       if (!this.sharedApex(edge.child, mate)) continue
       const named = mate === edge.parent ? undefined : this.store()?.edges().of(mate)?.name
@@ -9797,7 +9797,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       state,
       ...(reading.title && { title: reading.title }),
       ...(reading.toolUses && { toolUses: reading.toolUses }),
-      ...(latest && { report: { status: latest.status, ...(latest.unfinished && { unfinished: true as const }), line: latest.unfinished ? latest.summary.split("\n", 1)[0]!.slice(0, 400) : reportPhase(latest) ?? latest.status, at: latest.at } }),
+      ...(latest && { report: { status: latest.status, ...(latest.unfinished && { unfinished: true as const }), line: latest.unfinished ? latest.summary.split("\n", 1)[0].slice(0, 400) : reportPhase(latest) ?? latest.status, at: latest.at } }),
       ...(pendingQuestions && { pendingQuestions }),
       ...(pendingActions && { pendingActions }),
       ...(custodyActions && { custodyActions }),
@@ -9826,7 +9826,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (pending.length) {
       lines.push("Pending report questions (reading does not resolve them):")
       for (const report of pending.slice(0, 8)) lines.push(`ask ${report.id} · ${decisionOn(edge.asked, report) === "lead" ? "you" : "person"}: ${report.question!.replace(/\s+/g, " ").slice(0, 400)}`)
-      if (pending.length > 8) lines.push(`${pending.length - 8} more; agents_read afterAsk: ${pending[7]!.id} pages their exact IDs.`)
+      if (pending.length > 8) lines.push(`${pending.length - 8} more; agents_read afterAsk: ${pending[7].id} pages their exact IDs.`)
     }
     return { text: lines.join("\n"), artifacts }
   }
@@ -10015,7 +10015,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const request = namedUuid(op)
     const counted = store.finSendsSince({ request, sender: own.child, thread: sibling.child, at: now, since: now - HOUR_MS })
     if (!counted.existed && counted.recent.length >= APEX_SENDS_PER_HOUR) {
-      const minutes = Math.max(1, Math.ceil((counted.recent[0]! + HOUR_MS - now) / 60_000))
+      const minutes = Math.max(1, Math.ceil((counted.recent[0] + HOUR_MS - now) / 60_000))
       return this.refuse(op, "rate-limited", `${name} had ${APEX_SENDS_PER_HOUR} messages from you in the last hour; the next can go in ${minutes} min. If it can't wait, report it to your lead.`)
     }
     store.addFinMessage({ request, sender: own.child, thread: sibling.child, at: now })
@@ -11566,7 +11566,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const others = this.topThreads(caller)
     const words = ref.trim().toLowerCase()
     const found = others.filter((other) => other.thread === ref.trim() || other.title?.trim().toLowerCase() === words)
-    if (found.length === 1) return found[0]!
+    if (found.length === 1) return found[0]
     if (found.length) return { refused: "unknown-apex", why: `${found.length} Threads are titled ${ref}: name one by its handle: ${found.map((other) => `${this.store()!.apex(other.thread) ? APEX_PREFIX : THREAD_PREFIX}${this.handleOf(other.thread)}`).join(", ")}.` }
     const handled = this.threadByHandle(ref, "unknown-apex")
     if (handled && "refused" in handled) return handled
@@ -11689,7 +11689,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!store?.writable) return
     const requests = this.deps.live.held(conversation)?.requests ?? []
     const turns = [request]
-    for (let turn = requests.find((asked) => asked.id === request)?.continues; turn && !turns.includes(turn.requestId); turn = requests.find((asked) => asked.id === turn!.requestId)?.continues)
+    for (let turn = requests.find((asked) => asked.id === request)?.continues; turn && !turns.includes(turn.requestId); turn = requests.find((asked) => asked.id === turn.requestId)?.continues)
       turns.push(turn.requestId)
     const asks = turns.flatMap((id) => store.apexMessagesAnsweredBy(id)).filter((ask) => ask.conversation === conversation)
     if (!asks.length) return
@@ -11760,7 +11760,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       }
       const requests = this.deps.live.snapshot(ask.conversation)?.requests ?? []
       let turn = requests.find((asked) => asked.id === (ask.steered ?? ask.request))
-      for (let next = turn; next; next = requests.find((asked) => asked.continues?.requestId === next!.id)) turn = next
+      for (let next = turn; next; next = requests.find((asked) => asked.continues?.requestId === next.id)) turn = next
       if (turn?.status === "completed" || turn?.status === "failed") this.apexReplied(ask.conversation, turn.id)
       else if (turn && answersAnotherThread(store, ask.conversation, requests, turn.id)) this.continueCrashed(ask.conversation, { apex: ask.thread })
     }
@@ -11851,7 +11851,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const sessions = this.sessionsOf(thread)
     for (let index = sessions.length - 1; index >= 0; index -= 1) {
       // A Session's newest journal, as `conversationOfSession` reads it.
-      const conversation = sessions[index]!.at(-1)
+      const conversation = sessions[index].at(-1)
       if (!conversation) continue
       this.conversations.set(thread, conversation)
       // Only a Fin's: a top-level Thread's conversation named here once read as a Fin's (`childOfConversation`).
@@ -11897,7 +11897,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private newestOf(thread: string, picked: (conversation: string) => boolean): string | undefined {
     const sessions = this.sessionsOf(thread)
     for (let index = sessions.length - 1; index >= 0; index -= 1)
-      for (const conversation of sessions[index]!)
+      for (const conversation of sessions[index])
         if (picked(conversation)) return conversation
     return undefined
   }
@@ -11953,7 +11953,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private finReaders(thread: string): string[] {
     const store = this.store()
     const sessions = store?.thread(ThreadIdSchema.parse(thread))?.sessions ?? []
-    return sessions.length ? (store?.conversationsOf(sessions[sessions.length - 1]!) ?? []) : []
+    return sessions.length ? (store?.conversationsOf(sessions[sessions.length - 1]) ?? []) : []
   }
 
   /** Whether the conversation hears its Thread's Fins move (`finReaders`): only then do they hold it in memory. */
@@ -12130,7 +12130,7 @@ function pullWaitReports(reports: Report[], key: string): Report[] {
   if (!current) return []
   let first = reports.length - 1
   while (first >= 0) {
-    const report = reports[first]!
+    const report = reports[first]
     const retained = report.status !== "failed" && report.waitingOn?.some((item) => {
       const pull = waitedPull(item)
       return pull?.key === key && pull.until === current.until
@@ -12304,7 +12304,7 @@ function nativeAsk(pending: PendingAsk): FinAsk {
   const options = pending.kind === "approval"
     ? pending.options.map((option) => ({ label: option.name.slice(0, 200) }))
     : pending.questions.length === 1
-      ? pending.questions[0]!.options.map((option) => ({ label: option.label.slice(0, 200), ...(option.description && { detail: option.description.slice(0, 600) }) }))
+      ? pending.questions[0].options.map((option) => ({ label: option.label.slice(0, 200), ...(option.description && { detail: option.description.slice(0, 600) }) }))
       : []
   return { kind: pending.kind, id: pending.request, ...(options.length && { options: options.filter((option) => option.label).slice(0, ASK_OPTIONS) }), ...(pending.named && { named: true as const }), ...(pending.review && { review: pending.review }), ...(pending.provide && { provide: pending.provide }) }
 }
@@ -12326,7 +12326,7 @@ function permissionAnswer(pending: PendingAsk, input: Pick<AgentsAnswerInput, "a
   }
   if (pending.questions.length !== 1)
     return { refused: "conflict", why: `It asks ${pending.questions.length} questions at once, which only its Thread answers: leave them to the person with person: true.` }
-  const question = pending.questions[0]!
+  const question = pending.questions[0]
   if (!words) return { refused: "conflict", why: "Its question needs an answer: one of its options by its label, or your own words." }
   const picked = question.options.find((option) => sameWords(option.label, words))
   if (!picked && question.options.length && !question.allowOther)
@@ -12419,7 +12419,7 @@ function senderTitleOf(store: ThreadStore, live: Live, sender: Apex): string {
 function askBy(by: string | undefined, now: number): number | undefined | "invalid" {
   if (by === undefined || !by.trim()) return undefined
   const span = /^\s*(\d+(?:\.\d+)?)\s*(m|min|h|d)\s*$/i.exec(by)
-  const unit = span ? SPAN_MS.get(span[2]!.toLowerCase()) : undefined
+  const unit = span ? SPAN_MS.get(span[2].toLowerCase()) : undefined
   const at = span && unit !== undefined ? now + Number(span[1]) * unit : Date.parse(by)
   if (!Number.isFinite(at) || at <= now || at - now > APEX_ASK_BY_MAX_MS) return "invalid"
   return Math.round(at)

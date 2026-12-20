@@ -35,9 +35,9 @@ export function textHunks(before: string | null, after: string | null, context: 
   let index = 0
   while (index < edits.length) {
     let last = index
-    while (last + 1 < edits.length && edits[last + 1]!.a - (edits[last]!.a + edits[last]!.removed) <= context * 2) last++
-    const first = edits[index]!
-    const end = edits[last]!
+    while (last + 1 < edits.length && edits[last + 1].a - (edits[last].a + edits[last].removed) <= context * 2) last++
+    const first = edits[index]
+    const end = edits[last]
     const lead = Math.min(context, first.a, first.b)
     const oldFrom = first.a - lead
     const newFrom = first.b - lead
@@ -51,16 +51,16 @@ export function textHunks(before: string | null, after: string | null, context: 
     let a = oldFrom
     let b = newFrom
     for (let at = index; at <= last; at++) {
-      const edit = edits[at]!
+      const edit = edits[at]
       while (a < edit.a) {
-        push(" ", old[a++]!)
+        push(" ", old[a++])
         b++
       }
-      for (let removed = 0; removed < edit.removed; removed++) push("-", old[a++]!)
-      for (let added = 0; added < edit.added; added++) push("+", next[b++]!)
+      for (let removed = 0; removed < edit.removed; removed++) push("-", old[a++])
+      for (let added = 0; added < edit.added; added++) push("+", next[b++])
     }
     while (a < oldTo && b < next.length) {
-      push(" ", old[a++]!)
+      push(" ", old[a++])
       b++
     }
     const size = lines.reduce((total, line) => total + line.length + 1, 0)
@@ -81,7 +81,7 @@ export function textHunks(before: string | null, after: string | null, context: 
       if (line.length > room) break
     }
     const keep = kept.length
-    if (keep < lines.length || kept.at(-1)!.length < lines[keep - 1]!.length) limited = true
+    if (keep < lines.length || kept.at(-1)!.length < lines[keep - 1].length) limited = true
     const hunk = { oldStart: oldFrom + 1, newStart: newFrom + 1, kinds: kinds.slice(0, keep).join(""), lines: kept }
     if (!hunk.kinds.includes("-") && !hunk.kinds.includes(" ")) hunk.oldStart = oldFrom
     if (!hunk.kinds.includes("+") && !hunk.kinds.includes(" ")) hunk.newStart = newFrom

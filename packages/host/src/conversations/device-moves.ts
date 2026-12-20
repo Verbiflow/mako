@@ -209,7 +209,7 @@ export function returningProject(had: ReturnType<ArrivalStore["worktrees"]>, mem
     if (!row || row.project !== first.project || worktreeCheckout(row) !== root) throw new Error(changed)
     return { path: row.path, repoRoot: row.repoRoot }
   })
-  return { here: root, repoRoot: ordered[0]!.repoRoot, project: { folder: ordered[0]!.path, root: first.project, members: ordered } }
+  return { here: root, repoRoot: ordered[0].repoRoot, project: { folder: ordered[0].path, root: first.project, members: ordered } }
 }
 
 export class DeviceArrivals {
@@ -372,7 +372,7 @@ export class DeviceArrivals {
       const members = record.project?.members ?? [{ path: record.here }]
       for (const [at, member] of members.entries()) {
         await this.#check(record)
-        bases.push(await moveBase(this.#deps.git, member.path, record.transfer.history[at]!))
+        bases.push(await moveBase(this.#deps.git, member.path, record.transfer.history[at]))
       }
       await this.#check(record)
     }
@@ -557,10 +557,10 @@ export class DeviceArrivals {
   async #prepareProject(from: NonNullable<MoveReadyInput["from"]>, { folder: project, name }: { folder: string; name: string }, input: MoveReadyInput, had: ReturnType<ArrivalStore["worktrees"]>, access?: DesktopGitAccess): Promise<ArrivalRecord> {
     const base = { move: MoveIdSchema.parse(from.move), from: from.device, thread: from.thread, asked: project }
     const members = projectMembers(project, [{ path: input.folder, url: from.repository.url }, ...input.repositories ?? []])
-    const first = members[0]!.path
+    const first = members[0].path
     if (had.length) {
       const returning = returningProject(had, members)
-      const departure = await this.#returning(from.thread, members.map(({ remote }, i) => ({ path: returning.project.members[i]!.path, remote })))
+      const departure = await this.#returning(from.thread, members.map(({ remote }, i) => ({ path: returning.project.members[i].path, remote })))
       if (!from.transfer) for (const worktree of had) await this.#fetch(worktree.repoRoot, "a returning Thread's repository couldn't be fetched; its checkpoint says what it lacks")
       return { ...base, departure, ...returning }
     }
@@ -573,7 +573,7 @@ export class DeviceArrivals {
     await mkdir(dirname(here), { recursive: true })
     await mkdir(here, { mode: 0o700 })
     for (const [index, member] of members.entries()) {
-      const { repoRoot, path } = made[index]!
+      const { repoRoot, path } = made[index]
       await checkProjectFolder(here, path)
       if (!from.transfer) await this.#fetch(repoRoot, "a repository couldn't be fetched for an arriving Thread")
       fresh.members.push({ path, url: member.remote, created: await createMoveWorktree(this.#deps.git, repoRoot, path, !!from.transfer) })

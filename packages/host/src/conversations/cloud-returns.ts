@@ -652,7 +652,7 @@ export class CloudReturns {
     if (!take || !finder?.projectCheckout) throw new Error(localWords("A project of several repositories doesn't move to this device yet. Bring it back to the device it came from."))
     // Early machines recorded the primary repository as the folder. Only those
     // carries need the common parent. A deeper common prefix is part of each slot.
-    const project = folder === repositories[0]!.path ? commonFolder(repositories.map(row => row.path)) : folder
+    const project = folder === repositories[0].path ? commonFolder(repositories.map(row => row.path)) : folder
     const members = projectMembers(project, repositories.map(({ path, url }, at) => ({ path, url: at === 0 ? take.repository.url : url })))
     const found = await finder.projectCheckout(nameOf(project), members.map(({ path, remote }) => ({ path, remote })))
     if ("refused" in found) throw new Error(localWords(`This device couldn't clone ${nameOf(project)}'s repositories: ${found.refused}`))
@@ -1134,7 +1134,7 @@ export class CloudReturns {
             const folder = carried.carry.folder
             const project = await this.#options.worktrees.returnWrite(plan.cloudThread, () => this.#makeTakeProject(plan, folder, repositories))
             await this.#dropTakeWorktree(plan)
-            const first = project.members[0]!
+            const first = project.members[0]
             take.project = project
             take.created = first.created
             take.here = first.path
@@ -1234,7 +1234,7 @@ export class CloudReturns {
     // A project of several, kept as a start in one keeps it: one row for the folder mirroring the project, and each
     // repository's worktree inside it.
     const members = await Promise.all(take.project.members.map(async (member) => ({ ...member, ...await read(member.path) })))
-    const first = members[0]!
+    const first = members[0]
     this.#options.take.attachWorktree({ path: take.project.folder, thread: plan.thread, repoRoot: take.project.root, project: take.project.root, branch: first.branch, base: first.base }, members.map(({ path, repoRoot, base }) => ({ path, repoRoot, base })))
   }
 

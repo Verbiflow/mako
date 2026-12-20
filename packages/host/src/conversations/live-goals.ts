@@ -439,12 +439,12 @@ function turnTokens(resident: Resident, request: LiveRequest): number {
 /** The settings the conversation's latest message went with, so the goal's messages keep its model. */
 function lastTuning(resident: Resident): LiveRequest["tuning"] {
   const { requests } = resident.snapshot
-  for (let index = requests.length - 1; index >= 0; index -= 1) if (requests[index]!.tuning) return requests[index]!.tuning
+  for (let index = requests.length - 1; index >= 0; index -= 1) if (requests[index].tuning) return requests[index].tuning
   return undefined
 }
 
 function lastIndex<T>(items: readonly T[], matches: (item: T) => boolean): number {
-  for (let index = items.length - 1; index >= 0; index -= 1) if (matches(items[index]!)) return index
+  for (let index = items.length - 1; index >= 0; index -= 1) if (matches(items[index])) return index
   return -1
 }
 

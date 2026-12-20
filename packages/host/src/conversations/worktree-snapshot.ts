@@ -193,7 +193,7 @@ async function changes(git: Git, root: string, base: string, head: string) {
   for (let offset = 0; offset < stdout.length;) {
     const end = stdout.indexOf(0, offset)
     if (end <= offset + 2 || stdout[offset + 1] !== 32) throw new Error(changed)
-    const flag = String.fromCharCode(stdout[offset]!)
+    const flag = String.fromCharCode(stdout[offset])
     if (flag !== "H") {
       if (flag !== "C" && flag !== "?") throw new Error(changed)
       const bytes = stdout.subarray(offset + 2, end)
@@ -212,7 +212,7 @@ async function selected(git: Git, root: string, args: string[], names: string[],
   const result = new Map<string, Entry>()
   for (let start = 0; start < names.length;) {
     let end = start, bytes = 0
-    while (end < names.length && bytes < 12_000) bytes += Buffer.byteLength(names[end++]!) + 3
+    while (end < names.length && bytes < 12_000) bytes += Buffer.byteLength(names[end++]) + 3
     const group = names.slice(start, end)
     const rows = entries(await read(git, root, ["--literal-pathspecs", ...args, "--", ...group]), staged)
     for (const [path, item] of rows) {
@@ -347,7 +347,7 @@ export async function captureSnapshot(git: Git, device: string, request: PeerWor
   const [, branch, , have, phase] = snapshotArgs.parse(request.args)
   const key = binding(device, request)
   const sparse = phase.startsWith("git:") ? phase.split(":") : undefined
-  const first = await capture(git, request, rows, branch, key, allowed, sparse ? parseInt(sparse[1]!, 16) : undefined)
+  const first = await capture(git, request, rows, branch, key, allowed, sparse ? parseInt(sparse[1], 16) : undefined)
   const json = JSON.stringify(first.manifest)
   if (Buffer.byteLength(json) > snapshotBytes) throw new Error(changed)
   const digest = sha(json)

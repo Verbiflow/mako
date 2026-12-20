@@ -900,7 +900,7 @@ export class LiveRecords {
         if (!entries) break
         const warm = warmFrom(entries, (entry) => this.weights.entry(entry) / 2)
         const end = table === "blocks" ? Math.min(warm, runningFrom(resident)) : warm
-        while (at < end && isPaged(entries[at]!)) at++
+        while (at < end && isPaged(entries[at])) at++
         if (at >= end) break
         const until = performance.now() + PAGE_SLICE_MS
         try {
@@ -1176,7 +1176,7 @@ function afterRestart(previous: LiveSnapshot, root: string, endsWithTurn: (provi
 function warmFrom(entries: readonly Entry[], chars: (entry: Entry) => number): number {
   let total = 0
   for (let index = entries.length - 1; index >= 0; index--) {
-    const entry = entries[index]!
+    const entry = entries[index]
     if (isPaged(entry)) return index + 1
     total += chars(entry)
     if (total > WARM_CHARS) return index + 1

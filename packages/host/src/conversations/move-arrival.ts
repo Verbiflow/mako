@@ -694,7 +694,7 @@ export async function applyArrivalCheckout(
         const bundle = await readCheckpoint(deps, link, carry, file)
         const contents = await openCarry(deps.git, bundle, carry, scratch)
         await checkCarry(deps, contents)
-        const first = contents.carry.repositories[0]!
+        const first = contents.carry.repositories[0]
         if (!input.restoring && first.checkpoint.sha256 !== checkpoint.sha256) throw new Error("The carry names another checkout than the move's.")
         if (deps.deviceCheckouts && (deps.here?.(first.path) !== input.folder || deps.here?.(contents.carry.folder) !== deps.deviceCheckouts.root))
           throw new Error("The carry doesn't match the prepared project.")
