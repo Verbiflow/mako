@@ -208,7 +208,7 @@ export function carriable(path: string, folder: string): MoveLeft["why"] | undef
 export type OutsideCandidate = { path: string; access: "read" | "write"; secret?: boolean }
 
 /** What a carry holds before it's sent: its manifest, and where its bundle is. */
-export type CapturedCarry = { ref: MoveCarryRef; file: string; carry: MoveCarry }
+type CapturedCarry = { ref: MoveCarryRef; file: string; carry: MoveCarry }
 
 /** A file outside the folder, read for the carry: its manifest entry and its bytes (a symlink's are its target). */
 type ReadOutside = { entry: MoveOutsideFile; bytes: Buffer }
@@ -440,7 +440,7 @@ export async function placeOutside(opened: OpenedCarry): Promise<{ placed: strin
  * beside, to be put in place); `unsent` when this side never sent that path, so the cloud has no word over it: its copy
  * waits beside, never put in place. A removal of a path this side never sent is no step at all.
  */
-export type OutsideReturn = { path: string; action: "place" | "remove" | "same" | "wait" | "unsent"; entry?: MoveOutsideFile }
+type OutsideReturn = { path: string; action: "place" | "remove" | "same" | "wait" | "unsent"; entry?: MoveOutsideFile }
 
 export async function planOutsideReturn(carry: MoveCarry, left: ReadonlyMap<string, string>): Promise<OutsideReturn[]> {
   const plan: OutsideReturn[] = []

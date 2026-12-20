@@ -6,7 +6,7 @@ import { inputsDigest, projectRoot, type PrepareStep, type Recipe } from "./thre
 import { CARRYING, linkedEntries, matchedEntries, removeBelowAgents, virtualEnvironments } from "./worktree-carry.js"
 
 /** One of a recipe's install steps that runs, with the digest of its inputs it records once it passes. */
-export interface DueInstall {
+interface DueInstall {
   step: PrepareStep
   command: string
   digest: string

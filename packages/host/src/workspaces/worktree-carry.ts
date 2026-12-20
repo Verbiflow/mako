@@ -61,7 +61,7 @@ export interface CheckoutSetup {
 }
 
 /** One install step's outputs, cloned from the main checkout for the inputs they were made from. */
-export interface CarriedOutputs {
+interface CarriedOutputs {
   command: string
   inputs: string[]
   digest: string
@@ -368,7 +368,7 @@ async function prepareClone(clone: string, from: string, entry: string, stale: r
  * Built at `at`, which is renamed to the entry afterwards. Returns how
  * many links it made.
  */
-export async function linkEntry(repoRoot: string, checkout: string, entry: string, at = join(checkout, entry)): Promise<number> {
+async function linkEntry(repoRoot: string, checkout: string, entry: string, at = join(checkout, entry)): Promise<number> {
   const from = join(repoRoot, entry)
   const to = at
   if (!(await lstat(from)).isDirectory()) {
@@ -416,7 +416,7 @@ async function linkedTo(checkout: string, entry: string): Promise<string | undef
 }
 
 /** Which entries `patterns` match in `checkout` link to the main checkout's. */
-export async function linkedPaths(git: Git, checkout: string, patterns: readonly string[]): Promise<string[]> {
+async function linkedPaths(git: Git, checkout: string, patterns: readonly string[]): Promise<string[]> {
   if (!patterns.length) return []
   const entries = await matchedEntries(git, checkout, patterns)
   return (await Promise.all(entries.map(async (entry) => ((await linkedTo(checkout, entry)) ? [entry] : [])))).flat()
@@ -469,7 +469,7 @@ export async function ownPackages(git: Git, checkout: string, steps: readonly Pr
  * in it here: each link to the main checkout's replaced by a clone of what
  * it reaches. Returns whether it was linked.
  */
-export async function ownLinked(checkout: string, entry: string, told?: Staged): Promise<boolean> {
+async function ownLinked(checkout: string, entry: string, told?: Staged): Promise<boolean> {
   const from = await linkedTo(checkout, entry)
   if (!from) return false
   const to = join(checkout, entry)
@@ -821,7 +821,7 @@ export function holdsCredentials(entry: string): boolean {
 const DEPENDENCY_FOLDERS = new Set(["node_modules", "bower_components", "jspm_packages", "vendor", "Pods", "Carthage", ".bundle", "elm-stuff", "deps"])
 
 /** What a checkout lacks that the main checkout has and Git ignores: the files it needs that no checkout gets from Git. */
-export interface MissingEntries {
+interface MissingEntries {
   credentials: string[]
   dependencies: string[]
 }

@@ -41,7 +41,7 @@ export const ELSEWHERE_CALLS: ReadonlySet<string> = new Set([
 ])
 
 /** A folder's app, run where the folder is: each names the folder as its first argument. */
-export const ELSEWHERE_APP_CALLS: ReadonlySet<string> = new Set([
+const ELSEWHERE_APP_CALLS: ReadonlySet<string> = new Set([
   "mako:thread-app",
   "mako:thread-app-start",
   "mako:thread-app-stop",

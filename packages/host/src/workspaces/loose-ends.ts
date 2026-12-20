@@ -27,7 +27,7 @@ import { readPullWaits, type LooseEndsGitHub, type PullWaitsReading } from "./lo
  * its Thread. `key` of the whole is a hash of the items' keys, so the same findings never run twice.
  */
 
-export type LooseEndKind = "unsaved-work" | "fin-stopped" | "unanswered" | "turn-failed" | "pull-request" | "pull-comments" | "pull-changes" | "pull-conflict" | "merged-worktree"
+type LooseEndKind = "unsaved-work" | "fin-stopped" | "unanswered" | "turn-failed" | "pull-request" | "pull-comments" | "pull-changes" | "pull-conflict" | "merged-worktree"
 
 export interface LooseEnd {
   /** Stable across reads, short enough for a run's memory to list: `<kind>:<thread>[:<detail>]`. */
@@ -307,7 +307,7 @@ export async function readLooseEnds(input: LooseEndsInput): Promise<LooseEndsRea
 }
 
 /** An item as the gate prints it: what a run reads, and a worktree or pull request where its button needs one. */
-export interface PrintedLooseEnd {
+interface PrintedLooseEnd {
   key: string
   kind: LooseEndKind
   title?: string

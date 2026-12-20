@@ -24,11 +24,11 @@ import { ghAnswer, type GitHubAnswer } from "../git/index.js"
 /** Requests a day that count against the login's limit: REST answers other than 304, and GraphQL queries. */
 export const READS_A_DAY = 60
 /** Pull requests read in one run; the rest are answered from what was kept, least recently read first next time. */
-export const PULLS_A_RUN = 30
+const PULLS_A_RUN = 30
 /** Pull requests in the one GraphQL query a run makes. */
-export const GRAPHQL_PULLS = 10
+const GRAPHQL_PULLS = 10
 /** Below this much of the login's REST room, this run reads no more: the person's own work needs it. */
-export const REST_FLOOR = 500
+const REST_FLOOR = 500
 /** Below this much of the login's GraphQL room, whose pull request list already spends most of it, no query is sent. */
 export const GRAPHQL_FLOOR = 1500
 /** How long a refused read keeps every read away, doubling with each refusal in a row, up to a day. */
@@ -45,7 +45,7 @@ const MERGEABLE_WAIT_MS = 2_000
 const KEPT_MS = 30 * 24 * 3_600_000
 
 /** A GraphQL variable: its text, sent typed as an integer when `int`. */
-export interface GraphVariable {
+interface GraphVariable {
   name: string
   text: string
   int?: true
@@ -59,18 +59,18 @@ export interface LooseEndsGitHub {
 }
 
 /** One GraphQL query and its variables. */
-export interface GraphQuery {
+interface GraphQuery {
   query: string
   variables: GraphVariable[]
 }
 
 /** A pull request one of this device's Threads opened, as the worktree summaries last held it. */
-export interface PullCandidate {
+interface PullCandidate {
   url: string
   number: number
 }
 
-export type PullWaitKind = "pull-comments" | "pull-changes" | "pull-conflict"
+type PullWaitKind = "pull-comments" | "pull-changes" | "pull-conflict"
 
 /** Something on a pull request waiting on the person's side. */
 export interface PullWait {
@@ -143,7 +143,7 @@ const GraphRepository = z.lazy(() => z.object({ pullRequest: GraphPullSchema }).
 const GraphAnswer = z.lazy(() => z.object({ data: z.record(z.string(), z.unknown()).nullable().optional(), errors: z.array(z.unknown()).optional() }))
 
 /** `host`, `owner/name` and number from a pull request's address. */
-export function pullAddress(url: string): { host: string; repository: string; number: number } | undefined {
+function pullAddress(url: string): { host: string; repository: string; number: number } | undefined {
   const match = /^https:\/\/([^/]+)\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(url)
   return match ? { host: match[1]!, repository: match[2]!, number: Number(match[3]) } : undefined
 }
@@ -187,7 +187,7 @@ const REVIEWS_SELECTION = `reviewThreads(first:100) { nodes { isResolved isOutda
  latestOpinionatedReviews(first:30) { nodes { databaseId state author { login } submittedAt commit { oid } } }`
 
 /** One query for several pull requests' review threads and reviews, and who the login is. */
-export function reviewsQuery(pulls: ReadonlyArray<{ repository: string; number: number }>): GraphQuery {
+function reviewsQuery(pulls: ReadonlyArray<{ repository: string; number: number }>): GraphQuery {
   const variables: GraphVariable[] = []
   const declared: string[] = []
   const selected = pulls.map((pull, at) => {

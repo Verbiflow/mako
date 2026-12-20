@@ -586,7 +586,7 @@ export interface WorkspaceMovers {
   diffComments: DiffComments
 }
 
-export interface WorkspaceMoversDeps {
+interface WorkspaceMoversDeps {
   /** A pull request body an agent wrote, as it goes to GitHub (`CommitAttribution.credit`). */
   pullRequestCredit?(body: string): string
   /** A pull request a Thread here opened or pushed to (`pull_request_open`), as the account's set of the person's hears of it. */
@@ -809,7 +809,7 @@ function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs
   ]
 }
 
-export interface WorkspaceMethodsDeps {
+interface WorkspaceMethodsDeps {
   workspaces: Workspaces
   movers: WorkspaceMovers
   live: WorkspaceConversations

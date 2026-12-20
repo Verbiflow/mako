@@ -185,9 +185,9 @@ type Run = z.infer<typeof RunSchema>
 
 /** A ready command's failed try: its exit code (null when it was killed or couldn't start) and the end of what it printed. */
 const ReadyFailureSchema = z.lazy(() => z.object({ code: z.number().nullable(), output: z.string() }).strict())
-export type ReadyFailure = z.infer<typeof ReadyFailureSchema>
+type ReadyFailure = z.infer<typeof ReadyFailureSchema>
 
-export type RunState =
+type RunState =
   | { kind: "stopped" }
   | { kind: "starting" }
   | { kind: "running" }
@@ -227,7 +227,7 @@ export interface RunSpec {
   background?: true
 }
 
-export interface PortOwner {
+interface PortOwner {
   pid: number
   command: string
   app?: AppKey
@@ -247,7 +247,7 @@ export interface AppOverview {
 }
 
 /** An app with anything running, for room and idle decisions. */
-export interface ActiveApp {
+interface ActiveApp {
   app: AppKey
   usedAt: number
   memoryBytes: number
@@ -269,7 +269,7 @@ export interface Leftover {
  * as Activity Monitor counts it, else resident memory, and what its
  * containers hold in the container runtime.
  */
-export interface AppMemory {
+interface AppMemory {
   bytes: number
   /** What its containers hold, counted in `bytes`: those Compose ran in its checkout or that mount a folder of it. */
   containerBytes?: number
@@ -288,7 +288,7 @@ export interface MemoryLook {
 }
 
 /** How much a copy of a project's app takes at its peak, from its earlier runs. */
-export type MemoryEstimate =
+type MemoryEstimate =
   | { kind: "learning"; runs: number }
   /** Its runs start containers whose memory couldn't be read. */
   | { kind: "containers" }
@@ -342,7 +342,7 @@ const PreparedSchema = z.lazy(() => z.object({
 }).strict())
 export type Prepared = z.infer<typeof PreparedSchema>
 
-export interface ThreadProcessDependencies {
+interface ThreadProcessDependencies {
   /** One folder per app for its runs' records and logs, and `checkouts/` for what each checkout's install did. */
   root: string
   listening(port: number): Promise<boolean>

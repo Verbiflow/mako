@@ -142,7 +142,7 @@ export interface WorktreeWanted {
 /** A repository's recent pull requests, newest first; null when GitHub can't answer. */
 type PullsOf = (repoRoot: string, liveHeads?: readonly string[], liveBranches?: ReadonlyMap<string, string>) => Promise<WorktreeBranchPull[] | null>
 
-export interface PreparedWorktree {
+interface PreparedWorktree {
   /** Where the conversation runs: the worktree, or the same subfolder in it the Thread was started from. */
   cwd: string
   path: string
@@ -416,7 +416,7 @@ class SharedPasses<T> {
  * project's spares are topped up behind it (`WorktreeSpares`).
  */
 /** A Worktree Thread's running app ends with its worktree: its processes stop before the folder goes, and its data after. */
-export interface ThreadEnvironmentEnd {
+interface ThreadEnvironmentEnd {
   stop(thread: ThreadId): Promise<void>
   /** Runs the recipe's cleanup in the worktree, while it's still there under its own name. */
   cleanup?(thread: ThreadId, path: string): Promise<void>
@@ -424,7 +424,7 @@ export interface ThreadEnvironmentEnd {
 }
 
 /** What the host knows of who is looking at a worktree and of who hears its files, for when its summary is read. */
-export interface WorktreeLooking {
+interface WorktreeLooking {
   /** Whether a window shows the worktree's row or its Thread now. */
   shown?(path: string): boolean
   /** Whether a tree watch that is delivering covers the worktree, so a file changed there reaches `filesHeard`. */

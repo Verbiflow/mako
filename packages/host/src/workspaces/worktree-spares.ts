@@ -69,7 +69,7 @@ const SpareSchema = z.lazy(() => z.object({
 export type Spare = z.infer<typeof SpareSchema>
 
 /** The commit a start wants a repository's worktree at. */
-export interface SpareTarget { repoRoot: string; base: string }
+interface SpareTarget { repoRoot: string; base: string }
 
 /** The spare's worktrees as they are at `path`: the one of its repository, or one per repository of its project folder. */
 function worktreesOf(spare: Pick<Spare, "repoRoot" | "path" | "base" | "members">, path = spare.path): Array<SpareTarget & { path: string }> {

@@ -29,7 +29,7 @@ export async function fetchQuietly(git: Git, repoRoot: string, args: string[]): 
 }
 
 /** Each repository's start point as last read, with what it was read at; a host hands in the one it keeps between starts. */
-export interface HeldPoints {
+interface HeldPoints {
   get(repoRoot: string): HeldPoint | undefined
   set(repoRoot: string, point: HeldPoint): void
 }

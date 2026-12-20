@@ -50,8 +50,8 @@ export type MoveLedger = Pick<Attribution, "settled" | "track" | "head" | "mako"
 /** How long a move, or its card, waits on sessions' records naming lines nobody is sure of. */
 const READ_BACK_MS = 3_000
 
-export const BACKUP_REFS = "refs/mako/moves/"
-export const BACKUP_KEPT_MS = 14 * 86_400_000
+const BACKUP_REFS = "refs/mako/moves/"
+const BACKUP_KEPT_MS = 14 * 86_400_000
 /** Paths listed per kind in an outcome; the counts are whole. */
 const LISTED = 100
 const IDENTITY = { GIT_AUTHOR_NAME: "Mako", GIT_AUTHOR_EMAIL: "mako@localhost", GIT_COMMITTER_NAME: "Mako", GIT_COMMITTER_EMAIL: "mako@localhost" }
@@ -90,7 +90,7 @@ const IndexChangeSchema = z.lazy(() => z.object({
   /** It was staged in part and some of it stayed, so it is now unstaged. */
   unstaged: z.literal(true).optional(),
 }))
-export type IndexChange = z.infer<typeof IndexChangeSchema>
+type IndexChange = z.infer<typeof IndexChangeSchema>
 
 const RepositoryPlanSchema = z.lazy(() => z.object({
   repoRoot: z.string(),
@@ -105,7 +105,7 @@ const RepositoryPlanSchema = z.lazy(() => z.object({
   /** The same move with the uncertain and unattributed lines brought: what "Bring these" changes afterwards. */
   bring: z.array(MovePathSchema),
 }))
-export type RepositoryPlan = z.infer<typeof RepositoryPlanSchema>
+type RepositoryPlan = z.infer<typeof RepositoryPlanSchema>
 
 const MoveShareSchema = z.lazy(() => z.object({ files: z.number().int().nonnegative(), lines: z.number().int().nonnegative(), paths: z.array(z.string()) }))
 export const MoveOutcomeSchema = z.object({
@@ -145,7 +145,7 @@ export interface AdjustHooks {
   stepped?(step: string): void
 }
 
-export interface MoveInput {
+interface MoveInput {
   git: Git
   /** Absent when the journal isn't open: then nothing is attributed, and only "Bring these" moves anything. */
   ledger: MoveLedger | undefined
@@ -616,7 +616,7 @@ function shareOf(project: string, shares: readonly Share[]): MoveShare {
 }
 
 /** How a checkout's changes divide, as the move card and `worktree_status` say it. */
-export function moveShares(project: string, shares: readonly CheckoutShares[], whole: readonly { root: string; path: string; to: "thread" | "checkout" }[] = []): MoveShares {
+function moveShares(project: string, shares: readonly CheckoutShares[], whole: readonly { root: string; path: string; to: "thread" | "checkout" }[] = []): MoveShares {
   const of = (kind: ChangeClass | "likely") => shareOf(project, shares.map((share) => share[kind]))
   return {
     thread: of("thread"),
@@ -794,7 +794,7 @@ export interface InPlaceFile {
   after: Buffer | null
 }
 
-export interface InPlaceInput {
+interface InPlaceInput {
   git: Git
   ledger: Pick<MoveLedger, "mako"> | undefined
   /** A UUID: the plan's name and the backup's (`refs/mako/moves/<id>`). */

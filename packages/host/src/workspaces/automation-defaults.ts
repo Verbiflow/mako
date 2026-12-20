@@ -22,7 +22,7 @@ export interface ShippedDefault {
   intro: string
 }
 
-export interface ShippedInput {
+interface ShippedInput {
   /** This install's own random words (`user.json`), so two installs' runs don't all start the same minute. */
   salt: string
   /** The person's IANA timezone. */

@@ -16,7 +16,7 @@ import type { RetiredWorktree, SavedWorktree } from "../contracts/thread-worktre
 export type ColdAccountReader = ColdAccount & { read(sha256: string, file: string): Promise<void> }
 
 /** Past this, the local store takes no more checkpoints and checkouts stay where they are. */
-export const LOCAL_CHECKPOINTS_MAX_BYTES = 20 * 1024 ** 3
+const LOCAL_CHECKPOINTS_MAX_BYTES = 20 * 1024 ** 3
 /** A checkpoint no retired worktree names any more (it came back, or its Thread went) is kept this long, then deleted. */
 const UNNAMED_KEPT_MS = 7 * 86_400_000
 
@@ -25,7 +25,7 @@ const AboutSchema = z.lazy(() => z.object({
   at: z.number(),
   leftOut: z.object({ entries: z.array(z.object({ path: z.string(), why: z.enum(REBUILDABLE) })), count: z.number().int().nonnegative() }).optional(),
 }))
-export type HeldCheckpoint = z.infer<typeof AboutSchema>
+type HeldCheckpoint = z.infer<typeof AboutSchema>
 
 const SHA = /^[0-9a-f]{64}$/
 

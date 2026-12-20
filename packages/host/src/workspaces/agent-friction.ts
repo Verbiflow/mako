@@ -16,9 +16,9 @@ import { readToolRefusals, tallyToolRefusals, type RefusalTallies } from "../bas
  */
 
 /** A steer this soon into the turn it joins is the person stopping a wrong start. */
-export const STEER_WITHIN_MS = 3 * 60_000
+const STEER_WITHIN_MS = 3 * 60_000
 /** Below both of these in the window, the week's friction isn't worth a model's look. */
-export const FRICTION_REFUSALS = 5
+const FRICTION_REFUSALS = 5
 export const FRICTION_CORRECTIONS = 3
 const CORRECTION_WORDS = /^\s*(?:no\b|nope\b|don'?t\b|do not\b|i said\b|again\b|wrong\b|that'?s (?:wrong|not)\b|not what i)/i
 

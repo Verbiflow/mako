@@ -11,7 +11,7 @@ import { memoryCandidates } from "../contracts/memory-recall.js"
  * another (`memoryCandidates`). Free and deterministic: a week with no such group costs no model call. The run's agent
  * decides each group, and proposes a merge for the person to approve; nothing here changes a lesson.
  */
-export interface MemoryTidyGroup {
+interface MemoryTidyGroup {
   scope: MemoryScope
   /** The folder a folder scope's lessons are kept for: the merge's `folder`. */
   folder?: string

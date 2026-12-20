@@ -109,7 +109,7 @@ export function expandPath(text: string, home: string, base?: string): string {
 }
 
 /** The folder a typed path lists, the start its names must have, and the path itself, resolved. */
-export interface BrowseTarget {
+interface BrowseTarget {
   folder: string
   prefix: string
   path: string

@@ -367,7 +367,7 @@ export interface DaemonRestarts {
 }
 
 /** A mark's time, parcel's nanoseconds of wall-clock time, in milliseconds. */
-export function markMs(mark: HistoryMark): number {
+function markMs(mark: HistoryMark): number {
   return Number(BigInt(mark.at) / 1_000_000n)
 }
 

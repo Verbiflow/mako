@@ -48,9 +48,9 @@ interface ProjectEntry {
 }
 /** One automation this Mac registered with the cloud account, under the project's stable key and its fingerprint then. */
 const CloudRegistrationSchema = z.lazy(() => z.object({ project: z.string(), id: z.string(), key: z.string(), fingerprint: z.string() }))
-export type CloudRegistration = z.infer<typeof CloudRegistrationSchema>
+type CloudRegistration = z.infer<typeof CloudRegistrationSchema>
 /** What `readState` kept of a file, and what it passed over. */
-export interface StateReading {
+interface StateReading {
   state: State
   dropped: string[]
 }
@@ -73,7 +73,7 @@ const CursorSchema = z.number().int().nonnegative()
 const NumberSchema = z.number()
 
 /** A run's words clamped to the room its schema gives them: a gate's stderr or a Thread's reply can be any length. */
-export function clampRun(run: AutomationRun): AutomationRun {
+function clampRun(run: AutomationRun): AutomationRun {
   return {
     ...run,
     ...(run.why !== undefined && { why: run.why.slice(0, 2000) }),

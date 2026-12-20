@@ -306,7 +306,7 @@ export class AppDataRetention {
 }
 
 /** What a pass removed by itself, and what a fresh look kept. */
-export interface AppDataPass {
+interface AppDataPass {
   removed: number
   freedBytes: number
   kept: number
