@@ -61,8 +61,7 @@ target volumes separate. `--image=` names the matching build image. The existing
 Linux development image contains build tools, Chromium and test desktops; its
 size is not the size of the shipped native executable. Final +mako.17 executable
 file sizes are 32,006,448 bytes (Mac ARM64), 47,732,752 bytes (Linux ARM64), and
-51,052,608 bytes (Linux x64). Source and executable hashes are retained in the
-[acceptance artifacts](audits/2026-09-23/local-control-focus15/packages17.json).
+51,052,608 bytes (Linux x64).
 The native Linux packages include the helper and license; these figures are
 executable bytes, not full desktop-app or container-image sizes.
 
@@ -92,9 +91,7 @@ desktop host has been updated. Physical IME/concurrent typing, general proactive
 Mac focus interception, remaining gesture routes and broader compositors remain
 separate acceptance requirements.
 
-The +mako.14 continuation records target-specific binary hashes and sizes in
-[audit provenance](audits/2026-09-23/local-control-focus14/packages.json).
-It adds no runtime package dependency for output geometry or image transforms.
+The +mako.14 continuation adds no runtime package dependency for output geometry or image transforms.
 
 +mako.17 adds no runtime dependency for focus recovery or drag pacing. Compared
 with +mako.14, the Mac executable is 72,640 bytes smaller; Linux ARM64 grows by

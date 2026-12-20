@@ -91,7 +91,7 @@ The launcher must:
 5. Leave result files for the runner to collect, then remove the sandbox. Limit
    artifact duration, dimensions and storage; do not stream unrequested images.
 
-Eleven standalone lifecycle scenarios passed on ARM64 and native Intel x64, including browser/native-only startup, concurrent isolated jobs, EOF/SIGTERM/deadline cleanup, backend and supervisor crashes, cancellation during held input, recording finalization and stale-handle refusal. See the [exact tested package evidence](audits/2026-09-23/local-control-standalone20/README.md); these runs preceded the capture21 changes. The contributor workflow reruns the same launcher acceptance. This is a locally prepared release, not a published package.
+Eleven standalone lifecycle scenarios passed on ARM64 and native Intel x64, including browser/native-only startup, concurrent isolated jobs, EOF/SIGTERM/deadline cleanup, backend and supervisor crashes, cancellation during held input, recording finalization and stale-handle refusal. The contributor workflow reruns the same launcher acceptance. This is a locally prepared release, not a published package.
 
 ## Build and run the standalone package
 
@@ -177,4 +177,3 @@ and `release/cloud-runtime21-paced-x64` pass all eleven lifecycle scenarios, inc
 whole-process-group cleanup. Both use +mako.17; browser recording defaults to 60 fps.
 The packages contain 67 allowlisted files: 48,325,239 bytes on ARM64 and 51,645,064
 bytes on x64, before npm runtime dependencies and the container's system packages.
-See [capture and lifecycle evidence](audits/2026-09-23/local-control-capture21/README.md).

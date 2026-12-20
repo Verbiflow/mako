@@ -187,7 +187,6 @@ CLI processes: exact Unicode, independently counted Save, full/resized PNG and
 JPEG files, refused unsupported pointer/60 fps operations, four concurrent scripts,
 playable native video and process cleanup. ARM64 passed; the x64 workflow now
 includes both browser and native CLI jobs but has not been run for this build.
-See [native media and interruption evidence](audits/2026-09-23/local-control-cli-media.md).
 
 Installation, fresh-agent usability on the installed host, latest native x64 CLI
 acceptance, sustained workloads and viewer latency remain release gates. `watch --jsonl` and human takeover are deferred. Neither is required
