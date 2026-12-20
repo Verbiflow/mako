@@ -80,7 +80,55 @@ Token to pixel: of the 17–21 ms, about 5 ms is the path from the model's strea
 Electron main to the renderer; about 2 ms is the renderer's own work (the message, the store, a React render); the
 rest is waiting for the next display refresh (up to 8.3 ms at 120 Hz) and the GPU process presenting the frame.
 
-While an answer streams steadily, a word on screen is about 120 ms old at the median, in both builds (111 ms before,
-119 ms after: the 48 ms paint adds about 8). About 95 ms of that is already gone before the window hears the word:
-the host receives words one at a time, but a fixed ~95 ms after the stub wrote them, while a word after a pause
-reaches the renderer in 5 ms. That lag is upstream of the desk and wasn't traced further here.
+This page first said a word streamed steadily was about 120 ms old on screen, 95 ms of it before the window heard
+it. That was the clocks, not the desk: the stub and the page each stamped words with `performance.timeOrigin +
+performance.now()`, and each process's origin drifts from the wall clock on its own. Stamped with `Date.now()` in
+both, the window hears a word 3 ms after the stub writes it, and the newest word on screen is 17 ms old at the
+median (the second round, below).
+
+## Second round: the transcript's own frames
+
+The same method, on main after the first round and on two more changes to `conversation-timeline.tsx`, swapped run by
+run, 3 runs each. The Mac was less loaded than in the first round (load average 9 to 17), so these numbers compare
+with each other, not with the first table. Each run also stamped every word in the stub and on the page with
+`Date.now()` to read how old the newest word on screen is while an answer streams.
+
+| | Main | After |
+| --- | --- | --- |
+| CPU, one answer at 50 words/s | 22.1% (20.7–22.4) | 21.0% (20.6–22.2) |
+| of which the renderer | 12.5% | 11.7% |
+| CPU, 1 agent | 19.5% (19.4–23.0) | 21.2% (21.0–24.1) |
+| CPU, 4 agents | 30.8% (28.5–38.0) | 30.1% (29.7–34.7) |
+| Token to pixel, p50 | 15.5 ms (15.0–17.3) | 16.2 ms (13.1–16.7) |
+| Newest word on screen, age p50 / p95 | 14 / 35 ms | 15 / 33 ms |
+| A word's wait until it's on screen, p50 | 29 ms | 29 ms |
+| The window hearing a word, p50 | 1 ms | 1 ms |
+
+The 1- and 4-agent runs show the window on a short Thread, where the transcript does little, and their ranges overlap.
+
+1. **The scroll end asked for the reading report each paint.** Following the end, the transcript scrolls each paint,
+   and each scroll ends. The scroll was paced to a report a second, but its `scrollend` asked for one at once: a
+   frame that read every mounted turn's box, about 10 a second. It is paced like the scroll now: 47 frame requests
+   from it in 5 s of streaming before, none after.
+2. **The followed end, half a pixel past itself.** On a 2× display the scroll offset stops on half a pixel, and
+   `scrollHeight` is rounded. With room at the end of a fractional height, the end being followed read as past its
+   end, so Safari's shrink fix stopped the scroll, set it back and started it again in a frame of its own, about 13
+   times a second. Within a pixel of the end is the end now.
+
+`test-follow-ui.mjs` holds both: 30 paints of a growing answer under a followed end ask for at most 3 reports and never
+stop the scroll (37 reports and 28 stops before).
+
+The word lag: there is none to cut. The window hears a word about 1 ms after the stub writes it (the resolution of
+`Date.now()`). A word then waits for the next paint, at most 48 ms: 29 ms at the median.
+
+### What is left
+
+- **The working mark and the rail's spinner**, about 6 points. While an agent works, their transform animations keep
+  the renderer's compositor drawing at every refresh (601 draws in 5 s at 120 Hz). With every animation on the page
+  paused for the run, one answer streaming cost 16.7–17.6% (renderer about 10%, GPU process 3.5%) against 21% with
+  them running.
+- **Main frames that draw nothing.** With every animation paused the GPU process presents about 22 frames a second,
+  one per paint, but the renderer still begins about 38 main frames: the follow scroll's `scroll` and `scrollend`
+  events, the hover events Chromium sends when content moves under a resting pointer, and the row check.
+- **Each text said ahead.** About 60 a second reach the renderer, and each is a projection, a store notification and
+  every subscriber's selector, about 1% of a core. Painting is held to 48 ms either way.
