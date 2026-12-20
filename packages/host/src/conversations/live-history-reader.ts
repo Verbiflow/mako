@@ -204,6 +204,12 @@ export class LiveHistoryReader {
   private readonly gone = new Map<string, LostView>()
   /** The sum of the views' `bytes`. */
   private viewBytes = 0
+  /**
+   * Over this, a new view weighs every view (`pruneSoon`). It's `VIEW_BYTES`, unless views no weighing lets go (the one
+   * read last, each held conversation's newest) were over it at the last weighing: then a little past what they were,
+   * so each capture doesn't weigh them all again only to keep them.
+   */
+  private pruneAbove = VIEW_BYTES
   /** A weighing of the views a capture asked for, still to run (`pruneSoon`). */
   private pruneDue?: ReturnType<typeof setImmediate>
   /** The next weighing of every view, `PRUNE_MS` after the last (`pruneLater`). */
@@ -610,14 +616,14 @@ export class LiveHistoryReader {
     for (const [token, other] of same.slice(VIEWS_PER_CONVERSATION)) this.letGo(token, other, "replaced")
     const held = this.held?.(view.id)
     for (const [, other] of same.slice(0, VIEWS_PER_CONVERSATION)) this.weigh(other, held)
-    if (this.viewBytes > VIEW_BYTES) this.pruneSoon()
+    if (this.viewBytes > this.pruneAbove) this.pruneSoon()
     this.pruneLater()
   }
 
   /** A view grew (a native page prepended): weigh it again. */
   private reweigh(view: View): void {
     this.weigh(view, this.held?.(view.id))
-    if (this.viewBytes > VIEW_BYTES) this.pruneSoon()
+    if (this.viewBytes > this.pruneAbove) this.pruneSoon()
   }
 
   private weigh(view: View, held: LiveSnapshot | undefined): void {
@@ -677,6 +683,7 @@ export class LiveHistoryReader {
       }
     }
     this.viewBytes = bytes
+    this.pruneAbove = bytes > VIEW_BYTES ? bytes + VIEW_BYTES / 8 : VIEW_BYTES
     this.pruneLater()
   }
 
