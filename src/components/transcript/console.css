@@ -475,28 +475,52 @@
   content: none;
 }
 
-/* A diff on the text's grid: its numbers and sign a cell each, a long line wrapping inside the measure, never past. */
+/*
+ * A diff as an editor shows one: one column of line numbers (the old line's for a removed line, the new one's for the
+ * rest), a sign, and the code in its file's colours (`useDiffTokens`) on the text's grid. A line never wraps: the diff
+ * scrolls sideways inside itself, its rows' tints running the full scrolled width. What changed is a thin bar at the
+ * left edge and a faint tint, so the code's own colours still read.
+ */
 [data-chat-style="console"] [data-diff] {
-  overflow-x: hidden;
+  overflow-x: auto;
   line-height: var(--cn-lh);
 }
 [data-chat-style="console"] [data-diff-line] {
+  width: max-content;
+  min-width: 100%;
   gap: 1ch;
   padding: 0 1ch 0 0;
+  color: var(--cn-ink);
+}
+[data-chat-style="console"] [data-diff-line="context"] {
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-diff-line="add"] {
+  box-shadow: inset 2px 0 var(--added);
+}
+[data-chat-style="console"] [data-diff-line="remove"] {
+  box-shadow: inset 2px 0 var(--removed);
 }
 [data-chat-style="console"] [data-diff-line] > span:not([data-diff-text]) {
   width: 4ch;
   font-size: inherit;
   line-height: inherit;
 }
+[data-chat-style="console"] [data-diff-line]:not([data-diff-line="remove"]) > span:nth-child(1),
+[data-chat-style="console"] [data-diff-line="remove"] > span:nth-child(2) {
+  display: none;
+}
 [data-chat-style="console"] [data-diff-line] > span:nth-child(3) {
   width: 1ch;
 }
+[data-chat-style="console"] [data-diff-line="add"] > span:nth-child(3) {
+  color: var(--added);
+}
+[data-chat-style="console"] [data-diff-line="remove"] > span:nth-child(3) {
+  color: var(--removed);
+}
 [data-chat-style="console"] [data-diff-text] {
-  flex: 1 1 auto;
-  min-width: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: pre;
 }
 /* The row already names the file, and opens it. */
 [data-chat-style="console"] [data-diff-path] {
