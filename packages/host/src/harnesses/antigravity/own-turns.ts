@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { openReadOnly } from "@mako/sessions/read-only-sqlite"
-import { AGY_CANCELED, AGY_STEP, agyExecutionId, agyOwnMessage, agyStepError, agyStoredCalls, type ProviderTurnCause } from "@mako/sessions"
+import { AGY_CANCELED, AGY_STEP, agyExecutionId, agyOwnMessage, agyStepError, agyStepFailedWith, agyStoredCalls, type ProviderTurnCause } from "@mako/sessions"
 import type { TokenCounts } from "../../contracts/providers-acp.js"
 import type { AcpProviderTurnObserver, AcpStoredTurnEnd, AcpStoredTurns } from "../acp-source.js"
 import { agyStepFailure } from "./store-steps.js"
@@ -154,12 +154,13 @@ class AgyOwnTurns implements AcpStoredTurns {
       for (const field of SPENT) spent[field] = (spent[field] ?? 0) + (tokens[field] ?? 0)
     }
     const last = own.at(-1)
-    const payload = last?.step_type === AGY_STEP.errorMessage
+    const payload = last?.step_type === AGY_STEP.errorMessage || last?.step_type === AGY_STEP.plannerResponse
       ? this.read((database) => Payload.parse(database.prepare("SELECT step_payload FROM steps WHERE idx = ?").get(last.idx)).step_payload) ?? null
       : undefined
-    // A cancel (Stop) ends the run on a failed attempt of its model request, `context canceled by user`.
-    const interrupted = payload !== undefined && agyStepError(payload)?.includes(AGY_CANCELED) === true
-    const failure = payload !== undefined && !interrupted ? agyStepFailure(payload) : undefined
+    // A cancel (Stop) ends the run on a failed attempt of its model request, `context canceled by user`: an error step
+    // after the reply, or from agy 1.5.32 the reply itself, failed with those words.
+    const interrupted = payload !== undefined && [agyStepError(payload), agyStepFailedWith(payload)].some((words) => words?.includes(AGY_CANCELED))
+    const failure = payload !== undefined && last?.step_type === AGY_STEP.errorMessage && !interrupted ? agyStepFailure(payload) : undefined
     return { interrupted, ...failure && { failure }, spent: SPENT.some((field) => spent[field]) ? [spent] : [] }
   }
 

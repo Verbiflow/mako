@@ -5,9 +5,10 @@
 //             own, worded from the trigger with its prompt to open, its call and answer inside it, ended when the store
 //             says so, its spend counted; saved history draws the same turn
 //   stopped   Stop while such a run streams ends it, interrupted
-//   restart   agy SIGKILLed while a daemon command ran, then the session loaded again, as the next message does: the run
-//             agy starts after the load is a turn of its own, worded from its notice; the one it ran inside the load
-//             is history, which saved history draws as a turn of its own too
+//   restart   agy SIGKILLed while a daemon command ran, then the session loaded again, as the next message does. Up to
+//             agy 1.5.30 the run agy starts after the load is a turn of its own, worded from its notice; the one it ran
+//             inside the load is history, which saved history draws as a turn of its own too. agy 1.5.32 starts nothing:
+//             it tells its model in the next message's run, which stays the person's turn, live and saved
 //
 //   MAKO_AGY=/path/to/agy npx tsx scripts/prove-antigravity-own-turns-live.ts [schedule] [stopped] [restart]
 //
@@ -191,37 +192,61 @@ async function restarted(): Promise<string> {
     { call: { id: "c2", name: "run_command", arguments: { CommandLine: "echo restarted", WaitMsBeforeAsync: 3000, toolSummary: "Restart the wait" } } },
     { text: "Restarted what was stopped." },
   ], async (run) => {
-    await run.start()
-    await run.prompt("Start the long wait in the background.")
-    const nativeId = run.session()?.nativeId
-    assert.ok(nativeId)
-    // agy dies as a crash or a kill takes it: Mako sees its process exit.
-    const pids = execFileSync("pgrep", ["-P", String(process.pid)], { encoding: "utf8" }).split("\n").filter(Boolean)
-    const agyPid = pids.find((pid) => execFileSync("ps", ["-o", "args=", "-p", pid], { encoding: "utf8" }).includes(" acp "))
-    assert.ok(agyPid, "agy runs under this process")
-    process.kill(Number(agyPid), "SIGKILL")
-    await run.until("Mako saw agy exit", () => run.session()?.connection === "disconnected", 10_000)
-    await run.acp.close(run.id)
-    const from = run.events.length
-    await run.start(nativeId)
-    const own = await run.ownTurn(from, 20_000)
-    const opened = run.events.findIndex(({ event }, index) => index >= from && event.type === "live-session" && event.session.status === "ready")
-    console.log(`  restart: ${JSON.stringify(own.opener).slice(0, 300)} drew "${words(own.drawn)}", ended ${own.end.status}/${own.end.lastStop} after ${own.took} ms; counted ${counted(own.before)} → ${counted(own.end)}`)
-    assert.ok(opened >= 0 && opened < run.events.indexOf(run.events.find(({ event }, index) => index >= from && event.type === "live-update" && event.update.kind === "provider-turn")!), "after the session opened")
-    assert.equal(own.opener.cause?.kind, "command", "its background command was stopped")
-    assert.equal(own.opener.cause?.kind === "command" && own.opener.cause.outcome, "stopped")
-    assert.match(own.opener.reason, /background tasks have been stopped due to server restart/)
-    assert.match(own.opener.body ?? "", /Please resume your work/)
-    assert.match(words(own.drawn), /\S/, "its answer is its own turn's")
-    assert.equal(own.end.status, "ready")
-    assert.equal(own.end.lastStop, "completed")
-    assert.ok(counted(own.end) - counted(own.before) >= ONE_CALL, "its spend is counted")
-    const saved = savedLines(await run.saved())
-    const turns = saved.filter((line) => line.startsWith("turn: "))
-    assert.equal(turns.length, 2, `saved history draws agy's two runs after the restart as turns of its own: ${saved.join(" | ")}`)
-    // The daemon agy's death left running is the command-groups work's to end; this one is the proof's.
-    try { execFileSync("pkill", ["-xf", daemon]) } catch { /* Ended already. */ }
-    return `restart: "${own.opener.reason}" opened after the load, drew "${words(own.drawn)}", ended ${own.end.lastStop} ${own.took} ms on; saved: ${saved.join(" | ")}`
+    // The daemon agy's death leaves running is the command-groups work's to end; this one is the proof's, however the
+    // proof ends: left running, it holds the scratch home, and removing that fails over it, hiding the proof's error.
+    try {
+      await run.start()
+      await run.prompt("Start the long wait in the background.")
+      const nativeId = run.session()?.nativeId
+      assert.ok(nativeId)
+      // agy dies as a crash or a kill takes it: Mako sees its process exit.
+      const pids = execFileSync("pgrep", ["-P", String(process.pid)], { encoding: "utf8" }).split("\n").filter(Boolean)
+      const agyPid = pids.find((pid) => execFileSync("ps", ["-o", "args=", "-p", pid], { encoding: "utf8" }).includes(" acp "))
+      assert.ok(agyPid, "agy runs under this process")
+      process.kill(Number(agyPid), "SIGKILL")
+      await run.until("Mako saw agy exit", () => run.session()?.connection === "disconnected", 10_000)
+      await run.acp.close(run.id)
+      const from = run.events.length
+      await run.start(nativeId)
+      // agy up to 1.5.30 runs its model by itself as the session loads; 1.5.32 waits, and tells the model in the run of
+      // the next message instead.
+      const ownOpened = () => run.events.slice(from).some(({ event }) => event.type === "live-update" && event.update.kind === "provider-turn")
+      await run.until("agy started a turn of its own", ownOpened, 20_000).catch(() => undefined)
+      if (ownOpened()) {
+        const own = await run.ownTurn(from, 0)
+        const opened = run.events.findIndex(({ event }, index) => index >= from && event.type === "live-session" && event.session.status === "ready")
+        console.log(`  restart: ${JSON.stringify(own.opener).slice(0, 300)} drew "${words(own.drawn)}", ended ${own.end.status}/${own.end.lastStop} after ${own.took} ms; counted ${counted(own.before)} → ${counted(own.end)}`)
+        assert.ok(opened >= 0 && opened < run.events.indexOf(run.events.find(({ event }, index) => index >= from && event.type === "live-update" && event.update.kind === "provider-turn")!), "after the session opened")
+        assert.equal(own.opener.cause?.kind, "command", "its background command was stopped")
+        assert.equal(own.opener.cause?.kind === "command" && own.opener.cause.outcome, "stopped")
+        assert.match(own.opener.reason, /background tasks have been stopped due to server restart/)
+        assert.match(own.opener.body ?? "", /Please resume your work/)
+        assert.match(words(own.drawn), /\S/, "its answer is its own turn's")
+        assert.equal(own.end.status, "ready")
+        assert.equal(own.end.lastStop, "completed")
+        assert.ok(counted(own.end) - counted(own.before) >= ONE_CALL, "its spend is counted")
+        const saved = savedLines(await run.saved())
+        const turns = saved.filter((line) => line.startsWith("turn: "))
+        assert.equal(turns.length, 2, `saved history draws agy's two runs after the restart as turns of its own: ${saved.join(" | ")}`)
+        return `restart: "${own.opener.reason}" opened after the load, drew "${words(own.drawn)}", ended ${own.end.lastStop} ${own.took} ms on; saved: ${saved.join(" | ")}`
+      }
+      assert.equal(run.session()?.status, "ready", "nothing ran while agy waited")
+      const asked = run.events.length
+      const heard = run.heard.length
+      await run.prompt("Go on.")
+      const after = run.events.slice(asked)
+      const drawn = after.flatMap(({ event }): LiveUpdate[] => event.type === "live-update" ? [event.update] : event.type === "live-updates" ? event.updates : [])
+      assert.ok(!drawn.some((update) => update.kind === "provider-turn"), "the next message's run is the person's turn")
+      assert.match(run.heard.slice(heard).join("\n"), /background tasks have been stopped due to server restart/, "agy told its model in that run")
+      assert.match(words(drawn), /Picked up after the restart\./, "and its answer is the person's turn's")
+      assert.equal(run.session()?.lastStop, "end_turn", "it ended as the person's turns do")
+      const saved = savedLines(await run.saved())
+      assert.ok(!saved.some((line) => line.startsWith("turn: ")), `saved history draws no turn of agy's own: ${saved.join(" | ")}`)
+      assert.ok(saved.indexOf("text: Picked up after the restart.") > saved.indexOf("user: Go on."), "the answer stays under the message")
+      return `restart: agy started nothing after the load, and told its model with the next message, whose turn it stayed; saved: ${saved.join(" | ")}`
+    } finally {
+      try { execFileSync("pkill", ["-xf", daemon]) } catch { /* Ended already. */ }
+    }
   })
 }
 
