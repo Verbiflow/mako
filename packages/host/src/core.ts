@@ -1,3 +1,4 @@
+import type { BuildGate } from "./contracts/build-gate.js"
 import { recentWorktree, worktreeActivity } from "./contracts/sync-window.js"
 import type { JsonValue } from "./contracts/json.js"
 import type { PeerAgent } from "./transport/index.js"
@@ -443,6 +444,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     trusted: async (folder, harness) => projectTrustIn?.trusted(folder, harness),
     keep: (folder, harness) => projectTrustIn?.keep(folder, harness),
   }
+  // The build lane opens with capacity, after the harnesses: until then a build goes as it always did.
+  const buildLaneOpen: { lane?: BuildGate } = {}
+  const buildGate: BuildGate = {
+    enter: async (conversation, command, budgetMs, signal) => buildLaneOpen.lane?.enter(conversation, command, budgetMs, signal),
+    ended: (conversation, command) => buildLaneOpen.lane?.ended(conversation, command),
+  }
   const providerHost = createHarnessHost({
     dataRoot: environment.dataRoot,
     userRoot: environment.userRoot,
@@ -453,6 +460,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     work: shell.work,
     streams,
     writeHolds,
+    builds: buildGate,
     ...commandGroups && { commandGroups },
     ...!fixtureDesk && { projectTrust },
   })
@@ -1733,6 +1741,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     others: () => buildSlots.reading().holders.length,
     waits: (conversationId, wait) => emit({ type: "build-wait", conversationId, wait: wait ?? null }),
   })
+  buildLaneOpen.lane = buildLane
   // A build call's end as its stream shows it frees its slot, for a harness whose hooks don't say after a call (Codex).
   // One started in the background holds its memory on, which the next look at free memory reads.
   const unfollowBuilds = liveToolEffects.subscribe(({ conversation, call }) => {

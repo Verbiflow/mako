@@ -5,6 +5,12 @@ import { PRIOR_COST } from "@mako/host/conversations/fin-capacity"
 import { FinCapacity } from "@mako/host/conversations/fin-capacity-host"
 import { FinCostModel } from "@mako/host/conversations/fin-cost"
 import { buildCommand } from "@mako/host/conversations/fin-cost-sampler"
+import type { BuildGate } from "@mako/host/contracts/build-gate"
+import { CallBounds } from "@mako/host/harnesses/call-bounds"
+import { conversationGateAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
+import { CallNotes } from "@mako/host/harnesses/call-notes"
+import { claudeCallHooks } from "@mako/host/harnesses/claude/call-hooks"
+import { WriteHolds } from "@mako/host/harnesses/write-holds"
 import type { MacReading } from "@mako/host/conversations/mac-capacity"
 
 /**
@@ -230,6 +236,34 @@ function world(freeGb: number) {
   assert.equal(capacity.buildReading().pressed, true, "a reading short of memory holds the next build")
   now += 30_000
   assert.equal(capacity.buildReading().pressed, false, "half a minute on, that reading says nothing of now")
+}
+
+// ── The gates: a hooked shell call waits as its hook allows, a refused one never, and its end frees the slot.
+{
+  const seen: string[] = []
+  const gate: BuildGate = {
+    enter: async (conversation, command, budgetMs) => void seen.push(`enter ${conversation} ${command} ${budgetMs}`),
+    ended: (conversation, command) => void seen.push(`ended ${conversation} ${command}`),
+  }
+  const context = { thread: { folder: "/w" }, conversation: "c", binding: "c", notes: new CallNotes(), pending: new PendingNotes(), holds: new WriteHolds(), builds: { gate, waitMs: 5_000 } }
+  await conversationGateAnswer("pre", { tool_name: "Bash", tool_input: { command: "npm test" } }, context)
+  await conversationGateAnswer("before", { tool_name: "exec_command", tool_input: { command: ["npm", "run", "build"] } }, context)
+  await conversationGateAnswer("pre", { tool_name: "Bash", tool_input: { command: "gh pr merge 1 --squash" } }, context)
+  await conversationGateAnswer("pre", { tool_name: "Read", tool_input: { file_path: "/w/a" } }, context)
+  await conversationGateAnswer("post", { tool_name: "Bash", tool_input: { command: "npm test" } }, context)
+  await conversationGateAnswer("hook", { hookEventName: "PreToolUse", conversationId: "x", toolCall: { name: "run_command", args: { CommandLine: "cargo test" } } }, context)
+  await conversationGateAnswer("hook", { hookEventName: "PostToolUse", conversationId: "x", toolCall: { name: "run_command", args: { CommandLine: "cargo test" } } }, context)
+  assert.deepEqual(seen, ["enter c npm test 5000", "enter c 'npm' 'run' 'build' 5000", "ended c npm test", "enter c cargo test 5000", "ended c cargo test"], "a refused call and a read never reach the lane")
+
+  seen.length = 0
+  const hooks = claudeCallHooks(new CallBounds("c"), undefined, undefined, { gate, conversation: "c" })
+  const call = (event: "PreToolUse" | "PostToolUse", tool: string, input: Record<string, string>) => ({ hook_event_name: event, tool_name: tool, tool_input: input, tool_use_id: "t", session_id: "s", transcript_path: "/t", cwd: "/w", ...event === "PostToolUse" && { tool_response: "", duration_ms: 1 } })
+  const signal = new AbortController().signal
+  await hooks.pre(call("PreToolUse", "Bash", { command: "npm run typecheck" }) as never, "t", { signal })
+  await hooks.pre(call("PreToolUse", "Edit", { file_path: "/w/a" }) as never, "t", { signal })
+  await hooks.post(call("PostToolUse", "Bash", { command: "npm run typecheck" }) as never, "t", { signal })
+  assert.deepEqual(seen, [`enter c npm run typecheck ${BUILD_WAIT_MOST_MS}`, "ended c npm run typecheck"], "Claude's hook, in process, waits the lane's whole bound")
+  console.log("build lane: the call gate and Claude's hook hold a build and free its slot after it")
 }
 
 console.log("build lane: builds classified, the rule by table, room, waits, bounds, nesting and cancels")

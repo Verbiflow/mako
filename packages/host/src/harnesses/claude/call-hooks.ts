@@ -1,6 +1,7 @@
 import { isAbsolute } from "node:path"
 import { z } from "zod"
 import type { HookCallback, SyncHookJSONOutput } from "@anthropic-ai/claude-agent-sdk"
+import { BUILD_WAIT_MOST_MS, type BuildGate } from "../../contracts/build-gate.js"
 import type { CallBounds } from "../call-bounds.js"
 import { claudeRoutedCall, type ClaudeRouting } from "./routing.js"
 
@@ -19,6 +20,7 @@ const NEVER_WRITE = new Set(["Read", "Glob", "Grep", "LS", "NotebookRead", "WebF
 
 /** What the hooks read of a tool's input: the file it writes, and whether it leaves work running. */
 const ToolInputSchema = z.lazy(() => z.object({
+  command: z.string().optional(),
   file_path: z.string().optional(),
   notebook_path: z.string().optional(),
   run_in_background: z.boolean().optional(),
@@ -54,14 +56,24 @@ export interface ClaudeCallHooks {
  * may write: its turn's checkpoint holding the workspace (`WriteHolds`), or the
  * tool being cancelled. One that never writes waits only where the launch holds
  * every tool (`WriteHolds.beforeTool`).
+ *
+ * `builds`, when given, is where a build the shell is about to run waits first for room on the machine (`BuildGate`),
+ * and where its slot frees once the call returns.
  */
-export function claudeCallHooks(bounds: CallBounds, routing?: ClaudeRouting, beforeTool?: (signal: AbortSignal, mayWrite: boolean) => Promise<void> | undefined): ClaudeCallHooks {
+export function claudeCallHooks(bounds: CallBounds, routing?: ClaudeRouting, beforeTool?: (signal: AbortSignal, mayWrite: boolean) => Promise<void> | undefined, builds?: { gate: BuildGate; conversation: string }): ClaudeCallHooks {
+  const build = (name: string, input: unknown) => {
+    const line = builds && name === "Bash" ? ToolInputSchema.safeParse(input).data?.command : undefined
+    return builds && line ? { ...builds, line } : undefined
+  }
   return {
     pre: async (input, _toolUseId, { signal }) => {
       if (input.hook_event_name !== "PreToolUse") return {}
       const routed = routing && claudeRoutedCall(routing, input)
       // A denied call never runs, so it has nothing to wait for.
       if (routed && denies(routed)) return routed
+      // A build waits for its slot before the checkpoint, so the checkpoint holds the workspace as it runs.
+      const started = build(input.tool_name, input.tool_input)
+      if (started) await started.gate.enter(started.conversation, started.line, BUILD_WAIT_MOST_MS, signal)
       // A tool Claude Code cancels meanwhile (the turn stopped) lets go at once.
       await beforeTool?.(signal, !NEVER_WRITE.has(input.tool_name))
       // A call routing only warns of still runs (a `git switch -c`, a server's tool Mako has its own for): it waited
@@ -75,6 +87,8 @@ export function claudeCallHooks(bounds: CallBounds, routing?: ClaudeRouting, bef
     },
     post: async (input) => {
       if (input.hook_event_name !== "PostToolUse" && input.hook_event_name !== "PostToolUseFailure") return {}
+      const ended = build(input.tool_name, input.tool_input)
+      if (ended) ended.gate.ended(ended.conversation, ended.line)
       bounds.after(input.tool_use_id, input.hook_event_name === "PostToolUse" ? "completed" : "failed", {
         ranMs: input.duration_ms,
         detached: ToolInputSchema.safeParse(input.tool_input).data?.run_in_background === true,
