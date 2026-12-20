@@ -256,7 +256,10 @@ export class CloudReadiness {
     const resting = (thread: string) => this.#options.leaving(thread) || Date.now() - (this.#taken.get(thread) ?? Number.NEGATIVE_INFINITY) < TAKEN_REST_MS
     // Each round captures its checkout through Git (an `add --all` of the whole worktree) and sends its records
     // through the sync daemon: with every Thread at work at once, a Mac of many Fins ran hundreds of them together.
-    const due = this.#options.working().filter((working) => !resting(working.thread) && this.#moved(working))
+    const working = this.#options.working()
+    const atWork = new Set(working.map((each) => each.thread))
+    for (const thread of this.#planned.keys()) if (!atWork.has(thread)) this.#planned.delete(thread)
+    const due = working.filter((each) => !resting(each.thread) && this.#moved(each))
     await mapLimit(due, ROUNDS_AT_ONCE, (working) => this.#round(working, "refresh"))
     await this.#prune()
   }
@@ -459,6 +462,7 @@ export class CloudReadiness {
     this.#due.delete(thread)
     this.#again.delete(thread)
     this.#captured.delete(thread)
+    this.#planned.delete(thread)
     clearTimeout(this.#retries.get(thread)?.timer)
     this.#retries.delete(thread)
     for (const [conversationId, working] of this.#writing) if (working.thread === thread) this.#writing.delete(conversationId)
