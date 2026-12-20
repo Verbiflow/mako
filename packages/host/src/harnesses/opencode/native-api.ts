@@ -52,6 +52,8 @@ async function serverIdentity(client: OpenCodeClient, command: string, env: Node
 export interface OpenCodeApi {
   client: OpenCodeClient
   watch: ProviderStartupWatch
+  /** Another watch on the same process, for a later start's steps on a server already running (`OpenCodePool`). */
+  newWatch(): ProviderStartupWatch
   info: Info
   /** Aborted when the server exits or the connection closes. */
   signal: AbortSignal
@@ -94,6 +96,8 @@ interface StartInput {
   fetch?: typeof globalThis.fetch
   /** A start that failed and couldn't end its server hands over the close to try again. */
   unclosed?: (close: () => Promise<void>) => void
+  /** How many startup watches may run at once, each listening for the server's exit: one per conversation starting on a shared server. */
+  watches?: number
 }
 
 /** OpenCode owns its execution and stores; stdin is its native ownership lease. API failures never retry mutations.
@@ -114,7 +118,9 @@ async function startServer(input: StartInput): Promise<OpenCodeApi> {
   let server = child.pid ? input.servers.add(child.pid) : undefined
   let stderr = ""
   child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4096) })
-  const watch = new ProviderStartupWatch(child, { harness: "OpenCode", stderr: () => stderr })
+  const newWatch = () => new ProviderStartupWatch(child, { harness: "OpenCode", stderr: () => stderr })
+  if (input.watches) child.setMaxListeners(child.getMaxListeners() + input.watches)
+  const watch = newWatch()
   const closed = new Promise<void>(resolve => { child.once("close", () => resolve()) })
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null; memory: boolean }>(resolve => {
     child.once("exit", (code, signal) => resolve({ code, signal, memory: killedForMemory(child) }))
@@ -195,7 +201,7 @@ async function startServer(input: StartInput): Promise<OpenCodeApi> {
       server = input.servers.add(info.pid)
     }
     server?.answers(client)
-    return { client, watch, info, signal: lifetime.signal, exited, stderr: () => stderr, close }
+    return { client, watch, newWatch, info, signal: lifetime.signal, exited, stderr: () => stderr, close }
   } catch (error) {
     // Nothing else can reach a server this start couldn't end; what the start reports is why it failed.
     await close().catch(() => input.unclosed?.(close))

@@ -12,7 +12,43 @@ import { BUILD_HOOK_SECONDS, buildWaitUrl } from "../../contracts/build-gate.js"
 export const RECORD_BYTES = 8_000_000
 export const OPENCODE_CALL_PLUGIN_ID = "mako-calls"
 /** OpenCode's shell tool by each of its names, whose calls may wait for a build slot. */
-const OPENCODE_SHELLS = JSON.stringify(Object.entries<NativeTool>(OPENCODE_VOCABULARY.tools).flatMap(([name, tool]) => tool.kind === "shell" ? [name, ...tool.aliases ?? []] : []))
+export const OPENCODE_SHELL_TOOLS: readonly string[] = Object.entries<NativeTool>(OPENCODE_VOCABULARY.tools).flatMap(([name, tool]) => tool.kind === "shell" ? [name, ...tool.aliases ?? []] : [])
+const OPENCODE_SHELLS = JSON.stringify(OPENCODE_SHELL_TOOLS)
+
+/**
+ * The plugins' recorder of what the model saw: `record(folder, kind, request)` appends one line for a request to its
+ * session's file in `folder`, as `PLUGIN_SOURCE` describes. Shared with the pool's plugin (`pool-plugin.ts`).
+ */
+export const OPENCODE_REQUEST_RECORDER = `const RECORD_BYTES = ${RECORD_BYTES}
+const CUT = /\\[[^\\]]{0,200}\\bcut\\b[^\\]]{0,200}full output (?:saved to|could not be saved)[^\\]]{0,400}\\]/g
+const sessions = new Map()
+const textOf = (content) => typeof content === "string" ? content
+  : Array.isArray(content) ? content.map((part) => part && part.type === "text" && typeof part.text === "string" ? part.text : part && part.type === "image" ? "[image]" : "").filter(Boolean).join("\\n")
+  : ""
+const record = (folder, kind, request) => {
+  const id = String(request.sessionID ?? "").replace(/[^A-Za-z0-9_-]/g, "_")
+  if (!id) return
+  const session = sessions.get(id) ?? { system: "", tools: "", bytes: 0, writing: mkdir(folder, { recursive: true, mode: 0o700 }) }
+  sessions.set(id, session)
+  if (session.bytes >= RECORD_BYTES) return
+  const messages = Array.isArray(request.messages) ? request.messages : []
+  const last = messages.findLastIndex((message) => message && message.role === "assistant")
+  const after = messages.slice(last + 1)
+  const system = JSON.stringify((Array.isArray(request.system) ? request.system : []).map((block) => typeof block === "string" ? block : block && typeof block.text === "string" ? block.text : ""))
+  const tools = JSON.stringify(Object.entries(request.tools ?? {}).map(([name, tool]) => [name, tool && typeof tool.description === "string" ? tool.description : ""]))
+  const line = {
+    at: Date.now(), kind, agent: request.agent, model: request.model, maxTokens: request.options && request.options.maxTokens, messages: messages.length,
+    words: after.filter((message) => message && message.role === "user").map((message) => textOf(message.content)),
+    cuts: after.filter((message) => message && message.role === "tool").flatMap((message) => JSON.stringify(message.content ?? "").match(CUT) ?? []).slice(0, 8),
+  }
+  if (system !== session.system) line.system = JSON.parse(session.system = system)
+  if (tools !== session.tools) line.tools = JSON.parse(session.tools = tools)
+  let text = JSON.stringify(line) + "\\n"
+  session.bytes += text.length
+  if (session.bytes >= RECORD_BYTES) text += JSON.stringify({ at: Date.now(), kind: "stopped" }) + "\\n"
+  session.writing = session.writing.then(() => appendFile(join(folder, id + ".jsonl"), text, { mode: 0o600 })).catch(() => {})
+}
+`
 
 /**
  * Mako's OpenCode plugin. For native calls, each tool call is posted to the
@@ -42,36 +78,7 @@ const post = async (url, token, body, seconds = 8) => {
   }
 }
 
-const RECORD_BYTES = ${RECORD_BYTES}
-const CUT = /\\[[^\\]]{0,200}\\bcut\\b[^\\]]{0,200}full output (?:saved to|could not be saved)[^\\]]{0,400}\\]/g
-const sessions = new Map()
-const textOf = (content) => typeof content === "string" ? content
-  : Array.isArray(content) ? content.map((part) => part && part.type === "text" && typeof part.text === "string" ? part.text : part && part.type === "image" ? "[image]" : "").filter(Boolean).join("\\n")
-  : ""
-const record = (folder, kind, request) => {
-  const id = String(request.sessionID ?? "").replace(/[^A-Za-z0-9_-]/g, "_")
-  if (!id) return
-  const session = sessions.get(id) ?? { system: "", tools: "", bytes: 0, writing: mkdir(folder, { recursive: true, mode: 0o700 }) }
-  sessions.set(id, session)
-  if (session.bytes >= RECORD_BYTES) return
-  const messages = Array.isArray(request.messages) ? request.messages : []
-  const last = messages.findLastIndex((message) => message && message.role === "assistant")
-  const after = messages.slice(last + 1)
-  const system = JSON.stringify((Array.isArray(request.system) ? request.system : []).map((block) => typeof block === "string" ? block : block && typeof block.text === "string" ? block.text : ""))
-  const tools = JSON.stringify(Object.entries(request.tools ?? {}).map(([name, tool]) => [name, tool && typeof tool.description === "string" ? tool.description : ""]))
-  const line = {
-    at: Date.now(), kind, agent: request.agent, model: request.model, maxTokens: request.options && request.options.maxTokens, messages: messages.length,
-    words: after.filter((message) => message && message.role === "user").map((message) => textOf(message.content)),
-    cuts: after.filter((message) => message && message.role === "tool").flatMap((message) => JSON.stringify(message.content ?? "").match(CUT) ?? []).slice(0, 8),
-  }
-  if (system !== session.system) line.system = JSON.parse(session.system = system)
-  if (tools !== session.tools) line.tools = JSON.parse(session.tools = tools)
-  let text = JSON.stringify(line) + "\\n"
-  session.bytes += text.length
-  if (session.bytes >= RECORD_BYTES) text += JSON.stringify({ at: Date.now(), kind: "stopped" }) + "\\n"
-  session.writing = session.writing.then(() => appendFile(join(folder, id + ".jsonl"), text, { mode: 0o600 })).catch(() => {})
-}
-
+${OPENCODE_REQUEST_RECORDER}
 export default {
   id: "${OPENCODE_CALL_PLUGIN_ID}",
   async setup(context) {
