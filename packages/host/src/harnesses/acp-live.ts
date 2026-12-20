@@ -1,4 +1,9 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
+import type { CommandGroupLedger } from "../base/command-groups.js"
+import type { DiscoveryProcesses } from "./discovery-process.js"
+import type { ProjectTrust } from "./host.js"
+import type { ToolDelivery } from "./tool-delivery.js"
+import type { WriteHolds } from "./write-holds.js"
 import type { ClientSideConnection, McpServer, SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk"
 import type { ProviderTurnCause } from "@mako/sessions/provider-turn"
 import type { CommandGroups } from "../base/command-groups.js"
@@ -15,6 +20,38 @@ import type { AcpStallWatch } from "./acp-stall.js"
 import type { AcpModelWindow } from "./acp-usage.js"
 import type { NativeStream } from "./native-stream.js"
 import type { SessionUsage } from "./session-usage.js"
+
+/** What the host gives an ACP engine (`createAcpEngine`). */
+export interface AcpEngineDependencies {
+  /** Where launch version reads take their turn with the host's other discovery. */
+  processes: DiscoveryProcesses
+  /** Whether the harness reads MCP servers Mako prepares for it. */
+  servesMcp(): boolean
+  toolDelivery?: ReadonlyMap<string, ToolDelivery>
+  serversVia?: "session" | "launch"
+  /** The app's own files, where a bundled adapter is found. */
+  appRoot: string
+  /** Where a launch keeps the native approvals it observed. */
+  approvalRoot: string
+  /** Mako's data folder (`HarnessContext.dataRoot`), for a launch that keeps files of Mako's own there. */
+  dataRoot?: string
+  /** Where a prompt's attachments are staged (`stagedAttachmentsFolder`), for a launch that lets its agent read them unasked. */
+  attachments?: string
+  /** Where streams go (`HarnessContext.streams`); without it none are written. */
+  streams?: string
+  /** Where calls that may write wait for their turn's checkpoint (`HarnessContext.writeHolds`). */
+  writeHolds?: WriteHolds
+  /** Where the groups an agent's commands lead are kept for the next host (`HarnessContext.commandGroups`). */
+  commandGroups?: CommandGroupLedger
+  /** Hears, once a session's agent answered `initialize`, whether its system prompt holds Mako's blocks (`ProviderAcpSource.systemPrompt`). */
+  instructionsHeld?(conversationId: string, held: boolean): void
+  /** Hears that the agent's own trust card trusted a session's folder once it had opened without its files (`AcpFolderTrust`). */
+  trustedLate?(conversationId: string): void
+  /** Where the person's trust in a project is kept beyond this host (`HarnessContext.projectTrust`). */
+  projectTrust?: ProjectTrust
+  /** Hears when a session's process should be let go between turns, or that it no longer needs to be (`AcpLaunch.lifetime`). */
+  renewBy?(conversationId: string, at: number | undefined): void
+}
 
 /** What the ACP engine holds of one launch: its process, its session, the running turn and what watches them. */
 export interface AcpLive {
