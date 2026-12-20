@@ -485,3 +485,70 @@
 [data-chat-style="console"] [data-thinking-body] .mako-prose {
   color: var(--cn-ink-2);
 }
+
+/* ---------- the answer: the one face, headings marked as Markdown writes them */
+
+[data-chat-style="console"] .mako-prose {
+  color: var(--cn-ink);
+}
+[data-chat-style="console"] .mako-prose > * {
+  margin-top: var(--cn-gap);
+}
+[data-chat-style="console"] .mako-prose > :first-child {
+  margin-top: 0;
+}
+[data-chat-style="console"] .mako-prose :is(h1, h2, h3, h4) {
+  font-size: var(--cn-fs);
+  line-height: var(--cn-lh);
+  letter-spacing: 0;
+  font-weight: var(--font-weight-semibold);
+  margin-top: var(--cn-lh);
+  color: var(--cn-ink);
+}
+[data-chat-style="console"] .mako-prose h1::before {
+  content: "# ";
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] .mako-prose h2::before {
+  content: "## ";
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] .mako-prose h3::before {
+  content: "### ";
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] .mako-prose h4::before {
+  content: "#### ";
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] .mako-prose :is(ul, ol) {
+  padding-inline-start: 2ch;
+}
+[data-chat-style="console"] .mako-prose ul {
+  list-style-type: "- ";
+}
+[data-chat-style="console"] .mako-prose li + li {
+  margin-top: 0;
+}
+[data-chat-style="console"] .mako-prose strong {
+  font-weight: var(--font-weight-semibold);
+}
+[data-chat-style="console"] .mako-prose a {
+  text-decoration-style: dotted;
+}
+[data-chat-style="console"] .mako-prose code {
+  font-size: inherit;
+  border: 0;
+  padding: 0 0.5ch;
+  background: var(--fill-hover);
+}
+[data-chat-style="console"] .mako-prose pre code {
+  background: none;
+  padding: 0;
+  font-size: var(--cn-fs);
+  line-height: var(--cn-lh);
+}
+[data-chat-style="console"] .mako-prose blockquote {
+  border-inline-start: 1px solid var(--hairline);
+  padding-inline-start: 2ch;
+}
