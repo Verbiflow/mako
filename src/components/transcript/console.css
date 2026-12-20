@@ -486,6 +486,27 @@
   color: var(--cn-ink-2);
 }
 
+/* The running turn's own row and the thought above its call: the same gutter. */
+[data-chat-style="console"] [data-live-step] > div {
+  gap: 1ch;
+}
+[data-chat-style="console"] [data-live-step][data-agent-activity="waiting"] > div > [data-lead]::before {
+  content: "◆";
+  color: var(--attention);
+}
+[data-chat-style="console"] [data-live-thought] {
+  width: 100%;
+  gap: 0;
+}
+[data-chat-style="console"] [data-live-thought]::before {
+  content: "✻";
+  position: absolute;
+  left: calc(0px - var(--cn-gut));
+  width: 2ch;
+  text-align: center;
+  color: var(--cn-ink-3);
+}
+
 /* ---------- a proposed plan: ▤ in the gutter, the plan in a hairline box */
 
 [data-chat-style="console"] [data-plan-lead] > svg,

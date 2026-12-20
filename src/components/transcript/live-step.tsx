@@ -165,7 +165,7 @@ export function LiveRow({ step, open = false, answering = false }: { step: LiveS
   return (
     <div role="status" data-agent-activity={kind} data-live-step="" className="flex min-w-0 flex-col">
       <div className="flex h-7 min-w-0 items-center gap-2 text-ui">
-        <span className="flex size-3.5 shrink-0 items-center justify-center">{glyph}</span>
+        <span data-lead className="flex size-3.5 shrink-0 items-center justify-center">{glyph}</span>
         <span className="flex min-w-0 items-baseline gap-1.5">{words}</span>
         {quietFor}
       </div>
