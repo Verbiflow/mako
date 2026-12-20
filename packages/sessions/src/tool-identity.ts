@@ -84,10 +84,6 @@ const KINDS = {
   other: { label: "Tool", work: "other", activity: "executing" },
 } as const satisfies { readonly [Kind in ToolKind]: KindInfo }
 
-export function toolKindLabel(kind: ToolKind): string {
-  return KINDS[kind].label
-}
-
 export function toolKindWork(kind: ToolKind): ToolWork {
   return KINDS[kind].work
 }

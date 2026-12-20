@@ -92,10 +92,6 @@ export interface CursorModelListResponse {
   models?: CursorModelRow[]
 }
 
-export interface CursorConfig {
-  model?: { modelId?: string }
-}
-
 export interface GrokReasoningEffort {
   value?: string
   label?: string
@@ -167,8 +163,6 @@ export interface DevinModelListResponse {
   default_model?: string
   defaultModel?: string
 }
-
-export type HarnessTuning = SessionSettings
 
 export interface HarnessModelCatalog {
   models: HarnessModel[]
