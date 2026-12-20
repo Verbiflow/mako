@@ -4,8 +4,7 @@ This page holds what the desk shows and doesn't, the calm rail, and notification
 
 ## Product surface
 
-Provider sessions, the built-in runtime's session tree, and the current git
-diff. No worktree manager. There is no status bar, and the titlebar is not
+Provider sessions and the current git diff. No worktree manager. There is no status bar, and the titlebar is not
 one either: its right cluster carries only what has something to say — a
 lost host, a downloaded update — and the context/cost readings sit beside
 the composer, next to the send they price.
