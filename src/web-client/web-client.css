@@ -1860,3 +1860,14 @@
     transition: none !important;
   }
 }
+
+/*
+ * Search's palette is portaled out of the app, and its field drew at the desk's 14px, so iOS zoomed the whole page into
+ * it as it took focus, and the page stayed zoomed after. Under a finger its field is 16px. Outside the layers, so it
+ * outranks the field's own `text-ui`.
+ */
+@media (pointer: coarse) {
+  [data-command-palette] input {
+    font-size: 16px;
+  }
+}

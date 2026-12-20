@@ -272,9 +272,8 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
   let index = -1
   // On a phone (a finger, under 640px) the panel sits just under the status bar on the rectangle iOS shows, its list
   // ending above the keyboard, so every result can be scrolled to and reached; its tabs keep one line each and its rows
-  // and tabs are a finger's height. Under a finger its field is 16px wherever it's drawn: the panel is portaled out of
-  // the phone app's type scale, and iOS zooms the whole page into a field any smaller as it takes focus. A pointer's
-  // desk is unchanged.
+  // and tabs are a finger's height; the web app draws its field at 16px under a finger (`web-client.css`), since iOS
+  // zooms the whole page into a smaller field as it takes focus. A pointer's desk is unchanged.
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(next) => !next && close()}>
       <DialogPrimitive.Portal>
@@ -332,7 +331,7 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
               aria-expanded
               aria-controls="palette-results"
               aria-activedescendant={active ? `palette-row-${at}` : undefined}
-              className="h-full min-w-0 flex-1 bg-transparent text-ui placeholder:text-faint focus:outline-none pointer-coarse:text-[16px]"
+              className="h-full min-w-0 flex-1 bg-transparent text-ui placeholder:text-faint focus:outline-none"
             />
           </div>
           {scope ? null : (
