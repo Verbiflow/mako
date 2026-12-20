@@ -338,7 +338,7 @@ export class LiveHistoryReader {
       view = { id: snapshot.session.id, snapshot, used: Date.now(), ...opened && { cold: opened.journal, recheck: opened.recheck } }
     }
     this.touchView(token, view, passive)
-    if (!held) this.weigh(view, this.held?.(view.id))
+    if (!held) this.added(view)
     this.pruneSoon()
     return historyCapture(token, view.snapshot, this.versions, from, this.pageBlocks(view))
   }
@@ -593,6 +593,18 @@ export class LiveHistoryReader {
       : undefined
     const stream = entry.stream && this.originals ? await readStreamOriginal(this.originals.streams, entry.stream) : undefined
     return { kept: record?.kept ?? false, parts: record?.parts ?? [], ...stream && { stream } }
+  }
+
+  /**
+   * A new view, weighed by what it shares with memory by position (`ContentWeights.beyond`), with its conversation's
+   * older views, which share less of it now. Past `VIEWS_PER_CONVERSATION`, the conversation's least recently used
+   * goes.
+   */
+  private added(view: View): void {
+    const same = [...this.views].reverse().filter(([, other]) => other.id === view.id).sort((left, right) => right[1].used - left[1].used)
+    for (const [token, other] of same.slice(VIEWS_PER_CONVERSATION)) this.letGo(token, other, "replaced")
+    const held = this.held?.(view.id)
+    for (const [, other] of same.slice(0, VIEWS_PER_CONVERSATION)) this.weigh(other, held)
   }
 
   private weigh(view: View, held: LiveSnapshot | undefined): void {
