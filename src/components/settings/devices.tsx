@@ -565,7 +565,7 @@ function AddMachine({
             Close
           </button>
         ) : (
-          <Action tone="outline" className="shrink-0" onClick={onClose}>
+          <Action tone="tonal" className="shrink-0" onClick={onClose}>
             Close
           </Action>
         )}

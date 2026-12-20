@@ -261,7 +261,7 @@ function TestSetup({ root, busy, building }: { root: string; busy: string | unde
       }}
     >
       <Field value={ref} onChange={(event) => setRef(event.target.value)} placeholder="Branch or commit" aria-label="Branch or commit to test the setup at" className="w-48 font-mono text-label" data-setup-test-ref />
-      <Action size="xs" tone="outline" type="submit" data-setup-action="test" disabled={!asked || busy !== undefined || building}>
+      <Action size="xs" tone="tonal" type="submit" data-setup-action="test" disabled={!asked || busy !== undefined || building}>
         {busy === "test" || building ? "Testing…" : "Test setup"}
       </Action>
     </form>
