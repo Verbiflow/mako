@@ -977,6 +977,15 @@ const inputs = {
         ]),
         workspace: z.object({
           remote: z.string().optional(),
+          project: z
+            .object({
+              name: z.string(),
+              members: z.array(
+                z.object({ path: z.string(), remote: z.string() })
+              ),
+              identity: z.string().optional(),
+            })
+            .optional(),
           branch: z.string().optional(),
           base: z.string().optional(),
           folder: z.string().optional(),
