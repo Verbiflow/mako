@@ -1,3 +1,4 @@
+import { physicalFootprints } from "./base/process-footprint.js"
 import { RunLogs, RunLogStore, cloudFinLimits } from "./conversations/index.js"
 import { stat } from "node:fs/promises"
 import { homedir, userInfo } from "node:os"
@@ -5,7 +6,7 @@ import type { GlobalInstructionFile } from "./contracts/cloud-global-instruction
 import { join, resolve } from "node:path"
 import { hostLog, hostWarn } from "./base/host-log.js"
 import { detachedSecrets } from "./base/host-secrets.js"
-import { MediaRenditions, OwnedFiles, readSignedFile, BuildSlots, placeGlobalInstructions } from "./workspaces/index.js"
+import { MediaRenditions, OwnedFiles, readSignedFile, BuildSlots, freeMemory, placeGlobalInstructions } from "./workspaces/index.js"
 import { withHostClient } from "./base/host-client.js"
 import { ProviderChildren } from "./base/provider-children.js"
 import { watchNetwork } from "./base/network-watch.js"
@@ -13,12 +14,12 @@ import { linkAdvertisement } from "./base/advertiser.js"
 import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { declareCloudAccountMethods, type MachineGatewayLink, readProcessTable, Lending, LEND_BEAT_MS, readMacBanners } from "./usage/index.js"
-import { MachineRules, CloudSignInSync, AccessChoiceStore, PreferenceStore, FinDefaultsStore, declareFinDefaultMethods } from "./harnesses/index.js"
+import { liveToolEffects, MachineRules, CloudSignInSync, AccessChoiceStore, PreferenceStore, FinDefaultsStore, declareFinDefaultMethods } from "./harnesses/index.js"
 import { onMac } from "./base/platform.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
 import type { Control } from "./control/index.js"
 import { controlVideoMedia } from "./control/load.js"
-import { FinCapacity, FinCostModel, FinCostSampler, MacCapacity, finSlots, sleepWatchHelper, SessionPublisher } from "./conversations/index.js"
+import { FinCapacity, FinCostModel, FinCostSampler, BuildLane, buildBytes, buildLeave, MacCapacity, finSlots, sleepWatchHelper, SessionPublisher } from "./conversations/index.js"
 import { retireLegacyMcpServers, type LegacyMcpOutcome, SkillAccount, RulesAccount, accountRulesRoot, McpListAccount, followedServers } from "./tools/index.js"
 import { localWords } from "@mako/protocol/computer-words"
 import type { CoreShell, LateParts } from "./core-parts.js"
@@ -267,7 +268,7 @@ export async function openAccount({ config, machineLink, accountProject, late, p
   const finCapacity = new FinCapacity({
     read: (() => { const mac = new MacCapacity(); return () => mac.read() })(),
     costs: new FinCostModel(join(environment.userRoot, "fin-cost.json")),
-    sampler: new FinCostSampler({ table: readProcessTable, owned: () => children.processes().map(({ pid, owner }) => ({ pid, owner })) }),
+    sampler: new FinCostSampler({ table: readProcessTable, owned: () => children.processes().map(({ pid, owner }) => ({ pid, owner })), footprints: physicalFootprints }),
     own: () => finDefaults.reading().limit,
     ...(finSlots() !== undefined && { fixed: finSlots()! }),
   })
@@ -322,6 +323,32 @@ export async function openAccount({ config, machineLink, accountProject, late, p
   // Every check run holds one of the builds capacity keeps room for, and the rest wait their turn.
   const buildSlots = new BuildSlots(() => finCapacity.builds())
   finCapacity.subscribe(() => buildSlots.changed())
+  // A build an agent starts from its shell takes a slot at its call's gate (`BuildLane`): at once while memory has
+  // room for it beside the running builds, the app checks' among them, else once a slot frees or its bound passes.
+  const buildLane = new BuildLane({
+    room: async (holders) => {
+      const [memory, rows] = await Promise.all([freeMemory(), holders.length ? readProcessTable().catch(() => []) : []])
+      const used = buildBytes(rows, children.processes(), holders.map((held) => held.conversation))
+      const machine = finCapacity.buildReading()
+      const checks = buildSlots.reading().holders.length
+      return {
+        ...memory && { freeBytes: memory.freeBytes },
+        peakBytes: machine.peakBytes,
+        leaveBytes: buildLeave(memory?.totalBytes ?? machine.totalBytes),
+        pressed: machine.pressed,
+        slots: machine.slots,
+        running: [...holders.map((held) => ({ usedBytes: used.get(held.conversation) ?? 0 })), ...Array.from({ length: checks }, () => ({}))],
+      }
+    },
+    others: () => buildSlots.reading().holders.length,
+    waits: (conversationId, wait) => emit({ type: "build-wait", conversationId, wait: wait ?? null }),
+  })
+  late.builds = buildLane
+  // A build call's end as its stream shows it frees its slot, for a harness whose hooks don't say after a call (Codex).
+  // One started in the background holds its memory on, which the next look at free memory reads.
+  const unfollowBuilds = liveToolEffects.subscribe(({ conversation, call }) => {
+    for (const effect of call.effects) if (effect.kind === "command" && !effect.background) buildLane.ended(conversation, effect.command)
+  })
   // A device's own host writes its API runs' events into their logs in the account; a cloud machine's Thread hears all
   // of its events anyway, and a fixture desk runs none.
   const runLogStore = fixtureDesk || config.machineAgentFd !== undefined ? undefined : new RunLogStore(join(environment.dataRoot, "cloud", "run-logs"))
@@ -436,5 +463,5 @@ export async function openAccount({ config, machineLink, accountProject, late, p
   void preferences.sync()
   // A machine hears no account stream: it reads the account's preferences again now and then, and as its link comes up.
   if (config.machineAgentFd !== undefined) shell.jobs.every("read the account's preferences", 5 * 60_000, () => preferences.sync(), { firstAfterMs: 5 * 60_000 })
-  return { placeHome, rulesRoot, rulesEdited, rulesAccount, finDefaults, machineRules, finCapacity, lent, buildSlots, followedChanged, refreshMcp, followSkills }
+  return { placeHome, rulesRoot, rulesEdited, rulesAccount, finDefaults, machineRules, finCapacity, lent, buildSlots, buildLane, unfollowBuilds, followedChanged, refreshMcp, followSkills }
 }

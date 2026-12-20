@@ -160,7 +160,7 @@ export function AnchoredPopover({
           className={cn(
             "overlay-panel z-50 flex max-h-[calc(100dvh-24px)] w-[min(var(--container-dialog),calc(100vw-24px))] origin-(--radix-popover-content-transform-origin) flex-col overflow-hidden text-ui text-popover-foreground outline-hidden",
             "data-open:animate-in data-open:fade-in-0 data-open:zoom-in-[0.97] data-open:duration-150 data-open:ease-(--ease-out) data-[side=bottom]:slide-in-from-top-1 data-[side=top]:slide-in-from-bottom-1 data-closed:pointer-events-none data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-[0.98] data-closed:duration-100 data-closed:ease-(--ease-swift)",
-            "data-[anchored-form=sheet]:max-h-[85dvh] data-[anchored-form=sheet]:w-full data-[anchored-form=sheet]:zoom-in-100 data-[anchored-form=sheet]:slide-in-from-bottom-4 data-[anchored-form=sheet]:pb-[env(safe-area-inset-bottom)]",
+            "data-[anchored-form=sheet]:max-h-[85dvh] data-[anchored-form=sheet]:w-full data-[anchored-form=sheet]:zoom-in-100 data-[anchored-form=sheet]:slide-in-from-bottom-4 data-[anchored-form=sheet]:pb-[var(--safe-bottom,env(safe-area-inset-bottom))]",
             className
           )}
           style={{ ...(held && { maxHeight: Math.max(120, held.room) }), ...style }}

@@ -1,3 +1,5 @@
+import type { LoginPath } from "./base/login-path.js"
+import type { BuildLane } from "./conversations/index.js"
 import { decodeRuntimeValue } from "./contracts/runtime-value.js"
 import { controlArtifactsRoot, controlRecordingsRoot } from "@mako/control/program/artifacts"
 import { homedir } from "node:os"
@@ -105,6 +107,10 @@ interface ConversationToolsParts {
   providerHost: ProviderHost
   writeHolds: WriteHolds
   toolRefusals: ToolRefusals
+  /** The person's login shell's PATH, read beside the core's load, where the host's stdio servers look for commands. */
+  loginPath: LoginPath | undefined
+  /** The build lane a build call's gate waits at for memory to have room. */
+  buildLane: BuildLane
 }
 
 /**
@@ -112,7 +118,7 @@ interface ConversationToolsParts {
  * places, the workspace movers and remote apps, `thread_history`'s tools, turn media and a cloud machine's artifacts,
  * the MCP proxy and issue links, and the MCP servers each conversation's agent reaches Mako through.
  */
-export async function openConversationTools({ methods, deviceInventory, publicationOwner, threads, live, native, runs, workspaces, emit, control, late, cloudArchives, cloudReturns, cloudConversations, viewHints, watchBackend, web, git, buildSlots, variableValues, environment, recipes, store, harnesses, shell, config, reportOpenedPull, projectVariables, variableAsks, machineLink, sessions, opened, deviceTrust, devicesLink, folderProject, cloudMachine, apiRunOfConversation, tools, fixtureDesk, controlSessions, automationStore, simulatorTools, providerHost, writeHolds, toolRefusals }: ConversationToolsParts) {
+export async function openConversationTools({ methods, deviceInventory, publicationOwner, threads, live, native, runs, workspaces, emit, control, late, cloudArchives, cloudReturns, cloudConversations, viewHints, watchBackend, web, git, buildSlots, variableValues, environment, recipes, store, harnesses, shell, config, reportOpenedPull, projectVariables, variableAsks, machineLink, sessions, opened, deviceTrust, devicesLink, folderProject, cloudMachine, apiRunOfConversation, tools, fixtureDesk, controlSessions, automationStore, simulatorTools, providerHost, writeHolds, toolRefusals, loginPath, buildLane }: ConversationToolsParts) {
   const lifecycle = declareThreadMethods(methods, {
     ...deviceInventory && { publicationOwner },
     threads,
@@ -251,6 +257,11 @@ export async function openConversationTools({ methods, deviceInventory, publicat
     ...(late.mcpOAuth && { oauth: late.mcpOAuth }),
     signInNeeded: (conversationId, server, own) => late.mcpTool?.signInNeeded(conversationId, server, own),
     onMachine: config.machineAgentFd !== undefined,
+    // The stdio servers the host starts find their commands where a harness's launch would.
+    ...(loginPath && { path: async () => {
+      await loginPath.fresh()
+      return loginPath.merge(process.env.PATH)
+    } }),
   })
   late.mcpProxy = mcpProxy
   // A fixture desk's store is read-only and its Threads aren't the person's: it links none, and watches none.
@@ -289,7 +300,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
         return session ? { kind: "agent", session } : undefined
       },
     }),
-  ], async (conversationId, event, body, binding) => {
+  ], async (conversationId, event, body, binding, waitMs) => {
     const cwd = live.session(conversationId)?.cwd
     if (!cwd) return event === "hook" ? undefined : {}
     const thread = callThreadOf(threads.store ?? undefined, conversationId, cwd, workspaces.environments?.launchedWith(conversationId), buildSlots.reading(), late.conversations?.agents?.startRetries(conversationId))
@@ -301,7 +312,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
     // A hook that names its event (agy's) also gets a note for the model's next request, and a Fin's turn about to end
     // with no report is sent back once to make one.
     const delivery = providerHost.liveDrivers.toolDelivery.get(binding)
-    return conversationGateAnswer(event, body, { thread: delivery?.calls(thread) ?? thread, conversation: conversationId, binding, notes: callNotes, pending: pendingNotes, holds: writeHolds, finStop: () => late.conversations?.agents?.finStop(conversationId), ...spawns && { spawns } })
+    return conversationGateAnswer(event, body, { thread: delivery?.calls(thread) ?? thread, conversation: conversationId, binding, notes: callNotes, pending: pendingNotes, holds: writeHolds, finStop: () => late.conversations?.agents?.finStop(conversationId), ...spawns && { spawns }, builds: { gate: buildLane, waitMs } })
   }, (conversationId, steps) => emit({ type: "tool-steps", conversationId, steps }), (conversationId) => workspaces.environments?.launchedWith(conversationId)?.scratchDir,
   mcpProxy, { heard: (call) => toolRefusals.heard(call), harnessOf: (conversationId) => live.session(conversationId)?.harness })
   return { mcpProxy, workspaceMovers, turnMedia, lifecycle, archiveInCloud, machineArtifacts }

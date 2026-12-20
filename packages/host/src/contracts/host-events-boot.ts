@@ -117,6 +117,8 @@ type HostEventBody =
    * call still running.
    */
   | { type: "tool-steps"; conversationId: string; steps: import("./tool-steps.js").ToolSteps | null }
+  /** A build an agent started waits for room on this machine (`BuildLane`), or no longer does (null). */
+  | { type: "build-wait"; conversationId: string; wait: import("./build-gate.js").BuildWait | null }
   /**
    * A new cloud conversation's start: `preparing` while its machine and its copy of `project` come up, `starting`
    * once the harness is starting there. A start whose machine was ready from the composer goes straight to `starting`.

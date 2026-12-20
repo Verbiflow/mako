@@ -1,7 +1,7 @@
 import { useEffect } from "react"
 import { ListCard, Segmented, SettingRow, Toggle } from "@/components/ui/kit"
 import { nameThreads, refreshCommitModel, suggestPrompts, useCommitModelSettings } from "@/state/commit-model"
-import { togglePref, usePrefs } from "@/state/prefs"
+import { setPref, togglePref, usePrefs } from "@/state/prefs"
 import { keepAwake, keepAwakeWarning, useKeepAwake } from "@/state/keep-awake"
 import { KEEP_AWAKE_BATTERY_FLOOR } from "@mako/host/contracts/keep-awake"
 import { localWords } from "@mako/protocol/computer-words"
@@ -63,8 +63,27 @@ export function ConversationSection() {
 export function ConversationDisplay() {
   const showThinking = usePrefs((prefs) => prefs.showThinking)
   const denseTools = usePrefs((prefs) => prefs.denseTools)
+  const chatStyle = usePrefs((prefs) => prefs.chatStyle)
   return (
     <ListCard>
+      <SettingRow
+        title="Chat style"
+        description={
+          chatStyle === "console"
+            ? "A terminal log: one monospaced face, a glyph for each line, every step of work one line. On a computer; a phone keeps Reader."
+            : "Answers set for reading, with the work folded under each one."
+        }
+      >
+        <Segmented
+          label="Chat style"
+          value={chatStyle}
+          options={[
+            { value: "reader", label: "Reader" },
+            { value: "console", label: "Console" },
+          ]}
+          onChange={(value) => setPref("chatStyle", value)}
+        />
+      </SettingRow>
       <SettingRow
         title="Show reasoning"
         description="Collapsed by default; this hides it entirely"

@@ -8,6 +8,7 @@ import type { BilledUnits } from "./usage-ledger.js"
 import type { HostCallReplay } from "./host-call-policy.js"
 import { AFTER_LIMIT, type AskOption, type FinAsk } from "./native-agents.js"
 import type { FinRequirement } from "./fin-requirements.js"
+import type { DeviceRoom } from "./fin-tuning.js"
 import { TOUCHES_LIMIT } from "./fin-overlap.js"
 
 /**
@@ -116,8 +117,8 @@ export interface AgentsStarted {
   after?: string[]
   /** `started` counts the starts within the budget's window (`of.windowMs`) and `startedHour` within the hour, never over the tree's life. */
   tree: { running: number; started: number; startedHour?: number; of: { running: number; started: number; windowMs?: number; hourly?: number } }
-  /** The person's Fins at work on this device, every tree's, and how many run on it at once: its capacity, or their own number. */
-  atOnce?: { working: number; of: number }
+  /** The person's Fins at work on this device, every tree's, and how many run on it at once (`DeviceRoom`). */
+  atOnce?: DeviceRoom
   /** Set while this Mac is busy (`macLoad`): it starts anyway, and says so, so heavy work goes one at a time. */
   mac?: string
   /** A repeat of an earlier spawn: this is that spawn's Fin. */
@@ -683,10 +684,13 @@ export interface AgentsStatus {
   /** Why the queued ones wait, by reason. */
   waits?: Partial<Record<StatusWait, number>>
   /**
-   * This tree's Fins at work of its running budget, the person's Fins at work on this device of how many run at once,
-   * and, once Fins may start in the cloud, the account's machines running of how many its plan and spend ceiling allow.
+   * Fins at work, each counted once by one rule (`DeviceRoom`): a turn of it runs now. `tree`: every Fin under the
+   * caller at any depth and place, of its running budget, and `waiting`, those shown working with no turn running
+   * (on their own Fins, a wait, a command they left running), which hold no place. `here`: every Thread's Fins at work
+   * on this device, of how many it runs at once. `fins` above counts only the caller's own Fins, by state. And once
+   * Fins may start in the cloud, the account's machines running of how many its plan and spend ceiling allow.
    */
-  room: { tree: { running: number; of: number }; here?: { working: number; of: number }; machines?: { running: number; of: number }; cloud?: CloudHarnessStanding }
+  room: { tree: { running: number; of: number; waiting?: number }; here?: DeviceRoom; machines?: { running: number; of: number }; cloud?: CloudHarnessStanding }
   /** The Fins named: compact names those that need someone, work, wait or failed; `detail`, every one. */
   list: StatusFin[]
   /** Fins left out of `list`: idle and done ones, and past `STATUS_LISTED`. */
@@ -1083,6 +1087,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       name: "agents_status",
       description: [
         `Check ${FIN_WORD} states, waits, ${SHIVER_WORD} spend, harness limits, cloud capacity and context left.`,
+        `fins counts your own ${FIN_WORD}s by state; room counts ${FIN_WORD}s whose turn runs now: tree at any depth, here every Thread's on this device.`,
         "Inspect pending work, even after completion, with agents_read using actions.oldest.agents_read.",
         `Call before planning more ${FIN_WORD}s or answering status questions. Never poll.`,
       ].join(" "),

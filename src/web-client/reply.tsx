@@ -63,7 +63,7 @@ function BranchReply({ branch }: { branch: NonNullable<CompactReply["branch"]> }
 export function ReplySheet({ reply, onDismiss }: { reply: CompactReply | undefined; onDismiss: () => void }) {
   return (
     <Sheet open={reply !== undefined} onDismiss={onDismiss} label="This reply">
-      <div className="flex flex-col px-2 pt-1 pb-[calc(env(safe-area-inset-bottom)+12px)]">
+      <div className="flex flex-col px-2 pt-1 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+12px)]">
         {reply?.text ? (
           <button
             type="button"

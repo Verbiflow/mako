@@ -190,6 +190,7 @@ const ActivityRow = z.lazy(() => z.object({
 }))
 const ActivityTimesRow = z.lazy(() => z.object({ session: z.string(), kind: z.enum(["turn", "call", "background"]), id: z.string(), started_at: z.number(), ended_at: z.number().nullable() }))
 const Count = z.lazy(() => z.object({ count: z.number() }))
+const RootCountRow = z.lazy(() => z.object({ root: z.string(), count: z.number() }))
 const ThreadChangeRow = z.lazy(() => z.object({ seq: z.number(), moved: z.number() }))
 const ChangeSeqRow = z.object({ change_seq: z.number() })
 const RootChangeRow = ChangeSeqRow.extend({ root: z.string() })
@@ -1416,6 +1417,14 @@ export class JournalStore {
   blobSize(): BlobSize {
     const row = Size.parse(this.statement("SELECT sum(length(data)) AS bytes, count(*) AS count FROM blobs").get())
     return { count: row.count, bytes: row.bytes ?? 0 }
+  }
+
+  /** How many paths each root's stat cache holds, counted where they're kept: loading each cache to count it took 25 s on a 4.4 million row journal. */
+  statCounts(): Map<string, number> {
+    return new Map(this.statement("SELECT root, count(*) AS count FROM stats GROUP BY root").all().map((row) => {
+      const { root, count } = RootCountRow.parse(row)
+      return [root, count]
+    }))
   }
 
   counts(): JournalCounts {

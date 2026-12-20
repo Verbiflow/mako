@@ -1,3 +1,4 @@
+import type { BuildGate } from "./contracts/build-gate.js"
 import { z } from "zod"
 import type { RunLogs, ListedJournal } from "./conversations/index.js"
 import type { HostStopping } from "./base/host-stopping.js"
@@ -86,6 +87,8 @@ export interface CoreShell {
 
 /** Parts of the core built further down `openCore`; reached before then only through `?.`, by a caller that came early. */
 export interface LateParts {
+  /** The build lane (`BuildLane`), which opens with capacity after the harnesses: until then a build goes as it always did. */
+  builds?: BuildGate
   /** The person's trust in a project for a harness as the account's rules keep it, once those are read here. */
   projectTrust?: Omit<ProjectTrust, "cloud">
   /** The shared sign-ins' refresh a launch waits for after a wake, once there are shared sign-ins. */

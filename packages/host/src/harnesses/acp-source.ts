@@ -639,6 +639,12 @@ export interface AcpCallHooks {
   method: string
   answer(params: JsonObject, thread: CallThread): JsonObject
   /**
+   * A hook's shell call, where the agent's hooks cover its shell: the command, and whether the hook runs before it
+   * (a build waits there for its slot, `BuildGate`) or after it (its slot frees). The hook's timeout must outlast the
+   * wait (`BUILD_HOOK_SECONDS`).
+   */
+  shell?(params: JsonObject): { command: string; before: boolean } | undefined
+  /**
    * Where the hooks cover the agent's tools that may write and the agent waits for their answer: a turn's message
    * goes at once and such a call waits for its checkpoint (`ProviderLiveDriver.firstWrite`, `WriteHolds`).
    */

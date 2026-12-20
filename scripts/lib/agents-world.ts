@@ -140,6 +140,8 @@ export interface WorldOptions {
   observeCapacity?: AgentsDeps["observeCapacity"]
   /** The person's limit of Fins at once (`AgentsDeps.finLimit`); `FIN_LIMIT` without it. */
   finLimit?: () => number
+  /** While that number is below its usual one, the usual one and why (`AgentsDeps.finLowered`). */
+  finLowered?: AgentsDeps["finLowered"]
   /** Runs after a Fin's start has written its edge, before the start answers: a launch slow to reply. */
   replying?: (options: LiveStartOptions) => Promise<void> | void
   /** Runs as a harness is asked to cancel a turn, before the turn stops: a harness slow to stop. */
@@ -507,6 +509,7 @@ export class AgentsWorld {
       ...(this.options.capacity && { capacity: this.options.capacity }),
       ...(this.options.observeCapacity && { observeCapacity: this.options.observeCapacity }),
       ...(this.options.finLimit && { finLimit: this.options.finLimit }),
+      ...(this.options.finLowered && { finLowered: this.options.finLowered }),
       ...(this.options.finCeiling && { finCeiling: this.options.finCeiling }),
       ...(this.options.lent && { lent: this.options.lent }),
       ...(this.options.processes && { processes: this.options.processes }),

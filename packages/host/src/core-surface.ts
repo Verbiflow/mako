@@ -99,6 +99,7 @@ interface CoreSurfaceParts {
   usage: Usage
   unfollowEffects: (() => void) | undefined
   unfollowBounds: (() => void) | undefined
+  unfollowBuilds: () => void
   unfollowMcpSetup: (() => void) | undefined
   mcpSignIns: McpSignIns
   secrets: HostSecretStore
@@ -114,7 +115,7 @@ interface CoreSurfaceParts {
  * a cloud machine's link, saves and workspace, the work that holds a quit, and the stop that closes every part in turn.
  * The gateway link's cell stays in openCore; `linkMachine` sets it.
  */
-export function coreSurface({ route, opened, withHost, renditions, owned, children, live, apiRunOfConversation, threads, late, workspaceMovers, desktopHistory, cloudConversations, workspaceClients, control, openControlNow, borrowedSimulators, harnesses, tools, machineAccounts, providerHost, shell, workspaces, git, recipeApprovals, checkoutRefreshes, linkMachine, usageDigest, machinePeers, preferences, machineLink, machineRules, catalog, machineTracker, machineArtifacts, machineWorkspace, workspaceAutomations, application, sessions, cloudHandOffs, jobs, unwatchSaves, methods, wake, repositories, sleepHandOff, keepAwake, telemetry, usage, unfollowEffects, unfollowBounds, unfollowMcpSetup, mcpSignIns, secrets, conversationFiles, turnMedia, unfollow, unknown, mismatches }: CoreSurfaceParts): Core {
+export function coreSurface({ route, opened, withHost, renditions, owned, children, live, apiRunOfConversation, threads, late, workspaceMovers, desktopHistory, cloudConversations, workspaceClients, control, openControlNow, borrowedSimulators, harnesses, tools, machineAccounts, providerHost, shell, workspaces, git, recipeApprovals, checkoutRefreshes, linkMachine, usageDigest, machinePeers, preferences, machineLink, machineRules, catalog, machineTracker, machineArtifacts, machineWorkspace, workspaceAutomations, application, sessions, cloudHandOffs, jobs, unwatchSaves, methods, wake, repositories, sleepHandOff, keepAwake, telemetry, usage, unfollowEffects, unfollowBounds, unfollowBuilds, unfollowMcpSetup, mcpSignIns, secrets, conversationFiles, turnMedia, unfollow, unknown, mismatches }: CoreSurfaceParts): Core {
   return {
     route,
     presentHistory: (value) => opened.history.present(value),
@@ -289,6 +290,7 @@ export function coreSurface({ route, opened, withHost, renditions, owned, childr
         // Turn-end marks, effects and bounds still arrive while outside work and host calls drain.
         unfollowEffects?.()
         unfollowBounds?.()
+        unfollowBuilds()
         unfollowMcpSetup?.()
         mcpSignIns.close()
         step = "closing the record of changes"

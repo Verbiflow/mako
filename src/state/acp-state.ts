@@ -212,6 +212,7 @@ export const acpStore = createStore<AcpState>({
 
 // Selection belongs to this window, including raw browser/dev reloads that
 // bypass the Reload UI command. Persist only changes, never token updates.
+// The app's next start opens it too (`mako:last-conversation`, `reloadSelection`).
 let rememberedSelection: string | null = null
 acpStore.subscribe(() => {
   const selected = acpStore.get().activeKey
@@ -219,6 +220,7 @@ acpStore.subscribe(() => {
   rememberedSelection = selected
   try {
     globalThis.sessionStorage?.setItem("mako:reload-conversation", selected ?? "new")
+    globalThis.localStorage?.setItem("mako:last-conversation", selected ?? "new")
   } catch {
     // Storage denial must not prevent switching conversations.
   }

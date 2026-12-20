@@ -1,3 +1,4 @@
+import type { BuildGate } from "./contracts/build-gate.js"
 import { recipesOverHttp } from "@mako/protocol/recipes-http"
 import { z } from "zod"
 import { githubRepositoryUrl } from "./contracts/cloud-threads.js"
@@ -87,6 +88,10 @@ export function openCoreBase({ shell, machineLink, trace }: CoreBaseParts) {
     trusted: async (folder, harness) => late.projectTrust?.trusted(folder, harness),
     keep: (folder, harness) => late.projectTrust?.keep(folder, harness),
   }
+  const buildGate: BuildGate = {
+    enter: async (conversation, command, budgetMs, signal) => late.builds?.enter(conversation, command, budgetMs, signal) ?? { kind: "room", waitedMs: 0 },
+    ended: (conversation, command) => late.builds?.ended(conversation, command),
+  }
   const providerHost = createHarnessHost({
     dataRoot: environment.dataRoot,
     userRoot: environment.userRoot,
@@ -97,12 +102,14 @@ export function openCoreBase({ shell, machineLink, trace }: CoreBaseParts) {
     work: shell.work,
     streams,
     writeHolds,
+    builds: buildGate,
     ...commandGroups && { commandGroups },
     ...!fixtureDesk && { projectTrust },
   })
   // Agents' commands find what the person's terminal finds: every launch starts from the login shell's PATH, read
   // beside the core's load. A cloud machine's image sets its own; Windows' apps have the person's from the registry.
-  if (config.machineAgentFd === undefined && !onWindows() && !fixtureDesk) providerHost.accounts.launchOnLoginPath(readLoginPath(loginShell))
+  const loginPath = config.machineAgentFd === undefined && !onWindows() && !fixtureDesk ? readLoginPath(loginShell) : undefined
+  if (loginPath) providerHost.accounts.launchOnLoginPath(loginPath)
   const unknown = new NativeUnknown(logsRoot(environment.dataRoot))
   const mismatches = new StreamMismatches(logsRoot(environment.dataRoot), streams)
   const toolRefusals = new ToolRefusals(logsRoot(environment.dataRoot))
@@ -277,5 +284,5 @@ export function openCoreBase({ shell, machineLink, trace }: CoreBaseParts) {
   const workspace = async () => (await ready()).active.workspace
 
   trace("host ready")
-  return { unknown, mismatches, commandGroups, providerHost, conversationFiles, emit, atWork, late, control, git, web, folderProjects, pinnedRoot, records, probes, recipes, watchReadings, watchBackend, liveHistory, watchedTrees, fileEvents, views, streams, accountProject, viewHints, accountProjects, deviceTrust, ownCapabilities, renditions, owned, machine, watchChild, staged, conversationsOpened, workspaceClients, writeHolds, machinePeers, machineRunner, linkMentionedIssues, admission, conversationsOpen, folderProject, toolRefusals, withHost, ready, machineWorkspace, workspace }
+  return { loginPath, unknown, mismatches, commandGroups, providerHost, conversationFiles, emit, atWork, late, control, git, web, folderProjects, pinnedRoot, records, probes, recipes, watchReadings, watchBackend, liveHistory, watchedTrees, fileEvents, views, streams, accountProject, viewHints, accountProjects, deviceTrust, ownCapabilities, renditions, owned, machine, watchChild, staged, conversationsOpened, workspaceClients, writeHolds, machinePeers, machineRunner, linkMentionedIssues, admission, conversationsOpen, folderProject, toolRefusals, withHost, ready, machineWorkspace, workspace }
 }

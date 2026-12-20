@@ -27,6 +27,7 @@ import { reconcileMessages } from "../src/lib/reconcile.ts"
 import { responseText, toExchanges } from "../src/lib/exchanges.ts"
 import {
   proposedPlanMarkdown,
+  proposedPlanHeading,
   proposedPlanTitle,
   proposedPlanReply,
   appendPlanContext,
@@ -277,3 +278,5 @@ assert.equal(proposedPlanTitle("# Plan — Ship\n"), "Ship")
 assert.equal(proposedPlanTitle("# Planning the release\n"), "Planning the release")
 assert.equal(proposedPlanTitle("# Plan:\n"), "Plan:")
 assert.equal(proposedPlanTitle("No heading"), "Proposed plan")
+assert.equal(proposedPlanTitle("## Next\n\n1. Persist the attempt count"), "Next", "a plan headed at any level is named by its heading")
+assert.equal(proposedPlanHeading("No heading"), undefined, "a plan with no heading has no name of its own")

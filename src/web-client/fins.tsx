@@ -220,7 +220,7 @@ function FinSheet({ harness, profile, chosen, used, onDismiss, onChoose }: {
   return (
     <Sheet open onDismiss={onDismiss} label={`${label}'s Fins`} tall>
       <h3 className="web-sheet-title">{label}'s Fins</h3>
-      <SheetScroll className="flex flex-col gap-3 px-2 pb-[calc(env(safe-area-inset-bottom)+12px)]">
+      <SheetScroll className="flex flex-col gap-3 px-2 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+12px)]">
         <button type="button" aria-pressed={!chosen} onClick={() => onChoose(null)} className="web-choice">
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate">Same as you</span>
@@ -532,7 +532,7 @@ function RuleSheet({ title, when: start, done = "Done", target: initial, apexOwn
           {done}
         </button>
       </div>
-      <SheetScroll className="flex flex-col gap-4 px-4 pb-[calc(env(safe-area-inset-bottom)+16px)]">
+      <SheetScroll className="flex flex-col gap-4 px-4 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+16px)]">
         {start !== undefined ? (
           <label className="flex flex-col gap-1.5">
             <span className="text-label font-medium text-faint">The work it's for</span>
