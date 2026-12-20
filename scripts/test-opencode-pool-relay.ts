@@ -6,6 +6,7 @@ import { createServer, request } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
+import { buildWaitUrl } from "@mako/host/contracts/build-gate"
 import type { JsonObject } from "@mako/host/contracts/json"
 import { OpenCodeRelay } from "@mako/host/harnesses/opencode/relay"
 
@@ -114,7 +115,15 @@ try {
   const pre = await post("/pre", { folder: folderA, session: "ses_a_child", tool_name: "shell", tool_input: { command: "ls" } })
   assert.deepEqual(pre.body, { hookSpecificOutput: { additionalContext: "seen by Bearer GRANT-A" } })
   await post("/post", { folder: folderB, session: "ses_b", tool_name: "read", tool_input: { path: "x" } })
-  assert.deepEqual(gated.map(({ path, token }) => [path, token]), [["/calls/pre", "Bearer GRANT-A"], ["/calls/post", "Bearer GRANT-B"]])
+  // A shell's call, by either of its names, may be held for a build slot as its own server's plugin lets it; others not.
+  await post("/pre", { folder: folderB, session: "ses_b", tool_name: "read", tool_input: { path: "x" } })
+  await post("/pre", { folder: folderB, session: "ses_b", tool_name: "bash", tool_input: { command: "ls" } })
+  assert.deepEqual(gated.map(({ path, token }) => [path, token]), [
+    [`/calls/pre${buildWaitUrl("")}`, "Bearer GRANT-A"],
+    ["/calls/post", "Bearer GRANT-B"],
+    ["/calls/pre", "Bearer GRANT-B"],
+    [`/calls/pre${buildWaitUrl("")}`, "Bearer GRANT-B"],
+  ])
   assert.deepEqual(gated[0]!.body, { tool_name: "shell", tool_input: { command: "ls" } }, "the gate gets the call as a conversation's own plugin posts it")
 
   // A conversation without a gate: calls pass, as an ungated launch's do.

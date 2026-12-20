@@ -12,7 +12,8 @@ import { BUILD_HOOK_SECONDS, buildWaitUrl } from "../../contracts/build-gate.js"
 export const RECORD_BYTES = 8_000_000
 export const OPENCODE_CALL_PLUGIN_ID = "mako-calls"
 /** OpenCode's shell tool by each of its names, whose calls may wait for a build slot. */
-const OPENCODE_SHELLS = JSON.stringify(Object.entries<NativeTool>(OPENCODE_VOCABULARY.tools).flatMap(([name, tool]) => tool.kind === "shell" ? [name, ...tool.aliases ?? []] : []))
+export const OPENCODE_SHELL_TOOLS: readonly string[] = Object.entries<NativeTool>(OPENCODE_VOCABULARY.tools).flatMap(([name, tool]) => tool.kind === "shell" ? [name, ...tool.aliases ?? []] : [])
+const OPENCODE_SHELLS = JSON.stringify(OPENCODE_SHELL_TOOLS)
 
 /**
  * The plugins' recorder of what the model saw: `record(folder, kind, request)` appends one line for a request to its

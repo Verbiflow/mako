@@ -4,7 +4,9 @@ import { readFile } from "node:fs/promises"
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import { z } from "zod"
 import { hostFetch } from "../../base/host-stopping.js"
+import { BUILD_HOOK_SECONDS, buildWaitUrl } from "../../contracts/build-gate.js"
 import type { JsonObject, JsonValue } from "../../contracts/json.js"
+import { OPENCODE_SHELL_TOOLS } from "./call-plugin.js"
 
 /** What one conversation gives its folder on a shared server, which the server's plugin asks the relay for. */
 export interface RelayConversation {
@@ -184,16 +186,20 @@ async function instructions(conversation: RelayConversation): Promise<string> {
   return [...files, conversation.primer?.trim()].filter(Boolean).join("\n\n")
 }
 
-/** The conversation's own gate, posted as its own server's plugin would. One that doesn't answer leaves the call as it was. */
+/**
+ * The conversation's own gate, posted as its own server's plugin would. One that doesn't answer leaves the call as it was.
+ * A shell's call may be held there while a build waits for room on the machine (`BuildLane`), as long as it says.
+ */
 async function gate(to: RelayConversation["gate"], path: string, call: { tool_name: JsonValue; tool_input: JsonValue }): Promise<JsonObject> {
   if (!to) return {}
+  const build = path === "/pre" && OPENCODE_SHELL_TOOLS.some((name) => name === call.tool_name)
   try {
-    const response = await hostFetch(`${to.url}${path}`, {
+    const response = await hostFetch(`${to.url}${path}${build ? buildWaitUrl("") : ""}`, {
       method: "POST",
       headers: { authorization: `Bearer ${to.token}`, "content-type": "application/json" },
       body: JSON.stringify(call),
       redirect: "error",
-      signal: AbortSignal.timeout(GATE_MS),
+      signal: AbortSignal.timeout(build ? BUILD_HOOK_SECONDS * 1000 : GATE_MS),
     })
     return GateAnswer.parse(response.ok ? await response.json() : {})
   } catch {

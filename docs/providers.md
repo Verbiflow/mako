@@ -3328,7 +3328,8 @@ plugin or MCP state. Everything that is one conversation's stays outside the ser
 gate, primer, Thread values and shell environment live in the host's relay (`opencode/relay.ts`), a loopback listener
 the plugin each folder loads (`opencode/pool-plugin.ts`) asks before a turn's context is built (the folder's
 instruction files and the primer), before a shell starts (the server's environment is replaced by the
-conversation's) and before and after each tool (forwarded to that conversation's own gate with its own token). The
+conversation's) and before and after each tool (forwarded to that conversation's own gate with its own token, a
+shell's call held as long as a build may wait for room, as its own server's plugin lets it). The
 relay answers a plugin only with that server's token and only for the folder it registered, and only about the
 session the conversation opened there or one of its subagents, found through the session's parents; a session from
 another folder is refused. The token goes to the plugin through a file only the person's user can read, in a

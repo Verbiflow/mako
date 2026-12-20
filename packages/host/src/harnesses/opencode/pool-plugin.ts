@@ -4,10 +4,13 @@ import { join } from "node:path"
 import { parse, type ParseError } from "jsonc-parser"
 import { z } from "zod"
 import { publishFile } from "../../base/published-files.js"
-import { OPENCODE_CALL_PLUGIN_ID, OPENCODE_REQUEST_RECORDER } from "./call-plugin.js"
+import { BUILD_HOOK_SECONDS } from "../../contracts/build-gate.js"
+import { OPENCODE_CALL_PLUGIN_ID, OPENCODE_REQUEST_RECORDER, OPENCODE_SHELL_TOOLS } from "./call-plugin.js"
 
 /** How long the plugin waits for the relay: over the relay's own wait for a conversation's gate. */
 const RELAY_MS = 12_000
+/** How long it waits for a shell's call, which the gate may hold while a build waits for room (`BuildLane`). */
+const SHELL_MS = (BUILD_HOOK_SECONDS + 4) * 1000
 
 /**
  * Mako's plugin in a shared OpenCode server (`OpenCodePool`). OpenCode loads it once in each folder the server runs,
@@ -15,7 +18,8 @@ const RELAY_MS = 12_000
  * relay for (`relay.ts`) with the folder it loaded in:
  * - a shell's environment, which replaces what the shell inherits from the server, keeping what OpenCode set for it;
  * - Mako's primer and the project's instruction files, added to each request the folder's sessions send their model;
- * - the gate for each tool call, as the call plugin posts it (`call-plugin.ts`), to the folder's own conversation.
+ * - the gate for each tool call, as the call plugin posts it (`call-plugin.ts`), to the folder's own conversation; a
+ *   shell's call waits as long as the gate may hold it for a build.
  * Subagents run in their parent's folder (OpenCode ignores a child's location), so they get the same.
  *
  * It fails closed: a shell the relay gives no environment isn't started, a request it gives no primer isn't sent, and a
@@ -33,8 +37,9 @@ import { join } from "node:path"
 
 ${OPENCODE_REQUEST_RECORDER}
 const REFUSED = "Mako's relay refused this; the conversation may have closed."
-const ask = async (relay, token, path, body) => {
-  const response = await fetch(relay + path, { method: "POST", headers: { authorization: \`Bearer \${token}\`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(${RELAY_MS}) })
+const SHELLS = ${JSON.stringify(OPENCODE_SHELL_TOOLS)}
+const ask = async (relay, token, path, body, ms = ${RELAY_MS}) => {
+  const response = await fetch(relay + path, { method: "POST", headers: { authorization: \`Bearer \${token}\`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(ms) })
   if (!response.ok) throw new Error(REFUSED)
   return await response.json()
 }
@@ -85,7 +90,7 @@ export default {
     }
     if (hooks.tool) {
       await context.tool.hook("execute.before", async (call) => {
-        const answer = await ask(relay, token, "/pre", { folder, session: call.sessionID, tool_name: call.tool, tool_input: call.input })
+        const answer = await ask(relay, token, "/pre", { folder, session: call.sessionID, tool_name: call.tool, tool_input: call.input }, SHELLS.includes(call.tool) ? ${SHELL_MS} : ${RELAY_MS})
         const output = answer && answer.hookSpecificOutput
         if (output && output.permissionDecision === "deny" && output.permissionDecisionReason) throw new Error(output.permissionDecisionReason)
       })

@@ -22,6 +22,7 @@ import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
+import { buildWaitUrl } from "@mako/host/contracts/build-gate"
 import type { JsonObject } from "@mako/host/contracts/json"
 import { AppKeySchema } from "@mako/host/contracts/thread-environments"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
@@ -30,6 +31,7 @@ import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
 import type { ApprovalDispatch } from "@mako/host/harnesses/live-driver"
 import type { PromptDispatch } from "@mako/host/harnesses/prompt-dispatch"
 import { accessModeId } from "@mako/host/contracts/access"
+import { OPENCODE_SHELL_TOOLS } from "@mako/host/harnesses/opencode/call-plugin"
 import { createOpenCodeDriver } from "@mako/host/harnesses/opencode/live-driver"
 import { OpenCodePool } from "@mako/host/harnesses/opencode/pool"
 import { OpenCodeRelay, type RelayHost, type SessionPlace } from "@mako/host/harnesses/opencode/relay"
@@ -320,6 +322,9 @@ await sandboxed("oc-pool", "opencode", async (sandbox) => {
     assert.ok(stand.gated.length > 0, "calls were gated")
     for (const call of stand.gated) assert.ok([`Bearer ${tokens.get("A")}`, `Bearer ${tokens.get("B")}`].includes(call.bearer), "each gate post carries its own conversation's grant")
     assert.ok(stand.gated.some((call) => call.bearer === `Bearer ${tokens.get("B")}`) && stand.gated.some((call) => call.bearer === `Bearer ${tokens.get("A")}`))
+    // A shell's call reaches its gate saying it may be held for a build slot, as its own server's plugin says.
+    const shells = stand.gated.filter((call) => call.path.startsWith("/calls/pre") && OPENCODE_SHELL_TOOLS.includes(call.tool))
+    assert.ok(shells.length > 0 && shells.every((call) => call.path === `/calls/pre${buildWaitUrl("")}`), "a shell's call may wait for a build")
     // The person's stdio MCP server ran, and saw nothing of either conversation's.
     assert.match(saidA, /PERSON-PONG/)
     assert.match(saidB, /PERSON-PONG/)
