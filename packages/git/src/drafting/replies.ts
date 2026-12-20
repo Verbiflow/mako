@@ -3,7 +3,7 @@ import { z } from "zod"
 const JsonValue = z.json()
 
 /** A JSON Schema as a model request carries it. */
-export const JsonSchemaSchema = z.lazy(() => z.record(z.string(), JsonValue))
+const JsonSchemaSchema = z.lazy(() => z.record(z.string(), JsonValue))
 export type JsonSchema = z.infer<typeof JsonSchemaSchema>
 
 /** What a model is sent for `schema`; its reply is parsed with the same schema. */
