@@ -8,6 +8,7 @@ import { showNotificationToast } from "@/components/notifications/notification-t
 import { Toaster } from "@/components/ui/sonner"
 import { ConfirmHost } from "@/components/ui/confirm-host"
 import { WaitAtSlot } from "@/components/composer/wait-at-slot"
+import { bindDeskSnapshot } from "@/desk/desk-snapshot-release"
 
 /** The titlebar is a 38px drag region; a toast on it would drag the window. */
 const TOAST_OFFSET = { top: 46, right: 12 }
@@ -24,6 +25,7 @@ export function App() {
   useEffect(bindDeskNotifications, [])
   useEffect(bindWindowCover, [])
   useEffect(bindThreadWatched, [])
+  useEffect(bindDeskSnapshot, [])
   return (
     <>
       <AppShell />

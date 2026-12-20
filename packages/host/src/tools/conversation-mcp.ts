@@ -168,7 +168,7 @@ export async function startConversationMcp(
   stepsOf?: (conversationId: string, steps: ToolSteps | null) => void,
   /** Where a conversation's oversized answers are kept (`retainText`): its Thread's scratch folder, as it launched. */
   outputs?: (conversationId: string) => string | undefined,
-  proxy?: Pick<McpProxy, "open" | "handle" | "close" | "callback" | "listening">,
+  proxy?: Pick<McpProxy, "open" | "handle" | "close" | "callback" | "listening" | "stopAll">,
   /** Hears each `mako` tool call a conversation's agent made and how it went (`ToolRefusals`), its harness read by `harnessOf`. */
   calls?: { heard(call: ToolCallHeard): void; harnessOf(conversationId: string): string | undefined }
 ) {
@@ -233,7 +233,8 @@ export async function startConversationMcp(
         response.writeHead(403).end()
         return
       }
-      if (listed !== undefined && proxy && (request.method === "POST" || request.method === "DELETE")) {
+      // GET opens a session's own stream, on which a stdio server's front tells it what changed.
+      if (listed !== undefined && proxy && (request.method === "POST" || request.method === "DELETE" || request.method === "GET")) {
         const body = request.method === "POST" ? await readBody(request, 1024 * 1024) : ""
         const { JSONRPCMessageSchema } = await heavy.mcpTypes.load("a server on Mako's list")
         const message = request.method === "POST" ? JSONRPCMessageSchema.parse(JSON.parse(body)) : undefined
@@ -385,6 +386,8 @@ export async function startConversationMcp(
     },
     close() {
       for (const [token, scope] of scopes) retire(token, scope, "server-closed")
+      // A shared server lingers after its last grant; with the listener gone, nothing could reach it.
+      void proxy?.stopAll()
       server.closeAllConnections()
       server.close()
     },

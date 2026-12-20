@@ -83,7 +83,7 @@ export function RowMenu({ thread, open, anchor, onDismiss, onArchive, unread }: 
   return (
     <Sheet open={open} onDismiss={onDismiss} label={thread.title} anchor={anchor}>
       <h3 className="web-sheet-title truncate">{choosing ? "Status" : sharing ? "Share this Thread" : thread.title}</h3>
-      <SheetScroll className="flex flex-col px-2 pb-[calc(env(safe-area-inset-bottom)+12px)]">
+      <SheetScroll className="flex flex-col px-2 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+12px)]">
         {sharing && conversation ? (
           <div className="px-2 pt-1 pb-2">
             <SharePanel conversation={conversation} touch />

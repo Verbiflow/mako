@@ -18,6 +18,7 @@ import type { RecordsLink } from "@mako/sessions/record-sync"
 import { z } from "zod"
 import { decodeRuntimeValue, encodeRuntimeValue, type EncodedValue, type RuntimeEvent } from "./contracts/runtime-value.js"
 import { within } from "./base/path-style.js"
+import { physicalFootprints } from "./base/process-footprint.js"
 import { sessionAccessTier } from "./contracts/access.js"
 import { closedFinished, listedUnderApex } from "./contracts/agents.js"
 import type { LiveStartOptions } from "./contracts/live-conversations.js"
@@ -467,7 +468,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   })
   // Agents' commands find what the person's terminal finds: every launch starts from the login shell's PATH, read
   // beside the core's load. A cloud machine's image sets its own; Windows' apps have the person's from the registry.
-  if (config.machineAgentFd === undefined && !onWindows() && !fixtureDesk) providerHost.accounts.launchOnLoginPath(readLoginPath(loginShell))
+  const loginPath = config.machineAgentFd === undefined && !onWindows() && !fixtureDesk ? readLoginPath(loginShell) : undefined
+  if (loginPath) providerHost.accounts.launchOnLoginPath(loginPath)
   const unknown = new NativeUnknown(logsRoot(environment.dataRoot))
   const mismatches = new StreamMismatches(logsRoot(environment.dataRoot), streams)
   const toolRefusals = new ToolRefusals(logsRoot(environment.dataRoot))
@@ -1666,7 +1668,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const finCapacity = new FinCapacity({
     read: (() => { const mac = new MacCapacity(); return () => mac.read() })(),
     costs: new FinCostModel(join(environment.userRoot, "fin-cost.json")),
-    sampler: new FinCostSampler({ table: readProcessTable, owned: () => children.processes().map(({ pid, owner }) => ({ pid, owner })) }),
+    sampler: new FinCostSampler({ table: readProcessTable, owned: () => children.processes().map(({ pid, owner }) => ({ pid, owner })), footprints: physicalFootprints }),
     own: () => finDefaults.reading().limit,
     ...(finSlots() !== undefined && { fixed: finSlots()! }),
   })
@@ -3996,6 +3998,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     ...(late.mcpOAuth && { oauth: late.mcpOAuth }),
     signInNeeded: (conversationId, server, own) => late.mcpTool?.signInNeeded(conversationId, server, own),
     onMachine: config.machineAgentFd !== undefined,
+    // The stdio servers the host starts find their commands where a harness's launch would.
+    ...(loginPath && { path: async () => {
+      await loginPath.fresh()
+      return loginPath.merge(process.env.PATH)
+    } }),
   })
   late.mcpProxy = mcpProxy
   // A fixture desk's store is read-only and its Threads aren't the person's: it links none, and watches none.

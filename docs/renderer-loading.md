@@ -140,6 +140,61 @@ row or pane's first layout effect forces the whole desk's first layout into
 that one task, so a measurement nothing uses until something moves waits for
 idle (`use-row-flip.ts`).
 
+### The last desk, drawn first
+
+A desk can't draw itself until the host answers its boot and the open
+Thread's newest page. Warm, that is half a second; cold, it is the host's
+whole start (its core domain alone loaded in 5.3 s on a loaded Mac), and the
+window showed an empty "New thread" over the ocean all that time. So the
+desktop window keeps a copy of its own page and the next start paints it
+before React or the host has done anything (`src/desk/desk-snapshot.ts`,
+drawn from `src/desk-snapshot-entry.ts`, the first module `index.html`
+names: Vite puts both in one start bundle, so it draws once that has loaded,
+before any of the desk's modules run).
+
+The copy is `#root`'s markup with each scrolled box's offset, and the root's
+theme class and style, in `localStorage` (`mako:desk-snapshot`). It holds
+nothing that runs or points at a dead page (scripts, frames, media, canvases,
+`on…` attributes, `blob:` sources) and no field's value: React writes a
+field's value as its attribute, and a field can hold a key being pasted. It
+is kept only against the stylesheet it was drawn with (the hashed file name),
+so another build, or Vite in development, draws nothing. It's drawn inert and
+`aria-hidden`, over the page, without animations, transitions or
+`content-visibility` skipping (a fresh page has no remembered sizes, so a
+skipped row would stand at its placeholder). The window opens at its default
+size and is fitted to the screen after, so each scrolled offset is put back at
+every size until the copy goes: put back once, at the taller size, the
+transcript was cut short and moved when the live desk took over.
+
+`bindDeskSnapshot` (`src/desk/desk-snapshot-release.ts`) takes the copy away
+once the live desk has drawn the same thing: the boot answered, and the open
+conversation's newest page read, or its refusal. The panels around the
+transcript (Changes, the rail) are their own chunks and reads and land a
+frame or two apart, so the copy then stays until the live page has been still
+for 120 ms, at most 1.5 s, and goes two frames after. A mutation observer
+watches the page only while the copy is up. A fresh copy is kept when the
+window goes away or is hidden, and every 30 s at an idle moment while it's
+shown; nothing watches the page between, so a stream or a scroll pays nothing
+for it. `scripts/test-desk-snapshot-ui.mjs` holds what the copy keeps and
+leaves out, the refusal of another build's copy, and the fitted scroll.
+
+For the copy to be the desk that starts, a window's first start opens the
+conversation the app last showed (`mako:last-conversation`, written with the
+selection; "new" opens New thread), not the newest live one; a reload keeps
+its own window's (`reloadSelection`, `test-reload-selection.ts`).
+
+The window was already shown on its first paint (`ready-to-show`): the copy
+is that paint. Drawing it costs 2–7 ms to parse and 12–19 ms of layout for a
+135 KB, 1,072-node desk.
+
+Measured in December 2026 from outside the app (a window-capture probe from
+launch to the first frame within 2% of the settled one), on a desk reopening
+a 152-turn conversation, main's renderer and this one alternating at the same
+load (30–56 on a 14-core Mac, so the spread is wide): a warm start completed in
+3,051/1,328/1,356 ms before and 1,140/1,600/1,271 ms after, a cold one (host
+too) in 4,599/12,892/4,602 ms before and 980/2,873/1,962 ms after. A cold start
+still waits as long for the host; the person sees their desk while it does.
+
 ## The phone's web client
 
 The web client (`src/web-client/`, built as `packages/web-client`) paints the
@@ -206,3 +261,25 @@ toward older messages. The host page's status bar style decides how much of
 the screen a Home Screen app gets: on iOS 27, `black-translucent` leaves the
 status bar's height at the bottom as a band no page can draw in, and the
 default gives the page the whole screen below the status bar.
+
+iOS reads the status bar style once, when the icon is added, and never at
+launch, so an icon added while the host page said `black-translucent` keeps
+the band whatever the page says now. Such an icon is the only standalone page
+on iOS with a top safe area in portrait, and `old-icon.ts` finds it by that:
+it switches the viewport to `viewport-fit=auto`, after which iOS gives the page
+the whole screen below the status bar. With `auto` iOS reports no bottom inset
+although the home indicator still sits over the page's foot, so the inset
+measured before the switch is kept in `--safe-bottom` (21 px in landscape on a
+phone that had one), and every bar's foot reads
+`var(--safe-bottom, env(safe-area-inset-bottom))` rather than the `env()`
+value alone. The icon has storage of its own, so it remembers and switches
+before its first paint next time; a new icon remembers nothing and never
+switches.
+
+A newer build reaches an open page through `build.json` (`update.ts`). The
+page normally reloads into it at a quiet moment, eight seconds untouched. A
+Home Screen app is brought forward frozen with the build it started with, and
+a person back for thirty seconds touches it the whole time, so coming back from
+hidden is also a moment to look: the page asks for the build at once and, if
+it's newer and nothing has been touched since, reloads before they begin
+(`takeOnReturn`, within three seconds of the return).

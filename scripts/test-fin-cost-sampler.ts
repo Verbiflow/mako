@@ -45,8 +45,9 @@ const [cursor, codex] = readings
 assert.equal(cursor!.harness, "cursor")
 assert.ok(Math.abs(cursor!.cores - 3.25) < 1e-9, `the provider and all it started, new processes in full: ${cursor!.cores}`)
 assert.equal(cursor!.memoryBytes, (90 + 4 + 600) * 1024 * 1024)
+assert.equal(cursor!.residentBytes, (90 + 4 + 600) * 1024 * 1024, "without a footprint read, resident size is the memory")
 assert.equal(cursor!.build, true, "a tsc under the Fin's shell marks the reading a build's")
-assert.deepEqual(codex, { harness: "codex", cores: 0.3, memoryBytes: 170 * 1024 * 1024 }, "the Mako app's own time is no Fin's")
+assert.deepEqual(codex, { harness: "codex", cores: 0.3, memoryBytes: 170 * 1024 * 1024, residentBytes: 170 * 1024 * 1024 }, "the Mako app's own time is no Fin's")
 
 now = 10_500
 assert.equal(await sampler.sample(fins), undefined, "a window under a second gives nothing and keeps the last reading")
@@ -81,7 +82,33 @@ assert.deepEqual(buildBytes([
   row(20, 1, 160, 0, "/opt/codex/bin/codex app-server"),
 ], owned, ["cursor-fin", "codex-fin"]), new Map([["cursor-fin", 3060 * 1024 * 1024], ["codex-fin", 0]]))
 
+// With footprints, a tree's memory is what it holds once: resident size counts the shared binary in each process.
+{
+  const MB = 1024 * 1024
+  let clock = 0
+  let rows: ProcessRow[] = [row(40, 1, 100, 10, "claude"), row(41, 40, 100, 1, "claude --mcp"), row(42, 40, 50, 1, "node mcp.js")]
+  const asked: number[][] = []
+  const counted = new FinCostSampler({
+    table: async () => rows,
+    owned: () => [{ pid: 40, owner: "claude-fin" }],
+    // 42 isn't read (gone between the table and the read, or another user's): its resident size stands in.
+    footprints: async (pids) => {
+      asked.push([...pids])
+      return new Map([[40, { bytes: 35 * MB, peakBytes: 40 * MB }], [41, { bytes: 20 * MB, peakBytes: 20 * MB }]])
+    },
+    now: () => clock,
+  })
+  await counted.sample([{ conversation: "claude-fin", harness: "claude" }])
+  clock = 10_000
+  rows = rows.map((entry) => ({ ...entry, cpuSeconds: entry.cpuSeconds + 1 }))
+  const [claude] = (await counted.sample([{ conversation: "claude-fin", harness: "claude" }]))!
+  assert.equal(claude!.memoryBytes, (35 + 20 + 50) * MB, "footprint where read, resident size where not")
+  assert.equal(claude!.residentBytes, 250 * MB, "and the resident sum beside it")
+  assert.deepEqual(asked.at(-1)?.sort(), [40, 41, 42], "the whole tree in one read")
+  assert.equal(asked.length, 1, "the first reading, which only opens the window, reads no footprints")
+}
+
 // This machine's own table reads: every row has a pid, and some process has spent CPU time.
 const live = await readProcessTable()
 assert.ok(live.length > 1 && live.every((entry) => entry.pid > 0) && live.some((entry) => entry.cpuSeconds > 0))
-console.log("Fin cost sampler: each Fin's provider and what it started, per harness, new processes in full, builds marked, other sessions and the app left out; the live process table reads")
+console.log("Fin cost sampler: each Fin's provider and what it started, per harness, by physical footprint, new processes in full, builds marked, other sessions and the app left out; the live process table reads")
