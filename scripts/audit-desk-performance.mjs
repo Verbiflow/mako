@@ -1071,12 +1071,18 @@ const PHASES = {
       window.__streaming = setInterval(() => applyLiveBatch({ id, revision: revision() + 1, updates: [{ kind: 'text', text: 'Word ' + (n++) + ' of the answer runs on in plain words. ' }] }), 50)
       return true
     })()`)
+    // What changes in the rail's rows meanwhile, by the element changed: a row repainted for each batch is its words.
+    await desk.evaluate(`(() => { window.__railChanges = {}; window.__railWatch = new MutationObserver((list) => { for (const change of list) { const node = change.target.nodeType === 1 ? change.target : change.target.parentElement; if (!node?.closest('${ROWS}')) continue; const key = change.type + ' ' + node.tagName.toLowerCase() + (node.className && typeof node.className === 'string' ? '.' + node.className.split(' ').slice(0, 2).join('.') : '') + (change.attributeName ? ' @' + change.attributeName : ''); window.__railChanges[key] = (window.__railChanges[key] ?? 0) + 1 } }); window.__railWatch.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true }); return true })()`)
     const streaming = { ...(await read()), paints: await paintsOver(desk) }
-    await desk.evaluate("clearInterval(window.__streaming), true")
+    streaming.railChanges = await desk.evaluate("(() => { window.__railWatch.disconnect(); return Object.fromEntries(Object.entries(window.__railChanges).sort((a, b) => b[1] - a[1]).slice(0, 8)) })()")
+    // The same with the live marks still, to tell what their motion costs while an agent streams.
+    await desk.evaluate("(() => { const style = document.createElement('style'); style.id = 'marks-still'; style.textContent = '.live-mark, .live-mark * { animation: none !important; will-change: auto !important }'; document.head.append(style); return true })()")
+    const streamingMarksStill = { ...(await read()), paints: await paintsOver(desk) }
+    await desk.evaluate("(document.getElementById('marks-still').remove(), clearInterval(window.__streaming), true)")
     await desk.evaluate("(() => { const style = document.createElement('style'); style.id = 'motion-paused'; style.textContent = '*, *::before, *::after { animation-play-state: paused !important }'; document.head.append(style); return true })()")
     const paused = await read()
     desk.close()
-    return { ...medians(shown), shown, streaming, paused }
+    return { ...medians(shown), shown, streaming, streamingMarksStill, paused }
   },
 
   /**
