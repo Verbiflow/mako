@@ -24,7 +24,7 @@ type Sdk = Awaited<ReturnType<typeof heavy.mcpShared.load>>
 type CallExtra = RequestHandlerExtra<ServerRequest, ServerNotification>
 
 /** What to start: the server's command, the values its variables take, and the folder it starts in. */
-export interface StdioSpec {
+interface StdioSpec {
   /** The server's name on the list, for the log. */
   name: string
   command: string

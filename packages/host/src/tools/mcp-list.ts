@@ -32,7 +32,7 @@ export function throughMako(server: McpListServer): boolean {
  * Thread that names no folder of its own. A project's server starts in a Thread's checkout and may keep state for the
  * one client it expects, and a relative command or argument is a path into that checkout.
  */
-export function sharesByDefault(server: McpListServer): boolean {
+function sharesByDefault(server: McpListServer): boolean {
   return server.transport === "stdio" && server.project === undefined && ![server.command, ...server.args].some(namesFolder)
 }
 
