@@ -179,6 +179,88 @@
   user-select: none;
 }
 
+/* A stretch of work folded behind one line: ✻, then whether it's open, then what it was. */
+[data-chat-style="console"] [data-fold-line] {
+  margin: 0;
+  padding: 0;
+  gap: 1ch;
+  min-height: var(--cn-lh);
+  height: auto;
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-fold-line]:is(:hover, :focus-visible) {
+  background: none;
+  color: var(--cn-ink);
+}
+[data-chat-style="console"] [data-fold-line] > svg {
+  display: none;
+}
+[data-chat-style="console"] [data-fold-line]::before {
+  content: "✻";
+  position: absolute;
+  left: calc(0px - var(--cn-gut));
+  top: 0;
+  width: 2ch;
+  text-align: center;
+  color: var(--cn-ink-3);
+  user-select: none;
+}
+[data-chat-style="console"] [data-fold-line] [data-fold-title]::before {
+  content: "▸ ";
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] [data-fold-line][aria-expanded="true"] [data-fold-title]::before {
+  content: "▾ ";
+}
+[data-chat-style="console"] [data-fold-line] [data-fold-title] {
+  max-width: none;
+}
+[data-chat-style="console"] [data-fold-line] [data-fold-detail]::before {
+  content: "· ";
+}
+/* Its steps stand on the column, their glyphs in the same gutter: one log, nothing ties them but the head. */
+[data-chat-style="console"] [data-turn-fold-body] {
+  margin: 2px 0 0;
+  padding: 0;
+  border: 0;
+  gap: var(--cn-gap);
+}
+
+/* A run of calls inside it, summed up on one line: ▸ in the gutter, its time at the end of a leader. */
+[data-chat-style="console"] [data-work-summary] {
+  align-self: stretch;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  gap: 1ch;
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-work-summary]:hover {
+  background: none;
+  color: var(--cn-ink);
+}
+[data-chat-style="console"] [data-work-summary] [data-lead]::before {
+  content: "▸";
+}
+[data-chat-style="console"] [data-work-summary][aria-expanded="true"] [data-lead]::before {
+  content: "▾";
+}
+[data-chat-style="console"] [data-work-summary] > .tabular {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 1ch;
+  justify-content: flex-end;
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] [data-work-summary] > .tabular::before {
+  content: "";
+  flex: 1 1 auto;
+  min-width: 3ch;
+  height: 1px;
+  align-self: center;
+  background: var(--cn-lead);
+}
+
 /* ---------- a call: ● in the gutter, its colour how it stands; words · leader · facts */
 
 [data-chat-style="console"] [data-transcript-tool] > .group\/row {

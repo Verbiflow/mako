@@ -22,6 +22,7 @@ export function FoldLine({ title, detail, open, strong, caution, onToggle, child
       type="button"
       aria-expanded={open}
       onClick={onToggle}
+      data-fold-line
       // A press with the mouse opens it and leaves focus where it was: a line in the transcript never keeps a box
       // around it after a click. From the keyboard it takes focus as any control, shown by its hover fill, not a ring.
       onMouseDown={(event) => event.preventDefault()}
@@ -40,7 +41,7 @@ export function FoldLine({ title, detail, open, strong, caution, onToggle, child
       />
       <span data-fold-title className={cn("truncate", detail ? "max-w-[70%] shrink-0" : "min-w-0")}>{title}</span>
       {children}
-      {detail ? <span className="min-w-0 truncate font-normal text-faint">{detail}</span> : null}
+      {detail ? <span data-fold-detail className="min-w-0 truncate font-normal text-faint">{detail}</span> : null}
     </button>
   )
 }
