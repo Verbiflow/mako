@@ -35,16 +35,11 @@ import type {
 import { EntrySink } from "../entry-sink.js"
 import { isReplyEntry, type Entry, type EntryOf, type RecordRef } from "../entries.js"
 import { openCodeFork } from "./opencode-fork.js"
+import { booleanValue, isJsonObject, isStringValue, numberValue, objectValue, stringValue, type JsonObject, type JsonValue } from "../json-value.js"
 
-type JsonScalar = boolean | number | string | null
-type JsonValue = JsonScalar | JsonObject | JsonValue[]
 type SqliteFields = Record<string, SQLOutputValue>
 type StoreKind = "current" | "legacy"
 type ToolBlock = Extract<DecodedBlock, { type: "tool" }>
-
-interface JsonObject {
-  [key: string]: JsonValue | undefined
-}
 
 interface StoredModel {
   id?: string
@@ -463,7 +458,7 @@ export class OpenCodeProvider implements SessionProvider {
     try {
       const kind = target.v2 ? "current" : storeKind(database, target.database)
       if (!kind) return null
-      const sum = (table: string) => sqliteNumber(database.prepare(`SELECT COALESCE(SUM(octet_length(data)), 0) AS bytes FROM ${table} WHERE session_id = ?`).get(target.id)?.bytes)
+      const sum = (table: string) => numberValue(database.prepare(`SELECT COALESCE(SUM(octet_length(data)), 0) AS bytes FROM ${table} WHERE session_id = ?`).get(target.id)?.bytes)
       const counted = kind === "current" ? [sum("session_message")] : [sum("message"), sum("part")]
       let total = 0
       for (const bytes of counted) {
@@ -517,7 +512,7 @@ function storeKind(database: DatabaseSync, path: string): StoreKind | null {
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('session', 'message', 'part', 'session_message')"
       )
       .all()
-      .map((row) => sqliteText(row.name))
+      .map((row) => stringValue(row.name))
       .filter((name): name is string => name !== undefined)
   )
   if (!names.has("session")) return null
@@ -604,27 +599,27 @@ function sessionQuery(
 }
 
 function parseSessionRow(fields: SqliteFields): SessionRow | null {
-  const id = sqliteText(fields.id)
+  const id = stringValue(fields.id)
   if (!id) return null
-  const updatedAt = sqliteNumber(fields.time_updated)
-  const revisionTime = sqliteNumber(fields.revision_time) ?? updatedAt ?? 0
+  const updatedAt = numberValue(fields.time_updated)
+  const revisionTime = numberValue(fields.revision_time) ?? updatedAt ?? 0
   return {
     id,
-    directory: sqliteText(fields.directory),
-    projectWorktree: sqliteText(fields.project_worktree),
-    projectName: sqliteText(fields.project_name),
-    title: sqliteText(fields.title),
-    model: parseObject(sqliteText(fields.model)),
-    startedAt: sqliteNumber(fields.time_created),
+    directory: stringValue(fields.directory),
+    projectWorktree: stringValue(fields.project_worktree),
+    projectName: stringValue(fields.project_name),
+    title: stringValue(fields.title),
+    model: parseObject(stringValue(fields.model)),
+    startedAt: numberValue(fields.time_created),
     updatedAt,
     archived:
       fields.time_archived !== null && fields.time_archived !== undefined,
-    archivedAt: sqliteNumber(fields.time_archived),
+    archivedAt: numberValue(fields.time_archived),
     revision: revisionOf(
       revisionTime,
-      sqliteNumber(fields.revision_count) ?? 0
+      numberValue(fields.revision_count) ?? 0
     ),
-    revert: StagedRevert.safeParse(parseObject(sqliteText(fields.revert))).data,
+    revert: StagedRevert.safeParse(parseObject(stringValue(fields.revert))).data,
   }
 }
 
@@ -675,7 +670,7 @@ function forkParent(
   table: "session" | "session_v2"
 ): string | undefined {
   if (table === "session_v2" && hasColumn(database, "session_v2", "fork_session_id")) {
-    const recorded = sqliteText(database.prepare("SELECT fork_session_id AS fork FROM session_v2 WHERE id = ?").get(row.id)?.fork)
+    const recorded = stringValue(database.prepare("SELECT fork_session_id AS fork FROM session_v2 WHERE id = ?").get(row.id)?.fork)
     if (recorded) return recorded
   }
   const match = row.title?.match(FORK_TITLE)
@@ -693,7 +688,7 @@ function forkParent(
       )
       .all(title, row.directory, row.id, row.startedAt ?? Number.MAX_SAFE_INTEGER)
     for (const candidate of candidates) {
-      const id = sqliteText(candidate.id)
+      const id = stringValue(candidate.id)
       if (id && firstUserTitle(database, kind, id) === prompt) return id
     }
   } catch {
@@ -727,8 +722,8 @@ function firstUserTitle(
             )
             .all(sessionId)
     for (const row of rows) {
-      const data = parseObject(sqliteText(row.data))
-      const title = titleFrom(data ? jsonText(data.text) : undefined)
+      const data = parseObject(stringValue(row.data))
+      const title = titleFrom(data ? stringValue(data.text) : undefined)
       if (title) return title
     }
   } catch {
@@ -749,7 +744,7 @@ function latestModel(
     )
     .all(sessionId)
   for (const row of rows) {
-    const data = parseObject(sqliteText(row.data))
+    const data = parseObject(stringValue(row.data))
     if (!data) continue
     const model = modelFromData(data)
     if (model?.id || model?.provider) return model
@@ -780,7 +775,7 @@ function currentEntries(
 ): ReadEntries {
   // OpenCode deletes from the revert's message on when it commits the undo.
   const boundary = revert
-    ? sqliteNumber(database.prepare("SELECT seq FROM session_message WHERE session_id = ? AND id = ?").get(sessionId, revert.messageID)?.seq)
+    ? numberValue(database.prepare("SELECT seq FROM session_message WHERE session_id = ? AND id = ?").get(sessionId, revert.messageID)?.seq)
     : undefined
   const until = boundary ?? Number.MAX_SAFE_INTEGER
   const stored = database
@@ -801,7 +796,7 @@ function currentEntries(
   }
   sink.reading(undefined)
   if (boundary !== undefined) {
-    const undone = sqliteNumber(database.prepare("SELECT COUNT(*) AS count FROM session_message WHERE session_id = ? AND seq >= ? AND type IN ('user', 'assistant')").get(sessionId, boundary)?.count) ?? 0
+    const undone = numberValue(database.prepare("SELECT COUNT(*) AS count FROM session_message WHERE session_id = ? AND seq >= ? AND type IN ('user', 'assistant')").get(sessionId, boundary)?.count) ?? 0
     if (undone) sink.push(undoneEvent(undone))
   }
   return { entries: sink.done(), unread: sink.unreadRecords }
@@ -820,8 +815,8 @@ function storedParts(database: DatabaseSync): ((row: StoredRow) => { content: Js
     const content: JsonObject[] = []
     const rows: NonNullable<RecordRef["rows"]> = []
     for (const fields of select.iterate(row.id)) {
-      const ordinal = sqliteNumber(fields.ordinal)
-      const data = parseObject(sqliteText(fields.data))
+      const ordinal = numberValue(fields.ordinal)
+      const data = parseObject(stringValue(fields.data))
       if (ordinal === undefined || !data) continue
       content.push(data)
       rows.push({ table: "session_part", key: { message_id: row.id, ordinal } })
@@ -864,7 +859,7 @@ function legacyEntries(
   const byMessage = new Map<string, StoredRow[]>()
   for (const fields of parts) {
     const row = parseStoredRow(fields)
-    const messageId = sqliteText(fields.message_id)
+    const messageId = stringValue(fields.message_id)
     if (!row || !messageId) continue
     const held = byMessage.get(messageId)
     if (held) held.push(row)
@@ -900,14 +895,14 @@ interface Execution {
  * `skill` rows are protocol, not conversation, and are left out.
  */
 function pushCurrent(sink: EntrySink, row: StoredRow, execution: Execution, sessionId: string, cwd: string): void {
-  const type = row.type ?? jsonText(row.data.type)
+  const type = row.type ?? stringValue(row.data.type)
   const at = isoOf(timeCreated(row.data) ?? row.timeCreated)
   const steers = type === "user" && execution.running ? execution.prompt : undefined
   if (type === "user") execution.running = true
   if (type === "assistant") {
-    const finish = jsonText(row.data.finish)
+    const finish = stringValue(row.data.finish)
     // A retried step continues its execution; OpenCode resumes it with a synthetic "continue".
-    execution.running = finish === undefined || finish === "tool-calls" || jsonObject(row.data.retry) !== undefined
+    execution.running = finish === undefined || finish === "tool-calls" || objectValue(row.data.retry) !== undefined
     if (!execution.running) execution.prompt = undefined
   }
   // However its last step ended, interrupted included, the turn is over.
@@ -916,14 +911,14 @@ function pushCurrent(sink: EntrySink, row: StoredRow, execution: Execution, sess
     execution.prompt = undefined
   }
   if (type === "synthetic") {
-    const metadata = jsonObject(row.data.metadata)
+    const metadata = objectValue(row.data.metadata)
     const notice = {
-      text: jsonText(row.data.text),
-      description: jsonText(row.data.description),
-      source: jsonText(metadata?.source),
-      state: jsonText(metadata?.state),
-      exit: jsonNumber(metadata?.exit),
-      signal: jsonText(metadata?.signal),
+      text: stringValue(row.data.text),
+      description: stringValue(row.data.description),
+      source: stringValue(metadata?.source),
+      state: stringValue(metadata?.state),
+      exit: numberValue(metadata?.exit),
+      signal: stringValue(metadata?.signal),
     }
     if (isOpenCodeInstruction(notice)) return
     if (!execution.running) {
@@ -934,7 +929,7 @@ function pushCurrent(sink: EntrySink, row: StoredRow, execution: Execution, sess
     return
   }
   if (type === "user") {
-    const text = jsonText(row.data.text)
+    const text = stringValue(row.data.text)
     const attachments = fileParts([
       ...(Array.isArray(row.data.content) ? row.data.content : []),
       ...(Array.isArray(row.data.parts) ? row.data.parts : []),
@@ -954,19 +949,19 @@ function pushCurrent(sink: EntrySink, row: StoredRow, execution: Execution, sess
     placeUnread(sink, unread, pushed)
     execution.context = contextTokens(row.data) ?? execution.context
     // A step that failed and was retried did not fail the turn.
-    const retry = retryEvent(jsonObject(row.data.retry))
+    const retry = retryEvent(objectValue(row.data.retry))
     if (retry) pushEvent(sink, at, retry, row.id)
     if (isInterrupted(row.data))
       pushEvent(sink, at, { label: "Interrupted" }, row.id)
     else if (!retry) {
-      const failure = failedTurn(jsonObject(row.data.error))
+      const failure = failedTurn(objectValue(row.data.error))
       if (failure) pushEvent(sink, at, failure, row.id)
     }
     return
   }
   if (type === "shell") {
-    const command = jsonText(row.data.command)
-    const output = jsonText(row.data.output)
+    const command = stringValue(row.data.command)
+    const output = stringValue(row.data.output)
     sink.push({
       kind: "assistant",
       at,
@@ -982,15 +977,15 @@ function pushCurrent(sink: EntrySink, row: StoredRow, execution: Execution, sess
     return
   }
   if (type === "compaction") {
-    const status = jsonText(row.data.status)
+    const status = stringValue(row.data.status)
     if (status === "failed")
       pushEvent(sink, at, compactionFailedEvent(errorText(row.data.error) || undefined), row.id)
     // A running compaction has not happened yet; the row settles when it ends.
     else if (status !== "running")
       pushEvent(sink, at, compactionEvent({
-        trigger: compactionTrigger(jsonText(row.data.reason)),
+        trigger: compactionTrigger(stringValue(row.data.reason)),
         tokensBefore: execution.context,
-        summary: jsonText(row.data.summary),
+        summary: stringValue(row.data.summary),
         durationMs: elapsed(timeCreated(row.data) ?? row.timeCreated, row.timeUpdated),
       }), row.id)
     return
@@ -1005,21 +1000,21 @@ function pushLegacy(
   parts: StoredRow[],
   cwd: string
 ): void {
-  const role = jsonText(message.data.role)
+  const role = stringValue(message.data.role)
   const at = isoOf(timeCreated(message.data) ?? message.timeCreated)
   const unknown = new Map<StoredRow, EntryOf<"unread">>()
   for (const part of parts) {
-    const type = jsonText(part.data.type)
+    const type = stringValue(part.data.type)
     if (type !== undefined && Object.hasOwn(OPENCODE_LEGACY_PARTS, type)) continue
     const entry = sink.unreadEntry(`part ${type ?? "(no type)"}`, type === undefined ? "unreadable" : "unknown", part.data)
     entry.record = { rows: [{ table: "part", key: { id: part.id } }] }
     unknown.set(part, entry)
   }
   const compaction = parts.find(
-    (part) => jsonText(part.data.type) === "compaction"
+    (part) => stringValue(part.data.type) === "compaction"
   )
   if (compaction) {
-    pushEvent(sink, at, compactionEvent({ trigger: jsonBoolean(compaction.data.auto) === true ? "automatic" : "manual" }), compaction.id)
+    pushEvent(sink, at, compactionEvent({ trigger: booleanValue(compaction.data.auto) === true ? "automatic" : "manual" }), compaction.id)
     for (const entry of unknown.values()) sink.place(entry)
     return
   }
@@ -1027,11 +1022,11 @@ function pushLegacy(
     const text = parts
       .filter(
         (part) =>
-          jsonText(part.data.type) === "text" &&
-          jsonBoolean(part.data.synthetic) !== true &&
-          jsonBoolean(part.data.ignored) !== true
+          stringValue(part.data.type) === "text" &&
+          booleanValue(part.data.synthetic) !== true &&
+          booleanValue(part.data.ignored) !== true
       )
-      .map((part) => jsonText(part.data.text) ?? "")
+      .map((part) => stringValue(part.data.text) ?? "")
       .filter((value) => value.trim().length > 0)
       .join("\n")
     const attachments = fileParts(parts.map((part) => part.data))
@@ -1050,7 +1045,7 @@ function pushLegacy(
   const retries: { marker: TranscriptEvent; record: string }[] = []
   let usage = usageFrom(message.data)
   for (const part of parts) {
-    const type = jsonText(part.data.type)
+    const type = stringValue(part.data.type)
     const entry = unknown.get(part)
     if (entry) unread.push({ entry, after: blocks.length })
     const from = (block: DecodedBlock): DecodedBlock => {
@@ -1067,16 +1062,16 @@ function pushLegacy(
       continue
     }
     if (type === "reasoning") {
-      const text = jsonText(part.data.text)
+      const text = stringValue(part.data.text)
       if (text) blocks.push(from({ type: "thinking", id: part.id, text }))
       continue
     }
     if (type === "text") {
-      const text = jsonText(part.data.text)
+      const text = stringValue(part.data.text)
       if (
         text &&
-        jsonBoolean(part.data.synthetic) !== true &&
-        jsonBoolean(part.data.ignored) !== true
+        booleanValue(part.data.synthetic) !== true &&
+        booleanValue(part.data.ignored) !== true
       )
         blocks.push(from({ type: "text", id: part.id, text }))
       continue
@@ -1095,7 +1090,7 @@ function pushLegacy(
   if (isInterrupted(message.data))
     pushEvent(sink, at, { label: "Interrupted" }, message.id)
   else {
-    const failure = failedTurn(jsonObject(message.data.error))
+    const failure = failedTurn(objectValue(message.data.error))
     if (failure) pushEvent(sink, at, failure, message.id)
   }
 }
@@ -1141,7 +1136,7 @@ function placeUnread(sink: EntrySink, unread: readonly PlacedUnread[], pushed: b
 /** A Plan step's reply shows as its plan card, as it does live. */
 function withPlanCard(messageId: string, data: JsonObject, blocks: DecodedBlock[]): DecodedBlock[] {
   const texts = blocks.flatMap((block) => block.type === "text" ? [block.text] : [])
-  const plan = openCodePlan(messageId, jsonText(data.agent), jsonText(data.finish), texts)
+  const plan = openCodePlan(messageId, stringValue(data.agent), stringValue(data.finish), texts)
   const card = plan && proposedPlanBlock(plan.id, plan.text)
   return card ? [...blocks.filter((block) => block.type !== "text"), card] : blocks
 }
@@ -1177,7 +1172,7 @@ function storedReply(sink: EntrySink, sessionId: string, messageId: string, data
   const projection = new OpenCodeContent(sessionId, cwd)
   const updates: LiveUpdate[] = []
   const unread: PlacedUnread[] = []
-  projection.stepStarted(sessionId, messageId, jsonText(data.agent) ?? "")
+  projection.stepStarted(sessionId, messageId, stringValue(data.agent) ?? "")
   const parts = Array.isArray(data.content) ? data.content : []
   parts.forEach((part, ordinal) => {
     const read = StoredPart.safeParse(part).data
@@ -1191,7 +1186,7 @@ function storedReply(sink: EntrySink, sessionId: string, messageId: string, data
       const attachments = fileParts([part])
       for (const attachment of attachments) updates.push({ kind: "attachment", attachment })
       if (attachments.length) return
-      const type = jsonText(jsonObject(part)?.type)
+      const type = stringValue(objectValue(part)?.type)
       const entry = type === undefined || OPENCODE_ASSISTANT_CONTENT.has(type)
         ? sink.unreadEntry(`assistant ${type ?? "part"}`, "unreadable", part)
         : sink.unreadEntry(`assistant ${type}`, "unknown", part)
@@ -1210,7 +1205,7 @@ function storedReply(sink: EntrySink, sessionId: string, messageId: string, data
     if (state.status === "completed") updates.push(...projection.toolEnded(sessionId, tool.id, { content, metadata: state.metadata }))
     else if (state.status === "error") updates.push(...projection.toolEnded(sessionId, tool.id, { content, error: state.error ?? { type: "error", message: "" } }))
   })
-  updates.push(...projection.stepEnded(sessionId, messageId, jsonText(data.finish)))
+  updates.push(...projection.stepEnded(sessionId, messageId, stringValue(data.finish)))
   const session = `${sessionId}:`
   const blocks = liveEntryBlocks(reduceLiveUpdates([], updates)).map((block) =>
     block.type === "tool" && block.id?.startsWith(session) ? { ...block, id: block.id.slice(session.length) } : block)
@@ -1219,9 +1214,9 @@ function storedReply(sink: EntrySink, sessionId: string, messageId: string, data
 
 /** A legacy (OpenCode 1.x) `part` row's tool. */
 function legacyTool(data: JsonObject, cwd: string): ToolBlock {
-  const state = jsonObject(data.state)
-  const status = state ? jsonText(state.status) : undefined
-  const name = jsonText(data.tool) ?? jsonText(data.name) ?? "tool"
+  const state = objectValue(data.state)
+  const status = state ? stringValue(state.status) : undefined
+  const name = stringValue(data.tool) ?? stringValue(data.name) ?? "tool"
   const input = state?.input
   const block: ToolBlock = {
     type: "tool",
@@ -1230,18 +1225,18 @@ function legacyTool(data: JsonObject, cwd: string): ToolBlock {
   }
   const details = openCodeToolDetails(name, OpenCodeEditInput.safeParse(input).data, cwd)
   if (details) block.details = details
-  const id = jsonText(data.callID) ?? jsonText(data.id)
+  const id = stringValue(data.callID) ?? stringValue(data.id)
   if (id) block.id = id
   if (!state) return block
   const attachments = fileParts(state.attachments ?? state.content)
   if (attachments.length) block.attachments = attachments
   if (status === "completed") {
-    block.output = normalizeToolOutput(jsonText(state.output))
+    block.output = normalizeToolOutput(stringValue(state.output))
     if (openCodeFailedExit(state.metadata)) block.error = true
     return block
   }
   if (status === "error") {
-    block.output = normalizeToolOutput(jsonText(state.error))
+    block.output = normalizeToolOutput(stringValue(state.error))
     block.error = true
   }
   if (/cancel/i.test(status ?? "")) block.canceled = true
@@ -1250,7 +1245,7 @@ function legacyTool(data: JsonObject, cwd: string): ToolBlock {
 
 function usageFrom(data: JsonObject): TurnUsage | undefined {
   const tokens = OpenCodeSavedTokens.parse(data.tokens)
-  const cost = jsonNumber(data.cost)
+  const cost = numberValue(data.cost)
   if (!tokens && cost === undefined) return undefined
   const usage: TurnUsage = {}
   if (tokens) {
@@ -1269,23 +1264,23 @@ function modelFromSession(
 ): StoredModel | null {
   if (!row.model) return null
   return {
-    id: jsonText(row.model.id) ?? jsonText(row.model.modelID),
-    provider: jsonText(row.model.providerID),
-    effort: jsonText(row.model.variant),
+    id: stringValue(row.model.id) ?? stringValue(row.model.modelID),
+    provider: stringValue(row.model.providerID),
+    effort: stringValue(row.model.variant),
   }
 }
 
 function modelFromData(
   data: JsonObject
 ): StoredModel | null {
-  const model = jsonObject(data.model)
+  const model = objectValue(data.model)
   const id =
-    jsonText(data.modelID) ??
-    (model ? (jsonText(model.id) ?? jsonText(model.modelID)) : undefined)
+    stringValue(data.modelID) ??
+    (model ? (stringValue(model.id) ?? stringValue(model.modelID)) : undefined)
   const provider =
-    jsonText(data.providerID) ??
-    (model ? jsonText(model.providerID) : undefined)
-  const effort = jsonText(data.variant) ?? (model ? jsonText(model.variant) : undefined)
+    stringValue(data.providerID) ??
+    (model ? stringValue(model.providerID) : undefined)
+  const effort = stringValue(data.variant) ?? (model ? stringValue(model.variant) : undefined)
   if (provider === OPENCODE_IMPORTED_MODEL.providerID && id === OPENCODE_IMPORTED_MODEL.id) return null
   return id || provider ? { id, provider, effort } : null
 }
@@ -1317,13 +1312,13 @@ function contextTokens(data: JsonObject): number | undefined {
 
 /** A v2 step's `retry` or a v1 `retry` part: the attempt OpenCode scheduled after an error. */
 function retryEvent(retry: JsonObject | undefined): TranscriptEvent | undefined {
-  return retry ? openCodeRetried(jsonNumber(retry.attempt), errorText(retry.error)) : undefined
+  return retry ? openCodeRetried(numberValue(retry.attempt), errorText(retry.error)) : undefined
 }
 
 /** An error that ended the turn; a stopped turn reads as interrupted instead. */
 function failedTurn(error: JsonObject | undefined): TranscriptEvent | undefined {
   if (!error) return undefined
-  const kind = jsonText(error.type) ?? jsonText(error.name)
+  const kind = stringValue(error.type) ?? stringValue(error.name)
   const message = errorText(error)
   if (!kind && !message) return undefined
   return openCodeTurnFailed(kind, message)
@@ -1332,17 +1327,17 @@ function failedTurn(error: JsonObject | undefined): TranscriptEvent | undefined 
 
 /** The first line of a message, short enough to sit beside a label. */
 function isInterrupted(data: JsonObject): boolean {
-  const finish = jsonText(data.finish)?.toLowerCase()
+  const finish = stringValue(data.finish)?.toLowerCase()
   if (
     finish &&
     ["abort", "aborted", "cancelled", "interrupted"].includes(finish)
   )
     return true
-  const error = jsonObject(data.error)
+  const error = objectValue(data.error)
   if (!error) return false
   const name = (
-    jsonText(error.name) ??
-    jsonText(error.type) ??
+    stringValue(error.name) ??
+    stringValue(error.type) ??
     ""
   ).toLowerCase()
   const message = errorText(error).toLowerCase()
@@ -1356,22 +1351,22 @@ function isInterrupted(data: JsonObject): boolean {
 function errorText(value: JsonValue | undefined): string {
   if (isStringValue(value)) return value
   if (!isJsonObject(value)) return ""
-  const direct = jsonText(value.message)
+  const direct = stringValue(value.message)
   if (direct) return direct
-  const data = jsonObject(value.data)
-  return data ? (jsonText(data.message) ?? "") : ""
+  const data = objectValue(value.data)
+  return data ? (stringValue(data.message) ?? "") : ""
 }
 
 
 function parseStoredRow(fields: SqliteFields): StoredRow | null {
-  const id = sqliteText(fields.id)
-  const data = parseObject(sqliteText(fields.data))
+  const id = stringValue(fields.id)
+  const data = parseObject(stringValue(fields.data))
   if (!id || !data) return null
   return {
     id,
-    type: sqliteText(fields.type),
-    timeCreated: sqliteNumber(fields.time_created),
-    timeUpdated: sqliteNumber(fields.time_updated),
+    type: stringValue(fields.type),
+    timeCreated: numberValue(fields.time_created),
+    timeUpdated: numberValue(fields.time_updated),
     data,
   }
 }
@@ -1392,8 +1387,8 @@ function elapsed(from: number | undefined, to: number | undefined): number | und
 }
 
 function timeCreated(data: JsonObject): number | undefined {
-  const time = jsonObject(data.time)
-  return time ? (jsonNumber(time.created) ?? jsonNumber(time.start)) : undefined
+  const time = objectValue(data.time)
+  return time ? (numberValue(time.created) ?? numberValue(time.start)) : undefined
 }
 
 /** Archiving or renaming may leave the row's times alone; the stamp still has to move. */
@@ -1457,50 +1452,6 @@ function formatJson(value: JsonValue | undefined): string | undefined {
   return isStringValue(value) ? value : JSON.stringify(value)
 }
 
-function jsonObject(value: JsonValue | undefined): JsonObject | undefined {
-  return isJsonObject(value) ? value : undefined
-}
-
-function jsonText(value: JsonValue | undefined): string | undefined {
-  return isStringValue(value) ? value : undefined
-}
-
-function jsonNumber(value: JsonValue | undefined): number | undefined {
-  return isNumberValue(value) && Number.isFinite(value) ? value : undefined
-}
-
-function jsonBoolean(value: JsonValue | undefined): boolean | undefined {
-  return isBooleanValue(value) ? value : undefined
-}
-
-function isJsonObject(value: JsonValue | undefined): value is JsonObject {
-  return Object.prototype.toString.call(value) === "[object Object]"
-}
-
-function isStringValue(
-  value: JsonValue | SQLOutputValue | undefined
-): value is string {
-  return Object.prototype.toString.call(value) === "[object String]"
-}
-
-function isNumberValue(
-  value: JsonValue | SQLOutputValue | undefined
-): value is number {
-  return Object.prototype.toString.call(value) === "[object Number]"
-}
-
-function isBooleanValue(value: JsonValue | undefined): value is boolean {
-  return Object.prototype.toString.call(value) === "[object Boolean]"
-}
-
-function sqliteText(value: SQLOutputValue | undefined): string | undefined {
-  return isStringValue(value) ? value : undefined
-}
-
-function sqliteNumber(value: SQLOutputValue | undefined): number | undefined {
-  return isNumberValue(value) && Number.isFinite(value) ? value : undefined
-}
-
 function unchangedUpdate(nextByte: number): SessionUpdate {
   return { entries: [], nextByte, replace: false }
 }
@@ -1510,19 +1461,19 @@ function fileParts(value: JsonValue | undefined): AttachmentContent[] {
   const attachments: AttachmentContent[] = []
   for (const part of value) {
     if (!isJsonObject(part)) continue
-    const type = jsonText(part.type)
+    const type = stringValue(part.type)
     const mime =
-      jsonText(part.mime) ??
-      jsonText(part.mediaType) ??
+      stringValue(part.mime) ??
+      stringValue(part.mediaType) ??
       "application/octet-stream"
     // OpenCode 2.x keeps a prompt's file on its message: the bytes, and the URI they came from unless inline.
-    const source = jsonObject(part.source)
-    const data = jsonText(part.data)
-    const url = jsonText(part.url) ?? jsonText(part.uri)
-      ?? (jsonText(source?.type) === "uri" ? jsonText(source?.uri) : undefined)
+    const source = objectValue(part.source)
+    const data = stringValue(part.data)
+    const url = stringValue(part.url) ?? stringValue(part.uri)
+      ?? (stringValue(source?.type) === "uri" ? stringValue(source?.uri) : undefined)
       ?? (data ? `data:${mime};base64,${data}` : undefined)
     if (type !== "file" && (type !== undefined || !url)) continue
-    const name = openCodeFileName(jsonText(part.filename) ?? jsonText(part.name))
+    const name = openCodeFileName(stringValue(part.filename) ?? stringValue(part.name))
     attachments.push(
       url
         ? attachmentFromUrl(name, mime, url)

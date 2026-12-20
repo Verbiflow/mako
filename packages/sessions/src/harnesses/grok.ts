@@ -2,6 +2,7 @@ import { z } from "zod"
 import type { AcpDecoderHooks, AcpUserChunk } from "../acp-decoder.js"
 import type { AcpToolReading, AcpToolUpdate } from "../acp-tool-details.js"
 import type { LiveUpdate } from "../live-content.js"
+import type { JsonValue } from "../json-value.js"
 import { backgroundCommandTurn, causeBody, outputBody, outputTail, subagentTurn, UNNAMED_TURN, type ProviderTurnCause } from "../provider-turn.js"
 import { exclusiveTokens, inclusiveTokens, tokenCount, type HarnessTokens } from "./tokens.js"
 import { defineVocabulary } from "./vocabulary.js"
@@ -667,7 +668,7 @@ export class GrokWokenSpend<T> {
 }
 
 /** The subagent whose finish wakes its parent: `subagent_finished` with `will_wake`, by its session's id. */
-export function grokWakingChild(update: z.core.util.JSONType | undefined): string | undefined {
+export function grokWakingChild(update: JsonValue | undefined): string | undefined {
   const finished = GrokWakingFinish.safeParse(update).data
   return finished?.will_wake ? finished.child_session_id ?? finished.subagent_id : undefined
 }
@@ -711,7 +712,7 @@ const LineMeta = z.lazy(() => z.object({ agentTimestampMs: z.number().optional()
 const GrokLineTime = z.lazy(() => z.object({ timestamp: LineSeconds, params: z.object({ _meta: LineMeta }).loose().optional().catch(undefined) }).loose())
 
 /** When a line of a Grok session's `updates.jsonl` was written (`lineMillis`), from the line as JSON. */
-export function grokLineMillis(line: z.core.util.JSONType | undefined): number | undefined {
+export function grokLineMillis(line: JsonValue | undefined): number | undefined {
   const time = GrokLineTime.safeParse(line).data
   return time && lineMillis(time.timestamp, time.params?._meta?.agentTimestampMs ?? undefined)
 }

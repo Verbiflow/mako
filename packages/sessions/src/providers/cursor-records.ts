@@ -4,19 +4,13 @@ import type { UnreadRecord } from "../format.js"
 import { cursorMessagePart } from "../harnesses/cursor.js"
 import { readPromptAttachments } from "../prompt-attachments.js"
 import { normalizeToolOutput } from "../tool-output.js"
+import { isJsonObject, isStringValue, parseJson, stringValue, type JsonValue } from "../json-value.js"
 
 /**
  * The records a Cursor agent store keeps, shared by the CLI's chats and the
  * SDK's agents: `blobs` holds each message as JSON under its hash, and a
  * root protobuf lists the conversation's hashes in order.
  */
-
-export type JsonScalar = boolean | number | string | null
-export type JsonValue = JsonScalar | JsonObject | JsonValue[]
-
-export interface JsonObject {
-  [key: string]: JsonValue | undefined
-}
 
 export interface CursorRoot {
   hashes: string[]
@@ -112,37 +106,10 @@ export interface BlobDataRow {
   data: NodeJS.NonSharedUint8Array
 }
 
-export function isStringValue(
-  value: JsonValue | SQLOutputValue | undefined
-): value is string {
-  return Object.prototype.toString.call(value) === "[object String]"
-}
-
-export function isNumberValue(value: JsonValue | SQLOutputValue | undefined): value is number {
-  return Object.prototype.toString.call(value) === "[object Number]"
-}
-
 export function isBytesValue(
   value: SQLOutputValue | undefined
 ): value is NodeJS.NonSharedUint8Array {
   return Object.prototype.toString.call(value) === "[object Uint8Array]"
-}
-
-export function isJsonObject(value: JsonValue | undefined): value is JsonObject {
-  return Object.prototype.toString.call(value) === "[object Object]"
-}
-
-export function stringValue(value: JsonValue | undefined): string | undefined {
-  return isStringValue(value) ? value : undefined
-}
-
-export function parseJson(raw: string): JsonValue | undefined {
-  try {
-    const value: JsonValue = JSON.parse(raw)
-    return value
-  } catch {
-    return undefined
-  }
 }
 
 /**

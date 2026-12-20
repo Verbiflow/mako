@@ -17,7 +17,7 @@ import { existsSync } from "node:fs"
 import { readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
-import type { DatabaseSync, SQLOutputValue, StatementSync } from "node:sqlite"
+import type { DatabaseSync, StatementSync } from "node:sqlite"
 import { openReadOnly, type NativeStores } from "../read-only-sqlite.js"
 import type { WriterEvidenceLookups } from "../record-evidence.js"
 import type { WriterEvidence } from "../record-writers.js"
@@ -39,13 +39,7 @@ import {
 import type { Entry, RecordRef } from "../entries.js"
 import { SessionUnreadable, type NativeFile, type SessionProvider } from "./types.js"
 import type { ChildTranscript } from "../children.js"
-
-type JsonScalar = boolean | number | string | null
-type JsonValue = JsonScalar | JsonRecord | JsonValue[]
-
-interface JsonRecord {
-  [key: string]: JsonValue | undefined
-}
+import { isJsonObject, isStringValue, parseJson, readNumber, readString, type JsonObject, type JsonValue } from "../json-value.js"
 
 type SqliteStatementResult = ReturnType<StatementSync["get"]>
 const StoredMessage = z.lazy(() => z.object({ position: z.number().int().nonnegative(), kind: z.string(), payload: z.string() }))
@@ -66,26 +60,26 @@ const MAX_NESTED_RUNS = 8
  * `unread` names a kind it can't read, which must not vanish.
  */
 interface StoredNotifications {
-  notifications: JsonRecord[]
+  notifications: JsonObject[]
   unread?: string
 }
 
-function storedNotifications(kind: string, message: JsonRecord, depth = 0): StoredNotifications {
+function storedNotifications(kind: string, message: JsonObject, depth = 0): StoredNotifications {
   const content = message.content
   switch (kind) {
     case "tool_call":
-      return { notifications: isJsonRecord(content) ? [{ ...content, sessionUpdate: "tool_call" }] : [] }
+      return { notifications: isJsonObject(content) ? [{ ...content, sessionUpdate: "tool_call" }] : [] }
     case "plan":
-      return { notifications: isJsonRecord(content) ? [{ ...content, sessionUpdate: "plan" }] : [] }
+      return { notifications: isJsonObject(content) ? [{ ...content, sessionUpdate: "plan" }] : [] }
     case "subagent":
       return { notifications: [] }
     case "scripted_run":
     case "workflow_run": {
-      const notifications: JsonRecord[] = []
+      const notifications: JsonObject[] = []
       let unread: string | undefined
       const children = message.childMessages
       for (const child of isJsonArray(children) && depth < MAX_NESTED_RUNS ? children : []) {
-        if (!isJsonRecord(child)) continue
+        if (!isJsonObject(child)) continue
         const nested = storedNotifications(readString(child, "kind") ?? "", child, depth + 1)
         notifications.push(...nested.notifications)
         unread ??= nested.unread
@@ -96,7 +90,7 @@ function storedNotifications(kind: string, message: JsonRecord, depth = 0): Stor
     case "progress_marker":
       return { notifications: [] }
     default:
-      return isJsonArray(content) ? { notifications: content.filter(isJsonRecord) } : { notifications: [], unread: kind || "unnamed" }
+      return isJsonArray(content) ? { notifications: content.filter(isJsonObject) } : { notifications: [], unread: kind || "unnamed" }
   }
 }
 
@@ -396,11 +390,11 @@ export class DevinLocalProvider implements SessionProvider {
       const rows = db.prepare("SELECT payload FROM messages WHERE kind = 'subagent' AND instr(payload, ?) > 0").all(agentId)
       const payload = rows.map((row) => parseJson(String(row["payload"] ?? ""))).find((value) => JournalSubagent.safeParse(value).data?.agentId === agentId)
       const subagent = JournalSubagent.safeParse(payload)
-      if (!isJsonRecord(payload) || !subagent.success) return null
+      if (!isJsonObject(payload) || !subagent.success) return null
       const into = translator(journalOf(journal))
       const messages = payload.childMessages
       for (const message of isJsonArray(messages) ? messages : [])
-        if (isJsonRecord(message))
+        if (isJsonObject(message))
           for (const notification of storedNotifications(readString(message, "kind") ?? "", message).notifications)
             into.push(JSON.stringify({ notification }))
       const ref: ThreadRef = {
@@ -453,7 +447,7 @@ export class DevinLocalProvider implements SessionProvider {
         next = row.position + 1
         reading?.({ rows: [{ table: "messages", key: { position: row.position } }] })
         const payload = parseJson(raw)
-        if (!isJsonRecord(payload)) {
+        if (!isJsonObject(payload)) {
           unavailable?.("messages", "unreadable", raw)
           continue
         }
@@ -504,14 +498,14 @@ export class DevinLocalProvider implements SessionProvider {
       for (const candidate of db.prepare(`SELECT key, value FROM ItemTable WHERE key LIKE '${MESSAGE_STORE_KEY}%'`).iterate()) {
         const fields = StoredIndex.parse(candidate)
         const entry = parseJson(fields.value)
-        if (!isJsonRecord(entry)) continue
+        if (!isJsonObject(entry)) continue
         const uuid = readString(entry, "uuid")
         const sessionId = fields.key.slice(MESSAGE_STORE_KEY.length)
         if (uuid) index.set(sessionId, { uuid, lastUpdated: readNumber(entry, "lastUpdated") })
         const current = row(`windsurf.acp.sessioninfo.session.${sessionId}`)?.value
         const record = current && parseJson(current)
-        const session = isJsonRecord(record) ? record.info : undefined
-        if (!isJsonRecord(session)) { cache.sessions.push({ sessionId }); continue }
+        const session = isJsonObject(record) ? record.info : undefined
+        if (!isJsonObject(session)) { cache.sessions.push({ sessionId }); continue }
         cache.sessions.push({
           sessionId,
           title: readString(session, "title"),
@@ -587,7 +581,7 @@ function stateKeysOf(state: string, uuid: string): string[] {
     for (const candidate of database.prepare(`SELECT key, value FROM ItemTable WHERE key LIKE '${MESSAGE_STORE_KEY}%'`).iterate()) {
       const fields = StoredIndex.parse(candidate)
       const entry = parseJson(fields.value)
-      if (!isJsonRecord(entry) || readString(entry, "uuid") !== uuid) continue
+      if (!isJsonObject(entry) || readString(entry, "uuid") !== uuid) continue
       const sessionId = fields.key.slice(MESSAGE_STORE_KEY.length)
       return [fields.key, `windsurf.acp.sessioninfo.session.${sessionId}`]
     }
@@ -619,7 +613,7 @@ function translator(journal: string, after?: string, state?: TurnState): DevinTr
     const line = parseJson(raw)
     const notification = SavedLineSchema.safeParse(line).data?.notification
     if (!notification) {
-      if (isJsonRecord(line)) turns.unread("saved line", "unreadable", line)
+      if (isJsonObject(line)) turns.unread("saved line", "unreadable", line)
       else {
         const sample = unparsedLine(raw, place)
         if (sample !== undefined) turns.unread("line", "unreadable", sample)
@@ -684,10 +678,10 @@ function parseStateValueRow(row: SqliteStatementResult): StateValueRow | null {
 
 function parseEventLogIndex(raw: string): Map<string, EventLogEntry> | null {
   const root = parseJson(raw)
-  if (!isJsonRecord(root)) return null
+  if (!isJsonObject(root)) return null
   const index = new Map<string, EventLogEntry>()
   for (const [sessionId, value] of Object.entries(root)) {
-    if (!isJsonRecord(value)) continue
+    if (!isJsonObject(value)) continue
     const uuid = readString(value, "uuid")
     if (!uuid) continue
     const lastUpdated = readNumber(value, "lastUpdated")
@@ -698,13 +692,13 @@ function parseEventLogIndex(raw: string): Map<string, EventLogEntry> | null {
 
 function parseSessionCache(raw: string): SessionCache | null {
   const root = parseJson(raw)
-  if (!isJsonRecord(root)) return null
+  if (!isJsonObject(root)) return null
   const value = root["sessions"]
   if (value === undefined) return { sessions: [] }
   if (!isJsonArray(value)) return null
   const sessions: CachedSession[] = []
   for (const candidate of value) {
-    if (!isJsonRecord(candidate)) continue
+    if (!isJsonObject(candidate)) continue
     const sessionId = readString(candidate, "sessionId")
     if (!sessionId) continue
     sessions.push({
@@ -723,51 +717,18 @@ function parseConfiguredModel(
 ): string | undefined {
   if (!isJsonArray(value)) return undefined
   for (const option of value) {
-    if (!isJsonRecord(option) || readString(option, "id") !== "model") continue
+    if (!isJsonObject(option) || readString(option, "id") !== "model") continue
     return readString(option, "currentValue")
   }
   return undefined
 }
 
 function parseCreatedAt(value: JsonValue | undefined): string | undefined {
-  return isJsonRecord(value)
+  return isJsonObject(value)
     ? readString(value, "cognition.ai/createdAt")
     : undefined
 }
 
-function parseJson(raw: string): JsonValue | undefined {
-  try {
-    const value: JsonValue = JSON.parse(raw)
-    return value
-  } catch {
-    return undefined
-  }
-}
-
-function isJsonRecord(value: JsonValue | undefined): value is JsonRecord {
-  return Object.prototype.toString.call(value) === "[object Object]"
-}
-
 function isJsonArray(value: JsonValue | undefined): value is JsonValue[] {
   return Array.isArray(value)
-}
-
-function isStringValue(
-  value: JsonValue | SQLOutputValue | undefined
-): value is string {
-  return Object.prototype.toString.call(value) === "[object String]"
-}
-
-function isNumberValue(value: JsonValue | undefined): value is number {
-  return Object.prototype.toString.call(value) === "[object Number]"
-}
-
-function readString(record: JsonRecord, key: string): string | undefined {
-  const value = record[key]
-  return isStringValue(value) ? value : undefined
-}
-
-function readNumber(record: JsonRecord, key: string): number | undefined {
-  const value = record[key]
-  return isNumberValue(value) ? value : undefined
 }

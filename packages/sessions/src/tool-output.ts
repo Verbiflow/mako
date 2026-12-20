@@ -1,26 +1,7 @@
-type OutputScalar = boolean | number | string | null
-type OutputValue = OutputScalar | OutputObject | OutputValue[]
 
-interface OutputObject {
-  [key: string]: OutputValue | undefined
-}
-
-function isOutputObject(value: OutputValue): value is OutputObject {
-  return (
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.prototype.toString.call(value) === "[object Object]"
-  )
-}
-
-function stringValue(value: OutputValue | undefined): string | undefined {
-  return Object.prototype.toString.call(value) === "[object String]"
-    ? String(value)
-    : undefined
-}
-
+import { isJsonObject, stringValue, type JsonValue } from "./json-value.js"
 function decodedOutput(
-  content: OutputValue,
+  content: JsonValue,
   depth: number
 ): string | undefined {
   const text = stringValue(content)
@@ -32,7 +13,7 @@ function decodedOutput(
       (trimmed.startsWith("[") || trimmed.startsWith("{"))
     ) {
       try {
-        const parsed: OutputValue = JSON.parse(trimmed)
+        const parsed: JsonValue = JSON.parse(trimmed)
         return decodedOutput(parsed, depth + 1) ?? text
       } catch {
         return text
@@ -47,7 +28,7 @@ function decodedOutput(
     })
     return parts.length > 0 ? parts.join("\n") : undefined
   }
-  if (!isOutputObject(content)) return undefined
+  if (!isJsonObject(content)) return undefined
   const type = stringValue(content.type)?.toLowerCase()
   if (["input_text", "output_text", "text"].includes(type ?? "")) {
     const value = content.text

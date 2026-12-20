@@ -23,6 +23,7 @@ import type { RecordRef } from "./entries.js"
 import type { TurnPoint, TurnState } from "./entry-sink.js"
 import type { SessionFollower, SessionUpdate } from "./providers/types.js"
 import { oneFilePerRecord, plainRecordPath, recordChunks, recordEncoding, recordFile, statRecord, type RecordChunk } from "./record-files.js"
+import { isJsonObject, type JsonObject, type JsonValue } from "./json-value.js"
 
 /** The longest line that decodes to one string: none is longer than its bytes. */
 const MAX_LINE_BYTES = constants.MAX_STRING_LENGTH
@@ -78,13 +79,6 @@ export interface LineTranslator {
   readonly unchanged?: number
 }
 
-type JsonScalar = boolean | number | string | null
-type JsonValue = JsonScalar | JsonRecord | JsonValue[]
-
-interface JsonRecord {
-  [key: string]: JsonValue | undefined
-}
-
 interface LineRead {
   nextByte: number
   reset: boolean
@@ -127,19 +121,15 @@ export interface RecordDecode {
 }
 
 /** Parse one JSONL line, returning null rather than throwing on torn writes. */
-export function parseLine(line: string): JsonRecord | null {
+export function parseLine(line: string): JsonObject | null {
   const trimmed = line.trim()
   if (!trimmed) return null
   try {
     const value: JsonValue = JSON.parse(trimmed)
-    return isJsonRecord(value) ? value : null
+    return isJsonObject(value) ? value : null
   } catch {
     return null
   }
-}
-
-function isJsonRecord(value: JsonValue | undefined): value is JsonRecord {
-  return Object.prototype.toString.call(value) === "[object Object]"
 }
 
 /** The first `bytes` of a record, decoded. */

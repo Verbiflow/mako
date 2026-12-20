@@ -56,17 +56,12 @@ import {
 import { dirname, join, basename, sep } from "node:path"
 import type { DatabaseSync, StatementSync } from "node:sqlite"
 import { titleFrom, type DecodedBlock, type Thread, type UnreadRecord, type DecodedEntry, type ThreadRef, type ThreadTail } from "../format.js"
+import { isJsonObject, isNumberValue, isStringValue, parseJson, stringValue, type JsonValue } from "../json-value.js"
 import {
-  type JsonValue,
   type CursorRoot,
   type CursorTextContent,
   type SqliteStatementResult,
-  isStringValue,
-  isNumberValue,
   isBytesValue,
-  isJsonObject,
-  stringValue,
-  parseJson,
   eachField,
   parseRoot,
   parseBlobDataRow,

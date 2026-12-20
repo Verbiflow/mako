@@ -12,6 +12,7 @@
     "./processes": "./dist/processes.js",
     "./private-pipe": "./dist/private-pipe.js",
     "./jsonl": "./dist/jsonl.js",
+    "./json-value": "./dist/json-value.js",
     "./record-files": "./dist/record-files.js",
     "./held-redaction": "./dist/held-redaction.js",
     "./record-original": "./dist/record-original.js",

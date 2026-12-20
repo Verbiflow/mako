@@ -61,19 +61,13 @@ import type { LiveUpdate } from "../live-content.js"
 import { EntrySink, type TurnState } from "../entry-sink.js"
 import { grokFork } from "./grok-fork.js"
 import { addTurnUsage } from "../turn-usage.js"
+import { booleanValue, isJsonObject, isStringValue, numberValue, objectValue, stringValue, type JsonObject, type JsonValue } from "../json-value.js"
 
 const USER_QUERY = /<user_query>([\s\S]*?)<\/user_query>/
 const UPDATE_METHODS = new Set(["session/update", "_x.ai/session/update"])
 const TRANSCRIPT_UPDATES = "updates.jsonl"
 const TRANSCRIPT_LEGACY = "chat_history.jsonl"
 const TRANSCRIPT_NAMES = new Set([TRANSCRIPT_UPDATES, TRANSCRIPT_LEGACY])
-
-type JsonScalar = boolean | number | string | null
-type JsonValue = JsonScalar | JsonObject | JsonValue[]
-
-interface JsonObject {
-  [key: string]: JsonValue
-}
 
 interface GrokSummary {
   id: string
@@ -284,41 +278,8 @@ const GrokTurnStateSchema = z.lazy(() => z.object({
 }))
 type GrokTurnState = z.infer<typeof GrokTurnStateSchema>
 
-function isString(value: JsonValue | undefined): value is string {
-  return Object.prototype.toString.call(value) === "[object String]"
-}
-
-function isNumber(value: JsonValue | undefined): value is number {
-  return Object.prototype.toString.call(value) === "[object Number]"
-}
-
-function isJsonObject(value: JsonValue | undefined): value is JsonObject {
-  return (
-    value !== undefined &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.prototype.toString.call(value) === "[object Object]"
-  )
-}
-
-function stringValue(value: JsonValue | undefined): string | undefined {
-  return isString(value) ? value : undefined
-}
-
-function booleanValue(value: JsonValue | undefined): boolean | undefined {
-  return value === true || value === false ? value : undefined
-}
-
-function numberValue(value: JsonValue | undefined): number | undefined {
-  return isNumber(value) && Number.isFinite(value) ? value : undefined
-}
-
 function arrayValue(value: JsonValue | undefined): JsonValue[] | undefined {
   return Array.isArray(value) ? value : undefined
-}
-
-function objectValue(value: JsonValue | undefined): JsonObject | undefined {
-  return isJsonObject(value) ? value : undefined
 }
 
 function parseJsonObject(raw: string): JsonObject | null {
@@ -332,7 +293,7 @@ function parseJsonObject(raw: string): JsonObject | null {
 
 function encodedJson(value: JsonValue | undefined): string | undefined {
   if (value === undefined) return undefined
-  if (isString(value)) return value
+  if (isStringValue(value)) return value
   return JSON.stringify(value)
 }
 
@@ -345,7 +306,7 @@ function isoTimestamp(
   if (agentTimestamp !== undefined) return dateFromMillis(agentTimestamp)
 
   const timestamp = root["timestamp"]
-  if (isString(timestamp)) {
+  if (isStringValue(timestamp)) {
     const millis = Date.parse(timestamp)
     return Number.isNaN(millis) ? undefined : new Date(millis).toISOString()
   }

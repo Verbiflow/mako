@@ -5,6 +5,7 @@ import type { EffectKeys, EffectReading, ReportedChange } from "./harnesses/voca
 import { liveToolFinished } from "./live-content.js"
 import { identifyTool, scriptToolCalls, toolDeclaration, toolRefusals, type ToolIdentity } from "./tool-identity.js"
 import type { ToolEffect, ToolEffects } from "./tool-effects.js"
+import { isJsonObject, isStringValue, numberValue } from "./json-value.js"
 
 /**
  * Every harness's tool calls read as `ToolEffect`s: the one reading the live
@@ -75,7 +76,7 @@ export interface ReportedCall {
 
 /** The effects one finished call reported, in the order it made them. */
 export function reportedEffects(call: ReportedCall): ToolEffect[] {
-  const args = isFields(call.args) ? call.args : parsedArguments(call.input)
+  const args = isJsonObject(call.args) ? call.args : parsedArguments(call.input)
   const identity = identifyTool({ harness: call.harness, name: call.name, title: call.title, acpKind: call.acpKind, input: call.input, args })
   const own = call.name ? toolDeclaration(call.harness, call.name)?.effects : undefined
   const scripted = scriptEffects(call, own, args)
@@ -199,7 +200,7 @@ function scriptEffects(call: ReportedCall, own: EffectReading | undefined, args:
   const recorded = own?.calls ? lookup({ call, args, declared: own }, own.calls) : undefined
   if (Array.isArray(recorded)) {
     return recorded.flatMap((inner) => {
-      if (!isFields(inner)) return []
+      if (!isJsonObject(inner)) return []
       const name = text(inner["tool"]) ?? text(inner["name"])
       return name ? reportedEffects({ harness: call.harness, name, args: inner["input"] ?? inner["args"], cwd: call.cwd }) : []
     })
@@ -258,7 +259,7 @@ function reportedChange(change: ReportedChange | undefined, path: string | undef
     case "files": {
       if (!Array.isArray(value)) return []
       return value.flatMap((entry): ToolEffect[] => {
-        if (!isFields(entry)) return []
+        if (!isJsonObject(entry)) return []
         const file = absolutePath(text(entry["file"]) ?? text(entry["path"]), reading.call.cwd) ?? (value.length === 1 ? path : undefined)
         if (!file) return []
         const status = text(entry["status"])
@@ -278,10 +279,10 @@ function reportedChange(change: ReportedChange | undefined, path: string | undef
 
 /** Files a command changed as its harness saw them (Claude's `bashEditDiff`). */
 function reportedFiles(reading: Reading, value = reading.declared.reported?.form === "edited-files" ? lookup(reading, prefixed(reading.declared.reported.key)) : undefined): ToolEffect[] {
-  const files = isFields(value) ? value["files"] : undefined
+  const files = isJsonObject(value) ? value["files"] : undefined
   if (!Array.isArray(files)) return []
   return files.flatMap((entry): ToolEffect[] => {
-    if (!isFields(entry)) return []
+    if (!isJsonObject(entry)) return []
     const path = absolutePath(text(entry["filePath"]), reading.call.cwd)
     if (!path) return []
     if (entry["deleted"] === true) return [{ kind: "delete", path, seen: true }]
@@ -303,10 +304,10 @@ function hunksEffect(path: string, hunks: readonly JsonValue[]): Extract<ToolEff
 function hunksPatch(hunks: readonly JsonValue[]): string | undefined {
   let patch = ""
   for (const hunk of hunks) {
-    if (!isFields(hunk) || !Array.isArray(hunk["lines"])) return undefined
-    const counts = [hunk["oldStart"], hunk["oldLines"], hunk["newStart"], hunk["newLines"]].map(numberOf)
+    if (!isJsonObject(hunk) || !Array.isArray(hunk["lines"])) return undefined
+    const counts = [hunk["oldStart"], hunk["oldLines"], hunk["newStart"], hunk["newLines"]].map(numberValue)
     if (counts.some((count) => count === undefined)) return undefined
-    const lines = hunk["lines"].flatMap((line) => isWords(line) ? [line] : [])
+    const lines = hunk["lines"].flatMap((line) => isStringValue(line) ? [line] : [])
     patch += `@@ -${counts[0]},${counts[1]} +${counts[2]},${counts[3]} @@\n${lines.map((line) => `${line}\n`).join("")}`
     if (patch.length > REPORTED_TEXT_LIMIT) return undefined
   }
@@ -516,7 +517,7 @@ type Edit = NonNullable<Extract<ToolEffect, { kind: "modify" }>["edits"]>[number
 /** An edit's strings from its arguments: one edit, or a list under `list`; undefined when none is stated. */
 function argumentEdits(keys: NonNullable<EffectReading["edits"]>, reading: Reading): Edit[] | undefined {
   const list = keys.list ? reading.args?.[keys.list] : undefined
-  const sources = Array.isArray(list) ? list.filter(isFields) : reading.args ? [reading.args] : []
+  const sources = Array.isArray(list) ? list.filter(isJsonObject) : reading.args ? [reading.args] : []
   const edits: Edit[] = []
   for (const source of sources.slice(0, MAX_EDITS)) {
     const old = text(valueOf(source, keys.old), true)
@@ -542,7 +543,7 @@ function commandEffect(command: string, reading: Reading): ToolEffect {
   const cwd = absolutePath(text(lookup(reading, declared.cwd)), call.cwd) ?? absolutePath(call.cwd, undefined)
   const effect: Extract<ToolEffect, { kind: "command" }> = { kind: "command", command: command.slice(0, MAX_COMMAND) }
   if (cwd) effect.cwd = cwd
-  const exitCode = call.exitCode ?? numberOf(lookup(reading, declared.exitCode)) ?? outputExit(call.output, declared)
+  const exitCode = call.exitCode ?? numberValue(lookup(reading, declared.exitCode)) ?? outputExit(call.output, declared)
   if (exitCode !== undefined && Number.isInteger(exitCode)) effect.exitCode = exitCode
   const named = command.length > MAX_PARSED_COMMAND ? [] : namedPaths(command, cwd)
   if (named.length) effect.named = named
@@ -1074,25 +1075,17 @@ function lookup(reading: Reading, keys: EffectKeys | undefined): JsonValue | und
 function valueOf(source: JsonValue | undefined, keys: EffectKeys): JsonValue | undefined {
   for (const key of keyList(keys)) {
     let value = source
-    for (const part of key.split(".")) value = isFields(value) ? value[part] : undefined
+    for (const part of key.split(".")) value = isJsonObject(value) ? value[part] : undefined
     if (value !== undefined && value !== null) return value
   }
   return undefined
-}
-
-function isFields(value: JsonValue | undefined): value is JsonFields {
-  return Object.prototype.toString.call(value) === "[object Object]"
-}
-
-function isWords(value: JsonValue | undefined): value is string {
-  return Object.prototype.toString.call(value) === "[object String]"
 }
 
 function parsedArguments(input: string | undefined): JsonFields | undefined {
   if (!input?.trimStart().startsWith("{")) return undefined
   try {
     const parsed = ReportedJson.safeParse(JSON.parse(input))
-    return parsed.success && isFields(parsed.data) ? parsed.data : undefined
+    return parsed.success && isJsonObject(parsed.data) ? parsed.data : undefined
   } catch {
     return undefined
   }
@@ -1100,11 +1093,7 @@ function parsedArguments(input: string | undefined): JsonFields | undefined {
 
 /** A string value; an empty one only when `empty` allows it (an edit's replacement can be nothing). */
 function text(value: JsonValue | undefined, empty = false): string | undefined {
-  return isWords(value) && (empty || value.length > 0) ? value : undefined
-}
-
-function numberOf(value: JsonValue | undefined): number | undefined {
-  return Object.prototype.toString.call(value) === "[object Number]" && Number.isFinite(value) ? Number(value) : undefined
+  return isStringValue(value) && (empty || value.length > 0) ? value : undefined
 }
 
 /** Text an effect may carry: undefined when it is longer than the limit. */
