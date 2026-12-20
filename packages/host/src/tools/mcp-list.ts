@@ -17,7 +17,6 @@ import { parseMcpDefinition, type McpDiscoveredDefinition } from "./mcp-registry
  * reaches every harness Mako launches, as origin provider `mako`. One with no secret goes through the same projection
  * as a server another harness's file holds (`projectedMcpServers`); one that names secrets is served through Mako's
  * own endpoint (`McpProxy`), which fills their values, so no harness's config, command line or environment holds one.
- * So is a stdio server that runs once for every Thread (`shares`), which one process serves for every launch.
  * The file is read once and kept in memory, and the names of the saved values on the first discovery that needs them;
  * only this module writes either, so a launch reads nothing more than it did.
  */
@@ -27,37 +26,12 @@ export function throughMako(server: McpListServer): boolean {
   return server.secrets.length > 0 || (server.transport !== "stdio" && server.auth === "oauth")
 }
 
-/**
- * Whether a stdio server runs once for every Thread rather than once for each harness session (`McpProxy`): one of every
- * Thread that names no folder of its own. A project's server starts in a Thread's checkout and may keep state for the
- * one client it expects, and a relative command or argument is a path into that checkout.
- */
-function sharesByDefault(server: McpListServer): boolean {
-  return server.transport === "stdio" && server.project === undefined && ![server.command, ...server.args].some(namesFolder)
-}
-
-/** A path relative to where it starts: `./x` or `../x`. */
-function namesFolder(part: string): boolean {
-  return /^\.\.?[\\/]/.test(part)
-}
-
 /** Where a value is kept: one record of the `mcp-secret` kind per server and name. */
 function secretName(server: string, secret: string, prefix = ""): string {
   return `${prefix}${server}/${secret.toLowerCase()}`
 }
 
-/**
- * The file: its servers, and the person's choice for each stdio server that differs from `sharesByDefault` (`shared`).
- * The choice is about this device's processes, so it stays here and never goes into a server's definition, which follows
- * the account to builds that would pass over a server with a field they don't know.
- */
-const FileSchema = z.lazy(() => z.object({ version: z.literal(1), servers: z.array(z.unknown()), shared: z.record(z.string(), z.boolean()).optional() }))
-
-/** A file as read: its valid servers, and the person's sharing choices by server name. */
-interface ListFile {
-  servers: McpListServer[]
-  sharing: ReadonlyMap<string, boolean>
-}
+const FileSchema = z.lazy(() => z.object({ version: z.literal(1), servers: z.array(z.unknown()) }))
 
 export function mcpListPath(userRoot: string): string {
   return join(userRoot, "mcp-servers.json")
@@ -78,8 +52,6 @@ export class McpList {
   readonly #projects = new Map<string, Promise<readonly string[]>>()
   readonly #projectsNow = new Map<string, readonly string[]>()
   #servers: Promise<McpListServer[]> | undefined
-  /** The person's choice, by server name, where it differs from `sharesByDefault`: as last read with the servers. */
-  #sharing: ReadonlyMap<string, boolean> = new Map()
   /** The list as last read, for what a launch's grant is handed without waiting. */
   #current: McpListServer[] = []
   /** The names of the values saved (`secretName`), read once a server needs them. */
@@ -116,7 +88,6 @@ export class McpList {
       : { file: this.#local, prefix: "" }
     this.#servers = undefined
     this.#current = []
-    this.#sharing = new Map()
   }
 
   /** A new enrollment of the same person also retires earlier reads and queued changes. */
@@ -201,10 +172,9 @@ export class McpList {
    */
   servers(): Promise<McpListServer[]> {
     const scope = this.#scope
-    this.#servers ??= readList(scope.file).then(({ servers, sharing }) => {
+    this.#servers ??= readList(scope.file).then((servers) => {
       this.checkEnrollment(scope)
       this.#current = servers
-      this.#sharing = sharing
       return servers
     }, (error: Error) => {
       if (scope === this.#scope) this.#servers = undefined
@@ -216,9 +186,8 @@ export class McpList {
   /** The servers as last read, the file read now if it hasn't been: a Thread's own list at its launch, a small file. */
   now(): McpListServer[] {
     if (!this.#servers) {
-      const { servers, sharing } = readListNow(this.#scope.file)
+      const servers = readListNow(this.#scope.file)
       this.#current = servers
-      this.#sharing = sharing
       this.#servers = Promise.resolve(servers)
     }
     return this.#current
@@ -230,7 +199,7 @@ export class McpList {
    */
   served(cwd?: string): McpListServer[] {
     const keys = cwd === undefined ? [] : this.#projectsNow.get(cwd) ?? []
-    return this.#with(this.#current).filter((server) => server.enabled && this.servedByMako(server) && this.#missingNow(server).length === 0 && this.#reaches(server, keys))
+    return this.#with(this.#current).filter((server) => server.enabled && throughMako(server) && this.#missingNow(server).length === 0 && this.#reaches(server, keys))
   }
 
   /**
@@ -256,19 +225,6 @@ export class McpList {
     }
     this.checkEnrollment(scope)
     return missing.length ? { missing } : { values }
-  }
-
-  /**
-   * Whether launches reach a server through Mako's endpoint (`McpProxy`) rather than starting it from their own config:
-   * it names values, signs in, or runs once for every Thread (`shares`).
-   */
-  servedByMako(server: McpListServer): boolean {
-    return throughMako(server) || this.shares(server)
-  }
-
-  /** Whether a stdio server on the list runs once for every Thread: the person's choice, else `sharesByDefault`. */
-  shares(server: McpListServer): boolean {
-    return server.transport === "stdio" && (this.#sharing.get(server.name) ?? sharesByDefault(server))
   }
 
   /** Each server on the list that names secrets, with those whose values aren't saved. */
@@ -316,7 +272,6 @@ export class McpList {
         provider: MAKO_LIST_PROVIDER, account: MAKO_LIST_PROVIDER, scope: "user", provenance: this.#scope.file, enabled: server.enabled,
         // Signed in, a server that follows the account is on every device's list, and its removal reaches them all.
         ...(this.#scope.prefix && !this.followed && followsAccount(server, homedir()) && { everyDevice: true as const }),
-        ...(server.transport === "stdio" && { shared: this.shares(server) }),
       },
     }))
   }
@@ -335,20 +290,16 @@ export class McpList {
       guard?.(servers)
       if (change.action === "secret") return this.#secret(servers, change)
       const updated = applyChange(servers, change)
-      const sharing = sharingAfter(this.#sharing, updated, change)
       // Its sign-in goes with it, forgotten here before anything else is written.
       if (change.action === "remove") {
         const removed = servers.find((server) => server.name === change.name)
         if (removed && removed.transport !== "stdio" && removed.auth === "oauth") await this.signOut?.(this.signInKey(removed.name))
       }
       this.checkEnrollment(scope)
-      await publishFile(scope.file, `${JSON.stringify({ version: 1, servers: updated, ...(sharing.size && { shared: Object.fromEntries(sharing) }) }, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
+      await publishFile(scope.file, `${JSON.stringify({ version: 1, servers: updated }, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
       this.checkEnrollment(scope)
       this.#servers = Promise.resolve(updated)
       this.#current = updated
-      this.#sharing = sharing
-      // A server's sharing is this device's alone: nothing that follows the account changed.
-      if (change.action === "share") return
       // A value no server on the list names any more is forgotten: a removed server's, or a secret it no longer needs.
       const named = new Set(updated.flatMap((server) => server.secrets.map((secret) => secretName(server.name, secret, this.#scope.prefix))))
       for (const server of servers) {
@@ -387,44 +338,22 @@ export class McpList {
 }
 
 /** The list as `readList` reads it, at once; one that isn't there or doesn't read is none. */
-function readListNow(file: string): ListFile {
+function readListNow(file: string): McpListServer[] {
   try {
-    return listFile(readFileSync(file, "utf8"))
+    return FileSchema.parse(JSON.parse(readFileSync(file, "utf8"))).servers.flatMap((entry) => McpListServerSchema.safeParse(entry).data ?? [])
   } catch {
-    return { servers: [], sharing: new Map() }
+    return []
   }
 }
 
-async function readList(file: string): Promise<ListFile> {
+async function readList(file: string): Promise<McpListServer[]> {
   const text = await readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return undefined
     throw error
   })
-  return text === undefined ? { servers: [], sharing: new Map() } : listFile(text)
-}
-
-function listFile(text: string): ListFile {
-  const file = FileSchema.parse(JSON.parse(text))
-  const servers = file.servers.flatMap((entry) => McpListServerSchema.safeParse(entry).data ?? [])
-  return { servers, sharing: new Map(Object.entries(file.shared ?? {})) }
-}
-
-/**
- * The person's sharing choices after a change: one switched is kept where it differs from the server's default, and
- * forgotten where it doesn't; a renamed server keeps its own; a removed one's goes.
- */
-function sharingAfter(sharing: ReadonlyMap<string, boolean>, servers: readonly McpListServer[], change: Exclude<McpListChange, { action: "secret" }>): ReadonlyMap<string, boolean> {
-  const next = new Map(sharing)
-  if (change.action === "put" && change.replaces && change.replaces !== change.server.name && next.has(change.replaces)) {
-    next.set(change.server.name, next.get(change.replaces)!)
-    next.delete(change.replaces)
-  }
-  if (change.action === "share") next.set(change.name, change.shared)
-  for (const [name, shared] of next) {
-    const server = servers.find((each) => each.name === name)
-    if (!server || server.transport !== "stdio" || shared === sharesByDefault(server)) next.delete(name)
-  }
-  return next
+  if (text === undefined) return []
+  const servers = FileSchema.parse(JSON.parse(text)).servers
+  return servers.flatMap((entry) => McpListServerSchema.safeParse(entry).data ?? [])
 }
 
 function applyChange(servers: McpListServer[], change: McpListChange): McpListServer[] {
@@ -433,12 +362,6 @@ function applyChange(servers: McpListServer[], change: McpListChange): McpListSe
     return servers.filter((server) => server.name !== change.name)
   }
   if (change.action === "secret") throw new Error("A secret's value isn't part of the list.")
-  if (change.action === "share") {
-    const server = servers.find((each) => each.name === change.name)
-    if (!server) throw new Error(`Mako's list has no server named ${change.name}.`)
-    if (server.transport !== "stdio") throw new Error(`${change.name} connects to a server that's already running: only a server Mako starts runs once for every Thread.`)
-    return servers
-  }
   if (change.action === "enable") {
     if (!servers.some((server) => server.name === change.name)) throw new Error(`Mako's list has no server named ${change.name}.`)
     return servers.map((server) => (server.name === change.name ? { ...server, enabled: change.enabled } : server))

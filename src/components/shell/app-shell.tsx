@@ -29,6 +29,7 @@ import { bindTheme, prefsStore, setPref, usePrefs } from "@/state/prefs"
 import { PlugZapIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { WorkspaceFocusProvider } from "@/components/stage/workspace-focus"
+import { whenIdle } from "@/lib/idle"
 
 /**
  * Settings, every section and what each imports (the plugin compiler among them), isn't part of a
@@ -67,20 +68,20 @@ export function AppShell() {
 
   useEffect(() => bindTheme(), [])
   useEffect(() => {
-    const idle = requestIdleCallback(() => {
+    const cancelIdle = whenIdle(() => {
       void loadSettings()
       void loadMediaTypes()
     }, { timeout: 5_000 })
     // What the first paint draws without, read once the window has settled into its first transcript, so each opens in
     // the frame it's asked for, and none is evaluated while the host's first answers are being drawn.
-    let later: number | undefined
+    let cancelLater: (() => void) | undefined
     const settle = setTimeout(() => {
-      later = requestIdleCallback(readDeskPieces, { timeout: 5_000 })
+      cancelLater = whenIdle(readDeskPieces, { timeout: 5_000 })
     }, PIECES_AFTER_MS)
     return () => {
-      cancelIdleCallback(idle)
+      cancelIdle()
       clearTimeout(settle)
-      if (later !== undefined) cancelIdleCallback(later)
+      cancelLater?.()
     }
   }, [])
   useEffect(() => followFirstRunAgent(), [])
