@@ -3559,6 +3559,8 @@ export class ThreadStore {
     this.sql(`INSERT INTO thread_places (thread_id, place_thread, why, created_at, from_thread) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT (thread_id) DO UPDATE SET place_thread = excluded.place_thread, why = excluded.why, created_at = excluded.created_at, from_thread = excluded.from_thread`)
       .run(thread, this.placeOf(ThreadIdSchema.parse(source)), why, this.now(), from)
+    // Sharing a place changes whether its owner can move (`assertMovePlace`), as a worktree's change does.
+    this.worktreesSeq += 1
     // Beside a Fin, it's a sibling under the same parent, never a Thread at the top of the rail.
     placeBesideFin(this.prepared, thread, source, actor, this.now())
     return session
