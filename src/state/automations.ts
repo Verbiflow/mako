@@ -205,7 +205,7 @@ function failure(error: Error | string): string {
 const JSON_VALUE = z.json()
 
 /** A definition as JSON, as a review shows it. */
-function definitionJson(definition: AutomationDefinition): JsonValue {
+export function definitionJson(definition: AutomationDefinition): JsonValue {
   return JSON_VALUE.parse(JSON.parse(JSON.stringify(definition)))
 }
 
