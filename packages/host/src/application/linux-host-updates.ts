@@ -142,7 +142,7 @@ export class LinuxHostUpdates {
     const looked = async () => {
       await this.check()
     }
-    if (this.#options.follows === "release") every("host-linux-release", CHECK_EVERY_MS + spread, looked, Number(process.env.MAKO_HOST_UPDATE_FIRST_MS) || 5 * 60_000 + spread / 4)
+    if (this.#options.follows === "release") every("host-linux-release", CHECK_EVERY_MS + spread, looked, 5 * 60_000 + spread / 4)
     // A build the Mac staged before this host started goes in once idle.
     else if (linked(root, "staged")) void looked()
   }

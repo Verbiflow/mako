@@ -506,7 +506,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     appRoot: environment.appRoot,
     packaged: environment.packaged,
     // A host isolated in a scratch home (a test's, a proof's) keeps its key in a file of its own, never the login keychain.
-    keychain: process.env.MAKO_SECRET_KEY_FILE || process.env.MAKO_DEVICE_KEY_FILE ? undefined : processKeychain(() => heavy.keyring.load("keychain")),
+    keychain: process.env.MAKO_SECRET_KEY_FILE ? undefined : processKeychain(() => heavy.keyring.load("keychain")),
     account: () => late.cloud,
     prompt: (prompt) => {
       const desktop = control.current()?.desktop
