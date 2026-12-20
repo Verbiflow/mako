@@ -98,10 +98,10 @@ was painted after them into layers of their own (fixed by giving a moving
 mark its own layer, `index.css`), and the shimmer repainted its rows (now a
 compositor crest). The rest of the gap is Metal memory Chromium doesn't
 name: 8 MB blocks the OS counts as the GPU process's (`footprint -v`), none
-on a plain Thread and 28 or 43 of them on the Apex from one identical run to
-the next, the same either way with Skia's Graphite or Ganesh. Read
-footprints as the median of several, and the memory dump for what a change
-moved. `--phases windows` prices one more desk window: a hidden agent view,
+on a plain Thread and 43–45 of them on the working Apex (about 350 MB), with
+Skia's Graphite or Ganesh alike, and fewer when another page drew in that GPU
+process first. Compare footprints only between runs of the same phases, each
+the median of several, and read the memory dump for what a change moved. `--phases windows` prices one more desk window: a hidden agent view,
 or a second window of the person's.
 
 Four rules hold this together, and each has a specific failure it prevents:
