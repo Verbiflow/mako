@@ -363,7 +363,8 @@ assert.equal(routeNativeTool(inMain, { tool: "mcp__linear__save_issue", server: 
   config.hooks.PreToolUse.forEach((group, index) => {
     const handler = group.hooks[0]!
     assert.equal(config.hooks.state[`/<session-flags>/config.toml:pre_tool_use:${index}:0`]?.trusted_hash, codexHookHash("PreToolUse", group.matcher, handler), "each hook is trusted as Codex hashes it")
-    assert.match(String(handler.command), /curl .*'Authorization: Bearer t0k' 'http:\/\/127\.0\.0\.1:4100\/calls\/before'/)
+    assert.match(String(handler.command), index === 0 ? /curl -s -m 200 .*'Authorization: Bearer t0k' 'http:\/\/127\.0\.0\.1:4100\/calls\/before\?wait=180000'/ : /curl -s -m 8 .*'Authorization: Bearer t0k' 'http:\/\/127\.0\.0\.1:4100\/calls\/before'$/)
+    assert.equal(handler.timeout, index === 0 ? 202 : 10, "the shell's hook outlasts a build's wait; the others answer within the checkpoint's hold")
   })
   const before = (body: JsonObject) => callGateAnswer("before", HookCall.parse(body), inWorktree, "c")
   const Specific = z.object({ hookSpecificOutput: z.object({ hookEventName: z.string(), permissionDecision: z.string().optional(), additionalContext: z.string().optional() }) })
@@ -398,7 +399,11 @@ assert.equal(routeNativeTool(inMain, { tool: "mcp__linear__save_issue", server: 
 
 // OpenCode: Mako's plugin is named after the person's own, and the plugin itself throws a deny and appends a note, from the gate's answers.
 {
-  const servers = await startConversationMcp({ authorizeAgent() {} }, async () => ({}), [() => {}], (conversation, event, body) => event === "hook" ? undefined : callGateAnswer(event, HookCall.safeParse(body).data, inWorktree, conversation))
+  const waits: number[] = []
+  const servers = await startConversationMcp({ authorizeAgent() {} }, async () => ({}), [() => {}], (conversation, event, body, _binding, waitMs) => {
+    if (event === "pre") waits.push(waitMs)
+    return event === "hook" ? undefined : callGateAnswer(event, HookCall.safeParse(body).data, inWorktree, conversation)
+  })
   try {
     const grant = servers.mint("b", "conv")
     const env: NodeJS.ProcessEnv = { OPENCODE_CONFIG_CONTENT: JSON.stringify({ plugins: ["their-plugin"], agents: {} }) }
@@ -413,6 +418,8 @@ assert.equal(routeNativeTool(inMain, { tool: "mcp__linear__save_issue", server: 
     await loaded.setup({ options: plugin.options, tool: { hook: async (name: string, run: (call: HookedCall) => Promise<void>) => { hooks.set(name, run) } } })
     await assert.rejects(hooks.get("execute.before")!({ tool: "shell", input: { command: "gh pr merge --squash", workdir: worktree } }), /pull_request_merge/)
     await hooks.get("execute.before")!({ tool: "shell", input: { command: "npm test", workdir: worktree } })
+    await hooks.get("execute.before")!({ tool: "write", input: { filePath: join(worktree, "a") } })
+    assert.deepEqual(waits, [180_000, 180_000, 0], "the shell's call says the gate may hold it while a build waits; another tool's doesn't")
     const after: HookedCall = { tool: "shell", input: { command: "gh pr checks", workdir: worktree }, status: "completed", result: { content: "all green" } }
     await hooks.get("execute.after")!(after)
     assert.match(after.result?.content ?? "", /^all green\n\n.*pull_request_status/)
@@ -436,7 +443,7 @@ assert.equal(routeNativeTool(inMain, { tool: "mcp__linear__save_issue", server: 
     const written = z.object({ theme: z.string(), hooks: z.record(z.string(), z.array(z.object({ matcher: z.string(), hooks: z.array(z.object({ command: z.string() })) }))) }).parse(JSON.parse(await readFile(join(env.XDG_CONFIG_HOME!, "devin", "config.json"), "utf8")))
     assert.equal(written.theme, "dark")
     assert.equal(written.hooks.PreToolUse?.[0]?.hooks[0]?.command, "mine", "the person's hook stays first")
-    assert.match(written.hooks.PreToolUse?.[1]?.hooks[0]?.command ?? "", /curl .*'Authorization: Bearer t0k' 'http:\/\/127\.0\.0\.1:4100\/calls\/pre'/)
+    assert.match(written.hooks.PreToolUse?.[1]?.hooks[0]?.command ?? "", /curl .*'Authorization: Bearer t0k' 'http:\/\/127\.0\.0\.1:4100\/calls\/pre\?wait=180000'/)
     assert.match(written.hooks.PostToolUse?.[0]?.hooks[0]?.command ?? "", /\/calls\/post'$/)
     await dispose()
     const plain: NodeJS.ProcessEnv = { XDG_CONFIG_HOME: root }

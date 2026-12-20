@@ -1,6 +1,7 @@
 import type { ControlAgentOperation } from "@mako/control-runtime/mcp"
 import type { JsonValue } from "@mako/control"
 import type { ToolSteps } from "../contracts/tool-steps.js"
+import { buildWaitOf } from "../contracts/build-gate.js"
 import { randomBytes } from "node:crypto"
 import { createServer, type IncomingMessage } from "node:http"
 import { z } from "zod"
@@ -98,9 +99,11 @@ type Route = "computer" | "mako"
  * what it prints back, decided for the grant's conversation and its provider
  * binding. A hook that gets no answer goes on, so a failure here never stops a
  * call. The answer may wait: the harness holds the tool until it comes, as a
- * turn's checkpoint holds its first write (`WriteHolds`).
+ * turn's checkpoint holds its first write (`WriteHolds`), or a build its slot
+ * (`BuildGate`): `waitMs`, from the hook's address (`buildWaitOf`), is how long
+ * its hook lets a build wait.
  */
-export type CallGate = (conversationId: string, event: CallGateEvent, body: JsonValue, binding: string) => JsonValue | undefined | Promise<JsonValue | undefined>
+export type CallGate = (conversationId: string, event: CallGateEvent, body: JsonValue, binding: string, waitMs: number) => JsonValue | undefined | Promise<JsonValue | undefined>
 
 /**
  * `pre` and `post` hook a call before and after it runs; `before` is a harness that reads a note before the call as
@@ -219,7 +222,7 @@ export async function startConversationMcp(
         }
         const body = z.json().parse(JSON.parse(await readBody(request, 1024 * 1024)))
         authorized()
-        const answer = await gate(scope.conversationId, gated, body, scope.bindingId)
+        const answer = await gate(scope.conversationId, gated, body, scope.bindingId, buildWaitOf(request.url))
         if (answer === undefined) response.writeHead(200).end()
         else response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer))
         return

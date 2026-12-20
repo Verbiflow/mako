@@ -1,5 +1,6 @@
 import { basename } from "node:path"
 import type { ProcessFootprint } from "../base/process-footprint.js"
+import { shellLine } from "../contracts/native-calls.js"
 import type { ProcessRow } from "../usage/index.js"
 
 /** A Fin at work on this device: the conversation whose provider processes are its own, and its harness. */
@@ -105,6 +106,27 @@ export class FinCostSampler {
   }
 }
 
+/**
+ * What the builds running in each of `conversations`' process trees hold now, from one process table: every build
+ * process (`buildProcess`) and all it started, each counted once. A conversation with no build running reads 0.
+ */
+export function buildBytes(rows: readonly ProcessRow[], owned: readonly OwnedProcess[], conversations: readonly string[]): Map<string, number> {
+  const byPid = new Map(rows.map((row) => [row.pid, row]))
+  const children = new Map<number, ProcessRow[]>()
+  for (const row of rows) {
+    const siblings = children.get(row.ppid)
+    if (siblings) siblings.push(row)
+    else children.set(row.ppid, [row])
+  }
+  const found = new Map<string, number>()
+  for (const conversation of conversations) {
+    const roots = owned.flatMap((process) => process.owner === conversation ? byPid.get(process.pid) ?? [] : [])
+    const builds = subtree(roots, children).filter((row) => buildProcess(row.command))
+    found.set(conversation, subtree(builds, children).reduce((sum, row) => sum + row.rssKb * 1024, 0))
+  }
+  return found
+}
+
 /** `roots` and every process under them, each once. */
 function subtree(roots: readonly ProcessRow[], children: ReadonlyMap<number, readonly ProcessRow[]>): ProcessRow[] {
   const seen = new Set<number>()
@@ -145,4 +167,23 @@ export function buildProcess(command: string): boolean {
   if (executable.startsWith("python") && script === "pytest") return true
   const name = basename(script).replace(/\.(c|m)?js$/, "")
   return SCRIPT_BUILDS.has(name) || (RUNNERS.has(name) && args.slice(1, 3).some((word) => BUILD_VERBS.test(word)))
+}
+
+/** What runs a package's own tool by name: `npx tsc`, `bunx vitest`, `pnpm exec tsgo`, `yarn dlx jest`. */
+const TOOL_RUNNERS = new Set(["npx", "bunx", "pnpx"])
+const RUNNER_EXEC = new Set(["exec", "dlx", "x"])
+
+/**
+ * Whether a shell call an agent is about to run starts a build or a test run: any of its simple commands
+ * (`cd app && npm run typecheck | tail`, `bash -lc 'cargo test'`) that `buildProcess` reads as one, or a package's
+ * build tool run through its runner (`npx tsc`, `pnpm exec vitest`), which `ps` shows as the tool itself.
+ */
+export function buildCommand(line: string): boolean {
+  return shellLine(line).segments.some(({ argv }) => {
+    if (buildProcess(argv.join(" "))) return true
+    const program = basename(argv[0] ?? "")
+    const rest = argv.slice(1).filter((word) => !word.startsWith("-"))
+    const tool = TOOL_RUNNERS.has(program) ? rest[0] : RUNNERS.has(program) && RUNNER_EXEC.has(rest[0] ?? "") ? rest[1] : undefined
+    return tool !== undefined && (SCRIPT_BUILDS.has(basename(tool)) || NATIVE_BUILDS.has(basename(tool)))
+  })
 }
