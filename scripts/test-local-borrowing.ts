@@ -1,11 +1,11 @@
 import assert from "node:assert/strict"
 import { createHook } from "node:async_hooks"
-import { mkdtemp, writeFile, readFile, stat, rm, readdir, mkdir } from "node:fs/promises"
+import { mkdtemp, writeFile, readFile, stat, rm, readdir, mkdir, appendFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { emptyBroker, chooseGrant, RETIRE_MS, stepAll, type BorrowAnswer, type Grant, type Need } from "@mako/protocol/borrow"
 import { atOnce } from "@mako/sessions/slices"
-import { LocalBorrowing } from "@mako/host/base/local-borrowing"
+import { EVENTS_ROTATE_BYTES, LocalBorrowing } from "@mako/host/base/local-borrowing"
 import { BorrowingSnapshot } from "@mako/host/base/borrowing-snapshot"
 import { compactGrants, type BorrowingState } from "@mako/host/base/borrowing-state"
 
@@ -209,9 +209,25 @@ try {
     assert.equal(Object.keys(after.answers).length, 2000, "and the answers naming them")
     assert.ok(ids.slice(1000).every((id) => after.leases[id] && !after.leases[id]!.ended), "the live ones stay")
 
+    // The lease log is bounded: past its limit it's set aside, replacing the one set aside before, and read with it.
+    const log = join(many, "events.jsonl"), before = join(many, "events.1.jsonl")
+    const lines = (await readFile(log, "utf8")).trim().split("\n").length
+    await appendFile(log, "\n".repeat(EVENTS_ROTATE_BYTES))
+    await renewing.renew(ids[1500]!)
+    assert.ok(!(await stat(log).then(() => true, () => false)), "the full log is set aside")
+    assert.ok((await stat(before)).size > EVENTS_ROTATE_BYTES)
+    await renewing.renew(ids[1501]!)
+    const read = await Array.fromAsync(renewing.events())
+    assert.equal(read.length, lines + 2, "a read takes both, oldest first")
+    assert.equal(read.at(-1)?.lease, ids[1501])
+    // A log grown before there was a limit is let go rather than kept for every read to parse.
+    await appendFile(log, "\n".repeat(2 * EVENTS_ROTATE_BYTES))
+    await renewing.renew(ids[1502]!)
+    assert.ok(!(await stat(log).then(() => true, () => false)))
+    assert.ok((await stat(before)).size < 2 * EVENTS_ROTATE_BYTES, "the one set aside before stays")
   }
 
-  console.log("local borrowing: compact legacy snapshots, unchanged cache, old-reader/writer compatibility, durable revocation IDs, foreign invalidation, failed save and interrupted append, thousands renewed in one write, ended leases let go")
+  console.log("local borrowing: compact legacy snapshots, unchanged cache, old-reader/writer compatibility, durable revocation IDs, foreign invalidation, failed save and interrupted append, thousands renewed in one write, ended leases let go, a bounded log")
 } finally {
   await Promise.allSettled(brokers.map(b => b.close()))
   await rm(root, { recursive: true, force: true })
