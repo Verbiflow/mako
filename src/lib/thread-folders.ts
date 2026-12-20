@@ -175,10 +175,7 @@ export type FolderMap = ((path: string) => string | undefined) & {
    * a project folder of several. Display only, as `linked` is.
    */
   same?: ReadonlyMap<string, string>
-  /**
-   * Heading folder key → what the heading says instead of its folder's name (`project-names.ts`): a recorded project
-   * folder's name, or the identity's name for a project with no folder of this device's.
-   */
+  /** Heading folder key → what the heading says, for a project with no folder of this device's (`project-names.ts`). */
   names?: ReadonlyMap<string, string>
 }
 

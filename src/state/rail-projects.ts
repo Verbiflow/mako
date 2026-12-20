@@ -13,7 +13,7 @@ import { PROJECT_THREADS, projectListFits } from "@mako/host/contracts/rail-choi
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { createHook } from "@/state/store"
 import { preferenceScope } from "./preference"
-import { learnProjectNames, projectNamesStore, unnamedProject, type ElsewhereFolder, type ProjectNames } from "./project-names"
+import { learnProjectNames, projectNamesStore, unnamedProject, type ProjectNames } from "./project-names"
 
 const useProjectNames = createHook(projectNamesStore)
 
@@ -100,18 +100,16 @@ export function currentProjects() {
 
 /**
  * The folders the rows are filed in, before folders of one project are one (`learnProjectNames`): this device's, each
- * asked its identity once, and other devices', each with its device and the identity its owner listed, where it did.
+ * asked its identity once, and other devices', with the identity their owners listed.
  */
-function rowFolders(refs: readonly ProjectRow[], live: readonly ProjectRow[], folderMap: FolderMap): [Set<string>, Map<string, ElsewhereFolder>] {
+function rowFolders(refs: readonly ProjectRow[], live: readonly ProjectRow[], folderMap: FolderMap): [Set<string>, Map<string, string>] {
   const folders = new Set<string>()
-  const others = new Map<string, ElsewhereFolder>()
+  const others = new Map<string, string>()
   for (const row of [...refs, ...live]) {
     const folder = threadFolderKey(row, folderMap)
     if (!folder) continue
     if (!("elsewhere" in row && row.elsewhere)) folders.add(folder)
-    // One of its rows without the identity says nothing against another's that has it.
-    else if (!folderMap.linked?.has(row.key) && !others.get(folder)?.identity)
-      others.set(folder, { device: row.elsewhere, ...row.projectIdentity && { identity: row.projectIdentity } })
+    else if (row.projectIdentity && !folderMap.linked?.has(row.key)) others.set(folder, row.projectIdentity)
   }
   return [folders, others]
 }

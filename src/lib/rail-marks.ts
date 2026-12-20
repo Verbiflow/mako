@@ -133,19 +133,10 @@ export function projectHints(folders: readonly { name: string; key: string; remo
     if (group.length < 2) continue
     group.sort()
     if (group.some(key => owners.has(key))) {
-      // The owner disambiguates most groups. Never expose a remote parent folder as a hint. A number tells apart only
-      // the headings one owner has twice, counted among that owner's: this device's one heading of a name stays
-      // "Local", whatever other devices list under the same name.
+      // The owner disambiguates most groups. Never expose a remote parent folder as a hint.
       const devices = group.map(key => owners.get(key) ?? "Local")
-      const counts = new Map<string, number>()
-      for (const device of devices) counts.set(device, (counts.get(device) ?? 0) + 1)
-      const numbered = new Map<string, number>()
-      group.forEach((key, i) => {
-        const device = devices[i]!
-        const n = (numbered.get(device) ?? 0) + 1
-        numbered.set(device, n)
-        hints.set(key, counts.get(device) === 1 ? device : `${device} · #${n}`)
-      })
+      const unique = new Set(devices).size === group.length
+      group.forEach((key, i) => hints.set(key, unique ? devices[i]! : devices[i] + " · #" + (i + 1)))
       continue
     }
     const parents = group.map((path) => {

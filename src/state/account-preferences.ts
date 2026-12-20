@@ -6,7 +6,6 @@ import { FOLLOWED, followedDefault, restoreLocalPaths, prefsStore, setPref } fro
 import { preferenceScope } from "./preference"
 import { applyProjectOrder } from "@/state/project-order"
 import { applyProjectIcons } from "@/state/repo-avatars"
-import { learnProjectFolderNames } from "@/state/project-names"
 import { applyModelOrder } from "@/state/model-order"
 import { applyUsagePrices } from "@/state/usage-prices"
 import { applyCloudSpend } from "@/state/cloud-spend"
@@ -66,7 +65,6 @@ export function applyPreferences(values: PreferenceSnapshot): void {
   const switched = !previous.generation || scope !== previous.localScope
   if (switched) preferenceScope.set({ localScope: scope, generation: previous.generation + 1 })
   applyProjectIcons(values["rail.projectIcons"])
-  learnProjectFolderNames(values["projects.folders"])
   applyHarnessOrder(values.harnessOrder)
   applyModelOrder(values["models.order"])
   applyUsagePrices(values["usage.prices"])
