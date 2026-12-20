@@ -175,7 +175,14 @@ Four rules hold this together, and each has a specific failure it prevents:
   memory cleanup and bookmarks go by) is set up once per pane and said on the
   reader's input and when the turns on the page change, at most once a second
   while a followed answer grows: nothing measures the page for a streamed
-  frame but the end being followed. A conversation keeps at most 24 MB of
+  frame but the end being followed. That holds for the `scrollend` each of the
+  transcript's own follow scrolls ends with too, which until 2026-12-20 asked
+  for the report at once, about 10 a second while an answer streamed. A
+  followed end within a pixel of `scrollHeight - clientHeight` is the end: on a
+  dense display the offset stops on half a pixel and the height is rounded, and
+  read as past its end, each paint of a streaming answer stopped the scroll
+  for Safari's shrink fix (`settleShrink`) and set it back in a frame of its
+  own. A conversation keeps at most 24 MB of
   finished turns (`CONVERSATION_MEMORY` in `live-residency.ts`), the one being
   read included: what's on screen, near it, read in the last minute or still
   at work stays, and the rest come back as the reader nears them. Preserve
