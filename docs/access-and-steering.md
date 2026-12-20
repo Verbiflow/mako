@@ -1355,6 +1355,15 @@ project folder works, it's kept ready like one in its own worktree
 make, named ahead from the same names a move tries and with nothing made
 (`ThreadWorktreeService.plannedCheckout`), so a handoff takes a machine
 already up rather than one it boots.
+Each round reuses its Thread's last plan while its conversation's revision
+and this device's worktrees (`ThreadStore.worktreesRevision`) stand. A plan
+checks the Thread's place against every worktree row (`assertMovePlace`),
+and each row's folder is resolved once until this host writes a worktree
+(`worktreeFolders`): another process's commit changes no folder on disk. It once resolved every row for each check, missing
+folders walking up through throwing `realpath` calls: 75 to 254 ms a check
+of about 300 rows, for each Thread at work every 30 s, with holds of 2.85 s.
+`npm run bench:move-place` measures it and `scripts/test-move-place.ts`
+holds it.
 `test-handoff-going-off.ts` runs it on the host's own parts with scripted
 harnesses and a stand-in cloud, a tree of agents among them;
 `test-cloud-moves.ts`, `test-continues.ts` and `test-thread-move-tool.ts`
