@@ -7,9 +7,7 @@ import type { GitHubAccessAnswer } from "./cloud-threads.js"
  *   this folder's own and stay here unless the start brings them (`CloudPlacement.bring`); `access` is whether a cloud
  *   machine can read the repository, and what fixes it when it can't; `held`: an unpushed commit adds a file named
  *   like a secret or whose text looks like one (relative to the checkout), so nothing can be brought.
- * - `away`: no machine can clone it: no Git, no remote, or a remote that isn't on GitHub (`remote` names its host); or
- *   a project folder of several repositories (`repositories`, each one's folder inside it), when a cloud start clones
- *   one repository.
+ * - `away`: no machine can clone it: no Git, no remote, or a remote that isn't on GitHub (`remote` names its host).
  */
 export type CloudStartPlan =
   | {
@@ -24,7 +22,6 @@ export type CloudStartPlan =
       held?: string
     }
   | { kind: "away"; why: "not-git" | "no-remote" | "other-remote"; remote?: string }
-  | { kind: "away"; why: "project-folder"; repositories: string[] }
 
 /**
  * Whether a cloud machine can clone the repository: `open` (public, or the account's access is granted), `unknown`
@@ -57,14 +54,9 @@ export const LEFT_HERE_WORDS = "Ignored files, secrets, dependency and build fol
 
 /** Why a folder can't start in the cloud, as the Cloud choice says it in place of an offer. */
 export function awayWords(plan: Extract<CloudStartPlan, { kind: "away" }>): string {
-  if (plan.why === "project-folder") {
-    const names = plan.repositories
-    const list = names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
-    return `A cloud start clones one repository, and this project folder holds ${names.length}: ${list}. Start it in one of them to run it in the cloud.`
-  }
   if (plan.why === "not-git") return "This folder isn't a Git repository, so a cloud machine has nothing to clone."
   if (plan.why === "no-remote") return "This repository has no remote, so a cloud machine has nothing to clone."
-  return `This project's remote is on ${"remote" in plan && plan.remote || "another host"}, not GitHub, so a cloud machine can't clone it yet.`
+  return `This project's remote is on ${plan.remote ?? "another host"}, not GitHub, so a cloud machine can't clone it yet.`
 }
 
 /**

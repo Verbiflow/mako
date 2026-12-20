@@ -74,8 +74,8 @@ import type { CopyPage } from "@mako/sessions/copy-reader"
 import { localWords } from "@mako/protocol/computer-words"
 import type { MoveCheckpoint } from "@mako/protocol/moves"
 import type { CloudStartPlan } from "../contracts/cloud-start.js"
-import { errorMessage } from "../base/error-message.js"
-import { cloneableMembers, PlaceCheckoutSchema, unclonableLine, type FolderSource, type PlaceCheckoutInput } from "../contracts/place-checkout.js"
+import { PlaceCheckoutSchema } from "../contracts/place-checkout.js"
+import { noRemoteLine } from "../contracts/run-places.js"
 
 /** The newest this many are kept, and followed while they're open. */
 /** A move's first argument: the conversation it moves. */
@@ -297,10 +297,8 @@ export type CloudConversationsOptions = {
   emit(event: RuntimeEvent): void
   /** The GitHub repository a folder of this Mac's works in, for a start that names none. */
   repositoryOf(cwd: string): Promise<CloudRepository>
-  /** What another device clones to start a Thread of a folder there (`LiveStartOptions.device`, `FolderSource`). */
-  folderSource?(folder: string): Promise<FolderSource>
-  /** A folder's project identity as the account records it: another device finds its own folder of the project by it. */
-  projectIdentity?(folder: string): Promise<string | undefined>
+  /** A folder's `origin` remote: what another device clones to start a Thread of it there (`LiveStartOptions.device`). */
+  folderRemote?(folder: string): Promise<string | undefined>
   /** What a cloud start of a folder starts from and leaves here (`CloudStartPlans`), as Cloud is chosen. */
   startPlan?(folder: string): Promise<CloudStartPlan>
   /**
@@ -2180,22 +2178,9 @@ export class CloudConversations {
         await this.projectDevice({ source: options.listedProject, folder }, device)
         checkout = { folder }
       } else {
-        // Its checkout of the folder's repository, or its own folder of the project of several, either found there or
-        // cloned there whole; never into a folder that's there.
-        const source: FolderSource = await this.#options.folderSource?.(folder) ?? { kind: "none", why: "not-git" }
-        const members = cloneableMembers(source)
-        const identity = members && await this.#options.projectIdentity?.(folder).catch(() => undefined)
-        const input: PlaceCheckoutInput | undefined = source.kind === "repository" ? unclonableLine(name, source) ? undefined : { remote: source.remote }
-          : source.kind === "project" && members ? { project: { name: source.name, members, ...identity && { identity } } } : undefined
-        if (!input) throw new Error(unclonableLine(name, source) ?? `${name} can't clone this folder.`)
-        try {
-          checkout = PlaceCheckoutSchema.parse(decodeRuntimeValue(await this.#callThread(stream, "mako:place-checkout", [input], how)))
-        } catch (error) {
-          // A device on a build before projects of several repositories could be set up refuses the input itself.
-          if ("project" in input && !(error instanceof OwnerUnavailableError) && /invalid|expected|input/i.test(errorMessage({ error })))
-            throw new Error(`${name} needs Mako's update before it can set up a project of several repositories. Update Mako there, then start it again.`, { cause: error })
-          throw error
-        }
+        const remote = await this.#options.folderRemote?.(folder)
+        if (!remote) throw new Error(`${noRemoteLine(name)}.`)
+        checkout = PlaceCheckoutSchema.parse(decodeRuntimeValue(await this.#callThread(stream, "mako:place-checkout", [{ remote }], how)))
       }
     } catch (error) {
       if (error instanceof OwnerUnavailableError) throw new Error(`${name} is asleep or off, so the Thread didn't start there. Start it here or on another place.`, { cause: error })

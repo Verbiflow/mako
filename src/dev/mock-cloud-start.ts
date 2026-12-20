@@ -1,5 +1,4 @@
 import type { CloudStartPlan } from "@mako/host/contracts/cloud-start"
-import type { FolderSource } from "@mako/host/contracts/place-checkout"
 import type { DeviceMoveCheck } from "@mako/host/contracts/device-move-check"
 import type { PlaceHarnesses, PlaceInstall } from "@mako/host/contracts/place-harnesses"
 import type { PlaceSignInInput, PlaceSignInStarted, PlaceSignInWaited } from "@mako/host/contracts/place-sign-in"
@@ -10,23 +9,13 @@ import type { PlaceSignInInput, PlaceSignInStarted, PlaceSignInWaited } from "@m
  * until a test says access was given on GitHub (`window.__mockGitHubAccessGiven`); `denied` one the person's GitHub
  * account can't read; `unknown` an account Mako knows no GitHub account of, until Connect GitHub links one
  * (`window.__mockGitHubLinked`); `held` an unpushed commit that holds a secret; `away` a remote not on GitHub.
- * `remote=none` is a folder with no remote at all, which no other device can clone either. `remote=project` is a
- * project folder of three repositories, each with a GitHub remote, which another device can set up whole but a cloud
- * start, cloning one repository, can't; `remote=project-partial` the same with one repository that has no remote.
- * `remote=same` the same project folder, which build-box already has as its own folder of it (`mock-bridge.ts`).
+ * `remote=none` is a folder with no remote at all, which no other device can clone either.
  *
  * Another device's harnesses (`deviceHarnesses`), the same on each: Claude Code ready with two models and two
  * accounts, Codex installed and not signed in, which a sign-in asked from here (`deviceSignIn`) signs in once its
  * code is pasted back, Grok installed and not signed in with no sign-in from elsewhere, and Cursor not installed and
  * installable, which an install asked from here (`deviceHarnessInstall`) installs at its next reading.
  */
-/** The mock project folder's repositories, for `remote=project` and its kin. */
-const PROJECT_MEMBERS = [
-  { path: "docs", remote: "https://github.com/acme/docs.git" },
-  { path: "mako", remote: "https://github.com/acme/mako.git" },
-  { path: "api", remote: "https://github.com/acme/api.git" },
-]
-
 export function mockCloudStart() {
   const scene = new URLSearchParams(globalThis.location?.search).get("cloud-start") ?? "changes"
   const plan = (folder: string): CloudStartPlan => {
@@ -40,9 +29,7 @@ export function mockCloudStart() {
     const changes = scene === "clean" ? { uncommitted: 0, unpushed: 0 } : { uncommitted: 3, unpushed: 2 }
     return { kind: "clones", repository: `acme/${name}`, url: `https://github.com/acme/${name}`, base: "origin/main", ...changes, access, ...scene === "held" && { held: ".env.production" } }
   }
-  const remoteScene = new URLSearchParams(globalThis.location?.search).get("remote")
-  const noRemote = remoteScene === "none"
-  const projectFolder = remoteScene === "project" || remoteScene === "project-partial" || remoteScene === "same"
+  const noRemote = new URLSearchParams(globalThis.location?.search).get("remote") === "none"
   const installed = new Set<string>()
   const signedIn = new Set<string>()
   const signingIn = new Map<string, string>()
@@ -83,12 +70,8 @@ export function mockCloudStart() {
       await new Promise((resolve) => setTimeout(resolve, 300))
       return { kind: "waiting" }
     },
-    cloudStartPlan: async (folder: string): Promise<CloudStartPlan> => (noRemote ? { kind: "away", why: "no-remote" } : projectFolder ? { kind: "away", why: "project-folder", repositories: PROJECT_MEMBERS.map((member) => member.path) } : plan(folder)),
+    cloudStartPlan: async (folder: string): Promise<CloudStartPlan> => (noRemote ? { kind: "away", why: "no-remote" } : plan(folder)),
     threadMoveCheck: async (): Promise<DeviceMoveCheck> => ({ kind: "ready" }),
-    folderSource: async (folder: string): Promise<FolderSource> => {
-      if (noRemote) return { kind: "none", why: "no-remote" }
-      if (projectFolder) return { kind: "project", name: folder.split("/").filter(Boolean).at(-1) ?? "project", members: PROJECT_MEMBERS.map((member) => remoteScene === "project-partial" && member.path === "docs" ? { path: member.path } : member) }
-      return { kind: "repository", remote: `git@github.com:acme/${folder.split("/").filter(Boolean).at(-1) ?? "shop"}.git` }
-    },
+    folderRemote: async (folder: string): Promise<string | null> => (noRemote ? null : `git@github.com:acme/${folder.split("/").filter(Boolean).at(-1) ?? "shop"}.git`),
   }
 }

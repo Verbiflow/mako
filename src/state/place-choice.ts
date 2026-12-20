@@ -1,8 +1,6 @@
 import { CLOUD_PLACE, HERE_PLACE } from "@mako/host/contracts/run-places"
 import { getMako, hasBridge } from "@/lib/bridge"
-import type { FolderSource } from "@mako/host/contracts/place-checkout"
 import { runPlaceStore } from "@/state/run-place"
-import type { ProjectDevice } from "@/state/synced-project"
 
 /** What the new Thread's place picker does with `runPlaceStore`, loaded with it rather than at the desk's start. */
 
@@ -12,21 +10,15 @@ export function runPlaceKey(state: { cloud: boolean; device?: string | undefined
 }
 
 /**
- * What another device would clone of the folder to start there (`mako:folder-source`), and the folder's project
- * identity, by which another device's own folder of the project is found (`identityOwners`): undefined where there's
- * no host to ask or it couldn't be read.
+ * The folder's Git remote, which another device clones to start there (`mako:folder-remote`): null where it has none,
+ * undefined where there's no host to ask or it couldn't be read.
  */
-export async function folderPlaces(folder: string): Promise<{ source: FolderSource; identity: string | undefined } | undefined> {
+export async function folderRemote(folder: string): Promise<string | null | undefined> {
   if (!hasBridge()) return undefined
-  const [source, identities] = await Promise.all([getMako().folderSource(folder).catch(() => undefined), getMako().projectIdentities([folder]).catch(() => undefined)])
-  return source && { source, identity: identities?.[folder] ?? undefined }
+  return getMako().folderRemote(folder).catch(() => undefined)
 }
 
-/**
- * Chooses where the next new Thread runs, by its key, and on a device its own folder of the project when it has one
- * (`owner`); Bring them is asked again for the next cloud start.
- */
-export function chooseRunPlace(key: string, owner?: ProjectDevice): void {
-  const device = key === CLOUD_PLACE || key === HERE_PLACE ? undefined : key
-  runPlaceStore.set({ cloud: key === CLOUD_PLACE, device, bring: false, owner: device && owner?.source.device === device ? owner : undefined })
+/** Chooses where the next new Thread runs, by its key; Bring them is asked again for the next cloud start. */
+export function chooseRunPlace(key: string): void {
+  runPlaceStore.set({ cloud: key === CLOUD_PLACE, device: key === CLOUD_PLACE || key === HERE_PLACE ? undefined : key, bring: false })
 }

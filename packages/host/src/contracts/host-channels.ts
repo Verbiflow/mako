@@ -263,7 +263,7 @@ export const HOST_CHANNELS = [
   "mako:fin-on-run-out",
   "mako:fin-policy-save",
   "mako:fin-role-rules-save",
-  "mako:folder-source",
+  "mako:folder-remote",
   "mako:folders-browse",
   "mako:folders-found",
   "mako:fork",

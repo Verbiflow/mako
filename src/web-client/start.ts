@@ -15,7 +15,7 @@ import { places, startable } from "./places"
 import { modelByIdentity, resolveSessionSettings, type SessionModel, type SessionSettings, type SettingsPreference } from "@mako/sessions/settings"
 import { z } from "zod"
 import { errorMessage } from "@mako/host/contracts/error-message"
-import { cloneableMembers, PlaceCheckoutSchema, unclonableLine, type FolderSource } from "@mako/host/contracts/place-checkout"
+import { PlaceCheckoutSchema } from "@mako/host/contracts/place-checkout"
 import { PlaceHarnessesSchema } from "@mako/host/contracts/place-harnesses"
 import { whileBusy } from "./busy"
 import { CONSOLE_LOG, type Gateway } from "./gateway"
@@ -225,24 +225,6 @@ export async function startOnDevice(gateway: Gateway, webDeviceId: string, devic
  */
 export async function deviceCheckout(gateway: Gateway, webDeviceId: string, deviceId: string, remote: string): Promise<string> {
   const checkout = PlaceCheckoutSchema.parse(await whileBusy(macCall<unknown>(gateway, webDeviceId, deviceId, "mako:place-checkout", [{ remote }])))
-  if ("refused" in checkout) throw new Error(checkout.refused)
-  return checkout.folder
-}
-
-/**
- * A project another of the person's devices has (`owner`, in `folder` there), set up on `deviceId` (`name`): what the
- * owner would have cloned of it (`mako:folder-source`), then the device's own folder of the project, by its identity,
- * or its checkout of each repository, found or cloned there (`mako:place-checkout`), as a desk's start there asks.
- * Refused with exactly why when a repository has no remote the device can clone.
- */
-export async function deviceProjectCheckout(gateway: Gateway, webDeviceId: string, owner: string, folder: string, deviceId: string, name: string, identity?: string): Promise<string> {
-  const source = await whileBusy(macCall<FolderSource>(gateway, webDeviceId, owner, "mako:folder-source", [folder]))
-  const unclonable = unclonableLine(name, source)
-  if (unclonable) throw new Error(unclonable)
-  const members = cloneableMembers(source)
-  const input = source.kind === "repository" ? { remote: source.remote } : source.kind === "project" && members ? { project: { name: source.name, members, ...identity && { identity } } } : undefined
-  if (!input) throw new Error(`${name} can't clone this project.`)
-  const checkout = PlaceCheckoutSchema.parse(await whileBusy(macCall<unknown>(gateway, webDeviceId, deviceId, "mako:place-checkout", [input])))
   if ("refused" in checkout) throw new Error(checkout.refused)
   return checkout.folder
 }

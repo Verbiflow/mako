@@ -3049,7 +3049,7 @@ const inputs = {
       z.string(),
       z.string().optional(),
     ]),
-  "mako:folder-source": () => z.tuple([z.string()]),
+  "mako:folder-remote": () => z.tuple([z.string()]),
   "mako:folders-browse": () =>
     z.tuple([
       z.object({ partialPath: z.string(), base: z.string().optional() }),
@@ -5064,21 +5064,7 @@ const inputs = {
         .optional(),
     ]),
   "mako:pick-folder": () => z.tuple([z.string().optional()]),
-  "mako:place-checkout": () =>
-    z.tuple([
-      z.union([
-        z.object({ remote: z.string() }),
-        z.object({
-          project: z.object({
-            name: z.string(),
-            members: z.array(
-              z.object({ path: z.string(), remote: z.string() })
-            ),
-            identity: z.string().optional(),
-          }),
-        }),
-      ]),
-    ]),
+  "mako:place-checkout": () => z.tuple([z.object({ remote: z.string() })]),
   "mako:place-harnesses": () => z.tuple([]),
   "mako:place-reach": () => z.tuple([z.object({ remote: z.string() })]),
   "mako:place-sign-in": () => z.tuple([sharedInput4()]),
@@ -6533,7 +6519,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:fin-on-run-out", "harnesses"],
   ["mako:fin-policy-save", "harnesses"],
   ["mako:fin-role-rules-save", "harnesses"],
-  ["mako:folder-source", "conversations"],
+  ["mako:folder-remote", "conversations"],
   ["mako:folders-browse", "workspaces"],
   ["mako:folders-found", "workspaces"],
   ["mako:fork", "workspaces"],

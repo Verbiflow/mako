@@ -18,7 +18,6 @@ import { LiveAssets } from "@mako/host/conversations/live-assets"
 import type { WaitingPrompt } from "@mako/host/conversations/move-messages"
 import { CloudMoves, MovePlanSchema, devicesMovesRefusal, namedUuid, type CloudMovesOptions } from "@mako/host/conversations/cloud-moves"
 import { PlacedCheckouts, projectMembers } from "@mako/host/conversations/placed-checkouts"
-import { folderSource } from "@mako/host/conversations/folder-source"
 import { deviceCallArgs } from "@mako/host/conversations/place-link"
 import { DeviceArrivals, mapFolder, DeviceHandOverInputSchema, DeviceMoveRefuseInputSchema } from "@mako/host/conversations/device-moves"
 import { moveRecords, RecordSync, MOVE_RECORD_BASE, type ReceivedRecords } from "@mako/sessions/record-sync"
@@ -1292,54 +1291,6 @@ async function checkoutLookup() {
   assert.deepEqual(await windows.find(remoteWeb), { folder: drive })
 }
 
-/**
- * Another device's project folder of several repositories: what this device reads of its own (`folderSource`), and
- * what it answers a start for one (`findSameProject`): its own folder of the same project by the recorded identity,
- * whatever it holds and wherever, never a Thread's worktree, else every repository cloned into a new folder beside
- * any of that name.
- */
-async function sameProjectLookup() {
-  const git = new Git()
-  // A project folder here: api and web, a linked worktree of api inside it (the same repository), and no docs.
-  const own = join(root, "same", "monorepo")
-  mkdirSync(own, { recursive: true })
-  sh(root, "clone", "-q", remote, join(own, "api"))
-  sh(root, "clone", "-q", remoteWeb, join(own, "web-app"))
-  sh(join(own, "api"), "worktree", "add", "--quiet", "--detach", join(own, "api-review"))
-  const loose = join(root, "same", "loose")
-  mkdirSync(loose, { recursive: true })
-  assert.deepEqual(await folderSource(git, own), { kind: "project", name: "monorepo", members: [{ path: "api", remote }, { path: "web-app", remote: remoteWeb }] }, "each repository once, a worktree of one left out")
-  assert.deepEqual(await folderSource(git, join(own, "api")), { kind: "repository", remote })
-  assert.deepEqual(await folderSource(git, loose), { kind: "none", why: "not-git" })
-
-  const identity = "github.com/acme/api/.."
-  const worktree = join(root, "same", "worktrees", "monorepo-1", "review")
-  mkdirSync(worktree, { recursive: true })
-  const asked: string[] = []
-  const lookup = (folders: { known: string[]; worktrees?: { path: string; repoRoot: string; project: string }[] }) => new PlacedCheckouts({
-    git, projects: join(root, "same", "projects"), known: () => folders.known, worktrees: () => folders.worktrees ?? [],
-    identity: async (folder) => {
-      asked.push(folder)
-      return folder === own || folder === worktree ? identity : undefined
-    },
-  })
-  // Asked for api, web and docs at other folders: its own folder of the project, by the identity the account records.
-  const members = [{ path: "docs", remote: remoteWeb }, { path: "mako", remote }, { path: "api", remote: remoteWeb }]
-  assert.deepEqual(await lookup({ known: [join(own, "api")] }).findSameProject({ name: "mako", identity, members }), { folder: own })
-  assert.ok(!asked.includes(join(own, "api")), "a repository is never taken for the project folder holding it")
-  // Only a Thread's worktree of it here: never a new Thread's folder. Nothing else: cloned whole, beside a folder of
-  // the project's name that's already there, which is left as it was.
-  mkdirSync(join(root, "same", "projects", "mako"), { recursive: true })
-  writeFileSync(join(root, "same", "projects", "mako", "notes.txt"), "kept")
-  const cloned = await lookup({ known: [join(worktree, "api")], worktrees: [{ path: worktree, repoRoot: join(own, "api"), project: worktree }] }).findSameProject({ name: "mako", identity, members })
-  assert.deepEqual(cloned, { folder: join(root, "same", "projects", "mako-2") })
-  assert.equal(readFileSync(join(root, "same", "projects", "mako", "notes.txt"), "utf8"), "kept")
-  assert.equal(sh(join(cloned.folder, "mako"), "remote", "get-url", "origin"), remote)
-  assert.equal(sh(join(cloned.folder, "docs"), "remote", "get-url", "origin"), remoteWeb)
-  // Asked again, the clone is found, not made twice.
-  assert.deepEqual(await lookup({ known: [] }).findSameProject({ name: "mako", members }), cloned)
-}
-
 /** The ordinary clone is deliberately unavailable. No test command reaches the example remote. */
 async function desktopReads() {
   const projects = join(root, "explicit")
@@ -1605,7 +1556,6 @@ try {
   for (const reserved of [".Git", ".mako", "GIT~1", ".mako-project.json", ".MAKO-PROJECT.JSON"]) assert.throws(() => checkProjectSlots([join(reserved, "repo")]))
   assert.throws(() => checkProjectSlots([join("Services", "api"), join("services", "web")]))
   await checkoutLookup()
-  await sameProjectLookup()
   await desktopReads()
   await moveFileLimits()
   const cold = await offlineMove(false)

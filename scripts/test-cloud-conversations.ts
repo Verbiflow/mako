@@ -30,7 +30,7 @@ import { directRoutedSession, type DirectRoute, type DirectRoutedSession } from 
 import { createFakeGateway, type FakeGatewayOptions } from "@mako/protocol/fake-gateway"
 import { Git } from "@mako/git"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
-import type { FolderSource, PlaceCheckout } from "@mako/host/contracts/place-checkout"
+import type { PlaceCheckout } from "@mako/host/contracts/place-checkout"
 import { changedFloor, CloudConversations, folderRepository, type CloudConversationsOptions, type CloudCopies } from "@mako/host/conversations/cloud-conversations"
 import { readMessage, writeMessage } from "@mako/sessions/context-wire"
 import { stageBytes } from "@mako/host/workspaces/staging"
@@ -497,7 +497,7 @@ test("remote prompts carry staged bytes to either owner and leave local paths on
   machine.account.sessionListings = async () => ({ sessions: [], seq: 1 })
   machine.account.devices = async () => ({ devices: [{ id: device, name: "Studio", kind: "desktop" }], current: (await machine.account.deviceId())! })
   const { router } = conversations(machine.account, join(scratch, "remote-prompt.json"), undefined, undefined, undefined,
-    { staged, folderSource: async () => ({ kind: "repository", remote: REPOSITORY.url }) })
+    { staged, folderRemote: async () => REPOSITORY.url })
   const data = Buffer.from("small synthetic image").toString("base64")
   const name = "Pasted image 08:34 AM.png"
   const fresh = await stageBytes(staged, name, data)
@@ -635,7 +635,6 @@ test("a new Thread started here on another device starts in that device's checko
     threads: { catalog: {} }, workspaces: { worktrees }, movers: {}, lifecycle: {}, telemetry: { threadCreated() {} }, files: {}, emit() {},
   } as never)
   let checkoutAnswer: PlaceCheckout = { folder: "/home/ana/projects/app" }
-  let rejectCheckout: Error | undefined
   const runtime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
     runtimeId: `d-${box}`,
     build: "test",
@@ -646,10 +645,7 @@ test("a new Thread started here on another device starts in that device's checko
         const { cwd, root } = hostCallSchema(channel).parse(args)[0]
         return JSON.stringify({ cwd, root: root ?? cwd + "/api", repositories: [{ root: cwd + "/api" }, { root: cwd + "/web" }] })
       }
-      if (channel === "mako:place-checkout") {
-        if (rejectCheckout) throw rejectCheckout
-        return JSON.stringify(checkoutAnswer)
-      }
+      if (channel === "mako:place-checkout") return JSON.stringify(checkoutAnswer)
       if (channel === "mako:live-start") {
         const [harness, cwd, options] = DeviceStartSchema.parse(args)
         if (cwd === listed.project?.folder) {
@@ -679,18 +675,8 @@ test("a new Thread started here on another device starts in that device's checko
     listeners.add(listener)
     return () => listeners.delete(listener)
   }
-  // What each folder here holds: a repository, a project folder of three (one of them, in `/Users/ana/half`, with no
-  // remote), and a repository with none.
-  const sources = new Map<string, FolderSource>([
-    ["/Users/ana/app", { kind: "repository", remote: "git@github.com:ana/app.git" }],
-    ["/Users/ana/notes", { kind: "none", why: "no-remote" }],
-    ["/Users/ana/mono", { kind: "project", name: "mono", members: [{ path: "api", remote: "https://github.com/ana/api.git" }, { path: "web", remote: "git@github.com:ana/web.git" }, { path: "libs/ui", remote: "https://github.com/ana/ui.git" }] }],
-    ["/Users/ana/half", { kind: "project", name: "half", members: [{ path: "api", remote: "https://github.com/ana/api.git" }, { path: "scratch" }] }],
-  ])
-  const { router, events } = conversations(machine.account, join(scratch, "started-on", "conversations.json"), undefined, undefined, undefined, {
-    folderSource: async (folder) => sources.get(folder) ?? { kind: "none", why: "not-git" },
-    projectIdentity: async (folder) => folder === "/Users/ana/mono" ? "github.com/ana/api/.." : undefined,
-  })
+  const remotes = new Map<string, string>([["/Users/ana/app", "git@github.com:ana/app.git"]])
+  const { router, events } = conversations(machine.account, join(scratch, "started-on", "conversations.json"), undefined, undefined, undefined, { folderRemote: async (folder) => remotes.get(folder) })
   await router.start()
   // Cold viewer on Free. No earlier launch, local project or active workspace is required.
   await until("the project is published", () => router.summaries().some(each => each.session.id === listed.conversation && !!each.rail?.source))
@@ -765,35 +751,10 @@ test("a new Thread started here on another device starts in that device's checko
   checkoutAnswer = { refused: "git clone failed (Permission denied). Clone it on this device, or give this device access to the remote." }
   await assert.rejects(start(randomUUID()), /git clone failed \(Permission denied\)/)
   assert.deepEqual(calls.map((call) => call.channel), ["mako:place-checkout"])
-  // A folder with no remote can't start elsewhere: said before the device is asked anything, never as the device away.
+  // A folder with no remote can't start elsewhere: said before the device is asked anything.
   calls.length = 0
-  await assert.rejects(start(randomUUID(), "/Users/ana/notes"), /^Error: build-box doesn't have this project yet, and its repository has no remote build-box can clone\.$/)
-  await assert.rejects(start(randomUUID(), "/Users/ana/loose"), /^Error: build-box doesn't have this folder, and it isn't a Git repository build-box can clone\.$/)
+  await assert.rejects(start(randomUUID(), "/Users/ana/notes"), /^Error: This project has no remote build-box can clone\.$/)
   assert.equal(calls.length, 0)
-
-  // A project folder of several repositories, which is no repository itself: the device is asked for its own folder of
-  // the project by the identity the account records, else every repository cloned into a folder named for it.
-  calls.length = 0
-  checkoutAnswer = { folder: "/home/ana/monorepo" }
-  const routed = await start(randomUUID(), "/Users/ana/mono")
-  assert.ok(routed.handled)
-  const whole = StartedThereSchema.parse(decodeRuntimeValue(routed.value))
-  assert.equal(whole.session.cwd, "/home/ana/monorepo", "its own folder of the project there")
-  assert.deepEqual(calls.map((call) => call.channel), ["mako:place-checkout", "mako:live-start"])
-  assert.deepEqual(calls[0]!.args, [{ project: { name: "mono", identity: "github.com/ana/api/..", members: [
-    { path: "api", remote: "https://github.com/ana/api.git" }, { path: "web", remote: "git@github.com:ana/web.git" }, { path: "libs/ui", remote: "https://github.com/ana/ui.git" },
-  ] } }], "each repository at its folder, with the project's identity")
-  // One repository with no remote: nothing there is asked, and the line names it.
-  calls.length = 0
-  await assert.rejects(start(randomUUID(), "/Users/ana/half"), /^Error: build-box doesn't have this project yet, and scratch has no remote build-box can clone\.$/)
-  assert.equal(calls.length, 0)
-  // A device on a build before this refuses the project's input itself: it needs Mako's update, never "offline".
-  calls.length = 0
-  rejectCheckout = new Error("Invalid input: expected string, received undefined")
-  await assert.rejects(start(randomUUID(), "/Users/ana/mono"), /^Error: build-box needs Mako's update before it can set up a project of several repositories\./)
-  rejectCheckout = undefined
-  checkoutAnswer = { folder: "/home/ana/projects/app" }
-  calls.length = 0
 
   // A remote-only project starts directly on its owner, with no local folder, clone or compute plan.
   const there = (folder: string, changes: Partial<typeof source> = {}) => router.route("mako:live-start", [

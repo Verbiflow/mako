@@ -93,8 +93,7 @@ export { JournalBackups } from "./journal-backups.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
 import { PlacedCheckouts } from "./placed-checkouts.js"
-import { cloneableRemote, PlaceCheckoutInputSchema, type FolderSource, type PlaceCheckout, type PlaceCheckoutInput } from "../contracts/place-checkout.js"
-import { folderSource } from "./folder-source.js"
+import { cloneableRemote, PlaceCheckoutInputSchema, type PlaceCheckout, type PlaceCheckoutInput } from "../contracts/place-checkout.js"
 import { PlaceReachInputSchema, type DeviceMoveCheck, type PlaceReach, type PlaceReachInput } from "../contracts/device-move-check.js"
 import { captureFinSource, instructionEdits, verifyFinSource } from "./fin-source.js"
 import type { AgentCaller, AgentRefused, AgentsDirectInput, AgentsRespondInput, AgentsRedirectInput } from "../contracts/agents.js"
@@ -161,7 +160,6 @@ export { CheckoutRepositories, ListedRepositories } from "./listed-repositories.
 export type { ListedJournal } from "./live-records.js"
 export { CloudMoves, namedUuid } from "./cloud-moves.js"
 export { CloudStartPlans } from "./cloud-start-plan.js"
-export { folderSource } from "./folder-source.js"
 export { CloudContinues } from "./cloud-continues.js"
 export { CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, workingThreads, WorkingSet } from "./cloud-handoffs.js"
 export { QuietSessions } from "./quiet-sessions.js"
@@ -251,8 +249,8 @@ export interface Conversations {
    */
   checkouts: PlacedCheckouts
   projectLinks: ProjectLinks
-  /** What another device clones to start a Thread of a folder there (`FolderSource`). */
-  folderSource(folder: string): Promise<FolderSource>
+  /** A folder's `origin` remote, undefined outside a repository or where it has none. */
+  folderRemote(folder: string): Promise<string | undefined>
   /** Each folder's project identity on every device (`project-identities.ts`): the rail, the listing and the index's. */
   projectIdentities: ProjectIdentities
   /** What credits Mako, and no harness, on each agent commit and pull request (`commit-attribution.ts`). */
@@ -725,7 +723,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     projects: join(environment.userRoot, "projects"),
     worktrees: () => threads.store?.worktrees() ?? [],
     known: () => live.summaries().flatMap(summary => summary.session.cwd ?? []),
-    identity: (folder) => projectIdentities.identity(folder),
   })
   // The checks each repository's branches require, read once and kept: a pull request wait settles only once they ran.
   const requiredChecks = new RequiredChecks()
@@ -1085,7 +1082,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     route: (channel, args) => shared ? shared.route(channel, args) : Promise.resolve({ handled: false }),
     checkouts,
     projectLinks: new ProjectLinks(environment.userRoot),
-    folderSource: (folder) => folderSource(deps.git, folder),
+    folderRemote,
     projectIdentities,
     harnessLabel: (harness) => harnessLabel(host, harness),
     nativeRouting: () => nativeRoutingReadings(host),
@@ -1639,13 +1636,9 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
    */
   methods.handle("mako:place-checkout", async (input: PlaceCheckoutInput): Promise<PlaceCheckout> => {
     if (machineCall()) throw new Error(NOT_THE_PERSON)
-    const asked = PlaceCheckoutInputSchema.parse(input)
-    if ("project" in asked) {
-      if (!asked.project.members.every((member) => cloneableRemote(member.remote))) return { refused: "A repository of that project has a remote that's a folder on another computer, so it can't be cloned here." }
-      return conversations.checkouts.findSameProject(asked.project)
-    }
-    if (!cloneableRemote(asked.remote)) return { refused: "That project's remote is a folder on another computer, so it can't be cloned here." }
-    return conversations.checkouts.find(asked.remote)
+    const { remote } = PlaceCheckoutInputSchema.parse(input)
+    if (!cloneableRemote(remote)) return { refused: "That project's remote is a folder on another computer, so it can't be cloned here." }
+    return conversations.checkouts.find(remote)
   })
   /**
    * Whether this device could work in a project's remote, asked by another of the person's devices before it moves a
@@ -1698,13 +1691,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (!project || !sync || !desktopOnly()) throw new Error("Reconnect the project’s device to check its repositories.")
     return sync.here(request, approved)
   })
-  /** What another device would clone of a folder: what a new Thread's place picker says of starting it there, and what the
-   * web app and the phone ask before setting this device's project up on another. */
-  methods.handle("mako:folder-source", async (folder: string): Promise<FolderSource> => {
-    // The person's, from their own windows or devices: a cloud Thread's agent reads no folder of theirs this way.
-    if (machineCall()) throw new Error(NOT_THE_PERSON)
-    return conversations.folderSource(folder)
-  })
+  /** A folder's Git remote, for what a new Thread's place picker says of starting it on another device. */
+  methods.handle("mako:folder-remote", async (folder: string): Promise<string | null> => (await conversations.folderRemote(folder)) ?? null)
   /** Folders' project identities, null where one has none: what the rail groups by and the account keeps choices by. */
   methods.handle("mako:project-identities", async (folders: string[]): Promise<Record<string, string | null>> => conversations.projectIdentities.identities(folders))
   /**

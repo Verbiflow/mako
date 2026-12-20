@@ -525,7 +525,7 @@ export const acp = {
     if (device && (!loadout || runPlaceStore.get() !== place || place.device !== device)) return false
     if (!placement && !threadPath && !projectVisible(place.project, accountId(cloudAccountStore.get()))) return false
     if (listedProject) {
-      const selected = place.project?.devices.find(choice => choice.source === listedProject) ?? (place.owner?.source === listedProject ? place.owner : undefined)
+      const selected = place.project?.devices.find(choice => choice.source === listedProject)
       if (!selected || selected.folder !== cwd || !availableProject(selected, acpStore.get(), cloudAccountStore.get().account?.state)) return false
     }
     // Named from the first prompt, the way every other thread is; the
@@ -583,9 +583,8 @@ export const acp = {
    * choice for new Threads, started where the person chose if they did.
    */
   async startThread(harness: string, cwd: string, prompt: string, attachments: PromptAttachment[] = []): Promise<boolean> {
-    const { project, device, cloud, owner } = runPlaceStore.get()
-    // A listed project's placement there, else that device's own folder of this folder's project (`identityOwners`).
-    const choice = project ? project.devices.find(each => each.source.device === device) : owner?.source.device === device ? owner : undefined
+    const { project, device, cloud } = runPlaceStore.get()
+    const choice = project?.devices.find(owner => owner.source.device === device)
     if (project && (project.workspace !== cwd || (!project.local && (!choice || cloud)))) return false
     if (cloud) {
       sendingCloudDraft(cwd)
@@ -595,9 +594,8 @@ export const acp = {
       return sent
     }
     const own = prefsStore.get().newThreadsInWorktree
-    // On another device: in its own folder of the project, else its checkout of the project's repositories, found or
-    // cloned there; in a worktree of it when that's the choice here, started there from its newest (a branch chosen here
-    // may not be there).
+    // On another device: in its checkout of the project's remote, in a worktree of it when that's the choice here,
+    // started there from its newest (a branch chosen here may not be there).
     if (device) return acp.startFresh(harness, choice?.folder ?? cwd, prompt, attachments, prompt, undefined, undefined, own, undefined, false,
       { device, ...(choice && { listedProject: choice.source }) })
     const chosen = own ? worktreeStartChoices.get().byFolder[cwd]?.start : undefined

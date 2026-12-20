@@ -281,11 +281,7 @@ function deviceStart(channel: string, args: readonly unknown[], runtime: string)
     return JSON.stringify({ kind: "installing", version: "0.4.0" })
   }
   if (channel !== "place-checkout" && channel !== "live-start") return undefined
-  if (channel === "place-checkout") {
-    const [asked] = CheckoutAskSchema.parse(args)
-    const name = "project" in asked ? asked.project.name : String(asked.remote.split("/").pop()).replace(/\.git$/, "")
-    return JSON.stringify({ folder: `/home/ada/projects/${name}` })
-  }
+  if (channel === "place-checkout") return JSON.stringify({ folder: `/home/ada/projects/${String(CheckoutAskSchema.parse(args)[0].remote.split("/").pop()).replace(/\.git$/, "")}` })
   return JSON.stringify({ threadId: crypto.randomUUID() })
 }
 /**
