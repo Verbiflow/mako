@@ -9,7 +9,7 @@ import { turnEntries, userEntry } from "./live-entries.js"
 import type { ProviderTurnCause } from "./provider-turn.js"
 import type { Entry, EntryOf, RecordRef } from "./entries.js"
 import { joined } from "./entries.js"
-import { EntrySink } from "./entry-sink.js"
+import { EntrySink, itemsOf } from "./entry-sink.js"
 
 /**
  * The saved updates the shared decoder reads, screened for every field
@@ -321,10 +321,6 @@ export class AcpSavedTurns {
     }
     return entries
   }
-}
-
-function itemsOf(message: DecodedEntry): readonly (DecodedEntry | DecodedBlock)[] {
-  return message.kind === "assistant" ? message.blocks : [message]
 }
 
 function promptUpdate(prompt: SavedPrompt): LiveUpdate {

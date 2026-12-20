@@ -437,7 +437,7 @@ interface FlatItem {
 }
 
 /** A message's items: the prompt or marker itself, or each block of a reply. */
-function itemsOf(message: DecodedEntry): readonly (DecodedEntry | DecodedBlock)[] {
+export function itemsOf(message: DecodedEntry): readonly (DecodedEntry | DecodedBlock)[] {
   return message.kind === "assistant" ? message.blocks : [message]
 }
 
