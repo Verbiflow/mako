@@ -492,7 +492,7 @@
     "eval:orch-tools:live": "tsx --tsconfig tsconfig.app.json scripts/eval-orch-tools/run.ts --live",
     "test:native-agents": "tsx scripts/test-native-agents.ts && tsx scripts/test-roster-turn-ends.ts && tsx scripts/test-background-work.ts && tsx scripts/test-background-agents.ts && tsx scripts/test-codex-agent-status.ts && tsx scripts/test-grok-agents.ts && tsx scripts/test-devin-agents.ts && tsx --tsconfig tsconfig.scripts.json scripts/test-antigravity-subagents.ts && tsx scripts/test-child-residency.ts && npm run test:opencode-agents",
     "test:opencode-agents": "tsgo -p tsconfig.electron.json && tsx scripts/test-opencode-agents.ts",
-    "test:opencode-api": "tsx scripts/test-opencode-native-api.ts",
+    "test:opencode-api": "tsx scripts/test-opencode-native-api.ts && tsx scripts/test-opencode-first-starts.ts",
     "test:opencode-native-forms": "tsx scripts/test-opencode-native-forms.mjs",
     "test:opencode-live": "tsx scripts/test-opencode-live.ts && tsx scripts/test-opencode-relocate-live.ts",
     "test:handoff-background-live": "node scripts/test-handoff-background-live.mjs",
