@@ -744,17 +744,19 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
             {flat ? projectTile : dot}
           </span>
         )}
-        <span data-row-title className={cn("min-w-0 flex-1 truncate text-ui", titleTone(selected, thread, unread, shown))}>
-          {shownTitle(thread)}
-          {thread.apex ? <span data-row-apex={thread.apex.thread} className="text-label text-faint"> · {thread.apex.title}</span> : null}
-        </span>
-        {apex?.made && project && projectShown && detail.tone !== "attention" ? <ApexProjectLabel project={project} className="max-w-[40%] text-label text-faint" /> : null}
-        {detail.tone === "attention" ? (
-          <span data-row-ask className="max-w-[45%] shrink truncate text-label text-faint">
-            {detail.where ? <span data-row-where>{detail.where} · </span> : null}
-            {detail.text}
+        <span data-row-main className="web-row-main">
+          <span data-row-title className={cn("min-w-0 flex-1 truncate text-ui", titleTone(selected, thread, unread, shown))}>
+            {shownTitle(thread)}
+            {thread.apex ? <span data-row-apex={thread.apex.thread} className="text-label text-faint"> · {thread.apex.title}</span> : null}
           </span>
-        ) : null}
+          {apex?.made && project && projectShown && detail.tone !== "attention" ? <ApexProjectLabel project={project} className="max-w-[40%] text-label text-faint" /> : null}
+          {detail.tone === "attention" ? (
+            <span data-row-ask className="web-row-ask shrink truncate text-label text-faint">
+              {detail.where ? <span data-row-where>{detail.where} · </span> : null}
+              {detail.text}
+            </span>
+          ) : null}
+        </span>
         <span data-row-end className="flex shrink-0 items-center gap-1.5">
           {apex ? (
             <button

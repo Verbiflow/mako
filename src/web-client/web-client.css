@@ -141,6 +141,23 @@
     min-height: 52px;
     transition: background-color 220ms ease;
   }
+  /*
+   * The title and, for a Thread waiting on the person, what it asks. In a tablet's rail they share the line, as the
+   * desk's do. On a phone's screen the ask goes under the title, as Mail puts a preview under its sender: side by side
+   * on 375 points each was cut to a dozen letters, "Find the flaky p…" beside "Approve: node test/paymen…".
+   */
+  .web-row-main {
+    @apply flex min-w-0 flex-1 items-center gap-3;
+  }
+  .web-row-ask {
+    max-width: 45%;
+  }
+  [data-list="screen"] .web-row-main {
+    @apply flex-col items-stretch gap-0;
+  }
+  [data-list="screen"] .web-row-ask {
+    max-width: none;
+  }
   /* A project's Threads sit a step in from it, as on the desk's rail (`.rail-nest`). */
   .web-nest {
     padding-left: 12px;
