@@ -1040,6 +1040,8 @@ export class SessionPublisher {
   /** When every row was last told on the link, as on a new one (`RESEND_MS`). */
   #toldAllAt = Number.NEGATIVE_INFINITY
   #listed: readonly ReportedSession[] | undefined
+  /** `#listed` was worked out for a reader (`inventory`) since the last report: the next report sends it as it stands. */
+  #unreported = false
   /** A partial inventory cannot send owned on reconnect. Keep just the last successful list for this enrollment. */
   #lastSent: readonly ReportedSession[] = []
   /** The link whose full list (`owned`) was held back while the account's list wasn't known: it goes once it can. */
@@ -1172,6 +1174,34 @@ export class SessionPublisher {
     return this.#listedFor === this.#enrollment?.() ? this.#listed : undefined
   }
 
+  /**
+   * The whole list as it stands now, one for every reader of this device's Sessions (cloud checkpoints, the Apex a
+   * Thread belongs to) and the report alike: the list last worked out, with only the Threads changed since worked out
+   * again (`rowsOf`), or the whole list once anything else moved. What it works out, the next report sends as it is.
+   * Each reader making its own was 21 s of the loop in 425 s of a Mac's profiles (2026-12-20). Undefined until the
+   * list can be made.
+   */
+  inventory(): readonly ReportedSession[] | undefined {
+    if (this.#closed) return undefined
+    this.#enroll(this.#enrollment?.())
+    const now = this.#now()
+    const changed = this.#touched.size > 0 || this.#touchedNative.size > 0
+    const whole = !this.#listed || this.#dirty || now - this.#wholeAt >= SWEEP_MS || now >= this.#expiresAt
+    if (!whole && !changed) return this.#listed
+    const some = whole ? undefined : this.#withRowsOf(false)
+    const all = some ?? this.#rows()
+    if (!all) return undefined
+    if (!some) this.#wholeAt = now
+    if (now >= this.#expiresAt) this.#expiredAt = now
+    this.#expiresAt = nextSyncChange(all, now, false)
+    this.#listed = all
+    this.#touched.clear()
+    this.#touchedNative.clear()
+    this.#dirty = false
+    this.#unreported = true
+    return all
+  }
+
   /** Another enrollment's list starts over: nothing listed, sent or vouched for under the last one is kept. */
   #enroll(enrollment: string | undefined): void {
     if (this.#listedFor === enrollment) return
@@ -1219,7 +1249,7 @@ export class SessionPublisher {
         this.#deadline = undefined
         this.#publish()
       }
-      const quiet = !this.#dirty && !this.#urgent && !this.#touched.size && !this.#touchedNative.size
+      const quiet = !this.#dirty && !this.#unreported && !this.#urgent && !this.#touched.size && !this.#touchedNative.size
       if (quiet && this.#foreground) void this.#foreground.idle().then(run)
       else run()
     }, Math.max(0, ms))
@@ -1387,13 +1417,14 @@ export class SessionPublisher {
       this.#toldAllAt = now
     }
     if (now >= this.#checkAt) this.#checkPublication(current, now)
-    const changed = this.#dirty || this.#touched.size > 0 || this.#touchedNative.size > 0
+    const touched = this.#touched.size > 0 || this.#touchedNative.size > 0
+    const changed = this.#dirty || this.#unreported || touched
     if (!expiry && !changed && !this.#urgent && now < this.#reporter.activityDue && now - this.#wholeAt < SWEEP_MS) {
       this.#scheduleQuietReport()
       return
     }
     const whole = this.#dirty || now - this.#wholeAt >= SWEEP_MS || (expiry && !changed)
-    const some = whole ? undefined : changed ? this.#withRowsOf(expiry) : this.#listed
+    const some = whole ? undefined : touched ? this.#withRowsOf(expiry) : this.#listed
     const all = some ?? this.#rows()
     if (!all) { this.#reportAfter(REPORT_MS); return }
     if (!some) this.#wholeAt = now
@@ -1406,6 +1437,7 @@ export class SessionPublisher {
     // few rows worked out again are named by the same Sessions.
     const rows = rowsForLink(withThreadNames(all, this.#label, this.#named), current.served.version)
     this.#dirty = false
+    this.#unreported = false
     this.#urgent = false
     this.#reportedAt = now
     this.#reportedLink = current.link
