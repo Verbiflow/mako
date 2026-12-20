@@ -270,6 +270,10 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
             : "No matches"
 
   let index = -1
+  // On a phone (a finger, under 640px) the panel sits just under the status bar on the rectangle iOS shows, its list
+  // ending above the keyboard, so every result can be scrolled to and reached; its tabs keep one line each and its rows
+  // and tabs are a finger's height; the web app draws its field at 16px under a finger (`web-client.css`), since iOS
+  // zooms the whole page into a smaller field as it takes focus. A pointer's desk is unchanged.
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(next) => !next && close()}>
       <DialogPrimitive.Portal>
@@ -294,7 +298,7 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
             returnRef.current = null
             if (back?.isConnected) back.focus({ preventScroll: true })
           }}
-          className="palette-panel overlay-panel fixed top-[14vh] left-1/2 z-50 flex w-[calc(100%_-_2rem)] max-w-[640px] -translate-x-1/2 flex-col overflow-hidden outline-hidden"
+          className="palette-panel overlay-panel fixed top-[14vh] left-1/2 z-50 flex w-[calc(100%_-_2rem)] max-w-[640px] -translate-x-1/2 flex-col overflow-hidden outline-hidden max-sm:pointer-coarse:top-[calc(var(--app-top,0px)+env(safe-area-inset-top)+8px)]"
         >
           <DialogPrimitive.Title className="sr-only">Command palette</DialogPrimitive.Title>
           <div className="flex h-12 shrink-0 items-center gap-2.5 px-4">
@@ -344,7 +348,7 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
                     setCategory(entry.id)
                     inputRef.current?.focus()
                   }}
-                  className="pressable h-6 px-2 text-label font-medium text-faint transition-colors duration-100 hover:text-foreground aria-selected:bg-fill-selected aria-selected:text-foreground"
+                  className="pressable h-6 shrink-0 whitespace-nowrap px-2 text-label font-medium text-faint transition-colors duration-100 pointer-coarse:h-9 pointer-coarse:px-3 hover:text-foreground aria-selected:bg-fill-selected aria-selected:text-foreground"
                 >
                   {entry.label}
                 </button>
@@ -352,7 +356,7 @@ export function CommandPalette({ threads: threadsOverride, settings }: { threads
             </div>
           )}
 
-          <div id="palette-results" role="listbox" ref={listRef} className="palette-list max-h-[min(420px,60vh)] scroll-py-1.5 overflow-y-auto overscroll-contain px-1.5 pb-1.5">
+          <div id="palette-results" role="listbox" ref={listRef} className="palette-list max-h-[min(420px,60vh)] scroll-py-1.5 overflow-y-auto overscroll-contain px-1.5 pb-1.5 max-sm:pointer-coarse:max-h-[calc(var(--app-height,100dvh)-env(safe-area-inset-top)-112px)]">
             {rows.length === 0 ? (
               <p data-palette-empty className="px-2 py-10 text-center text-ui text-faint">
                 {emptyLine}
@@ -435,7 +439,7 @@ const PaletteRowView = memo(function PaletteRowView({ row, index, active, now, o
         if (!active) onHover(index)
       }}
       onClick={(event) => onRun(row, event.metaKey || event.ctrlKey)}
-      className={cn("flex h-10 cursor-default items-center gap-2.5 px-2.5", active && "bg-fill-selected")}
+      className={cn("flex h-10 cursor-default items-center gap-2.5 px-2.5 pointer-coarse:h-11", active && "bg-fill-selected")}
     >
       <RowIcon icon={item.icon} />
       <span data-palette-title className="min-w-0 shrink truncate text-ui text-foreground">

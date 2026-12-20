@@ -43,7 +43,7 @@ export function CommentSheet({ ask, conversation, onDone }: { ask: CommentAsk; c
     <Sheet open={open} onDismiss={close} label={`Comment on ${rangeLabel(details)}`}>
       <ClosedAfter open={open} onClosed={onDone} />
       <h3 className="web-sheet-title">{`Comment on ${rangeLabel(details)}`}</h3>
-      <SheetScroll className="flex flex-col gap-3 px-4 pb-[calc(env(safe-area-inset-bottom)+12px)]">
+      <SheetScroll className="flex flex-col gap-3 px-4 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+12px)]">
         <div className="rv-quote web-scroll" aria-label="The lines">
           {rows.slice(0, 40).map((row, index) => (
             <div key={index} className="rv-quote-row" data-kind={row.kind === "+" ? "add" : row.kind === "-" ? "remove" : "same"}>

@@ -127,7 +127,7 @@ function MachineSheet({ open, onDismiss, title, children }: MachineSheetProps) {
   return (
     <Sheet open={open} onDismiss={onDismiss} label={title} className="max-h-[min(780px,calc(100%-32px))]!">
       <h2 className="web-sheet-title">{title}</h2>
-      <SheetScroll className="px-5 pb-[calc(env(safe-area-inset-bottom)+20px)]">{children}</SheetScroll>
+      <SheetScroll className="px-5 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+20px)]">{children}</SheetScroll>
     </Sheet>
   )
 }

@@ -206,3 +206,25 @@ toward older messages. The host page's status bar style decides how much of
 the screen a Home Screen app gets: on iOS 27, `black-translucent` leaves the
 status bar's height at the bottom as a band no page can draw in, and the
 default gives the page the whole screen below the status bar.
+
+iOS reads the status bar style once, when the icon is added, and never at
+launch, so an icon added while the host page said `black-translucent` keeps
+the band whatever the page says now. Such an icon is the only standalone page
+on iOS with a top safe area in portrait, and `old-icon.ts` finds it by that:
+it switches the viewport to `viewport-fit=auto`, after which iOS gives the page
+the whole screen below the status bar. With `auto` iOS reports no bottom inset
+although the home indicator still sits over the page's foot, so the inset
+measured before the switch is kept in `--safe-bottom` (21 px in landscape on a
+phone that had one), and every bar's foot reads
+`var(--safe-bottom, env(safe-area-inset-bottom))` rather than the `env()`
+value alone. The icon has storage of its own, so it remembers and switches
+before its first paint next time; a new icon remembers nothing and never
+switches.
+
+A newer build reaches an open page through `build.json` (`update.ts`). The
+page normally reloads into it at a quiet moment, eight seconds untouched. A
+Home Screen app is brought forward frozen with the build it started with, and
+a person back for thirty seconds touches it the whole time, so coming back from
+hidden is also a moment to look: the page asks for the build at once and, if
+it's newer and nothing has been touched since, reloads before they begin
+(`takeOnReturn`, within three seconds of the return).

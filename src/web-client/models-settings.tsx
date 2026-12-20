@@ -211,7 +211,7 @@ function RowSheet({ entry, profile, defaults, first, last, onDismiss, onMove, on
   return (
     <Sheet open onDismiss={onDismiss} label={label} tall>
       <h3 className="web-sheet-title">{label}</h3>
-      <SheetScroll className="flex flex-col gap-3 px-2 pb-[calc(env(safe-area-inset-bottom)+12px)]">
+      <SheetScroll className="flex flex-col gap-3 px-2 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+12px)]">
         <div className="flex flex-col">
           <button type="button" disabled={first} onClick={() => onMove(-1)} className="web-choice disabled:opacity-40">
             <ArrowUpIcon aria-hidden className="size-4 shrink-0" />
@@ -251,7 +251,7 @@ function AddSheet({ profiles, harnesses, onDismiss, onPin }: { profiles: Record<
   return (
     <Sheet open onDismiss={onDismiss} label="Add a model" tall>
       <h3 className="web-sheet-title">Add a model</h3>
-      <SheetScroll className="flex flex-col gap-3 px-2 pb-[calc(env(safe-area-inset-bottom)+12px)]">
+      <SheetScroll className="flex flex-col gap-3 px-2 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+12px)]">
         {ready.map((harness) => (
           <div key={harness} className="flex flex-col">
             <p className="flex items-center gap-2 px-2 pb-1 text-label font-medium text-faint">
