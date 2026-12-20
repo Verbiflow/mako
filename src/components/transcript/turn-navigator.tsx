@@ -28,6 +28,8 @@ export const NAVIGATOR_WIDTH = SCROLLBAR_TRACK + TICKS_WIDTH
 const MIN_PANE_WIDTH = 360
 
 const numbers = new Intl.NumberFormat()
+/** The column's padding above its first row and below its last (`py-2`): rows are counted from inside it. */
+const INSET = 8
 
 /** When a question was sent, as the flyout says it: the time today, the day and time before. */
 function sentWhen(at: number | undefined): string {
@@ -79,6 +81,8 @@ export const TurnNavigator = memo(function TurnNavigator({
   const [focusRow, setFocusRow] = useState<number | null>(null)
   const column = useRef<HTMLDivElement>(null)
   const nav = useRef<HTMLElement>(null)
+  /** Set while a jump puts focus back on a tick, so that focus doesn't open the flyout the jump closed. */
+  const settling = useRef(false)
 
   // The pane's width changes when either side panel opens, not only when the
   // window resizes — so observe the element rather than the viewport.
@@ -101,7 +105,7 @@ export const TurnNavigator = memo(function TurnNavigator({
     return () => observer.disconnect()
   }, [wide])
 
-  const { rows, pitch } = navigatorRows(prompts.length, Math.max(0, height - 16))
+  const { rows, pitch } = navigatorRows(prompts.length, Math.max(0, height - 2 * INSET))
   const rowOf = (index: number) => {
     if (index < 0 || !rows.length) return -1
     if (rows.length === prompts.length) return index
@@ -119,10 +123,23 @@ export const TurnNavigator = memo(function TurnNavigator({
     setHovered(next)
     column.current?.querySelector<HTMLButtonElement>(`[data-row="${next}"]`)?.focus()
   }
+  // A jump closes the flyout, so it doesn't cover the question it lands on, and leaves focus on that question's tick
+  // for the keyboard to go on from. The next move of the pointer or key opens it again.
+  const jump = (id: string) => {
+    const row = rowOf(navigation.indexOf(id))
+    settling.current = true
+    if (row >= 0) {
+      setFocusRow(row)
+      column.current?.querySelector<HTMLButtonElement>(`[data-row="${row}"]`)?.focus({ preventScroll: true })
+    }
+    settling.current = false
+    setHovered(null)
+    onJump(id)
+  }
   const jumpRow = (row: number) => {
     const target = rows[row]
     const prompt = target && prompts[target.first]
-    if (prompt) onJump(prompt.id)
+    if (prompt) jump(prompt.id)
   }
   const onColumnKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const at = focusRow ?? (active >= 0 ? active : rows.length - 1)
@@ -172,7 +189,7 @@ export const TurnNavigator = memo(function TurnNavigator({
         onPointerMove={(event) => {
           const box = column.current?.getBoundingClientRect()
           if (!box || !rows.length) return
-          const row = Math.floor((event.clientY - box.top) / pitch)
+          const row = Math.floor((event.clientY - box.top - INSET) / pitch)
           if (row >= 0 && row < rows.length && row !== hovered) setHovered(row)
         }}
         className="flex w-full flex-col py-2"
@@ -197,7 +214,7 @@ export const TurnNavigator = memo(function TurnNavigator({
               aria-busy={index === loading ? true : undefined}
               onFocus={() => {
                 setFocusRow(index)
-                setHovered(index)
+                if (!settling.current) setHovered(index)
               }}
               onClick={() => jumpRow(index)}
               style={{ height: pitch }}
@@ -228,12 +245,12 @@ export const TurnNavigator = memo(function TurnNavigator({
           key={rows.length === prompts.length ? "one" : "rows"}
           prompts={prompts}
           row={rows[shown]!}
-          top={8 + (shown + 0.5) * pitch}
+          top={INSET + (shown + 0.5) * pitch}
           height={height}
           total={total}
           activeId={activeId}
           loadingId={loadingId}
-          onJump={onJump}
+          onJump={jump}
           words={words}
           wholeWords={wholeWords}
         />
@@ -282,7 +299,7 @@ function Flyout({ prompts, row, top, height, total, activeId, loadingId, onJump,
       className={cn(
         // Opens inward, and is clamped so it can never reach past the
         // transcript's own column into the pane beside it.
-        "absolute top-0 right-6 flex max-h-full w-[min(22rem,45vw)] flex-col overflow-hidden",
+        "absolute top-0 right-6 flex max-h-full w-[min(24rem,50vw)] flex-col overflow-hidden",
         "overlay-panel bg-popover motion-safe:[transition:transform_140ms_var(--ease-out)]"
       )}
     >
@@ -291,8 +308,9 @@ function Flyout({ prompts, row, top, height, total, activeId, loadingId, onJump,
           words={words} wholeWords={wholeWords} />
       ) : (
         <>
-          <div className="px-3 pt-2 pb-1 text-label text-faint tabular">
-            {`Questions ${numbers.format(row.first + 1)} to ${numbers.format(row.last + 1)} of ${total}`}
+          <div className="flex items-baseline gap-1.5 px-3 pt-2 pb-1 text-label text-faint tabular">
+            <span>{`Questions ${numbers.format(row.first + 1)} to ${numbers.format(row.last + 1)} of ${total}`}</span>
+            <BucketDays first={prompt.at} last={prompts[row.last]!.at} />
           </div>
           <ul className="min-h-0 overflow-y-auto px-1 pb-1">
             {prompts.slice(row.first, row.last + 1).map((each, offset) => (
@@ -324,7 +342,8 @@ function Question({ prompt, number, total, loading, words, wholeWords }: {
         <Files names={prompt.attachments} />
         <CopyQuestion prompt={prompt} wholeWords={wholeWords} className="-mr-1.5 ml-auto" />
       </div>
-      <p className="line-clamp-4 text-ui leading-snug break-words whitespace-pre-line text-foreground">{words(prompt)}</p>
+      {/* Its first lines, each paragraph on its own: a blank line between two would take one of the four. */}
+      <p className="line-clamp-4 text-ui leading-snug break-words whitespace-pre-line text-foreground">{words(prompt).replace(/\n\s*\n+/g, "\n")}</p>
       {loading ? <p role="status" className="text-label text-faint">Loading earlier turns…</p> : null}
     </div>
   )
@@ -338,7 +357,6 @@ function BucketItem({ prompt, number, current, loading, onJump, wholeWords }: {
   onJump(id: string): void
   wholeWords: (prompt: NavigatorPrompt) => Promise<string>
 }) {
-  const when = sentWhen(prompt.at)
   return (
     <li className={cn("group/item flex items-center hover:bg-fill-hover focus-within:bg-fill-hover", current && "bg-fill-selected")}>
       <button
@@ -351,10 +369,25 @@ function BucketItem({ prompt, number, current, loading, onJump, wholeWords }: {
         <span aria-hidden className="w-9 shrink-0 text-right text-label text-faint tabular">{numbers.format(number)}</span>
         <span className={cn("min-w-0 flex-1 truncate", loading && "motion-safe:animate-pulse")}>{prompt.label}</span>
         {prompt.attachments.length ? <PaperclipIcon aria-label="With files" className="size-3 shrink-0 self-center text-faint" /> : null}
-        <span className="shrink-0 text-label text-faint tabular">{when}</span>
+        {prompt.at === undefined ? null : (
+          <time className="shrink-0 text-label text-faint tabular" title={sentWhen(prompt.at)}>{formatTime(prompt.at)}</time>
+        )}
       </button>
       <CopyQuestion prompt={prompt} wholeWords={wholeWords} quiet className="mr-1" />
     </li>
+  )
+}
+
+/** The days a row of questions was sent over, beside its numbers: its items then say only the time. */
+function BucketDays({ first, last }: { first?: number; last?: number }) {
+  if (first === undefined || last === undefined) return null
+  const from = formatDay(first)
+  const to = formatDay(last)
+  return (
+    <>
+      <span aria-hidden>·</span>
+      <span>{from === to ? from : `${from} – ${to}`}</span>
+    </>
   )
 }
 
