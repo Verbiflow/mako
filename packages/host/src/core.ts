@@ -1109,38 +1109,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }
   const enrollment = () => late.cloud?.sessionEnrollment?.()
   const deviceInventory = !fixtureDesk && config.machineAgentFd === undefined
-  // What proves a launch from before Mako recorded who started it was this account's: launched after this sign-in began.
-  const launchProof = () => {
-    const owner = publicationOwner()
-    const state = late.cloud?.sessionAccount?.()?.state
-    if (!owner || state?.status !== "signed-in" || state.kept === "fixture" || state.account.id !== late.cloud?.accountId?.()) return
-    const enrolledAt = Date.parse(state.device.createdAt)
-    return Number.isFinite(enrolledAt) ? { owner, enrolledAt } : undefined
-  }
-  const journalRoot = join(environment.dataRoot, "conversations")
-  let launchesLooked: string | undefined
-  /** Own what this sign-in proves, once per sign-in and again after the person confirms Sessions, when the desk is idle. */
-  const ownLaunches = (again = false) => {
-    const proof = deviceInventory ? launchProof() : undefined
-    const key = proof && JSON.stringify(proof)
-    if (!proof || (!again && launchesLooked === key)) return
-    launchesLooked = key
-    void shell.foreground.idle().then(() => {
-      const store = threads.store
-      if (!store || JSON.stringify(launchProof()) !== key) return
-      const started = performance.now()
-      const plan = store.ownLaunches({ ...proof, journalHere: id => existsSync(join(journalRoot, `${id}.sqlite`)) }, { again })
-      if (!plan) return
-      hostLog("threads", "owned launches made before their owner was recorded", {
-        owned: plan.owned.length, ms: Math.round(performance.now() - started), ...plan.kept,
-      })
-      if (plan.owned.length) sessions.changed()
-    }).catch(error => hostWarn("threads", "earlier launches will be looked at again at the next start", { error: String(error) }))
-  }
   const publication = () => {
     const store = threads.store
     if (!store) throw new Error("The Thread store is not ready.")
-    ownLaunches()
     return store.publication(publicationOwner() ?? "")
   }
   const historyIndex = deviceInventory ? new HistoryIndex(environment.dataRoot) : undefined
@@ -1150,7 +1121,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     account: () => late.cloud,
     project: accountProject,
     cold: (harness, nativeId) => !!reportWindow().native(harness, nativeId)?.cold,
-    journals: journalRoot,
+    journals: join(environment.dataRoot, "conversations"),
     file: join(environment.dataRoot, "thread-index-sent-v1.json"),
   }) : undefined
   // Replace the same Threads as the live list. The upload inventory also needs activity outside its cut.
@@ -1425,7 +1396,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }
   declareSessionReview(methods, {
     place: { home: homedir(), userRoot: environment.userRoot, kept: keptOutputsIn(environment.userRoot) },
-    journalRoot,
+    journalRoot: join(environment.dataRoot, "conversations"),
     account: () => late.cloud?.sessionAccount?.(),
     owner: publicationOwner,
     enrollment,
@@ -1436,10 +1407,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     summaries: () => late.conversations?.live.summaries() ?? [],
     hidden: () => threads.archives.hidden(),
     moving: thread => Boolean(movesUnderWay.of(thread)),
-    changed: () => {
-      ownLaunches(true)
-      sessions.changed()
-    },
+    changed: () => sessions.changed(),
   })
   declareSyncMethods(methods, uploads, syncReadings)
   declareThreadIndexMethods(methods, () => late.cloud)

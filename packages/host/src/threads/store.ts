@@ -65,7 +65,6 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { enableSharedWal } from "../base/sqlite-wal.js"
 import { handTree, isApex, keepPlaceSources, keepPreSplitCopy, liveSession, placeBesideFin, placeBesideFins, retireStaleCheckIns, SPLIT_TABLES, splitApex, splitThreadId, splitThreads, type Statements } from "./thread-split.js"
 import { reviewForks, type ForkPair } from "./review-forks.js"
-import { JOURNAL_OWNERS_KEY, JOURNAL_OWNERS_VERSION, planOwners, type OwnerProof, type OwnersPlan } from "./journal-owners.js"
 import { ThreadHandles, type HandleFound } from "./thread-handles.js"
 
 /**
@@ -311,14 +310,7 @@ export interface SessionPublication {
   sessions: ReadonlySet<string>
   threads: ReadonlySet<string>
   natives: ReadonlyMap<string, string>
-  /** Something here isn't vouched for (a Session, `unvouched`, or a native record), or nothing can be: this host only reads the store. */
   review: boolean
-  /**
-   * The Sessions here this owner can't vouch for: without an owner, another account's, a Fin still pending, or in a
-   * Thread one of those shares. A full list leaves the account's rows for them as they are. Absent when nothing here
-   * can be vouched for.
-   */
-  unvouched?: ReadonlySet<string>
 }
 
 // An older host must neither publish a pending launch nor offer it for reassignment.
@@ -1724,34 +1716,6 @@ export class ThreadStore {
     })
   }
 
-  /**
-   * Record the current account as the owner of each journal it can be proven to have started before launches recorded
-   * their owner (`planOwners`): once per proof version, owner and enrollment, and never one another account could claim.
-   * Undefined when this store was already looked at for them. `again` looks again (the person confirmed a Session, so
-   * its Fins and forks may now be proven); `dryRun` works it out without writing or remembering.
-   */
-  ownLaunches(proof: OwnerProof, options: { dryRun?: boolean; again?: boolean } = {}): OwnersPlan | undefined {
-    const done = JSON.stringify([JOURNAL_OWNERS_VERSION, proof.owner, proof.enrolledAt])
-    const plan = () => {
-      const edges = this.edges()
-      return planOwners(this.prepared, proof, {
-        device: this.deviceId, executionOwner: ownerColumns(this.self)[1], principal: this.localPrincipal,
-        edgeOf: thread => edges.of(thread), localLaunch: localFinLaunch,
-      })
-    }
-    if (options.dryRun) return plan()
-    const looked = () => !options.again && this.meta(JOURNAL_OWNERS_KEY) === done
-    if (!this.writable || this.self.kind !== "device" || !proof.owner || looked()) return
-    return this.write(() => {
-      if (looked()) return
-      const found = plan()
-      for (const { conversation, session, thread } of found.owned)
-        this.sql("INSERT OR IGNORE INTO journal_accounts VALUES (?, ?, ?, ?)").run(conversation, session, thread, proof.owner)
-      this.sql("INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)").run(JOURNAL_OWNERS_KEY, done)
-      return found
-    })
-  }
-
   /** Only the original singleton launch on this device can follow its exact local parent. */
   private pendingFins(owner: string) {
     const pending = new Map<string, { thread: string; session: string; parentSession: string; keys: string[] }>()
@@ -1789,7 +1753,6 @@ export class ThreadStore {
     const threads = new Set<string>()
     const natives = new Map<string, string>()
     let review = !this.writable
-    let unvouched: Set<string> | undefined
     if (this.writable) {
       const pending = this.pendingFins(owner)
       const withheld = new Set<string>()
@@ -1847,10 +1810,8 @@ export class ThreadStore {
         review = true
         for (const key of fin.keys) natives.delete(key)
       }
-      unvouched = new Set<string>()
-      for (const row of rows) if (!sessions.has(String(row.session))) unvouched.add(String(row.session))
     }
-    const value = { conversations, sessions, threads, natives, review, ...unvouched && { unvouched } }
+    const value = { conversations, sessions, threads, natives, review }
     this.published = { owner, value }
     return value
   }

@@ -3404,45 +3404,6 @@ test("under review, a row the account holds at work that this host no longer rep
   publisher.close()
 })
 
-test("under review, a full list still goes, naming the account's rows for Sessions this host can't vouch for so they stand", async () => {
-  // One journal without an owner, or any harness Session Mako only found, put the device under review, and under review
-  // no full list went: the account kept every row this device had ever listed, whatever became of its Session.
-  const sent: SessionsReport[] = []
-  let now = NOW
-  const served = { version: 28, live: () => true, ephemeral: () => true, sessions: (report: SessionsReport) => { sent.push(report); return true } }
-  const publication = { review: true, sessions: new Set([uuid(1)]), threads: new Set([uuid(100)]), conversations: new Set(["c-1"]),
-    natives: new Map<string, string>(), unvouched: new Set([uuid(3), uuid(4)]) }
-  const device = randomUUID()
-  const listed = (n: number, state: ReportedSession["state"], more: Partial<ListedSession> = {}): ListedSession =>
-    ({ ...row(n, state), runsOn: { kind: "device", deviceId: device }, listedAt: new Date(NOW).toISOString(), ...more })
-  let held: ListedSession[] | undefined
-  const publisher = new SessionPublisher({
-    now: () => now, publication: () => publication, held: () => held,
-    rows: () => ownedSessions({ ...host([summary("c-1", NOW)], { work: [work("c-1", "running")] }), publication, now: () => now }),
-  })
-  const current = { link: await newLink(), served }
-  publisher.report(current)
-  assert.equal(sent.at(-1)?.owned, undefined, "no full list goes before the account's list is known")
-  assert.deepEqual(sent.at(-1)?.listed.map(each => each.session), [uuid(1)])
-  held = [listed(1, "working"), listed(3, "waiting"), listed(4, "idle", { generation: 2 }), listed(6, "idle")]
-  now += SWEEP_MS
-  publisher.report(current)
-  assert.deepEqual(sent.at(-1)?.owned, [{ session: uuid(1), generation: 1 }, { session: uuid(4), generation: 2 }],
-    "the full list goes once it can, naming the reported row and the unvouched row at rest; the row no Session here has isn't named")
-  assert.deepEqual(sent.at(-1)?.listed, [], "without the rows again")
-  assert.deepEqual(sent.at(-1)?.gone, [{ session: uuid(3), generation: 1 }], "an unvouched row at work that nothing reports is withdrawn")
-  const count = sent.length
-  now += SWEEP_MS
-  publisher.report(current)
-  assert.equal(sent.length, count, "the full list goes once a link")
-  now += SWEEP_MS
-  publisher.report({ link: await newLink(), served })
-  assert.equal(sent.length, count + 1)
-  assert.deepEqual(sent.at(-1)?.owned, [{ session: uuid(1), generation: 1 }, { session: uuid(4), generation: 2 }], "a new link sends it whole")
-  assert.deepEqual(sent.at(-1)?.listed.map(each => each.session), [uuid(1)])
-  publisher.close()
-})
-
 test("a new enrollment replaces the archive scope even with unchanged folders and upload destinations", async () => {
   const rows: ReportedSession[] = []
   const natives = new Map([["codex\nnative", "thread"]])

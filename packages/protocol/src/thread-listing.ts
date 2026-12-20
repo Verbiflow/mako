@@ -434,9 +434,8 @@ export const LISTED_PER_FRAME = 200
 export const LISTED_PER_OWNER = 2_000
 
 /**
- * One report of an owner's Sessions. `owned`, on the first report of each link (or a later one, when the owner couldn't
- * send it whole sooner), is every Session it lists, by ID and generation, and any row it listed before that it leaves
- * standing without listing it again: a row this owner listed before and doesn't name goes. `listed` are rows new or changed, at most
+ * One report of an owner's Sessions. `owned`, on the first report of each link, is every Session it lists, by ID and
+ * generation: a row this owner listed before and doesn't name goes. `listed` are rows new or changed, at most
  * `LISTED_PER_FRAME`, the rest in the reports after it; `gone` are Sessions it no longer lists (closed, or older
  * than the list keeps).
  */

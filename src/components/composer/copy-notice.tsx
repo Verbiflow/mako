@@ -55,7 +55,7 @@ export function useCopyNotice(): ComposerNotice | null {
       title: sharing ? `${device} isn’t sharing this Thread` : "The devices disagree about where this Thread runs",
       description: sharing ? `Open it on ${device}.` : "Check its location, then refresh.",
       detail: <p>{sharing
-        ? `Open this Thread on ${device}. For an older Session, review it in Settings › Devices & sync › Sessions on this computer there. Refresh here once it’s shared.`
+        ? `Open this Thread on ${device}. For an older Session, check Settings › Devices & sync › Local Sessions there. Refresh here once it’s shared.`
         : "Open the Thread on its current device, then refresh here. Your draft stays here."}</p>,
       actions: [{ label: "Refresh", onClick: () => refreshOnOpen(id) }],
       data: { "data-read-refusal": reason },
