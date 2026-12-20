@@ -119,10 +119,10 @@ const NoticedSchema = z.lazy(() => z.union([z.object({ heard: z.literal(true), d
 const NO_SUCH_CALL = "This host has no such call"
 
 /** A notice not taken is sent again after this long, doubling to `OUTBOX_RETRY_MAX_MS`. */
-export const OUTBOX_RETRY_MS = 5_000
+const OUTBOX_RETRY_MS = 5_000
 export const OUTBOX_RETRY_MAX_MS = 5 * 60_000
 /** How often the outbox looks at what's due, only while something waits. */
-export const OUTBOX_EVERY_MS = 5_000
+const OUTBOX_EVERY_MS = 5_000
 export const OUTBOX_JOB = "send Fins' notices to their Apexes' devices"
 
 /** A notice waiting in a Fin's device's outbox: its edge, its report, and what the Apex's device is sent. */
@@ -197,7 +197,7 @@ type Waits = { kind: "waits"; why: string; waitMs?: number; fin?: true }
  */
 type Sent = Direct | { kind: "unrecorded"; why: string }
 
-export interface AgentPlacesDeps {
+interface AgentPlacesDeps {
   link: PlaceLink
   jobs: HostJobs
   /** The notices no Apex's device has taken yet, oldest first, each on an edge whose Apex is on another device. */

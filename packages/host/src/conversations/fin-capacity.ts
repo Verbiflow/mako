@@ -40,7 +40,7 @@ export const DEVICE_CEILING = 64
 const BUILDS_MOST = 4
 
 /** A machine's capacity, with what it's based on. */
-export interface DeviceCapacity {
+interface DeviceCapacity {
   atOnce: number
   /** The bound each resource sets, before the ceiling. */
   cpu: number
@@ -167,7 +167,7 @@ const PRESSURE_WORDS = { memory: "memory pressure", thermal: "it's running hot",
  * The cloud's Fins at once: each runs in a sandbox of its own (or `finsPerSandbox` in a bigger one), so the bound is
  * the sandboxes the person's plan runs at once and those their daily spend ceiling still pays for an hour of.
  */
-export interface CloudCapacityInput {
+interface CloudCapacityInput {
   planSandboxes?: number
   finsPerSandbox?: number
   sandboxCentsPerHour?: number

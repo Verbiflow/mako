@@ -245,7 +245,7 @@ export interface Resident {
 
 
 /** What a provider's start read that a wake of the same session can start with again (`Resident.startedWith`). */
-export interface StartedWith {
+interface StartedWith {
   bindingId: string
   cwd: string
   title: string | undefined
@@ -924,7 +924,7 @@ export function bindingPath(dependencies: Pick<Dependencies, "nativePath">, sess
  * The transcript folders a conversation's switches gave the session `bindingId`
  * opened, for the record store to keep with it once it has a native id.
  */
-export function carriedFoldersOf(snapshot: Pick<LiveSnapshot, "control">, bindingId: string): string[] {
+function carriedFoldersOf(snapshot: Pick<LiveSnapshot, "control">, bindingId: string): string[] {
   return (snapshot.control?.transfers ?? []).flatMap((transfer) =>
     transfer.state.kind === "accepted" && transfer.state.bindingId === bindingId && (transfer.state.manifest.includesBase || transfer.state.manifest.toBlock > transfer.state.manifest.fromBlock)
       ? [dirname(transfer.state.manifest.file)]

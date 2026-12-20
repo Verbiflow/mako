@@ -242,7 +242,7 @@ export function listedHead(head: CheckoutHead): ListedHead {
  * The harnesses a Session ran in before `harness`, oldest first, each once in a row, as its rail row wears them: from
  * every harness it ran in, in order, the current one last.
  */
-export function earlierHarnesses(ran: readonly string[], harness: string): string[] {
+function earlierHarnesses(ran: readonly string[], harness: string): string[] {
   const order: string[] = []
   for (const each of ran) if (order.at(-1) !== each) order.push(each)
   if (order.at(-1) === harness) order.pop()
@@ -980,7 +980,7 @@ export const REPORT_FREE_MS = 5
  * No rest outlasts this. A report's cost is read off the wall clock, which a Mac asleep through one, or its clock
  * set, moves by hours: the rest that would earn ends here instead.
  */
-export const REPORT_REST_MAX_MS = 60_000
+const REPORT_REST_MAX_MS = 60_000
 /**
  * A watched conversation's updates are kept this much, from the last the gateway said it relayed (`watch`'s `after`), to
  * be sent again on a new link: what went into a link's last moments, or wasn't sent while it was down. Past it, the

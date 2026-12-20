@@ -124,7 +124,7 @@ export interface ColdView {
   /** Revalidate the journal and its native record, and take the current roster. */
   recheck?(): Promise<LiveSnapshot | undefined>
 }
-export type ColdOpener = (passive: boolean) => Promise<ColdView | undefined>
+type ColdOpener = (passive: boolean) => Promise<ColdView | undefined>
 
 function blocksOf(view: View): HistoryBlocks {
   return view.cold ?? arrayBlocks(view.snapshot.blocks)

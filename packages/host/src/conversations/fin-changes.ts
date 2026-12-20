@@ -36,7 +36,7 @@ function standing(state: ChildState): string {
 }
 
 /** The facts as one comparable value. */
-export function changePrint(facts: ChangeFacts): string {
+function changePrint(facts: ChangeFacts): string {
   return JSON.stringify([
     standing(facts.state),
     facts.unconfirmed ?? null,

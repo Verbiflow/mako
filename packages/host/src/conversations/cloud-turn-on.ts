@@ -185,7 +185,7 @@ function readyOf(steps: TurnOnStep[]): boolean {
  * kept done, for the steps that stay so), and the phase. Returns what to keep next, unchanged when nothing new is done.
  */
 /** The line as read, and what to keep of it. */
-export type TurnOnRead = { turnOn: CloudTurnOn; kept: Kept | undefined }
+type TurnOnRead = { turnOn: CloudTurnOn; kept: Kept | undefined }
 
 export function turnOnOf(reading: TurnOnReading, kept: Kept | undefined, now: number): TurnOnRead {
   const { state } = reading.account

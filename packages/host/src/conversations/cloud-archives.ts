@@ -14,7 +14,7 @@ import { localWords } from "@mako/protocol/computer-words"
  * the Thread's machine.
  */
 
-export type CloudArchivesOptions = {
+type CloudArchivesOptions = {
   /** Where archives' plans are: `<data root>/cloud/archives`. */
   folder: string
   account(): CloudAccount | undefined

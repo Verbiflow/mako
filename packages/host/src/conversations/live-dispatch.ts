@@ -112,7 +112,7 @@ function joins(request: LiveRequest): boolean {
 }
 
 /** A turn of several messages: the row that carries it, as it is now and with the words it goes with, and the queue as it leaves. */
-export interface FoldPlan {
+interface FoldPlan {
   carrier: LiveRequest
   request: LiveRequest
   requests: LiveRequest[]
@@ -243,7 +243,7 @@ type DispatchAccess = Pick<LiveAccess,
   "driverAttachments" | "canHibernate" | "hibernate" | "goOn" | "wake" | "accountSwitchWait" | "signInHold" | "homeFromRemovedWorktree" | "readBase">
 
 /** The parts that can hold a conversation's next prompt back, or carry it. */
-export interface DispatchParts {
+interface DispatchParts {
   actions: LiveActions
   checkpoints: LiveCheckpoints
   transfers: LiveTransfers

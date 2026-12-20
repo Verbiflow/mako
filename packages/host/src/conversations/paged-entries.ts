@@ -39,7 +39,7 @@ export interface PagedRows {
 }
 
 /** A field at most this long, as JSON, stays on a paged entry: kinds, ids, statuses, names, a stream's or a record's place. */
-export const INLINE_CHARS = 160
+const INLINE_CHARS = 160
 /** Fields that stay whatever they hold: a paged entry is checked against its row by them. */
 const ALWAYS_INLINE = new Set(["type", "id"])
 /** Rows a pager keeps parsed, by characters: an entry's fields read one after another, or a page read twice, parse once. */

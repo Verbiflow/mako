@@ -144,7 +144,7 @@ export interface ColdRefused {
 }
 
 /** A journal read cold for a search: what `ColdJournal` gives of it. */
-export interface ColdRead {
+interface ColdRead {
   snapshot: LiveSnapshot
   journal: { readonly length: number; at(index: number): Entry | undefined; turnOpeners(covered: number): number[]; close(): void }
 }

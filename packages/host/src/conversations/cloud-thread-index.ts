@@ -32,7 +32,7 @@ const StateSchema = z.lazy(() => z.strictObject({
 }))
 type State = z.infer<typeof StateSchema>
 
-export interface CloudThreadIndexOptions {
+interface CloudThreadIndexOptions {
   account: () => Owner | undefined
   /** A folder's portable project key, as the history inventory resolves it. */
   project: (folder: string) => Promise<string | undefined>

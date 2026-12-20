@@ -10,7 +10,7 @@ import { ROUTED_TO_THREAD, ownerNow, type RouteAnswer, type RouteAsk, type Route
 import type { RoutingRecords } from "./routing-records.js"
 
 /** A run about to start, as `to` reads it: `AutomationLaunch`'s fields this needs. */
-export interface RunToRoute {
+interface RunToRoute {
   project: string
   definition: AutomationDefinition
   run: AutomationRun
@@ -25,11 +25,11 @@ export interface RunToRoute {
  * Where a run went. `apex`: into an Apex here (its own Thread, or a Fin of it), the run following `conversation`.
  * `own`: a Thread of its own, as before; `to` says why when the definition named an Apex or asked to route.
  */
-export type RunRouted =
+type RunRouted =
   | { kind: "apex"; conversation: string; to: NonNullable<AutomationRun["to"]> }
   | { kind: "own"; to?: NonNullable<AutomationRun["to"]> }
 
-export interface AutomationRoutesDeps {
+interface AutomationRoutesDeps {
   apexes(): {
     list(): ApexEntry[]
     named(ref: string): ApexEntry | undefined

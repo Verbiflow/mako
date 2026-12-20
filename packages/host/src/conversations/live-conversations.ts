@@ -231,7 +231,7 @@ function withPlanReturn(previous: LiveSessionState, next: LiveSessionState): Liv
 export const STOP_DEADLINE_MS = 10_000
 
 /** A conversation read cold for a search, or why it isn't (`LiveConversations.coldSearch`). */
-export type ColdSearch = { journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | { refused: ColdRefusal }
+type ColdSearch = { journal: ColdJournal; snapshot: LiveSnapshot; still: () => boolean } | { refused: ColdRefusal }
 
 interface PendingStop {
   request: string | null

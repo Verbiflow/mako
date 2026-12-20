@@ -20,7 +20,7 @@ type ClosingAccess = Pick<LiveAccess,
   "dependencies" | "reclaims" | "require" | "resident" | "control" | "flush" | "noteWork" | "drain" | "clearHibernationTimer" | "declineAutoContinue">
 
 /** The parts closing a conversation settles. */
-export interface ClosingParts {
+interface ClosingParts {
   records: LiveRecords
   actions: LiveActions
   approvals: LiveApprovals

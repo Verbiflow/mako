@@ -31,7 +31,7 @@ type EventsAccess = Pick<LiveAccess,
   "scheduleAutoContinue" | "goalSettled" | "turnSettled" | "goalObserved" | "goalSpent" | "nativeRewound" | "scheduleHibernation" | "clearHibernationTimer">
 
 /** The parts a driver's events land in. */
-export interface EventParts {
+interface EventParts {
   compactions: LiveCompactions
   actions: LiveActions
   approvals: LiveApprovals

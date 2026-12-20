@@ -20,7 +20,7 @@ function textLines(text: string | null): string[] {
 }
 
 /** A text diff's stretches, the lines on each side, and whether rows past the bound were left out. */
-export type TextHunks = Pick<Extract<TurnFileHunks, { kind: "text" }>, "hunks" | "oldLines" | "newLines" | "limited">
+type TextHunks = Pick<Extract<TurnFileHunks, { kind: "text" }>, "hunks" | "oldLines" | "newLines" | "limited">
 
 /** Stretches of `before` → `after`, each change with `context` unchanged lines either side, cut at the bound. */
 export function textHunks(before: string | null, after: string | null, context: number = TURN_HUNK_LIMITS.context): TextHunks {

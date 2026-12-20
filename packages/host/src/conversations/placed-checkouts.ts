@@ -44,7 +44,7 @@ export interface DesktopGitAccess {
 type Found = { folder: string } | { refused: string }
 type Member = { path: string; remote: string }
 
-export interface PlacedCheckoutsDeps {
+interface PlacedCheckoutsDeps {
   desktop?(): Pick<CloudAccount, "desktopGitRead" | "deviceId" | "accountId"> | undefined
   git: Git
   knownCheckout?(folder: string): boolean

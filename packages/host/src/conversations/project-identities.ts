@@ -6,7 +6,7 @@ import { discoverRepositories } from "../git/index.js"
 import { isProjectFolderIdentity, PROJECT_FOLDER_REPOSITORIES, repositoryIdentity, type ProjectFolderRecord, type ProjectFolderRecords, type ProjectIdentity } from "../contracts/project-identity.js"
 import { checkoutKey, drivePath } from "../contracts/worktree-paths.js"
 
-export interface ProjectIdentitiesDeps {
+interface ProjectIdentitiesDeps {
   /**
    * The folder `folder` stands for in its project: the same place in the main checkout, or in the project folder of
    * several repositories, for one in a Thread's worktree (however many worktrees back); `folder` itself otherwise.

@@ -166,7 +166,7 @@ const TOO_LATE = localWords("There wasn't time to hand it off before this Mac we
 const ANSWER_WAIT_MS = 5 * 60_000
 
 /** What a caller of `move` may wait for short of the whole move: this Mac let go (`released`), or the cloud has it (`handed`). */
-export type Milestone = "released" | "handed"
+type Milestone = "released" | "handed"
 
 /** A milestone a move reaches once, with the cloud Thread it reached it for. */
 type Reached = { promise: Promise<string>; resolve(cloudThread: string): void }
@@ -597,7 +597,7 @@ function carriedOf(plan: Plan): MoveCarried | undefined {
  * A move refused because it would cut a tree of agents (`treeCut`), in the words that say so: apart from every other
  * refusal, since asking again changes nothing until the tree does, and whoever shows it offers no retry.
  */
-export class TreeKeepsError extends Error {
+class TreeKeepsError extends Error {
   readonly cut: TreeCut
   constructor(cut: TreeCut) {
     super(treeCutWords(cut))
@@ -610,7 +610,7 @@ export class TreeKeepsError extends Error {
  * A move refused because a Session of the Thread is on a harness a cloud machine doesn't run (`HarnessDefinition.cloud`):
  * asking again changes nothing until it's on another harness, which `instead` names.
  */
-export class HarnessKeepsError extends Error {
+class HarnessKeepsError extends Error {
   readonly harness: string
   readonly instead: string | undefined
   constructor(harness: string, words: string, instead: string | undefined) {
@@ -718,7 +718,7 @@ function elsewhereBlock(catalog: z.infer<typeof PlaceHarnessesSchema>, harness: 
  * A move's harness block in a sentence with its fix, as an agent's `thread_move` is refused with it and a row says it:
  * "Codex isn't installed on build-box. Install it there, then move the Thread."
  */
-export function harnessMoveWords(block: PlaceHarnessBlock, label: (harness: string) => string, device: string): string {
+function harnessMoveWords(block: PlaceHarnessBlock, label: (harness: string) => string, device: string): string {
   if (block.kind === "install") return `${block.line}. Install it there, then move the Thread.`
   if (block.kind === "sign-in") return `${block.line}. Sign in to it there (its sign-in runs there, from wherever you are), then move the Thread.`
   if (block.kind === "switch") return `${block.line}. Its next message here can go on on ${label(block.instead)}, which is ready on ${device}; then it moves.`

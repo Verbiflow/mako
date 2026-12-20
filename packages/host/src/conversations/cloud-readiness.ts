@@ -38,9 +38,9 @@ const READY_FRESH_MS = 20 * 60_000
  */
 const STILL_KEPT_MS = 5 * 60_000
 /** A Thread's checkpoint is taken this long after a tool call of its that wrote, so a burst of edits makes one. */
-export const CAPTURE_AFTER_WRITE_MS = 5_000
+const CAPTURE_AFTER_WRITE_MS = 5_000
 /** While its turn runs, a Thread's checkpoint is taken at most this often; its turn's end takes one at once. */
-export const CAPTURE_EVERY_MS = 30_000
+const CAPTURE_EVERY_MS = 30_000
 
 /**
  * A Thread's changes in one repository of the main checkout, as the cloud acknowledged them: the cloud keeps the
@@ -161,7 +161,7 @@ const RETRIES = 3
 /** What started a round: a write (or the next one due), its turn's end, or the job that keeps the cloud Thread fresh. */
 type RoundCause = "write" | "end" | "refresh"
 
-export type CloudReadinessOptions = {
+type CloudReadinessOptions = {
   /** Where each local Thread's cloud Thread standing by is remembered: `<data root>/cloud/ready.json`. */
   file: string
   git: Git

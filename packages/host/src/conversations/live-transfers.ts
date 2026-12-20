@@ -65,14 +65,14 @@ export function reconnectRefusal(verdict: ResumeVerdict | undefined): string {
 }
 
 /** What a Stop did to the switches not yet committed: those it holds as messages, and the quiet ones it retired. */
-export interface HeldSwitches {
+interface HeldSwitches {
   snapshot: LiveSnapshot
   held: number
   retired: ContextTransfer[]
 }
 
 /** A quiet switch: a Thread moved with its queue as it stands (`LiveConversations.moveOn`). */
-export interface SwitchMove {
+interface SwitchMove {
   /** What it was decided on still holds: read last, with nothing awaited before its commit. */
   wanted: () => boolean
   first?: string

@@ -23,12 +23,12 @@ const LINGER_MS = 60_000
 const READY_MS = 5_000
 
 /** What `KeepAwake` uses of the helper's process. */
-export type PowerHelper = Pick<ChildProcessWithoutNullStreams, "stdin" | "stdout" | "stderr"> & Pick<EventEmitter, "once">
+type PowerHelper = Pick<ChildProcessWithoutNullStreams, "stdin" | "stdout" | "stderr"> & Pick<EventEmitter, "once">
 
 /** Where this Mac's power comes from, as the helper last said; `percent` is -1 when the charge can't be read. */
-export type PowerSource = { kind: "ac" } | { kind: "battery"; percent: number }
+type PowerSource = { kind: "ac" } | { kind: "battery"; percent: number }
 
-export type KeepAwakeOptions = {
+type KeepAwakeOptions = {
   /** Where the person's choice is kept: `<data root>/keep-awake.json`. */
   file: string
   /** The helper's path (`sleepWatchHelper`); undefined where there is none. */

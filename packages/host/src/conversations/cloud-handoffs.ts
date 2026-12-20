@@ -24,7 +24,7 @@ const ACCOUNT_WORD_MS = 10 * 60_000
 /** A Thread of this Mac's at work: its conversation that works, the one the move is asked from. */
 export type WorkingThread = { conversationId: string; thread: string; title?: string; harness: string }
 
-export type CloudHandOffsOptions = {
+type CloudHandOffsOptions = {
   /** Where the person's choice is kept: `<data root>/cloud/handoff.json`. */
   file: string
   /** This Mac's Threads whose agents are working, owned here: one conversation each. */
@@ -489,7 +489,7 @@ export { SHUTDOWN_HOLD_MS }
 /** What a shutdown's hold leaves after the handoff: its answer reaching the desktop app, which then quits. */
 const SHUTDOWN_ANSWER_MS = 1_500
 
-export type MachineLeavingOptions = {
+type MachineLeavingOptions = {
   handOffs: Pick<CloudHandOffs, "handOff" | "underWay"> | undefined
   /** Whether agents at work go to the cloud as this Mac goes off: the person's choice, and a Mac able to. */
   enabled(): Promise<boolean>
@@ -534,7 +534,7 @@ export type WorkingSnapshot = Pick<LiveSnapshot, "permissions" | "nativeAgents">
 }
 
 /** What `workingThreads` reads of the live conversations and the Thread store. */
-export type WorkingSources = {
+type WorkingSources = {
   live: { listed(): ReadonlyArray<{ session: Pick<LiveSummary["session"], "id"> }>; held(id: string): WorkingSnapshot | undefined }
   threads: { journalPlacement(conversationId: string): ThreadPlacement | undefined; execution(session: SessionId): Pick<SessionExecution, "state"> | undefined } | undefined
   /** Whether a conversation runs on a cloud machine already (`CloudConversations.has`). */
@@ -689,6 +689,6 @@ export class WorkingSet {
 }
 
 /** Whether a handoff's Thread left here: started in the cloud, or released with the rest carried by this host. */
-export function goneFromHere(outcome: ThreadMoveOutcome): boolean {
+function goneFromHere(outcome: ThreadMoveOutcome): boolean {
   return outcome.kind === "moved" || outcome.kind === "released"
 }

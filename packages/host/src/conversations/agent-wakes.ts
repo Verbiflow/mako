@@ -31,7 +31,7 @@ export type ResultNeed = "its wait ends" | "it answers the Apex" | "the person i
 export type ParentReady = "steer" | "queue" | "idle" | "paused" | "gone"
 
 /** A digest waiting in an Apex's queue, unsent: its request and the notices it carries (`LiveRequest.digest`). */
-export interface OpenDigest {
+interface OpenDigest {
   id: string
   notices: readonly Notice[]
   /** What it carries beside them (`takeLines`), which every rewrite of it keeps. */

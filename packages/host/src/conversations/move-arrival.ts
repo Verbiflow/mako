@@ -138,7 +138,7 @@ export type ArrivingSession = {
 }
 
 /** What an arrival opens its sessions in: the host's live conversations (`LiveConversations`). */
-export type ArrivalConversations = {
+type ArrivalConversations = {
   start(provider: string, cwd: string, options: LiveStartOptions): Promise<LiveSessionState>
   startHibernated(provider: string, cwd: string, options: LiveStartOptions & { resume: string; threadPath: string }): Promise<LiveSessionState>
   opened(id: string): Promise<LiveSessionState>
@@ -623,7 +623,7 @@ export async function openArrivedSessions(
 }
 
 /** What an arrival's checkout takes of its deps: Git, its scratch, and for a carry, the journal and cloning. */
-export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "preparedProject" | "bundle" | "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "carryHome" | "clone" | "here" | "deviceCheckouts">
+type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "preparedProject" | "bundle" | "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "carryHome" | "clone" | "here" | "deviceCheckouts">
 
 /** An arrival with nothing to lay over the clone: the clone as it stands, captured and sent beside the Thread's records. */
 async function startFromClone(deps: ArrivalCheckoutDeps, folder: string, link: RecordsLink): Promise<MoveCheckpoint> {

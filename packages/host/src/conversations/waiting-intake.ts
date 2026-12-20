@@ -11,7 +11,7 @@ const IntakeSchema = z.lazy(() => z.object({
 }))
 export type PendingIntake = z.infer<typeof IntakeSchema>
 
-export interface WaitingSource {
+interface WaitingSource {
   account: string
   device: string
 }

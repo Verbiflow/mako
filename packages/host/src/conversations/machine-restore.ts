@@ -36,7 +36,7 @@ export type MachineRestoreDeps = {
 export type Restored = { from: number; ms: number; conversations: number; continued: number; checkout: "applied" | "staged" | "copy" | "arrived" | "none" }
 
 /** The save the Thread's object keeps, and the generation that took it. */
-export async function readSave(link: MachineSaveLink): Promise<{ save: MachineSave; generation: number } | undefined> {
+async function readSave(link: MachineSaveLink): Promise<{ save: MachineSave; generation: number } | undefined> {
   const { fetch: fetchWith } = await heavy.undici.load("a Thread handoff or checkpoint")
   const response = await fetchWith(link.save.url, { headers: { authorization: link.save.authorization, [DEVICE_OPERATIONS_HEADER]: "1", [DEVICE_MCP_HEADER]: "1" }, signal: AbortSignal.timeout(30_000) })
   if (response.status === 404) return undefined

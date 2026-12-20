@@ -45,7 +45,7 @@ const GIVE_UP_MS = 120_000
  * one reopened with a count still due is counted when it loads.
  */
 /** What counting asks of the conversations: the journal, and writing a conversation once its record changed. */
-export interface TurnChangesHost {
+interface TurnChangesHost {
   ledger(): TurnLedger | undefined
   flush(resident: Resident): void
 }

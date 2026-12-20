@@ -1128,7 +1128,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   }
 }
 
-export interface ConversationMethodsDeps {
+interface ConversationMethodsDeps {
   workspacePermission?: WorkspacePermission
   savedWorktree?(request: SavedWorktreeRequest): Promise<SavedWorktreeReply | null>
   projectSync?: ProjectSync

@@ -24,7 +24,7 @@ export interface FinCostReading {
   build?: boolean
 }
 
-export interface FinCostSamplerDeps {
+interface FinCostSamplerDeps {
   /** Every process on the machine now (`readProcessTable`). */
   table(): Promise<ProcessRow[]>
   owned(): readonly OwnedProcess[]

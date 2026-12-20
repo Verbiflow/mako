@@ -84,7 +84,7 @@ export const PROCESS_READS: ProcessReads = {
   matches: (pid, startedAt, signal) => processIdentityMatches({ pid, startedAt, exact: true, signal }),
 }
 
-export interface AgentRunsDeps {
+interface AgentRunsDeps {
   store(): ThreadStore | undefined
   catalog: Pick<ThreadCatalog, "nativePath" | "ref" | "page" | "activity" | "subscribe" | "announce"> & Partial<Pick<ThreadCatalog, "readRef" | "needActivityWhile">>
   jobs: HostJobs
@@ -123,7 +123,7 @@ interface Followed {
 }
 
 /** What a link or a discovery takes in. */
-export interface RunAdoption {
+interface RunAdoption {
   parentSession: string
   ref: ThreadRef
   origin: Extract<ChildOrigin, "linked" | "discovered">

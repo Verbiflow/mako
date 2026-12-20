@@ -35,7 +35,7 @@ export interface StatusFinFacts {
 }
 
 /** A queued Fin's reason, from its state (`queuedWords` says the same in words). */
-export function statusWait(state: ChildState): StatusWait | undefined {
+function statusWait(state: ChildState): StatusWait | undefined {
   if (state.kind !== "queued") return undefined
   if (state.refused || state.held || state.apexStopped) return "held"
   if (state.after?.length) return "after"

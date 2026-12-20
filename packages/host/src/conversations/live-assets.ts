@@ -76,7 +76,7 @@ export function fieldPreview(text: string): string | undefined {
 }
 
 /** A call's field as Mako holds it, and the attachment it was read back from, when it was shortened. */
-export interface WholeField {
+interface WholeField {
   text: string
   attachment?: string
 }

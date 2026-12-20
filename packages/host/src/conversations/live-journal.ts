@@ -76,7 +76,7 @@ import { holdDue, holdOf, sooner, transferDue } from "../contracts/request-hold.
 /** The folder a held message waits for, read from the journal's requests for its summary (`LiveSummary.folderHold`). */
 const HeldFolderRowSchema = z.lazy(() => z.object({ path: z.string() }).optional())
 
-export const LiveSessionModeSchema: z.ZodType<LiveSessionMode> = z.object({
+const LiveSessionModeSchema: z.ZodType<LiveSessionMode> = z.object({
   id: z.string(),
   name: z.string(),
   access: z.enum(ACCESS_TIER_NAMES).optional(),
@@ -426,7 +426,7 @@ const BaseHeaderRowSchema = BaseFields.extend({ entryRows: z.number().int().nonn
 const BaseEntryRowSchema = z.lazy(() => z.object({ id: z.number().int().nonnegative(), value: z.string() }))
 
 /** A stored base as `readBase` gives it back. `whole` is one an earlier build wrote as one row: written as rows once it changes. */
-export interface StoredBase {
+interface StoredBase {
   base: ThreadPage
   entryIndex?: (message: number) => number
   whole?: true
@@ -727,7 +727,7 @@ const LogRowSchema = z.lazy(() => z.object({
   schema: z.number().int().positive(),
 }))
 const LogValueSchema = z.lazy(() => z.record(z.string(), z.json()))
-export type MakoLogEntry = Omit<z.infer<typeof LogRowSchema>, "value"> & MakoLogEvent
+type MakoLogEntry = Omit<z.infer<typeof LogRowSchema>, "value"> & MakoLogEvent
 
 /**
  * Kept in their own tables, or by this host only; `revision` is in `progress`, which every flush moves; `wakeAt` is
@@ -904,7 +904,7 @@ export function reviewLaunch(root: string, summary: LiveSummary, session: string
 }
 
 /** What a journal's metadata row says about the conversation, without its content. */
-export function journalSummary(metadata: string) {
+function journalSummary(metadata: string) {
   const { session, revision, threadPath, createdAt, control } =
     MetadataSchema.parse(JSON.parse(metadata))
   const { path, pin } = bindingMetadata({ session, control })
@@ -2620,7 +2620,7 @@ const ThroughRowsSchema = z.lazy(() => z.array(z.object({ id: z.number(), revisi
 const LastBlockSchema = z.lazy(() => z.object({ last: z.number().int().nullable() }))
 
 /** A block's line of the turn index, as `TURN_ROWS` reads the same block; null for one that has none. */
-export function turnRowOf(block: Entry): [type: string, steering: number, request: string | null, message: string | null] | null {
+function turnRowOf(block: Entry): [type: string, steering: number, request: string | null, message: string | null] | null {
   if (block.type !== "user" && block.type !== "provider-turn") return null
   const steering = "steeringFor" in block && block.steeringFor !== undefined && block.steeringFor !== null ? 1 : 0
   const request = "requestId" in block ? block.requestId ?? null : null

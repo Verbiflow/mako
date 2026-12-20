@@ -88,7 +88,7 @@ export const WITHHELD = {
   /** A Fin whose Session has no owner recorded here: it goes once its parent's Session is reviewed. */
   fin: "fin",
 } as const
-export type WithheldReason = (typeof WITHHELD)[keyof typeof WITHHELD]
+type WithheldReason = (typeof WITHHELD)[keyof typeof WITHHELD]
 /** How many Sessions are held back from the account, by why. */
 interface HeldCounts {
   unowned: number
@@ -546,7 +546,7 @@ export function declareSyncMethods(methods: MethodTable, uploads: Pick<SessionUp
 }
 
 /** What `SessionUploadLooks` runs and reads: the look, whether it left something undone, and where its failure is said. */
-export type UploadLookOptions = {
+type UploadLookOptions = {
   look(): Promise<void>
   /** The last look left something undone (`SessionUploads.needsRetry`). */
   needsRetry(): boolean

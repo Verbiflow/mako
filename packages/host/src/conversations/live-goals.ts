@@ -24,7 +24,7 @@ import { activeBinding, conversationControl, type LiveAccess, type Resident } fr
 type GoalsAccess = Pick<LiveAccess, "dependencies" | "admission" | "resident" | "load" | "flush" | "pending" | "reopens" | "wake" | "snapshot">
 
 /** A message the goal sends, admitted the way the user's own messages are. */
-export interface GoalMessage {
+interface GoalMessage {
   text: string
   displayText?: string
   goal: NonNullable<LiveRequest["goal"]>
@@ -34,14 +34,14 @@ export interface GoalMessage {
   grants?: string[]
 }
 
-export interface GoalSender {
+interface GoalSender {
   actor?: Actor
   tuning?: LiveRequest["tuning"]
   /** What the message that sets the goal gives the Thread to read (`LiveRequest.grants`). */
   grants?: string[]
 }
 
-export interface GoalTurns {
+interface GoalTurns {
   submit(id: string, message: GoalMessage): LiveRequest
   /** Stops the running turn, the way the user's Stop does. */
   stop(id: string): Promise<void>

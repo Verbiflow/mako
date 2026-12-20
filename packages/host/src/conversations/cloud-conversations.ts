@@ -391,7 +391,7 @@ export type CloudCopies = {
 }
 
 /** What a conversation begun in a moved Thread reads and records of this Mac's Thread store. */
-export type AwayThreads = {
+type AwayThreads = {
   execution(session: SessionId): SessionExecution | undefined
   /** `execution` for many Sessions in one read (`ThreadStore.executionsOf`). */
   executionsOf(sessions: Iterable<SessionId>): ReadonlyMap<SessionId, SessionExecution>

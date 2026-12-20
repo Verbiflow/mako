@@ -5,10 +5,10 @@ import type { Entry } from "@mako/sessions/entries"
 import type { BaseSource, BaseSpan, LiveSnapshot } from "../contracts/live-conversations.js"
 
 /** What says where a base was read from; a page's header is enough. */
-export type PageHeader = Pick<ThreadPage, "start" | "hasEarlier" | "preview"> & { ref: Pick<ThreadRef, "harness" | "nativeId" | "path"> }
+type PageHeader = Pick<ThreadPage, "start" | "hasEarlier" | "preview"> & { ref: Pick<ThreadRef, "harness" | "nativeId" | "path"> }
 
 /** What decides whether a journal keeps its own copy of the base. */
-export type BaseFacts = Pick<LiveSnapshot, "baseSource" | "baseCoveredBlocks"> & {
+type BaseFacts = Pick<LiveSnapshot, "baseSource" | "baseCoveredBlocks"> & {
   base: PageHeader | null
   blocks: ArrayLike<unknown>
   control?: Pick<NonNullable<LiveSnapshot["control"]>, "bindings">

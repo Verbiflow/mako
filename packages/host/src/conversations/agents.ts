@@ -509,7 +509,7 @@ export interface CloudFins {
  * `at`: a project folder's, the folder its first repository has here, which its machine clones it at, the others
  * beside it (`CloudFinPlace.folder`); `folder`, where the account said the machine made it.
  */
-export type CloudAway = { start: CloudFinStart; repository: { url: string; branch?: string }; source: CommittedFinSource; at?: string; folder?: string }
+type CloudAway = { start: CloudFinStart; repository: { url: string; branch?: string }; source: CommittedFinSource; at?: string; folder?: string }
 
 export interface AgentsDeps {
   /** Which reads of the agents tools repeat the caller's last answer (`PollAnswers`); one of its own when absent. */
@@ -720,7 +720,7 @@ export interface AgentsDeps {
 }
 
 /** What a Fin of one harness may run on (`AgentsDeps.finChoices`). */
-export interface FinChoices {
+interface FinChoices {
   /** Its catalog; empty while it hasn't been read. */
   models: readonly SessionModel[]
   /** Mako's pick for the harness (`HarnessDefaults.work`). */
@@ -810,7 +810,7 @@ interface Apex {
  * runs at its lead's access; and an API run's, on a device that accepts API runs, at the run's own access as the
  * account says it (`AgentsDeps.apiRunBound`), at most its lead's.
  */
-export const PLACED_CEILING: AccessTier = "auto"
+const PLACED_CEILING: AccessTier = "auto"
 
 /** What a Fin's or its Apex's reading says of the limit it hit, for its tree's notice (`noteLimit`). */
 interface NotedLimit {

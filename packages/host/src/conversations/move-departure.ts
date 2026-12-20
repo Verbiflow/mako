@@ -73,14 +73,14 @@ export type MoveDepartureDeps = {
 }
 
 /** What a departure reads of the machine's Thread store. */
-export type DepartureThreads = {
+type DepartureThreads = {
   journalPlacement(conversationId: string): { thread: ThreadId } | undefined
   moveStatus(move: MoveId): { phase: string } | undefined
   person(): Actor
 }
 
 /** The moves of `LiveMoves` a departure takes: release toward the device, and taking the Thread back. */
-export type DepartureMoves = {
+type DepartureMoves = {
   begin(input: { move: MoveId; thread: ThreadId; target: ExecutionOwner; actor: Actor }): MoveBegan
   release(input: { operationId: string; move: MoveId; actor: Actor }): Promise<Handoff>
   cancel(input: { operationId: string; move: MoveId; actor: Actor }): void
@@ -120,7 +120,7 @@ async function releaseHere(deps: MoveDepartureDeps, input: MoveDepartureInput, t
 export const MoveFollowInputSchema = z.lazy(() => z.object({ folder: z.string().min(1) }).strict())
 export type MoveFollowInput = z.infer<typeof MoveFollowInputSchema>
 /** Each repository of the Thread's checkout on this machine as it stands, its checkpoint kept beside the Thread's records. */
-export type MoveFollow = { repositories: Array<{ path: string; checkpoint: ReturnDeparture["checkpoint"] }> }
+type MoveFollow = { repositories: Array<{ path: string; checkpoint: ReturnDeparture["checkpoint"] }> }
 
 /**
  * The Thread's checkout on this machine as it stands, for its device's worktree to follow while the Thread runs here:
@@ -153,7 +153,7 @@ export async function followMove(deps: Pick<MoveDepartureDeps, "git" | "records"
 export const MoveStayInputSchema = z.lazy(() => z.object({ move: z.uuid(), device: z.uuid(), reason: z.string().min(1).max(2_000) }).strict())
 export type MoveStayInput = z.infer<typeof MoveStayInputSchema>
 /** Whether the machine took the Thread back now: false when nothing of it was released here, or it was already back. */
-export type MoveStay = { stayed: boolean }
+type MoveStay = { stayed: boolean }
 
 /**
  * The Thread taken back here after its departure: the device cancelled the return or gave the Thread back, so it runs

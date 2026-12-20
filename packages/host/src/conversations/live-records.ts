@@ -47,7 +47,7 @@ export const CONVERSATION_MEMORY = { bytes: 128 * 1024 * 1024, recent: 2, sweepM
  * Apex's Fins, all read in as the host starts) weigh next to nothing, fit any budget, and hold this each for the host's
  * life. One let go is its listing's line, and read back in under a millisecond (p95 1 ms at 43 KB, 3 ms at 170 KB).
  */
-export const RESIDENT_HELD_BYTES = 160 * 1024
+const RESIDENT_HELD_BYTES = 160 * 1024
 
 /**
  * One reader loading this many conversations from disk between two sweeps is
@@ -87,7 +87,7 @@ interface Unloaded {
 }
 
 /** What the records ask of the conversations they let go. */
-export interface RecordHooks {
+interface RecordHooks {
   /** Work for the conversation outside its resident: a start, a refresh, a stop, a provider switch. */
   busy(resident: Resident): boolean
   flush(resident: Resident): void
@@ -111,7 +111,7 @@ export interface RecordHooks {
  * budget has no room for it and nothing is using it.
  */
 /** What the fork index keeps of each fork (`LiveRecords.forks`). */
-export interface ForkFacts {
+interface ForkFacts {
   parentId: string
   /** `ForkInput.point`, as its journal keeps it. */
   point: string

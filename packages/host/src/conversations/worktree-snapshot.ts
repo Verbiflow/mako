@@ -37,7 +37,7 @@ export const snapshotReply = z.lazy(() => z.object({
   blobs: z.array(z.object({ hash, content: z.string().max(fileBytes * 2) }).strict()).max(paths * 3),
 }).strict())
 export type SnapshotReply = z.infer<typeof snapshotReply>
-export type SnapshotManifest = z.infer<typeof snapshotManifest>
+type SnapshotManifest = z.infer<typeof snapshotManifest>
 export const snapshotArgs = z.lazy(() => z.tuple([z.string().min(1).max(128), z.string().min(1).max(1024), z.number().int().positive(), z.array(hash).max(paths * 3), z.union([z.literal("full"), z.literal("inventory"), z.string().regex(/^git:[0-9a-f]{1,2}(?::[0-9a-f]{64})?$/), hash])]))
 export type SnapshotCheck = (() => Promise<boolean>) & { history?: FileHistory; holds?: (bytes: Buffer) => boolean }
 export type SnapshotPermit = { request: PeerWorkspaceRead; grant: string; branch: string; activity: number }

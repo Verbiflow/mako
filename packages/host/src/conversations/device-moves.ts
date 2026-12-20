@@ -116,16 +116,16 @@ const ReplacementSchema = z.lazy(() => z.object({
 type ReturnStep = { move: MoveId; checkpoint: MoveCheckpoint; step: "inspect" | "begin" } | { move: MoveId; step: "finished" }
 
 export const DeviceHandOverInputSchema = z.lazy(() => z.object({ from: z.uuid(), move: z.uuid(), request: MoveHandOverRequestSchema }).strict())
-export type DeviceHandOverInput = z.infer<typeof DeviceHandOverInputSchema>
+type DeviceHandOverInput = z.infer<typeof DeviceHandOverInputSchema>
 /** As the wire takes it: the request read by `DeviceHandOverInputSchema` in the handler, its handoff being any JSON. */
 export type DeviceHandOverWire = { from: string; move: string; request: JsonValue }
 export const DeviceMoveAnswerInputSchema = z.lazy(() => z.object({ move: z.uuid(), waitMs: z.number().int().min(0).max(MOVE_ANSWER_WAIT_MS).optional() }).strict())
 export type DeviceMoveAnswerInput = z.infer<typeof DeviceMoveAnswerInputSchema>
 export const DeviceMoveRefuseInputSchema = z.lazy(() => z.object({ move: z.uuid(), from: z.uuid(), reason: z.string().min(1).max(MOVE_REASON_MAX), handoff: HandoffSchema.optional() }).strict())
-export type DeviceMoveRefuseInput = z.infer<typeof DeviceMoveRefuseInputSchema>
+type DeviceMoveRefuseInput = z.infer<typeof DeviceMoveRefuseInputSchema>
 /** As the wire takes it: IDs plain strings, which `DeviceMoveRefuseInputSchema` parses into the branded ones. */
 export type DeviceMoveRefuseWire = z.input<typeof DeviceMoveRefuseInputSchema>
-export type DeviceHandOverState = { move: string; phase: z.infer<typeof HandOverSchema>["phase"]; step: number; of: number; lastError?: string }
+type DeviceHandOverState = { move: string; phase: z.infer<typeof HandOverSchema>["phase"]; step: number; of: number; lastError?: string }
 
 /** How long an answer's ask looks at the store between reads while it's held open. */
 const ANSWER_LOOK_MS = 200

@@ -117,7 +117,7 @@ import { namedUuid } from "./cloud-moves.js"
 const APEX_ACTOR: Actor = { kind: "service", name: "apex" }
 
 /** What the Apexes read of the agents engine: rosters, and how to tell windows a Shiver changed. */
-export interface ApexAgents {
+interface ApexAgents {
   roster(conversation: string): readonly NativeAgent[]
   leadsFins(conversation: string): boolean
   conversationFor(thread: string): string | undefined
