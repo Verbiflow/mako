@@ -3168,7 +3168,6 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
    ring survived only as a bracket on the chip's right edge. */
 .composer-routing :focus-visible,
 .composer-status :focus-visible,
-.terminal-tabs :focus-visible,
 [data-side-rail] :focus-visible {
   outline-width: 1.5px;
   outline-offset: -1.5px;
@@ -3176,13 +3175,13 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 
 /* The row hides its scrollbar; the edge that still hides a control fades
    so the cut is visible. */
-:is(.composer-routing, .composer-status, .terminal-tabs, .attachment-strip)[data-overflow="end"] {
+:is(.composer-routing, .composer-status, .attachment-strip)[data-overflow="end"] {
   mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
 }
-:is(.composer-routing, .composer-status, .terminal-tabs, .attachment-strip)[data-overflow="start"] {
+:is(.composer-routing, .composer-status, .attachment-strip)[data-overflow="start"] {
   mask-image: linear-gradient(to right, transparent, black 28px);
 }
-:is(.composer-routing, .composer-status, .terminal-tabs, .attachment-strip)[data-overflow="both"] {
+:is(.composer-routing, .composer-status, .attachment-strip)[data-overflow="both"] {
   mask-image: linear-gradient(to right, transparent, black 28px, black calc(100% - 28px), transparent);
 }
 

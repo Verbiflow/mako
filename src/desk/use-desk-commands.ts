@@ -779,8 +779,8 @@ export function useDeskCommands() {
 
       // ⌘⇧1 shows the chat; ⌘⇧2…⌘⇧9 open the reading surfaces in strip order.
       // ⌘1–9 open the rail's first nine Threads (`AgentThreads`), and ⌃⌘1–5
-      // your first five models (Settings › Models). Terminal is a dock with its own ⌘J command. Bound
-      // here rather than as nine palette commands nobody would search for.
+      // your first five models (Settings › Models). Bound here rather than
+      // as nine palette commands nobody would search for.
       // Both `key` and `code` are consulted: `code` is layout-independent,
       // `key` is what synthetic events actually carry. Attached sessions cycle
       // with ⌘⇧[ and ⌘⇧] instead.

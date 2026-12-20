@@ -94,7 +94,7 @@ export function pageThemeTokens(): Record<string, string> {
   return Object.fromEntries(Object.entries(PAGE_THEME_TOKENS).map(([name, token]) => [name, style.getPropertyValue(token).trim()]))
 }
 
-/** Tells what draws colours of its own (a terminal's canvas) that the page's colours changed. */
+/** Tells what draws colours of its own (the Output dock's canvas, an HTML preview's frame) that the page's colours changed. */
 export function themePainted(): void {
   document.dispatchEvent(new Event(THEME_PAINTED))
 }
