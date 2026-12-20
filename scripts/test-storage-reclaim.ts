@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { after, test } from "node:test"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
+import { AppKeySchema } from "@mako/host/contracts/thread-environments"
 import { storageLowBytes, type ReclaimItem, type ReclaimStore } from "@mako/host/contracts/storage"
 import { ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
 import type { ThreadWorktree } from "@mako/host/contracts/thread-worktrees"
@@ -106,7 +107,7 @@ test("old app data: an archived Thread's goes, its registered scratch and anythi
     root: data, title: (id) => `Thread ${id.slice(0, 4)}`, known: () => true,
     owner: (id) => ({ quietAt: Date.now() - 10 * DAY, ...(id !== openThread && { finishedAt: Date.now() - 10 * DAY }) }),
     archived: (id) => id !== finThread, fin: (id) => id === finThread, ancestorsClosed: () => false,
-    whose: () => "makomono", appRunning: async (app) => String(app) === String(runningApp), using: async () => [], openFiles: async () => open, idleDays: async () => 3,
+    whose: () => "makomono", runningApps: async () => [AppKeySchema.parse(runningApp)], using: async () => [], openFiles: async () => open, idleDays: async () => 3,
   })
   const items = await retention.items()
   const by = (path: string) => items.find((item) => item.path === path)!
@@ -146,7 +147,7 @@ test("app data: a scratch folder an agent made itself, never registered, goes wi
     root: data, title: (id) => `Thread ${id.slice(0, 4)}`, known: () => true,
     owner: () => ({ quietAt: Date.now() - 10 * DAY, finishedAt: Date.now() - 10 * DAY }),
     archived: () => true, fin: () => false, ancestorsClosed: () => true,
-    whose: () => undefined, appRunning: async () => false, using: async () => [], openFiles: async () => [], idleDays: async () => 3,
+    whose: () => undefined, runningApps: async () => [], using: async () => [], openFiles: async () => [], idleDays: async () => 3,
     registered: (id) => id === registeredThread,
   })
   const items = await retention.items()
@@ -175,7 +176,7 @@ test("old app data: its own pass removes what goes now, logs what went, and leav
     root: data, title: (id) => `Thread ${id.slice(0, 4)}`, known: () => true,
     owner: () => ({ quietAt: Date.now() - 10 * DAY, finishedAt: Date.now() - 10 * DAY }),
     archived: (id) => id !== finishedThread, fin: () => false, ancestorsClosed: () => true,
-    whose: () => undefined, appRunning: async () => false, using: async () => [], openFiles: async () => open, idleDays: async () => 3,
+    whose: () => undefined, runningApps: async () => [], using: async () => [], openFiles: async () => open, idleDays: async () => 3,
   })
   const lines: HostLogLine[] = []
   const stop = followHostLog((line) => lines.push(line))
