@@ -26,7 +26,7 @@ const tool = new ThreadMoveTool({
   moves: () => { hostMoves++; return undefined }, gate,
 })
 // Core must register this owned handler; a renderer mock accepting every answer cannot establish that wiring.
-const core = readFileSync(new URL("../packages/host/src/core.ts", import.meta.url), "utf8")
+const core = readFileSync(new URL("../packages/host/src/core-agent-tools.ts", import.meta.url), "utf8")
 assert.match(core, /back: \(id\) => late\.threadMoves\?\.allowedBack\(id\)/)
 gate.runs.back = id => tool.allowedBack(id)
 let rpcCalls = 0
