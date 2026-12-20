@@ -7,6 +7,7 @@ import { observeVisibleAnimation } from "@/lib/visible-animation"
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { ArchiveIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronRightIcon, CloudIcon, InboxIcon, MessagesSquareIcon, MoonIcon, SearchIcon, ServerIcon, SquarePenIcon } from "lucide-react"
 import { loadWebSettings, paletteThreads, useThreadOpener } from "./palette-threads"
+import { rowMenuChunk } from "./chunks"
 import type { PaletteItem } from "@/components/palette/palette-search"
 import { childStateOf, childWord, finLine, finsAsChildren, rollup, rollupLabel, type Rollup } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
@@ -42,7 +43,6 @@ import { PullIndicator } from "./pull-indicator"
 import { archiveWithUndo, useArchiving } from "./archive-thread"
 import { isUnread, noteListed, useReadState, type ReadState } from "./read-state"
 import { useRowGestures } from "./row-gestures"
-import { RowMenu } from "./row-menu"
 import { shownTitle } from "./renames"
 import { rowDetail, type RowContext } from "./rows"
 import { foldThreads, projectOf, type ThreadStanding, type WebThread } from "./threads"
@@ -133,6 +133,7 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
   const made = useEveryWebApex()
   const apexIds = useMemo(() => new Set(made.map((apex) => apex.thread)), [made])
   // The held row's menu; `serial` starts each one afresh, a rename half-typed in the last one left behind.
+  const rowMenu = rowMenuChunk.use()
   const [menu, setMenu] = useState<{ thread: WebThread; anchor: HTMLElement | null; open: boolean; serial: number } | undefined>(undefined)
   // Which way each followed move goes, and only that: a step's bytes re-render no row.
   const ways = useMoves((state) => followedWays(state.moves), shallowEqual)
@@ -151,7 +152,10 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
       unread,
       swipe: !thread.archived && !thread.quietSince,
       onOpen: () => onOpen(thread),
-      onHold: (anchor: HTMLElement | null) => setMenu((last) => ({ thread, anchor, open: true, serial: (last?.serial ?? 0) + 1 })),
+      onHold: (anchor: HTMLElement | null) => {
+        void rowMenuChunk.read()
+        setMenu((last) => ({ thread, anchor, open: true, serial: (last?.serial ?? 0) + 1 }))
+      },
       onArchive: () => archiveWithUndo(client, thread),
       // A finished or failed turn not yet read is Done with a swipe: read, out of Finished, and kept, not archived.
       onDone: unread && (thread.standing === "idle" || thread.standing === "failed") ? () => void markRead(client, thread) : undefined,
@@ -288,7 +292,7 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
         <InstallCard />
       </div>
       <NewApexSheet open={newApex} onDismiss={() => setNewApex(false)} />
-      <RowMenu
+      {rowMenu ? <rowMenu.RowMenu
         key={menu?.serial}
         thread={menu?.thread}
         open={menu?.open ?? false}
@@ -296,7 +300,7 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
         unread={menu ? isUnread(read, menu.thread) || shownMarks(menu.thread, asked).markedUnread : false}
         onDismiss={() => setMenu((shown) => (shown ? { ...shown, open: false } : shown))}
         onArchive={(thread) => archiveWithUndo(client, thread)}
-      />
+      /> : null}
       {/* Finish setting up, at the rail's foot on an iPad as on the desk; at the head of a phone's list. */}
       {wide && list.phase !== "starting" ? <SetupCard onNew={onNew} onSettings={onSettings} /> : null}
       {wide ? (

@@ -9,6 +9,7 @@ import {
   type ApexDigest,
   type ApexEntry,
   type ApexGathered,
+  apexNamedBy,
   gatherNeedsConfirm,
   type ApexRulesReading,
   type PersonLayers,
@@ -19,7 +20,6 @@ import type { Memory } from "@mako/host/contracts/memory"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import type { BetweenRow } from "@mako/host/contracts/apexes"
 import type { RouteAnswer } from "@mako/host/contracts/routing"
-import { apexNamedBy } from "@mako/host/contracts/automations"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { pressedAnchor, type PressedPlace } from "@/lib/pressed-anchor"
 import { threadChildren } from "@/state/acp-state"

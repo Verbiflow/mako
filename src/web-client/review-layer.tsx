@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { activeAcp, useAcp } from "@/state/acp-state"
-import { openTurnReviewWith } from "@/state/review-scope"
+import { openTurnReviewWith } from "@/state/review-opener"
 import { CodeLoading, CodeUnavailable } from "./code-unavailable"
 import { EASE_OUT, EASE_SWIFT, reducedMotion } from "./motion"
 import { closeReview, deskReviewCode, followReviewHistory, leftReview, openReview, touchReviewCode, useReviewOpen, type ReviewOpen } from "./review-open"

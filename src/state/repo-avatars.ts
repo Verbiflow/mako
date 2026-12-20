@@ -1,7 +1,6 @@
 import { useEffect } from "react"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { chooseProjectIcon, projectIdentity, withProjectIcon, type GeneratedIconId, type ProjectIcon, type ProjectIconChoices } from "@/lib/project-icons"
-import { readProjectSettings } from "@/state/project-settings"
 import { createHook, createStore } from "@/state/store"
 import { preferenceScope } from "./preference"
 import { windowRoutesStore } from "@/state/window-routes"
@@ -49,7 +48,7 @@ async function ownerImage(owner: string): Promise<string | null> {
 async function resolve(folder: string): Promise<void> {
   const [repository, login] = await Promise.all([
     getMako().projectImage(folder).then((image) => image ?? null, () => null),
-    readProjectSettings(folder).then((settings) => githubOwner(settings?.cloud) ?? null, () => null),
+    getMako().projectSettings(folder).then((settings) => githubOwner(settings?.cloud) ?? null, () => null),
   ])
   const owner = repository || !login ? null : await ownerImage(login).catch(() => null)
   // GitHub's logins are one owner whatever their case.

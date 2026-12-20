@@ -2,7 +2,6 @@ import type { ListedSession } from "@mako/protocol/thread-listing"
 import { accountListStore } from "./account-list"
 import type { ClientSession } from "@mako/protocol"
 import { bootFolder, type CloudRepository } from "@mako/host/contracts/cloud-threads"
-import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
 import { harnessOrder as savedOrder } from "@mako/host/contracts/harness-defaults"
 import { webPreference } from "./account-preferences"
 import type { LiveSnapshot, LiveStartOptions, WebStartSource } from "@mako/host/contracts/live-conversations"
@@ -24,6 +23,16 @@ import { webHarnessCloud } from "./harness-cloud"
 import { cloudUnavailableLine, nearestCloudHarness } from "@mako/host/contracts/cloud-placement"
 import { answered, macPlace, reachLog, threadPlace } from "./reach"
 
+/**
+ * The host-call machinery, with every operation's input schema: read on the first call, not with the list, which paints
+ * from the account's own list and needs none of it. The list's first calls (its devices' projects) start it loading.
+ * Once read, a call goes out in the same turn it's made, as it did when this was a static import: a call made just
+ * before a close or an unmount still goes before it.
+ */
+type HostCallsModule = typeof import("@mako/host/contracts/gateway-host-calls")
+let hostCallsRead: HostCallsModule | undefined
+const readHostCalls = async (): Promise<HostCallsModule> => (hostCallsRead = await import("@mako/host/contracts/gateway-host-calls"))
+
 /** What a host call needs of the gateway: its client session, which every call goes through. */
 export type HostCalling = { readonly session: ClientSession }
 
@@ -32,6 +41,7 @@ export type HostCalling = { readonly session: ClientSession }
  * by its host as it answers that window (`serveHostThroughGateway`). Said at once, as itself, when the Mac is off.
  */
 export async function macCall<Result>(gateway: HostCalling, webDeviceId: string, deviceId: string, channel: string, args: readonly unknown[], how: { history?: boolean; passive?: boolean } = {}): Promise<Result> {
+  const { gatewayHostCalls, sendWithRepeats } = hostCallsRead ?? (await readHostCalls())
   const runtimeId = `d-${deviceId}`
   const place = macPlace(deviceId)
   const log = reachLog(place)
@@ -261,6 +271,7 @@ export function startInCloud(gateway: Gateway, webDeviceId: string, start: Loado
 
 async function cloudStart(gateway: Gateway, webDeviceId: string, start: Loadout & { repository: CloudRepository; message: FirstMessage }, step: (step: CloudStep) => void): Promise<Started> {
   step("making")
+  const { gatewayHostCalls, sendWithRepeats } = hostCallsRead ?? (await readHostCalls())
   const threadId = `t-${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`
   await gateway.rest("POST", "/v1/threads", { threadId, home: "cloud", repository: start.repository, harness: start.harness })
   const calls = gatewayHostCalls(gateway.session, { threadId, actor: { kind: "client", client: "web", deviceId: webDeviceId }, history: true, log: CONSOLE_LOG })
@@ -283,6 +294,7 @@ export type Owner = { kind: "mac"; deviceId: string } | { kind: "cloud"; threadI
  */
 export async function ownerCall<Result>(gateway: HostCalling, webDeviceId: string, owner: Owner, channel: string, args: readonly unknown[], how: { history?: boolean; passive?: boolean } = {}): Promise<Result> {
   if (owner.kind === "mac") return macCall<Result>(gateway, webDeviceId, owner.deviceId, channel, args, how)
+  const { gatewayHostCalls, sendWithRepeats } = hostCallsRead ?? (await readHostCalls())
   const place = threadPlace(owner.threadId)
   const log = reachLog(place)
   const passive = how.passive === true

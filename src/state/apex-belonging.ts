@@ -8,7 +8,7 @@ import { railAcpStore, useRailAcp } from "@/state/acp-state"
 import { selectAcpPresence } from "@/state/acp-presence"
 import { threadsStore } from "@/state/thread-store"
 import { threads } from "@/state/threads"
-import { openConversation } from "@/state/window-routes"
+import { openConversation } from "@/state/window-open"
 import { createHook, createStore } from "@/state/store"
 
 /**
