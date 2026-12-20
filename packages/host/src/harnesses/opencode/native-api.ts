@@ -52,6 +52,8 @@ async function serverIdentity(client: OpenCodeClient, command: string, env: Node
 export interface OpenCodeApi {
   client: OpenCodeClient
   watch: ProviderStartupWatch
+  /** Another watch on the same process, for a later start's steps on a server already running (`OpenCodePool`). */
+  newWatch(): ProviderStartupWatch
   info: Info
   /** Aborted when the server exits or the connection closes. */
   signal: AbortSignal
@@ -114,7 +116,8 @@ async function startServer(input: StartInput): Promise<OpenCodeApi> {
   let server = child.pid ? input.servers.add(child.pid) : undefined
   let stderr = ""
   child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4096) })
-  const watch = new ProviderStartupWatch(child, { harness: "OpenCode", stderr: () => stderr })
+  const newWatch = () => new ProviderStartupWatch(child, { harness: "OpenCode", stderr: () => stderr })
+  const watch = newWatch()
   const closed = new Promise<void>(resolve => { child.once("close", () => resolve()) })
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null; memory: boolean }>(resolve => {
     child.once("exit", (code, signal) => resolve({ code, signal, memory: killedForMemory(child) }))
@@ -195,7 +198,7 @@ async function startServer(input: StartInput): Promise<OpenCodeApi> {
       server = input.servers.add(info.pid)
     }
     server?.answers(client)
-    return { client, watch, info, signal: lifetime.signal, exited, stderr: () => stderr, close }
+    return { client, watch, newWatch, info, signal: lifetime.signal, exited, stderr: () => stderr, close }
   } catch (error) {
     // Nothing else can reach a server this start couldn't end; what the start reports is why it failed.
     await close().catch(() => input.unclosed?.(close))
