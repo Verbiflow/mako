@@ -1,24 +1,20 @@
 # Detached daemons and profile hosts
 
-This page holds the terminal and sync daemons and per-profile hosts. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
+This page holds the sync daemon and per-profile hosts. It was a section of AGENTS.md until 2026-12-09; AGENTS.md now holds only the rules that apply everywhere. Add to this page, not to AGENTS.md, when you change what it describes.
 
 ## Detached daemons and profile hosts
 
-Two processes outlive the host on purpose: the terminal daemon
-(`packages/host/src/terminals/daemon.ts`, one per profile) and the session sync daemon
-(`@mako/sessions` `daemon-main.ts`, one per user, optionally a LaunchAgent).
-Both set a process title (`mako-terminal-daemon`, `mako-syncd`) and an
-installer's running-process check excludes exactly those titles; the title is
-trusted only to exclude, never to detect, so nothing that renames itself can
-evade the executable-name check. Every daemon answers with the build that
-spawned it: the terminal daemon echoes `--build`, the LaunchAgent carries
-`MAKO_DAEMON_VERSION`. Both come from `buildTag()` in `build-identity.ts`,
-which includes the packaged build ID because every local build reports the
-same version. A host from another build retires the daemon on first contact
-and respawns it from its own executable, so an update never keeps serving from
-the bundle it replaced. Terminal scrollback is persisted first; live shells
-are reported interrupted. The sync daemon is asked to `retire`, then sent
-SIGTERM if it stays (`retireForeignDaemon`); `scripts/test-daemon-vintage.ts`
+The session sync daemon (`@mako/sessions` `daemon-main.ts`, one per user,
+optionally a LaunchAgent) outlives the host on purpose. It sets a process title
+(`mako-syncd`) and an installer's running-process check excludes it by that
+title; the title is trusted only to exclude, never to detect, so nothing that
+renames itself can evade the executable-name check. The LaunchAgent carries the
+build that spawned it (`MAKO_DAEMON_VERSION`, from `buildTag()` in
+`build-identity.ts`, which includes the packaged build ID because every local
+build reports the same version). A host from another build retires the daemon
+on first contact and respawns it from its own executable, so an update never
+keeps serving from the bundle it replaced. The daemon is asked to `retire`, then
+sent SIGTERM if it stays (`retireForeignDaemon`); `scripts/test-daemon-vintage.ts`
 starts a daemon of another protocol, one that leaves and one that doesn't, and
 shows this build's daemon then takes the links the other refused.
 
@@ -58,15 +54,13 @@ After a socket or worker port closes, new requests fail immediately just
 like pending ones. The client never resends them. These are local lifecycle
 changes and the daemon's request and response frames are unchanged.
 
-The terminal daemon frames a shell's output (`frameOutput`): output after a quiet
-spell goes at once, so a keystroke's echo waits for nothing, and what follows
-within `TERMINAL_OUTPUT_WINDOW_MS` (2 ms) waits for that deadline or a full
-32 KB chunk. A PTY hands output over a read at a time, and `yes` reads 9 bytes
-at a time: 600 KB was 20,000 frames, each numbered, counted and sent
-through the host to the window, and is now about 140. A snapshot holds only
-framed output, so a client attaching meanwhile gets the rest as its next frame;
-a save, the shell's exit and its removal frame what's waiting first.
-`scripts/test-terminal-daemon.ts` holds a 100,000-line burst to few frames.
+Mako once had a terminal dock, run by a per-profile terminal
+daemon (`mako-terminal-daemon`) that outlived the host. It was removed: it was
+little used, and every update ended its shells. A host from now on removes the
+daemon's state folder (`<data root>/terminal`) when it starts; a daemon an
+earlier build left running watches that folder and ends itself, and its
+shells, once it's gone. The installer still excludes `mako-terminal-daemon`, so
+an update from a build that had one never waits on it.
 
 A request the sync daemon can't read is never dropped: it's logged
 (`mako-syncd: refused a request it couldn't read`) and answered with an error

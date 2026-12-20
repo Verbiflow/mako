@@ -27,7 +27,6 @@ const rendererOnly = process.argv.includes("--renderer-only")
 const warmStart = process.argv.includes("--warm")
 const uiStart = process.argv.includes("--ui-start")
 const stopCheck = process.argv.includes("--stop")
-const terminalCheck = process.argv.includes("--terminal")
 const searchCheck = process.argv.includes("--search")
 const modelFlag = process.argv.find((arg) => arg.startsWith("--model="))
 const selectedModel = modelFlag?.slice(8)
@@ -42,14 +41,13 @@ const args = process.argv
       arg !== "--warm" &&
       arg !== "--ui-start" &&
       arg !== "--stop" &&
-      arg !== "--terminal" &&
       arg !== "--search" &&
       arg !== modelFlag &&
       arg !== updateFlag
   )
 assert.ok(
   args.length <= 2,
-  "Use [Mako.app] [provider] [--renderer-only] [--warm] [--model=id] [--ui-start] [--stop] [--terminal] [--search] [--update-to=Newer.app]"
+  "Use [Mako.app] [provider] [--renderer-only] [--warm] [--model=id] [--ui-start] [--stop] [--search] [--update-to=Newer.app]"
 )
 const acceptanceBudget =
   process.env.MAKO_STARTUP_BUDGET_MS === undefined
@@ -550,11 +548,6 @@ try {
   report.build = metadata.makoBuild
   report.phases.push({ phase: "permission-status", ...permissions })
   console.log("Packaged renderer, preload, and read-only permission status ready in an isolated profile")
-  if (terminalCheck) {
-    const { checkPackagedTerminal } = await import("./packaged-terminal-checks.mjs")
-    await checkPackagedTerminal({ app, bridge, waitFor, root, workspace, report, launchedAt })
-    console.log("Packaged terminal daemon started from this bundle, ran a live shell, and stayed idle")
-  }
   if (!rendererOnly) {
     if (process.env.MAKO_PACKAGE_QUESTION_SOURCE) {
       const {checkPackagedQuestionHistory}=await import('./packaged-question-history-checks.mjs')
@@ -736,7 +729,6 @@ try {
   throw error
 } finally {
   await stopPackage()
-  if (terminalCheck) (await import("./packaged-terminal-checks.mjs")).stopPackagedTerminal(root)
   await writeFile(join(root, "result.json"), JSON.stringify(report, null, 2))
   console.log(`Verification report: ${join(root, "result.json")}`)
 }

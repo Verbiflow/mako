@@ -666,7 +666,7 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
         // Event names only: never retain prompts, tool output or arguments.
         if (type !== undefined) crashes.breadcrumb(`window=${window.id} event ${type}`)
         sent += 1
-        window.webContents.send(packet.channel === "event" ? "mako:event" : "mako:terminal-event", packet.payload)
+        window.webContents.send("mako:event", packet.payload)
       }
     }, (end) => {
       if (!closed && !shutdownAction) checkoutBuilder?.cancel()

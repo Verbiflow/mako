@@ -1,7 +1,7 @@
 import { userInfo } from "node:os"
-import { resolveExecutable } from "../base/executable.js"
-import { windowsComSpec } from "../base/system-tools.js"
-import { onWindows } from "../base/platform.js"
+import { resolveExecutable } from "./executable.js"
+import { windowsComSpec } from "./system-tools.js"
+import { onWindows } from "./platform.js"
 
 /** A shell to start: its program and the words it starts with. */
 export interface TerminalShell {

@@ -23,7 +23,7 @@ import { GROK_VERSIONS } from "@mako/host/harnesses/grok/versions"
  * impostor holding the name). Then both clients: `mako-host inspect` and the
  * headless `mako` client, which find the pipe themselves. A conversation on a stand-in for Grok's CLI, an npm-style
  * `grok.cmd` found by PATHEXT and started through ComSpec, streams a turn, is stopped mid-turn, and is closed, which
- * ends the stand-in's whole tree (its grandchild included). A terminal opens on PowerShell and runs a command.
+ * ends the stand-in's whole tree (its grandchild included).
  *
  *   node scripts/windows-host/prove.mjs [--evidence <dir>]
  */
@@ -221,13 +221,6 @@ try {
   await invokeRuntime(socket, client, "mako:live-close", [started.conversationId], 1, { timeoutMs: 60_000 })
   await until(async () => alive(grandchild), (running) => !running, `the grandchild (pid ${grandchild}) to end with its tree`, 20_000)
   passed("closing the conversation ends the harness's whole tree", `grandchild ${grandchild} gone`)
-
-  // A terminal on PowerShell.
-  const terminal = await invokeRuntime(socket, client, "mako:terminal-create", [{ cwd: project, title: "proof", cols: 100, rows: 30 }])
-  await invokeRuntime(socket, client, "mako:terminal-write", [terminal.id, "Write-Output \"proof-$(6*7) on $($PSVersionTable.PSEdition)\"\r"])
-  const shell = await until(() => invokeRuntime(socket, client, "mako:terminal-attach", [terminal.id]), (attached) => /proof-42 on (Core|Desktop)/.test(JSON.stringify(attached)), "the terminal's echo", 30_000)
-  await invokeRuntime(socket, client, "mako:terminal-kill", [terminal.id])
-  passed("a terminal runs PowerShell through the terminal daemon", JSON.stringify(shell).match(/proof-42 on \w+/)?.[0])
 
   // A graceful stop, where Windows has no signal to send: `mako-host stop` asks over the proven pipe, and the host's
   // own stop runs to its end and exits 0. A host started again on the same data reads what the first one wrote.

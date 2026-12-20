@@ -150,7 +150,7 @@ IPC children through `hostFork`. These runners and provider launches own isolate
 process groups on macOS and Linux. They keep their stop registration until
 cleanup confirms no live group member remains, even after the parent exits.
 On Linux each child they start, and the named launches that run agents' work
-(a Thread's apps and checks, the terminal daemon, update builds), asks the
+(a Thread's apps and checks, update builds), asks the
 kernel to end it before the host when memory runs out (`CHILD_OOM_SCORE`,
 `base/memory-kills.ts`), while the service keeps the host's own score low
 (`mako-host.service`, docs/linux-device.md). A provider process the kernel
@@ -458,11 +458,11 @@ Planning and audit docs under `docs/` that are gitignored (`docs/audits/`, `docs
 
 ## Wire versions
 
-Five surfaces cross between builds that update apart, each gated by its own version: the link (`LINK_VERSION`, with
+Four surfaces cross between builds that update apart, each gated by its own version: the link (`LINK_VERSION`, with
 `PROTOCOL_VERSION` for envelopes, `packages/protocol/src/version.ts`, every module of `@mako/protocol` but the two
 below), the public API (`PUBLIC_API_VERSION`) and its events (`RUN_EVENTS_VERSION`), the sync daemon's requests and
-answers (`PROTOCOL_VERSION` in `packages/sessions/src/daemon.ts`, `daemonWireSurface`) and the terminal daemon's frames
-(`TERMINAL_PROTOCOL_VERSION`, `terminalWireSurface`). `packages/protocol/protocol-fingerprint.json` holds a hash of
+answers (`PROTOCOL_VERSION` in `packages/sessions/src/daemon.ts`, `daemonWireSurface`).
+`packages/protocol/protocol-fingerprint.json` holds a hash of
 each surface's exported zod schemas (as JSON Schema, so a field, a type or a `.max()` shows) and constants, key by
 key, against its versions (`scripts/lib/protocol-fingerprint.ts`). `scripts/test-protocol-fingerprint.ts`, in
 `npm run test:protocol`, fails when a key changed or went while its surface's version stayed: raise the version, or,

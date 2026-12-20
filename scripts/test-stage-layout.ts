@@ -52,7 +52,6 @@ import {
   type RailRanks,
 } from "../src/lib/thread-folders.ts"
 import { entriesToMessages, pendingThreadInput } from "../src/lib/entry-messages.ts"
-import { runningTerminalForWorkspace } from "../src/state/terminal.ts"
 import { workspaceFocusOf } from "../src/components/stage/workspace-focus-context.ts"
 import {
   composerActionKind,
@@ -105,7 +104,6 @@ import {
 } from "../src/state/acp-presence.ts"
 import type {
   ChatMessage,
-  TerminalSession,
   Entry,
   ThreadRef,
 } from "../src/lib/types.ts"
@@ -364,33 +362,6 @@ assert.deepEqual(
     },
   ]).map((ref) => `${ref.harness}:${ref.nativeId}`),
   ["codex:parent-session"]
-)
-const terminalSession = (
-  id: string,
-  cwd: string,
-  status: TerminalSession["status"]
-): TerminalSession => ({
-  id,
-  cwd,
-  status,
-  title: id,
-  createdAt: 1,
-  updatedAt: 1,
-  cols: 80,
-  rows: 24,
-  sequence: 0,
-})
-const restoredTerminals = [
-  terminalSession("dead-current", "/repo/a", "exited"),
-  terminalSession("live-other", "/repo/b", "running"),
-]
-assert.equal(
-  runningTerminalForWorkspace(restoredTerminals, "/repo/a"),
-  undefined
-)
-assert.equal(
-  runningTerminalForWorkspace(restoredTerminals, "/repo/b")?.id,
-  "live-other"
 )
 
 for (const id of ["perf-a", "perf-b", "perf-c"]) {

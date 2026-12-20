@@ -31,7 +31,7 @@ for (const channel of fixtureCloudHostCalls) {
   assert.ok(isHostChannel(channel), `${channel} is a host call`)
   assert.equal(fixtureDeskRefusal(channel), undefined, `${channel} is allowed`)
 }
-for (const channel of ["mako:live-start", "mako:list-models", "mako:git-status", "mako:terminal-create", "mako:live-read", "mako:browser-control-status", "mako:control-preview"])
+for (const channel of ["mako:live-start", "mako:list-models", "mako:git-status", "mako:live-read", "mako:browser-control-status", "mako:control-preview"])
   assert.ok(fixtureDeskRefusal(channel), `${channel} is refused`)
 assert.equal(fixtureDeskRefusal("mako:checkout-heads"), undefined, "Branches and outside worktrees show in a fixture desk")
 assert.ok(fixtureDeskRefusal("mako:lifecycle-command"), "Pages never stop the fixture host")
@@ -118,12 +118,11 @@ for (const channel of fixtureCloudHostCalls) {
   assert.ok(isHostChannel(channel), `${channel} is a host call`)
   assert.equal(fixtureDeskRefusal(channel), undefined, `${channel} is allowed`)
 }
-for (const channel of ["mako:live-start", "mako:list-models", "mako:git-status", "mako:terminal-create", "mako:automations-save", "mako:relaunch", "mako:thread-archive", "mako:not-a-channel"]) {
+for (const channel of ["mako:live-start", "mako:list-models", "mako:git-status", "mako:automations-save", "mako:relaunch", "mako:thread-archive", "mako:not-a-channel"]) {
     const reply = await socketCall(call(channel, { garbage: true }, 7))
     assert.equal(reply.ok, false, channel)
     assert.equal(reply.code, "fixture-refused", `${channel} on the socket: ${JSON.stringify(reply)}`)
   }
-  assert.deepEqual((await socketCall(call("mako:terminal-list"))).value, [], "A refused terminal-create started no process")
   assert.equal(await savedAutomations(), automations, "A refused save wrote nothing")
   assert.equal((await socketCall(call("mako:threads"))).ok, true, "Allowed reads run")
   assert.equal((await socketCall(call("mako:boot"))).ok, true, "The interface can boot")
@@ -202,14 +201,12 @@ for (const channel of ["mako:live-start", "mako:lifecycle-command", "mako:list-m
     const outcome = (expression) => evaluate(`${expression}.then(() => "ran", (error) => String(error?.message ?? error))`)
     for (const [label, expression] of [
       ["live-start", `window.mako.liveStart("codex", "/tmp", { conversationId: crypto.randomUUID() })`],
-      ["terminal-create", `window.mako.terminalCreate({ cwd: "/tmp" })`],
       ["list-models", `window.mako.listModels()`],
       ["lifecycle-command", `window.mako.lifecycleCommand({ kind: "cancel" })`],
       ["automations-save", `window.mako.saveAutomation("/tmp", { id: "x", name: "x", prompt: { objective: "x" } })`],
     ]) assert.match(await outcome(expression), /fixture desk refused/, `An agent views window's ${label} is refused`)
     assert.equal(await savedAutomations(), automations, "No desk window wrote automations")
     assert.equal(await outcome("window.mako.threads()"), "ran", "An agent views window can read")
-    assert.deepEqual((await socketCall(call("mako:terminal-list"))).value, [], "No desk window started a terminal")
     if (process.platform === "win32") {
       await evaluate("document.documentElement.classList.toggle('light')")
       await evaluate("new Promise(resolve => requestAnimationFrame(() => resolve(true)))")

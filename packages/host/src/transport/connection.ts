@@ -5,7 +5,7 @@ import { WHOLE_LIVE_FORM, type WindowLiveForm } from "@mako/protocol/live-form"
 import { CORRELATION_HEADER, LIVE_FORM_HEADER, SESSION_PROOF_HEADER, RuntimeEventHeadSchema, RuntimeFailureSchema, RuntimeInfoSchema, RuntimeReadySchema, encodeRuntimeCall, runtimeFailureError, type RuntimeFailure, type RuntimePacket, type RuntimeValue } from "../contracts/runtime.js"
 import { decodeRuntimeValue, runtimeSuccessValue, splitRuntimeEventLine, type EncodedValue } from "../contracts/runtime-value.js"
 import { HostCallTimeoutError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
-import type { z } from "zod"
+import { z } from "zod"
 import { hostCallReplay } from "../contracts/host-call-policy.js"
 import { requestRuntimePreview, requestRuntimeVideo } from "./preview.js"
 export { requestPreviewFrame, type PreviewFrameAnswer } from "./preview.js"
@@ -51,6 +51,8 @@ function disconnection(error: Error): RuntimeDisconnectedError | null {
  * costs next to nothing; a reset now always means the host dropped the call.
  */
 const OWN_CONNECTION = { agent: false } as const
+/** Any event line's channel, read before its head is parsed: a line on a channel this build doesn't read is passed over. */
+const EVENT_CHANNEL = z.object({ channel: z.string() })
 
 interface RuntimeRequest<Reply> {
   socket: string
@@ -289,11 +291,16 @@ export function invokeRuntimeVideo(socket: string, client: string, args: readonl
   })
 }
 
-/** A line on `/events`, its event's payload left for whoever the event is for. */
-function readRuntimePacket(line: string): RuntimePacket {
+/**
+ * A line on `/events`, its event's payload left for whoever the event is for; `null` for a line of a channel this build
+ * doesn't read (an earlier build's `terminal`), which is passed over.
+ */
+function readRuntimePacket(line: string): RuntimePacket | null {
   const event = splitRuntimeEventLine(line)
   if (!event) return RuntimeReadySchema.parse(JSON.parse(line))
-  return { ...RuntimeEventHeadSchema.parse(JSON.parse(event.head)), payload: event.payload }
+  const head: unknown = JSON.parse(event.head)
+  if (EVENT_CHANNEL.safeParse(head).data?.channel !== "event") return null
+  return { ...RuntimeEventHeadSchema.parse(head), payload: event.payload }
 }
 
 /** How an event stream ended, as its reader saw it: what ended it, what it had heard, and how long it had been quiet. */
@@ -332,8 +339,14 @@ export function subscribeRuntime(socket: string, client: string, receive: (packe
       if (!complete) { response.destroy(); end("a line past what a reader takes"); return }
       for (const line of complete) {
         if (!line.trim()) continue
-        try { receive(readRuntimePacket(line)) }
-        catch (error) { response.destroy(); end(`a line it couldn't read: ${error instanceof Error ? error.message : "unknown"}`); return }
+        try {
+          const packet = readRuntimePacket(line)
+          if (packet) receive(packet)
+        } catch (error) {
+          response.destroy()
+          end(`a line it couldn't read: ${error instanceof Error ? error.message : "unknown"}`)
+          return
+        }
       }
     })
     response.on("error", (error) => end(`reset: ${error.message}`))

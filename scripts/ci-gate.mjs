@@ -84,7 +84,6 @@ export const STEPS = [
   [8, "npm run test:transcript"],
   [3, "npm run test:transcript-events"],
   // Run on a transcript's shell blocks: which blocks get it, and the shell of the Thread's folder that takes the command.
-  [2, "npm run test:shell-run"],
   [12, "npm run test:stage"],
   // The highlight pool's workers: an abandoned render's end after the idle wait, a held view's stay, the last view's leaving ends them.
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-idle-pool.ts"],
@@ -337,7 +336,6 @@ export const STEPS = [
   [6, "npm run -s test:secrets-keychain"],
   [5, "npm run -s test:simulators-remote"],
   [6, "npm run -s test:skills"],
-  [20, "npm run -s test:terminal"],
   [3, "npm run -s test:test-scratch"],
   [42, "npm run -s test:thread-app"],
   [9, "npm run -s test:thread-environment-launch"],
@@ -818,7 +816,6 @@ const INSTALL = {
  */
 const ALONE = [
   /scripts\/test-(app-overview-reads|attribution-holds|event-loop|git-helper|host-probes|idle-app-marks|probe-child-edges|resume-holds|trace-history-holds)\.ts\b/,
-  /scripts\/test-terminal-backpressure\.mjs\b/,
   // It times idle cuts in a recording against the wall clock to within 120 ms; beside another part it missed by 230.
   /scripts\/test-control-recording-idle\.ts\b/,
   // It stops the video helper for set times and checks how far encoding fell behind; another lane's work moves that.

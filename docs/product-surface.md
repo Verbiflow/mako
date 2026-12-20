@@ -347,7 +347,7 @@ clipboard's items as well as its files. A conversation dragged from the
 sidebar onto the composer becomes its chip there (`tab-drag.ts`). Before
 the catalog loads a restored conversation reads `@Conversation`.
 `npm run test:thread-references` covers conversations end to end.
-Terminal remains on Command-J and
+The Output dock remains on Command-J and
 in the command palette, not as an extra composer icon. Context usage is shown
 only with an exact, usable reading; unsupported providers do not get an empty
 ring. Chat activity uses one compact 20px mark and no redundant Responding row

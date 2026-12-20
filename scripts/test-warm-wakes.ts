@@ -1,14 +1,11 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mock } from "node:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import { SessionPublisher } from "@mako/host/conversations/session-report"
 import { DirectWatchers } from "@mako/host/transport/direct-server"
-import { TerminalDaemonClient } from "@mako/host/terminals/client"
-import { TERMINAL_ACTIVE_MS, TerminalReads } from "@mako/host/terminals/reads"
 import { SESSION_MEMORY_SCHEMA, SessionMemory } from "@mako/host/threads/session-memory"
 import type { HostJobs, JobDemand } from "@mako/host/base/host-jobs"
 import { DIGEST_WAITS, WAKE_COALESCE_MS, WAKES_PER_MINUTE } from "@mako/host/contracts/children"
@@ -1000,13 +997,6 @@ async function idleRaces(): Promise<void> {
   publisher.linked({ link, served: { version: 28, live: () => true, sessions: () => true, ephemeral: () => true } })
   publisher.direct(direct)
   let busy = false
-  let foreground = true
-  const terminal = new TerminalDaemonClient("unused", folder, () => {})
-  const session = { id: "shell", cwd: folder, conversation: id, title: "Shell", status: "running" as const, createdAt: 0, updatedAt: 0, sequence: 0, cols: 80, rows: 24 }
-  terminal.list = async () => foreground ? [{ ...session, foreground: "build" }] : []
-  terminal.attach = async () => ({ session, sequence: 0, data: "" })
-  let time = Date.now()
-  const shells = new TerminalReads(() => terminal, () => time)
   let limit = 2
   let reads = 0
   let checkpoint: Promise<string | undefined> | undefined
@@ -1018,8 +1008,7 @@ async function idleRaces(): Promise<void> {
   const live = new LiveConversations({
     appPath: folder, root: join(folder, "journals"), driver: () => driver, history: async () => null, emit: () => onFlush?.(),
     watchedElsewhere: key => publisher.watching(key),
-    terminalActiveUntil: key => shells.activeUntil(key),
-    workspaceBusy: key => busy || shells.foregroundBusy(key, () => live.workspaceSettled()), warmLimit: () => limit,
+    workspaceBusy: () => busy, warmLimit: () => limit,
     checkpoint: async () => { reads++; return checkpoint ?? "current" },
     resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
   })
@@ -1064,32 +1053,6 @@ async function idleRaces(): Promise<void> {
     await race(() => { busy = true })
     busy = false
     live.workspaceSettled()
-    await shells.read("shell", -1, 0)
-    assert.equal(shells.activeUntil("another"), undefined)
-    time += TERMINAL_ACTIVE_MS + 1
-    await race(() => shells.touched("shell"))
-    time += TERMINAL_ACTIVE_MS + 1
-    assert.equal(live.warmProviders(), 1)
-    mock.timers.enable({ apis: ["setInterval"] })
-    try {
-      await race(() => shells.watchForeground())
-      assert.equal(shells.work()?.title, "Running build in a shell")
-      assert.equal(shells.foregroundBusy("another", () => {}), false)
-      foreground = false
-      limit = 0
-      mock.timers.tick(10_000)
-      await new Promise<void>(resolve => setImmediate(resolve))
-      assert.deepEqual(closed, [id], "the existing foreground reading puts the idle provider back under the cap")
-      limit = 2
-      assert.equal(live.expect(id), "waking")
-      await until("a warm provider after the build", () => live.warmProviders() === 1)
-      assert.equal(turns, 1, "a resume without a message sends nothing")
-      closed.length = 0
-    } finally {
-      shells.dispose()
-      terminal.dispose()
-      mock.timers.reset()
-    }
     const input = Promise.withResolvers<void>()
     let pending: Promise<void> | undefined
     await race(() => { pending = live.admitInOrder(id, input.promise, () => {}) })
@@ -1103,7 +1066,7 @@ async function idleRaces(): Promise<void> {
     limit = 0
     live.memoryPressed()
     assert.equal(live.hibernateIfIdle(id), false)
-    assert.equal(starts.length, 2)
+    assert.equal(starts.length, 1)
     assert.equal(turns, 1)
     const release = performance.now()
     live.submit(id, randomUUID(), "send the draft")
@@ -1119,9 +1082,9 @@ async function idleRaces(): Promise<void> {
     live.prewarm(id)
     live.submit(id, randomUUID(), "once")
     await until("the next message", () => live.snapshot(id)?.requests.at(-1)?.status === "completed")
-    assert.deepEqual(starts.map(start => start.resume), [undefined, id, id])
+    assert.deepEqual(starts.map(start => start.resume), [undefined, id])
     assert.equal(turns, 3, "each message reached the same native session once")
-    console.log(`idle races: 8 mid-read holds, reentrant attach, missing checkpoint, terminal exit, draft release in ${(released - release).toFixed(2)} ms including submit, 100 empty pressure events with 0 checkpoint reads, 1 shared resume and turn in ${(performance.now() - wake).toFixed(2)} ms (fixture driver)`)
+    console.log(`idle races: 6 mid-read holds, reentrant attach, missing checkpoint, draft release in ${(released - release).toFixed(2)} ms including submit, 100 empty pressure events with 0 checkpoint reads, 1 shared resume and turn in ${(performance.now() - wake).toFixed(2)} ms (fixture driver)`)
   } finally {
     publisher.close()
     direct.close()

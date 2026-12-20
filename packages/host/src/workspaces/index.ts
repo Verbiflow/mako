@@ -115,7 +115,6 @@ export { declareEnvironmentSetupMethods, EnvironmentSetups } from "./environment
 export { declareCheckoutRefreshMethods, CheckoutRefreshes } from "./checkout-refresh.js"
 export { confinedRoots, secretPath } from "./confined-read.js"
 export { answeredElsewhere, ElsewhereBoards, openElsewhereWords, type ElsewhereFolder } from "./elsewhere.js"
-export { RemoteTerminals, parseRemoteTerminalId, remoteTerminalId } from "./remote-terminals.js"
 export type { Relocation, WorkspaceConversations } from "./conversations.js"
 export { readSignedFile, readWindowFile } from "./file-readers.js"
 export { fileIdentity, filePreviewUrl } from "./file-previews.js"

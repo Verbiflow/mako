@@ -185,7 +185,7 @@ const until = async (what: () => boolean, ms: number) => {
           return decodeRuntimeValue(await methods.invoke(channel, args, client)) as Result
         },
         onEvent: listener => { events.add(listener); return () => { events.delete(listener) } },
-        onTerminalEvent: () => () => {}, pathForFile: () => null, resolveFileUrl: url => url,
+        pathForFile: () => null, resolveFileUrl: url => url,
       })
       for (const checkout of world.checkouts) {
         const found = await environments.forFolder(checkout.path, false)
