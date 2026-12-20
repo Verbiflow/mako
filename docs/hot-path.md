@@ -88,6 +88,22 @@ a covered window; only motion rests. A loading bar's glint (`Skeleton`,
 left on screen in a hidden window draws nothing either. `npm run test:window-cover` covers a
 window with another app's of its exact bounds and holds what the page hears.
 
+What the GPU process holds is read by `npm run audit:desk -- --phases layers`:
+its footprint, Chromium's memory dump (shared images, the display's swap
+chain and render passes, the renderer's tiles by layer and those freed but
+kept), the page's composited layers with the reason for each, and what
+paints each second. A plain Thread holds about 80 MB. The working Apex held
+about 550 MB. Two causes in the page: the moving marks' badges drew whatever
+was painted after them into layers of their own (fixed by giving a moving
+mark its own layer, `index.css`), and the shimmer repainted its rows (now a
+compositor crest). The rest of the gap is Metal memory Chromium doesn't
+name: 8 MB blocks the OS counts as the GPU process's (`footprint -v`), none
+on a plain Thread and 43–45 of them on the working Apex (about 350 MB), with
+Skia's Graphite or Ganesh alike, and fewer when another page drew in that GPU
+process first. Compare footprints only between runs of the same phases, each
+the median of several, and read the memory dump for what a change moved. `--phases windows` prices one more desk window: a hidden agent view,
+or a second window of the person's.
+
 Four rules hold this together, and each has a specific failure it prevents:
 
 - **Select the narrowest slice.** `useSession((s) => s.meta)` in the transcript

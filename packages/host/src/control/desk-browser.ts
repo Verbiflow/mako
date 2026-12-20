@@ -27,7 +27,7 @@ export interface DeskBrowserOptions {
   allowsUrl: (url: string) => boolean
   maxPages?: number
   /** Close a window nobody has driven for this long; an agent's use holds a profile host up for as long (a quiet open
-   * connection is not use). Default 30 minutes. */
+   * connection is not use). Default 5 minutes. */
   idleMs?: number
   /** How long a page may take to come (the agent views app starting, the desk loading). Default 60 seconds. */
   createMs?: number
@@ -49,7 +49,11 @@ const sessionIdParam = z.lazy(() => z.object({ sessionId: z.string() }))
 const createParams = z.lazy(() => z.object({ url: z.string().optional() }))
 const navigateParams = z.lazy(() => z.object({ url: z.string() }))
 const DEFAULT_MAX_PAGES = 4
-const DEFAULT_IDLE_MS = 30 * 60_000
+/**
+ * A hidden 1600×1000 desk window costs about 400 MB, most of it the GPU process's tiles and buffers for its picture
+ * (`npm run audit:desk -- --phases layers`), so one an agent left behind goes after five minutes, not thirty.
+ */
+const DEFAULT_IDLE_MS = 5 * 60_000
 const REAP_INTERVAL_MS = 60_000
 const DEFAULT_CREATE_MS = 60_000
 
@@ -69,7 +73,13 @@ export class DeskBrowser {
   readonly id = "mako"
   readonly definition: LocalBrowser
   private readonly options: DeskBrowserOptions
+  /**
+   * Open windows by the target id agents know them by. A window handed from one agent to the next gets a new id, so
+   * the first agent's id ends with its use ("The exact tab closed") instead of reaching the next agent's desk.
+   */
   private readonly pages = new Map<string, DeskPage>()
+  /** Windows every agent has detached from, ready for the next agent that opens one. */
+  private readonly vacated = new Set<string>()
   private readonly lastActivity = new Map<string, number>()
   private stopReaping: (() => void) | undefined
   private readonly sessions = new Map<string, Session>()
@@ -146,7 +156,7 @@ export class DeskBrowser {
       socket.once("close", () => {
         this.sockets.delete(socket)
         for (const [sessionId, session] of this.sessions)
-          if (session.socket === socket) this.sessions.delete(sessionId)
+          if (session.socket === socket) this.detach(sessionId)
       })
     })
     return this.endpoint
@@ -157,9 +167,9 @@ export class DeskBrowser {
     return this.pages.size
   }
 
-  /** Whether `tab` is one of its windows; its id is the one the window's maker knows it by. */
-  hasPage(tab: string): boolean {
-    return this.pages.has(tab)
+  /** The id the window's maker knows `tab` by, when it is one of its windows. */
+  pageId(tab: string): string | undefined {
+    return this.pages.get(tab)?.id
   }
 
   /**
@@ -195,16 +205,55 @@ export class DeskBrowser {
       if (socket.readyState === socket.OPEN) socket.send(frame)
   }
 
-  private targetInfo(page: DeskPage): JsonObject {
+  private targetInfo(targetId: string, page: DeskPage): JsonObject {
     return {
-      targetId: page.id,
+      targetId,
       type: "page",
       title: page.title(),
       url: page.url(),
       attached: [...this.sessions.values()].some(
-        (session) => session.targetId === page.id
+        (session) => session.targetId === targetId
       ),
     }
+  }
+
+  private targetOf(page: DeskPage): string | undefined {
+    for (const [targetId, open] of this.pages) if (open === page) return targetId
+    return undefined
+  }
+
+  private detach(sessionId: string): void {
+    const session = this.sessions.get(sessionId)
+    if (!session) return
+    this.sessions.delete(sessionId)
+    if (this.pages.has(session.targetId) && ![...this.sessions.values()].some((other) => other.targetId === session.targetId))
+      this.vacated.add(session.targetId)
+  }
+
+  /**
+   * Hands a window every agent has left to the next as a fresh desk under a preview of its own (none of the last
+   * agent's drafts), and under a new target id. A hidden 1600×1000 desk window costs about 400 MB, so a second agent
+   * within the idle time takes the first one's rather than opening another.
+   */
+  private async reuse(): Promise<string | undefined> {
+    for (const targetId of this.vacated) {
+      this.vacated.delete(targetId)
+      const page = this.pages.get(targetId)
+      if (!page) continue
+      const fresh = new URL(page.url())
+      fresh.searchParams.set("preview", randomUUID())
+      if (!this.options.allowsUrl(fresh.href)) continue
+      const next = randomUUID()
+      this.pages.delete(targetId)
+      this.lastActivity.delete(targetId)
+      this.emit("Target.targetDestroyed", { targetId })
+      this.pages.set(next, page)
+      this.lastActivity.set(next, Date.now())
+      await page.send("Page.navigate", { url: fresh.href })
+      this.emit("Target.targetCreated", { targetInfo: this.targetInfo(next, page) })
+      return next
+    }
+    return undefined
   }
 
   private async handle(socket: WebSocket, raw: string): Promise<void> {
@@ -223,7 +272,7 @@ export class DeskBrowser {
           this.fail(socket, id, "Session with given id not found")
           return
         }
-        this.lastActivity.set(page.id, Date.now())
+        this.lastActivity.set(session.targetId, Date.now())
         if (method === "Page.navigate") {
           const url = navigateParams.parse(params).url
           if (!this.options.allowsUrl(url)) {
@@ -240,21 +289,27 @@ export class DeskBrowser {
           return
         case "Target.getTargets":
           this.reply(socket, id, {
-            targetInfos: [...this.pages.values()].map((page) =>
-              this.targetInfo(page)
+            targetInfos: [...this.pages].map(([targetId, page]) =>
+              this.targetInfo(targetId, page)
             ),
           })
           return
         case "Target.getTargetInfo": {
-          const page = this.pages.get(targetIdParam.parse(params).targetId)
+          const targetId = targetIdParam.parse(params).targetId
+          const page = this.pages.get(targetId)
           if (!page) this.fail(socket, id, "No target with given id")
-          else this.reply(socket, id, { targetInfo: this.targetInfo(page) })
+          else this.reply(socket, id, { targetInfo: this.targetInfo(targetId, page) })
           return
         }
         case "Target.createTarget": {
           const url = createParams.parse(params).url
           if (url && url !== "about:blank" && !this.options.allowsUrl(url)) {
             this.fail(socket, id, DESK_OUTSIDE_ORIGIN)
+            return
+          }
+          const reused = await this.reuse()
+          if (reused) {
+            this.reply(socket, id, { targetId: reused })
             return
           }
           if (this.pages.size >= (this.options.maxPages ?? DEFAULT_MAX_PAGES)) {
@@ -285,8 +340,9 @@ export class DeskBrowser {
           this.pages.set(page.id, page)
           this.lastActivity.set(page.id, Date.now())
           page.onMessage((eventMethod, eventParams) => {
+            const targetId = this.targetOf(page)
             for (const [sessionId, session] of this.sessions)
-              if (session.targetId === page.id)
+              if (session.targetId === targetId)
                 this.send(session.socket, {
                   method: eventMethod,
                   params: eventParams,
@@ -294,14 +350,17 @@ export class DeskBrowser {
                 })
           })
           page.onDestroyed(() => {
-            this.lastActivity.delete(page.id)
-            if (this.pages.delete(page.id))
-              this.emit("Target.targetDestroyed", { targetId: page.id })
+            const targetId = this.targetOf(page)
+            if (targetId === undefined) return
+            this.lastActivity.delete(targetId)
+            this.vacated.delete(targetId)
+            this.pages.delete(targetId)
+            this.emit("Target.targetDestroyed", { targetId })
             for (const [sessionId, session] of this.sessions)
-              if (session.targetId === page.id) this.sessions.delete(sessionId)
+              if (session.targetId === targetId) this.sessions.delete(sessionId)
           })
           this.emit("Target.targetCreated", {
-            targetInfo: this.targetInfo(page),
+            targetInfo: this.targetInfo(page.id, page),
           })
           this.reply(socket, id, { targetId: page.id })
           return
@@ -313,12 +372,13 @@ export class DeskBrowser {
             return
           }
           const sessionId = randomUUID()
+          this.vacated.delete(targetId)
           this.sessions.set(sessionId, { targetId, socket })
           this.reply(socket, id, { sessionId })
           return
         }
         case "Target.detachFromTarget":
-          this.sessions.delete(sessionIdParam.parse(params).sessionId)
+          this.detach(sessionIdParam.parse(params).sessionId)
           this.reply(socket, id, {})
           return
         case "Target.closeTarget": {
@@ -361,6 +421,7 @@ export class DeskBrowser {
     this.stopReaping = undefined
     for (const page of this.pages.values()) page.destroy()
     this.pages.clear()
+    this.vacated.clear()
     this.lastActivity.clear()
     this.sessions.clear()
     for (const socket of this.sockets) socket.terminate()
