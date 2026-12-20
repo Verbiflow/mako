@@ -677,6 +677,22 @@ diffs-container {
     height: 100%;
   }
 
+  /* The last desk's copy, over the page until the live desk has drawn (desk/desk-snapshot.ts). Still: it's a picture. */
+  #desk-snapshot {
+    position: fixed;
+    inset: 0;
+    z-index: 2147483647;
+    overflow: hidden;
+    background: var(--background);
+  }
+
+  #desk-snapshot *,
+  #desk-snapshot *::before,
+  #desk-snapshot *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
   body {
     margin: 0;
     background: var(--background);
