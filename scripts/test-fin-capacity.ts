@@ -1,7 +1,7 @@
 import { CloudFinStatusSchema, CloudFinStartSchema } from "@mako/protocol/cloud-fins"
 import { cloudFinLimits } from "@mako/host/conversations/fin-capacity"
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { availableParallelism, tmpdir } from "node:os"
 import { join } from "node:path"
 import { CapacityGovernor, cloudCapacity, deviceCapacity, PRIOR_COST, DEVICE_CEILING } from "@mako/host/conversations/fin-capacity"
@@ -233,6 +233,36 @@ const GB = 1024 ** 3
     for (let at = 0; at < 50; at += 1) costs.add({ harness: "codex", cores: 8, memoryBytes: 4 * GB })
     assert.equal(costs.of("codex").cores, codex.cores)
     assert.ok(deviceCapacity({ cores: 14, memoryBytes: 36 * GB }, costs.cost({ codex: 1 })).atOnce > 17, "a Mac that measured lighter Fins takes more")
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+}
+
+// ── A version 1 file measured resident sizes: its memory estimates move once, by the first reading's footprint share.
+{
+  const folder = mkdtempSync(join(tmpdir(), "mako-fin-cost-"))
+  try {
+    const file = join(folder, "fin-cost.json")
+    const estimate = (value: number) => ({ value, scale: value / 4 })
+    const harness = (memory: number) => ({ light: 148_069, builds: 47_104, cores: estimate(0.063), memory: estimate(memory), buildCores: estimate(4), buildMemory: estimate(0.75 * GB) })
+    writeFileSync(file, JSON.stringify({ version: 1, harnesses: { claude: harness(0.36 * GB), codex: harness(0.8 * GB) } }))
+    const costs = new FinCostModel(file)
+    assert.ok(Math.abs(costs.of("claude").memoryBytes - 0.36 * GB) < 1, "until a reading, version 1's estimate stands")
+    // One reading: 0.13 GB of footprint where the resident sum is 0.3 GB.
+    costs.add({ harness: "claude", cores: 0.063, memoryBytes: 0.13 * GB, residentBytes: 0.3 * GB })
+    const claude = costs.of("claude")
+    assert.ok(claude.memoryBytes > 0.14 * GB && claude.memoryBytes < 0.17 * GB, `scaled by 0.13 / 0.3, then the reading counted: ${claude.memoryBytes / GB}`)
+    assert.ok(Math.abs(claude.buildMemoryBytes - 0.75 * GB * (0.13 / 0.3)) < 0.01 * GB, "builds' memory by the same share")
+    assert.ok(Math.abs(claude.cores - 0.063) < 0.001, "the cores, unchanged by memory's unit, keep what they learned")
+    costs.add({ harness: "claude", cores: 0.063, memoryBytes: 0.13 * GB, residentBytes: 0.3 * GB })
+    assert.ok(costs.of("claude").memoryBytes > 0.14 * GB, "scaled once, not each reading")
+    costs.save()
+    // SAFETY: save() just wrote this file from the model's own record of each harness.
+    const stored = JSON.parse(readFileSync(file, "utf8")) as { version: number; harnesses: Record<string, { resident?: true }> }
+    assert.equal(stored.version, 2)
+    assert.equal(stored.harnesses.claude!.resident, undefined, "claude's estimates are footprint now")
+    assert.equal(stored.harnesses.codex!.resident, true, "codex's wait for a reading of its own, across hosts")
+    assert.ok(Math.abs(new FinCostModel(file).of("codex").memoryBytes - 0.8 * GB) < 1)
   } finally {
     rmSync(folder, { recursive: true, force: true })
   }

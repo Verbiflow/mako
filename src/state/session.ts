@@ -9,6 +9,7 @@ import { finDefaultsStore } from "./fin-defaults"
 import { followWindowShown, type WindowShownFollower } from "@/state/window-hidden"
 import { accounts } from "@/state/accounts"
 import { toolStepped } from "@/state/tool-steps"
+import { buildWaited } from "@/state/build-waits"
 import { isHostReadTimeout, quietly } from "@/lib/quiet-retry"
 import { errorMessage, type FailureBoundary } from "@mako/host/contracts/error-message"
 import { handOff } from "@/state/handoff"
@@ -330,6 +331,10 @@ function apply(event: HostEvent) {
   }
   if (event.type === "tool-steps") {
     toolStepped(event.conversationId, event.steps)
+    return
+  }
+  if (event.type === "build-wait") {
+    buildWaited(event.conversationId, event.wait)
     return
   }
   if (event.type === "worktree-step") {

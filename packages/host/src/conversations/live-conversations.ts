@@ -58,7 +58,7 @@ import { digestAsks, edgeStopped } from "../contracts/agents.js"
 import { childStateOf, finGroup, openAsk, DIGEST_WAITS, rollup, WAKE_COALESCE_MS, WAKES_PER_MINUTE } from "../contracts/children.js"
 import { latestPendingQuestion, retireQuestionsForInput, type PendingAsk } from "../contracts/live-questions.js"
 import { isActiveNativeAgent, isBusyAgentWork, isBusyProviderWork, sameProviderWork, withChildren } from "../contracts/native-agents.js"
-import type { ProviderResidencySnapshot } from "../contracts/provider-residency.js"
+import type { ProviderHold, ProviderResidencySnapshot } from "../contracts/provider-residency.js"
 import type { ContextBreakdown, LivePermissionResponse, LiveSessionState, PromptAttachment } from "../contracts/providers-acp.js"
 import { signInPause } from "../contracts/sign-in-hold.js"
 import { ActorSchema, type Actor } from "../contracts/thread-identity.js"
@@ -514,7 +514,7 @@ export class LiveConversations {
     })
     this.sources = new LiveSources(access)
     this.launches = new LiveLaunches(access)
-    this.hibernation = new LiveHibernation(access, (resident) => this.idleHeld(resident))
+    this.hibernation = new LiveHibernation(access, (resident) => this.idleHold(resident))
     this.accounts = new LiveAccounts(access)
     this.relocations = new LiveRelocations(access)
     this.folderHolds = new LiveFolderHolds(access, { release: (resident) => this.release(resident), relocate: (id, cwd) => this.relocations.relocate(id, cwd) })
@@ -1143,23 +1143,33 @@ export class LiveConversations {
     this.hibernation.scheduleHibernation(resident)
   }
 
-  /** Work that an automatic release must leave alone. A coordinated move or account change has its own admission. */
-  private idleHeld(resident: Resident): boolean {
+  /**
+   * Work that an automatic release must leave alone, and which, the first found (`ProviderHold`). A coordinated move or
+   * account change has its own admission.
+   *
+   * Fins at work don't hold their Apex's provider: an Apex at rest waits for their results, which come as messages, and
+   * each message wakes it (`expect` while a digest waits out its window, or its own submit). Held for them, a lead's
+   * CLI sat idle for hours outside the warm limit, fifteen at once on one Mac. Its conversation stays in memory for
+   * them (`busy`), and a window that starts showing it wakes it ahead (`Agents.threadWatched`).
+   */
+  private idleHold(resident: Resident): ProviderHold | undefined {
     const { snapshot } = resident
     const { id } = snapshot.session
-    return Boolean(
-      this.records.stopping() || this.dependencies.memory?.resumeRefusal() || resident.storageFault ||
-      resident.starting || resident.cancelling || resident.modeChanging ||
-      resident.accountSwitching || resident.signInResume || this.arrivals.has(id) || this.transfers.pending(resident) ||
-      // An answer on its way to the harness keeps its process. One left uncertain doesn't: idle release waits for a turn
-      // to end, after which no harness sends word of an answer from it, and holding for that word kept the process warm
-      // for as long as the conversation stayed open.
-      snapshot.control?.approvalResponses?.some(answer => !answer.nativeDecision && answer.origin.bindingId === snapshot.control?.activeBindingId &&
-        answer.state.kind === "dispatching") ||
-      this.actions.blocks(resident) || latestPendingQuestion(conversationControl(resident), snapshot.requests) ||
-      snapshot.requests.some(request => request.status === "queued" || request.status === "uncertain" || holdOf(request)?.kind === "edit") ||
-      this.finsAtWork(id) || this.dependencies.watchedElsewhere?.(id)
-    )
+    if (this.records.stopping()) return "host-stopping"
+    if (this.dependencies.memory?.resumeRefusal()) return "cannot-resume"
+    if (resident.storageFault) return "storage-fault"
+    if (resident.starting || resident.cancelling || resident.modeChanging || resident.accountSwitching || resident.signInResume ||
+      this.arrivals.has(id) || this.transfers.pending(resident)) return "changing"
+    // An answer on its way to the harness keeps its process. One left uncertain doesn't: idle release waits for a turn
+    // to end, after which no harness sends word of an answer from it, and holding for that word kept the process warm
+    // for as long as the conversation stayed open.
+    if (snapshot.control?.approvalResponses?.some(answer => !answer.nativeDecision && answer.origin.bindingId === snapshot.control?.activeBindingId &&
+      answer.state.kind === "dispatching")) return "approval-answer"
+    if (this.actions.blocks(resident)) return "action"
+    if (latestPendingQuestion(conversationControl(resident), snapshot.requests)) return "waiting-on-person"
+    if (snapshot.requests.some(request => request.status === "queued" || request.status === "uncertain" || holdOf(request)?.kind === "edit")) return "queued"
+    if (this.dependencies.watchedElsewhere?.(id)) return "watched-elsewhere"
+    return undefined
   }
 
   hibernateIfIdle(id: string, reason?: string): boolean {

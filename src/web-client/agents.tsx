@@ -29,7 +29,7 @@ export function AgentsSheet({ conversation, open, onDismiss }: { conversation: s
   return (
     <Sheet open={open} onDismiss={onDismiss} label="Agents" expandable>
       <h3 className="web-sheet-title">Agents</h3>
-      <div data-agents-sheet className="flex min-h-0 flex-1 flex-col pb-[env(safe-area-inset-bottom)]">
+      <div data-agents-sheet className="flex min-h-0 flex-1 flex-col pb-[var(--safe-bottom,env(safe-area-inset-bottom))]">
         {!open ? null : panel ? <panel.ConversationAgents conversation={conversation} transcripts={false} onOpenChild={openChild ? opened : undefined} /> : failed ? (
           <CodeLine what="The agents" retry={readPanel} className="py-4" />
         ) : (

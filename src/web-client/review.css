@@ -1,6 +1,6 @@
 /*
  * Changes on the web: a turn's files as cards, their diffs with both line numbers pinned on the left while the code
- * scrolls sideways, on solid colours so nothing shows through the numbers. The desk's tokens and its diff colours
+ * scrolls sideways (on a phone it wraps instead), on solid colours so nothing shows through the numbers. The desk's tokens and its diff colours
  * (`--added`, `--removed` mixed into the surface, as its own diffs are); hue only for added and removed lines.
  */
 @layer components {
@@ -67,10 +67,10 @@
 
   .rv-scroll {
     @apply min-h-0 flex-1 overflow-y-auto;
-    padding-bottom: calc(env(safe-area-inset-bottom) + 24px);
+    padding-bottom: calc(var(--safe-bottom,env(safe-area-inset-bottom)) + 24px);
   }
   .rv-screen:has(.rv-finish) .rv-scroll {
-    padding-bottom: calc(env(safe-area-inset-bottom) + 96px);
+    padding-bottom: calc(var(--safe-bottom,env(safe-area-inset-bottom)) + 96px);
   }
 
   .rv-summary {
@@ -257,6 +257,20 @@
     @apply flex-1 pr-4 pl-1.5 whitespace-pre text-foreground;
     tab-size: 4;
   }
+  /*
+   * A phone's width holds about forty characters of code past the numbers, and sliding each line sideways to read its
+   * end hid most of every change. There the lines wrap under themselves, as a phone's code review apps show them; the
+   * numbers stay on the line's first row.
+   */
+  @media (max-width: 639px) {
+    .rv-rows {
+      width: 100%;
+    }
+    .rv-text {
+      @apply min-w-0 whitespace-pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  }
   .rv-row[data-kind="add"] mark {
     @apply text-inherit;
     background: var(--rv-word-add);
@@ -327,7 +341,7 @@
   /* While a range waits for its last line: a capsule over the bottom of the screen. */
   .rv-range-hint {
     @apply fixed inset-x-3 z-20 mx-auto flex h-12 max-w-[420px] items-center gap-2 rounded-full bg-popover pr-2 pl-4 font-sans text-ui text-foreground;
-    bottom: calc(env(safe-area-inset-bottom) + 16px);
+    bottom: calc(var(--safe-bottom,env(safe-area-inset-bottom)) + 16px);
     box-shadow: var(--elevation-raised);
     animation: web-rise 200ms var(--ease-out) both;
   }
@@ -335,7 +349,7 @@
   /* Finish review: one bar over the bottom while comments wait. */
   .rv-finish {
     @apply pointer-events-none absolute inset-x-0 bottom-0 z-10 px-3 pt-6;
-    padding-bottom: calc(env(safe-area-inset-bottom) + 10px);
+    padding-bottom: calc(var(--safe-bottom,env(safe-area-inset-bottom)) + 10px);
     background: linear-gradient(to bottom, transparent, var(--surface) 45%);
   }
   .rv-finish-button {
@@ -350,7 +364,7 @@
   }
   .rv-finish-foot {
     @apply flex shrink-0 flex-col gap-2.5 border-t border-hairline px-4 pt-3;
-    padding-bottom: calc(env(safe-area-inset-bottom) + 12px);
+    padding-bottom: calc(var(--safe-bottom,env(safe-area-inset-bottom)) + 12px);
   }
 
   /* Every turn of the Thread, newest first. */

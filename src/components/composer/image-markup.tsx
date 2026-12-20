@@ -86,7 +86,7 @@ export function PictureEditor({ title, onCancel, children, ...props }: Component
     <Dialog open onOpenChange={(open) => !open && onCancel()}>
       <DialogContent
         overlayClassName="z-60"
-        className="inset-6 z-60 flex w-auto max-w-none translate-x-0 translate-y-0 flex-col overflow-hidden bg-surface pointer-coarse:inset-0 pointer-coarse:pt-[env(safe-area-inset-top)] pointer-coarse:pb-[env(safe-area-inset-bottom)]"
+        className="inset-6 z-60 flex w-auto max-w-none translate-x-0 translate-y-0 flex-col overflow-hidden bg-surface pointer-coarse:inset-0 pointer-coarse:pt-[env(safe-area-inset-top)] pointer-coarse:pb-[var(--safe-bottom,env(safe-area-inset-bottom))]"
         {...props}
       >
         <DialogTitle className="sr-only">{title}</DialogTitle>

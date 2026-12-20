@@ -35,11 +35,18 @@ function stop(extra: RunFields = {}) {
 // The hooks file: one command for each event Mako answers, before writing calls and every MCP tool only.
 {
   const { mako } = agyHooks()
-  const Grouped = z.array(z.object({ matcher: z.string(), hooks: z.array(z.object({ type: z.literal("command"), command: z.string(), timeout: z.literal(10) })) }))
-  const Flat = z.array(z.object({ type: z.literal("command"), command: z.string(), timeout: z.literal(10) }))
-  const hooks = z.object({ PreToolUse: Grouped, PostToolUse: Grouped, PostInvocation: Flat, Stop: Flat }).strict().parse(mako)
-  const commands = new Set([...hooks.PreToolUse, ...hooks.PostToolUse].flatMap((group) => group.hooks.map((hook) => hook.command)).concat([...hooks.PostInvocation, ...hooks.Stop].map((hook) => hook.command)))
+  const handler = <T extends number>(timeout: T) => z.object({ type: z.literal("command"), command: z.string(), timeout: z.literal(timeout) })
+  const Grouped = <T extends number>(timeout: T) => z.array(z.object({ matcher: z.string(), hooks: z.array(handler(timeout)) }))
+  const Flat = z.array(handler(10))
+  const hooks = z.object({ PreToolUse: Grouped(202), PostToolUse: Grouped(10), PostInvocation: Flat, Stop: Flat }).strict().parse(mako)
+  const commands = new Set(hooks.PostToolUse.flatMap((group) => group.hooks.map((hook) => hook.command)).concat([...hooks.PostInvocation, ...hooks.Stop].map((hook) => hook.command)))
   assert.equal(commands.size, 1, "one command answers every event, which names itself in what it sends")
+  // Before a call, the same post may be held while a build waits for room, and says how long.
+  const before = hooks.PreToolUse[0]!.hooks[0]!.command
+  assert.match(before, /curl -sf -m 200 .*\?wait=180000"; else/)
+  assert.equal(before.replace("-m 200", "-m 8").replace("?wait=180000", ""), [...commands][0])
+  const windows = z.object({ PreToolUse: Grouped(202), PostToolUse: Grouped(10) }).loose().parse(agyHooks(true).mako)
+  assert.equal(windows.PreToolUse[0]!.hooks[0]!.command, `${windows.PostToolUse[0]!.hooks[0]!.command} build`, "on Windows, the batch run as `build`")
   assert.equal(hooks.PreToolUse[0]!.matcher, AGY_WRITE_MATCHER)
   assert.equal(hooks.PostToolUse[0]!.matcher, "run_command|mcp_.*", "a note after a call is for the shell and MCP tools only")
   // agy anchors a matcher; it runs the hook for what may write and never for a read, which would pay for its process.

@@ -1,0 +1,1013 @@
+/*
+ * Chat style: Console (`Prefs.chatStyle`, docs/transcript.md "Chat style").
+ *
+ * The same transcript the desk always draws, read as a terminal log. Nothing here adds or removes a row: every rule
+ * restyles the DOM the transcript already draws, keyed off the column's and the composer's `data-chat-style` and the
+ * transcript's own data attributes, so virtualization, measured rows, the prose and highlight workers and the answer
+ * that never loses a paragraph work as they do in Mako's own look.
+ *
+ * The language:
+ * - one face, the code font, at one size on a cell grid: a line is `--cn-lh`, a cell `1ch`;
+ * - a three-cell gutter left of the column holds what a line is: ❯ the person, ● a call (grey, red when it failed,
+ *   a turning star while it runs), ✻ a thought or a stretch of work, ◆ a Fin's report, ▤ a plan, ▸ a fold;
+ * - a call's words run on a dotted leader to its facts at the right edge;
+ * - what a call returned hangs under it on a tree (├─ each line, └─ the last); a command is a ```sh fence;
+ * - Markdown reads as Markdown: `## ` headings, `- ` lists, fenced code, [x] to-dos;
+ * - colour is the only hierarchy: the person's words and the answer in the text colour, work a step down, its facts a
+ *   step further; hue only where it means something (a failure, a diff);
+ * - the pane's whole width, up to a measure only a wide screen reaches, and the composer as one prompt line in a
+ *   hairline box, its controls a flat strip under it.
+ *
+ * The accent stays punctuation (docs/design-rules.md): ❯ is the text's colour, the sea only the caret and the send.
+ *
+ * Specificity: each rule starts at an element carrying `data-chat-style`, so it outranks the utility classes it
+ * replaces without !important, and nothing here matches outside a Console column or composer.
+ */
+
+[data-chat-style="console"] {
+  --cn-fs: var(--text-row);
+  /* A line is 1.3 of the face: a log's density, and still a gap between descenders and the next line's caps. */
+  --cn-lh: 17px;
+  --cn-gut: 3ch;
+  --cn-gap: 10px;
+  /* The column: the whole pane on a laptop, a bounded line on a wide screen. Its 24px sides are inside it. */
+  --cn-column: calc(160ch + 48px);
+  --cn-ink: var(--foreground);
+  --cn-ink-2: var(--muted-foreground);
+  --cn-ink-3: var(--faint);
+  --cn-lead: repeating-linear-gradient(90deg, var(--hairline) 0 1px, transparent 1px 5px);
+}
+
+/* ---------- the column: the gutter is inside it, left of the text */
+
+[data-transcript-column][data-chat-style="console"] {
+  max-width: var(--cn-column);
+  font-family: var(--font-mono);
+  font-size: var(--cn-fs);
+  line-height: var(--cn-lh);
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  font-variant-ligatures: none;
+  color: var(--cn-ink);
+}
+
+/*
+ * Each turn holds its own gutter: a turn skips painting what lies outside its box while it's off screen
+ * (`.contain-turn`), so a gutter outside the turn would be clipped away.
+ */
+[data-chat-style="console"] :is([data-exchange], [data-earlier]) {
+  padding-left: var(--cn-gut);
+}
+
+/* A fold's body and a running list clip what overflows them: they reach over the gutter, so the glyphs inside show. */
+[data-chat-style="console"] :is([data-collapse] > div, [data-live-list]) {
+  margin-left: calc(0px - var(--cn-gut));
+  padding-left: var(--cn-gut);
+}
+
+/* One size: every type size the transcript names is the grid's. */
+[data-chat-style="console"] :is(.text-ui, .text-label, .text-row, .text-title, .text-prose, .mako-prose, .prompt-prose) {
+  font-size: var(--cn-fs);
+  line-height: var(--cn-lh);
+  letter-spacing: 0;
+}
+[data-chat-style="console"] :is(.font-sans) {
+  font-family: var(--font-mono);
+}
+
+/* Every row is a line of the grid. */
+[data-chat-style="console"] :is(.h-7, .min-h-7, .min-h-6) {
+  height: auto;
+  min-height: var(--cn-lh);
+}
+[data-chat-style="console"] .size-7 {
+  width: 2ch;
+  height: var(--cn-lh);
+}
+
+/* What a glyph in the gutter hangs from. */
+[data-chat-style="console"] :is([data-prompt], [data-fold-line], [data-work-summary], [data-transcript-tool], [data-thinking], [data-fin-report], [data-report-line], [data-byline], [data-live-step] > div, [data-live-thought], [data-proposed-plan]) {
+  position: relative;
+}
+
+/* ---------- the person: ❯ in the gutter, a faint strip between hairlines, no bubble and no face */
+
+[data-chat-style="console"] [data-prompt] {
+  align-items: stretch;
+}
+[data-chat-style="console"] [data-prompt] > :first-child {
+  justify-content: flex-start;
+  gap: 0;
+}
+[data-chat-style="console"] [data-prompt] [data-message-avatar] {
+  display: none;
+}
+[data-chat-style="console"] [data-prompt-bubble] {
+  max-width: none;
+  width: calc(100% + 12px);
+  margin-left: -12px;
+  /* Its time and actions sit at the strip's right end, on its first line: no line of their own. */
+  padding: 4px 22ch 4px 12px;
+  background: linear-gradient(90deg, var(--fill-hover), transparent 72%);
+  box-shadow:
+    inset 0 1px 0 var(--hairline),
+    inset 0 -1px 0 var(--hairline);
+}
+[data-chat-style="console"] [data-prompt-bubble]::before {
+  content: "❯";
+  position: absolute;
+  left: calc(0px - var(--cn-gut));
+  top: 4px;
+  width: 2ch;
+  text-align: center;
+  color: var(--cn-ink-2);
+  user-select: none;
+}
+[data-chat-style="console"] [data-prompt-bubble] .prompt-prose {
+  color: var(--cn-ink);
+  font-weight: var(--font-weight-medium);
+}
+[data-chat-style="console"] [data-prompt-meta] {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  margin: 0;
+  padding: 0;
+  min-height: var(--cn-lh);
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] [data-prompt-meta] .tabular {
+  padding: 0;
+}
+
+/* ---------- who answers: one dim line, no face */
+
+[data-chat-style="console"] [data-byline] {
+  min-height: var(--cn-lh);
+  color: var(--cn-ink-3);
+}
+/* Settled, who answered is the footer's model; only a running turn keeps the line, for its clock. */
+[data-chat-style="console"] [data-byline=""] {
+  display: none;
+}
+[data-chat-style="console"] [data-byline] [data-message-avatar] {
+  display: none;
+}
+/*
+ * A running turn's line is its status line: under what's being written, by the cursor, a turning star in the gutter
+ * and how long it has worked, as a terminal agent's is. The composer's bar already names who; the line says only time.
+ */
+[data-chat-style="console"] [data-byline="working"] {
+  order: 1;
+}
+[data-chat-style="console"] [data-byline="working"] > span:not([data-turn-clock]),
+[data-chat-style="console"] [data-byline="working"] [data-turn-clock] > [aria-hidden] {
+  display: none;
+}
+[data-chat-style="console"] [data-byline="working"]::before {
+  content: "✻";
+  position: absolute;
+  left: calc(0px - var(--cn-gut));
+  top: 0;
+  width: 2ch;
+  text-align: center;
+  color: var(--cn-ink-2);
+  animation: cn-spin 1.6s linear infinite;
+}
+
+/* The answer's rows sit a half line apart, not a paragraph. */
+[data-chat-style="console"] [data-exchange] > .gap-4,
+[data-chat-style="console"] [data-run-turn] > .gap-4 {
+  gap: var(--cn-gap);
+}
+[data-chat-style="console"] [data-exchange] > .mt-4 {
+  margin-top: var(--cn-gap);
+}
+
+/* ---------- glyphs in the gutter: the lead slot leaves its row for the gutter and draws a character */
+
+[data-chat-style="console"] :is([data-transcript-tool], [data-work-summary], [data-thinking], [data-live-step]) [data-lead] {
+  position: absolute;
+  left: calc(0px - var(--cn-gut));
+  top: 0;
+  width: 2ch;
+  height: var(--cn-lh);
+  text-align: center;
+}
+[data-chat-style="console"] :is([data-transcript-tool], [data-work-summary], [data-thinking], [data-live-step]) [data-lead] > * {
+  display: none;
+}
+[data-chat-style="console"] :is([data-transcript-tool], [data-work-summary], [data-thinking], [data-live-step]) [data-lead]::before {
+  line-height: var(--cn-lh);
+  color: var(--cn-ink-3);
+  user-select: none;
+}
+
+/* A stretch of work folded behind one line: ✻, then whether it's open, then what it was. */
+[data-chat-style="console"] [data-fold-line] {
+  margin: 0;
+  padding: 0;
+  gap: 1ch;
+  min-height: var(--cn-lh);
+  height: auto;
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-fold-line]:is(:hover, :focus-visible) {
+  background: none;
+  color: var(--cn-ink);
+}
+[data-chat-style="console"] [data-fold-line] > svg {
+  display: none;
+}
+[data-chat-style="console"] [data-fold-line]::before {
+  content: "✻";
+  position: absolute;
+  left: calc(0px - var(--cn-gut));
+  top: 0;
+  width: 2ch;
+  text-align: center;
+  color: var(--cn-ink-3);
+  user-select: none;
+}
+[data-chat-style="console"] [data-fold-line] [data-fold-title]::before {
+  content: "▸ ";
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] [data-fold-line][aria-expanded="true"] [data-fold-title]::before {
+  content: "▾ ";
+}
+[data-chat-style="console"] [data-fold-line] [data-fold-title] {
+  max-width: none;
+}
+[data-chat-style="console"] [data-fold-line] [data-fold-detail]::before {
+  content: "· ";
+}
+/* Its steps stand on the column, their glyphs in the same gutter: one log, nothing ties them but the head. */
+[data-chat-style="console"] [data-turn-fold-body] {
+  margin: 2px 0 0;
+  padding: 0;
+  border: 0;
+  gap: var(--cn-gap);
+}
+
+/* A run of calls inside it, summed up on one line: ▸ in the gutter, its time at the end of a leader. */
+[data-chat-style="console"] [data-work-summary] {
+  align-self: stretch;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  gap: 1ch;
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-work-summary]:hover {
+  background: none;
+  color: var(--cn-ink);
+}
+[data-chat-style="console"] [data-work-summary] [data-lead]::before {
+  content: "▸";
+}
+[data-chat-style="console"] [data-work-summary][aria-expanded="true"] [data-lead]::before {
+  content: "▾";
+}
+[data-chat-style="console"] [data-work-summary] > .tabular {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 1ch;
+  justify-content: flex-end;
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] [data-work-summary] > .tabular::before {
+  content: "";
+  flex: 1 1 auto;
+  min-width: 3ch;
+  height: 1px;
+  align-self: center;
+  background: var(--cn-lead);
+}
+
+/* ---------- a call: ● in the gutter, its colour how it stands; words · leader · facts */
+
+[data-chat-style="console"] [data-transcript-tool] > .group\/row {
+  margin: 0;
+}
+[data-chat-style="console"] [data-transcript-tool] > .group\/row:hover {
+  background: none;
+}
+[data-chat-style="console"] [data-transcript-tool] :is(button, [data-tool-plain]) {
+  gap: 1ch;
+  padding: 0;
+}
+[data-chat-style="console"] [data-transcript-tool] [data-lead]::before {
+  content: "●";
+}
+/* A call that ended well is the common case and says nothing: a quiet dot. Only a failure takes a hue. */
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="done"] [data-lead]::before {
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] [data-lead]::before {
+  color: var(--negative);
+}
+/* Opened, or under the pointer where it opens, the gutter says so. */
+[data-chat-style="console"] [data-transcript-tool] button[aria-expanded="true"] [data-lead]::before {
+  content: "▾";
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] button[aria-expanded="true"] [data-lead]::before {
+  color: var(--negative);
+}
+[data-chat-style="console"] [data-transcript-tool] button:hover [data-lead]::before {
+  color: var(--cn-ink);
+}
+[data-chat-style="console"] [data-transcript-tool] button:hover > .min-w-0 {
+  text-decoration: underline;
+  text-decoration-color: var(--hairline);
+  text-underline-offset: 3px;
+}
+/* The leader runs from the words to whatever the row's end says; with nothing there, there's no leader. */
+[data-chat-style="console"] [data-transcript-tool] :is(button, [data-tool-plain]) > .flex-1 {
+  min-width: 3ch;
+  height: 1px;
+  align-self: center;
+  background: var(--cn-lead);
+}
+[data-chat-style="console"] [data-transcript-tool] :is(button, [data-tool-plain]) > .flex-1:last-child {
+  background: none;
+}
+/* Its open-the-file button floats over the row's end on hover, so every row's facts end in the same column. */
+[data-chat-style="console"] [data-transcript-tool] > .group\/row {
+  position: relative;
+}
+[data-chat-style="console"] [data-transcript-tool] > .group\/row > :is(button, a):not(:first-child) {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: var(--cn-lh);
+  margin: 0;
+  padding: 0 0 0 1ch;
+  background: var(--surface);
+}
+[data-chat-style="console"] [data-tool-took] {
+  color: var(--cn-ink-3);
+}
+/*
+ * What it returned hangs under it on a tree: a rule down from the call that turns into the last line (└─), each line
+ * of an output its own row off that rule (├─). Drawn with hairlines, not box-drawing glyphs, so the rule runs
+ * unbroken across the grid's line gaps whatever the font.
+ */
+[data-chat-style="console"] [data-tool-body] {
+  position: relative;
+  margin: 0 0 4px;
+  padding: 0 0 0 3ch;
+  border: 0;
+}
+[data-chat-style="console"] [data-tool-body] > *,
+[data-chat-style="console"] [data-tool-body] :is(.space-y-2, .space-y-1\.5) {
+  margin-block: 0;
+}
+[data-chat-style="console"] [data-tool-body]::before,
+[data-chat-style="console"] [data-tool-body]::after {
+  content: "";
+  position: absolute;
+  left: 0.5ch;
+  background: var(--hairline);
+  pointer-events: none;
+}
+[data-chat-style="console"] [data-tool-body]::before {
+  top: 0;
+  bottom: calc(var(--cn-lh) / 2);
+  width: 1px;
+}
+[data-chat-style="console"] [data-tool-body]::after {
+  bottom: calc(var(--cn-lh) / 2);
+  width: 1.5ch;
+  height: 1px;
+}
+[data-chat-style="console"] [data-tool-body] pre {
+  background: none;
+  padding: 0;
+  font-size: var(--cn-fs);
+  line-height: var(--cn-lh);
+}
+/* An output's lines: each its own row off the rule, a long one wrapping under its own first character. */
+[data-chat-style="console"] [data-tool-body] pre:has(> [data-tree-row]) {
+  margin-left: -3ch;
+  padding-left: 3ch;
+}
+[data-chat-style="console"] [data-tree-row] {
+  display: block;
+  position: relative;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+[data-chat-style="console"] [data-tree-row]::before {
+  content: "";
+  position: absolute;
+  left: -2.5ch;
+  top: calc(var(--cn-lh) / 2);
+  width: 1.5ch;
+  height: 1px;
+  background: var(--hairline);
+}
+
+/*
+ * A call that failed opens into a red frame: what it printed in the text's own colour, readable, and its last line
+ * the verdict (✗ Failed · exit 1 · 7s). The row above keeps its words in the work's colour; the red is the dot's and
+ * the frame's. The tree that hangs a body off its call would only cross the frame, so a failed body has none.
+ */
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] > [data-tool-body] {
+  margin: 2px 0 6px 3ch;
+  padding: 4px 1ch;
+  outline: 1px solid color-mix(in oklab, var(--negative) 55%, transparent);
+  outline-offset: -1px;
+}
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] > [data-tool-body]::before,
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] > [data-tool-body]::after,
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] > [data-tool-body] [data-tree-row]::before {
+  content: none;
+}
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] > [data-tool-body] pre:has(> [data-tree-row]) {
+  margin-left: 0;
+  padding-left: 0;
+}
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] :is(button, [data-tool-plain]) > .text-negative:not(.text-label) {
+  color: var(--cn-ink);
+}
+/* Open, the frame's foot says it failed; the row's end would only say it twice. */
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] button[aria-expanded="true"] > .text-negative.text-label {
+  display: none;
+}
+[data-chat-style="console"] [data-tool-failed] {
+  color: var(--negative);
+}
+[data-chat-style="console"] [data-tool-failed-took] {
+  color: var(--cn-ink-3);
+}
+
+/* An input in words, when a call's own row doesn't say it: each argument's name, then its value, four lines at most. */
+[data-chat-style="console"] [data-tool-arg] {
+  display: flex;
+  gap: 1ch;
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-tool-arg] > dt {
+  flex: none;
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] [data-tool-arg] > dd {
+  min-width: 0;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+
+/* A command reads as a fence: ```sh, the command, a dotted rule, what it printed, ```. */
+[data-chat-style="console"] [data-run]::before,
+[data-chat-style="console"] [data-run]::after {
+  display: block;
+  color: var(--cn-ink-3);
+  user-select: none;
+}
+[data-chat-style="console"] [data-run]::before {
+  content: "```sh";
+}
+[data-chat-style="console"] [data-run]::after {
+  content: "```";
+}
+[data-chat-style="console"] [data-run] > * {
+  margin-block: 0;
+}
+[data-chat-style="console"] [data-run-command] {
+  gap: 1ch;
+  line-height: var(--cn-lh);
+  color: var(--cn-ink);
+}
+[data-chat-style="console"] [data-run-command]:not(:last-child) {
+  background: var(--cn-lead) left bottom / 100% 1px no-repeat;
+}
+[data-chat-style="console"] [data-run] pre:has(> [data-tree-row]) {
+  margin-left: 0;
+  padding-left: 0;
+}
+[data-chat-style="console"] [data-run] [data-tree-row]::before {
+  content: none;
+}
+
+/*
+ * A diff as an editor shows one: one column of line numbers (the old line's for a removed line, the new one's for the
+ * rest), a sign, and the code in its file's colours (`useDiffTokens`) on the text's grid. A line never wraps: the diff
+ * scrolls sideways inside itself, its rows' tints running the full scrolled width. What changed is a thin bar at the
+ * left edge and a faint tint, so the code's own colours still read.
+ */
+[data-chat-style="console"] [data-diff] {
+  overflow-x: auto;
+  line-height: var(--cn-lh);
+}
+[data-chat-style="console"] [data-diff-line] {
+  width: max-content;
+  min-width: 100%;
+  gap: 1ch;
+  padding: 0 1ch 0 0;
+  color: var(--cn-ink);
+}
+[data-chat-style="console"] [data-diff-line="context"] {
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-diff-line="add"] {
+  box-shadow: inset 2px 0 var(--added);
+}
+[data-chat-style="console"] [data-diff-line="remove"] {
+  box-shadow: inset 2px 0 var(--removed);
+}
+[data-chat-style="console"] [data-diff-line] > span:not([data-diff-text]) {
+  width: 4ch;
+  font-size: inherit;
+  line-height: inherit;
+}
+[data-chat-style="console"] [data-diff-line]:not([data-diff-line="remove"]) > span:nth-child(1),
+[data-chat-style="console"] [data-diff-line="remove"] > span:nth-child(2) {
+  display: none;
+}
+[data-chat-style="console"] [data-diff-line] > span:nth-child(3) {
+  width: 1ch;
+}
+[data-chat-style="console"] [data-diff-line="add"] > span:nth-child(3) {
+  color: var(--added);
+}
+[data-chat-style="console"] [data-diff-line="remove"] > span:nth-child(3) {
+  color: var(--removed);
+}
+[data-chat-style="console"] [data-diff-text] {
+  white-space: pre;
+}
+/* The row already names the file, and opens it. */
+[data-chat-style="console"] [data-diff-path] {
+  display: none;
+}
+
+/* ---------- a thought: ✻ in the gutter; opened, its words on the column a step down */
+
+[data-chat-style="console"] [data-thinking] > button {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  gap: 1ch;
+}
+[data-chat-style="console"] [data-thinking] > button:hover {
+  background: none;
+}
+[data-chat-style="console"] [data-thinking] [data-lead]::before {
+  content: "✻";
+}
+[data-chat-style="console"] [data-thinking-body] {
+  margin: 0;
+  padding: 0 0 4px;
+  border: 0;
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-thinking-body] .mako-prose {
+  color: var(--cn-ink-2);
+}
+
+/* The running turn's own row and the thought above its call: the same gutter. */
+[data-chat-style="console"] [data-live-step] > div {
+  gap: 1ch;
+}
+[data-chat-style="console"] [data-live-step][data-agent-activity="waiting"] > div > [data-lead]::before {
+  content: "◆";
+  color: var(--attention);
+}
+[data-chat-style="console"] [data-live-thought] {
+  width: 100%;
+  gap: 0;
+}
+[data-chat-style="console"] [data-live-thought]::before {
+  content: "✻";
+  position: absolute;
+  left: calc(0px - var(--cn-gut));
+  width: 2ch;
+  text-align: center;
+  color: var(--cn-ink-3);
+}
+
+/* ---------- a proposed plan: ▤ in the gutter, the plan in a hairline box */
+
+[data-chat-style="console"] [data-plan-lead] > svg,
+[data-chat-style="console"] [data-plan-lead] > button > svg:first-child {
+  display: none;
+}
+[data-chat-style="console"] [data-plan-lead]::before {
+  content: "▤";
+  position: absolute;
+  left: calc(0px - var(--cn-gut));
+  top: 0;
+  width: 2ch;
+  text-align: center;
+  line-height: var(--cn-lh);
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-plan-lead] {
+  min-height: var(--cn-lh);
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-plan-body] {
+  background: none;
+  outline: 1px solid var(--hairline);
+  outline-offset: -1px;
+}
+
+/* ---------- the answer: the one face, headings marked as Markdown writes them */
+
+[data-chat-style="console"] .mako-prose {
+  color: var(--cn-ink);
+}
+[data-chat-style="console"] .mako-prose > * {
+  margin-top: var(--cn-gap);
+}
+[data-chat-style="console"] .mako-prose > :first-child {
+  margin-top: 0;
+}
+[data-chat-style="console"] .mako-prose :is(h1, h2, h3, h4) {
+  font-size: var(--cn-fs);
+  line-height: var(--cn-lh);
+  letter-spacing: 0;
+  font-weight: var(--font-weight-semibold);
+  margin-top: var(--cn-lh);
+  color: var(--cn-ink);
+}
+[data-chat-style="console"] .mako-prose h1::before {
+  content: "# ";
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] .mako-prose h2::before {
+  content: "## ";
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] .mako-prose h3::before {
+  content: "### ";
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] .mako-prose h4::before {
+  content: "#### ";
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] .mako-prose :is(ul, ol) {
+  padding-inline-start: 2ch;
+}
+[data-chat-style="console"] .mako-prose ul {
+  list-style-type: "- ";
+}
+[data-chat-style="console"] .mako-prose li + li {
+  margin-top: 0;
+}
+[data-chat-style="console"] .mako-prose strong {
+  font-weight: var(--font-weight-semibold);
+}
+[data-chat-style="console"] .mako-prose a {
+  text-decoration-style: dotted;
+}
+[data-chat-style="console"] .mako-prose code {
+  font-size: inherit;
+  border: 0;
+  padding: 0 0.5ch;
+  background: var(--fill-hover);
+}
+[data-chat-style="console"] .mako-prose pre code {
+  background: none;
+  padding: 0;
+  font-size: var(--cn-fs);
+  line-height: var(--cn-lh);
+}
+/* A code block is its fence: ```ts, the code on the grid, ```. Its copy stays in the head, shown on hover. */
+[data-chat-style="console"] .mako-code {
+  border: 0;
+  overflow: visible;
+  background: none;
+}
+[data-chat-style="console"] .mako-code::after {
+  content: "```";
+  display: block;
+  color: var(--cn-ink-3);
+  user-select: none;
+}
+[data-chat-style="console"] .mako-code-head {
+  height: var(--cn-lh);
+  padding: 0;
+  border: 0;
+  background: none;
+}
+[data-chat-style="console"] .mako-code-head > span:first-child {
+  letter-spacing: 0;
+}
+[data-chat-style="console"] .mako-code-head > span:first-child::before {
+  content: "```";
+}
+[data-chat-style="console"] .mako-prose pre {
+  padding: 0;
+}
+/*
+ * A table is columns of text, as a terminal prints one: as wide as its cells, the header over a rule, a hairline under
+ * each row, no box and no fill. Expanding it is still a click away, at its corner while it's under the pointer.
+ */
+[data-chat-style="console"] .mako-table {
+  position: relative;
+}
+[data-chat-style="console"] .mako-prose table {
+  width: auto;
+  font-size: var(--cn-fs);
+  line-height: var(--cn-lh);
+}
+[data-chat-style="console"] .mako-prose :is(th, td) {
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  padding: 2px 3ch 2px 0;
+}
+[data-chat-style="console"] .mako-prose th {
+  background: none;
+  font-weight: var(--font-weight-semibold);
+  border-bottom-color: var(--cn-ink-3);
+}
+[data-chat-style="console"] .mako-table > button {
+  position: absolute;
+  top: 0;
+  right: 0;
+  margin: 0;
+}
+[data-chat-style="console"] .mako-table:not(:hover, :focus-within) > button {
+  opacity: 0;
+}
+[data-chat-style="console"] .mako-prose :is(button, [role="button"]) svg {
+  display: none;
+}
+
+/* A to-do list as Markdown writes one: [x] done, [~] under way, [ ] still to do. */
+[data-chat-style="console"] [data-plan-summary] {
+  padding: 0;
+  background: none;
+}
+[data-chat-style="console"] [data-plan-summary] svg {
+  display: none;
+}
+[data-chat-style="console"] [data-plan-summary] > :first-child {
+  margin: 0;
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-plan-summary] ol > * {
+  margin-block: 0;
+  gap: 1ch;
+}
+[data-chat-style="console"] [data-plan-entry]::before {
+  flex: none;
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] [data-plan-entry="done"]::before {
+  content: "[x]";
+}
+[data-chat-style="console"] [data-plan-entry="active"]::before {
+  content: "[~]";
+  color: var(--cn-ink);
+}
+[data-chat-style="console"] [data-plan-entry="open"]::before {
+  content: "[ ]";
+}
+[data-chat-style="console"] [data-plan-entry="done"] {
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] .mako-prose blockquote {
+  border-inline-start: 1px solid var(--hairline);
+  padding-inline-start: 2ch;
+}
+
+/* ---------- a Fin's report: ◆ in the gutter in its state's tone, its words on the column */
+
+[data-chat-style="console"] [data-fin-report] {
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 0;
+}
+[data-chat-style="console"] [data-fin-report] [data-message-avatar],
+[data-chat-style="console"] [data-fin-report] > :not(div) {
+  display: none;
+}
+[data-chat-style="console"] [data-fin-report] > div {
+  max-width: none;
+  flex: 1 1 auto;
+  padding: 0;
+  background: none;
+}
+[data-chat-style="console"] [data-fin-report]::before {
+  content: "◆";
+  position: absolute;
+  left: calc(0px - var(--cn-gut));
+  top: 0;
+  width: 2ch;
+  text-align: center;
+  line-height: var(--cn-lh);
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-fin-report="failed"]::before,
+[data-chat-style="console"] [data-fin-report="blocked"]::before {
+  color: var(--negative);
+}
+[data-chat-style="console"] [data-fin-report="needs-input"]::before {
+  color: var(--attention);
+}
+[data-chat-style="console"] [data-report-line] {
+  gap: 0;
+  padding: 0;
+}
+[data-chat-style="console"] [data-report-line] > :first-child {
+  display: none;
+}
+/* What it said stays on its line, cut with "…"; a click opens it in place, wrapping under its own first word. */
+[data-chat-style="console"] [data-report-line] > .flex-wrap {
+  flex-wrap: nowrap;
+  column-gap: 1ch;
+}
+[data-chat-style="console"] [data-report-line-words] {
+  flex-basis: 0;
+}
+[data-chat-style="console"] [data-report-line]::before {
+  content: "◆";
+  position: absolute;
+  left: calc(0px - var(--cn-gut));
+  top: 0;
+  width: 2ch;
+  text-align: center;
+  line-height: var(--cn-lh);
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-report-line="needs-input"]::before {
+  color: var(--attention);
+}
+[data-chat-style="console"] :is([data-report-line="failed"], [data-report-line="blocked"])::before {
+  color: var(--negative);
+}
+
+/* ---------- the turn's end: its time, model and actions on one dim line */
+
+[data-chat-style="console"] [data-turn-footer] {
+  margin-top: 0;
+  min-height: var(--cn-lh);
+  gap: 2ch;
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] [data-turn-footer] svg {
+  display: none;
+}
+[data-chat-style="console"] [data-turn-footer] button {
+  padding: 0;
+}
+/* Its actions hang there while the turn is under the pointer or holds focus; the line keeps its height either way. */
+[data-chat-style="console"] :is([data-exchange], [data-earlier]):not(:hover, :focus-within) [data-turn-footer] button {
+  opacity: 0;
+}
+
+/*
+ * What's running now turns in the gutter: a star that opens and closes (· ✢ ✳ ✶ ✻ ✽), slow and in the work's
+ * colour, never a pulse of the whole row. A call that is running, a thought still coming, the turn's own working row.
+ * Only the glyph changes; the row's box and the text beside it stay still.
+ */
+[data-chat-style="console"] :is([data-transcript-tool][data-tool-state="running"], [data-thinking="live"]) [data-lead]::before,
+[data-chat-style="console"] [data-live-step]:not([data-agent-activity="waiting"]) > div > [data-lead]::before {
+  content: "✻";
+  color: var(--cn-ink-2);
+  animation: cn-spin 1.6s linear infinite;
+}
+@keyframes cn-spin {
+  0%,
+  100% {
+    content: "·";
+  }
+  17% {
+    content: "✢";
+  }
+  33% {
+    content: "✳";
+  }
+  50% {
+    content: "✶";
+  }
+  67% {
+    content: "✻";
+  }
+  83% {
+    content: "✽";
+  }
+}
+/* Asked for less motion, it stands still: a running call is a plain dot, a thought its star. */
+@media (prefers-reduced-motion: reduce) {
+  [data-chat-style="console"] :is([data-transcript-tool][data-tool-state="running"], [data-thinking="live"]) [data-lead]::before,
+  [data-chat-style="console"] [data-live-step]:not([data-agent-activity="waiting"]) > div > [data-lead]::before,
+  [data-chat-style="console"] [data-byline="working"]::before {
+    animation: none;
+  }
+  [data-chat-style="console"] [data-transcript-tool][data-tool-state="running"] [data-lead]::before {
+    content: "●";
+  }
+}
+
+/* ---------- the composer: one prompt line in a hairline box, its controls a flat strip under it */
+
+/* It lines up with the column: its ❯ in the transcript's gutter, its words where the transcript's start. */
+[data-composer][data-chat-style="console"] {
+  /* Two lines, the prompt and its status bar, at a steady height of their own: the rest height is Reader's three. */
+  min-height: 0;
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+}
+[data-composer][data-chat-style="console"] .max-w-content {
+  max-width: var(--cn-column);
+}
+[data-composer][data-chat-style="console"] .composer-box {
+  margin-inline: calc(24px - 1ch) 24px;
+  background: none;
+  box-shadow: none;
+}
+/* The draft: the one framed thing, a line of the grid with ❯ where the person's lines have it. */
+[data-composer][data-chat-style="console"] .composer-box > :has(> .composer-input) {
+  background: var(--surface);
+  outline: 1px solid var(--hairline);
+  outline-offset: -1px;
+}
+[data-composer][data-chat-style="console"] .composer-box > :has(> .composer-input:focus) {
+  outline-color: var(--muted-foreground);
+}
+[data-composer][data-chat-style="console"] .composer-box > :has(> .composer-input)::before {
+  content: "❯";
+  position: absolute;
+  left: 1ch;
+  top: 8px;
+  font-size: var(--cn-fs);
+  line-height: var(--cn-lh);
+  color: var(--cn-ink-3);
+  pointer-events: none;
+}
+[data-composer][data-chat-style="console"] .composer-box > :has(> .composer-input:focus)::before {
+  color: var(--cn-ink);
+}
+[data-composer][data-chat-style="console"] .composer-input {
+  min-height: calc(var(--cn-lh) + 16px);
+  padding: 8px 2ch 8px 4ch;
+  font-family: var(--font-mono);
+  font-size: var(--cn-fs);
+  line-height: var(--cn-lh);
+  letter-spacing: 0;
+}
+/* What's drawn behind the draft (its chips) sits on the same grid as the words over it, as far below as in Reader. */
+[data-composer][data-chat-style="console"] [data-reference-overlay] {
+  padding: 10px 2ch 8px 4ch;
+  font-family: var(--font-mono);
+  font-size: var(--cn-fs);
+  line-height: var(--cn-lh);
+  letter-spacing: 0;
+}
+
+/* The controls and where the work runs: one flat strip each, a size down, no fills, the send a cell-sized square. */
+[data-composer][data-chat-style="console"] .composer-controls {
+  min-height: 28px;
+  padding: 4px 0 0;
+  gap: 1ch;
+}
+[data-composer][data-chat-style="console"] :is(.composer-controls, [data-composer-status]) :is(.text-ui, .text-label, .text-row) {
+  font-size: var(--text-label);
+  letter-spacing: 0;
+}
+/* One status bar, as a terminal agent's is: the model, then where the work runs (access, folder, branch) after a dot,
+   the send at its end. The model takes the room it needs and the place the rest. */
+[data-composer][data-chat-style="console"] .composer-controls {
+  margin-bottom: 4px;
+}
+[data-composer][data-chat-style="console"] .composer-routing {
+  flex: 0 1 auto;
+}
+[data-composer][data-chat-style="console"] .composer-controls > [data-composer-status] {
+  flex: 1 1 0;
+  min-width: 0;
+  height: auto;
+  margin: 0;
+  padding-left: 0;
+  gap: 1ch;
+}
+[data-composer][data-chat-style="console"] .composer-controls > [data-composer-status]::before {
+  content: "·";
+  color: var(--cn-ink-3);
+}
+[data-composer][data-chat-style="console"] :is(.composer-controls, [data-composer-status]) :is(button, [role="button"]) {
+  font-family: var(--font-mono);
+}
+/* The box itself has no fill to lift: the draft's frame is what says it has focus. */
+[data-composer][data-chat-style="console"] .composer-box::after {
+  content: none;
+}
+[data-composer][data-chat-style="console"] .composer-send {
+  width: 24px;
+  height: 24px;
+}
+[data-composer][data-chat-style="console"] .composer-send[data-composer-resume] {
+  width: auto;
+  padding-inline: 1ch;
+}

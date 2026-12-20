@@ -138,3 +138,38 @@ export function typing(): boolean {
   const focused = document.activeElement
   return focused instanceof HTMLTextAreaElement || (focused instanceof HTMLInputElement && !["button", "checkbox", "radio", "range", "submit"].includes(focused.type)) || (focused instanceof HTMLElement && focused.isContentEditable)
 }
+
+/** How long a held keyboard waits for the field it was raised for before it lets go. */
+const HOLD_KEYBOARD_MS = 3_000
+
+/**
+ * Raises the on-screen keyboard inside the tap that asked for a field which isn't drawn yet (Search, whose code loads on
+ * its first press). iOS shows the keyboard only for a focus made during a tap; one made later, as a field mounts,
+ * leaves it down and the person reaching up to tap the field. A stand-in field takes focus now, and when the real one
+ * takes it iOS keeps the keyboard up for it. The stand-in goes once focus moves on, or after `HOLD_KEYBOARD_MS` with
+ * the keyboard if nothing came. Only under a finger: a laptop has no keyboard to raise.
+ */
+export function holdKeyboard(): void {
+  if (!matchMedia("(pointer: coarse)").matches) return
+  const holder = document.createElement("input")
+  holder.setAttribute("aria-hidden", "true")
+  holder.tabIndex = -1
+  holder.dataset.keyboardHolder = ""
+  // 16px, so iOS doesn't zoom to it; at the top, so it doesn't pan the page; invisible, and never under a finger.
+  holder.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px;pointer-events:none;border:0;padding:0"
+  document.body.append(holder)
+  const done = () => {
+    clearTimeout(timer)
+    document.removeEventListener("focusin", moved)
+    holder.remove()
+  }
+  const moved = (event: FocusEvent) => {
+    if (event.target !== holder) done()
+  }
+  const timer = setTimeout(() => {
+    if (document.activeElement === holder) holder.blur()
+    done()
+  }, HOLD_KEYBOARD_MS)
+  document.addEventListener("focusin", moved)
+  holder.focus({ preventScroll: true })
+}

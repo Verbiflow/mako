@@ -1,4 +1,4 @@
-import { createElement, useState, type ComponentType } from "react"
+import { createElement, useContext, useEffect, useState, type ComponentType } from "react"
 import { editLines, fileLines, type DiffLine } from "@/lib/tool-diff"
 import { useVisible } from "@/components/transcript/use-visible"
 import { Prose } from "@/components/transcript/markdown"
@@ -58,6 +58,9 @@ import { Shimmer } from "@/components/ui/shimmer"
 import { usePrefs } from "@/state/prefs"
 import { useBackgroundLinks } from "@/lib/background-links"
 import { backgroundWorkCode } from "@/desk/pieces"
+import { codeHighlights, type CodeLines } from "@/lib/highlight-client"
+import { fileLanguage } from "@/lib/file-kinds"
+import { ChatStyleContext } from "@/components/transcript/chat-style"
 
 /** Icon by kind, so the transcript is scannable without reading labels. */
 const ICONS = {
@@ -130,6 +133,23 @@ export function ToolGlyph({
   return createElement(override ?? (mako ? MAKO_ICONS[mako] : ICONS[kind]), { className })
 }
 
+/** Glyphs a strip shows before an ellipsis says there are more; a count would read as lines changed beside "+3 −1". */
+const STRIP_GLYPHS = 7
+
+/**
+ * A glyph for each kind in `kinds`, in the order they first came, each glyph once (a grep and a glob are both a
+ * search), and past `STRIP_GLYPHS` an ellipsis: Console's picture of a stretch of work.
+ */
+export function ToolKindStrip({ kinds }: { kinds: readonly ToolKind[] }) {
+  const icons = [...new Set(kinds.map((kind) => ICONS[kind]))]
+  return (
+    <span data-tool-kind-strip className="flex items-center gap-1">
+      {icons.slice(0, STRIP_GLYPHS).map((icon, index) => createElement(icon, { key: icon.displayName ?? index, className: "size-3" }))}
+      {icons.length > STRIP_GLYPHS ? <span>…</span> : null}
+    </span>
+  )
+}
+
 /* ------------------------------------------------------------------ */
 /* diff rendering                                                      */
 /* ------------------------------------------------------------------ */
@@ -143,10 +163,35 @@ export function ToolGlyph({
 const FIRST_LINES = 400
 const PART_LINES = 200
 
-function DiffLines({ lines }: { lines: readonly DiffLine[] }) {
+/** Past this many characters a diff stays plain: a whole generated file isn't worth a worker's grammar run. */
+const MAX_HIGHLIGHT = 100_000
+
+/**
+ * A diff's lines in its file's colours, in Console: every line, old and new, tokenized as one source in the highlight
+ * worker, so a line reads in its language as it does in an editor. Undefined until the tokens land, and for a file
+ * whose language isn't known; the plain lines stand meanwhile.
+ */
+function useDiffTokens(lines: readonly DiffLine[], language: string | undefined): CodeLines | undefined {
+  const source = language ? lines.map((line) => line.text).join("\n") : ""
+  const kept = language ? codeHighlights.get(source, language) : undefined
+  const [result, setResult] = useState<{ source: string; lines: CodeLines }>()
+  useEffect(() => {
+    if (!language || kept || source.length > MAX_HIGHLIGHT) return
+    let canceled = false
+    void codeHighlights.want(source, language).then(
+      (tokens) => { if (!canceled && tokens) setResult({ source, lines: tokens }) },
+      () => { /* The plain lines stay readable when a grammar can't load. */ }
+    )
+    return () => { canceled = true }
+  }, [source, language, kept])
+  return kept ?? (result?.source === source ? result.lines : undefined)
+}
+
+function DiffLines({ lines, tokens, from = 0 }: { lines: readonly DiffLine[]; tokens?: CodeLines; from?: number }) {
   return lines.map((line, index) => (
     <div
       key={index}
+      data-diff-line={line.kind}
       className={cn(
         "flex gap-2 px-2",
         line.kind === "add" && "bg-added/10 text-added",
@@ -159,31 +204,36 @@ function DiffLines({ lines }: { lines: readonly DiffLine[] }) {
       <span className="w-2 shrink-0 opacity-60 select-none">
         {line.kind === "add" ? "+" : line.kind === "remove" ? "−" : " "}
       </span>
-      <span className="whitespace-pre">{line.text || " "}</span>
+      <span data-diff-text className="whitespace-pre">
+        {tokens?.[from + index]?.map((token, part) => <span key={part} style={{ color: token.color }}>{token.content}</span>) ?? (line.text || " ")}
+      </span>
     </div>
   ))
 }
 
 /** A part of the lines past the first: room for them, at the height the first lines measured (a line never wraps), until it nears the viewport. */
-function RestOfLines({ lines, lineHeight }: { lines: readonly DiffLine[]; lineHeight: number }) {
+function RestOfLines({ lines, lineHeight, tokens, from }: { lines: readonly DiffLine[]; lineHeight: number; tokens?: CodeLines; from: number }) {
   const { ref, visible } = useVisible()
   return (
     <div ref={ref} style={visible ? undefined : { height: lines.length * lineHeight }}>
-      {visible ? <DiffLines lines={lines} /> : null}
+      {visible ? <DiffLines lines={lines} tokens={tokens} from={from} /> : null}
     </div>
   )
 }
 
-function DiffBlock({ lines }: { lines: DiffLine[] }) {
+/** A diff's lines; `path` names its file, whose language colours it in Console. */
+function DiffBlock({ lines, path }: { lines: DiffLine[]; path?: string }) {
+  const consoleLook = useContext(ChatStyleContext) === "console"
+  const tokens = useDiffTokens(lines, consoleLook && path ? diffLanguage(path) : undefined)
   /** Once all are asked for: how tall a drawn line is, which the parts not yet drawn stand at. */
   const [lineHeight, showAll] = useState<number | null>(null)
   const rest = lines.length - FIRST_LINES
   const parts: DiffLine[][] = []
   if (lineHeight !== null) for (let from = FIRST_LINES; from < lines.length; from += PART_LINES) parts.push(lines.slice(from, from + PART_LINES))
   return (
-    <div className="overflow-x-auto font-mono text-label leading-[1.6]">
-      <DiffLines lines={rest > 0 ? lines.slice(0, FIRST_LINES) : lines} />
-      {lineHeight !== null ? parts.map((part, index) => <RestOfLines key={index} lines={part} lineHeight={lineHeight} />) : null}
+    <div data-diff className="overflow-x-auto font-mono text-label leading-[1.6]">
+      <DiffLines lines={rest > 0 ? lines.slice(0, FIRST_LINES) : lines} tokens={tokens} />
+      {lineHeight !== null ? parts.map((part, index) => <RestOfLines key={index} lines={part} lineHeight={lineHeight} tokens={tokens} from={FIRST_LINES + index * PART_LINES} />) : null}
       {rest > 0 && lineHeight === null ? (
         <button
           type="button"
@@ -346,8 +396,8 @@ function ForegroundCommand({ call }: { call: ToolCall }) {
   // A command's output is what Compact tool calls (Settings › General) is for: the most common call there is.
   const dense = usePrefs((prefs) => prefs.denseTools)
   return (
-    <div className="space-y-1.5">
-      <div className="flex gap-2 font-mono text-label leading-[1.6] text-foreground/90">
+    <div data-run className="space-y-1.5">
+      <div data-run-command className="flex gap-2 font-mono text-label leading-[1.6] text-foreground/90">
         <span className="shrink-0 text-muted-foreground select-none">$</span>
         <span className="whitespace-pre-wrap">{command}</span>
       </div>
@@ -363,8 +413,15 @@ function ForegroundCommand({ call }: { call: ToolCall }) {
   )
 }
 
-export function EditPreview({before, after}: {before: string; after: string}) {
-  return <DiffBlock lines={editLines(before, after)} />
+export function EditPreview({ before, after, path }: { before: string; after: string; path?: string }) {
+  return <DiffBlock lines={editLines(before, after)} path={path} />
+}
+
+/** The grammar a file's diff is read in: the file table's language, else its extension, which the worker may know. */
+function diffLanguage(path: string): string | undefined {
+  const name = fileName(path)
+  const dot = name.lastIndexOf(".")
+  return fileLanguage(path) ?? (dot > 0 ? name.slice(dot + 1).toLowerCase() : undefined)
 }
 
 /**
