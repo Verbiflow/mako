@@ -548,6 +548,36 @@
   font-size: var(--cn-fs);
   line-height: var(--cn-lh);
 }
+/* A code block is its fence: ```ts, the code on the grid, ```. Its copy stays in the head, shown on hover. */
+[data-chat-style="console"] .mako-code {
+  border: 0;
+  overflow: visible;
+  background: none;
+}
+[data-chat-style="console"] .mako-code::after {
+  content: "```";
+  display: block;
+  color: var(--cn-ink-3);
+  user-select: none;
+}
+[data-chat-style="console"] .mako-code-head {
+  height: var(--cn-lh);
+  padding: 0;
+  border: 0;
+  background: none;
+}
+[data-chat-style="console"] .mako-code-head > span:first-child {
+  letter-spacing: 0;
+}
+[data-chat-style="console"] .mako-code-head > span:first-child::before {
+  content: "```";
+}
+[data-chat-style="console"] .mako-prose pre {
+  padding: 0;
+}
+[data-chat-style="console"] .mako-prose :is(button, [role="button"]) svg {
+  display: none;
+}
 [data-chat-style="console"] .mako-prose blockquote {
   border-inline-start: 1px solid var(--hairline);
   padding-inline-start: 2ch;
