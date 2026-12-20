@@ -33,6 +33,8 @@ import type { RecordsLink } from "@mako/sessions/record-sync"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import type { DesktopHistory } from "./usage/index.js"
 import type { declareConversationMethods } from "./conversations/index.js"
+import type { CloudSignInInstall } from "./contracts/cloud-sign-ins.js"
+import type { CarriedFile } from "./contracts/machine-agent.js"
 
 export type WebHost = Awaited<ReturnType<typeof startWebHost>>
 
@@ -81,6 +83,10 @@ export interface CoreShell {
 
 /** Parts of the core built further down `openCore`; reached before then only through `?.`, by a caller that came early. */
 export interface LateParts {
+  /** On a cloud machine: the account's sign-ins as last installed here; undefined until the agent gave a set. */
+  machineSignIns?: readonly CloudSignInInstall[]
+  /** On a cloud machine: what the account's store gave its checkout, which meets a recipe's named secrets there. */
+  machineCarried?: readonly CarriedFile[]
   /** Another device's read of this one's Thread histories, once this host publishes its Sessions. */
   peerHistory?: NonNullable<Parameters<typeof declareConversationMethods>[1]["peerHistory"]>
   /** Thread histories kept on the person's desktops, read from here (`DesktopHistory`). */
