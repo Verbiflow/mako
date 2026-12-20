@@ -278,7 +278,7 @@ const GB = 1024 ** 3
   // A refused start says the usual number, why it's lower and how it comes back, never "5 of the 1".
   assert.deepEqual(capacity.lowered(), { normal: 17, why: "memory pressure; it takes one more every 10 seconds once that clears" })
   assert.equal(placeFull({ place: "device", atOnce: 1, lowered: capacity.lowered()! }, 5),
-    "5 Fins are at work here, and this device takes 1 at once for now, not its usual 17: memory pressure; it takes one more every 10 seconds once that clears")
+    "5 Fins are at work on this device, and it takes 1 at once for now, not its usual 17: memory pressure; it takes one more every 10 seconds once that clears. 4 past it: Fins already at work keep going when the number drops, and a Fin given new work goes on without waiting for room; a new start waits until fewer are at work")
   reading = { ...reading, memoryPressure: false }
   now += 10_000
   await capacity.observe(5, { claude: 5 })

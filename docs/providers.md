@@ -395,9 +395,9 @@ can fix a number per device instead of Auto (Settings › Models), and
 while a Fin here holds a place or a start waits (`roomNeeded`, a `HostJobs`
 demand): an idle host reads no load and no process table. A start refused because
 this device is full says its usual number and why it's lower now, and how it comes back
-(`FinCapacity.lowered`, `placeFull`): "6 Fins are at work here, and this device takes 1
+(`FinCapacity.lowered`, `placeFull`): "6 Fins are at work on this device, and it takes 1
 at once for now, not its usual 7: memory pressure; it takes one more every 10 seconds
-once that clears". A memory, swap or disk shortage drops the number to 1 on the first
+once that clears. 5 past it: …". A memory, swap or disk shortage drops the number to 1 on the first
 reading and gives back one place per healthy 10 s look; the slower governor only lowers it
 to half (`test-fin-capacity.ts`). The one other
 reader is the warm providers' watch, which reads memory pressure alone while
@@ -1450,13 +1450,27 @@ and why each queued one waits (`StatusWait`: a slot, the limit, its device,
 Fins it starts after, or a start held for it to decide); the Fins that aren't
 idle or done named, at most `STATUS_LISTED`, with location, age, quiet time,
 questions and failures. It includes its tree's running
-budget and this device's Fins at once; once Fins may start in the cloud, the
+budget and this device's Fins at once (`room`); once Fins may start in the cloud, the
 account's machines running of how many its plan and spend ceiling allow, as
 the account's last reading says (`room.machines`, `CloudFinLimits.running`);
 what the Shiver spent by model and
 billing route (`BillingRoute`: subscription, API key, or unknown); each
 harness it runs on with what's left of the window that runs out first, its
 reset and how old the reading is; and its own context left.
+
+Every count of Fins at work counts one thing (`DeviceRoom`, `Agents.occupies`): a Fin whose turn runs now
+(launching, sent, running, or a retry Mako sends itself) and that isn't waiting on the person. Only those hold a
+place. `room.tree.running` counts them under the caller at any depth and place, as `agents_list`'s tree does;
+`room.here` (and a start's `atOnce`) counts every Thread's on this device with what it runs for another place
+(`others`, `lent`), against the number read once for that answer (`Agents.deviceRoom`). A Fin that shows as
+working with no turn running, a lead waiting on its own Fins, a wait it armed, a command it left running, its move,
+holds no place, or a lead's Fins would wait for it: `room.tree.waiting` counts those apart. `fins` is only the
+caller's own Fins, by state. The number moves while Fins run (pressure lowers it a step at a time, and the
+harnesses at work set what a Fin costs), while Fins at work keep going and a Fin given new work goes on without
+waiting for room, so `working` can pass `of`: `room.here.why` then says so, in the words a refused or queued start
+says (`deviceRoomWords`, `test:fin-counts`). On 2026-12-20 a lead read 3, 8 and "9 of 5" from one status and "8 of
+the 7" from a refusal a minute apart: its own Fins by state, its tree, every Thread's Fins with lent work, and a
+number that had dropped, none of which said so.
 
 Both MCP servers leave account labels out of status. The default skips
 routine progress and completion reports, PRs, per-Fin models and spend by
