@@ -42,6 +42,11 @@ import { hostLog, hostWarn } from "./host-log.js"
 export const TIMEOUT_MS = 10_000
 /** A reading this old is made again behind the next launch. */
 export const STALE_MS = 5 * 60_000
+/**
+ * How long the profiles' marks answer for: every launch, sign-in check and MCP server start asks `fresh`, a stat of
+ * some twenty files each, several a second while agents work. A profile edited in a terminal is seen within this.
+ */
+export const MARKS_MS = 1_000
 /** What the shell starts with, so what it prints is the profile's doing, not the host's. */
 export const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -76,6 +81,8 @@ export class LoginPath {
   #profiles: string | undefined
   #readAt = -Infinity
   #reading: Promise<void> | undefined
+  /** The last look at the profiles, which answers for `MARKS_MS`. */
+  #looked: { at: number; marks: Promise<string> } | undefined
 
   constructor(deps: LoginPathDependencies) {
     this.#deps = deps
@@ -138,8 +145,16 @@ export class LoginPath {
     }
   }
 
-  /** Every profile's mark, as one value. */
-  async #marks(): Promise<string> {
+  /** Every profile's mark, as one value: the last look's within `MARKS_MS`. */
+  #marks(): Promise<string> {
+    const now = this.#deps.now()
+    if (this.#looked && now - this.#looked.at < MARKS_MS) return this.#looked.marks
+    const marks = this.#look()
+    this.#looked = { at: now, marks }
+    return marks
+  }
+
+  async #look(): Promise<string> {
     const home = this.#deps.home()
     const paths = [...HOME_PROFILES.map((name) => join(home, name)), ...SYSTEM_PROFILES]
     const marks = await Promise.all(paths.map((path) => this.#deps.mark(path).catch(() => undefined)))

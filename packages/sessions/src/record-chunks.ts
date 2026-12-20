@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { mkdirSync, readdirSync } from "node:fs"
+import { mkdirSync, readdirSync, statSync } from "node:fs"
 import { open, type FileHandle } from "node:fs/promises"
 import { join } from "node:path"
 import { zstdDecompressSync } from "node:zlib"
@@ -206,6 +206,12 @@ export class Packs {
   private readers = new Map<number, Reader>()
   /** One zstd context each way for every chunk this store writes or reads (`ZstdFrames`), not one per chunk. */
   private readonly frames = new ZstdFrames()
+  /**
+   * The packs as last listed, and the folder's change stamp then (`packs`). Every write transaction asks for the newest
+   * pack (`begin`), and listing a folder of 150 packs each time was a tenth of a capture's time; a pack added or
+   * removed, by any process, moves the folder's stamp, so the list is read again only then.
+   */
+  private listed: { stamp: string; packs: number[] } | null = null
 
   constructor(readonly folder: string) {
     mkdirSync(folder, { recursive: true })
@@ -296,7 +302,7 @@ export class Packs {
 
   /** The packs in the folder, oldest first. */
   numbers(): number[] {
-    return this.packs()
+    return [...this.packs()]
   }
 
   /** Lets go of a pack a repack removed; its number is never used again, since the newest pack is never removed. */
@@ -362,10 +368,15 @@ export class Packs {
   }
 
   private packs(): number[] {
-    return readdirSync(this.folder).flatMap((name) => {
+    const folder = statSync(this.folder, { bigint: true })
+    const stamp = `${folder.ino}:${folder.mtimeNs}:${folder.ctimeNs}`
+    if (this.listed?.stamp === stamp) return this.listed.packs
+    const packs = readdirSync(this.folder).flatMap((name) => {
       const match = PACK_NAME.exec(name)
       return match ? [Number(match[1])] : []
     }).sort((left, right) => left - right)
+    this.listed = { stamp, packs }
+    return packs
   }
 
   /** Writes the waiting entries where they were placed. */

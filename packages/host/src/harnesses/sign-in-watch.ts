@@ -42,8 +42,11 @@ interface SignInWatchDeps {
   loaders(): readonly ProviderProfileLoader[]
   /** The environment the harness's selected account runs in. */
   env(harness: string): Promise<NodeJS.ProcessEnv>
-  /** Whether the harness can run here: one that can't has no sign-in to look for. */
-  installed(harness: string): boolean
+  /**
+   * The harnesses that can run here: one that can't has no sign-in to look for. Asked once a check, since each answer
+   * looks for every harness's program on PATH.
+   */
+  installed(): ReadonlySet<string>
   profiles: WatchedProfiles
 }
 
@@ -63,9 +66,10 @@ export class SignInWatch {
   }
 
   async check(): Promise<void> {
+    const installed = this.deps.installed()
     await Promise.all(this.deps.loaders().map(async (loader) => {
       const harness = loader.provider
-      if (!this.deps.installed(harness)) return
+      if (!installed.has(harness)) return
       const env = await this.deps.env(harness)
       if (loader.signIn) {
         const id = `${harness}\0${loader.cacheKey(env)}`

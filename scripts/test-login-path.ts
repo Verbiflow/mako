@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { fileMark, LoginPath, readLoginPath, runShell, STALE_MS, SYSTEM_PATH, type LoginPathDependencies } from "@mako/host/base/login-path"
+import { fileMark, LoginPath, MARKS_MS, readLoginPath, runShell, STALE_MS, SYSTEM_PATH, type LoginPathDependencies } from "@mako/host/base/login-path"
 import { AccountRoot } from "@mako/host/harnesses/accounts-common"
 import { HarnessAccounts } from "@mako/host/harnesses/accounts"
 import { ProviderRegistry } from "@mako/host/harnesses/registry"
@@ -112,6 +112,7 @@ try {
   // Read once for launches at once; again, and waited for, once a profile changes; past its age, behind a launch.
   {
     let runs = 0
+    let looks = 0
     let profile = "a"
     let clock = 0
     let answer = "/first"
@@ -122,17 +123,26 @@ try {
         const mark = /echo (\S+);/.exec(args.at(-1)!)![1]
         return { stdout: `noise\n${mark}\n${answer}:/usr/bin\n${mark}\n`, code: 0 }
       },
-      mark: async (path) => (path.endsWith(".zshrc") ? profile : undefined),
+      mark: async (path) => {
+        if (path.endsWith(".zshrc")) looks++
+        return path.endsWith(".zshrc") ? profile : undefined
+      },
       now: () => clock,
     })
     await Promise.all([login.fresh(), login.fresh(), login.fresh()])
     assert.equal(runs, 1, "launches at once share one reading")
+    assert.equal(looks, 1, "and one look at the profiles")
     assert.deepEqual(login.folders, ["/first", "/usr/bin"])
     await login.fresh()
     assert.equal(runs, 1, "an unchanged profile isn't read again")
+    assert.equal(looks, 1, "nor looked at again within a second")
     profile = "b"
     answer = "/second"
     await login.fresh()
+    assert.equal(runs, 1, "a change within that second waits for the next look")
+    clock += MARKS_MS
+    await login.fresh()
+    assert.equal(looks, 2)
     assert.equal(runs, 2, "a changed one is, before the launch goes on")
     assert.deepEqual(login.folders, ["/second", "/usr/bin"])
     clock += STALE_MS + 1
