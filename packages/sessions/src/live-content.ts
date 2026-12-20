@@ -185,6 +185,7 @@ const sources = new WeakMap<Entry[], object>()
 
 /** Where a reduction left its turn's blocks found by id and by name, for the next batch reduced onto what it made. */
 interface TurnIndex {
+  length: number
   turnStart: number
   tools: Map<string, number>
   named: Map<string, number>
@@ -710,8 +711,10 @@ function reduce(
   // The current turn's blocks an update finds by name, where they sit: a
   // replayed run reduces as one batch of hundreds of thousands of updates,
   // so a scan of the turn per update was quadratic.
-  const carried = turnIndexes.get(blocks)
+  const taken = turnIndexes.get(blocks)
   turnIndexes.delete(blocks)
+  // Arrays are new for each reduction; one changed in place since (its length or its turn's start) is indexed again.
+  const carried = taken && taken.length === blocks.length && (taken.turnStart < 0 || isTurnStart(blocks[taken.turnStart])) ? taken : undefined
   const named = carried?.named ?? new Map<string, number>()
   // A block replaced before the turn (a completed event found by a scan) joins `named` here but not in a fresh index.
   let reusable = true
@@ -969,7 +972,7 @@ function reduce(
       }
     }
   }
-  if (reusable) turnIndexes.set(from === blocks.length && next.length === blocks.length ? blocks : next, { turnStart, tools, named })
+  if (reusable) turnIndexes.set(from === blocks.length && next.length === blocks.length ? blocks : next, { length: next.length, turnStart, tools, named })
   if (from === blocks.length && next.length === blocks.length) return blocks
   let source = sources.get(blocks)
   if (source === undefined) sources.set(blocks, (source = {}))
