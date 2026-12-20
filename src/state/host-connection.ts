@@ -2,8 +2,6 @@ import { getMako, hasBridge } from "@/lib/bridge"
 import { RECONNECT_QUIET_MS, RESTART_AFTER_MS, reconnectStageRank as rank, type ReconnectStage } from "@/lib/reconnect-stages"
 import { createHook, createStore } from "@/state/store"
 
-export { RECONNECT_QUIET_MS, RESTART_AFTER_MS, type ReconnectStage }
-
 /**
  * The host's link: there, or lost since `since`, with the transport's own words kept for diagnosis, not shown.
  * `stage` is how the window speaks of a loss: `quiet` at first, `long` past `RECONNECT_QUIET_MS`, `restart` past

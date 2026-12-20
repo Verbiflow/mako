@@ -5,7 +5,8 @@ import pkg from "../package.json" with { type: "json" }
 
 // The window's words for a lost host link, by stage, on a mocked clock: quiet, then Try now, then Restart Mako.
 mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 })
-const { hostConnectionStore, hostDisconnected, RECONNECT_QUIET_MS, RESTART_AFTER_MS } = await import("../src/state/host-connection.ts")
+const { hostConnectionStore, hostDisconnected } = await import("../src/state/host-connection.ts")
+const { RECONNECT_QUIET_MS, RESTART_AFTER_MS } = await import("../src/lib/reconnect-stages.ts")
 const stage = () => {
   const held = hostConnectionStore.get()
   return held.kind === "disconnected" ? held.stage : "connected"
