@@ -213,3 +213,16 @@
   text-decoration-color: var(--hairline);
   text-underline-offset: 3px;
 }
+/* The leader runs from the words to whatever the row's end says; with nothing there, there's no leader. */
+[data-chat-style="console"] [data-transcript-tool] :is(button, [data-tool-plain]) > .flex-1 {
+  min-width: 3ch;
+  height: 1px;
+  align-self: center;
+  background: var(--cn-lead);
+}
+[data-chat-style="console"] [data-transcript-tool] :is(button, [data-tool-plain]) > .flex-1:last-child {
+  background: none;
+}
+[data-chat-style="console"] [data-tool-took] {
+  color: var(--cn-ink-3);
+}

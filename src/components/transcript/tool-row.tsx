@@ -52,6 +52,8 @@ import { useBackgroundLinks, type BackgroundLinks } from "@/lib/background-links
 import { workKit } from "./work-kit"
 import { backgroundWorkCode } from "@/desk/pieces"
 import { Shimmer } from "@/components/ui/shimmer"
+import { formatDuration } from "@/lib/format"
+import { ChatStyleContext } from "./chat-style"
 
 /**
  * One tool invocation, collapsed to a single line by default. The row is the
@@ -70,6 +72,7 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
   const source = useTranscriptSource()
   const view = useToolView(call)
   const links = useBackgroundLinks()
+  const consoleLook = useContext(ChatStyleContext) === "console"
 
   const openPath = view?.openPath?.(call)
   // A pull request a Mako tool opened, read or reported opens from its row, as a file a call touched does.
@@ -105,6 +108,7 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
       <span className="flex-1" />
       {server ? <span className="shrink-0 text-label text-faint/70">{server}</span> : null}
       <CallEnd call={call} />
+      {consoleLook ? <CallTook call={call} /> : null}
     </>
   )
   return (
@@ -188,6 +192,12 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
     </div>
   )
 })
+
+/** Console's fact at the end of a row's leader: how long a finished call took ("2s", "1m 4s"). */
+function CallTook({ call }: { call: ToolCall }) {
+  if (call.pending || call.startedAt === undefined || call.endedAt === undefined || call.endedAt < call.startedAt) return null
+  return <span data-tool-took className="shrink-0 tabular">{formatDuration(call.endedAt - call.startedAt)}</span>
+}
 
 /** The server an MCP call came from, at the row's end; Mako's own tools speak as Mako, so theirs isn't named. */
 function toolServer(tool: ToolIdentity): string | undefined {
