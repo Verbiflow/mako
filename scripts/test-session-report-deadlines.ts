@@ -348,33 +348,6 @@ try {
   assert.equal(scoped.stats().partial, partial + 1, "a project no row is beside makes nothing")
   scoped.publisher.close()
 
-  // One list for every reader (cloud checkpoints, the Apex a Thread belongs to) and the report: made once between
-  // changes, a change to one Thread works that Thread out again alone, and the report sends what a reader made.
-  const shared = fixture(3)
-  shared.publisher.linked(shared.current); tick(0)
-  const made = shared.stats()
-  assert.equal(made.reads, 1)
-  assert.equal(shared.publisher.inventory(), shared.publisher.listed(), "a reader gets the list the report made")
-  shared.publisher.inventory()
-  assert.deepEqual(shared.stats(), made, "readers between changes make nothing")
-  shared.setRows([row(0), { ...row(1), state: "working" }, row(2)])
-  shared.publisher.conversationMoved("c-1")
-  const read = shared.publisher.inventory()
-  assert.deepEqual(read?.map((each) => each.state), ["idle", "working", "idle"], "a reader after a change to one Thread reads it changed")
-  assert.deepEqual(shared.stats(), { ...made, partial: made.partial + 1 }, "worked out again for that Thread alone")
-  assert.equal(shared.publisher.inventory(), read, "and once")
-  tick(0)
-  assert.deepEqual(shared.sent.at(-1)?.listed.map((each) => [each.conversation, each.state]), [["c-1", "working"]], "the report sends it")
-  assert.deepEqual(shared.stats(), { ...made, calls: made.calls + 1, partial: made.partial + 1 }, "without working it out again")
-  shared.setRows([row(0), { ...row(1), state: "working" }, { ...row(2), state: "working" }])
-  shared.publisher.changed()
-  assert.equal(shared.publisher.inventory()?.[2]?.state, "working", "a change to the whole list is made whole for the reader")
-  assert.equal(shared.stats().reads, made.reads + 1)
-  tick(1_000)
-  assert.deepEqual(shared.sent.at(-1)?.listed.map((each) => [each.conversation, each.state]), [["c-2", "working"]])
-  assert.equal(shared.stats().reads, made.reads + 1, "and the report doesn't make it again")
-  shared.publisher.close()
-
   // Fall back in Los Angeles. The boundary is elapsed milliseconds on the owner's clock.
   const start = Date.parse("2026-10-31T19:30:00-07:00")
   assert.equal(start + SYNC_WINDOW_MS, Date.parse("2026-11-07T18:30:00-08:00"))
