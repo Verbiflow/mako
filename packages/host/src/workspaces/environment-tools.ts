@@ -266,7 +266,7 @@ export interface EnvironmentTools {
 }
 
 /**
- * A folder's app from the desk: what the strip and the terminal dock show,
+ * A folder's app from the desk: what the strip and the Output dock show,
  * and what their buttons do. Each action waits as the agents' tools do, so
  * a caller that shouldn't wait doesn't await it and reads `view` instead.
  */
