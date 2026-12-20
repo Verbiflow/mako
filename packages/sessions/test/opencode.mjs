@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 
 import { SessionCatalog } from "../dist/catalog.js"
 import { OpenCodeProvider } from "../dist/providers/opencode.js"
-import { OPENCODE_IMPORTED_MODEL } from "../dist/emit.js"
+import { OPENCODE_IMPORTED_MODEL } from "../dist/providers/opencode.js"
 import { NativeStores } from "../dist/read-only-sqlite.js"
 import { messagesFromEntries } from "../dist/entry-sink.js"
 import { proposedPlan } from "../dist/entries.js"

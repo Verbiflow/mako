@@ -2,7 +2,6 @@ import { attachmentFromUrl, proposedPlanBlock, type AttachmentContent } from "..
 import { createHash } from "node:crypto"
 import { stat } from "node:fs/promises"
 import type { Stats } from "node:fs"
-import { OPENCODE_IMPORTED_MODEL } from "../emit.js"
 import { OPENCODE_ASSISTANT_CONTENT, OPENCODE_LEGACY_PARTS, OPENCODE_MESSAGES, OpenCodeSavedTokens, openCodeTokens } from "../harnesses/opencode.js"
 import { tokenSum } from "../harnesses/tokens.js"
 import { removeSessionRows } from "../sqlite-removal.js"
@@ -37,6 +36,12 @@ import { isReplyEntry, type Entry, type EntryOf, type RecordRef } from "../entri
 import { openCodeFork } from "./opencode-fork.js"
 import { booleanValue, isJsonObject, isStringValue, numberValue, objectValue, stringValue, type JsonObject, type JsonValue } from "../json-value.js"
 import { hasTable } from "../record-rows.js"
+
+/**
+ * The model the session importer Mako once had (and tests still use, `emit.ts`) names on assistant turns. OpenCode
+ * refuses an assistant turn without one and has no such model; the reader shows none for these turns.
+ */
+export const OPENCODE_IMPORTED_MODEL = { id: "imported", providerID: "imported" } as const
 
 type SqliteFields = Record<string, SQLOutputValue>
 type StoreKind = "current" | "legacy"
