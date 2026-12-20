@@ -631,8 +631,10 @@ export type BrokerResult = {
   rejected?: string
 }
 
-/** One input's result, without the state it leaves. */
+/** One input's result within `stepAll`, whose state is the last one's. */
 export type BrokerStepResult = Omit<BrokerResult, "state">
+/** What `stepAll` gives: the state after every input, and each input's result in order. */
+export type BrokerSteps = { state: BrokerState; results: BrokerStepResult[] }
 
 /**
  * A need's key: its whole borrower (account, repository, Thread and place) and its correlation ID. The same Thread asking
@@ -919,11 +921,34 @@ function endSpent(state: BrokerState, held: GrantState, at: number): void {
 /** The broker's one decision function. It never throws on what a caller sends: an input it won't take comes back as `rejected`. */
 export function step(previous: BrokerState, input: BrokerInput): BrokerResult {
   const state = clone(previous)
-  return { state, ...advance(state, input) }
+  return { state, ...advance(state, input, true) }
+}
+
+/**
+ * Several inputs, each decided as `step` would decide it from the state the one before left: the same effects and
+ * answers, and the same state once read again (reading derives each lease's answer from the lease), for the cost of
+ * one. The state is read once, and again only while asks or needs wait, since reading puts them in the order a step
+ * takes them. Expiry and retirement run once for inputs at the same time: what one input leaves never lapses at that
+ * same time, so a second pass at it would end nothing. A pass renewing every lease a device holds is one step, not
+ * one copy of the whole state per lease.
+ */
+export function stepAll(previous: BrokerState, inputs: readonly BrokerInput[]): BrokerSteps {
+  let state = clone(previous)
+  const results: BrokerStepResult[] = []
+  for (const [index, input] of inputs.entries()) {
+    if (index && (hasAny(state.asks) || hasAny(state.waiting))) state = clone(state)
+    results.push(advance(state, input, index === 0 || input.at !== inputs[index - 1]!.at))
+  }
+  return { state, results }
+}
+
+function hasAny<T>(record: Record<string, T>): boolean {
+  for (const _ in record) return true
+  return false
 }
 
 /** One input, decided by changing `state`, a broker's own copy, in place. */
-function advance(state: BrokerState, input: BrokerInput): BrokerStepResult {
+function advance(state: BrokerState, input: BrokerInput, lapsing: boolean): BrokerStepResult {
   const effects: BrokerEffect[] = []
   const done = (extra: Omit<BrokerResult, "state" | "effects"> = {}): BrokerStepResult => {
     wake(state, effects, input.at)
@@ -933,8 +958,10 @@ function advance(state: BrokerState, input: BrokerInput): BrokerStepResult {
     }
     return { effects, ...extra }
   }
-  expire(state, effects, input.at)
-  retire(state, input.at)
+  if (lapsing) {
+    expire(state, effects, input.at)
+    retire(state, input.at)
+  }
   switch (input.type) {
     case "grant": {
       const parsed = GrantSchema.safeParse(input.grant)
@@ -984,7 +1011,9 @@ function advance(state: BrokerState, input: BrokerInput): BrokerStepResult {
       const need = parsed.data
       if (need.for.account !== state.account) return done({ rejected: "A need of another account" })
       if (state.endedThreads[threadKey(need.for.account, need.for.thread)] !== undefined) return done({ answer: decide(state, effects, need, { refusal: { refused: "thread-ended" } }, input.at, false) })
-      const answered = state.answers[needKey(need.for, need.correlationId)]
+      const known = state.answers[needKey(need.for, need.correlationId)]
+      // A lease's answer is the lease as it stands: a renewal earlier in the same `stepAll` changed the lease, not its answer.
+      const answered = known && "lease" in known ? { lease: state.leases[known.lease.id]?.lease ?? known.lease } : known
       if (answered && "lease" in answered) {
         const ended = state.leases[answered.lease.id]?.ended
         if (ended) return done({ answer: { refusal: { refused: ended.why === "expired" ? "expired" : "revoked" } } })
