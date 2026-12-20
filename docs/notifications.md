@@ -162,7 +162,11 @@ A push already on its way can still show the earlier name.
   row carries, an ask and a failure wear their own, and the Status view
   groups threads by what they need. The titlebar carried a pill with the
   same count over its own list; the chrome does not need to repeat what the
-  list beside it already shows, so the pill is gone.
+  list beside it already shows, so the pill is gone. The unread dot and the
+  "finished" notice go by one rule (`answeredTurn` in
+  `src/state/acp-live.ts`): a turn that ended with an answer for the person.
+  A turn someone stopped, here or on another device, an Apex wake that said
+  nothing and a silent automation run light neither.
 - **Cmd+Shift+U** opens the next thread that needs you. "Mark every
   notification seen" is in the palette.
 - **Settings > Notifications** holds the desktop toggle (enabling asks the
