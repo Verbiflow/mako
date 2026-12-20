@@ -15,7 +15,7 @@ export function age(ms: number): string {
   return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`
 }
 
-const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text)
+export const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text)
 
 /** What compaction reads of a listed Fin (`AgentStrip`, a Shiver mate, a summary row); every other field passes through. */
 const ListedRowSchema = z.lazy(() => z.looseObject({

@@ -952,7 +952,6 @@ const QueuedLeadSchema = z.lazy(() => z.object({
 /** Where a Fin runs, as its limit counts it: `here` (this device), `device:<name>` or `cloud`. */
 const HERE = "here"
 const placeOf = (place: string | undefined) => place ?? HERE
-const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 /** A device lists its Fins together. Each cloud Thread has a separate owner, even under the same parent. */
 function placedTargets(edges: readonly ThreadParent[]): ThreadParent[] {
@@ -3002,7 +3001,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (why && !input.queue)
       return this.refuse(op, "budget", why === "tree-running"
         ? `This tree runs ${counts.running} ${FIN_WORD}s at once, its running limit of ${this.budget.running}; it frees when one ends. Pass queue: true to start it then.`
-        : `${upper(full ?? `${working} ${FIN_WORD}s are at work here`)}${waiting ? ` and ${waiting} wait for one to end` : ""}.${start.facts ? ` No other place fits it now: ${start.facts}.` : this.elsewhere(where)} Pass queue: true to start it when one ends, or after: to start it after one of yours.`)
+        : `${capitalized(full ?? `${working} ${FIN_WORD}s are at work here`)}${waiting ? ` and ${waiting} wait for one to end` : ""}.${start.facts ? ` No other place fits it now: ${start.facts}.` : this.elsewhere(where)} Pass queue: true to start it when one ends, or after: to start it after one of yours.`)
     if (why || after.length) {
       const record: QueuedStart = { lead: apex, input, tier, harness, tuned, ...(why && { why }), ...(after.length && { after }) }
       if (input.requires) {
@@ -3117,7 +3116,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (why && !input.queue)
       return this.refuse(op, "budget", why === "tree-running"
         ? `This tree runs ${counts.running} ${FIN_WORD}s at once, its running limit of ${this.budget.running}; it frees when one ends. Pass queue: true to start it then.`
-        : `${upper(full ?? `${name} has ${FIN_WORD}s waiting for room`)}${waiting ? ` and ${waiting} wait for one to end` : ""}.${this.elsewhere(where)} Pass queue: true to start it when ${name} has room, or leave place out to start it here.`)
+        : `${capitalized(full ?? `${name} has ${FIN_WORD}s waiting for room`)}${waiting ? ` and ${waiting} wait for one to end` : ""}.${this.elsewhere(where)} Pass queue: true to start it when ${name} has room, or leave place out to start it here.`)
     // Its place by the device's own name, so every start there is counted under one key.
     const ruledReasoning = ruled?.settings?.options?.effort ?? ruled?.settings?.options?.reasoning
     const reasoningWord = ruledReasoning !== undefined && ruledReasoning !== true && ruledReasoning !== false ? String(ruledReasoning) : undefined
@@ -3292,7 +3291,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   /** `apex`: the Apex's Thread, which the account keeps for the Fin's machine, so a grant for the Apex serves its Fin there. */
   private async makeCloud(op: string, away: CloudAway, harness: string, apex: string): Promise<AgentsStartResult | { folder: string }> {
     const cloud = this.deps.cloudFins
-    if (!cloud) return this.refuse(op, "place-unavailable", `${upper(FIN_WORD)}s don't start in the cloud from this device now. Leave place out to start it here.`)
+    if (!cloud) return this.refuse(op, "place-unavailable", `${capitalized(FIN_WORD)}s don't start in the cloud from this device now. Leave place out to start it here.`)
     const lost = (step: string, why: string) => {
       this.lostPlacings.add(op)
       return this.refuse(op, "unavailable", `The account didn't answer the cloud start's ${step}: ${why}`)
@@ -7230,7 +7229,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         : pending.length
           ? `It starts once ${pending.join(", ")} ${pending.length === 1 ? "finishes" : "finish"}; if one fails or is stopped it doesn't start, and you're woken to decide.`
           : forRoom
-            ? `${upper(this.full(where) ?? "A place is free now")}; it starts when one ends (${ahead} ahead).`
+            ? `${capitalized(this.full(where) ?? "A place is free now")}; it starts when one ends (${ahead} ahead).`
             : queued?.away && !queued.why
               ? `${placeName(queued.away.target)} hasn't answered its start yet: it's asked again under the same key once it does, and never started twice.`
               : `This tree runs ${counts.running} of its ${this.budget.running} at once; it starts when one ends (${ahead} ahead).`),
@@ -8271,7 +8270,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       const stale = staleWork(snapshot?.nativeAgents, this.now()).length > 0
       const why = stale
         ? `Nothing was heard of ${held.work} in ${HELD_WORK_CEILING_MS / 3_600_000} hours, so Mako no longer counts on it.`
-        : `${held.work.charAt(0).toUpperCase()}${held.work.slice(1)} ended without waking it.`
+        : `${capitalized(held.work)} ended without waking it.`
       const said = this.deps.live.turnReply(held.conversation, held.request)?.text ?? ""
       this.keepReport(edge, {
         id: `report:${edge.child}:${held.request}:work-ended`,
@@ -10712,7 +10711,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const open = (this.deps.places?.() ?? [HERE]).filter((place) => place !== where && !this.full(place))
     if (!open.length) return ""
     const named = open.map((place) => (place === HERE ? "this device" : place === "cloud" ? "the cloud" : place.slice("device:".length)))
-    return ` ${upper(named.join(" and "))} ${open.length === 1 ? "has" : "have"} room: pass place: ${open.join(" or ")}.`
+    return ` ${capitalized(named.join(" and "))} ${open.length === 1 ? "has" : "have"} room: pass place: ${open.join(" or ")}.`
   }
 
   /** The person's ceiling across every place, when `working` Fins fill it. */
