@@ -54,7 +54,8 @@ import { ConnectMac } from "./connect-mac"
 import { macConnection } from "./mac-connection"
 import { macPlace, useReach } from "./reach"
 import { DiagnosisCard } from "./trouble"
-import { useWebFinAsks, webInboxCount } from "./inbox"
+import { asksBesidePlaced, useWebFinAsks, waitingThreads, webInboxCount } from "./inbox"
+import { NeedsYou } from "./needs-you-section"
 import { hungFins, listSections, type HungAsk, type HungFins } from "./hung-fins"
 import { checkList, useListDiagnosis, useTryAgain } from "./trouble-state"
 import { CHATS_KEY, railGroups, type RailGroup } from "./rail-groups"
@@ -153,6 +154,12 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
       onArchive: () => archiveWithUndo(client, thread),
     }
   }
+  // A phone's list starts with what waits on the person, answered in place, and the finished turns not yet read.
+  const needs = useMemo(() => (wide ? undefined : { fins: asksBesidePlaced(fins, placed), waiting: waitingThreads(threads, fins, placed) }), [wide, fins, placed, threads])
+  const toRead = wide ? NO_THREADS : threads.filter((thread) => (thread.standing === "idle" || thread.standing === "failed") && !thread.quietSince && rowProps(thread).unread)
+  const listed = threads.length > 0 || archived.length > 0
+  const inboxCount = listed ? webInboxCount(threads, fins, placed, planAsks) : 0
+  const openSearch = listed ? () => setSearchAsked((asked) => asked + 1) : undefined
   const [showArchived, setShowArchived] = useState(false)
   const [newApex, setNewApex] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
@@ -185,6 +192,18 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
         <header className="web-bar flex shrink-0 items-center gap-0.5 pr-1.5 pl-4">
           <h1 className="min-w-0 flex-1 truncate text-title font-semibold">Threads</h1>
           <ListPhase list={list} />
+          {/* Search and the Inbox in the bar, a thumb's square each, so the list under it starts with what needs the person. */}
+          {openSearch ? (
+            <button type="button" aria-label="Search" data-bar-search onClick={openSearch} className="web-icon-button">
+              <SearchIcon aria-hidden className="size-[21px]" strokeWidth={1.9} />
+            </button>
+          ) : null}
+          {onInbox && listed ? (
+            <button type="button" aria-label={inboxCount ? `Inbox, ${inboxCount} ${inboxCount === 1 ? "needs" : "need"} you` : "Inbox"} data-bar-inbox={inboxCount} onClick={onInbox} className="web-icon-button">
+              <InboxIcon aria-hidden className="size-[21px]" strokeWidth={1.9} />
+              {inboxCount ? <span data-inbox-count={inboxCount} className="web-bar-badge tabular">{inboxCount}</span> : null}
+            </button>
+          ) : null}
           <button type="button" aria-label="Settings" onClick={onSettings} className="web-icon-button">
             <Avatar name={client.account.name} src={client.account.image ?? undefined} size={6} />
           </button>
@@ -195,8 +214,9 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
         <PullIndicator pulled={pull.pulled} refreshing={pull.refreshing} />
         <div ref={content} className="pb-[calc(var(--dock,0px)+24px)]">
           <ListTrouble />
-          {wide || list.phase === "starting" ? null : <SetupCard onNew={onNew} onSettings={onSettings} />}
-          <ListTop wide={wide} starting={starting} onNew={onNew} onSearch={threads.length > 0 || archived.length > 0 ? () => setSearchAsked((asked) => asked + 1) : undefined} inbox={onInbox && (threads.length > 0 || archived.length > 0) ? { count: webInboxCount(threads, fins, placed, planAsks), open: inbox, onOpen: onInbox } : undefined} />
+          {needs ? <NeedsYou threads={threads} fins={needs.fins} waiting={needs.waiting} toRead={toRead} onOpen={onOpen} onInbox={onInbox} /> : null}
+          {wide || list.phase === "starting" ? null : <SetupCard folded onNew={onNew} onSettings={onSettings} />}
+          {wide ? <RailTop starting={starting} onNew={onNew} onSearch={openSearch} inbox={onInbox && listed ? { count: inboxCount, open: inbox, onOpen: onInbox } : undefined} /> : null}
           {threads.length === 0 && archived.length === 0 ? (
             <EmptyList answered={list.phase === "live" || list.asOf !== undefined} onNew={onNew} />
           ) : groups.length ? (
@@ -751,19 +771,19 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
 }
 
 /**
- * The rail's fixed top, the desk's own rows (`RailRow`, as `rail-top.tsx` draws them) at a finger's height: on a
- * tablet New thread and the Inbox, on a phone the Inbox alone, since New floats at the foot in thumb's reach. The
- * Inbox's count is the desk's, a number in the attention hue. Search opens the desk's palette on its Threads, as the
- * laptop's Search row does, over every Thread the account lists. Pull requests and Automations need a Mac's checkouts
- * and schedules, which this browser doesn't reach, so they have no row here.
+ * A tablet's rail's fixed top, the desk's own rows (`RailRow`, as `rail-top.tsx` draws them) at a finger's height: New
+ * thread, Search and the Inbox. The Inbox's count is the desk's, a number in the attention hue. Search opens the desk's
+ * palette on its Threads, as the laptop's Search row does, over every Thread the account lists. Pull requests and
+ * Automations need a Mac's checkouts and schedules, which this browser doesn't reach, so they have no row here. A
+ * phone's list has none of these rows: Search and the Inbox stand in its bar and New floats at its foot, so the list
+ * under the bar starts with what needs the person (`NeedsYou`).
  */
-function ListTop({ wide, starting, onNew, inbox, onSearch }: { wide: boolean; starting: boolean; onNew: () => void; inbox: { count: number; open: boolean; onOpen: () => void } | undefined; onSearch: (() => void) | undefined }) {
-  if (!wide && !inbox && !onSearch) return null
-  // A finger's 44 px, its icon in the column the projects' tiles stand in: inset on the tablet's rail as on the desk's.
-  const row = cn("h-11 gap-3", wide ? "px-2" : "px-4")
+function RailTop({ starting, onNew, inbox, onSearch }: { starting: boolean; onNew: () => void; inbox: { count: number; open: boolean; onOpen: () => void } | undefined; onSearch: (() => void) | undefined }) {
+  // A finger's 44 px, its icon in the column the projects' tiles stand in, inset as on the desk's rail.
+  const row = "h-11 gap-3 px-2"
   return (
-    <nav aria-label="Go to" data-rail-top className={cn("flex shrink-0 flex-col gap-px pt-2", wide && "px-2")}>
-      {wide ? <RailRow data-rail-top-row="session.new" icon={<SquarePenIcon />} label="New thread" open={starting} onClick={onNew} className={row} /> : null}
+    <nav aria-label="Go to" data-rail-top className="flex shrink-0 flex-col gap-px px-2 pt-2">
+      <RailRow data-rail-top-row="session.new" icon={<SquarePenIcon />} label="New thread" open={starting} onClick={onNew} className={row} />
       {onSearch ? <RailRow data-rail-top-row="view.command-palette" icon={<SearchIcon />} label="Search" onClick={onSearch} className={row} /> : null}
       {inbox ? (
         <RailRow
@@ -842,7 +862,7 @@ function ViewSwitch({ view, wide }: { view: ListView; wide: boolean }) {
           data-list-view-choice={each}
           onClick={() => chooseListView(each)}
           className={cn(
-            "pressable flex h-8 flex-1 items-center justify-center text-label transition-colors duration-150",
+            "pressable flex h-8 flex-1 items-center justify-center text-label transition-colors duration-150 pointer-coarse:h-11",
             view === each ? "bg-fill-selected font-medium text-foreground" : "text-faint active:bg-fill-hover",
           )}
         >

@@ -2730,3 +2730,49 @@ test("sharing from the list or Settings, before any conversation is opened, goes
     Object.assign(globalThis, { window: held })
   }
 })
+
+test("a phone's Needs you answers in one tap only what one tap answers, and opens the Thread for the rest", async () => {
+  const { needAnswers, needsYouOrder, NEED_CHOICES } = await import("../src/web-client/needs-you")
+  const options = [
+    { optionId: "always", name: "Allow matching commands", kind: "allow_always" },
+    { optionId: "once", name: "Allow once", kind: "allow_once" },
+    { optionId: "stop", name: "Deny and stop", kind: "reject_once" },
+  ]
+  // SAFETY: a stand-in for a live conversation as this page holds it, only the fields a card reads.
+  const live = (fields: { hydrated?: boolean; permission?: Permission; control?: { questions: { id: string; native: { questions: Question[] } }[]; actions: []; transfers: [] } }) => ({ kind: "live", hydrated: true, harness: "codex", requests: [], ...fields }) as never
+  const question = (id: string, picks: number, fields: { valueType?: "string-array" } = {}) => ({ id, header: "Colour", question: "Which colour should the new button be?", options: Array.from({ length: picks }, (_, index) => ({ label: index ? `Green` : "Blue (Recommended)", value: index ? "green" : "blue" })), ...fields })
+  type Question = ReturnType<typeof question>
+  type Permission = ReturnType<typeof permission>
+  const permission = (fields: { kind?: string; gone?: boolean; link?: { url: string; opens: string }; options?: typeof options; questions?: Question[] } = {}) => ({ id: "p1", title: "node test/payments.mjs --repeat 20", kind: "execute", options, ...fields })
+
+  assert.deepEqual(needAnswers(undefined, "Codex"), { kind: "open" }, "a Session this page doesn't hold opens its Thread")
+  assert.deepEqual(needAnswers(live({ hydrated: false, permission: permission() }), "Codex"), { kind: "open" }, "nor one it hasn't read: what it asks may be older than its row")
+  const approval = needAnswers(live({ permission: permission() }), "Codex")
+  assert.equal(approval.kind, "approval")
+  if (approval.kind !== "approval") return
+  assert.deepEqual(approval.allow, { label: "Allow once", response: { kind: "choice", optionId: "once" } }, "Allow once, never Allow matching commands, is the one tap")
+  assert.deepEqual(approval.deny, { label: "Deny", response: { kind: "choice", optionId: "stop" } }, "beside the refusal that refuses once")
+  assert.equal(approval.title, "node test/payments.mjs --repeat 20", "the command shown whole")
+  for (const opens of [{ kind: "authentication" }, { gone: true }, { link: { url: "https://example.com", opens: "once" } }, { options: [options[2]] }])
+    assert.deepEqual(needAnswers(live({ permission: permission(opens) }), "Codex"), { kind: "open" }, `${JSON.stringify(opens)} is answered in its Thread`)
+
+  const asked = needAnswers(live({ permission: permission({ questions: [question("q1", 2)] }) }), "Codex")
+  assert.deepEqual(asked, { kind: "choice", id: "p1", harness: "Codex", question: "Which colour should the new button be?", choices: [{ label: "Blue", response: { kind: "answers", answers: { q1: ["blue"] } } }, { label: "Green", response: { kind: "answers", answers: { q1: ["green"] } } }] }, "one question with answers to pick: each a tap, its value sent")
+  assert.deepEqual(needAnswers(live({ permission: permission({ questions: [question("q1", 2), question("q2", 2)] }) }), "Codex"), { kind: "open" }, "two questions are answered together, in the Thread")
+  assert.deepEqual(needAnswers(live({ permission: permission({ questions: [question("q1", NEED_CHOICES + 1)] }) }), "Codex"), { kind: "open" }, "more answers than a thumb's column holds")
+  assert.deepEqual(needAnswers(live({ permission: permission({ questions: [question("q1", 2, { valueType: "string-array" })] }) }), "Codex"), { kind: "open" }, "several to pick")
+  assert.deepEqual(needAnswers(live({ permission: permission({ questions: [question("q1", 0)] }) }), "Codex"), { kind: "open" }, "words to type")
+
+  const pending = live({ control: { questions: [{ id: "lq", native: { questions: [question("n1", 2)] } }], actions: [], transfers: [] } })
+  const native = needAnswers(pending, "Codex")
+  assert.equal(native.kind === "choice" && native.id, "lq", "a question the agent asked outside an approval is answered by its own ID")
+
+  // SAFETY: Threads as the list folds them, only the fields the order reads.
+  const waiting = [
+    { id: "a", waitingFor: "needs-you", activityAt: 1 },
+    { id: "b", waitingFor: "question", activityAt: 2 },
+    { id: "c", waitingFor: "approval", activityAt: 9 },
+    { id: "d", waitingFor: "approval", activityAt: 3 },
+  ] as never[]
+  assert.deepEqual(needsYouOrder(waiting).map((thread: { id: string }) => thread.id), ["c", "d", "b", "a"], "approvals, then questions, then the rest; the newest first, the one whose notice brought the person here")
+})

@@ -495,6 +495,21 @@ export class WebConversations {
   }
 
   /**
+   * Follows a Session that waits on the person without opening it: listed as `open` lists it, its owner's stream
+   * followed and its newest page read once, quietly, so the phone's Needs you holds what it asks and answers it in place
+   * (`needs-you.tsx`). It's never made the open conversation, and nothing is said while it reads. Returns how to let it go.
+   */
+  peek(session: WebSession): () => void {
+    const conversation = session.row.conversation
+    threadsStore.set({ descriptors: webHarnessDescriptors() })
+    listLive([session.summary])
+    const stop = this.#follow(session.owner, conversation)
+    const held = acpStore.get().conversations[conversation]
+    if (held?.kind !== "live" || !held.hydrated) this.#sync(conversation, true)
+    return stop
+  }
+
+  /**
    * A file its owner read, as this browser can load it: the owner signed its media for its own windows
    * (`mako-file://asset/…`, each URL a capability for one file), and the gateway serves them to this person from an
    * address of their own for that owner's files (`POST /v1/previews` with `files`), through the owner's link.
