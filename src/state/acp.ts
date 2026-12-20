@@ -46,7 +46,7 @@ import type {
   RewindInput,
   RewindPreview,
 } from "@/lib/types"
-import { activeIs, updateLive } from "@/state/acp-live"
+import { activeIs, stoppedTurn, updateLive } from "@/state/acp-live"
 import { modeSettled, refusedNarrowing, switchLiveMode } from "@/state/live-mode"
 import { sendTo, steerTo, takesSteer } from "@/state/acp-queue"
 import {
@@ -342,7 +342,7 @@ export const acp = {
       else if (
         next.session.status === "ready" &&
         next.session.lastStop &&
-        !/(?:cancel|interrupt|abort)/i.test(next.session.lastStop)
+        !stoppedTurn(next.session.lastStop)
       )
         setThreadAttention(
           ref.path,

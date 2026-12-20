@@ -13,6 +13,8 @@ import { FinAskCard } from "./fin-ask"
 import { noteAnswered } from "./install"
 import { webHarnessLabel } from "./labels"
 import { NEEDS_SHOWN, PEEKED, needAnswers, needsYouOrder, type NeedChoice } from "./needs-you"
+import { ClearSheet, DismissSwipe, type ClearChoice } from "./dismiss-swipe"
+import { finAskKey, putAside, threadAskKey } from "./dismissed-asks"
 import { openingSession, projectOf, type WebSession, type WebThread } from "./threads"
 import type { WebFinAsk } from "./inbox"
 
@@ -22,10 +24,24 @@ import type { WebFinAsk } from "./inbox"
  * finished and failed turns not yet read, newest first, each a row opened to read; then what's running, folded into
  * one "Working · 3" line that unfolds to its rows (`row`, the list's own). A card's head opens its Thread, where the
  * dock asks it whole. The projects follow below. With none of these, it isn't drawn: the list starts with the Threads.
+ *
+ * An ask isn't only answered: a card swiped left is dismissed (`DismissSwipe`), and Clear dismisses those waiting over
+ * a day, or all of them, each with Undo. Asks waiting over a day already sit apart, folded into one "Older · n" line
+ * (`sortAsks`). Dismissed, an ask still waits in its Thread.
  */
-export function NeedsYou({ threads, fins, waiting, toRead, working, row, onOpen, onInbox }: { threads: readonly WebThread[]; fins: readonly WebFinAsk[]; waiting: readonly WebThread[]; toRead: readonly WebThread[]; working: readonly WebThread[]; row: (thread: WebThread) => ReactNode; onOpen: (thread: WebThread) => void; onInbox: (() => void) | undefined }) {
+export function NeedsYou({ threads, fins, waiting, older, toRead, working, row, onOpen, onInbox }: { threads: readonly WebThread[]; fins: readonly WebFinAsk[]; waiting: readonly WebThread[]; older: { fins: readonly WebFinAsk[]; waiting: readonly WebThread[] }; toRead: readonly WebThread[]; working: readonly WebThread[]; row: (thread: WebThread) => ReactNode; onOpen: (thread: WebThread) => void; onInbox: (() => void) | undefined }) {
   const [workingOpen, setWorkingOpen] = useState(false)
+  const [olderOpen, setOlderOpen] = useState(false)
+  const [clearing, setClearing] = useState(false)
   const ordered = useMemo(() => needsYouOrder(waiting), [waiting])
+  const olderOrdered = useMemo(() => needsYouOrder(older.waiting), [older.waiting])
+  const olderCount = older.fins.length + older.waiting.length
+  const freshKeys = [...fins.map(finAskKey), ...waiting.map(threadAskKey)]
+  const olderKeys = [...older.fins.map(finAskKey), ...older.waiting.map(threadAskKey)]
+  const clearChoices: ClearChoice[] = [
+    ...(olderKeys.length ? [{ label: "Dismiss those waiting over a day", keys: olderKeys }] : []),
+    ...(freshKeys.length ? [{ label: "Dismiss all", keys: [...freshKeys, ...olderKeys] }] : []),
+  ]
   const finsShown = fins.slice(0, NEEDS_SHOWN)
   const shown = ordered.slice(0, Math.max(0, NEEDS_SHOWN - finsShown.length))
   const more = fins.length + ordered.length - finsShown.length - shown.length
@@ -37,27 +53,62 @@ export function NeedsYou({ threads, fins, waiting, toRead, working, row, onOpen,
     const thread = threads.find((each) => each.id === id)
     return thread ? () => onOpen(thread) : undefined
   }
-  if (!fins.length && !waiting.length && !toRead.length && !working.length) return null
+  if (!fins.length && !waiting.length && !olderCount && !toRead.length && !working.length) return null
+  const finCard = (fin: WebFinAsk) => (
+    <DismissSwipe key={fin.key} onDismiss={() => putAside([finAskKey(fin)], "Ask dismissed")}>
+      <div data-need={fin.key}>
+        <FinAskCard apex={fin.apex.conversation} ask={fin.ask} more={0} from={fin.apex.title} onOpen={openApex(fin.apex.thread)} />
+      </div>
+    </DismissSwipe>
+  )
+  const threadCard = (thread: WebThread, peek: boolean) => (
+    <DismissSwipe key={thread.id} onDismiss={() => putAside([threadAskKey(thread)], "Ask dismissed")}>
+      <NeedCard thread={thread} peek={peek} onOpen={() => onOpen(thread)} />
+    </DismissSwipe>
+  )
+  const clear = clearChoices.length ? (
+    <button type="button" data-needs-clear onClick={() => setClearing(true)} className="web-needs-clear">
+      Clear
+    </button>
+  ) : null
   return (
     <div data-needs-you className="web-needs">
+      <ClearSheet open={clearing} onDismiss={() => setClearing(false)} choices={clearChoices} />
       {fins.length || waiting.length ? (
         <section aria-label="Needs you" data-needs-section="asks" className="flex flex-col gap-2">
-          <h2 className="web-section-label px-0 text-attention">
-            Needs you<span className="tabular"> · {fins.length + waiting.length}</span>
-          </h2>
-          {finsShown.map((fin) => (
-            <div key={fin.key} data-need={fin.key}>
-              <FinAskCard apex={fin.apex.conversation} ask={fin.ask} more={0} from={fin.apex.title} onOpen={openApex(fin.apex.thread)} />
-            </div>
-          ))}
-          {shown.map((thread, index) => (
-            <NeedCard key={thread.id} thread={thread} peek={index < PEEKED} onOpen={() => onOpen(thread)} />
-          ))}
+          <div className="flex items-center justify-between">
+            <h2 className="web-section-label px-0 text-attention">
+              Needs you<span className="tabular"> · {fins.length + waiting.length}</span>
+            </h2>
+            {clear}
+          </div>
+          {finsShown.map(finCard)}
+          {shown.map((thread, index) => threadCard(thread, index < PEEKED))}
           {more > 0 && onInbox ? (
             <button type="button" data-needs-more={more} onClick={onInbox} className="web-needs-more">
               {more} more in the Inbox
               <ChevronRightIcon aria-hidden className="size-4" />
             </button>
+          ) : null}
+        </section>
+      ) : null}
+      {olderCount ? (
+        <section aria-label="Older asks" data-needs-section="older" className="flex flex-col gap-2">
+          <div className="flex items-center">
+            <button type="button" data-older-fold={olderCount} aria-expanded={olderOpen} onClick={() => setOlderOpen((open) => !open)} className="web-working-line flex-1">
+              <span className="shrink-0 font-medium text-foreground">
+                Older<span className="tabular"> · {olderCount}</span>
+              </span>
+              <span className="min-w-0 flex-1 truncate text-faint">Waiting over a day</span>
+              <ChevronRightIcon aria-hidden className={cn("size-4 shrink-0 text-faint transition-transform duration-200 ease-[var(--ease-out)]", olderOpen && "rotate-90")} />
+            </button>
+            {fins.length || waiting.length ? null : clear}
+          </div>
+          {olderOpen ? (
+            <>
+              {older.fins.map(finCard)}
+              {olderOrdered.map((thread) => threadCard(thread, false))}
+            </>
           ) : null}
         </section>
       ) : null}

@@ -60,12 +60,12 @@ function RescanLine({ rescans }: { rescans: RescanFootprint }) {
 
 function describeProcesses({ processes, agents }: MakoFootprint): string {
   const cpu = processes.reduce((sum, process) => sum + process.cpuPercent, 0)
-  const memory = processes.reduce((sum, process) => sum + process.residentBytes, 0)
+  const memory = processes.reduce((sum, process) => sum + process.memoryBytes, 0)
   const busiest = [...processes].sort((a, b) => b.cpuPercent - a.cpuPercent).slice(0, 3).filter((process) => process.cpuPercent >= 0.5)
   const own = `${plural(processes.length, "process", "processes")} of Mako's own use ${percent(cpu)} CPU and ${formatBytes(memory)} of memory`
   const most = busiest.length ? ` (${busiest.map((process) => `${process.role} ${percent(process.cpuPercent)}`).join(", ")})` : ""
   const started = agents.count
-    ? `. The agents it started and what they ran, ${plural(agents.count, "process", "processes")}, use ${percent(agents.cpuPercent)} and ${formatBytes(agents.residentBytes)}.`
+    ? `. The agents it started and what they ran, ${plural(agents.count, "process", "processes")}, use ${percent(agents.cpuPercent)} and ${formatBytes(agents.memoryBytes)}.`
     : ". No agent is running."
   return `${own}${most}${started}`
 }

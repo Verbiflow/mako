@@ -91,11 +91,12 @@ export function onMakoList(server: McpServerRecord): boolean {
 }
 
 /**
- * A server on Mako's list that names secrets: no launch is handed its command or URL. Every harness reaches it through
- * Mako's endpoint (`tools/mcp-proxy.ts`), which fills the values, once they're all saved.
+ * A server on Mako's list that names secrets, or a stdio one that runs once for every Thread: no launch is handed its
+ * command or URL. Every harness reaches it through Mako's endpoint (`tools/mcp-proxy.ts`), which fills the values once
+ * they're all saved, and starts a shared server once for all of them.
  */
 export function servedThroughMako(server: McpServerRecord): boolean {
-  return onMakoList(server) && server.envNames.length + server.headerNames.length > 0
+  return onMakoList(server) && (server.envNames.length + server.headerNames.length > 0 || server.origins.some((origin) => origin.provider === MAKO_LIST_PROVIDER && origin.shared === true))
 }
 
 const SCOPE_ORDER = { user: 0, workspace: 1, effective: 2 } as const

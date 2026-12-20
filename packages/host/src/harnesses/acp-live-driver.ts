@@ -39,7 +39,7 @@ export const ACP_NATIVE_IDENTITY = {
 export function createAcpLiveDriver(
   source: ProviderAcpSource,
   host: Pick<ProviderHost, "discovery" | "mcpSources"> & Partial<Pick<ProviderHost, "liveDrivers">>,
-  context: Pick<HarnessContext, "dataRoot" | "userRoot" | "appRoot" | "streams" | "writeHolds" | "commandGroups" | "projectTrust">,
+  context: Pick<HarnessContext, "dataRoot" | "userRoot" | "appRoot" | "streams" | "writeHolds" | "builds" | "commandGroups" | "projectTrust">,
   serversVia: "session" | "launch" = "session"
 ): ProviderLiveDriver {
   let loading: Promise<AcpEngine> | undefined
@@ -60,6 +60,7 @@ export function createAcpLiveDriver(
     attachments: stagedAttachmentsFolder(context.userRoot),
     streams: context.streams,
     ...context.writeHolds && { writeHolds: context.writeHolds },
+    ...context.builds && { builds: context.builds },
     ...source.commandGroups && context.commandGroups && { commandGroups: context.commandGroups },
     ...source.systemPrompt && { instructionsHeld: (conversationId: string, holds: boolean) => void (holds ? held.add(conversationId) : held.delete(conversationId)) },
     ...source.folderTrust && { trustedLate: (conversationId: string) => void trustedLate.add(conversationId) },

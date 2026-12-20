@@ -63,7 +63,7 @@ export function NewApexSheet({ open, onDismiss }: { open: boolean; onDismiss: ()
   }
   return (
     <Sheet open={open} onDismiss={onDismiss} label="New Apex">
-      <SheetScroll className="flex flex-col gap-5 px-5 pt-2 pb-[calc(env(safe-area-inset-bottom)+20px)]">
+      <SheetScroll className="flex flex-col gap-5 px-5 pt-2 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+20px)]">
         <div className="flex flex-col gap-1">
           <h2 className="text-title font-semibold">New Apex</h2>
           <p data-new-apex-sizing className="text-label text-muted-foreground">{sizing.line}</p>

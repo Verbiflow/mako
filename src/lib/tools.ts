@@ -586,6 +586,13 @@ export function formatToolArguments<Content>(value: Content): string {
   return parsed ? JSON.stringify(parsed, null, 2) : ""
 }
 
+/** A call's arguments as name and value lines: a string as itself, anything else as compact JSON (Console's body). */
+export function toolArgumentLines<Content>(value: Content): [string, string][] {
+  const parsed = parseToolArguments(value)
+  if (!parsed) return []
+  return Object.entries(parsed).map(([key, item]) => [key, stringContent(item) ?? JSON.stringify(item)])
+}
+
 export function argAt<Content>(
   value: Content,
   key: string

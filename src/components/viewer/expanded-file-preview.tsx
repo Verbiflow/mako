@@ -46,7 +46,7 @@ export function ExpandedFilePreview({ file, name, mode, open, onOpenChange, focu
   }), [])
   return <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogContent ref={content} overlayClassName={phone ? "z-60 bg-transparent backdrop-blur-none" : "z-60"} className={phone
-      ? "z-60 inset-0 top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col overflow-hidden border-0 bg-transparent! p-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-none! data-open:zoom-in-100 data-closed:zoom-out-100"
+      ? "z-60 inset-0 top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col overflow-hidden border-0 bg-transparent! p-0 pt-[env(safe-area-inset-top)] pb-[var(--safe-bottom,env(safe-area-inset-bottom))] shadow-none! data-open:zoom-in-100 data-closed:zoom-out-100"
       : "z-60 flex h-[min(76dvh,48rem)] w-[min(84vw,64rem)] max-w-none flex-col overflow-hidden p-0 asset-surface"} data-phone-viewer={phone ? "" : undefined} onKeyDown={(event) => {
       if (!navigation || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       const target = event.target

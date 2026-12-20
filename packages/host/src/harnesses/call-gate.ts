@@ -3,6 +3,7 @@ import type { McpServer } from "@agentclientprotocol/sdk"
 import { agyMcpName, VOCABULARIES, type NativeTool } from "@mako/sessions/harnesses"
 import { AskedCallSchema, asksNobody } from "../contracts/apexes.js"
 import { MAKO_THREAD_SERVER } from "../contracts/mcp-reach.js"
+import type { BuildGate } from "../contracts/build-gate.js"
 import { hostLog } from "../base/host-log.js"
 import type { WriteHolds } from "./write-holds.js"
 import { readOnlyCommand } from "../attribution/index.js"
@@ -71,12 +72,34 @@ export async function heldAnswer(holds: Pick<WriteHolds, "beforeWrite" | "before
   return answer
 }
 
+/** A hooked shell call's line; undefined for any other tool. */
+function hookShellLine(call: HookCall | undefined): string | undefined {
+  const input = shellCommand(call)
+  // Preserve argv boundaries so only the shell parser interprets a shell's -c. Git and rg have their own -c.
+  return Array.isArray(input) ? input.map((word) => `'${word.replaceAll("'", "'\\''")}'`).join(" ") : input || undefined
+}
+
+/** The build lane at a gate (`BuildGate`), and how long the hook that posted lets a build wait there. */
+export interface GateBuilds {
+  gate: BuildGate
+  waitMs: number
+}
+
+/**
+ * Before a hooked shell call that goes runs: a build waits for its slot (`BuildGate.enter`), within what its hook
+ * allows. After one ran: a build's slot frees. Any other call passes as it came.
+ */
+export async function gateBuild(builds: GateBuilds | undefined, event: "pre" | "post" | "before", call: HookCall | undefined, answer: JsonObject, conversation: string): Promise<void> {
+  const line = builds && hookShellLine(call)
+  if (!builds || !line) return
+  if (event === "post") builds.gate.ended(conversation, line)
+  else if (!gateDenies(answer)) await builds.gate.enter(conversation, line, builds.waitMs)
+}
+
 /** A hooked call's route: a shell tool by its command, an MCP tool (`mcp__<server>__<tool>`) by its server. */
 function hookRoute(call: HookCall, thread: CallThread): CallRoute {
-  const input = shellCommand(call)
-  if (input) {
-    // Preserve argv boundaries so only the shell parser interprets a shell's -c. Git and rg have their own -c.
-    const command = Array.isArray(input) ? input.map((word) => `'${word.replaceAll("'", "'\\''")}'`).join(" ") : input
+  const command = hookShellLine(call)
+  if (command) {
     const cwd = call.tool_input?.workdir ?? call.cwd ?? thread.folder
     return routeShellCall(thread, { command, ...cwd && { cwd } })
   }
@@ -215,6 +238,8 @@ export interface NamedHookContext {
   finStop?: () => string | undefined
   /** The harness's tools that can start agents, as its `nativeRouting` declares them, each refused; without it they go. */
   spawns?: NativeSpawnTools
+  /** The build lane, where builds wait for room before they run (`gateBuild`); without it they go at once. */
+  builds?: GateBuilds
 }
 
 /**
@@ -236,11 +261,15 @@ export async function namedHookAnswer(body: JsonValue, context: NamedHookContext
       const call = namedHookCall(run)
       const answer = callGateAnswer("pre", call, context.thread, context.conversation, context.notes)
       if (gateDenies(answer)) return { decision: "deny", reason: Refusal.safeParse(answer).data?.reason ?? "Mako's routing refused this call." }
+      await gateBuild(context.builds, "pre", call, answer, context.conversation)
       await heldAnswer(context.holds, "pre", call, answer, context.binding)
       return undefined
     }
     case "PostToolUse": {
-      const note = Note.safeParse(callGateAnswer("post", namedHookCall(run), context.thread, context.conversation, context.notes)).data
+      const call = namedHookCall(run)
+      const answer = callGateAnswer("post", call, context.thread, context.conversation, context.notes)
+      await gateBuild(context.builds, "post", call, answer, context.conversation)
+      const note = Note.safeParse(answer).data
       if (note) context.pending.add(agent, note.hookSpecificOutput.additionalContext)
       return undefined
     }
@@ -262,13 +291,16 @@ export async function namedHookAnswer(body: JsonValue, context: NamedHookContext
 
 /**
  * What the conversation server answers one hook's post with (`/calls/<event>`), for the host and for a check that
- * stands in for it alike: a hook that names its event by `namedHookAnswer`, any other by `callGateAnswer`, a call that
- * goes and may write held for its turn's checkpoint (`heldAnswer`).
+ * stands in for it alike: a hook that names its event by `namedHookAnswer`, any other by `callGateAnswer`, a build
+ * held for its slot (`gateBuild`), and a call that goes and may write held for its turn's checkpoint (`heldAnswer`).
  */
 export async function conversationGateAnswer(event: "pre" | "post" | "before" | "hook", body: JsonValue, context: NamedHookContext): Promise<JsonObject | undefined> {
   if (event === "hook") return namedHookAnswer(body, context)
   const call = HookCall.safeParse(body).data
-  return heldAnswer(context.holds, event, call, callGateAnswer(event, call, context.thread, context.conversation, context.notes, context.spawns), context.binding)
+  const answer = callGateAnswer(event, call, context.thread, context.conversation, context.notes, context.spawns)
+  // A build waits for its slot first, so the checkpoint that follows holds the workspace as it runs.
+  await gateBuild(context.builds, event, call, answer, context.conversation)
+  return heldAnswer(context.holds, event, call, answer, context.binding)
 }
 
 const Note = z.lazy(() => z.object({ hookSpecificOutput: z.object({ additionalContext: z.string() }) }))

@@ -1460,6 +1460,7 @@ export class LaptopTracker implements AttributionTracker {
     if (clean) {
       state.files.delete(path)
       this.store.deleteFile(root.id, path)
+      this.unpin(state, path, next.base)
     } else {
       state.files.set(path, next)
       this.store.saveFile(next)
@@ -1472,6 +1473,41 @@ export class LaptopTracker implements AttributionTracker {
       if (sessions.size) queueMicrotask(() => this.options.uncertain?.(sessions))
     }
     return seq
+  }
+
+  /**
+   * A file back at its base keeps no copy in the stat cache: Git keeps that content, and `previous` reads it from HEAD,
+   * as it does for every clean file tracking began with. Pinned, it kept its blob past collection for as long as the
+   * root was tracked: on the person's journal 117,730 rows pinned 154 MB that only HEAD's content duplicated.
+   */
+  private unpin(state: RootState, path: string, base: ContentRef | null): void {
+    const row = state.stats.get(path)
+    if (!state.repo || !base || row?.ref !== base) return
+    state.stats.set(path, { ...row, ref: null })
+    this.store.saveStat(state.root.id, path, state.stats.get(path)!)
+  }
+
+  /** Before a root sleeps: let go of what its stat cache pinned that is HEAD's content, as `unpin` would have. */
+  private async unpinCommitted(state: RootState): Promise<void> {
+    const { repo, root } = state
+    const head = root.head
+    if (!repo || !head) return
+    const pinned = [...state.stats].flatMap(([path, row]) => (row.ref && !state.files.has(path) ? [{ path, ref: row.ref }] : []))
+    if (!pinned.length) return
+    const committed = await mapLimit(pinned, PARALLEL, async ({ path, ref }) => {
+      const bytes = await repo.read(head, path).catch(() => null)
+      return bytes && contentRef(bytes) === ref ? { path, ref } : undefined
+    })
+    let unpinned = 0
+    this.store.transaction(() => {
+      for (const found of committed) {
+        if (!found || state.files.has(found.path) || root.head !== head) continue
+        const before = state.stats.get(found.path)?.ref
+        this.unpin(state, found.path, found.ref)
+        if (before && !state.stats.get(found.path)?.ref) unpinned++
+      }
+    })
+    if (unpinned) this.log("pinned committed contents let go", { root: root.path, files: unpinned })
   }
 
   /** The version of this file's chain `ref` brings back, with its line map: the base, or an earlier entry's. */
@@ -2492,6 +2528,7 @@ export class LaptopTracker implements AttributionTracker {
     await state.chain
     // What the watch heard before it closed is journaled first: nothing it said is left for a wake to find again.
     if (state.pending.size) await this.queue(state, () => this.flush(state))
+    await this.queue(state, () => this.unpinCommitted(state))
     if (this.closed || this.states.get(state.root.id) !== state) return false
     if (busy() || state.tracks !== tracks || !stillIdle()) {
       // Asked for while the watch was closed: it stays awake, and what it didn't hear meanwhile is lost events.

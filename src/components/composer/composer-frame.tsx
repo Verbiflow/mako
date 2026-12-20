@@ -11,7 +11,7 @@ import { STATUS_COMPACT_LEVELS, useCompactRow } from "@/components/composer/use-
 export const COMPOSER_COLUMN = "mx-auto flex min-h-0 w-full max-w-content flex-col"
 export const COMPOSER_BOX = "composer-box relative mx-3 flex min-h-0 flex-col bg-raised"
 export const COMPOSER_INPUT = "composer-input relative block min-h-12 w-full resize-none overflow-hidden bg-transparent px-4 pt-3.5 pb-1 font-sans text-prose leading-[1.6] placeholder:text-faint focus:outline-none"
-export const COMPOSER_CONTROLS = "flex min-h-11 shrink-0 items-center gap-1 pr-2.5 pb-2.5 pl-2"
+export const COMPOSER_CONTROLS = "composer-controls flex min-h-11 shrink-0 items-center gap-1 pr-2.5 pb-2.5 pl-2"
 export const COMPOSER_ROUTING = "composer-routing flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:shrink-0"
 
 /**

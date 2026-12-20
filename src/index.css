@@ -672,6 +672,29 @@ diffs-container {
     height: 100%;
   }
 
+  /* The last desk's copy, over the page until the live desk has drawn (desk/desk-snapshot.ts). Still: it's a picture. */
+  #desk-snapshot {
+    position: fixed;
+    inset: 0;
+    z-index: 2147483647;
+    overflow: hidden;
+    background: var(--background);
+  }
+
+  #desk-snapshot *,
+  #desk-snapshot *::before,
+  #desk-snapshot *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  /* A fresh copy has no remembered sizes: skipped rows would stand at their placeholders and cut its scroll short. */
+  /* Its scrollbars would show as just scrolled: the live desk's have faded by the time it's left. */
+  #desk-snapshot * {
+    content-visibility: visible !important;
+    scrollbar-width: none !important;
+  }
+
   body {
     margin: 0;
     background: var(--background);

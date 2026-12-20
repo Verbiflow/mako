@@ -3,12 +3,16 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parse, type ParseError } from "jsonc-parser"
 import { z } from "zod"
+import { OPENCODE_VOCABULARY, type NativeTool } from "@mako/sessions/harnesses"
 import { hostLog } from "../../base/host-log.js"
 import { publishFile } from "../../base/published-files.js"
+import { BUILD_HOOK_SECONDS, buildWaitUrl } from "../../contracts/build-gate.js"
 
 /** How much of one session's requests the plugin records before it stops: its trace then says so. */
 export const RECORD_BYTES = 8_000_000
 export const OPENCODE_CALL_PLUGIN_ID = "mako-calls"
+/** OpenCode's shell tool by each of its names, whose calls may wait for a build slot. */
+const OPENCODE_SHELLS = JSON.stringify(Object.entries<NativeTool>(OPENCODE_VOCABULARY.tools).flatMap(([name, tool]) => tool.kind === "shell" ? [name, ...tool.aliases ?? []] : []))
 
 /**
  * Mako's OpenCode plugin. For native calls, each tool call is posted to the
@@ -17,6 +21,8 @@ export const OPENCODE_CALL_PLUGIN_ID = "mako-calls"
  * result, and the call never runs, before OpenCode asks anyone; a note is
  * appended to the result. Proven on 2.2.3 and 2.1.4 against a scripted
  * model (2026-11-03). A gate that doesn't answer leaves the call as it was.
+ * The shell's call may be held while a build waits for its slot (`BuildGate`),
+ * which OpenCode awaits without a timeout of its own: the plugin's is the bound.
  *
  * For what the model saw, it records each request OpenCode prepares for its model: the `context` session hook a turn's
  * request passes through, and `compaction`'s (2.4.4 on). One line per request, in a private folder on this computer
@@ -27,9 +33,9 @@ export const OPENCODE_CALL_PLUGIN_ID = "mako-calls"
 const PLUGIN_SOURCE = `import { appendFile, mkdir } from "node:fs/promises"
 import { join } from "node:path"
 
-const post = async (url, token, body) => {
+const post = async (url, token, body, seconds = 8) => {
   try {
-    const response = await fetch(url, { method: "POST", headers: { authorization: \`Bearer \${token}\`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(8000) })
+    const response = await fetch(url, { method: "POST", headers: { authorization: \`Bearer \${token}\`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(seconds * 1000) })
     return response.ok ? await response.json() : {}
   } catch {
     return {}
@@ -81,7 +87,9 @@ export default {
     }
     if (!url) return
     await context.tool.hook("execute.before", async (call) => {
-      const answer = await post(\`\${url}/pre\`, token, { tool_name: call.tool, tool_input: call.input })
+      // The shell's call may be held while a build waits for room on the machine: it says how long, and waits that long.
+      const shell = ${OPENCODE_SHELLS}.includes(call.tool)
+      const answer = await post(shell ? \`\${url}/pre${buildWaitUrl("")}\` : \`\${url}/pre\`, token, { tool_name: call.tool, tool_input: call.input }, shell ? ${BUILD_HOOK_SECONDS} : 8)
       const output = answer && answer.hookSpecificOutput
       if (output && output.permissionDecision === "deny" && output.permissionDecisionReason) throw new Error(output.permissionDecisionReason)
     })

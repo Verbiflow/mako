@@ -337,6 +337,35 @@ variable for its own store, and `catalog-growth.mjs` once listed the
 developer's real sessions among its fixtures and failed on one of their
 titles (`test/catalog-growth.mjs` covers both readings).
 
+## Scrolling a long transcript
+
+The transcript is windowed (`useVirtualizer` in `conversation-timeline.tsx`,
+two turns each way, measured rows); `content-visibility: auto` is only on the
+mounted rows outside the pane (`data-sized`), not in place of the window. A
+December 2026 comparison read 83 frames over 16.7 ms per 6 s against another
+desk's 10, over a 2,000-row conversation at 2,400 px/s, and took it for the
+cost of rows coming into view. A Chromium trace of the same run said
+otherwise: of 720 frames, 630 had exactly one scroll update and 89 had none,
+none had two, a main frame took 1.3 ms at the median and 7.8 ms at p99, and
+there were no long tasks. The injector (sleep 8 ms, then post a wheel event)
+posted 105.7 events a second, 625 of its 719 gaps longer than a 120 Hz frame,
+so the count was mostly frames the injector gave nothing to scroll. Posted
+on 120 Hz deadlines instead, the same build had 21, 16 and 7 frames over
+16.7 ms per 6 s, and 2, 17 and 9 in a later series, p95 10.0–10.8 ms (the
+other desk's p95 was 10.6 ms). Measure scrolling with a paced injector, or
+the number is the injector's.
+
+What's left are scroll events of 5–22 ms where the window's range changes:
+the virtualizer renders the new rows inside the scroll event
+(`flushSync`, its default) and the row check reads their layout. Rendering
+that change as a transition (`useFlushSync: false` with the offset observer
+in `startTransition`) took the spikes away and starved instead: at 2,400 px/s
+every scroll restarted the transition, the rows never mounted, and the pane
+went blank in 5 of 11 runs. Without the transition (`useFlushSync: false`
+alone) it was no better: 4, 23 and 11 frames over 16.7 ms against 2, 17 and 9
+for the default, alternating at the same load. A paced run's long frames are
+mostly the machine's: they rose with a load of 40 to 90 on 14 cores.
+
 ## Reading history while it streams
 
 A window or a peer reads a conversation's history through a view, a capture of one revision

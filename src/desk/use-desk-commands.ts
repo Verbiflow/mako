@@ -616,6 +616,14 @@ const DESK_COMMANDS: DeskCommand[] = [
     run: () => togglePref("showThinking"),
   },
   {
+    // The same switch as Settings › Appearance › Chat style.
+    id: "view.toggle-console",
+    title: "Toggle Console chat style",
+    section: "View",
+    hint: "Conversations as a terminal log, or as Reader",
+    run: () => setPref("chatStyle", prefsStore.get().chatStyle === "console" ? "reader" : "console"),
+  },
+  {
     // For reading what a harness wrote behind an answer; it was a switch in Settings › Maintenance.
     id: "view.toggle-originals",
     title: "Toggle originals",

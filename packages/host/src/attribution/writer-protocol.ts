@@ -24,7 +24,6 @@ export interface WriterContext {
 }
 
 const SessionSchema = z.lazy(() => z.object({ harness: z.string(), nativeId: z.string(), path: z.string(), cwd: z.string().optional(), currentCwd: z.string().optional(), worktrees: z.array(z.object({ path: z.string() })).optional(), updatedAt: z.string().optional(), threadId: z.string().optional(), sessionId: z.string().optional() }))
-export const WriterContextSchema = z.lazy(() => z.object({ sessions: z.array(SessionSchema), running: z.record(z.string(), z.object({ status: z.string() })), stores: z.array(z.string()) }))
 /**
  * What the host answers when the writer asks for its context: nothing new since the version the writer holds, or the
  * sessions that came or changed since and the paths of those that went (every session, `whole`, for a writer whose
