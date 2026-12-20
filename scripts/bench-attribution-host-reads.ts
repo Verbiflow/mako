@@ -4,8 +4,9 @@
  *
  * Opens the copy read-only, as a host that follows the journal does, and times every read `openAttribution` still
  * makes on the host's thread, each with the busiest Thread and checkout the journal holds: the view a read builds
- * when the journal moved, a turn's settle and recount checks, `running`, `head`, `outside`, `threadHistory`, a
- * rewind's writers and a kept version. Prints the median and worst of `--runs` for each. Never writes to the copy.
+ * when the journal moved, a turn's settle and recount checks, `running`, `head`, `outside`, a rewind's writers and a
+ * kept version. Then the reads the Changes panel and a move make on the journal's reader worker, timed from the host
+ * as each answer arrives. Prints the median and worst of `--runs` for each. Never writes to the copy.
  */
 import { parseArgs } from "node:util"
 import { performance } from "node:perf_hooks"
@@ -13,8 +14,8 @@ import { DatabaseSync } from "node:sqlite"
 import { JournalStore } from "@mako/host/attribution/journal-store"
 import { storedView } from "@mako/host/attribution/queries"
 import { runningIn } from "@mako/host/attribution/turn-lines"
-import { threadHistory } from "@mako/host/attribution/thread-history"
 import { writersSince } from "@mako/host/attribution/writers-since"
+import { JournalReader } from "@mako/host/attribution/journal-reader"
 
 const { values } = parseArgs({ options: { journal: { type: "string" }, runs: { type: "string", default: "5" } } })
 if (!values.journal) throw new Error("--journal <copy of journal.sqlite> is required")
@@ -52,15 +53,39 @@ for (let run = 0; run < runs; run++) {
   time("running (per undo, per turn review)", () => runningIn(storedView(store), root.path))
   time("head (per checkpoint, per move)", () => [...storedView(store).roots()].find((state) => state.root.path === root.path)?.root.head)
   time("outside (per move, per handoff)", () => store.footprint("thread", thread))
-  time("threadHistory (per move)", () => threadHistory(store, thread, newest))
   time("rewindWriters, 50 files (per rewind preview)", () => writersSince(view, paths, 0))
   time("blob, the largest kept (per turn review)", () => store.blob(ref as never))
 }
 store.close()
 
+// What the Changes panel and a move ask the reader worker: the host's thread only posts the question and takes the answer.
+const turn = (() => {
+  const db = new DatabaseSync(values.journal!, { readOnly: true })
+  try {
+    return (db.prepare("SELECT turn FROM entries WHERE thread = ? AND turn IS NOT NULL GROUP BY turn ORDER BY count(*) DESC LIMIT 1").get(thread) as { turn: string }).turn
+  } finally {
+    db.close()
+  }
+})()
+const reader = new JournalReader(values.journal)
+const timeAsync = async (name: string, read: () => Promise<unknown>) => {
+  const began = performance.now()
+  await read()
+  timings.set(name, [...(timings.get(name) ?? []), performance.now() - began])
+}
+for (let run = 0; run < runs; run++) {
+  await timeAsync("worker: threadChanges (Changes made)", () => reader.threadChanges(thread))
+  await timeAsync("worker: countTurn, its biggest turn", () => reader.countTurn(thread, turn, "settled"))
+  await timeAsync("worker: shares of the busiest checkout", () => reader.shares(root.path, thread))
+  await timeAsync("worker: partition of the busiest checkout", () => reader.partition(root.path, thread))
+  await timeAsync("worker: changeUsage (Settings › Usage)", () => reader.changeUsage(newest - 14 * 86_400_000))
+  await timeAsync("worker: threadHistory (per move)", () => reader.threadHistory(thread, newest))
+}
+await reader.close()
+
 const fmt = (ms: number) => ms.toFixed(1).padStart(9)
 console.log(`journal ${values.journal}\nthread ${thread}, root of ${paths.length} recent files, ${runs} runs\n`)
-console.log(`${"read on the host's thread".padEnd(48)}   median     worst`)
+console.log(`${"read (ms)".padEnd(48)}   median     worst`)
 for (const [name, all] of timings) {
   const sorted = [...all].sort((a, b) => a - b)
   console.log(`${name.padEnd(48)}${fmt(sorted[Math.floor(sorted.length / 2)]!)}${fmt(sorted.at(-1)!)}`)

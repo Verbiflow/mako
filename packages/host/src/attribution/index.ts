@@ -28,7 +28,7 @@ import { PlacedSessionSchema, SharedJournal, sharedJournalFolder, type SharingSt
 import type { ChosenFile, FileReferenceSource, FileResolution, FileSpelling, FileSpellings, MovedPaths } from "../contracts/file-references.js"
 import { spellingPath } from "../files/index.js"
 import { MAX_SPELLINGS, type ReferenceSource } from "./thread-files.js"
-import { threadHistory, type CarryResult } from "./thread-history.js"
+import type { CarryResult } from "./thread-history.js"
 import { projectRepositories } from "../git/index.js"
 import type { BackfillResult } from "./backfill.js"
 import { LiveActivity, reportedEffect } from "./live-activity.js"
@@ -229,7 +229,7 @@ export interface Attribution {
    * parts carried here, for a move to carry to the machine the Thread lands
    * on: that machine then resolves its answers' file names the same.
    */
-  threadHistory(thread: string): ThreadFileHistory
+  threadHistory(thread: string): Promise<ThreadFileHistory>
   /** Take a Thread's file history carried from another journal, through the journal's owner. `map`: where its paths are here, where they differ. */
   carryThreadHistory(history: ThreadFileHistory, map?: PathMap): Promise<CarryResult>
   /** What a Thread's agent should hear when its checkout moves from the folder `from` to `to`: files it used that were renamed since or stayed behind. */
@@ -613,7 +613,7 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
       const thread = referenceSource(source)?.thread
       if (thread) journal.writes.chose({ thread, spelling: spellingPath(spelling), path, at: Date.now() })
     },
-    threadHistory: (thread) => threadHistory(view().store, thread, Date.now()),
+    threadHistory: (thread) => offLoopRead((reader) => reader.threadHistory(thread, Date.now())),
     carryThreadHistory: (history, map = []) => journal.writes.carry(history, map),
     movedPaths: (thread, from, to) => offLoopRead((reader) => reader.movedPaths(thread, from, to)),
     moved: (move) => journal.writes.moved({ ...move, at: Date.now() }),
