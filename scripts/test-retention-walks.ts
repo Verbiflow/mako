@@ -38,6 +38,7 @@ test("tree walks run on the worker: the main thread stats and lists nothing", as
   await writeFile(join(tree, "repo", "tracked"), "x")
   await writeFile(join(tree, "stray"), "x")
   await utimes(join(tree, "a", "b", "file"), old, old)
+  const newestHere = Math.max(...await Promise.all([tree, join(tree, "a"), join(tree, "a", "b"), join(tree, "a", "b", "file"), join(tree, "node_modules"), join(tree, "node_modules", "pkg"), join(tree, "repo"), join(tree, "repo", "tracked"), join(tree, "stray")].map(async (path) => (await lstat(path)).mtimeMs)))
   const modules = await lstat(join(tree, "node_modules"))
 
   const calls = { main: 0 }
@@ -52,6 +53,14 @@ test("tree walks run on the worker: the main thread stats and lists nothing", as
     await readdir(tree)
     assert.equal(calls.main, 1, "the main thread's own reads are counted")
     calls.main = 0
+    const [facts] = await walks.folders([{ path: tree, parts: [{ path: tree }, { path: join(tree, "missing") }] }], 20_000)
+    assert.deepEqual([facts?.real, facts?.keep], [tree, false], "where the folder really is, and no .keep")
+    const [part, missing] = facts?.parts ?? []
+    assert.deepEqual(part && "newest" in part && [part.newest, part.walked], [newestHere, true], "the newest write in the tree")
+    assert.match(missing && "error" in missing ? missing.error : "", /ENOENT/, "an unreadable part says why")
+    const entry = part && "entry" in part ? part.entry : ""
+    const [again] = await walks.folders([{ path: tree, parts: [{ path: tree, saved: { entry, newest: 1 } }] }], 20_000)
+    assert.deepEqual(again?.parts[0], { entry, newest: 1, walked: false }, "an unchanged entry keeps the newest write saved for it")
     assert.ok(await walks.allocatedBytes([tree]) >= 10_000, "its allocated bytes")
     const walked = await walks.checkout({ path: tree, members: [join(tree, "repo")], marker: join(tree, ".mako-project"), markerMaxBytes: 16 * 1024, cutoff: Date.now() - DAY, limit: 50_000 })
     assert.deepEqual(walked.packages, [{ path: join(tree, "node_modules"), device: modules.dev, inode: modules.ino }], "the install it found")
