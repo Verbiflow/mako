@@ -13,7 +13,7 @@ import { createHook, createStore } from "@/state/store"
 export const agentsOpenStore = createStore<{ open: boolean }>({ open: false })
 export const useAgentsOpen = createHook(agentsOpenStore)
 
-export interface DeskFin {
+interface DeskFin {
   agent: NativeAgent
   /** The Thread of the Apex behind it: its page is where the Fin stands. */
   thread: string

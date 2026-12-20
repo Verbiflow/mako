@@ -7,7 +7,7 @@ import { SetupScreen } from "./setup-screen"
 import { onSettingsSectionAsked, takeAskedSettingsSection } from "./settings-asked"
 
 /** The desk's own routes for its pane: Settings, and a project's Setup opened from it. */
-export type DeskSettingsRoute = Extract<ScreenRoute, { kind: "settings" | "setup" }>
+type DeskSettingsRoute = Extract<ScreenRoute, { kind: "settings" | "setup" }>
 
 /**
  * The pane a laptop's browser keeps Settings in: the desktop's own Settings panes (a grouped nav with its search, one

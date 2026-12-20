@@ -1,4 +1,3 @@
-import type { FileDiffMetadata } from "@pierre/diffs"
 import type { GitDiff } from "@mako/host/contracts/git-workspace-search"
 import type { TurnFileHunks, TurnFileWriters, TurnHunk, TurnWriter, WriterRun } from "@mako/host/contracts/turn-review"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
@@ -62,23 +61,23 @@ export function changedRequests(requests: readonly LiveRequest[]): LiveRequest[]
 }
 
 /** Past either, a file's diff waits behind "Load diff": a phone draws it only when asked. */
-export const LOAD_LIMITS = { lines: 400, chars: 24_000 } as const
+const LOAD_LIMITS = { lines: 400, chars: 24_000 } as const
 
 /** Whether the record alone already says the file is too long to draw unasked, so it isn't even read. */
 export function largeByRecord(file: ReviewFile): boolean {
   return (file.added ?? 0) + (file.removed ?? 0) + file.unsure > LOAD_LIMITS.lines
 }
 
-export type RowKind = " " | "-" | "+"
+type RowKind = " " | "-" | "+"
 
 /** A stretch of characters inside a line, `[start, end)`. */
-export interface WordRange {
+interface WordRange {
   start: number
   end: number
 }
 
 /** Who wrote a changed row, drawn only in a block another writer shares. */
-export interface RowWriter {
+interface RowWriter {
   writer: TurnWriter
   thread?: string
   /** On the last row of one writer's stretch: how many lines the stretch has. */
@@ -96,7 +95,7 @@ export interface DiffRow {
   writer?: RowWriter
 }
 
-export interface DiffHunkView {
+interface DiffHunkView {
   oldStart: number
   newStart: number
   rows: DiffRow[]
@@ -331,38 +330,6 @@ export function rangeLabel(details: readonly CommentDetail[]): string {
       return `${name}:${lines}${details.length > 1 ? ` ${detail.side === "old" ? "before" : "after"}` : ""}`
     })
     .join(", ")
-}
-
-/**
- * A host from before `mako:live-turn-hunks` answers a turn's diff with both
- * versions whole: the same stretches, made here from the diff engine's parse.
- */
-export function hunksFromParsed(path: string, parsed: FileDiffMetadata | null, writers: readonly WriterRun[] | undefined, body: "checkpoints" | "journal"): Extract<TurnFileHunks, { kind: "text" }> {
-  const bare = (line: string | undefined) => (line ?? "").replace(/\r?\n$/u, "")
-  const hunks: TurnHunk[] = (parsed?.hunks ?? []).map((hunk) => {
-    const kinds: string[] = []
-    const lines: string[] = []
-    for (const content of hunk.hunkContent) {
-      if (content.type === "context") {
-        for (let index = 0; index < content.lines; index++) {
-          kinds.push(" ")
-          lines.push(bare(parsed!.additionLines[content.additionLineIndex + index]))
-        }
-        continue
-      }
-      for (let index = 0; index < content.deletions; index++) {
-        kinds.push("-")
-        lines.push(bare(parsed!.deletionLines[content.deletionLineIndex + index]))
-      }
-      for (let index = 0; index < content.additions; index++) {
-        kinds.push("+")
-        lines.push(bare(parsed!.additionLines[content.additionLineIndex + index]))
-      }
-    }
-    return { oldStart: hunk.deletionStart, newStart: hunk.additionStart, kinds: kinds.join(""), lines }
-  })
-  const shared = writers?.some((run) => run.writer !== "turn") ? [...writers] : undefined
-  return { kind: "text", path, hunks, oldLines: parsed?.deletionLines.length ?? 0, newLines: parsed?.additionLines.length ?? 0, limited: false, ...(shared && { writers: shared }), body }
 }
 
 /**

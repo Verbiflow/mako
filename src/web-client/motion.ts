@@ -25,7 +25,7 @@ export const THROWN: Spring = { response: 0.34, damping: 0.86 }
  * A spring given as a physics engine gives one (stiffness, damping, mass), as the response and damping ratio these
  * springs are stated in: the same motion, so a feel tuned elsewhere carries over exactly.
  */
-export function physicalSpring({ stiffness, damping, mass }: { stiffness: number; damping: number; mass: number }): Spring {
+function physicalSpring({ stiffness, damping, mass }: { stiffness: number; damping: number; mass: number }): Spring {
   return { response: (2 * Math.PI) / Math.sqrt(stiffness / mass), damping: damping / (2 * Math.sqrt(stiffness * mass)) }
 }
 
@@ -56,13 +56,13 @@ export function springPath(from: number, to: number, velocity: number, spring: S
 }
 
 /** Where an element is moved to, in pixels. */
-export interface Translation {
+interface Translation {
   x: number
   y: number
 }
 
 /** An element's translation as drawn this frame, mid-animation or not. */
-export function presentTranslate(element: Element): Translation {
+function presentTranslate(element: Element): Translation {
   const transform = getComputedStyle(element).transform
   if (!transform || transform === "none") return { x: 0, y: 0 }
   const matrix = new DOMMatrixReadOnly(transform)

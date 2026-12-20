@@ -11,6 +11,7 @@ import { store } from "@/state/session"
 import { threadsStore } from "@/state/thread-store"
 import { accountListStore } from "@/web-client/account-list"
 import { WebClient, WebClientContext } from "@/web-client/client"
+import { RemoteAppViews } from "@/web-client/app-views"
 import Desk from "@/web-client/desk"
 import { endMove, putMove } from "@/web-client/moves"
 import type { WebRoute } from "@/web-client/route"
@@ -157,6 +158,8 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
     releaseHidden: () => undefined,
   }),
 })
+// The started client's app follower, as its constructor makes it.
+Object.assign(client, { appViews: new RemoteAppViews(client) })
 
 // A continue under way, as this browser follows it after its press.
 const mac = { deviceId: STUDIO, name: "Studio" }

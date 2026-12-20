@@ -5,10 +5,10 @@ import type { WebClient } from "./client"
 import type { WebThread } from "./threads"
 
 /** How a Thread's archive went: done, or refused in its owner's words (`anyway`: its machine couldn't start). */
-export type ArchiveOutcome = { kind: "archived" } | { kind: "refused"; reason: string; anyway: boolean }
+type ArchiveOutcome = { kind: "archived" } | { kind: "refused"; reason: string; anyway: boolean }
 
 /** The words for a cloud archive's steps, as the screen that asked says them. */
-export const ARCHIVE_STEP_WORDS = { packing: "Saving its work…", ending: "Ending its machine…" } as const
+const ARCHIVE_STEP_WORDS = { packing: "Saving its work…", ending: "Ending its machine…" } as const
 
 /**
  * Archives a Thread from this browser, as its owner archives one. A cloud Thread's archive is the cloud's own: its
@@ -54,7 +54,7 @@ export async function archiveAndSay(client: WebClient, thread: WebThread, step: 
 }
 
 /** How long an archive from the list can be taken back before it's asked of its owner. */
-export const UNDO_MS = 5_000
+const UNDO_MS = 5_000
 /** After its owner archived it, a row stays hidden until the list drops it, at most this long. */
 const GONE_WITHIN_MS = 30_000
 const UNDO_TOAST = "web-archive-undo"

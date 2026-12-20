@@ -172,7 +172,7 @@ export function macWorktrees(gateway: Gateway, webDeviceId: string, deviceId: st
 }
 
 /** A first message, as every start carries it. */
-export interface FirstMessage {
+interface FirstMessage {
   text: string
   attachments: PromptAttachment[]
   title?: string
@@ -195,7 +195,7 @@ export function startTuning(harness: OfferedHarness, preference: SettingsPrefere
 }
 
 /** What a start runs with besides its message. */
-export interface Loadout {
+interface Loadout {
   harness: string
   tuning?: SessionSettings
   /** `accessInEffect(…).mode`: named, so the start runs in what the sheet showed, wherever it runs. */

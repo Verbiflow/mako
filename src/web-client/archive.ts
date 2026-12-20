@@ -29,7 +29,7 @@ export type ArchiveGateway = {
 /** What a step of a return sends, as the gateway reads it: where it goes, what the machine packed, or why it stopped. */
 export type ReturnRequest = ReturnBeginRequest | z.input<typeof ReturnReleaseRequestSchema> | z.input<typeof ReturnReasonRequestSchema>
 
-export type ArchiveCloudThreadOptions = {
+type ArchiveCloudThreadOptions = {
   /** Archive it though its machine can't start: its records are kept, its checkout's changes since it last moved aren't. */
   anyway?: boolean
   /** The archive's ID: the same ID asked again answers how it went. A new one by default. */

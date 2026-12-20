@@ -74,7 +74,7 @@ export function statusWords(status: Exclude<DockStatus, { kind: "working" }>): s
 }
 
 /** A lost link's status: what the capsule says of it follows the desk's stages (`@/lib/reconnect-stages`). */
-export type LinkStatus = Extract<DockStatus, { kind: "offline" | "reconnecting" }>
+type LinkStatus = Extract<DockStatus, { kind: "offline" | "reconnecting" }>
 
 /**
  * What the capsule offers for a lost link at each stage, as the desk's window does: nothing at first (Mako asks again by

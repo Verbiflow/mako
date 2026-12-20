@@ -14,7 +14,7 @@ import type { AccountListState } from "./account-list"
  * and was current within `HEARD_FRESH_MS` (each event, and each re-read of the devices while Settings shows, makes it
  * so); otherwise the counts stay, and each device's own record says how it stands.
  */
-export interface DeviceReadings {
+interface DeviceReadings {
   runs: Map<string, DeviceRuns>
   /** When the account last heard from each quiet device: its own word, said only while the list is current. */
   quiet: ReadonlyMap<string, string>

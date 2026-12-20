@@ -60,7 +60,7 @@ export function stepWords(call: ToolCall, running: boolean): string {
 }
 
 /** A run of steps as the phone's one line says it: how many, and the newest one. */
-export interface StepsLine {
+interface StepsLine {
   count: string
   newest: string
   /** The newest step is running now: the line says it in the present tense and sweeps. */
@@ -89,7 +89,7 @@ export function stepsLine(calls: readonly ToolCall[], live: boolean): StepsLine 
 }
 
 /** A step that began this recently animates in when it's drawn; older ones are simply there. */
-export const FRESH_STEP_MS = 3_000
+const FRESH_STEP_MS = 3_000
 
 export function freshStep(call: Pick<ToolCall, "startedAt">, now: number): boolean {
   return call.startedAt !== undefined && now - call.startedAt < FRESH_STEP_MS

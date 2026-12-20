@@ -15,6 +15,7 @@ import { openSetup } from "@/web-client/setup-open"
 import { accountListStore, type WebDevice } from "@/web-client/account-list"
 import { PlaceCheckoutInputSchema } from "@mako/host/contracts/place-checkout"
 import { WebClient, WebClientContext } from "@/web-client/client"
+import { RemoteAppViews } from "@/web-client/app-views"
 import { WebApp } from "@/web-client/app"
 import type { WebRoute } from "@/web-client/route"
 import { webSetup } from "@/web-client/setup-source"
@@ -350,6 +351,8 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
     releaseHidden: () => undefined,
   }),
 })
+// The started client's app follower, as its constructor makes it.
+Object.assign(client, { appViews: new RemoteAppViews(client) })
 
 
 // `&side=setup` opens Setup in the right rail over the Thread on screen.

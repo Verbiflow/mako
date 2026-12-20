@@ -367,9 +367,9 @@ assert.match(phone, /class="grid grid-cols-\[minmax\(0,max-content\)_auto_minmax
 assert.match(phone, /col-span-full grid min-h-11 grid-cols-subgrid/, "each row a subgrid of its window's")
 assert.match(phone, /class="justify-self-end whitespace-nowrap tabular[^"]*" data-pool-account-left="true">58% left</)
 // Under a finger it's a screen of its own, titled Usage, Back to Settings.
-const screen = renderToStaticMarkup(<UsageFrame onBack={() => undefined}><UsageScreen read={{ kind: "none", at: pooledAt }} /></UsageFrame>)
+const screen = renderToStaticMarkup(<UsageFrame onBack={() => undefined}><UsageScreen read={{ kind: "read", answer: { places: [] }, at: pooledAt }} /></UsageFrame>)
 assert.match(screen, /aria-label="Back to Settings"[^]*<h1[^>]*>Usage<\/h1>/)
-assert.match(renderToStaticMarkup(<UsageScreen read={{ kind: "none", at: pooledAt }} />), /No plan limits read yet/)
+assert.match(renderToStaticMarkup(<UsageScreen read={{ kind: "read", answer: { places: [] }, at: pooledAt }} />), /No plan limits read yet/)
 assert.match(renderToStaticMarkup(<UsageScreen read={{ kind: "failed", why: "The account couldn't be reached." }} />), /Usage couldn(&#x27;|')t be read/)
 
 console.log("Account limits render grouped by harness as one meter: what's left, the pace's gap, resets, balances, and nothing beside the name")

@@ -87,7 +87,7 @@ function activity(): WebActivity {
 }
 
 /** A Thread opening, as `openingThread` times it. */
-export interface ThreadOpening {
+interface ThreadOpening {
   painted(from: "kept" | "network", turns: number): void
   caughtUp(): void
   close(): void

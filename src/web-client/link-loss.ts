@@ -11,7 +11,7 @@ import { createHook, createStore } from "@/state/store"
  */
 type LinkLoss = { since: number; stage: ReconnectStage } | { since: undefined; stage: undefined }
 
-export const linkLossStore = createStore<LinkLoss>({ since: undefined, stage: undefined })
+const linkLossStore = createStore<LinkLoss>({ since: undefined, stage: undefined })
 const useLinkLoss = createHook(linkLossStore)
 
 /** Whether any conversation this page holds has a message whose answer was lost on the way. */
