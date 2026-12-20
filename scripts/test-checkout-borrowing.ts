@@ -212,7 +212,8 @@ assert.equal((await lapsing.borrowing.leases()).length, 0)
     })
     return broker
   }
-  const indexOf = (name: string) => JSON.parse(readFileSync(join(root, name, "placed.json"), "utf8"))
+  // A broker that never placed anything has no index on disk: a read doesn't write one.
+  const indexOf = (name: string) => (existsSync(join(root, name, "placed.json")) ? JSON.parse(readFileSync(join(root, name, "placed.json"), "utf8")) : [])
   const staging = () => readdirSync(join(root, "worktrees")).filter((name) => name.startsWith("."))
   const emptied = () => staging().every((name) => readdirSync(join(root, "worktrees", name)).length === 0)
 
@@ -355,4 +356,39 @@ for (const kept of ["memory", "disk", "restart"] as const) {
   assert.deepEqual(linked.refused, ["models: the grant for it was revoked"], "a revoke from another process stands")
 }
 
-console.log("checkout borrowing: carry and bring as leases, one lease per need, no value on disk, the device's grants keep to it, state kept across hosts, revocation removes links and copies but not the worktree's own files, refusals in words, revoked stays revoked, lapsed leases taken again, removal releases, nothing Mako didn't make is removed, not even inside a folder it copied, nor one made as the copy landed, a refused removal stays written down until it's done, a revoke stops a placement before it lands and takes it after, a lease taken again keeps what it placed, a failed or interrupted removal is finished, two brokers and two processes over one folder are one broker")
+// A worktree deleted without Mako forgetting it: the next background keep lets go of what it held, record, manifest
+// and lease, and renews the rest in one change. A keep for one returning worktree never judges the others.
+{
+  const pruneFolder = join(root, "borrowing-prune")
+  const keeper = CheckoutBorrowing.open(git, pruneFolder)
+  const kept = join(root, "worktrees", "shop-kept")
+  const deleted = join(root, "worktrees", "shop-deleted")
+  run(main, "worktree", "add", "-q", "-b", "mako/kept", kept)
+  run(main, "worktree", "add", "-q", "-b", "mako/deleted", deleted)
+  await keeper.carry("thread-kept", main, kept, [{ path: ".env", link: false }, { path: "local.json", link: false }])
+  await keeper.carry("thread-deleted", main, deleted, [{ path: ".env", link: false }, { path: "local.json", link: false }])
+  // SAFETY: the broker writes this index whole, by rename, as a list of placements with these fields.
+  const index = () => JSON.parse(readFileSync(join(pruneFolder, "placed.json"), "utf8")) as Array<{ lease: string; checkout: string }>
+  const gone = index().filter((item) => item.checkout === deleted).map((item) => item.lease)
+  assert.equal(gone.length, 2)
+  rmSync(deleted, { recursive: true, force: true })
+  await keeper.keep(kept)
+  assert.equal(index().length, 4, "a keep for one worktree leaves the others' records")
+  await keeper.keep()
+  assert.deepEqual(index().map((item) => item.checkout), [kept, kept], "the deleted worktree's placements are let go")
+  for (const lease of gone) {
+    assert.equal((await keeper.borrowing.lease(lease))?.ended, "released", "its leases end, released")
+    assert.ok(!existsSync(join(pruneFolder, "placed", `${lease}.json`)), "its manifests go")
+  }
+  assert.equal(readFileSync(join(kept, ".env"), "utf8"), `API_KEY=${CANARY}\n`, "the live worktree keeps its copy")
+  const renewed: string[] = []
+  for await (const event of keeper.borrowing.events()) if (event.event === "renewed" && event.lease) renewed.push(event.lease)
+  assert.ok(renewed.length >= 2 && renewed.every((lease) => !gone.includes(lease)), "only the live worktree's leases are renewed")
+  // Forgetting a worktree takes its manifests too, not only its records.
+  const live = index().map((item) => item.lease)
+  await keeper.forget(kept)
+  assert.deepEqual(index(), [])
+  assert.ok(live.every((lease) => !existsSync(join(pruneFolder, "placed", `${lease}.json`))))
+}
+
+console.log("checkout borrowing: carry and bring as leases, one lease per need, no value on disk, the device's grants keep to it, state kept across hosts, revocation removes links and copies but not the worktree's own files, refusals in words, revoked stays revoked, lapsed leases taken again, removal releases, nothing Mako didn't make is removed, not even inside a folder it copied, nor one made as the copy landed, a refused removal stays written down until it's done, a revoke stops a placement before it lands and takes it after, a lease taken again keeps what it placed, a failed or interrupted removal is finished, two brokers and two processes over one folder are one broker, a deleted worktree's placements are let go")

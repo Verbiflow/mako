@@ -238,33 +238,51 @@ export class CheckoutBorrowing {
 
   /** The worktree is gone: every lease it held ends, released. */
   async forget(checkout: string): Promise<void> {
-    const gone = await this.#edit((placed) => ({ keep: placed.filter((item) => item.checkout !== checkout), value: placed.filter((item) => item.checkout === checkout) }))
-    for (const item of gone) await this.borrowing.release(item.lease)
+    await this.#letGo((item) => item.checkout === checkout)
   }
 
   /**
    * Finishes removals cut short, renews what each worktree holds, takes again what lapsed while the device was off,
-   * and removes what was revoked, from this broker or another over the same folder.
+   * and removes what was revoked, from this broker or another over the same folder. Every lease is renewed in one
+   * change. A background pass also lets go of what was placed in a worktree that no longer exists: its files went with
+   * it, and renewing its leases kept them, and their share of every write, for good.
    */
   async keep(checkout?: string): Promise<void> {
     await this.borrowing.tick()
     await this.#queue
-    for (const item of await this.#placed()) {
-      if (checkout && item.checkout !== checkout) continue
+    // Background cleanup can pick up what fails later. A returning Thread must not start over a revoked file.
+    const tried = async (work: () => Promise<void>): Promise<boolean> => {
       try {
-        if (item.removing) {
-          await this.#unplace(item)
-          continue
-        }
-        const answer = await this.borrowing.renew(item.lease)
-        if ("lease" in answer) continue
-        if ("refusal" in answer && answer.refusal.refused === "expired") await this.#again(item)
-        else await this.#unplace(item)
+        await work()
+        return true
       } catch (error) {
-        // Background cleanup can pick up the removal later. A returning Thread must not start over a revoked file.
         if (checkout) throw error
+        return false
       }
     }
+    let held = (await this.#placed()).filter((item) => !checkout || item.checkout === checkout)
+    if (!checkout) {
+      const gone = await goneCheckouts(held.filter((item) => !item.placing).map((item) => item.checkout))
+      if (gone.size && (await tried(() => this.#letGo((item) => !item.placing && gone.has(item.checkout)))))
+        held = held.filter((item) => item.placing || !gone.has(item.checkout))
+    }
+    for (const item of held) if (item.removing) await tried(() => this.#unplace(item))
+    const renewing = held.filter((item) => !item.removing)
+    if (!renewing.length) return
+    let answers = new Map<string, BorrowAnswer>()
+    if (!(await tried(async () => { answers = await this.borrowing.renewAll(renewing.map((item) => item.lease)) }))) return
+    for (const item of renewing) {
+      const answer = answers.get(item.lease)
+      if (!answer || "lease" in answer) continue
+      await tried(() => ("refusal" in answer && answer.refusal.refused === "expired" ? this.#again(item) : this.#unplace(item)))
+    }
+  }
+
+  /** Placements whose worktree is gone, out of the index with their manifests, and their leases released. */
+  async #letGo(gone: (item: Placed) => boolean): Promise<void> {
+    const going = await this.#edit((placed) => ({ keep: placed.filter((item) => !gone(item)), value: placed.filter(gone) }))
+    for (const item of going) await this.#dropManifest(item.lease)
+    await this.borrowing.releaseAll(going.map((item) => item.lease))
   }
 
   async #decide(thread: string, repoRoot: string, checkout: string, asked: ReadonlyArray<{ path: string; link: boolean }>, why: string, arriving = false) {
@@ -459,9 +477,17 @@ export class CheckoutBorrowing {
     const placed = folder ? (JSON.parse((await readFile(join(folder, "placed.json"), "utf8").catch(() => "")) || "[]") as Placed[]) : this.#memory
     const { keep, value } = await change(placed)
     if (!folder) this.#memory = keep
-    else await writeFileAtomically(join(folder, "placed.json"), JSON.stringify(keep), { mode: 0o600 })
+    else if (keep !== placed) await writeFileAtomically(join(folder, "placed.json"), JSON.stringify(keep), { mode: 0o600 })
     return value
   }
+}
+
+/** Of these worktrees, the ones whose folder is gone. One that can't be looked at for another reason is kept. */
+async function goneCheckouts(checkouts: readonly string[]): Promise<Set<string>> {
+  const gone = new Set<string>()
+  for (const checkout of new Set(checkouts))
+    if (await lstat(checkout).then(() => false, (error: NodeJS.ErrnoException) => error.code === "ENOENT")) gone.add(checkout)
+  return gone
 }
 
 /** Never use a checkpoint link as the parent of a local file or follow an alias into a sibling repository. */
