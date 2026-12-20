@@ -4,7 +4,7 @@ import { gatewayHostCalls } from "./gateway-host-calls.js"
 import { decodeRuntimeValue } from "./runtime-value.js"
 
 /** The host call another device answers with how else it's reached (`@mako/protocol/direct-routes`). */
-export const DIRECT_ROUTES_CALL = "mako:direct-routes"
+const DIRECT_ROUTES_CALL = "mako:direct-routes"
 
 /**
  * Asks a device, through the gateway, how else it's reached: a passive look, which wakes nothing and counts as no one.

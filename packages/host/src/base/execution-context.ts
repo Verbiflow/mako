@@ -48,7 +48,7 @@ export function disconnectedContext(context: ExecutionContext | undefined): Exec
     : context
 }
 
-export type ContextCompatibility =
+type ContextCompatibility =
   | { kind: "compatible" }
   | { kind: "incompatible"; reason: string; retry?: true }
   | { kind: "unverified"; missing: string[] }

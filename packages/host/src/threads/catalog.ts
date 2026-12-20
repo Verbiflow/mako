@@ -148,7 +148,7 @@ function catalogTask(
  */
 const CATALOG_WORKER_STEADY_MS = 10 * 60_000
 
-export type TranscriptArtifact = ThreadFileContext
+type TranscriptArtifact = ThreadFileContext
 const MAX_TRANSCRIPT_ARTIFACTS = 32
 
 /** Content a page of a whole read carries, so the sync daemon, in its 128 MB heap, holds one page of a session at a time and never the session. */

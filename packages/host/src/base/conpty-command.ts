@@ -20,7 +20,7 @@ term.onExit(({ exitCode }) => process.exit(exitCode ?? 0))
 `
 
 /** A program to start, with its words and environment. */
-export interface ConptyCommand {
+interface ConptyCommand {
   executable: string
   args: string[]
   env: NodeJS.ProcessEnv

@@ -34,7 +34,7 @@ export interface StreamMismatchKindCount {
   firstSeen: number
 }
 
-export interface MismatchReport {
+interface MismatchReport {
   harness: string
   version: string | undefined
   conversation: string

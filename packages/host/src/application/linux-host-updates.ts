@@ -45,9 +45,9 @@ import { HOST_LINUX_RELEASE_URL, HostLinuxArchSchema, HostLinuxManifestSchema, t
  * has started (`start`), else back to the one before.
  */
 
-export type LinuxUpdatesMode = "auto" | "ask"
+type LinuxUpdatesMode = "auto" | "ask"
 
-export interface LinuxHostUpdatesOptions {
+interface LinuxHostUpdatesOptions {
   root: string
   follows: HostFollows
   /** The running build's install root. */

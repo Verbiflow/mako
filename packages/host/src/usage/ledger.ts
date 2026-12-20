@@ -5,7 +5,7 @@ import { DAYS, type UsageEvent } from "./scan.js"
 import { isBillingUnit } from "../contracts/usage-ledger.js"
 
 /** Where a file's last read stopped, and the reader's state there. */
-export interface FileCursor {
+interface FileCursor {
   offset: number
   state: JsonValue
   /** Why part of the file was left unread; kept while the file is in the window. */

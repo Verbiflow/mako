@@ -62,7 +62,7 @@ export const RETRY_STEPS_MS = [10_000, 30_000, 60_000, 120_000, 300_000, 600_000
  * native code, and the dialog that held the keychain on 2026-12-11 had no unlock to post. Each attempt costs one
  * `security` read, shared by every conversation waiting on the same sign-in (`CredentialRevisions`).
  */
-export const KEYCHAIN_STEPS_MS = [10_000, 30_000, 60_000] as const
+const KEYCHAIN_STEPS_MS = [10_000, 30_000, 60_000] as const
 
 /**
  * The waits for a session another program was seen holding, the last repeating: that holder is usually a harness
@@ -216,7 +216,7 @@ export function carriedDigest(digest: NonNullable<LiveRequest["digest"]>): NonNu
 }
 
 /** How often a resting digest tries by itself: an Apex silent after its limit cleared is what this exists to prevent. */
-export const RESTING_TRY_MS = 60 * 60_000
+const RESTING_TRY_MS = 60 * 60_000
 
 /**
  * `request` where Mako stops retrying: never the reports. An unheard digest rests and goes with the next turn that can
@@ -243,7 +243,7 @@ export function waitsAgain(request: LiveRequest, cause: RetryCause | undefined, 
 }
 
 /** How long a digest of Fins' news waits on a limit before it rests (`waitsAgain`). */
-export const DIGEST_LIMIT_REST_MS = 6 * 60 * 60_000
+const DIGEST_LIMIT_REST_MS = 6 * 60 * 60_000
 
 /**
  * The queued messages a failure left, held to go again (`nextRetry`), or

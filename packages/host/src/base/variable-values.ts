@@ -17,14 +17,14 @@ import { hostWarn } from "./host-log.js"
  * capture and serve sessions read to hide the values in the record store, the account's copies and every view.
  */
 
-export type HeldValue = { name: string; value: string }
+type HeldValue = { name: string; value: string }
 type Held = HeldValue
 
 /** The variables' folder on a cloud machine: the agent's (`shell.sh` reads the same). */
-export const MACHINE_VARIABLES_DIR = join(process.env.MAKO_BORROW_DIR ?? "/run/mako/secrets/borrow", "vars")
+const MACHINE_VARIABLES_DIR = join(process.env.MAKO_BORROW_DIR ?? "/run/mako/secrets/borrow", "vars")
 
 /** Reads a machine's placed variables: each file a name, its content the value. */
-export async function readPlacedVariables(dir = MACHINE_VARIABLES_DIR): Promise<Held[]> {
+async function readPlacedVariables(dir = MACHINE_VARIABLES_DIR): Promise<Held[]> {
   const names: string[] = await readdir(dir).catch(() => [])
   const read = await Promise.all(names.filter((name) => VARIABLE_NAME.test(name)).map(async (name): Promise<Held> => ({ name, value: await readFile(join(dir, name), "utf8").catch(() => "") })))
   return read.filter((each) => each.value.length > 0)

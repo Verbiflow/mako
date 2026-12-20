@@ -23,7 +23,7 @@ export interface ArchiveSlice {
  * Where this desktop keeps the copies it read, one folder an account, and how long after it last opened one: a Thread
  * opened again reads only what changed since, and one nobody opens for `keptFor` goes from this Mac.
  */
-export interface HistoryReads {
+interface HistoryReads {
   folder: string
   keptFor: number
 }

@@ -90,7 +90,7 @@ function candidatesIn(command: string, env: NodeJS.ProcessEnv, home: string, nvm
  * reads from the drive's root (`/usr/local/bin` is `C:\usr\local\bin`) where any account may make it.
  */
 /** PATH's folders on a drive, as Windows' launches search them. */
-export function windowsPathFolders(env: NodeJS.ProcessEnv = process.env): string[] {
+function windowsPathFolders(env: NodeJS.ProcessEnv = process.env): string[] {
   return (environmentVariable(env, "PATH") ?? "").split(delimiter).filter((folder) => /^[a-zA-Z]:[\\/]/.test(folder))
 }
 

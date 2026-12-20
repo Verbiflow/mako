@@ -16,7 +16,7 @@ import { APEX_LINE_CHARS, APEX_MORE_CHARS, PLAN_FILE, PLAN_SECTIONS, RULE_LAYER_
  * off); `back`, as Bring it back to this Mac; `device`, to another of the person's devices by its name
  * (docs/device-network.md), as a move to the cloud goes.
  */
-export type ThreadDestination = "cloud" | "back" | "device"
+type ThreadDestination = "cloud" | "back" | "device"
 
 export interface ThreadsMoveInput {
   to: ThreadDestination
@@ -29,7 +29,7 @@ export interface ThreadsMoveInput {
 }
 
 /** Why a move wasn't taken up, said as the app says it. */
-export type ThreadMoveRefusal = "unavailable" | "no-thread" | "not-yours" | "already-there" | "from-the-mac" | "kept-here" | "no-device" | "place-unavailable"
+type ThreadMoveRefusal = "unavailable" | "no-thread" | "not-yours" | "already-there" | "from-the-mac" | "kept-here" | "no-device" | "place-unavailable"
 
 export interface ThreadMoveRefused {
   refused: ThreadMoveRefusal
@@ -53,7 +53,7 @@ export type ThreadsMoveResult =
   | ThreadMoveRefused
 
 /** What the app does to a Thread from its menu, for `thread`: `file` is Part of an Apex, `unfile` its Undo. */
-export type ThreadAction = "rename" | "archive" | "restore" | "file" | "unfile" | "status" | "unread"
+type ThreadAction = "rename" | "archive" | "restore" | "file" | "unfile" | "status" | "unread"
 
 export interface ThreadActInput {
   action: ThreadAction
@@ -69,7 +69,7 @@ export interface ThreadActInput {
   clientKey: string
 }
 
-export type ThreadActRefusal = "unavailable" | "no-thread" | "not-yours" | "no-title" | "no-apex" | "no-status" | "failed"
+type ThreadActRefusal = "unavailable" | "no-thread" | "not-yours" | "no-title" | "no-apex" | "no-status" | "failed"
 
 export type ThreadActResult =
   | { outcome: "renamed"; title: string }
@@ -149,7 +149,7 @@ export type HarnessActResult =
  * The person's automations (`contracts/automations.ts`), for an agent: read them and their runs, run one now, turn one
  * off, and propose creating, changing, deleting or turning one on, which waits for the person's approval.
  */
-export type AutomationAction = "list" | "get" | "runs" | "create" | "update" | "delete" | "enable" | "disable" | "run_now" | "proposal"
+type AutomationAction = "list" | "get" | "runs" | "create" | "update" | "delete" | "enable" | "disable" | "run_now" | "proposal"
 
 export interface AutomationActInput {
   action: AutomationAction
@@ -211,7 +211,7 @@ export type AutomationActResult =
  * One thing a turn waits on, as the agent names it: a Fin of this Thread, a pull request until checks, review or merge,
  * this Thread's app check under way, or the person's answer on a device to a call that waits for it.
  */
-export type TurnWaitOn = { fin: string } | { pull: string; until?: "checks" | "review" | "merge" } | { check: "quick" | "full"; target?: string } | { device: string; ask: string }
+type TurnWaitOn = { fin: string } | { pull: string; until?: "checks" | "review" | "merge" } | { check: "quick" | "full"; target?: string } | { device: string; ask: string }
 
 /**
  * A turn's wait (`contracts/turn-waits.ts`): start one, cancel it, or read it. A start names what it waits on, a time
@@ -441,7 +441,7 @@ export const AUTOMATION_RUN_TOOL: ThreadToolDefinition = {
   },
 }
 
-export const WAIT_TOOL: ThreadToolDefinition = {
+const WAIT_TOOL: ThreadToolDefinition = {
   channel: "mako:turn-wait",
   replay: "replay",
   filled: ["conversation"],
@@ -466,7 +466,7 @@ export const WAIT_TOOL: ThreadToolDefinition = {
   },
 }
 
-export const APEX_TOOL: ThreadToolDefinition = {
+const APEX_TOOL: ThreadToolDefinition = {
   channel: "mako:apex-act",
   replay: "replay",
   filled: ["conversation"],
@@ -503,7 +503,7 @@ export const APEX_TOOL: ThreadToolDefinition = {
   },
 }
 
-export const MEMORY_TOOL: ThreadToolDefinition = {
+const MEMORY_TOOL: ThreadToolDefinition = {
   channel: "mako:memory-save",
   replay: "replay",
   filled: ["conversation"],
@@ -526,7 +526,7 @@ export const MEMORY_TOOL: ThreadToolDefinition = {
   },
 }
 
-export const MEMORY_RECALL_TOOL: ThreadToolDefinition = {
+const MEMORY_RECALL_TOOL: ThreadToolDefinition = {
   channel: "mako:memory-recall",
   replay: "read",
   filled: ["conversation"],
@@ -542,7 +542,7 @@ export const MEMORY_RECALL_TOOL: ThreadToolDefinition = {
   },
 }
 
-export const SKILL_TOOL: ThreadToolDefinition = {
+const SKILL_TOOL: ThreadToolDefinition = {
   channel: "mako:skill-act",
   replay: "replay",
   filled: ["conversation"],
@@ -562,7 +562,7 @@ export const SKILL_TOOL: ThreadToolDefinition = {
   },
 }
 
-export const HOOK_TOOL: ThreadToolDefinition = {
+const HOOK_TOOL: ThreadToolDefinition = {
   channel: "mako:hook-act",
   replay: "replay",
   filled: ["conversation"],
@@ -584,7 +584,7 @@ export const HOOK_TOOL: ThreadToolDefinition = {
   },
 }
 
-export const MCP_TOOL: ThreadToolDefinition = {
+const MCP_TOOL: ThreadToolDefinition = {
   channel: "mako:mcp-act",
   replay: "replay",
   filled: ["conversation"],

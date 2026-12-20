@@ -9,7 +9,7 @@ export const LiveHistoryCursorSchema = z.lazy(() => z.object({
 }))
 export type LiveHistoryCursor = z.infer<typeof LiveHistoryCursorSchema>
 
-export const LiveHistoryAddressSchema = z.lazy(() => z.discriminatedUnion("kind", [
+const LiveHistoryAddressSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("live"), index: z.number().int().nonnegative() }),
   /** A saved entry of the capture's native base, by its id. */
   z.object({ kind: z.literal("base"), id: z.string() }),

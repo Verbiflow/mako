@@ -69,7 +69,7 @@ export interface AutoUpdateLifecycle {
   installHandingOff(): Promise<{ failed?: string }>
 }
 
-export interface AutoUpdateTiming {
+interface AutoUpdateTiming {
   /** The first look after the host starts. */
   firstAfterMs: number
   /** Then a look this often, plus up to `spreadMs` at random, so Macs and restarts don't all fetch at once. */
@@ -145,7 +145,7 @@ const INSTALLED_SAID_MS = 24 * 60 * 60_000
 /** What a ready build of its own still waits on, or how it installs now. */
 type Verdict = { wait: AutoUpdateWait } | { install: "quiet" } | { install: "hand-off"; turns: number }
 
-export interface LocalAutoUpdatesOptions {
+interface LocalAutoUpdatesOptions {
   builder: AutoUpdateBuilder
   lifecycle: AutoUpdateLifecycle
   /** Where the person's choice and the last failure are kept: `updates/auto.json`. */

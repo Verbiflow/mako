@@ -83,7 +83,7 @@ function ended<Result>(result: Result, done: () => void): Result {
   return result
 }
 
-export interface EventLoopWatchOptions {
+interface EventLoopWatchOptions {
   /** How often the loop is checked while the host works. */
   resolutionMs?: number
   /** A check this late is a hold: logged, and kept in `/health`. */

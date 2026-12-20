@@ -4,7 +4,7 @@ import type { Lease } from "@mako/protocol/borrow"
 const ENDED_KEPT = 256
 
 /** A point in a holder's changes: what an async step began at, so its result can be fenced against what came since. */
-export type HeldGeneration = number
+type HeldGeneration = number
 
 /**
  * The leases a place holds, as either side of borrowing holds them (the source serving, the borrower using), under one

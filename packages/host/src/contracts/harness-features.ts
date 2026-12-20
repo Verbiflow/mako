@@ -4,7 +4,7 @@ import type { HarnessUsageKey } from "./harness-usage.js"
 import { localWords } from "@mako/protocol/computer-words"
 
 /** A declaration the window shows: a live capability, a usage reading, or the harness's artifact previews. */
-export type DeclarationKey = `capabilities.${LiveCapabilityKey}` | `usage.${HarnessUsageKey}` | "artifacts"
+type DeclarationKey = `capabilities.${LiveCapabilityKey}` | `usage.${HarnessUsageKey}` | "artifacts"
 
 /**
  * What the person gets where each declaration is implemented, in the words
@@ -143,7 +143,7 @@ export interface NativeFeature {
 type NotImplemented = Exclude<Capability, { state: "implemented" }>
 
 /** Where Mako stands on one feature for one harness, as its definition says it. */
-export type FeatureStanding =
+type FeatureStanding =
   /** The harness's own implementation, shown in Mako. */
   | { state: "implemented"; through: "harness"; via: string }
   /** The harness's own, shown as its tool rows; the vocabulary names them. */
@@ -153,7 +153,7 @@ export type FeatureStanding =
   | NotImplemented
 
 /** One harness's declaration of one shared feature: its own form, if it has one, and where Mako stands. */
-export interface FeatureDeclaration {
+interface FeatureDeclaration {
   native?: NativeFeature
   mako: FeatureStanding
 }
@@ -177,7 +177,7 @@ export const makosOwn = (note?: string): FeatureStanding =>
 export const TOOL_ROWS_VIA = "Its tool rows in the transcript."
 
 /** Where Mako shows one of a harness's own features: its tool rows, or why nothing does. */
-export type UniqueShown = { state: "implemented"; via: string; tools: readonly string[] } | NotImplemented
+type UniqueShown = { state: "implemented"; via: string; tools: readonly string[] } | NotImplemented
 
 /**
  * Something only this harness has, as its own types, docs or binary show it

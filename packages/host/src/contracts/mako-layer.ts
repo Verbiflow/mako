@@ -64,7 +64,7 @@ export const NATIVE_CAPABILITIES = {
   browser: { by: "computer" },
   computer: { by: "computer" },
 } as const satisfies Record<string, { by: ToolFamily }>
-export type NativeCapability = keyof typeof NATIVE_CAPABILITIES
+type NativeCapability = keyof typeof NATIVE_CAPABILITIES
 
 /** The named blocks of Mako's instructions, so the suite can check each reached the model and an adapter can place them apart. */
 export const INSTRUCTION_BLOCKS = {
@@ -87,7 +87,7 @@ export const INSTRUCTION_BLOCKS = {
   /** The skills this Thread reaches that its harness doesn't load itself, by name and description (`skillsBlock`). */
   skills: { cadence: "session" },
 } as const satisfies Record<string, { cadence: "session" | "per-message" }>
-export type InstructionBlockId = keyof typeof INSTRUCTION_BLOCKS
+type InstructionBlockId = keyof typeof INSTRUCTION_BLOCKS
 
 export interface InstructionBlock {
   id: InstructionBlockId
@@ -140,7 +140,7 @@ export function instructionText(layer: MakoLayer): string | undefined {
 // ── What an adapter declares ──
 
 /** The contract's own fallbacks, in the order each capability tries them. */
-export type LayerFallback =
+type LayerFallback =
   /** Instructions in Mako's note before each prompt, which every reader of history strips. */
   | "prompt-note"
   /** A tool that can't be removed is refused per call. */

@@ -78,7 +78,7 @@ export type LiveListing = LiveSummary & {
   railOnly?: true
 }
 
-export type HostEventBody =
+type HostEventBody =
   | { type: "view-hint"; hint: import("./view-hints.js").ViewHint }
   | { type: "application-lifecycle"; lifecycle: LifecycleState }
   | { type: "installation"; installation: UpdateInstallation }

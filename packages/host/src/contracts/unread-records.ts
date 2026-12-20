@@ -11,13 +11,13 @@ import { RecordRefSchema } from "@mako/sessions/entries"
  */
 
 /** The newest record of a row, which its Original opens: an entry of a saved session, or the stream line a live one came in. */
-export const UnreadExampleSchema = z.lazy(() => z.discriminatedUnion("kind", [
+const UnreadExampleSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("entry"), path: z.string(), id: z.string(), record: RecordRefSchema.optional() }),
   z.object({ kind: z.literal("stream"), frame: RecordRefSchema }),
   z.object({ kind: z.literal("none") }),
 ]))
 
-export const UnreadRowSchema = z.lazy(() => z.object({
+const UnreadRowSchema = z.lazy(() => z.object({
   harness: z.string(),
   /** Null where nothing names the version: the record store doesn't hold the session yet, or the launch reported none. */
   version: z.string().nullable(),

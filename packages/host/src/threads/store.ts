@@ -175,7 +175,7 @@ export class ThreadOperationConflictError extends Error {
 }
 
 /** A follow-up's disposition that doesn't match the action as it stands, saying how, so the caller can send the right one. */
-export class ReportActionMismatchError extends ThreadOperationConflictError {
+class ReportActionMismatchError extends ThreadOperationConflictError {
   constructor(id: string, why: string) {
     super(id)
     this.message = why
@@ -205,7 +205,7 @@ const DAMAGED_CODES = new Set([11, 26])
 const SqliteErrorSchema = z.lazy(() => z.object({ errcode: z.number() }))
 
 /** The store, or why Threads are off; a store started over after damage has both. */
-export interface OpenedThreadStore {
+interface OpenedThreadStore {
   store: ThreadStore | null
   problem?: string
 }
@@ -235,7 +235,7 @@ export function openThreadStore(path: string, options: ThreadStoreOptions = {}):
   }
 }
 
-export type SessionOrigin = "imported" | "started" | "captured" | "fork" | "new"
+type SessionOrigin = "imported" | "started" | "captured" | "fork" | "new"
 
 /** What a journal's metadata says about where it came from. */
 export interface JournalFacts {
@@ -357,7 +357,7 @@ export interface QueuedSpawn {
 /** A Thread's name and where it came from, as a list of many Threads reads it (`titlesOf`). */
 export type ThreadTitle = Pick<ThreadRecord, "title" | "titleSource">
 
-export interface StoreConflict {
+interface StoreConflict {
   sessions: [SessionId, SessionId]
   reason: string
 }
@@ -399,13 +399,13 @@ export interface ThreadStoreOptions {
   versionPerTurn?: boolean
 }
 
-export interface MoveStatus {
+interface MoveStatus {
   phase: MovePhase
   thread: ThreadId
   target: ExecutionOwner
 }
 
-export interface MovingSession {
+interface MovingSession {
   session: SessionId
   journals: string[]
   natives: { harness: string; nativeId: string }[]
@@ -500,7 +500,7 @@ export interface KeptMark {
   journals: number
 }
 /** What was kept after a mark, oldest first, and the mark it leaves off at (`keptSince`). */
-export interface KeptSince {
+interface KeptSince {
   reports: Report[]
   answers: KeptAnswer[]
   /** Threads whose title changed or whose Sessions gained a journal. */
@@ -532,7 +532,7 @@ const MoveRowSchema = z.lazy(() => z.object({
   outcome: z.string().nullable(),
 }))
 type MoveRow = z.infer<typeof MoveRowSchema>
-export type MovePhase = z.infer<typeof MovePhaseSchema>
+type MovePhase = z.infer<typeof MovePhaseSchema>
 interface ReleasedMove { move: MoveRow; handoff: Handoff }
 const MoveBeganSchema = z.lazy(() => z.object({ move: MoveIdSchema, thread: ThreadIdSchema, sessions: z.array(SessionIdSchema) }))
 const MovedSchema = z.lazy(() => z.object({ move: MoveIdSchema }))
@@ -557,7 +557,7 @@ const WorktreeRowSchema = z.lazy(() => z.object({
 }))
 const WorktreeRepositoryRowSchema = z.lazy(() => z.object({ path: z.string(), checkout: z.string(), repo_root: z.string(), base: z.string() }))
 /** One repository's worktree in a Thread's checkout of several. */
-export interface WorktreeRepository {
+interface WorktreeRepository {
   path: string
   repoRoot: string
   base: string
@@ -643,7 +643,7 @@ const ReportRowSchema = z.lazy(() => z.object({ record: z.string(), wake_request
  * answers, the operation whose repeat it is, who gave it and its words, and the message that carries it to the Fin
  * under the request it's sent as, so a host that stopped before it was delivered sends that same request once.
  */
-export const KeptAnswerSchema = z.lazy(() => z.object({
+const KeptAnswerSchema = z.lazy(() => z.object({
   ask: z.string().min(1).max(600),
   child: ThreadIdSchema,
   op: z.string().min(1).max(600),
@@ -670,7 +670,7 @@ function keptAnswer(row: Record<string, SQLOutputValue>): KeptAnswer {
  * request it's sent as, so a host that stopped before it was delivered sends that same request once, and none sends
  * a wait's outcome twice.
  */
-export const KeptPullWakeSchema = z.lazy(() => z.object({
+const KeptPullWakeSchema = z.lazy(() => z.object({
   wait: z.string().min(1).max(1200),
   child: ThreadIdSchema,
   /** A report in the retained dependency registration, and its pull request by `pullKey`: what must still stand for it to go. */
@@ -696,7 +696,7 @@ function keptPullWake(row: Record<string, SQLOutputValue>): KeptPullWake {
  * before it wakes the sender, so a host that stopped before that wake was queued sends it once, and a turn that ends
  * again (a continuation of one a host's stop cut) replies nothing more.
  */
-export const ApexMessageSchema = z.lazy(() => z.object({
+const ApexMessageSchema = z.lazy(() => z.object({
   request: z.string().min(1).max(200),
   sender: z.object({ thread: ThreadIdSchema, session: SessionIdSchema }),
   thread: ThreadIdSchema,
@@ -748,7 +748,7 @@ function keptTurnWait(row: Record<string, SQLOutputValue>): TurnWait {
 }
 
 /** A report its parent hasn't heard yet, and the request already named to carry it, if one was. */
-export interface WaitingReport {
+interface WaitingReport {
   report: Report
   wake?: string
 }

@@ -4,7 +4,7 @@ import type { TokenCounts } from "./providers-acp.js"
 /** Codex refuses a longer objective (`MAX_THREAD_GOAL_OBJECTIVE_CHARS`, codex 0.159); Mako holds every harness to it. */
 export const GOAL_OBJECTIVE_LIMIT = 4_000
 
-export const GOAL_STATUSES = ["active", "paused", "blocked", "complete", "budget-limited", "usage-limited"] as const
+const GOAL_STATUSES = ["active", "paused", "blocked", "complete", "budget-limited", "usage-limited"] as const
 export type GoalStatus = (typeof GOAL_STATUSES)[number]
 
 const count = z.number().int().nonnegative()
@@ -181,7 +181,7 @@ export function goalContinuePrompt(objective: string): string {
   ].join("\n")
 }
 
-export type GoalReport = { kind: "working" } | { kind: "complete" | "blocked"; note?: string }
+type GoalReport = { kind: "working" } | { kind: "complete" | "blocked"; note?: string }
 
 /** The status line that ends a turn of Mako's loop; a reply without one is still working. */
 export function readGoalReport(reply: string): GoalReport {

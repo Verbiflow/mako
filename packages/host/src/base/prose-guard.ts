@@ -1,7 +1,7 @@
 import type { LiveRequest } from "../contracts/live-conversations.js"
 import type { GuardedChange, GuardVerdict, Prose, ProseReads, ProseSource } from "../contracts/prose-guard.js"
 
-export interface ProseGuardDeps {
+interface ProseGuardDeps {
   /** The conversation's messages as memory holds them, and the one whose turn runs now. */
   requests(conversation: string): readonly LiveRequest[] | undefined
   active(conversation: string): string | null

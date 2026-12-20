@@ -14,7 +14,7 @@ import { ControlVideoBoxSchema } from "./control-video.js"
  *
  * Every unit reaches the host as one encoded `ControlVideoPacket`, and every key unit carries its `avcC`.
  */
-export const LiveVideoSourceSchema = z.lazy(() => z.discriminatedUnion("kind", [
+const LiveVideoSourceSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("frames") }).strict(),
   z.object({ kind: z.literal("page"), page: z.string().min(1).max(100) }).strict(),
   z.object({ kind: z.literal("window"), windowId: z.number().int().positive() }).strict(),

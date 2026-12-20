@@ -14,7 +14,7 @@ export {
 } from "@mako/protocol/account-home"
 
 /** The person's word: not asked yet, send them to cloud machines, or keep them on this Mac. */
-export type GlobalInstructionsDecision = "unasked" | "allowed" | "declined"
+type GlobalInstructionsDecision = "unasked" | "allowed" | "declined"
 
 /** Why a file stays on this Mac. */
 export type GlobalInstructionStays = "secret" | "too-large" | "link" | "unreadable" | "too-many"

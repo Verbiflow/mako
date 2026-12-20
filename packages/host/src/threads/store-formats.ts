@@ -9,7 +9,7 @@ import { SESSION_MEMORY_SCHEMA, type SessionMemory } from "./session-memory.js"
 import { THREAD_STORE_SCHEMA, type ThreadStore } from "./store.js"
 
 /** Where each shared store is, and the two this host keeps open. */
-export interface StoreFormatSources {
+interface StoreFormatSources {
   /** Open, its standing follows a newer Mako's change made since; null when it didn't open, and its file is read instead. */
   threads: ThreadStore | null
   threadsPath: string

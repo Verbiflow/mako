@@ -51,7 +51,7 @@ export interface UsageEvent extends UsageTokenCounts {
 }
 
 /** Which lines are worth decoding. */
-export interface LineScreen {
+interface LineScreen {
   /** Lines holding none of these strings are skipped without being decoded. */
   needles: readonly string[]
   /**
@@ -154,7 +154,7 @@ export async function discover(roots: readonly string[], since: number, name?: s
   return files.sort((left, right) => right.mtimeMs - left.mtimeMs || right.path.localeCompare(left.path))
 }
 
-export interface AppendedRead {
+interface AppendedRead {
   /** The offset after the last complete line read; the next read starts here. */
   end: number
   /** Lines over `MAX_LINE_BYTES` holding a needle, skipped: usage left unread. */

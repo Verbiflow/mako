@@ -43,7 +43,7 @@ const RecordSchema = z.lazy(() => z.object({
   session: z.string().nullable().optional(),
 }).loose())
 const RegistrySchema = z.lazy(() => z.object({ children: z.array(RecordSchema) }))
-export type ProviderChildRecord = z.infer<typeof RecordSchema>
+type ProviderChildRecord = z.infer<typeof RecordSchema>
 
 export class ProviderChildren {
   readonly path: string

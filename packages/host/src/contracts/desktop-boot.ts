@@ -24,7 +24,7 @@ export function withDesktopBoot(encoded: EncodedValue, desktop: DesktopBoot): En
 }
 
 /** What a window takes from its boot of the machine it's on. */
-export interface BootMachine {
+interface BootMachine {
   machine: MachineOffer
   sourceRoot: string | undefined
 }

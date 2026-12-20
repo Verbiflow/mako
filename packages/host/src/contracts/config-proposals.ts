@@ -17,14 +17,14 @@ export type ProposalKind = z.infer<typeof ProposalKindSchema>
 export const ProposalChangeSchema = z.enum(["create", "update", "delete", "enable"])
 export type ProposalChange = z.infer<typeof ProposalChangeSchema>
 
-export const ProposalStatusSchema = z.enum(["pending", "approved", "declined", "expired", "stale"])
-export type ProposalStatus = z.infer<typeof ProposalStatusSchema>
+const ProposalStatusSchema = z.enum(["pending", "approved", "declined", "expired", "stale"])
+type ProposalStatus = z.infer<typeof ProposalStatusSchema>
 
 /** A proposal no one decides on in this long expires. */
 export const PROPOSAL_TTL_MS = 3 * 24 * 60 * 60_000
 
 /** Who proposed it: the agent's conversation, which hears the decision, its Thread's title and harness as the card names them. */
-export const ProposerSchema = z.lazy(() => z.object({
+const ProposerSchema = z.lazy(() => z.object({
   conversation: z.string().max(200),
   title: z.string().max(200).optional(),
   harness: z.string().max(40).optional(),
@@ -81,7 +81,7 @@ export const ForwardedOutcomeSchema = z.lazy(() => z.object({ status: z.enum(["a
 export type ForwardedOutcome = z.infer<typeof ForwardedOutcomeSchema>
 
 /** Where a change beyond a Thread applies: the Thread's project (its files, or its repository), or the person everywhere. */
-export type ProposalScope = "project" | "you"
+type ProposalScope = "project" | "you"
 
 /** A labelled setting on a proposal's card, as it was and as it would be: absent on the side it isn't. */
 export interface ProposalFormField {

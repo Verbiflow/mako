@@ -35,7 +35,7 @@ const BETWEEN_TURNS = /^A Thread goes back between turns: (.*?)\.?$/s
 /** What the Thread's machine is refused for when it can't start: the words the cloud's refusals use (`thread/core.ts`). */
 const UNSTARTED = /couldn't start in the cloud|didn't start in the cloud in time|Mako Cloud is full/
 
-export const CloudArchivePlanSchema = z.lazy(() => z.object({
+const CloudArchivePlanSchema = z.lazy(() => z.object({
   op: z.uuid(),
   thread: z.string(),
   /** Its conversations whose harness started on the machine, which it packs; none when nothing ran there. */
@@ -103,14 +103,14 @@ export interface CloudReturnSteps {
   archiveReturn(threadId: string, move: string): Promise<ReturnState>
 }
 
-export type CloudArchiveLogFields = Record<string, string | number | boolean | undefined>
+type CloudArchiveLogFields = Record<string, string | number | boolean | undefined>
 /** Where an archive's lines go: a host's log, a browser's console. */
-export type CloudArchiveLog = {
+type CloudArchiveLog = {
   info(message: string, fields: CloudArchiveLogFields): void
   warn(message: string, fields: CloudArchiveLogFields): void
 }
 
-export type CloudArchiverOptions = {
+type CloudArchiverOptions = {
   plans: CloudArchivePlans
   /** The account's return steps; throws, saying why, while there's no account to ask. */
   account(): CloudReturnSteps

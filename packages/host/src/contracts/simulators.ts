@@ -10,8 +10,8 @@ import type { HostCallReplay } from "./host-call-policy.js"
  * doors are of `AGENT_TOOLS`.
  */
 
-export type SimulatorPlatform = "ios" | "android"
-export type SimulatorForm = "phone" | "tablet"
+type SimulatorPlatform = "ios" | "android"
+type SimulatorForm = "phone" | "tablet"
 
 /**
  * Where a host's simulators run: this Mac, another Mac of the person's (over its runtime link), a remote Mac, or a
@@ -20,7 +20,7 @@ export type SimulatorForm = "phone" | "tablet"
 export type SimulatorHostKind = "local" | "mac" | "remote" | "stand-in"
 
 /** Why a host can't run a platform. */
-export type SimulatorBlocker =
+type SimulatorBlocker =
   /** Simulators run on macOS alone. */
   | "not-macos"
   /** No Xcode: the Command Line Tools have no `simctl` and no Simulator. */
@@ -67,7 +67,7 @@ export interface SimulatorHostSummary {
   billed?: true
 }
 
-export type SimulatorState = "shutdown" | "booting" | "booted" | "shutting-down"
+type SimulatorState = "shutdown" | "booting" | "booted" | "shutting-down"
 
 export interface SimulatorSummary {
   hostId: string
@@ -187,7 +187,7 @@ export type SimulatorAction =
 /** What `read` reads: the page Safari shows (through WebKit's inspector), its console since a cursor, or the screen's accessibility tree. */
 export type SimulatorReadKind = "page" | "console" | "accessibility"
 
-export type SimulatorRefusalReason =
+type SimulatorRefusalReason =
   /** No host here can do it: its blocker says why. */
   | "unavailable"
   /** Another Thread holds the simulator. */
@@ -229,7 +229,7 @@ export interface SimulatorsOpenInput {
   /** A page to open in Safari once it's up. */
   url?: string
 }
-export interface SimulatorsOpened {
+interface SimulatorsOpened {
   simulator: ListedSimulator
   claim: SimulatorClaim
   next: string
@@ -241,7 +241,7 @@ export interface SimulatorsActInput {
   host: string
   action: SimulatorAction
 }
-export interface SimulatorsActed {
+interface SimulatorsActed {
   /** How long the host took to do it. */
   ms: number
 }
@@ -254,7 +254,7 @@ export interface SimulatorsReadInput {
   /** For `console`: the cursor an earlier read returned. */
   after?: number
 }
-export interface SimulatorsRead {
+interface SimulatorsRead {
   what: SimulatorReadKind
   /** What the host read, as JSON. */
   state: unknown
@@ -295,7 +295,7 @@ export interface SimulatorsRecordInput {
   host: string
   recording: "start" | "stop"
 }
-export interface SimulatorsRecorded {
+interface SimulatorsRecorded {
   /** The recording's file, once stopped. */
   path?: string
   /** For a caller under a session lease, the stopped recording given to its lease (the file stays on its Mac). */
@@ -330,7 +330,7 @@ export interface SimulatorsWatchInput {
   /** This viewer is done: it stops watching at once, and a screen nobody else watches stops streaming. */
   leave?: boolean
 }
-export interface SimulatorsWatched {
+interface SimulatorsWatched {
   /** False once the screen stopped streaming: nothing more comes until a viewer watches again. */
   live: boolean
   /** An encoded `ControlVideoBatch`, base64. */
@@ -341,7 +341,7 @@ export type SimulatorsWatchResult = SimulatorsWatched | SimulatorRefused
 /** The longest one watch read waits for a packet: under every hop's idle limit, and short enough to notice a viewer gone. */
 export const WATCH_WAIT_MS = 2_000
 
-export type SimulatorVerb = "list" | "open" | "act" | "read" | "shot" | "record" | "release" | "watch"
+type SimulatorVerb = "list" | "open" | "act" | "read" | "shot" | "record" | "release" | "watch"
 
 export interface SimulatorToolDefinition {
   verb: SimulatorVerb

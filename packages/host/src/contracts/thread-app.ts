@@ -163,7 +163,7 @@ export type ThreadAppView =
  * A cloud app as it was when its machine went to sleep: its processes without their memory, which a pause holds
  * still. `address` is this Mac's preview of the app's port, which opening wakes the machine through.
  */
-export interface AppAsleepLast {
+interface AppAsleepLast {
   phase: AppPhase
   processes: AppProcessView[]
   startedAt?: number

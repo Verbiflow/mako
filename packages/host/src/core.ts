@@ -170,7 +170,7 @@ const RelayedReturnSchema = z.lazy(() => z.discriminatedUnion("kind", [
 /** When a stop still running says where it is: well before the 15 s a machine's agent or a test waits for it. */
 const STOP_SLOW_MS: readonly number[] = [2_000, 10_000]
 
-export interface CoreShell {
+interface CoreShell {
   config: HostConfig
   /** Every saved journal's listing, begun on worker threads as the core's modules loaded (`listJournalsAhead`). */
   journals?: Promise<ReadonlyMap<string, ListedJournal> | undefined>

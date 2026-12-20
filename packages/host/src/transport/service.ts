@@ -77,7 +77,7 @@ export function runtimeLocation(dataRoot: string) {
  * through startup and loses writes to a hard exit; this keeps what comes
  * before it, and native crashes it never sees.
  */
-export function runtimeOutputPath(dataRoot: string): string {
+function runtimeOutputPath(dataRoot: string): string {
   return join(resolve(dataRoot), "logs", "host-output.log")
 }
 
@@ -110,7 +110,7 @@ export interface RuntimeLaunch {
  * plain Node. The host learns the executable, to record how to start it
  * again and to start the agent views app with it.
  */
-export interface HostCommand {
+interface HostCommand {
   executable: string
   args: string[]
   env: NodeJS.ProcessEnv

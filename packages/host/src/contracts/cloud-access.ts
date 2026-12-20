@@ -35,7 +35,7 @@ export const GCP_PROVIDER = /^\/\/iam\.googleapis\.com\/projects\/\d+\/locations
 export const AZURE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** A project as subjects and scopes name it: `<owner>/<repo>`, lower case. */
-export const CLOUD_PROJECT = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/
+const CLOUD_PROJECT = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/
 
 /** `https://github.com/Acme/Web(.git)` as a scope names it: `acme/web`. */
 export function cloudProjectOf(repository: string): string {

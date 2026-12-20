@@ -122,7 +122,7 @@ export const fixtureCloudHostCalls: ReadonlySet<string> = new Set<string>([
  * built from older source. They stop only that host. Pages never get them:
  * the dev proxy and the desktop's windows refuse them before the socket.
  */
-export const fixtureLauncherHostCalls: ReadonlySet<string> = new Set<string>([
+const fixtureLauncherHostCalls: ReadonlySet<string> = new Set<string>([
   "mako:lifecycle-command",
 ])
 

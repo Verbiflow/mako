@@ -175,7 +175,7 @@ function finAdmission(route: CloudRoute): boolean {
 }
 
 /** When a reading is read again: soon from a cloud that doesn't say its changes, otherwise as `FIN_LIMITS_*_MS` say. */
-export function finLimitsRefreshAt(status: CloudFinStatus, now: number): number {
+function finLimitsRefreshAt(status: CloudFinStatus, now: number): number {
   if (status.revision === undefined) return now + CLOUD_FIN_LIMITS_MS
   const nextDay = (Math.floor(now / 86_400_000) + 1) * 86_400_000
   return Math.min(now + (status.runningSandboxes > 0 ? FIN_LIMITS_RUNNING_MS : FIN_LIMITS_IDLE_MS), nextDay)
@@ -366,7 +366,7 @@ export function cloudLegacyFiles(dataRoot: string): LegacyFiles {
 export type RuntimeOutbox = { numbers: LocalSeqStore; owed: OwedEventStore; held(): ThreadClaim[] }
 
 /** A file a lent session made, as its lease lists it (the contract's `Artifact`): by name, hash and size, never contents. */
-export const BorrowArtifactSchema = ArtifactSchema
+const BorrowArtifactSchema = ArtifactSchema
 export type BorrowArtifact = Artifact
 
 /** How this Mac serves the host to the cloud as a runtime: the host's own dispatcher, behind the protocol. */
@@ -485,7 +485,7 @@ const TakenKeySchema = z.lazy(() => z.object({
 /** The account's switch to move a quiet device's Threads to the cloud by itself (`/v1/handoff/auto-continue`). */
 const AutoContinueSchema = z.lazy(() => z.object({ on: z.boolean() }))
 
-export class CloudAccountError extends Error {
+class CloudAccountError extends Error {
   constructor(message: string) {
     super(message)
     this.name = "CloudAccountError"

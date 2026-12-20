@@ -48,7 +48,7 @@ export interface DesktopUpdater {
 
 const UNAVAILABLE = "Building updates is available in locally signed macOS installations."
 
-export interface UpdatesOptions {
+interface UpdatesOptions {
   environment: HostEnvironment
   git: Git
   emit(event: HostEvent): void

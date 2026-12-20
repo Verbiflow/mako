@@ -42,10 +42,10 @@ export { scrubSecrets } from "@mako/sessions/process-log"
  * and the person's variables the host holds are masked in every kept line
  * (`maskWritten`).
  */
-export type HostLogLevel = LogLevel
+type HostLogLevel = LogLevel
 export type HostLogFields = LogFields
 
-export interface HostLog {
+interface HostLog {
   readonly path: string
   write(level: HostLogLevel, scope: string, message: string, fields?: HostLogFields): void
   /** Resolves once every line written so far is on disk. */
@@ -56,7 +56,7 @@ export const HOST_LOG_MAX_BYTES = LOG_MAX_BYTES
 
 export const formatHostLogLine = formatLogLine
 
-export type HostLogOptions = ProcessLogOptions
+type HostLogOptions = ProcessLogOptions
 
 /** Bounded by rotation and kept by days; writes are serialized and never throw: a logging failure must not fail the host. */
 export function openHostLog(path: string, options: HostLogOptions = {}): HostLog {
@@ -211,7 +211,7 @@ export type TraceOutcome = "ok" | "skipped" | "pending" | "held" | "refused" | "
 /** The ids a line names, by their kind: what `mako-host trace` finds a Thread's or a device's lines by. */
 export type TraceIds = Partial<Record<"thread" | "conversation" | "session" | "device" | "project" | "move" | "apex" | "fin", string>>
 
-export interface TracedOutcome {
+interface TracedOutcome {
   /** The area, the line's scope: `settings-sync`, `cloud-history`, `quiet-sessions`. */
   area: string
   /** What it did, a short verb phrase that is the same every time: `publish inventory`. */
@@ -248,7 +248,7 @@ export function logOutcome(traced: TracedOutcome): void {
 }
 
 /** An operation being traced: started now, and ended once, by whichever of its outcomes comes. */
-export interface TraceOp {
+interface TraceOp {
   ok(fields?: HostLogFields): void
   skipped(reason: string, fields?: HostLogFields): void
   held(reason: string, fields?: HostLogFields): void

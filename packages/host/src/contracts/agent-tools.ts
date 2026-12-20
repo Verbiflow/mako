@@ -319,7 +319,7 @@ export interface AgentsListed {
 export type AgentsListResult = AgentsListed | AgentsShiver | AgentsApexes | AgentsThreads | AgentRefused
 
 /** Explicit summary's short-lived PR details; the engine, UI and default tool output keep full facts. */
-export interface AgentPullsSummary {
+interface AgentPullsSummary {
   open: number
   draft: number
   /** Reported references whose current open/closed state is unknown. */
@@ -354,7 +354,7 @@ export interface AgentsReadInput {
   /** Page outstanding report questions after this exact report ID; reading never resolves them. */
   afterAsk?: string
 }
-export interface PendingReportQuestion {
+interface PendingReportQuestion {
   id: string
   question: string
   on: "lead" | "person"
@@ -606,7 +606,7 @@ export interface StatusRoleSpend {
   fins: number
 }
 
-export interface StatusSpend {
+interface StatusSpend {
   usd: number
   models: StatusModelSpend[]
   /** The same spend by the role each Thread started with: what the person's rules for roles cost. */
@@ -666,7 +666,7 @@ export interface StatusHarness {
  * The harnesses here a cloud machine runs (`runs`) and those it doesn't (`not`), from each harness's declaration
  * (`HarnessDefinition.cloud`): only one in `runs` can be placed in the cloud.
  */
-export interface CloudHarnessStanding {
+interface CloudHarnessStanding {
   runs: string[]
   not?: string[]
 }
@@ -779,7 +779,7 @@ export interface PlacementOperations {
 }
 
 /** What the MCP door shows the model of one operation. */
-export interface AgentToolProjection {
+interface AgentToolProjection {
   name: `agents_${AgentVerb}`
   description: string
   /** One line per input, for the model; the shape itself is the host call's. */

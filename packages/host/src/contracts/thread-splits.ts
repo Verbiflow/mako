@@ -11,7 +11,7 @@ export interface ThreadSplit {
 }
 
 /** What a window keeps of a Thread's new tab (`SessionDraft` in `src/state/thread-groups.ts`), as far as a split reads it. */
-export interface CarriedDraft {
+interface CarriedDraft {
   thread: string
   session?: string
   key?: string

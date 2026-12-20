@@ -28,7 +28,7 @@ export const DEPENDENCY_INSTALL_TIMEOUT_MS = 10 * 60_000
  * editor or a dev server reading it. `--no-save` keeps npm from rewriting
  * package.json and package-lock.json, which stay exactly as Git has them.
  */
-export const DEPENDENCY_INSTALL_ARGS = ["install", "--no-audit", "--no-fund", "--no-save"]
+const DEPENDENCY_INSTALL_ARGS = ["install", "--no-audit", "--no-fund", "--no-save"]
 
 /** How many packages a reading names; the rest are counted. */
 const NAMED = 3
@@ -94,7 +94,7 @@ export class DependencyInstallError extends Error {
   }
 }
 
-export interface InstallDependencyOptions {
+interface InstallDependencyOptions {
   /** Runs npm with these arguments in the checkout, and stops it when the signal aborts. */
   run: (args: string[], signal: AbortSignal) => Promise<void>
   /** Called just before npm starts. */

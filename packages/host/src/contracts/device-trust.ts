@@ -45,7 +45,7 @@ export type DeviceCallAskView = { action: string; what: string; cwd?: string; re
  * The person's answers: a grant for this Thread or its Apex, or no. A per-call ask also takes this one call (`once`) and
  * every call from Threads elsewhere from now on (`always`, the device's `actAlways`).
  */
-export const DEVICE_ASK_ANSWERS = ["once", "thread", "apex", "always", "deny"] as const
+const DEVICE_ASK_ANSWERS = ["once", "thread", "apex", "always", "deny"] as const
 export type DeviceAskAnswer = (typeof DEVICE_ASK_ANSWERS)[number]
 
 /** A pairing as this device sees it. */

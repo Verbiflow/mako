@@ -130,7 +130,7 @@ export type ThreadHandOff = { why: "asked" | "quit" | "sleep" | "shutdown"; rele
 export type MoveTarget = { device: string; name?: string; withFins?: string[] }
 export type CloudGroupTarget = { cloud: true; withFins: string[]; centsPerHour: number }
 export type ThreadMoveTarget = MoveTarget | CloudGroupTarget
-export type FinMoveResult = { name: string; at: "source" | "destination" | "unconfirmed"; reason?: string }
+type FinMoveResult = { name: string; at: "source" | "destination" | "unconfirmed"; reason?: string }
 
 /** Whether a handoff is this Mac going off: asleep or shut down, it can't carry on a turn it paused. */
 export function goesOff(handOff: Pick<ThreadHandOff, "why"> | undefined): boolean {
@@ -330,7 +330,7 @@ const GITHUB_APP_INSTALL = /\s+at\s+(https:\/\/github\.com\/apps\/[A-Za-z0-9-]+\
  * A start's failure as its person reads it: the words, and apart from them the GitHub page where they give Mako's
  * GitHub App access to the repository, when that's what's missing (the same page the cloud's turn-on card offers).
  */
-export interface StartFailure {
+interface StartFailure {
   said: string
   install?: string
   /** Mako doesn't know the person's GitHub account to check the repository against: Connect GitHub fixes it. */

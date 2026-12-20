@@ -86,7 +86,7 @@ export class CarriedOperations {
 }
 
 /** How long a carried operation's answer is kept after it settles, for the link's delivery of the same operation. */
-export const CARRIED_KEEP_MS = 10 * 60_000
+const CARRIED_KEEP_MS = 10 * 60_000
 const CARRIED_KEEP_MAX = 500
 
 /**

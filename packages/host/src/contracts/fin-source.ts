@@ -13,7 +13,7 @@ const overlapping = (left: string, right: string) => left === right || left.star
  * (the manifest's `repository` and `commit`) at `path` in it, and each other one at its own place, each a committed,
  * pushed tip. Its paths are relative to the project folder; `cwd` is too. No local path crosses.
  */
-export const FinProjectSchema = z.lazy(() => z.object({
+const FinProjectSchema = z.lazy(() => z.object({
   path: Inside,
   others: z.array(z.object({ path: Inside, repository: CloudRepositorySchema, commit: Commit }).strict()).max(31),
 }).strict().superRefine((project, context) => {

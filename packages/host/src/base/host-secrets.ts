@@ -14,7 +14,7 @@ import type { LocalBorrowing } from "./local-borrowing.js"
 /** How long the host waits after it starts for the desktop's handover before reading the keychain itself. */
 const HANDOVER_GRACE_MS = 5_000
 
-export interface HostSecretsInput {
+interface HostSecretsInput {
   /** `HostEnvironment.userRoot`: the store is `<userRoot>/secrets`. */
   userRoot: string
   /**
@@ -57,7 +57,7 @@ export interface SecretKeyHandover {
   onWanted?(listener: () => void): () => void
 }
 
-export interface HostSecrets {
+interface HostSecrets {
   deviceAnswers: SecretSealer
   secrets: Secrets
   handover: SecretKeyHandover

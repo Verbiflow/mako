@@ -192,7 +192,7 @@ function appliesCheckout(channel: string): boolean {
 }
 
 /** Reads, move coordination and a session opened without a first message can run during placement. */
-export function goesOnWhilePlacing(channel: string, args: readonly unknown[], reads: ReadonlySet<string>): boolean {
+function goesOnWhilePlacing(channel: string, args: readonly unknown[], reads: ReadonlySet<string>): boolean {
   if (appliesCheckout(channel)) return false
   if (reads.has(channel) || channel.startsWith("mako:move-")) return true
   if (channel !== "mako:live-start") return false

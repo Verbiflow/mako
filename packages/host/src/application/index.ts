@@ -27,7 +27,7 @@ export { declareTraceMethods, TraceService, type TraceAccountDevice, type TraceD
 export { MAKO_BUNDLE_ID, type MAKO_GRANT_SERVICES, desktopLaunchEnvironment, hostReplacementPending } from "./local-update-installer.js"
 
 /** The live conversations, as a quit, restart or install waits for and stops them. */
-export interface LiveWork {
+interface LiveWork {
   lifecycleWork(): LifecycleWork[]
   /** Conversations whose turn is over and whose harness still runs processes: what the action would stop beside turns. */
   lifecycleBackground(): LifecycleBackground[]
@@ -51,7 +51,7 @@ export interface NativeRuns {
   abort(path: string, token: string): void
 }
 
-export interface ApplicationDependencies {
+interface ApplicationDependencies {
   live: LiveWork
   native: NativeQueue
   nativeRuns: NativeRuns

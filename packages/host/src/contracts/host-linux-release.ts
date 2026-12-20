@@ -17,7 +17,7 @@ export const HOST_LINUX_RELEASE_URL = "https://github.com/Verbiflow/mako/release
 const Sha256Schema = z.string().regex(/^[0-9a-f]{64}$/)
 
 /** One download: its file, relative to the manifest (an asset beside it), or a whole URL; its bytes, by sha256. */
-export const HostLinuxDownloadSchema = z.lazy(() => z.object({
+const HostLinuxDownloadSchema = z.lazy(() => z.object({
   url: z.string().min(1).max(2000),
   sha256: Sha256Schema,
   /** Its length, where the manifest knows it (Node's builds are named by their sha256 alone). */

@@ -12,9 +12,9 @@ export const AFTER_LIMIT = 20
  * events, or another provider task. Absent is an agent, as every entry was
  * before commands and monitors joined the roster.
  */
-export const NativeWorkSchema = z.enum(["agent", "workflow", "command", "monitor", "task"])
+const NativeWorkSchema = z.enum(["agent", "workflow", "command", "monitor", "task"])
 export type NativeWork = z.infer<typeof NativeWorkSchema>
-export const NativeAgentStateSchema = z.lazy(() => z.discriminatedUnion("kind", [
+const NativeAgentStateSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("working"), activity: note.optional() }),
   z.object({ kind: z.literal("waiting"), reason: note.optional() }),
   z.object({ kind: z.literal("completed"), summary: note.optional() }),
@@ -69,7 +69,7 @@ export type FinAsk = z.infer<typeof FinAskSchema>
  * (`lead`) or the person's, and the ask that answers it, which only its
  * owner has: a row's Fin on another device says the question alone.
  */
-export const FinDecisionSchema = z.lazy(() => z.object({ question: note, on: z.enum(["lead", "person"]), ask: FinAskSchema.optional() }))
+const FinDecisionSchema = z.lazy(() => z.object({ question: note, on: z.enum(["lead", "person"]), ask: FinAskSchema.optional() }))
 export type FinDecision = z.infer<typeof FinDecisionSchema>
 
 /** The most set-aside questions a Fin's entry carries: its newest, as its history's quiet lines. */
@@ -79,7 +79,7 @@ export const SET_ASIDE_LIMIT = 3
  * counts and the Inbox, it's a quiet line of the Fin's history ("Asked: … · went on without an answer"), and an
  * answer given there still reaches the Fin, as a message. `words` say how it was left.
  */
-export const SetAsideAskSchema = z.lazy(() => z.object({ question: note, words: z.string().max(80), at: z.number(), ask: FinAskSchema }))
+const SetAsideAskSchema = z.lazy(() => z.object({ question: note, words: z.string().max(80), at: z.number(), ask: FinAskSchema }))
 export type SetAsideAsk = z.infer<typeof SetAsideAskSchema>
 
 /**
@@ -106,7 +106,7 @@ export const WAITING_ON_LIMIT = 8
 const waitingOn = z.lazy(() => z.array(WaitingOnSchema).max(WAITING_ON_LIMIT))
 
 /** Who answered a Fin's question, and with what, while it works on the answer. */
-export const FinAnsweredSchema = z.lazy(() => z.object({ by: z.enum(["lead", "person"]), answer: z.string().max(400) }))
+const FinAnsweredSchema = z.lazy(() => z.object({ by: z.enum(["lead", "person"]), answer: z.string().max(400) }))
 export type FinAnswered = z.infer<typeof FinAnsweredSchema>
 
 /**

@@ -8,19 +8,19 @@ import { followHostLog, type HostLogLine } from "./host-log.js"
 import { maskWritten } from "./written-mask.js"
 
 /** How many lines one device answers at most: a trace is read by a person, and crosses the account's link. */
-export const TRACE_LINE_LIMIT = 5_000
+const TRACE_LINE_LIMIT = 5_000
 /** An area's window when none is given: the last hour. An id's is every day kept. */
 const AREA_WINDOW_MS = 60 * 60_000
 
 const LINE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) (info|warn|error)\s+(\S+) /
 
 /** A line as it was said, with when: what `RecentLines` holds, written to disk or summarized. */
-export interface HeldLogLine extends HostLogLine {
+interface HeldLogLine extends HostLogLine {
   at: number
 }
 
 /** How many of the latest lines a host holds: about the last quarter hour of a busy one. */
-export const RECENT_LINES = 5_000
+const RECENT_LINES = 5_000
 
 /**
  * The latest lines a host said, held in memory whether its log wrote them or summarized them (`LogBudget`), so a
@@ -58,13 +58,13 @@ export class RecentLines {
 }
 
 /** The window a query reads, in ms. */
-export interface TraceWindow {
+interface TraceWindow {
   since: number
   until: number
 }
 
 /** The window a query reads: what it says, else an id's every kept day or an area's last hour. */
-export function traceWindow(query: TraceQuery, now: number): TraceWindow {
+function traceWindow(query: TraceQuery, now: number): TraceWindow {
   const until = query.until ?? now
   const since = query.since ?? (query.id ? now - LOG_KEEP_DAYS * 86_400_000 : until - AREA_WINDOW_MS)
   return { since, until }

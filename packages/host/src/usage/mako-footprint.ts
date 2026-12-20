@@ -97,7 +97,7 @@ export async function readProcessTable(): Promise<ProcessRow[]> {
 }
 
 /** Mako's footprint on this Mac now: its processes from `ps`, and the file watching and rescans this host reports. */
-export async function readMakoFootprint(deps: { watching: WatchFootprint; rescans: RescanFootprint | null; journalWriter?: JournalWriterFootprint; attributionFailure?: string }): Promise<MakoFootprint> {
+async function readMakoFootprint(deps: { watching: WatchFootprint; rescans: RescanFootprint | null; journalWriter?: JournalWriterFootprint; attributionFailure?: string }): Promise<MakoFootprint> {
   const rows = await readProcessTable()
   const own = new Map<number, string>()
   if (deps.watching.child?.pid) own.set(deps.watching.child.pid, "file watcher")

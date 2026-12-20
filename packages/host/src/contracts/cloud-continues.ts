@@ -20,16 +20,16 @@ export function continuePath(session: string, op?: string): string {
 }
 
 /** How long a press waits before asking again after a continue's answer was lost: soon, then less and less often. */
-export const CONTINUE_ASK_AGAIN_MS = [2_000, 5_000, 10_000, 30_000] as const
+const CONTINUE_ASK_AGAIN_MS = [2_000, 5_000, 10_000, 30_000] as const
 
 /** What one ask came to: the continue as it stands, a refusal that ends it, or an answer lost (asked again). */
-export type ContinueAsked = { kind: "state"; state: ContinueState } | { kind: "refused"; status: number; reason: string } | { kind: "lost"; reason: string }
+type ContinueAsked = { kind: "state"; state: ContinueState } | { kind: "refused"; status: number; reason: string } | { kind: "lost"; reason: string }
 
 /** One ask as the press heard it: when, how, under which correlation ID, how long it took, and what it came to. */
-export type ContinueHeard = { at: number; method: "GET" | "POST"; correlationId: string; ms: number; asked: ContinueAsked }
+type ContinueHeard = { at: number; method: "GET" | "POST"; correlationId: string; ms: number; asked: ContinueAsked }
 
 /** How a press ended: the account's last word (continued, failed with why), or put away before it had one. */
-export type ContinueEnd = { kind: "continued"; state: ContinueState } | { kind: "failed"; reason: string; state?: ContinueState } | { kind: "stopped" }
+type ContinueEnd = { kind: "continued"; state: ContinueState } | { kind: "failed"; reason: string; state?: ContinueState } | { kind: "stopped" }
 
 /**
  * Carries a press of Continue in the cloud through, by its op ID, to the account's last word. It's pressed (POST) until
@@ -102,7 +102,7 @@ export function problemWords(problem: z.infer<typeof ContinueProblemSchema> | un
 }
 
 /** Where a continue stands as a device knows it: the account's phase, or `asking` before its first answer. */
-export type ContinueReadingPhase = "asking" | ContinuePhase
+type ContinueReadingPhase = "asking" | ContinuePhase
 
 /**
  * A continue as one device's Diagnostics show it: pressed here (`here`) or heard of in the account's list, its op, the
@@ -329,7 +329,7 @@ function leftCount(left: number, folders: boolean): string {
 }
 
 /** What a continue goes on from, in words (`continueFromWords`): what leads, and what follows when it says anything. */
-export type ContinueFromWords = { from: string; after?: string; left?: string }
+type ContinueFromWords = { from: string; after?: string; left?: string }
 
 /**
  * What a continue goes on from, as every device says it before the press, `device` naming the one that's off and `since`

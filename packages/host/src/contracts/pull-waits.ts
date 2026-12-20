@@ -58,7 +58,7 @@ export const PULL_READ_FAILED_MS = 15 * 60_000
  * How long before a wait's report a merge queue's removal still answers it: `pull_request_merge` queues, then the Fin
  * reports or the Thread waits, and a group that failed at once may have dropped it in between.
  */
-export const DEQUEUED_GRACE_MS = 15 * 60_000
+const DEQUEUED_GRACE_MS = 15 * 60_000
 
 /**
  * What happened on a pull request a Fin waits on: its checks all finished, one failed while others still run, its head

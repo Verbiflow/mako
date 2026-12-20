@@ -79,7 +79,7 @@ export interface Threads {
   close(): void
 }
 
-export interface ThreadsDeps {
+interface ThreadsDeps {
   /** Its data root, and `appData`, where a profile's Thread store is shared from. */
   environment: Pick<HostEnvironment, "dataRoot" | "appData" | "appName" | "development" | "userRoot"> & DaemonApp
   /** A fixture desk's Threads read the user's stores and write none. */
@@ -181,7 +181,7 @@ function openSessionMemory(userRoot: string, ledger: SessionMemoryHost, readOnly
   }
 }
 
-export interface ThreadMethodsDeps {
+interface ThreadMethodsDeps {
   publicationOwner?: () => string | undefined
   threads: Threads
   live: LiveThreads & { announceGroup(thread: string): void }

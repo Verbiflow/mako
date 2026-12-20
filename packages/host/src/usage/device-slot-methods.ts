@@ -7,7 +7,7 @@ import type { DeviceSlot, DeviceSlots, SlotAgent, SlotAnswer, SlotFetch, SlotOpe
  * reaches a host as `gateway:runtime:gateway:slots` (`accountCall`). No person's device, no Thread and no machine
  * names it, so none of them opens a slot here.
  */
-export const SLOTS_CALLER = "slots"
+const SLOTS_CALLER = "slots"
 
 const NOT_HERE = "This machine doesn't take cloud Threads."
 const NOT_THE_GATEWAY = "Only Mako's cloud opens a slot on this machine."

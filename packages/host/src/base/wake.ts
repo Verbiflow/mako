@@ -19,7 +19,7 @@ export interface WakeWatch {
   stop(): void
 }
 
-export interface WakeOptions {
+interface WakeOptions {
   tickMs?: number
   gapMs?: number
   quietMs?: number

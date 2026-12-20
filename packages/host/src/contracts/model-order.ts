@@ -13,7 +13,7 @@ import { isDefaultOrder } from "./harness-defaults.js"
  * (`savedModelOrder`). Where they disagree, because an older build changed the harness order alone, the harness order
  * wins and the list is read regrouped by it (`modelOrder`).
  */
-export const ModelEntrySchema = z.lazy(() => z.object({
+const ModelEntrySchema = z.lazy(() => z.object({
   harness: z.string().min(1).max(64),
   /** A pinned model; none for the row that follows the harness's default. */
   model: z.string().min(1).max(256).optional(),
@@ -79,7 +79,7 @@ export function movedEntry(list: readonly ModelEntry[], from: number, to: number
 }
 
 /** The two preferences that keep the list; null clears one back to Mako's own. */
-export interface SavedModelOrder {
+interface SavedModelOrder {
   harnessOrder: string[] | null
   models: ModelEntry[] | null
 }

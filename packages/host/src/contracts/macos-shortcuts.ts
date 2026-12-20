@@ -214,7 +214,7 @@ export function systemShortcutOn(chord: string, shortcuts: readonly SystemShortc
 }
 
 /** One of Carbon's `CopySymbolicHotKeys`: every shortcut the system keeps, hidden ones included, with no id or name. */
-export interface SymbolicHotKey {
+interface SymbolicHotKey {
   keyCode: number
   /** Carbon modifiers; 0x20000 is the fn key. */
   modifiers: number

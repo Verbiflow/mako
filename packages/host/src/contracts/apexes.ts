@@ -28,7 +28,7 @@ export const APEX_LINE_CHARS = 140
 /** What a description says below its first line: what it covers, what it doesn't, and whom to ask instead. */
 export const APEX_MORE_CHARS = 600
 /** A whole description: its line, the newline after it, and the rest. */
-export const APEX_DESCRIPTION_CHARS = APEX_LINE_CHARS + 1 + APEX_MORE_CHARS
+const APEX_DESCRIPTION_CHARS = APEX_LINE_CHARS + 1 + APEX_MORE_CHARS
 
 export const ApexProfileSchema = z.object({
   thread: z.string().uuid(),
@@ -68,7 +68,7 @@ export const ApexProfileSchema = z.object({
 export type ApexProfile = z.infer<typeof ApexProfileSchema>
 
 /** A description in its two parts: the line rows show, and what it covers and doesn't below it. */
-export interface DescriptionParts {
+interface DescriptionParts {
   line: string
   more?: string
 }
@@ -151,7 +151,7 @@ export type RuleLayer = (typeof RULE_LAYERS)[number]
  * Apexes, plans and rules, and an Apex writing its own plan, rules and lessons. Making, promoting, demoting an Apex and
  * moving Threads ask as any act for the person does.
  */
-export const APEX_BOOKKEEPING = new Set(["list", "get", "plan", "plan_write", "plan_edit", "plan_check", "rules", "rules_write", "rules_edit", "describe"])
+const APEX_BOOKKEEPING = new Set(["list", "get", "plan", "plan_write", "plan_edit", "plan_check", "rules", "rules_write", "rules_edit", "describe"])
 
 /**
  * What a tree says inside itself through Mako's tools, which nobody approves either: a Fin's report to its Apex, and
@@ -161,7 +161,7 @@ const WITHIN_THE_TREE = new Set(["agents_report", "agents_list", "agents_read", 
 
 /** The part of a Mako tool call's input that says whether it asks: an `apex` action, an `agents_send` addressee. */
 export const AskedCallSchema = z.lazy(() => z.object({ action: z.string().optional(), to: z.string().optional(), clientKey: z.string().optional() }).loose())
-export type AskedCall = z.infer<typeof AskedCallSchema>
+type AskedCall = z.infer<typeof AskedCallSchema>
 
 /**
  * `retries`: the keys of the Thread's `agents_start` calls refused for overlap lately (`Agents.startRetries`). The
@@ -183,7 +183,7 @@ export const RULES_BUDGET_CHARS = 20_000
 const CUT_FLOOR = 400
 
 /** The standing line each layer is said as. */
-export const RULE_LAYER_LINES = {
+const RULE_LAYER_LINES = {
   you: "rules:you",
   "you-folder": "rules:you-folder",
   folder: "rules:folder",
@@ -306,7 +306,7 @@ export function ruleParts(reading: RuleReading, budget = RULES_BUDGET_CHARS): Ru
 }
 
 /** The section of RULES.md where corrections land, one dated line each. */
-export const LEARNED_HEADING = "## Learned"
+const LEARNED_HEADING = "## Learned"
 
 /**
  * RULES.md with its Learned section last, holding only its lessons: a real model folding its first correction into the
@@ -335,7 +335,7 @@ export function learnedLast(rules: string): string {
 }
 
 /** One lesson under RULES.md's Learned heading: its words without the list mark, and the day it starts with, if any. */
-export interface LearnedItem {
+interface LearnedItem {
   /** Its place among the Learned items, from 0: what `withLearned` names it by. */
   index: number
   text: string
@@ -443,7 +443,7 @@ export interface Remembered {
 }
 
 /** Each layer's standing line by its name (`RULE_LAYER_LINES`), where it has something to say. */
-export interface RuleLayerLines {
+interface RuleLayerLines {
   "rules:you"?: string
   "rules:you-folder"?: string
   "rules:folder"?: string
@@ -477,7 +477,7 @@ export type PlanSection = (typeof PLAN_SECTIONS)[number]
 /** The plan's file, `PLAN.md` in the Apex's folder, at most this long. */
 export const PLAN_CHARS = 24_000
 /** What of it the Apex reads at the start of each turn; the rest it reads with `apex plan`. */
-export const PLAN_TURN_CHARS = 6_000
+const PLAN_TURN_CHARS = 6_000
 export const PLAN_FILE = "PLAN.md"
 
 /**
@@ -507,7 +507,7 @@ export function listedApex(profile: ApexProfile, plan: string | undefined, planA
   return listed
 }
 
-export interface PlanItem {
+interface PlanItem {
   done: boolean
   text: string
   /** A plain bullet, no checkbox: a note (a file, a decision) rather than something to do. */
@@ -611,7 +611,7 @@ export function planNote(name: string, markdown: string | undefined): string | u
  * may offer its answers in brackets, "Include usage examples? [Yes | No]". Answered, not ticked: the answer goes to the
  * Apex as the person's words (`Apexes.answerPlan`) and the line leaves Needs you.
  */
-export interface PlanQuestion {
+interface PlanQuestion {
   question: string
   options: string[]
 }
@@ -631,7 +631,7 @@ export function answeredLine(question: string, answer: string): string {
 // ── The digest ──
 
 export const DIGEST_SECTIONS = ["needs", "new", "progress"] as const
-export type DigestSection = (typeof DIGEST_SECTIONS)[number]
+type DigestSection = (typeof DIGEST_SECTIONS)[number]
 export const DIGEST_HEADINGS = { needs: "Needs you", new: "New", progress: "In progress" } as const satisfies Record<DigestSection, string>
 /**
  * What the person sees of the plan's open Waiting on you lines, apart from the Fins that need them: "Needs you"
@@ -641,7 +641,7 @@ export const DIGEST_HEADINGS = { needs: "Needs you", new: "New", progress: "In p
 export const PLAN_NEEDS_HEADING = "On your list"
 
 /** A digest's needs, split as every surface shows them: the Fins that need the person, and the plan's lines for them. */
-export interface NeedsSplit {
+interface NeedsSplit {
   /** The Fins that need the person: what "Needs you" counts. */
   fins: DigestItem[]
   /** The plan's open Waiting on you lines: "On your list". */
@@ -805,7 +805,7 @@ export function apexNoteLine(text: string): string {
 // ── Gathering Threads ──
 
 /** Why a Thread can't move into an Apex, each said in Mako's words (`gatherWords`). */
-export type GatherRefusal =
+type GatherRefusal =
   | "self"
   | "not-found"
   | "not-top-level"
@@ -835,7 +835,7 @@ export function gatherNeedsConfirm(stayed: Pick<GatherRefused, "refused" | "conf
   return stayed.confirmable === true && stayed.refused === "other-folder"
 }
 
-export interface GatherFacts {
+interface GatherFacts {
   title: string
   apex: string
   folder?: string
@@ -951,7 +951,7 @@ export type ApexGatherResult = ApexGathered | ApexRefused
  * Why a Fin can't be taken out of its Apex: it's no Fin (`not-fin`), it runs inside its Apex's own process (`in-process`,
  * a harness's own subagent), or it or its Apex is on another device, whose record it is (`elsewhere`).
  */
-export type ReleaseRefusal = "not-fin" | "in-process" | "elsewhere" | "unavailable" | "failed"
+type ReleaseRefusal = "not-fin" | "in-process" | "elsewhere" | "unavailable" | "failed"
 
 /** Remove from Apex: the Fin is a Thread of its own again, in the list; its Apex was told. */
 export type ApexReleaseResult =

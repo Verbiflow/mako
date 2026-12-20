@@ -91,7 +91,7 @@ const NOT_FOUND = 44
 const ExitSchema = z.lazy(() => z.object({ code: z.number() }))
 /** What a failed `security` said: its status, or that its timeout killed it. Never its output, which can hold the value. */
 export const SecurityFailureSchema = z.lazy(() => z.object({ code: z.number().optional().catch(undefined), killed: z.boolean().optional().catch(undefined) }).catch({}))
-export type SecurityFailure = z.infer<typeof SecurityFailureSchema>
+type SecurityFailure = z.infer<typeof SecurityFailureSchema>
 const run = hostCommand
 /**
  * How long a secret's read may take. `-g` asks the person when the item doesn't trust `security`, and an unanswered
@@ -99,7 +99,7 @@ const run = hostCommand
  * stayed open, the job never ran again, and every later hold of the host's thread named it. Two minutes is long
  * enough to answer the ask; past it the read is unavailable.
  */
-export const SECRET_READ_TIMEOUT_MS = 120_000
+const SECRET_READ_TIMEOUT_MS = 120_000
 
 /**
  * The value in `security find-generic-password -g`'s report: `password:

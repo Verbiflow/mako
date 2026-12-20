@@ -174,7 +174,7 @@ export function crashIdAt(at: number): string {
   return new Date(at).toISOString().replace(/[:.]/g, "-")
 }
 
-export interface CrashReportsOptions {
+interface CrashReportsOptions {
   /** Where reports are kept; every window shares the host's list. */
   directory: string
   /** The app's version, which every report names. */
@@ -305,7 +305,7 @@ export type NativeCrashes = (root: string, crashes: CrashReports) => void
  * beside the reports as a JSON diagnostic report: the stack of every thread,
  * the heap and the libraries loaded. A host under Node has no Crashpad.
  */
-export const diagnosticReports: NativeCrashes = (root) => {
+const diagnosticReports: NativeCrashes = (root) => {
   const directory = join(root, "diagnostic-reports")
   mkdirSync(directory, { recursive: true })
   process.report.directory = directory

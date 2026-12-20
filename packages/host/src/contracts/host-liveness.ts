@@ -12,9 +12,9 @@ export type HostConnectionEvent = { type: "host-disconnected"; message: string; 
 export type HostProbe = "alive" | "absent" | "unknown"
 
 /** Two of the host's heartbeats (`keep event streams alive`, every 15 seconds), and slack for a held event loop. */
-export const HOST_PROOF_MS = 35_000
+const HOST_PROOF_MS = 35_000
 
-export interface HostLivenessOptions {
+interface HostLivenessOptions {
   /** Raises or clears the window's reconnect banner. */
   announce(event: HostConnectionEvent): void
   probe(timeoutMs: number): Promise<HostProbe>
@@ -27,7 +27,7 @@ export interface HostLivenessOptions {
 }
 
 /** One event stream's say. A stream a newer one replaced says nothing more. */
-export interface HostStream {
+interface HostStream {
   /** Its `ready` line: attached to a host. */
   ready(): void
   /** Any bytes on it, the heartbeat included. */

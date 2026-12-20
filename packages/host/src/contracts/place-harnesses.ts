@@ -7,7 +7,7 @@ import { localWords } from "@mako/protocol/computer-words"
  * the accounts it runs on there. Read from that device's host, never this one's, so a chip that offers a model
  * offers one the device runs.
  */
-export const PlaceHarnessSchema = z.lazy(() => z.object({
+const PlaceHarnessSchema = z.lazy(() => z.object({
   harness: z.string(),
   /** Its CLI is on that device. */
   installed: z.boolean(),
@@ -58,7 +58,7 @@ export type PlaceHarnessBlock =
   | { kind: "here"; harness: string; line: string }
 
 /** The nearest harness to `harness` in `order` that's ready on the device, or undefined when none is. */
-export function nearestPlaceHarness(catalog: PlaceHarnesses, order: readonly string[], harness: string): string | undefined {
+function nearestPlaceHarness(catalog: PlaceHarnesses, order: readonly string[], harness: string): string | undefined {
   const ready = new Set(catalog.harnesses.filter((each) => each.ready).map((each) => each.harness))
   return [...order, ...catalog.harnesses.map((each) => each.harness)].find((each) => each !== harness && ready.has(each))
 }
@@ -82,7 +82,7 @@ export function placeHarnessBlock(catalog: PlaceHarnesses, harness: string, orde
 }
 
 /** The words a send held for a device's harness leaves, and its one action's label. */
-export interface PlaceHarnessWords {
+interface PlaceHarnessWords {
   line: string
   action: string
 }

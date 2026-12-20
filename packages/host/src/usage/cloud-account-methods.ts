@@ -77,7 +77,7 @@ import type { ArtifactBlobBody, ArtifactBlobRequest } from "../contracts/artifac
 
 /** The Mako account this host is signed in to, for the services that act as it. */
 /** The account's stream skipped a number, or said one was lost: the list is read whole again (`onAccountGap`). */
-export type AccountListGap = { gap: { after: number; seq: number; why: "skipped" | "lost" } }
+type AccountListGap = { gap: { after: number; seq: number; why: "skipped" | "lost" } }
 /**
  * What the account's list is told: each change, `account-changed` when this Mac signs in, out or to another account
  * (the list is another's then), a gap, and `linked` each time the account's link opens (`onAccountLinked`).
@@ -374,7 +374,7 @@ export interface CloudAccount {
 
 
 /** The account's store of shared sign-ins in Mako Cloud, through this Mac's device sign-in. */
-export interface HarnessSignInStore {
+interface HarnessSignInStore {
   scope?(): string | undefined
   enrollment?(): string | undefined
   /** Why nothing can be sent now, or undefined when it can. */
@@ -394,7 +394,7 @@ export interface HarnessSignInStore {
 }
 
 /** Keeps the account's store holding this Mac's harness sign-ins, once the person has said to share them. */
-export interface HarnessSignInSharing {
+interface HarnessSignInSharing {
   start(): void
   stop(): void
   check(): Promise<CloudSignInsState>

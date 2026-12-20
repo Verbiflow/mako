@@ -39,7 +39,7 @@ export const UpdateStateSchema = z.object({
 }) satisfies z.ZodType<UpdateState>
 
 /** USD allocated by list-price weights. Unlisted calls stay unsplit, so the parts may sum to less than cost. */
-export const UsageTypeCostSchema = z.lazy(() => z.object({
+const UsageTypeCostSchema = z.lazy(() => z.object({
   input: z.number(),
   cacheRead: z.number(),
   cacheWrite: z.number(),
@@ -48,7 +48,7 @@ export const UsageTypeCostSchema = z.lazy(() => z.object({
 export type UsageTypeCost = z.infer<typeof UsageTypeCostSchema>
 
 /** Chart totals combine reported and estimated USD. Any estimated part earns an ≈. */
-export const UsageTotalsSchema = z.object({
+const UsageTotalsSchema = z.object({
   cost: z.number(),
   /** The harness's valuation, distinct from a bill. */
   reportedCost: z.number().optional(),
@@ -77,11 +77,11 @@ export const UsageTotalsSchema = z.object({
 export type UsageTotals = z.infer<typeof UsageTotalsSchema>
 
 /** One period of a model's own chart: [index in its window's `periods`, cost, estimated part, tokens]. */
-export const UsageModelPeriodSchema = z.lazy(() => z.tuple([z.number(), z.number(), z.number(), z.number()]))
+const UsageModelPeriodSchema = z.lazy(() => z.tuple([z.number(), z.number(), z.number(), z.number()]))
 export type UsageModelPeriod = z.infer<typeof UsageModelPeriodSchema>
 
 /** What one period of a window's chart spent: its cost (an estimate wherever `estimatedCost` is above zero) and its tokens. */
-export const UsageAmountSchema = z.lazy(() => z.object({
+const UsageAmountSchema = z.lazy(() => z.object({
   cost: z.number(),
   estimatedCost: z.number(),
   tokens: z.number(),
@@ -89,7 +89,7 @@ export const UsageAmountSchema = z.lazy(() => z.object({
 export type UsageAmount = z.infer<typeof UsageAmountSchema>
 
 /** One hour or one local day of a window, whole and by source, so the chart and its readout read the same numbers. */
-export const UsagePeriodSchema = z.lazy(() => z.object({
+const UsagePeriodSchema = z.lazy(() => z.object({
   /** When the period starts, in milliseconds since the epoch: an hour, or midnight of a day on this machine's clock. */
   start: z.number(),
   total: UsageAmountSchema,
@@ -106,7 +106,7 @@ export type UsagePeriod = z.infer<typeof UsagePeriodSchema>
  * 90 days by the day, from midnight on this machine's clock. A host from
  * before `quarter` answers without it (`usageWindows`).
  */
-export const UsageWindowSchema = z.lazy(() => z.object({
+const UsageWindowSchema = z.lazy(() => z.object({
   id: z.enum(USAGE_WINDOWS),
   since: z.number(),
   until: z.number(),
