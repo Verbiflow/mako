@@ -43,6 +43,8 @@ interface View {
   used: number
   shownAt?: number
   cold?: ColdJournal
+  /** What it keeps alive beyond memory, as last weighed: at capture, or by the last weighing of every view. */
+  bytes?: number
   mergedBytes?: number
   recheck?: ColdView["recheck"]
   prior?: string[]
@@ -198,6 +200,8 @@ export class LiveHistoryReader {
   private readonly coldReleased?: (key: string, id: string) => void
   private readonly gone = new Map<string, LostView>()
   private pruned = 0
+  /** The sum of the views' `bytes`. */
+  private viewBytes = 0
   /** A weighing of the views a capture asked for, still to run (`pruneSoon`). */
   private pruneDue?: ReturnType<typeof setImmediate>
 
@@ -334,6 +338,7 @@ export class LiveHistoryReader {
       view = { id: snapshot.session.id, snapshot, used: Date.now(), ...opened && { cold: opened.journal, recheck: opened.recheck } }
     }
     this.touchView(token, view, passive)
+    if (!held) this.weigh(view, this.held?.(view.id))
     this.pruneSoon()
     return historyCapture(token, view.snapshot, this.versions, from, this.pageBlocks(view))
   }
@@ -590,6 +595,12 @@ export class LiveHistoryReader {
     return { kept: record?.kept ?? false, parts: record?.parts ?? [], ...stream && { stream } }
   }
 
+  private weigh(view: View, held: LiveSnapshot | undefined): void {
+    const bytes = this.weights.beyond(view.snapshot, held) + (view.cold ? view.cold.chars * 2 : 0)
+    this.viewBytes += bytes - (view.bytes ?? 0)
+    view.bytes = bytes
+  }
+
   /**
    * The views weighed once what a capture serves has gone out, on a turn of
    * the loop of its own: weighing a conversation of 150MB and its views takes
@@ -634,13 +645,16 @@ export class LiveHistoryReader {
       else {
         newer.set(view.id, count + 1)
         bytes += weight
+        view.bytes = weight
         this.weights.share(view.snapshot, shared)
       }
     }
+    this.viewBytes = bytes
   }
 
   private letGo(token: string, view: View, why: ViewLoss): void {
     this.views.delete(token)
+    this.viewBytes -= view.bytes ?? 0
     if (view.cold) {
       view.cold.close()
       if (!this.holds(view.cold.key)) this.coldReleased?.(view.cold.key, view.id)
