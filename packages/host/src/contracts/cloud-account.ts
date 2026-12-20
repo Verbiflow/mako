@@ -110,7 +110,6 @@ const CloudAccountStateSchema = z.lazy(() => z.discriminatedUnion("status", [
      * doesn't include it or this host serves none. Absent from older hosts.
      */
     runtime: z.enum(["connecting", "connected", "offline", "off"]).optional(),
-    /** False when the system keychain was unavailable: the sign-in lasts until Mako quits. */
     /** Where the sign-in is kept: the keychain, or memory until Mako quits (no keychain, or a fixture desk that writes nothing). */
     kept: z.enum(["keychain", "memory", "fixture"]),
   }),

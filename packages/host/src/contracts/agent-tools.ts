@@ -211,7 +211,6 @@ export interface AgentStrip {
   state: ChildState
   title?: string
   toolUses?: number
-  /** Its last report, as one line. */
   /** Its last report, as one line; `unfinished` when its turn ended without a result (`Report.unfinished`). */
   report?: { status: ReportStatus; unfinished?: true; line: string; at: number }
   /** Outstanding explicit report questions, independently of its latest activity. */
@@ -703,7 +702,6 @@ export type AgentsStatusResult = AgentsStatus | AgentRefused
 /** The most Fins a compact status names; the rest are counted in `more`. */
 export const STATUS_LISTED = 12
 
-/** The operations an engine answers; each door calls one of these through its host call. */
 /** The same Thread goes on on another harness: one Fin, or `all` of the caller's. */
 export interface AgentsMoveInput {
   /** Its name or Thread ID; absent with `all`. */

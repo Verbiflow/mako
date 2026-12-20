@@ -145,9 +145,9 @@ const THREAD_INDEX_START_MS = 3_000
  * At 30 s it was the one thing still listing the catalog whole: every 30 s, about 170 ms, on a quiet host.
  */
 const CATALOGUED_FRESH_MS = 10 * 60_000
-/** A Fin's notice on its way to the account, as a cloud machine's work lists it: nothing a person stops, and never a wait. */
 /** The path `mako:open-in-editor` and `mako:reveal` open, first of their arguments. */
 const OPENED_PATH = z.lazy(() => z.tuple([z.string()]).rest(z.unknown()))
+/** A Fin's notice on its way to the account, as a cloud machine's work lists it: nothing a person stops, and never a wait. */
 const NOTICE_WORK: LifecycleWork = { id: "notice:post", token: "notice:post", title: "Sending a Fin's report to the Thread that started it", provider: "", cwd: "", status: "finishing", stoppable: false }
 /** How often automations look at what's due: a schedule fires within this of its minute. */
 const AUTOMATIONS_TICK_MS = 30_000
@@ -166,10 +166,10 @@ const RelayedReturnSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("unsettled"), reason: z.string(), waitsOn: z.enum(["cloud", "here"]) }).loose(),
 ]))
 
-/** What the host gives its core: the socket, the method table, and the domains that load on their own. */
 /** When a stop still running says where it is: well before the 15 s a machine's agent or a test waits for it. */
 const STOP_SLOW_MS: readonly number[] = [2_000, 10_000]
 
+/** What the host gives its core: the socket, the method table, and the domains that load on their own. */
 interface CoreShell {
   config: HostConfig
   /** Every saved journal's listing, begun on worker threads as the core's modules loaded (`listJournalsAhead`). */
@@ -282,8 +282,6 @@ export interface Core {
   stop(): Promise<void>
 }
 
-/** How long a hibernated provider's Local Control session waits for it to wake. */
-
 /** Each step of the core's opening as it ends, with how long it took since the last (`steps`), logged once it's open. */
 function stepTimer() {
   const steps: string[] = []
@@ -297,10 +295,6 @@ function stepTimer() {
   return { step, steps }
 }
 
-/**
- * Threads, Conversations and the domains they're built with, in dependency
- * order, with their methods declared. It loads once the socket listens.
- */
 /** Parts of the core built further down `openCore`; reached before then only through `?.`, by a caller that came early. */
 interface LateParts {
   conversations?: Conversations
@@ -407,6 +401,10 @@ function inPersonsHome(): boolean {
   }
 }
 
+/**
+ * Threads, Conversations and the domains they're built with, in dependency
+ * order, with their methods declared. It loads once the socket listens.
+ */
 export async function openCore(shell: CoreShell): Promise<Core> {
   const { step: trace, steps: coreSteps } = stepTimer()
   const { config, owner, methods, jobs, secrets } = shell
@@ -4016,14 +4014,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }, (conversationId, steps) => emit({ type: "tool-steps", conversationId, steps }), (conversationId) => workspaces.environments?.launchedWith(conversationId)?.scratchDir,
   mcpProxy, { heard: (call) => toolRefusals.heard(call), harnessOf: (conversationId) => live.session(conversationId)?.harness })
   trace("conversation tools ready")
+  /** The person's other devices over the account, once control opened it (`placeLink`): "Run cloud Threads here" goes there. */
+  let machineThreadsLink: ReturnType<typeof placeLink> | undefined
   /**
    * The control domain's load: the modules a turn at a time, as the core's own load (`CORE_IMPORTS`), then control
    * built, its service listening for agents' browser access, and its methods declared. Control starts reading the
    * simulators' setup as it's built; the load doesn't wait for that, which on a Mac asks Xcode and can take half a
    * minute, with the desktop app's attaching waiting on the load.
    */
-  /** The person's other devices over the account, once control opened it (`placeLink`): "Run cloud Threads here" goes there. */
-  let machineThreadsLink: ReturnType<typeof placeLink> | undefined
   const openControlNow = async (): Promise<Control> => {
     for (const load of controlLoad) {
       await new Promise<void>((resolve) => setImmediate(resolve))

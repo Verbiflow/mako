@@ -172,7 +172,6 @@ export interface BridgeTransport {
   resolveFileUrl(url: string): string
 }
 
-/** The same wire methods are used by Electron preload and the local web desk. */
 /**
  * Electron's wrapper around anything a host handler throws:
  * `Error invoking remote method 'mako:read-live-file': Error: ENOENT …`.
@@ -187,6 +186,7 @@ const HOST_INVOKE_PREFIX =
  */
 const TOO_MANY_ARGUMENTS = /"code":\s*"too_big"|Too big: expected array to have/
 
+/** The same wire methods are used by Electron preload and the local web desk. */
 export function createMakoBridge(transport: BridgeTransport) {
   /**
    * A host error reaches the UI as the host's own sentence.

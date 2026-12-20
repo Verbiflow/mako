@@ -17,7 +17,6 @@ const YOUR_APEX_THEN = `your ${APEX_WORD}`
 /** How the headers of earlier builds said the same two: read, never written. */
 const LEGACY_FROM: ReadonlyMap<string, string> = new Map([[YOUR_APEX_THEN, YOUR_LEAD], ["your agents", YOUR_FINS]])
 
-/** The header every delivery an agent wrote starts with: the model reads it as an agent's words, never the person's. */
 /** What a digest's hold for its burst's window names as the message it follows (`RequestWake.after`): none, it's Mako's. */
 export const DIGEST_WAITS = "digest"
 /** Digests an Apex takes in a minute, counted as they're sent; one past them waits for the next slot (`LiveDispatch`). */

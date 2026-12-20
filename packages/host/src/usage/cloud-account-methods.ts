@@ -75,7 +75,6 @@ import { localWords } from "@mako/protocol/computer-words"
 import type { ArtifactKeep, ArtifactManifest, ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
 import type { ArtifactBlobBody, ArtifactBlobRequest } from "../contracts/artifact-blobs.js"
 
-/** The Mako account this host is signed in to, for the services that act as it. */
 /** The account's stream skipped a number, or said one was lost: the list is read whole again (`onAccountGap`). */
 type AccountListGap = { gap: { after: number; seq: number; why: "skipped" | "lost" } }
 /**
@@ -92,6 +91,7 @@ export interface SkillAccountStore {
   get(sha256: string): Promise<Uint8Array>
 }
 
+/** The Mako account this host is signed in to, for the services that act as it. */
 export interface CloudAccount {
   /** The skills that follow the account (`tools/skill-account.ts`), through this device's sign-in. */
   skills?: SkillAccountStore
@@ -262,11 +262,11 @@ export interface CloudAccount {
   unwaitMessage?(session: string, id: string): Promise<WaitingMessage[]>
   /** This Mac's claim on a message that waited for one of its Sessions, before it runs it here (`CloudAccount.claimWaiting`). */
   claimWaiting?(session: string, id: string): Promise<WaitingClaim>
-  /** The account's devices, by ID and name, and which is this one. */
   /** An API run's event into its log on this device's runtime link (`CloudAccounts.runLogEmit`). */
   runLogEmit?(log: string, event: Payload, correlationId: string | undefined, compact: Payload | undefined): boolean
   /** Stops claiming an API run's log owed nothing (`CloudAccounts.runLogRelease`). */
   runLogRelease?(log: string): boolean
+  /** The account's devices, by ID and name, and which is this one. */
   devices?(): Promise<{ devices: Array<{ id: string; name: string; kind?: string; platform?: string; lastSeenAt?: string; createdAt?: string } & Partial<Pick<CloudDevice, "link" | "wake" | "apiRuns" | "appVersion">>>; current: string }>
   /** The harness versions the cloud's machines run, or null from a cloud that doesn't say (`CloudAccounts.cloudHarnesses`). */
   cloudHarnesses?(): Promise<CloudHarnesses | null>

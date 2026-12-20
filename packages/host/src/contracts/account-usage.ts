@@ -171,6 +171,9 @@ export const LIMIT_NEAR_PERCENT = 90
 /** An account offered instead must be at most this full in its binding window. */
 const LIMIT_HEADROOM_PERCENT = 70
 
+/** One account of an offer, with what names it (`accountIdentity`) and its binding window. */
+type AccountLimitSide = AccountNaming & { window?: UsageWindow }
+
 /**
  * Another account of the same harness with room, offered when the one in
  * use is near its plan limit or the harness just refused a turn on it.
@@ -178,9 +181,6 @@ const LIMIT_HEADROOM_PERCENT = 70
  * click; a Fin moves on by their switch in Settings › Models alone
  * (`contracts/fin-fallback.ts`). `window` is the binding one, which names the limit.
  */
-/** One account of an offer, with what names it (`accountIdentity`) and its binding window. */
-type AccountLimitSide = AccountNaming & { window?: UsageWindow }
-
 export interface AccountLimitOffer {
   harness: string
   because: "near-limit" | "refused" | "overage"

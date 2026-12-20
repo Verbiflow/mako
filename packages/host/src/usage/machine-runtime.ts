@@ -56,14 +56,16 @@ export type MachineRuntimeOptions = {
   build: string
   /** Where the numbers reserved for each Thread's events are kept, so a restarted host never reuses one. */
   dataRoot: string
-  /** Writes the sign-ins the agent gave where each harness reads them, secret files kept in `secrets`. */
   /**
+   * Writes the sign-ins the agent gave where each harness reads them, secret files kept in `secrets`.
    * `accounts`: those its Thread is pinned to, by name (protocol 14). `wanted` asks the agent for them: now, and at
    * each of its reads after.
    */
   installSignIns(signIns: readonly CloudSignIn[], secrets: string, accounts: readonly CloudAccountSignIn[] | undefined, wanted: (accounts: CloudWantedAccount[]) => void): Promise<CloudSignInInstall[]>
-  /** Makes the folder the agent prepared the one every caller's tabs open in. */
-  /** `folder`: on a slot, the folder moves name for it (`SlotFolders`). */
+  /**
+   * Makes the folder the agent prepared the one every caller's tabs open in.
+   * `folder`: on a slot, the folder moves name for it (`SlotFolders`).
+   */
   openWorkspace(path: string, folder?: string): Promise<void>
   /** The project's carried files the agent placed in the checkout, each with the variables it defines; never a value. */
   carriedFiles?(files: readonly CarriedFile[]): void
@@ -173,16 +175,6 @@ function onTimeline(line: HostLogLine): boolean {
   return TIMELINE_SCOPES.has(line.scope)
 }
 
-/**
- * The host on a cloud machine, served to its Thread's object as the machine's runtime (`m-<16 hex>.g<generation>`).
- * The agent says which runtime to be and with which credential; the host connects, answers the Thread's operations
- * through the same dispatcher as its socket, and sends every event its clients would see as the Thread's events,
- * numbered and kept until the Thread has them on disk. A new link from the agent replaces the old; an unlink silences
- * it until the next.
- *
- * Waking is fast on purpose: a connection from before a pause is dead, so a clock that jumped, or the agent saying
- * so, reconnects at once rather than at the next missed ping.
- */
 /** How long a held call waits for placement. A checkout cannot safely run at the deadline. */
 export const BORROW_HOLD_MS = 90_000
 
@@ -203,6 +195,16 @@ function goesOnWhilePlacing(channel: string, args: readonly unknown[], reads: Re
 /** Of a start's options, whether it sends a first message. */
 const LiveStartPeekSchema = z.lazy(() => z.object({ initialRequest: z.unknown().optional() }).loose())
 
+/**
+ * The host on a cloud machine, served to its Thread's object as the machine's runtime (`m-<16 hex>.g<generation>`).
+ * The agent says which runtime to be and with which credential; the host connects, answers the Thread's operations
+ * through the same dispatcher as its socket, and sends every event its clients would see as the Thread's events,
+ * numbered and kept until the Thread has them on disk. A new link from the agent replaces the old; an unlink silences
+ * it until the next.
+ *
+ * Waking is fast on purpose: a connection from before a pause is dead, so a clock that jumped, or the agent saying
+ * so, reconnects at once rather than at the next missed ping.
+ */
 export class MachineRuntime {
   readonly #options: MachineRuntimeOptions
   readonly #now: () => number

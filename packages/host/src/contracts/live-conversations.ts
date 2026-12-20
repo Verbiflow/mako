@@ -722,8 +722,8 @@ export function sameListedFolder(left: ListedRail | undefined, right: ListedRail
 /**
  * Whether a quiet device's Thread may continue in the cloud now (no `refusal` when it may), the tree of agents a
  * refusal for one names (`continueTreeCut`), and the continue the account carries of it.
+ * `working`: the list says a turn of its Thread ran as its device went quiet, which the continue's words weigh.
  */
-/** `working`: the list says a turn of its Thread ran as its device went quiet, which the continue's words weigh. */
 export type ListedContinueChoice = { refusal?: ContinueRefusal; tree?: TreeCut; continued?: ListedContinue; working?: true }
 
 /** A native session, as the catalog reads it. */

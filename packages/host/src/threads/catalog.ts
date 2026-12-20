@@ -434,7 +434,6 @@ export interface ThreadCatalog {
    * that position, accepted while an answer still sits there.
    */
   transcriptArtifact(path: string, upto?: MessageAnchor): Promise<TranscriptArtifact | null>
-  /** Every harness whose store we can write, behind one door. */
   /**
    * The access mode the next session of a catalogued thread should start in.
    * A choice made while viewing a thread that is not live belongs to the

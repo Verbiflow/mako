@@ -1581,12 +1581,6 @@ export class ThreadStore {
     return groups
   }
 
-  /**
-   * Every parent edge this store knows (`contracts/agents.ts`): read in one query, then answered from memory until any
-   * commit (`revision`), so the catalog asks it of every row it serves. A commit that changed no edge (a title, a
-   * report, another Mako's write to any table) answers the same object it did, read again but not parsed again, so
-   * what's built on it (`Agents.sync`) is kept: rebuilt on every commit, every Fin's roster entry was, all day.
-   */
   /** Of native sessions claimed or found since the child Sessions were read, those of a child Thread's, by `runKey`. */
   private childNativesOf(added: readonly { harness: string; nativeId: string; session: string }[]): string[] {
     if (!added.length) return []
@@ -1603,6 +1597,12 @@ export class ThreadStore {
     return new Set(nativeRows.map((found) => runKey(found.harness, found.native_id)))
   }
 
+  /**
+   * Every parent edge this store knows (`contracts/agents.ts`): read in one query, then answered from memory until any
+   * commit (`revision`), so the catalog asks it of every row it serves. A commit that changed no edge (a title, a
+   * report, another Mako's write to any table) answers the same object it did, read again but not parsed again, so
+   * what's built on it (`Agents.sync`) is kept: rebuilt on every commit, every Fin's roster entry was, all day.
+   */
   edges(): ThreadEdges {
     this.syncVersion()
     const held = this.edgesSeen
@@ -2246,7 +2246,6 @@ export class ThreadStore {
     })
   }
 
-  /** Moves with every write to this store, this host's or another's, without reading a table. */
   /**
    * Where the store's placements stand: moves when a row's Thread or Session is new, changes or is forgotten here, or
    * another host commits, never on this host's other writes (`version` moves on every one). For a reader that holds
@@ -2257,6 +2256,7 @@ export class ThreadStore {
     return `${this.reopened}:${this.dataVersion}:${this.placementEpoch}`
   }
 
+  /** Moves with every write to this store, this host's or another's, without reading a table. */
   version(): string {
     this.syncVersion()
     // Connection's own counters: a snapshot reopened on a newer file starts them again, so the reopening has to count.
@@ -5106,8 +5106,10 @@ export class ThreadStore {
     return session
   }
 
-  /** `owner`: where it runs when that isn't here (a Session its Thread gains in the cloud). */
-  /** `id`: the one the Thread's other place gave it, so the two stores name it alike; else a new one. */
+  /**
+   * `owner`: where it runs when that isn't here (a Session its Thread gains in the cloud).
+   * `id`: the one the Thread's other place gave it, so the two stores name it alike; else a new one.
+   */
   private mintSession(origin: SessionOrigin, parent: string | null, actor: Actor, owner: ExecutionOwner = this.self, id?: SessionId): string {
     const session = id ?? randomUUID()
     if (id && this.sql("SELECT id FROM sessions WHERE id = ?").get(id)) {

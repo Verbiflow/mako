@@ -39,6 +39,9 @@ export type GatewayHostOptions = {
   carried?: CarriedOperations
 }
 
+/** A carried operation's run: its answer, and when it settled. */
+type CarriedRun = { reply: Promise<Reply>; settledAt?: number }
+
 /**
  * The operations a woken cloud machine's Thread handed its host through the machine's agent before its link to the
  * gateway came back (`carried`, machine agent protocol 16): each runs once, by its operation id, whichever way it came
@@ -46,9 +49,6 @@ export type GatewayHostOptions = {
  * `CARRIED_KEEP_MS` after it settles, at most `CARRIED_KEEP_MAX`, so the link's repeat of one the agent's answer was
  * lost for finds it.
  */
-/** A carried operation's run: its answer, and when it settled. */
-type CarriedRun = { reply: Promise<Reply>; settledAt?: number }
-
 export class CarriedOperations {
   readonly #kept = new Map<string, CarriedRun>()
   readonly #now: () => number

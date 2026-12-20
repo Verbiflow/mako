@@ -49,7 +49,6 @@ const fixtureReads = [
   "mako:stream-original",
   /** Reads a turn from the harness's own record on disk, through the read-only stores; starts nothing. */
   "mako:model-trace",
-  /** Lists a session's child agents from the stores and the archive; reads no transcript. */
   /** Formats a fixture Session's history from memory or the profile's own record. */
   "mako:transcript-document",
   "mako:thread-archives",

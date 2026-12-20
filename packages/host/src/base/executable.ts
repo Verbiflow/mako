@@ -45,16 +45,16 @@ export function environmentVariable(env: NodeJS.ProcessEnv, name: string, window
   return key === undefined ? undefined : env[key]
 }
 
-/**
- * The names `command` is found by in a folder: on Windows only those ending in one of `PATHEXT`'s extensions
- * (`.COM;.EXE;.BAT;.CMD` when it's unset), so `grok` is `grok.cmd` or `grok.exe` and never the extensionless shell
- * script npm writes beside its shim; a command already ending in one is looked for as it is.
- */
 /** PATHEXT's extensions, lowered (`.COM;.EXE;.BAT;.CMD` when it's unset). */
 export function pathExtensions(env: NodeJS.ProcessEnv): string[] {
   return (environmentVariable(env, "PATHEXT", true) || ".COM;.EXE;.BAT;.CMD").split(";").map((ext) => ext.trim().toLowerCase()).filter((ext) => ext.startsWith("."))
 }
 
+/**
+ * The names `command` is found by in a folder: on Windows only those ending in one of `PATHEXT`'s extensions
+ * (`.COM;.EXE;.BAT;.CMD` when it's unset), so `grok` is `grok.cmd` or `grok.exe` and never the extensionless shell
+ * script npm writes beside its shim; a command already ending in one is looked for as it is.
+ */
 export function commandNames(command: string, env: NodeJS.ProcessEnv, windows = onWindows()): string[] {
   if (!windows) return [command]
   const extensions = pathExtensions(env)
@@ -84,16 +84,16 @@ function candidatesIn(command: string, env: NodeJS.ProcessEnv, home: string, nvm
     .flatMap((directory) => names.map((name) => join(directory, name)))
 }
 
-/**
- * Where Windows' launches look: PATH's whole-path folders (a relative one, `.` or empty, is the working folder), then
- * the harnesses' own installs under the user's profile and npm's global folder. Never a POSIX folder, which Windows
- * reads from the drive's root (`/usr/local/bin` is `C:\usr\local\bin`) where any account may make it.
- */
 /** PATH's folders on a drive, as Windows' launches search them. */
 function windowsPathFolders(env: NodeJS.ProcessEnv = process.env): string[] {
   return (environmentVariable(env, "PATH") ?? "").split(delimiter).filter((folder) => /^[a-zA-Z]:[\\/]/.test(folder))
 }
 
+/**
+ * Where Windows' launches look: PATH's whole-path folders (a relative one, `.` or empty, is the working folder), then
+ * the harnesses' own installs under the user's profile and npm's global folder. Never a POSIX folder, which Windows
+ * reads from the drive's root (`/usr/local/bin` is `C:\usr\local\bin`) where any account may make it.
+ */
 export function windowsFolders(env: NodeJS.ProcessEnv, home: string): string[] {
   const appData = env.APPDATA || join(home, "AppData", "Roaming")
   return [
