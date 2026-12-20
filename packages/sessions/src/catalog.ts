@@ -18,7 +18,7 @@
  */
 
 import { createHash } from "node:crypto"
-import { checkReading, recoverCold, verifyCold } from "./cold-recovery.js"
+import { checkReading, ColdRetries, recoverCold, verifyCold } from "./cold-recovery.js"
 import type { ForeignWrites, InstalledReading } from "./record-writers.js"
 import { UNREAD_INDEX_FILE, UnreadIndex } from "./unread-index.js"
 import { observedInstall } from "./record-observed.js"
@@ -97,6 +97,8 @@ const ORIGINALS_LOOK_MS = 5_000
 const CAPTURE_FAILURES_KEPT = 200
 /** How often cold sessions are looked at for one whose harness's files went, to pull its records back (`sweepCold`). */
 const COLD_SWEEP_MS = 10 * 60_000
+/** The longest a legacy mark whose recovery keeps failing waits between the sweep's tries (`ColdRetries`). */
+const COLD_RETRY_LONGEST_MS = 24 * 60 * 60_000
 /** Catching up on originals goes at no more than this, beside the copies' own: a week of records never fills the connection. */
 const ORIGINALS_BYTES_PER_SECOND = 1024 * 1024
 
@@ -465,9 +467,11 @@ export class SessionCatalog {
   private receivedCopies: ReceivedCopies | null = null
   /** This device's records of the Sessions in its scope, kept in step at its originals in the account (`syncOriginals`). */
   private originals: { uploads: ScopedUploads; link: LinkCredential; timer: ReturnType<typeof setInterval>; cold: ReturnType<typeof setInterval> } | null = null
-  /** Cold sessions' pulls back from the account under way, by `<harness>\n<native id>` (`pullCold`). */
   private retired = new Set<string>()
+  /** Cold sessions' pulls back from the account under way, by `<harness>\n<native id>` (`pullCold`). */
   private readonly coldPulls = new Map<string, Promise<boolean>>()
+  /** When the sweep may try each legacy mark again after a failed recovery. */
+  private readonly coldRetries = new ColdRetries(COLD_SWEEP_MS, COLD_RETRY_LONGEST_MS)
   /** The device's sync scope, most wanted first: what both its copies and its originals go up in (`scopeSync`). */
   private syncScope: SyncScope | null = null
   private inventoryKeys?: Set<string>
@@ -2235,7 +2239,9 @@ export class SessionCatalog {
 
   /**
    * Only older marks need automatic recovery to become discoverable when native files go.
-   * Try one per sweep. Indexed retirements wait for a foreground open or launch.
+   * Try one per sweep. Indexed retirements wait for a foreground open or launch. A mark whose recovery failed waits
+   * longer each time (`ColdRetries`), and the sweep tries the next one meanwhile: one session the account can't give
+   * back never holds the others' recovery, nor repeats its reads every sweep.
    */
   private sweepCold(): void {
     const store = this.recordWriter
@@ -2249,9 +2255,15 @@ export class SessionCatalog {
     }
     if (!marks.length) return
     const listed = new Set([...this.byPath.values()].flatMap((entry) => (entry.ref ? [`${entry.ref.harness}\n${entry.ref.nativeId}`] : [])))
+    const now = Date.now()
     for (const mark of marks) {
-      if (this.undiscovered.has(mark.harness) || listed.has(`${mark.harness}\n${mark.nativeId}`)) continue
-      void this.pullCold(mark)
+      const key = `${mark.harness}\n${mark.nativeId}`
+      if (this.undiscovered.has(mark.harness) || listed.has(key) || !this.coldRetries.due(key, now)) continue
+      void this.pullCold(mark).catch(() => false).then((recovered) => {
+        if (recovered) return this.coldRetries.recovered(key)
+        const waitMs = this.coldRetries.failed(key, Date.now())
+        console.info("Session records: the sweep tries this cold session again later", mark.harness, mark.nativeId, `inMin=${Math.round(waitMs / 60_000)}`)
+      })
       break
     }
   }
@@ -2292,8 +2304,8 @@ export class SessionCatalog {
         if (row) this.emit({ type: "added", ref: row })
       }
       return current()
-    } catch {
-      console.warn("Session records: recovery did not finish. The recovery mark stays.", harness, nativeId)
+    } catch (error) {
+      console.warn("Session records: recovery did not finish. The recovery mark stays.", harness, nativeId, error instanceof Error ? error.message : String(error))
       return false
     }
   }
