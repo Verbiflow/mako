@@ -822,7 +822,14 @@ follow as the Inbox's cards, then Finished, the turns that ended unread, newest 
 finished or failed Thread not yet read swipes left to Done beside Archive: Done marks it read here and on its owner
 (`markRead`, as the hold menu's Mark as read), so it leaves Finished and stays listed, where Archive would put it away.
 Finish setting up is one row under them that unfolds; Search and the Inbox stand in the bar, so the Threads start right
-under that. The Inbox's waiting Threads are the same cards. `test-web-client.ts` holds what a card offers
+under that. The Inbox's waiting Threads are the same cards. An ask need not be answered to go: a card swipes left to
+Dismiss (with Undo), and Clear beside Needs you dismisses those waiting over a day, or all of them
+(`dismiss-swipe.tsx`). Dismissing isn't answering: the agent still waits, the ask stays in its Thread for the dock, and
+its row still says it waits; it leaves Needs you, the Inbox and their count on this device, kept as read state is
+(`dismissed-asks.ts`), since the account keeps no per-person marks of an ask. A dismissal is of one ask, known by its
+Thread and the moment its Session began to wait, so the Thread's next ask shows again; the Inbox brings back those put
+aside from one line. Asks waiting over a day fold under Needs you into one "Older · n" line, and the Inbox lists them
+apart; neither counts, so the badge says what's live. `test-web-client.ts` holds what a card offers
 (`needs-you.ts`) and the two-action swipe; `test-inbox-ui.mjs` holds the list's head, the Working line and Done. `test-rail-calm.ts` (the top rows, a row's mark and
 tip, ⌘1–9, Status, Mark as unread and Done folding, Finish setting up, an Apex's hung Fins), `test-thread-marks.ts` and
 `test-chat-projects.ts` hold it.

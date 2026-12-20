@@ -36,6 +36,7 @@ import { AccessChoosingSchema, type AccessChoices } from "@mako/protocol/access-
 import { delayedStatusDeadline, stepDelayedStatus, type DelayedStatus } from "../src/web-client/delayed-status"
 import { returnKind } from "../src/web-client/resume"
 import { keptBottom, oldIcon } from "../src/web-client/old-icon"
+import { dismissAsks, dismissedStore, keptDismissals, sortAsks, STALE_AFTER_MS, threadAskKey, undismissAsks } from "../src/web-client/dismissed-asks"
 import { FRESH_RETURN_MS, newerBuild, QUIET_AFTER_MS, quietMoment, takeOnReturn } from "../src/web-client/update"
 import { AT_END_PX, DISMISS_DRAG_PX, dragPutsKeyboardAway, keyboardCovers, keyboardGoesAfterSend } from "../src/web-client/keyboard"
 import { newDraftKey, noteSending, openingText, readDraft, settleSending, threadDraftKey, writeDraft } from "../src/web-client/drafts"
@@ -831,6 +832,33 @@ test("a newer build is taken only at a quiet moment: nothing touched for 8 s, no
   assert.equal(newerBuild("dev", "def456"), false, "a development server never reloads itself")
   assert.equal(newerBuild(undefined, "def456"), false)
   assert.equal(newerBuild("abc123", undefined), false, "a host that names no build")
+})
+
+test("an ask put aside leaves Needs you until its Thread asks again, and one waiting over a day folds into Older", () => {
+  const now = 10 * STALE_AFTER_MS
+  // SAFETY: Threads and Fins' asks as the list holds them, only the fields the sort and keys read.
+  const waitingThread = (id: string, since: number, other = since) => ({ id, activityAt: other, sessions: [{ row: { state: "waiting", activityAt: new Date(since).toISOString() } }] }) as never
+  const fresh = waitingThread("fresh", now - 60_000)
+  const old = waitingThread("old", now - STALE_AFTER_MS - 1)
+  // SAFETY: a Fin's ask as the list holds it, only its key and when its Fin was seen, which the sort reads.
+  const fin = (key: string, observedAt: number) => ({ key, agent: { observedAt } }) as never
+  const all = sortAsks({ fins: [fin("fin:a:1", now - 1_000), fin("fin:b:1", now - 2 * STALE_AFTER_MS)], waiting: [fresh, old], dismissed: {}, now })
+  assert.deepEqual(all.waiting, [fresh], "under a day old: in Needs you")
+  assert.deepEqual(all.older.waiting, [old], "waiting over a day: folded into Older, still there to answer")
+  assert.equal(all.fins.length, 1)
+  assert.equal(all.older.fins.length, 1)
+  const dismissed = { [threadAskKey(fresh)]: now, "fin:a:1": now }
+  const after = sortAsks({ fins: [fin("fin:a:1", now - 1_000)], waiting: [fresh], dismissed, now })
+  assert.equal(after.waiting.length + after.fins.length, 0, "dismissed: gone from Needs you and the Inbox")
+  // Another Session of the Thread moving doesn't bring the ask back; the Thread asking again does.
+  assert.equal(threadAskKey(waitingThread("fresh", now - 60_000, now)), threadAskKey(fresh), "the Thread's other activity is the same ask")
+  const asksAgain = waitingThread("fresh", now - 5_000)
+  assert.deepEqual(sortAsks({ fins: [], waiting: [asksAgain], dismissed, now }).waiting, [asksAgain], "a new ask in the same Thread shows again")
+  const kept = keptDismissals({ recent: now - 1_000, stale: now - 15 * 24 * 60 * 60_000 }, now)
+  assert.deepEqual(Object.keys(kept), ["recent"], "a dismissal is forgotten after two weeks")
+  dismissAsks(["one", "two"])
+  undismissAsks(["one"])
+  assert.deepEqual(Object.keys(dismissedStore.get().asks), ["two"], "Undo brings back the ask it names, and only it")
 })
 
 test("an icon added under the old status bar style is found by its top inset, and keeps the home indicator's clearance", () => {

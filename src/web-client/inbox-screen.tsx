@@ -16,12 +16,15 @@ import { isUnread, useReadState } from "./read-state"
 import { foldThreads, type WebThread } from "./threads"
 import { NeedCard } from "./needs-you-section"
 import { PEEKED, needsYouOrder } from "./needs-you"
+import { DismissSwipe } from "./dismiss-swipe"
+import { finAskKey, putAside, sortAsks, threadAskKey, undismissAsks, useAskClock, useDismissed } from "./dismissed-asks"
 
 /**
  * The phone's Inbox: every Fin asking the person, its answers in reach of a thumb and sent through its Apex's host, so
  * the answer leaves the dock, the Shiver and the desk at once; then the Threads waiting on the person, each answered
- * in place when one tap answers it (`NeedCard`), else opened;
+ * in place when one tap answers it (`NeedCard`), else opened; then the asks waiting over a day, apart and uncounted;
  * then what's to read, the unread answers and the failures. Back returns to the list; wide, it's the pane beside it.
+ * Every ask swipes away without being answered (`DismissSwipe`), and those put aside come back from one line.
  */
 export function InboxScreen({ onBack, onOpen }: { onBack: (() => void) | undefined; onOpen: (thread: WebThread) => void }) {
   const list = useAccountList((state) => state)
@@ -30,15 +33,22 @@ export function InboxScreen({ onBack, onOpen }: { onBack: (() => void) | undefin
   const threads = useMemo(() => folded.threads.filter((thread) => !hidden.has(thread.id)), [folded, hidden])
   const read = useReadState((state) => state)
   const asks = useWebFinAsks()
-  const fins = asksBesidePlaced(asks, folded.placed)
-  const waiting = needsYouOrder(waitingThreads(threads, asks, folded.placed))
+  const dismissed = useDismissed((state) => state.asks)
+  const now = useAskClock()
+  // Asks put aside here leave the Inbox too; those waiting over a day follow the rest, under Older.
+  const sorted = sortAsks({ fins: asksBesidePlaced(asks, folded.placed), waiting: waitingThreads(threads, asks, folded.placed), dismissed, now })
+  const fins = sorted.fins
+  const waiting = needsYouOrder(sorted.waiting)
+  const older = { fins: sorted.older.fins, waiting: needsYouOrder(sorted.older.waiting) }
+  const allAsks = [...asksBesidePlaced(asks, folded.placed).map(finAskKey), ...waitingThreads(threads, asks, folded.placed).map(threadAskKey)]
+  const putAsideHere = allAsks.filter((key) => dismissed[key] !== undefined)
   const toRead = threads.filter((thread) => thread.standing === "failed" || (thread.standing === "idle" && isUnread(read, thread)))
   // The person's Apexes' plan lines that wait on them, read from each Mac their Threads are on.
   const client = useWebClient()
   useWebApexesOf(client, threads)
   const planAsks = useWebPlanAsks(client)
-  const count = webInboxCount(threads, asks, folded.placed, planAsks)
-  const empty = !count && !toRead.length
+  const count = webInboxCount(threads, asks, folded.placed, planAsks, dismissed, now)
+  const empty = !count && !toRead.length && !older.fins.length && !older.waiting.length
   // A Fin's ask opens its Apex's Thread, where its Shiver card holds it.
   const openApex = (id: string) => {
     const thread = threads.find((each) => each.id === id)
@@ -69,9 +79,11 @@ export function InboxScreen({ onBack, onOpen }: { onBack: (() => void) | undefin
           <section aria-label="Needs you" data-inbox-section="needs" className="web-section flex flex-col gap-2.5 px-2">
             <h2 className="web-section-label -mx-2 text-attention">Needs you</h2>
             {fins.map((fin) => (
-              <div key={fin.key} data-inbox-item={fin.key}>
-                <FinAskCard apex={fin.apex.conversation} ask={fin.ask} more={0} from={fin.apex.title} onOpen={openApex(fin.apex.thread)} />
-              </div>
+              <DismissSwipe key={fin.key} onDismiss={() => putAside([finAskKey(fin)], "Ask dismissed")}>
+                <div data-inbox-item={fin.key}>
+                  <FinAskCard apex={fin.apex.conversation} ask={fin.ask} more={0} from={fin.apex.title} onOpen={openApex(fin.apex.thread)} />
+                </div>
+              </DismissSwipe>
             ))}
           </section>
         ) : null}
@@ -109,11 +121,39 @@ export function InboxScreen({ onBack, onOpen }: { onBack: (() => void) | undefin
             <ul role="list" className="flex flex-col gap-2 px-4">
               {waiting.map((thread, index) => (
                 <li key={thread.id} data-inbox-item={`thread:${thread.id}`}>
-                  <NeedCard thread={thread} peek={index < PEEKED} onOpen={() => onOpen(thread)} />
+                  <DismissSwipe onDismiss={() => putAside([threadAskKey(thread)], "Ask dismissed")}>
+                    <NeedCard thread={thread} peek={index < PEEKED} onOpen={() => onOpen(thread)} />
+                  </DismissSwipe>
                 </li>
               ))}
             </ul>
           </section>
+        ) : null}
+        {older.fins.length || older.waiting.length ? (
+          <section aria-label="Older asks" data-inbox-section="older" className="web-section">
+            <h2 className="web-section-label">Older · waiting over a day</h2>
+            <ul role="list" className="flex flex-col gap-2 px-4">
+              {older.fins.map((fin) => (
+                <li key={fin.key} data-inbox-item={fin.key}>
+                  <DismissSwipe onDismiss={() => putAside([finAskKey(fin)], "Ask dismissed")}>
+                    <FinAskCard apex={fin.apex.conversation} ask={fin.ask} more={0} from={fin.apex.title} onOpen={openApex(fin.apex.thread)} />
+                  </DismissSwipe>
+                </li>
+              ))}
+              {older.waiting.map((thread) => (
+                <li key={thread.id} data-inbox-item={`thread:${thread.id}`}>
+                  <DismissSwipe onDismiss={() => putAside([threadAskKey(thread)], "Ask dismissed")}>
+                    <NeedCard thread={thread} peek={false} onOpen={() => onOpen(thread)} />
+                  </DismissSwipe>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+        {putAsideHere.length ? (
+          <button type="button" data-inbox-dismissed={putAsideHere.length} onClick={() => undismissAsks(putAsideHere)} className="web-needs-more px-4">
+            {putAsideHere.length} dismissed · Show again
+          </button>
         ) : null}
         {toRead.length ? (
           <section aria-label="To read" data-inbox-section="read" className="web-section">

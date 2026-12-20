@@ -56,6 +56,7 @@ import { macPlace, useReach } from "./reach"
 import { DiagnosisCard } from "./trouble"
 import { asksBesidePlaced, useWebFinAsks, waitingThreads, webInboxCount } from "./inbox"
 import { NeedsYou } from "./needs-you-section"
+import { sortAsks, useAskClock, useDismissed } from "./dismissed-asks"
 import { hungFins, listSections, type HungAsk, type HungFins } from "./hung-fins"
 import { checkList, useListDiagnosis, useTryAgain } from "./trouble-state"
 import { CHATS_KEY, railGroups, type RailGroup } from "./rail-groups"
@@ -162,12 +163,15 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
     }
   }
   // A phone's list starts with what waits on the person, answered in place, and the finished turns not yet read.
-  const needs = useMemo(() => (wide ? undefined : { fins: asksBesidePlaced(fins, placed), waiting: waitingThreads(threads, fins, placed) }), [wide, fins, placed, threads])
+  // Asks put aside here leave it, and those waiting over a day fold into Older (`sortAsks`).
+  const dismissed = useDismissed((state) => state.asks)
+  const askClock = useAskClock()
+  const needs = useMemo(() => (wide ? undefined : sortAsks({ fins: asksBesidePlaced(fins, placed), waiting: waitingThreads(threads, fins, placed), dismissed, now: askClock })), [wide, fins, placed, threads, dismissed, askClock])
   const toRead = wide ? NO_THREADS : threads.filter((thread) => (thread.standing === "idle" || thread.standing === "failed") && !thread.quietSince && rowProps(thread).unread)
   // What's running folds into one line under them; the projects below still list every Thread where it belongs.
   const working = wide ? NO_THREADS : threads.filter((thread) => thread.standing === "working")
   const listed = threads.length > 0 || archived.length > 0
-  const inboxCount = listed ? webInboxCount(threads, fins, placed, planAsks) : 0
+  const inboxCount = listed ? webInboxCount(threads, fins, placed, planAsks, dismissed, askClock) : 0
   const openSearch = listed ? () => setSearchAsked((asked) => asked + 1) : undefined
   const [showArchived, setShowArchived] = useState(false)
   const [newApex, setNewApex] = useState(false)
@@ -223,7 +227,7 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
         <PullIndicator pulled={pull.pulled} refreshing={pull.refreshing} />
         <div ref={content} className="pb-[calc(var(--dock,0px)+24px)]">
           <ListTrouble />
-          {needs ? <NeedsYou threads={threads} fins={needs.fins} waiting={needs.waiting} toRead={toRead} working={working} row={(thread) => <ThreadRow {...rowProps(thread)} />} onOpen={onOpen} onInbox={onInbox} /> : null}
+          {needs ? <NeedsYou threads={threads} fins={needs.fins} waiting={needs.waiting} older={needs.older} toRead={toRead} working={working} row={(thread) => <ThreadRow {...rowProps(thread)} />} onOpen={onOpen} onInbox={onInbox} /> : null}
           {wide || list.phase === "starting" ? null : <SetupCard folded onNew={onNew} onSettings={onSettings} />}
           {wide ? <RailTop starting={starting} onNew={onNew} onSearch={openSearch} inbox={onInbox && listed ? { count: inboxCount, open: inbox, onOpen: onInbox } : undefined} /> : null}
           {threads.length === 0 && archived.length === 0 ? (
