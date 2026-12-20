@@ -493,9 +493,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
    */
   const ownCapabilities = () => (late.deviceSlots ? [late.deviceSlots.capability()] : [])
   /** On a cloud machine, the gateway it's linked through; a laptop has none and reaches the account as itself. */
-  let machineLink: MachineGatewayLink | null = null
+  let gatewayLink: MachineGatewayLink | null = null
+  const machineLink = () => gatewayLink
   /** On a cloud machine: the account's Apexes, read on its credential, since it has no list of its own. */
-  const machinePeers = config.machineAgentFd === undefined ? undefined : new MachinePeers(() => machineLink)
+  const machinePeers = config.machineAgentFd === undefined ? undefined : new MachinePeers(machineLink)
   /**
    * Device grants (`@mako/protocol/device-trust`): this device's key, the person's key list, and every call from
    * elsewhere checked under the person's protection mode before it runs. A cloud machine is no device of the person's
@@ -519,7 +520,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
   }) : undefined
   /** On a cloud machine: the key its calls to the person's devices are signed with, and its Thread's grants (`MachineRunner`). */
-  const machineRunner = config.machineAgentFd === undefined ? undefined : new MachineRunner(() => machineLink)
+  const machineRunner = config.machineAgentFd === undefined ? undefined : new MachineRunner(machineLink)
   /** On a cloud machine: the Thread's folder its agent makes, asked for again by a move or a start that finds it unmade. */
   const machineWorkspace = new MachineWorkspace(() => shell.retryMachineWorkspace?.() ?? false, undefined, (path) => existsSync(join(path, ".git")))
   /** On a cloud machine: the account's sign-ins as last installed here; undefined until the agent gave a set. */
@@ -532,7 +533,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
    * know (no GitHub origin) or a laptop signed out: its recipe stays this computer's alone.
    */
   const recipes = new RecipeAccounts(async (checkout) => {
-    const linked = machineLink
+    const linked = machineLink()
     if (linked) {
       const base = new URL(`/v1/machines/${encodeURIComponent(linked.machine)}/recipes`, linked.gatewayUrl).toString()
       return recipesOverHttp({ id: base, base, authorization: () => `Bearer ${linked.credential}` })
@@ -734,7 +735,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // machine's own routes to the account's broker.
   const borrowedSimulators = config.machineAgentFd === undefined
     ? undefined
-    : new BorrowedSimulators({ port: accountBorrowing(() => machineLink, undefined, shell.stopping.signal), shots: join(environment.dataRoot, "simulators", "borrowed") })
+    : new BorrowedSimulators({ port: accountBorrowing(machineLink, undefined, shell.stopping.signal), shots: join(environment.dataRoot, "simulators", "borrowed") })
   // Browser and computer use loads at its first use (`openControlNow`, below): what follows reaches it through its
   // domain, loading it where the call is a use of it and reading it only if loaded where it isn't.
   const control = shell.control
@@ -1487,7 +1488,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   // A cloud machine reads the person's rules and lessons for each project from their account, never writing them, and
   // with them the person's own instruction files when they keep them there.
   const machineRules = config.machineAgentFd === undefined ? undefined : new MachineRules({
-    link: () => machineLink,
+    link: machineLink,
     home: (home) => placeHome(home.files, home.at),
     projectOf: accountProject,
   })
@@ -2230,7 +2231,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // An Apex's own automations that stopped: its turn's note says which, and why.
     pausedAutomations: (apex) => late.automations?.pausedFor(apex) ?? [],
     // A cloud machine has no device's sign-in: a Fin on it posts its notices to the account on the machine's credential.
-    ...(config.machineAgentFd !== undefined && { machineNotices: () => machineLink }),
+    ...(config.machineAgentFd !== undefined && { machineNotices: machineLink }),
     ...(machineRunner && { machineRunner }),
     // A cloud Apex's relayed call on its Fin here: held to the grant this device gave that Apex, and written down.
     ...(deviceTrust && { relayedTrust: (call: ApexFinCall, label: string) => relayedTrust(deviceTrust, call, label, accountCall() ?? call.caller.thread) }),
@@ -3699,7 +3700,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     const thread = threads.store?.journalPlacement(conversationId)?.thread
     const report = reportOf(repository, { number: pull.number, title: pull.title, url: pull.url, branch: pull.head, state: pull.draft ? "draft" : "open", head, checks: null }, thread, conversationId)
     if (!report) return
-    const linked = machineLink
+    const linked = machineLink()
     if (config.machineAgentFd === undefined || !linked) {
       pullChecks?.opened(report)
       return
@@ -3886,7 +3887,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     land: new AccountLandLeases({
       local: new LandLeases(),
       account: () => {
-        if (config.machineAgentFd !== undefined) return machineLand(() => machineLink)
+        if (config.machineAgentFd !== undefined) return machineLand(machineLink)
         const cloud = late.cloud
         const ask = cloud?.landLease
         return cloud && ask && { open: () => cloud.holdsLandLeases?.() === true, ask: (asked) => ask.call(cloud, asked) }
@@ -4050,7 +4051,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         return devices.call(late.cloud)
       },
       call: async (device, channel, args) => (await deviceLink.call({ kind: "device", device: device.id, name: device.name }, channel, args)) ?? null,
-    } : config.machineAgentFd !== undefined && !fixtureDesk ? machineDeviceReach(() => machineLink, machineRunner) : undefined
+    } : config.machineAgentFd !== undefined && !fixtureDesk ? machineDeviceReach(machineLink, machineRunner) : undefined
     // A cloud machine keeps copies of a device's sign-ins in memory alone, none past this host (`Vault`).
     const vault = config.machineAgentFd !== undefined && onLinux() ? new Vault("/dev/shm/mako-vault") : undefined
     if (vault) {
@@ -4273,7 +4274,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     limits: () => providerHost.accounts.usage.held(),
     destination: () => {
       if (config.machineAgentFd === undefined) return late.cloud?.usageDestination?.()
-      const linked = machineLink
+      const linked = machineLink()
       if (!linked) return undefined
       return {
         name: "Cloud machine",
@@ -4417,7 +4418,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   /** On a cloud machine: what a Thread arriving from a device needs (`mako:move-arrive`), and a lost machine's restore. */
   const arrival: MoveArrivalDeps | undefined = config.machineAgentFd === undefined ? undefined : {
     git,
-    records: () => machineRecords(machineLink),
+    records: () => machineRecords(machineLink()),
     workspace: () => workspaceClients.homePath(),
     workspaceProblem: () => machineWorkspace.problem,
     workspaceSettled: () => machineWorkspace.settled(),
@@ -4598,7 +4599,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     git,
     dataRoot: environment.dataRoot,
     jobs: shell.jobs,
-    gateway: () => machineLink ?? undefined,
+    gateway: () => machineLink() ?? undefined,
     records: (gateway) => machineRecords(gateway)!,
     workspace: () => workspaceClients.homePath(),
     live: {
@@ -4635,7 +4636,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     scratch: join(environment.dataRoot, "artifacts-out"),
     sources: {
       // A machine's own Thread is the one at the top here, with nobody above it; any other is a Fin it runs.
-      account: config.machineAgentFd !== undefined ? machineArtifactAccount(() => machineLink, (thread) => !threads.store?.edges().of(thread)?.parent) : deviceArtifactAccount(() => late.cloud),
+      account: config.machineAgentFd !== undefined ? machineArtifactAccount(machineLink, (thread) => !threads.store?.edges().of(thread)?.parent) : deviceArtifactAccount(() => late.cloud),
       thread: (conversation) => threads.store?.journalPlacement(conversation)?.thread,
       parent: (thread) => threads.store?.edges().of(thread)?.parent,
       turn: async (conversation, window) => {
@@ -4846,7 +4847,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       }),
       departure: {
         git,
-        records: () => machineRecords(machineLink),
+        records: () => machineRecords(machineLink()),
         workspace: () => workspaceClients.homePath(),
         workspaceProblem: () => machineWorkspace.problem,
         blockers: (thread) => live.moves.settledBlockers(thread),
@@ -5326,12 +5327,12 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       return refreshed
     },
     machineLinked: async (link) => {
-      machineLink = link
+      gatewayLink = link
       if (link) usageDigest.linked()
       // Linked, or its credential renewed: the notices a Fin here kept for its Apex go now, not at their next retry.
       if (link) late.conversations?.agents?.accountLinked()
       if (link) machinePeers?.linked()
-      preferences.bind(machinePreferences(() => machineLink))
+      preferences.bind(machinePreferences(machineLink))
       if (link) void preferences.sync()
       if (link) machineRules?.linked()
       await catalog.syncRecords(machineRecords(link) ?? null)
