@@ -190,3 +190,19 @@ says "Reconnecting…" only for messages waiting on the link (`awaitsLink`).
 The page's `connect` is the app's first request and everything else waits on
 it, so a host page may ask for the connection before the scripts arrive and
 hand that answer to the first `connect` call.
+
+The app fills the rectangle the phone shows (`keyboard.ts`). It is as tall as
+the visual viewport (`--app-height`), and while a field is focused its top
+follows the visual viewport's (`--app-top`), because iOS pans the page to the
+field instead of resizing it. The keyboard's height is the layout viewport
+less what's visible (`keyboardCovers`: `documentElement.clientHeight` less
+`visualViewport.height`). It is never read from `innerHeight`: iOS 27 shrinks
+`innerHeight` with the keyboard, in Safari and on the Home Screen, so a sum
+built on it always said no keyboard was up. While the keyboard is up the root
+says so (`data-keyboard`), and every composer at the foot of a Thread folds
+its status line, so the box sits on the keyboard. A send made at the end of
+the transcript puts the keyboard away, and so does a drag on the transcript
+toward older messages. The host page's status bar style decides how much of
+the screen a Home Screen app gets: on iOS 27, `black-translucent` leaves the
+status bar's height at the bottom as a band no page can draw in, and the
+default gives the page the whole screen below the status bar.
