@@ -22,7 +22,7 @@ import type { NativeAuthoring } from "./native-authoring.js"
  * this device's own stays. Each removal goes through the harness's own authoring path, which keeps the file as it was
  * in Mako's backups. The copy goes once nothing is left to remove, with the older builds' `mcp-account.json`.
  */
-export interface LegacyMcpDeps {
+interface LegacyMcpDeps {
   /** The account's older list as this device last heard it; undefined once it's cleared. */
   read(): readonly AccountMcpServer[] | undefined
   /** Clears the older list from the account; false when the account didn't confirm it. */

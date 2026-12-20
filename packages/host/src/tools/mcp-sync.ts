@@ -92,7 +92,7 @@ export function mergeJsonMcpConfig(
 }
 
 /** Merges a server into JSON configs, one write per file at a time, each refused if the file changed since its preview. */
-export type JsonMcpMerge = (path: string, expectedHash: string, definition: McpServerDefinition, format: McpJsonFormat) => Promise<void>
+type JsonMcpMerge = (path: string, expectedHash: string, definition: McpServerDefinition, format: McpJsonFormat) => Promise<void>
 
 /** MCP configs hold credentials, so a merged file is left readable by its owner only; the file as it was goes to Mako's backups. */
 export function jsonMcpMerge(files: AuthoringFiles): JsonMcpMerge {

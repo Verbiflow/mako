@@ -47,7 +47,7 @@ export class ThreadServers {
   }
 }
 
-export interface McpToolDeps {
+interface McpToolDeps {
   conversationOf(session: string): string | undefined
   cwdOf(conversation: string): string | undefined
   titleOf?(conversation: string): string | undefined

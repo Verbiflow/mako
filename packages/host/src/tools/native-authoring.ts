@@ -109,7 +109,7 @@ export function markShadowed(entries: AuthoringEntry[], sources: readonly ReadSo
 }
 
 /** One family of one harness as Mako reads it now. */
-export function authoringView(capability: ProviderAuthoringCapability, label: string, sources: readonly ReadSource[]): AuthoringView {
+function authoringView(capability: ProviderAuthoringCapability, label: string, sources: readonly ReadSource[]): AuthoringView {
   const reading = capability.read(sources)
   const problems = new Map(reading.problems.map((problem) => [problem.sourceId, problem.problem]))
   const off = new Map(reading.off.map((entry) => [entry.sourceId, entry]))

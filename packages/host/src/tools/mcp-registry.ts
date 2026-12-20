@@ -83,7 +83,7 @@ interface CleanUrlResult {
   inlineSecret: boolean
 }
 
-export interface McpInternalDefinition extends McpServerDefinition {
+interface McpInternalDefinition extends McpServerDefinition {
   enabled?: boolean
   env?: Record<string, string>
   headers?: Record<string, string>

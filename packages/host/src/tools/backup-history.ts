@@ -20,7 +20,7 @@ async function origin(folder: string, file: string): Promise<string | undefined>
   return (await readFile(join(folder, file), "utf8").catch(() => undefined))?.trim() || undefined
 }
 
-export interface BackupHistoryDeps {
+interface BackupHistoryDeps {
   /** `<dataRoot>/backups/skills` (`skillBackups`). */
   skills: string
   /** `<dataRoot>/backups/native-config` (`authoringBackups`). */

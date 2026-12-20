@@ -28,7 +28,7 @@ export function mcpEntryId(sourceId: string, name: string): string {
 }
 
 /** Where an MCP entry is: its source and the server's name. */
-export interface McpEntryAddress {
+interface McpEntryAddress {
   sourceId: string
   name: string
 }

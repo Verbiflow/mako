@@ -96,7 +96,7 @@ export function watchPluginChanges(dataRoot: string, emit: (event: HostEvent) =>
   return watchPlugins(pluginsDir(dataRoot), () => emit({ type: "plugins-changed" }), watch)
 }
 
-export interface ToolMethodsDeps {
+interface ToolMethodsDeps {
   tools: Tools
   /** Browser and computer use, loaded for the first call that reads it. */
   control(reason: string): Promise<Control>

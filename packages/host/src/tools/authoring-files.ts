@@ -12,7 +12,7 @@ import { lock } from "proper-lockfile"
  */
 
 /** Large enough for a busy `~/.claude.json`, which Claude Code keeps every project in; small enough to hold in memory twice. */
-export const AUTHORING_LIMIT = 4 * 1024 * 1024
+const AUTHORING_LIMIT = 4 * 1024 * 1024
 const BACKUPS_KEPT = 20
 
 const missing = (error: Error & { code?: string }) => error.code === "ENOENT"
@@ -59,7 +59,7 @@ export async function listFiles(folder: string, endings: readonly string[], dept
  * the harness's folder or home for a user file). A missing file's nearest
  * existing folder must be inside `root` too.
  */
-export async function writablePath(root: string, path: string): Promise<string> {
+async function writablePath(root: string, path: string): Promise<string> {
   const base = await realpath(root).catch(() => root)
   const inside = (candidate: string) => {
     const suffix = relative(base, candidate)
@@ -85,7 +85,7 @@ export async function writablePath(root: string, path: string): Promise<string> 
 }
 
 /** Where a file's earlier versions are kept, by the path they came from. */
-export function backupFolder(backups: string, path: string): string {
+function backupFolder(backups: string, path: string): string {
   return join(backups, createHash("sha256").update(path).digest("hex").slice(0, 16))
 }
 
@@ -101,7 +101,7 @@ async function keepBackup(backups: string, path: string, contents: string): Prom
 }
 
 /** What one write leaves behind. */
-export interface FileWrite {
+interface FileWrite {
   path: string
   backup: string | null
 }

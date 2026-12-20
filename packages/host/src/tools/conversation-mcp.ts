@@ -22,7 +22,7 @@ import { fitTools, OverflowServers, registerOverflowTools, ToolListings, type Ha
 import { heardToolCalls, type ToolCallHeard } from "../base/tool-refusals.js"
 
 /** Whose agents call: it throws unless `bindingId` is the conversation's binding that is running now. */
-export interface AgentOwner {
+interface AgentOwner {
   authorizeAgent(conversationId: string, bindingId: string): void
 }
 
@@ -86,7 +86,7 @@ export const MAKO_INSTRUCTIONS = MAKO_SERVER_INSTRUCTIONS
  * them as Mako's `server` block instead: Codex repeats a server's
  * instructions on every one of its tools a lookup returns.
  */
-export function makoServerOptions(url: string | undefined): { instructions?: string } {
+function makoServerOptions(url: string | undefined): { instructions?: string } {
   const query = url?.split("?", 2)[1]
   return new URLSearchParams(query).get(INSTRUCTIONS_PARAM) === "0" ? {} : { instructions: MAKO_INSTRUCTIONS }
 }
@@ -100,14 +100,14 @@ type Route = "computer" | "mako"
  * call. The answer may wait: the harness holds the tool until it comes, as a
  * turn's checkpoint holds its first write (`WriteHolds`).
  */
-export type CallGate = (conversationId: string, event: CallGateEvent, body: JsonValue, binding: string) => JsonValue | undefined | Promise<JsonValue | undefined>
+type CallGate = (conversationId: string, event: CallGateEvent, body: JsonValue, binding: string) => JsonValue | undefined | Promise<JsonValue | undefined>
 
 /**
  * `pre` and `post` hook a call before and after it runs; `before` is a harness that reads a note before the call as
  * well as a deny; `hook` is one command for every event, which names its event in what it posts (agy's), answered
  * with nothing (an empty body) where Mako has nothing to say.
  */
-export type CallGateEvent = "pre" | "post" | "before" | "hook"
+type CallGateEvent = "pre" | "post" | "before" | "hook"
 
 const GATE_PATHS: ReadonlyMap<string, CallGateEvent> = new Map([["/calls/pre", "pre"], ["/calls/post", "post"], ["/calls/before", "before"], ["/calls/hook", "hook"]])
 

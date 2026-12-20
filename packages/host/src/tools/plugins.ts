@@ -27,7 +27,7 @@ export function pluginsDir(dataRoot: string): string {
   return join(dataRoot, "plugins")
 }
 
-export interface PluginFile {
+interface PluginFile {
   id: string
   source: string
   error?: string

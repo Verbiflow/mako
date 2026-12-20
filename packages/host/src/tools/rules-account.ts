@@ -29,7 +29,7 @@ import { projectPathKey } from "../contracts/worktree-paths.js"
  */
 
 /** The account's half, through this device's sign-in. */
-export interface RulesAccountStore {
+interface RulesAccountStore {
   /** Undefined from a cloud without it, or with no account to follow. */
   read(): Promise<AccountRulesAnswer | undefined>
   /** Sends the entries changed here; answers all the account holds after. */
@@ -62,7 +62,7 @@ export function accountRulesRoot(root: string, scope: RulesScope | undefined): s
   return join(root, "rules", key)
 }
 
-export interface RulesAccountDeps {
+interface RulesAccountDeps {
   /** A live host supplies the current enrollment. A standalone fixture has one fixed owner. */
   scope?(): RulesScope | undefined
   store: RulesAccountStore

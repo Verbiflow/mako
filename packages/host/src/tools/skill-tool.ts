@@ -15,7 +15,7 @@ import { CREDENTIAL_TEXT } from "./skill-folder.js"
 import { discoverSkillRecords, skillBody } from "./skill-registry.js"
 import { skillBackupFolder } from "./skill-sync.js"
 
-export interface SkillToolDeps {
+interface SkillToolDeps {
   /** The conversation a Session's agent runs in here. */
   conversationOf(session: string): string | undefined
   /** A conversation's checkout, its harness and its Thread's title. */
