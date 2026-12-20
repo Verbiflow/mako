@@ -80,6 +80,11 @@ export interface LiveContent {
   configOptions?: readonly ModelOption[]
 }
 
+/** What holding `content`'s own arrays and their items costs, whoever else holds the items. */
+function overhead(content: LiveContent): number {
+  return 1024 + 8 * (content.blocks.length + (content.base?.entries.length ?? 0) + (content.requests?.length ?? 0))
+}
+
 /** What `ContentWeights` measures: each kept once by whoever holds it. */
 export type Measured = Entry | LiveRequest | ConversationControl | readonly ModelOption[]
 
@@ -108,7 +113,7 @@ export class ContentWeights {
    * views; `share` adds a view's objects to it once it decides to keep it.
    */
   of(content: LiveContent, shared?: WeakSet<object>): number {
-    let bytes = 1024 + 8 * (content.blocks.length + (content.base?.entries.length ?? 0) + (content.requests?.length ?? 0))
+    let bytes = overhead(content)
     const weight = (value: Measured) => (shared?.has(value) ? 0 : this.#measure(value))
     for (const block of content.blocks) bytes += weight(block)
     for (const entry of content.base?.entries ?? []) bytes += weight(entry)
