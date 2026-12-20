@@ -10,10 +10,9 @@ import {
   TERMINAL_MINIMUM_CONTRAST,
   drawWithWebgl,
   measureUnicode11,
-  terminalFontFamily,
+  outputFontFamily,
 } from "@/lib/terminal-renderer"
 import { cn } from "@/lib/utils"
-import { usePrefs } from "@/state/prefs"
 import {
   checkTitle,
   copyAppFailure,
@@ -28,9 +27,9 @@ import {
   type AppOutputKey,
   type ThreadAppView,
 } from "@/state/thread-app"
-import { dockButton, dockTab } from "./terminal/dock-tab-style"
+import { dockButton, dockTab } from "./dock-tab-style"
 
-/** The app's outputs as tabs at the head of the terminal dock, before the shells. */
+/** The app's outputs as tabs at the head of the Output dock. */
 export function AppOutputTabs({ cwd, shown }: { cwd: string | undefined; shown: AppOutputKey | undefined }) {
   const view = useThreadApp((state) => (cwd ? state.byCwd[cwd] : undefined))
   if (!cwd || view?.kind !== "ready") return null
@@ -61,11 +60,9 @@ export function AppOutputTabs({ cwd, shown }: { cwd: string | undefined; shown: 
   )
 }
 
-/** What one of the app's processes or checks printed, read-only, in the terminal's own renderer. */
+/** What one of the app's processes or checks printed, read-only, drawn as a terminal app draws it. */
 export function AppOutputView({ cwd, outputKey }: { cwd: string; outputKey: AppOutputKey }) {
   const host = useRef<HTMLDivElement>(null)
-  const fontSize = usePrefs((prefs) => prefs.terminalFontSize)
-  const fontFamily = usePrefs((prefs) => prefs.terminalFontFamily)
   const view = useThreadApp((state) => state.byCwd[cwd])
   // The selected output's controls stay current even if its pane's strip is offscreen.
   useEffect(() => threadAppDriver()?.watch?.(cwd), [cwd])
@@ -79,8 +76,8 @@ export function AppOutputView({ cwd, outputKey }: { cwd: string; outputKey: AppO
       disableStdin: true,
       cursorStyle: "bar",
       cursorInactiveStyle: "none",
-      fontFamily: terminalFontFamily(fontFamily, style),
-      fontSize,
+      fontFamily: outputFontFamily(style),
+      fontSize: 12,
       lineHeight: TERMINAL_LINE_HEIGHT,
       minimumContrastRatio: TERMINAL_MINIMUM_CONTRAST,
       scrollback: 5_000,
@@ -119,7 +116,7 @@ export function AppOutputView({ cwd, outputKey }: { cwd: string; outputKey: AppO
       stopWebgl()
       terminal.dispose()
     }
-  }, [cwd, outputKey, fontSize, fontFamily])
+  }, [cwd, outputKey])
 
   return (
     <div data-app-output-view={outputKey} className="flex min-h-0 min-w-0 flex-1 flex-col">

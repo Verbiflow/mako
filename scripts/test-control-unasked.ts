@@ -21,7 +21,7 @@ const transport: BridgeTransport = {
     return JSON.parse(ANSWERS.get(channel) ?? "[]")
   },
   onEvent: () => () => {},
-  onTerminalEvent: () => () => {},
+ 
   pathForFile: () => null,
   resolveFileUrl: (url) => url,
 }

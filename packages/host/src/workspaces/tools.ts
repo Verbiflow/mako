@@ -16,7 +16,7 @@ import { gitActionPrompt } from "../contracts/git-actions.js"
 import type { ThreadWorktree, WorktreeBranchPull, WorktreeUpdate } from "../contracts/thread-worktrees.js"
 import type { MoveOutcome, MoveShare, MoveShares } from "../contracts/workspace-moves.js"
 
-type Worktrees = Pick<ThreadWorktreeService, "threadCheckout" | "ahead" | "merge" | "removal" | "remove" | "review" | "update" | "summary" | "shares" | "wantBranch"> & Partial<Pick<ThreadWorktreeService, "setTarget" | "borrowing" | "moveOutcome" | "bringStayed" | "putBack" | "stayed" | "otherThreadWorktree">>
+type Worktrees = Pick<ThreadWorktreeService, "threadCheckout" | "ahead" | "merge" | "removal" | "remove" | "review" | "update" | "summary" | "shares" | "wantBranch"> & Partial<Pick<ThreadWorktreeService, "setTarget" | "borrowing" | "moveOutcome" | "bringStayed" | "putBack" | "stayed" | "otherThreadWorktree" | "switchBranch">>
 
 interface Deps {
   git: Git
@@ -451,10 +451,14 @@ export function workspaceTools(deps: Deps): WorkspaceTools {
     async move(conversationId, wanted = {}) {
       if (wanted.branch || wanted.base) {
         if (!deps.worktrees) throw new Error("Worktrees aren't available here.")
-        // A Session already there needs no branch validated or remembered for a later move.
+        // A Session already in this Thread's worktree moves onto the new branch there: a Thread keeps one worktree.
         const cwd = cwdOf(conversationId)
-        const refused = await existingPlacement(deps.worktrees.threadCheckout(conversationId), cwd)
-        if (refused) throw new Error(refused)
+        const current = deps.worktrees.threadCheckout(conversationId)
+        if (current && (await within(current.path, cwd))) {
+          if (!wanted.branch) throw new Error(`This Session already edits in this Thread's worktree, ${current.path}, on ${current.branch}. Name a new branch to move onto from ${wanted.base}, or continue here.`)
+          if (!deps.worktrees.switchBranch) throw new Error(`This Session already edits in this Thread's worktree, ${current.path}, on ${current.branch}.`)
+          return deps.worktrees.switchBranch(conversationId, { branch: wanted.branch, ...(wanted.base !== undefined && { base: wanted.base }) })
+        }
         await deps.worktrees.wantBranch(conversationId, cwd, wanted)
       }
       const asked = await deps.moves.ask(conversationId)
@@ -673,10 +677,10 @@ export function registerWorkspaceTools(server: McpServer, tools: WorkspaceTools,
     "worktree_move",
     {
       description:
-        "Call when you need a new branch instead of `git worktree add`. Check worktree_status first. Stay in this Thread's worktree. You can move out of another Thread's worktree, but not one made outside Mako. With several repositories omit base. Only this Thread's edits follow. Check afterMove for worktree_bring. This Session and the Thread's other Sessions in this checkout move together when your turn ends. It goes without asking, as your own work, except on a read-only access, where it's refused.",
+        "Call when you need a new branch instead of `git worktree add`. Check worktree_status first. In this Thread's worktree already, it moves that worktree onto the new branch at once, every repository of it, once their changes are committed. You can move out of another Thread's worktree, but not one made outside Mako. Only this Thread's edits follow. Check afterMove for worktree_bring. This Session and the Thread's other Sessions in this checkout move together when your turn ends. It goes without asking, as your own work, except on a read-only access, where it's refused.",
       inputSchema: z.object({
         branch: z.string().min(1).max(200).optional().describe("The new branch's name; it must not exist yet."),
-        base: z.string().min(1).max(200).optional().describe("One repository only. Start from this commit, branch or tag. Defaults to the checkout's commit."),
+        base: z.string().min(1).max(200).optional().describe("Start from this commit, branch or tag; with several repositories, a ref each one has, such as origin/main. Defaults to the checkout's commit."),
       }).strict(),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

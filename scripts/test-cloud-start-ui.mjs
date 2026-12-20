@@ -475,12 +475,47 @@ async function checkWindow() {
   await click('[data-device-start-act="install"]')
   await until(`!document.querySelector('[data-device-start]')`, "installed there, nothing to say")
 
-  // 9. A project with no remote can't start elsewhere: each device's row says so, and the choice comes back here.
+  // 9. A project with no remote can't start elsewhere: each device's row says exactly why, never that it's away, and
+  // the choice comes back here.
   await open("&remote=none", false)
   await choose(box)
   await until(`document.querySelector('[data-place-option="${box}"]')?.getAttribute('aria-disabled') === 'true'`, "no remote to clone")
-  assert.equal(await text(`[data-place-option="${box}"]`), "build-box This project has no remote build-box can clone")
+  assert.equal(await text(`[data-place-option="${box}"]`), "build-box build-box doesn't have this project yet, and its repository has no remote build-box can clone.")
   await both("cloud-start-15-no-remote", [...composer, "[data-place-picker]"])
+
+  // 9b. A project folder of three repositories, one with no remote: the row names it, and can't be chosen.
+  await open("&remote=project-partial", false)
+  await openPicker()
+  await until(`document.querySelector('[data-place-option="${box}"]')?.getAttribute('aria-disabled') === 'true'`, "docs has no remote")
+  assert.equal(await text(`[data-place-option="${box}"]`), "build-box build-box doesn't have this project yet, and docs has no remote build-box can clone.")
+  await both("cloud-start-15b-project-unclonable", [...composer, "[data-place-picker]"])
+
+  // 9c. Every repository has a remote: build-box offers to set the project up, finding its own folder of it or
+  // cloning all three; the cloud, which clones one repository, says so precisely.
+  await open("&remote=project", false)
+  await openPicker()
+  await until(`document.querySelector('[data-place-option="${box}"]')?.innerText.includes('clones its 3 repositories')`, "the set-up offer")
+  assert.equal(await text(`[data-place-option="${box}"]`), "build-box Uses its folder of this project, or clones its 3 repositories there")
+  assert.equal(await evaluate(`document.querySelector('[data-place-option="${box}"]').getAttribute('aria-disabled')`), null)
+  assert.equal(await text(`[data-place-option="cloud"]`), "Cloud A cloud start clones one repository, and this project folder holds 3: docs, mako and api. Start it in one of them to run it in the cloud.")
+  await both("cloud-start-15c-project-set-up", [...composer, "[data-place-picker]"])
+  await click(`[data-place-option="${box}"]`)
+  await until(`document.querySelector('[data-run-place]')?.title === 'Runs on build-box, in its folder of this project, cloned there if it has none'`, "build-box chosen")
+
+  // 9d. build-box lists a Thread in its own folder of the same project, under another name: the row offers that
+  // folder, and the start goes there, as a listed project's does.
+  await open("&remote=same", false)
+  await openPicker()
+  await until(`document.querySelector('[data-place-option="${box}"]')?.innerText.includes('/home/example/monorepo')`, "build-box's own folder of the project")
+  assert.equal(await text(`[data-place-option="${box}"]`), "build-box /home/example/monorepo")
+  await both("cloud-start-15d-same-project", [...composer, "[data-place-picker]"])
+  await click(`[data-place-option="${box}"]`)
+  await until(`document.querySelector('[data-run-place]')?.title === 'Runs on build-box in /home/example/monorepo'`, "its folder there, on the chip")
+  await setHarness("claude")
+  await evaluate(`(window.__mockDeviceStarts.length = 0, true)`)
+  assert.equal(await evaluate(`import('/src/state/new-thread-start.ts').then(({ startNewThread }) => startNewThread('claude', '/Users/you/mako', 'tidy the release notes', []))`), true)
+  await until(`window.__mockDeviceStarts.length === 1`, "the start sent to build-box")
+  assert.equal(await evaluate("window.__mockDeviceStarts[0].cwd"), "/home/example/monorepo", "in its own folder of the project, not a clone")
 
   // The host tab for a listed project is only a placeholder. The composer owns the model and destination.
   await open("&app=synced-project", false)

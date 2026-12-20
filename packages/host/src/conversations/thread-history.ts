@@ -47,6 +47,13 @@ const INDEX_TURNS = 80
 const INDEX_REQUEST = 100
 const INDEX_ANSWER = 80
 const SEARCH_HITS = 25
+/** The most `limit` asks of any action: each caps it at its own page (`LIST_LIMIT`, `SEARCH_HITS`, `INDEX_TURNS`). */
+const LIMIT_MOST = 100
+
+/** A search's hits on one page: `limit`, at most `SEARCH_HITS`. */
+function hitsShown(input: ThreadHistoryInput): number {
+  return Math.min(input.limit ?? SEARCH_HITS, SEARCH_HITS)
+}
 /**
  * What one search reads of the conversations no host holds in memory, newest first, in characters of their entries:
  * the rest it names as turns to search next. Read cold (`ThreadHistoryDeps.cold`), so a search loads no journal.
@@ -804,7 +811,7 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
       turns += await matches(read, input, pattern, (hit) => {
         total += 1
         found.add(thread)
-        if (total > skip && lines.length < SEARCH_HITS) lines.push(`${name} (${thread}) ${hit()}`)
+        if (total > skip && lines.length < hitsShown(input)) lines.push(`${name} (${thread}) ${hit()}`)
       })
       for (const part of read.parts) {
         if (part.turnOffset) older.push(`${name} session ${part.session}, turns 1–${part.turnOffset}`)
@@ -877,8 +884,10 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
     async answer(conversationId, input) {
       if (input.action === "list" || input.action === "batch")
         return pages(conversationId, input, input.query ? searchPattern({ ...input, regex: false }) : undefined)
-      if (input.sessions || input.cursor || input.since || input.until || input.limit !== undefined)
-        throw new Error("Use list with thread project for date ranges and batch for selected Sessions.")
+      // limit counts search hits and turns lines too; only list's and batch's own fields are refused, by name.
+      const listOnly = (["since", "until", "cursor", "sessions"] as const).filter((field) => input[field] !== undefined)
+      if (listOnly.length)
+        throw new Error(`${listOnly.join(", ")} ${listOnly.length === 1 ? "is" : "are"} for action list (thread project) or batch, not ${input.action}. Leave ${listOnly.length === 1 ? "it" : "them"} out, or call list to page Sessions by date.`)
       const whole = input.thread?.trim()
       if (whole === WHOLE_TREE || whole === WHOLE_PROJECT) {
         if (input.action !== "search") throw new Error(`thread: "${whole}" is for search; read one Thread by its ID${whole === WHOLE_TREE ? " or a Fin's name" : ""}.`)
@@ -1081,7 +1090,10 @@ interface Range {
   toEntry?: number
 }
 
-/** A turn range: `12`, `40-60`, `12.7-14`, `12.7-12.30`, any of them after a session's `2:`. */
+/**
+ * A turn range: `12`, `40-60`, `12.7-14`, `12.7-12.30`, any of them after a session's `2:`. `12.7-9`, whose end is below
+ * its turn, is entries 7–9 of turn 12.
+ */
 function range(text: string | undefined, view: View): Range | undefined {
   if (text === undefined) return undefined
   const found = /^\s*(?:(\d+):)?(\d+)(?:\.(\d+))?\s*(?:-\s*(\d+)(?:\.(\d+))?\s*)?$/.exec(text)
@@ -1089,11 +1101,16 @@ function range(text: string | undefined, view: View): Range | undefined {
   const part = partOf(view, found[1])
   const from = Number(found[2])
   const last = part.turns.at(-1)?.number ?? 0
-  const to = Math.min(found[4] === undefined ? from : Number(found[4]), last)
   turnOf(part, from, view)
-  if (to < from) throw new Error(`${text} runs backwards.`)
+  // "580.26-27" is entries 26–27 of turn 580, as agents write it: an end below the start turn after an entry is an entry.
+  const entries = found[3] !== undefined && found[4] !== undefined && found[5] === undefined && Number(found[4]) < from
+  if (entries && Number(found[4]) < Number(found[3]))
+    throw new Error(`${text} runs backwards: entries ${found[3]} to ${found[4]} of turn ${from}. Write ${from}.${found[4]}-${from}.${found[3]}.`)
+  const to = entries ? from : Math.min(found[4] === undefined ? from : Number(found[4]), last)
+  if (to < from) throw new Error(`${text} runs backwards: turn ${from} to turn ${to}. Write ${to}-${from}, or ${from}.${found[3] ?? 0}-${from}.N for entries of turn ${from}.`)
   const parsed: Range = { part, from, fromEntry: Number(found[3] ?? 0), to }
-  if (found[5] !== undefined) parsed.toEntry = Number(found[5])
+  if (entries) parsed.toEntry = Number(found[4])
+  else if (found[5] !== undefined) parsed.toEntry = Number(found[5])
   return parsed
 }
 
@@ -1146,7 +1163,7 @@ function index(view: View, input: ThreadHistoryInput): string {
   if (!turns.length) return [...header(view), "No turns yet."].join("\n")
   const last = turns.at(-1)!.number
   const to = asked?.to ?? last
-  const from = asked?.from ?? Math.max(turns[0]!.number, to - INDEX_TURNS + 1)
+  const from = asked?.from ?? Math.max(turns[0]!.number, to - Math.min(input.limit ?? INDEX_TURNS, INDEX_TURNS) + 1)
   const lines: string[] = []
   let chars = 0
   let previousAt: number | undefined
@@ -1556,7 +1573,7 @@ async function search(view: View, input: ThreadHistoryInput): Promise<string> {
   let total = 0
   const searched = await matches(view, input, pattern, (hit) => {
     total++
-    if (total > skip && hits.length < SEARCH_HITS) hits.push(hit())
+    if (total > skip && hits.length < hitsShown(input)) hits.push(hit())
   })
   const asked = input.turns !== undefined
   const scope = asked ? ` in turns ${input.turns}` : ""
@@ -1596,9 +1613,12 @@ async function payload(view: View, input: ThreadHistoryInput, catalog: Pick<Thre
   let entry = part.entries[index]!
   if (isPartial(entry) && part.record && index < part.baseLength) entry = await nativeEntry(catalog, part.record, entry)
   const all = fields(entry)
-  const name = found[4] ?? (all.find((field) => field.name === "output") ?? all[0])?.name
-  const field = all.find((candidate) => candidate.name === name)
-  if (!field) throw new Error(`${at}${turn.number}.${k} (${kindOf(entry)}) has ${all.length ? all.map((candidate) => candidate.name).join(", ") : "no text"}${name ? `, not ${name}` : ""}.`)
+  const usual = all.find((field) => field.name === "output") ?? all[0]
+  // A ref guessed for the wrong kind of entry (`/input` of a reply) reads what that entry has, saying so.
+  const named = found[4] === undefined ? usual : all.find((candidate) => candidate.name === found[4])
+  const field = named ?? usual
+  if (!field) throw new Error(`${at}${turn.number}.${k} (${kindOf(entry)}) has no text.`)
+  const instead = named ? "" : `${at}${turn.number}.${k} is a ${kindOf(entry)}, with no ${found[4]}; its ${field.name} follows. It has ${all.map((candidate) => candidate.name).join(", ")}.\n`
   const text = field.text
   const start = Math.min(input.offset ?? 0, text.length)
   let end = Math.min(text.length, start + PAGE_CHARS)
@@ -1614,7 +1634,7 @@ async function payload(view: View, input: ThreadHistoryInput, catalog: Pick<Thre
     ? `partial preview, ${range} available. The original could not be verified. Use thread_history read turns="${at}${turn.number}" on the same Thread for context.`
     : start === 0 && end === text.length ? `${count(text.length)} chars, whole` : range
   const more = end < text.length ? `\n\nMore: payload ref="${ref}" offset=${end}.` : ""
-  return `[${ref}] ${kindOf(entry)} · ${span}\n${text.slice(start, end)}${more}`
+  return `${instead}[${ref}] ${kindOf(entry)} · ${span}\n${text.slice(start, end)}${more}`
 }
 
 async function reply(work: () => Promise<string>) {
@@ -1648,11 +1668,11 @@ export function registerThreadHistoryTools(server: McpServer, tools: ThreadHisto
         action: z.enum(ACTIONS).describe(ACTION_WORDS),
         since: z.iso.datetime({ offset: true }).optional().describe("list: earliest last activity, inclusive, ISO with timezone."),
         until: z.iso.datetime({ offset: true }).optional().describe("list: latest last activity, exclusive."),
-        limit: z.int().positive().max(LIST_LIMIT).optional().describe("list: up to 20 Sessions, newest first."),
+        limit: z.int().positive().max(LIMIT_MOST).optional().describe(`list: Sessions per page, up to ${LIST_LIMIT}. search: hits per page, up to ${SEARCH_HITS}. turns: the newest turns listed, up to ${INDEX_TURNS}. A larger number reads as the most.`),
         cursor: z.uuid().optional().describe("list: previous next, without dates. All cursors last up to five minutes."),
         sessions: z.array(z.strictObject({ session: z.uuid(), cursor: z.uuid().optional() })).min(1).max(BATCH_LIMIT).optional().describe("batch: 1–4 Session IDs from list, each with its own next as cursor to page back. Repeat the same optional literal query."),
         thread: z.string().max(1024).optional().describe("A referenced thread, as its item's ref names it (thread:<harness>:<id>), or a Thread of this one's tree: its Fins, its Apex and the Fins beside it, by Thread ID or a Fin's name; for search, tree searches all of them and project every Thread of this project here, newest first, each hit with its Thread's ID to read. Omit for this Thread."),
-        turns: z.string().max(64).optional().describe("A turn or range: 12, 40-60, 12.7-14, 2:5-9."),
+        turns: z.string().max(64).optional().describe("A turn or range: 12, 40-60, 12.7-14 (turn 12 entry 7 to turn 14), 12.7-9 (entries 7–9 of turn 12), 2:5-9 (session 2)."),
         query: z.string().min(1).max(1024).optional().describe("search: text, or a JavaScript regex with regex: true. batch: optional case-insensitive literal."),
         regex: z.boolean().optional(),
         ref: z.string().max(64).optional().describe("Required for payload. Copy the ref from read or search, including the Session prefix if present, e.g. 2:12.7/output."),

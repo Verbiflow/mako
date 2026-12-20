@@ -29,7 +29,6 @@ import { bindTheme, prefsStore, setPref, usePrefs } from "@/state/prefs"
 import { PlugZapIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { WorkspaceFocusProvider } from "@/components/stage/workspace-focus"
-import { ShellRunContext } from "@/components/transcript/shell-run-context"
 
 /**
  * Settings, every section and what each imports (the plugin compiler among them), isn't part of a
@@ -42,13 +41,6 @@ const loadSettingsSections = () => loadSettings().then((module) => module.SETTIN
 
 /** How long after the first paint the desk reads the pieces it painted without: past a start's first transcript. */
 const PIECES_AFTER_MS = 2_000
-
-/**
- * Run on a transcript's shell block: this window has terminals, so its blocks offer it. Loaded on the click, as nothing
- * the first paint draws runs it.
- */
-const runShellBlock = (liveId: string, command: string) =>
-  void import("@/state/shell-run").then(({ runInThreadTerminal }) => runInThreadTerminal(liveId, command))
 
 export function AppShell() {
   const bootHost = actions.boot
@@ -148,7 +140,6 @@ export function AppShell() {
 
   return (
     <TooltipProvider delayDuration={350}>
-      <ShellRunContext value={runShellBlock}>
       <WorkspaceFocusProvider>
         <div data-window-shell className="relative isolate flex h-svh flex-col overflow-hidden bg-shell text-foreground">
           <WindowBackdrop />
@@ -238,7 +229,6 @@ export function AppShell() {
         <ConversionOverlay />
         <ApplicationDialogSlot />
       </WorkspaceFocusProvider>
-      </ShellRunContext>
     </TooltipProvider>
   )
 }

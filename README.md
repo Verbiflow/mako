@@ -128,7 +128,6 @@ Pick a look, in light or dark. Ask an agent and it makes you a new one.
 - Rewind to any prompt, files included.
 - Automations: saved prompts that run as Threads on a schedule, on a commit or by hand.
 - Each Thread runs its app on its own ports, so parallel agents don't collide.
-- A terminal dock whose shells survive restarts.
 
 ## Install
 

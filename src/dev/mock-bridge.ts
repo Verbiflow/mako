@@ -104,8 +104,6 @@ import type {
   BootPayload,
   HostEvent,
   SessionMeta,
-  TerminalEvent,
-  TerminalSession,
 } from "@/lib/types"
 import {
   GIT,
@@ -123,18 +121,17 @@ import { mockDiffComments } from "./mock-diff-comments"
 import { mockBackups } from "./mock-backups"
 import {
   createCapabilities,
-  initialTerminalSessions,
   mockThreads,
 } from "./mock-runtime-fixtures"
 import { automationRefs, automationSnapshots, automationSummaries, mockAutomations, mockConfigProposals, RUN_THREADS } from "./mock-automations"
 import { mockCloudMachine } from "./mock-cloud-machine"
 import { busyRefs, busySnapshot, busySummaries, BUSY_SESSIONS, BUSY_THREAD, BUSY_TITLE } from "./mock-busy-thread"
-import { cloudOpenRefusal, cloudShellRefusal, cloudThreadScene, cloudThreadSnapshot, cloudThreadSummary } from "./mock-cloud-thread"
+import { cloudOpenRefusal, cloudThreadScene, cloudThreadSnapshot, cloudThreadSummary } from "./mock-cloud-thread"
 import { mockCheckpointChange, mockCheckpointSettings, mockCloudCheckpoints, mockDeleteCloudCheckpoints } from "./mock-cloud-checkpoints"
 import { openAsk } from "@mako/host/contracts/children"
 import { PORT_QUESTION, WAKE_QUESTIONS, WAKE_QUESTIONS_TITLE } from "./mock-questions"
 import type { LiveInputQuestion } from "@mako/host/contracts/live-questions"
-import { ELSEWHERE_ROWS, PROJECT_IDENTITY_SCENE, projectIdentityCloudHistory, projectIdentityRefs, sceneIdentity } from "./mock-project-identity"
+import { ELSEWHERE_ROWS, ONE_PROJECT_RECORDS, ONE_PROJECT_ROWS, oneProjectScene, PROJECT_IDENTITY_SCENE, projectIdentityCloudHistory, projectIdentityRefs, sceneIdentity } from "./mock-project-identity"
 import { AWAY_DEVICE_SCENE, AWAY_FOLDER, AWAY_IDENTITY, AWAY_LOCAL, awayDeviceRefs, awayDeviceSnapshot, awayDeviceSummaries } from "./mock-away-device"
 import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, apexThreadSpend, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
@@ -428,7 +425,6 @@ export function installMockBridge() {
     mockGitHubLinked = { id: "9100224", login: "previous", source: "linked", linkedAt: new Date().toISOString() }
   const pickStarted = new Map<string, number>()
   const listeners = new Set<(event: HostEvent) => void>()
-  const terminalListeners = new Set<(event: TerminalEvent) => void>()
   const emit = (event: HostEvent) =>
     listeners.forEach((listener) => listener(event))
   // `?events`: a UI check sends host events as the host would (another device's Thread listed), through the window's own path.
@@ -454,8 +450,6 @@ export function installMockBridge() {
       if (releaseMovePhase) nextMovePhase()
     },
   })
-  const emitTerminal = (event: TerminalEvent) =>
-    terminalListeners.forEach((listener) => listener(event))
   /**
    * `?app=rail&since=commits|behind|pull|landed`: the tab works in the
    * billing-webhooks worktree, with commits main lacks; `behind` adds 4 from
@@ -482,10 +476,6 @@ export function installMockBridge() {
   })
   let meta = { ...META }
   if (sinceWorktree) meta.cwd = sinceWorktree.path
-  // `&terminal=busy`: the workspace's one shell is running a program, as a dev server or a build would.
-  let terminalSessions = initialTerminalSessions().map((session) =>
-    "location" in window && new URLSearchParams(window.location.search).get("terminal") === "busy" ? { ...session, foreground: "npm" } : session
-  )
   const capabilities = createCapabilities()
   let sinceConflict = false
   const sinceBehind = () => ({ from: "origin/main", commits: since === "behind" && !sinceConflict && !sinceLanded ? 4 : 0 })
@@ -677,10 +667,25 @@ export function installMockBridge() {
     acpSessions.set(snapshot.session.id, snapshot.session)
     boot.live.push(summary)
   }
+  // `?remote=same`: build-box lists a Thread in its own folder of this desk's `/Users/you/mako` project, which it keeps
+  // under another name, so a new Thread there starts in that folder (`identityOwners`).
+  if (new URLSearchParams(window.location.search).get("remote") === "same") {
+    const snapshot = cloudThreadSnapshot()
+    const summary = cloudThreadSummary()
+    if (summary.threadId && summary.sessionId) {
+      const source = { account: "u1", device: MOCK_MACHINES.online, generation: 1, conversation: summary.session.id, thread: summary.threadId, session: summary.sessionId }
+      snapshot.session.cwd = summary.session.cwd = "/home/example/monorepo/mako"
+      snapshot.elsewhere = summary.elsewhere = "build-box"
+      snapshot.rail = summary.rail = { source, project: { folder: "/home/example/monorepo", identity: "github.com/acme/mako" } }
+    }
+    liveSnapshots.set(snapshot.session.id, snapshot)
+    acpSessions.set(snapshot.session.id, snapshot.session)
+    boot.live.push(summary)
+  }
   // `?app=project-identity`: another device lists a Thread from its own checkout of the scene's project, and one from
   // a worktree of a project this device has no clone of, its folder named for the branch.
   if (scene === PROJECT_IDENTITY_SCENE) {
-    for (const there of ELSEWHERE_ROWS) {
+    for (const there of oneProjectScene() ? ONE_PROJECT_ROWS : ELSEWHERE_ROWS) {
       const snapshot = cloudThreadSnapshot()
       const summary = cloudThreadSummary()
       if (there.own) {
@@ -693,8 +698,8 @@ export function installMockBridge() {
         const source = { account: "u1", device: MOCK_MACHINES.online, generation: 1, conversation: summary.session.id, thread: summary.threadId, session: summary.sessionId }
         snapshot.session.cwd = summary.session.cwd = there.cwd
         snapshot.session.title = summary.session.title = summary.threadTitle = there.title
-        snapshot.elsewhere = summary.elsewhere = "Studio PC"
-        snapshot.rail = summary.rail = { source, project: { folder: there.folder, identity: there.identity } }
+        snapshot.elsewhere = summary.elsewhere = there.device ?? "Studio PC"
+        snapshot.rail = summary.rail = { source, project: { folder: there.folder, ...there.identity && { identity: there.identity } } }
       }
       liveSnapshots.set(snapshot.session.id, snapshot)
       acpSessions.set(snapshot.session.id, snapshot.session)
@@ -1250,7 +1255,7 @@ export function installMockBridge() {
   let workspaceMoves: WorkspaceMoves = { requests: [], alwaysAllowed: [] }
   let planBuilds: PlanBuilds = {}
   let accessChoices: AccessChoices = {}
-  let preferenceValues: PreferenceValues = {}
+  let preferenceValues: PreferenceValues = scene === PROJECT_IDENTITY_SCENE && oneProjectScene() ? { "projects.folders": ONE_PROJECT_RECORDS, "rail.grouping": "project" } : {}
   // Every mock window of this page is one host's: a preference set in one is announced in each, as the host announces it.
   // A page's alone: in Node (the tests that load this mock) an open channel would hold the process up.
   const preferenceWindows = "document" in globalThis ? new BroadcastChannel("mako.mock.preferences") : undefined
@@ -1371,7 +1376,7 @@ export function installMockBridge() {
     },
     importThreadTitles: async () => [],
     worktrees: async () => listedWorktrees(),
-    // As the host reads them (`ProjectIdentities`): the scene's own, else a repository named for its folder, as `folderRemote` says.
+    // As the host reads them (`ProjectIdentities`): the scene's own, else a repository named for its folder, as `folderSource` says.
     projectIdentities: async (folders: string[]) => Object.fromEntries(folders.map((folder) => {
       const named = sceneIdentity(folder)
       return [folder, named !== undefined ? named : new URLSearchParams(globalThis.location?.search).get("remote") === "none" ? null : `github.com/acme/${folder.split("/").filter(Boolean).at(-1)?.toLowerCase() ?? "shop"}`]
@@ -4013,67 +4018,6 @@ export function installMockBridge() {
       const decided = await automationMock.bridge.decideAutomationProposal(proposal, approve)
       if (decided.ask) for (const [conversationId] of liveSnapshots) settleAgentAsk(conversationId, decided.ask)
       return decided
-    },
-    terminalList: async () => terminalSessions,
-    terminalCreate: async (options) => {
-      const refused = cloudShellRefusal(options.conversation)
-      if (refused) throw new Error(refused)
-      const now = Date.now()
-      const session: TerminalSession = {
-        id: `mock-terminal-${terminalSessions.length + 1}`,
-        title: options.title ?? options.cwd.split("/").pop() ?? "Terminal",
-        cwd: options.cwd,
-        createdAt: now,
-        updatedAt: now,
-        status: "running",
-        cols: options.cols,
-        rows: options.rows,
-        sequence: 0,
-        ...(options.conversation && { conversation: options.conversation }),
-      }
-      terminalSessions = [session, ...terminalSessions]
-      emitTerminal({ type: "status", session })
-      return session
-    },
-    terminalAttach: async (sessionId: string) => {
-      const session = terminalSessions.find((entry) => entry.id === sessionId)
-      if (!session) throw new Error("Terminal session was not found")
-      return {
-        session,
-        data:
-          sessionId === "mock-terminal-1"
-            ? "printf 'Mako terminal mock ready\\n'\r\nMako terminal mock ready\r\n$ "
-            : "$ ",
-        sequence: session.sequence,
-      }
-    },
-    terminalDetach: async () => {},
-    terminalWrite: async (sessionId: string, data: string) => {
-      const current = terminalSessions.find(
-        (session) => session.id === sessionId
-      )
-      if (!current) throw new Error("Terminal session was not found")
-      const sequence = current.sequence + 1
-      terminalSessions = terminalSessions.map((session) =>
-        session.id === sessionId
-          ? { ...session, sequence, updatedAt: Date.now() }
-          : session
-      )
-      // Echoed as a terminal does: each Enter on a line of its own, a paste's brackets not drawn.
-      emitTerminal({ type: "output", sessionId, sequence, data: data.replaceAll("\x1b[200~", "").replaceAll("\x1b[201~", "").replaceAll("\r", "\r\n") })
-    },
-    terminalAcknowledge: async () => {},
-    terminalResize: async () => {},
-    terminalKill: async (sessionId: string) => {
-      terminalSessions = terminalSessions.filter(
-        (session) => session.id !== sessionId
-      )
-      emitTerminal({ type: "removed", sessionId })
-    },
-    onTerminalEvent: (listener) => {
-      terminalListeners.add(listener)
-      queueMicrotask(() => listener({ type: "connection", state: "ready" }))
-      return () => terminalListeners.delete(listener)
     },
     lifecycleState: async () => mockLifecycle(params.get("lifecycle")),
     lifecycleCommand: async () => mockLifecycle(params.get("lifecycle")),

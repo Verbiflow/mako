@@ -45,12 +45,6 @@ const CLOUD_MACHINE_CALL_LIST = [
   "mako:live-files-find",
   "mako:live-files-grep",
   "mako:resolve-file-references",
-  "mako:terminal-list",
-  "mako:terminal-create",
-  "mako:terminal-read",
-  "mako:terminal-write",
-  "mako:terminal-resize",
-  "mako:terminal-kill",
   "mako:github-status",
   "mako:pull-request",
   "mako:pull-requests",
@@ -175,6 +169,9 @@ const ALLOWED: readonly string[] = [
   // this device's checkout of the project's remote, found or cloned, whose folder the `mako:live-start` that follows
   // names.
   "mako:place-checkout",
+  // The web app and the phone setting up on another device a project this one has: what this device would have it
+  // clone (each repository's folder and remote), read with Git, the person's alone. Changes nothing.
+  "mako:folder-source",
   // Only the published project of a Session still owned here. The local checkout action stays off the gateway.
   "mako:project-source",
   "mako:peer-workspace",

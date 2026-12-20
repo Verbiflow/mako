@@ -30,7 +30,7 @@ reaches), and once more 3 s after finding it off; a settled stage wakes it for
 nothing. `scripts/test-session-panes.tsx` (`test:stage`) holds both: which panes close, and when a layout
 that stays off is said (`layoutOffWhy`, `layoutOffSaying`).
 
-The stage's surfaces — Changes, Files, Terminal, Control, Agents —
+The stage's surfaces — Changes, Files, Output, Control, Agents —
 are all registered through `registerSurface` on exactly the same footing as
 anything a plugin would add. Agents is one surface with two names
 (`useLabel`): for a Thread that leads Fins it is the **Overview**
@@ -52,7 +52,7 @@ store (`useOverviewSection`), divided once per roster, so a token streaming
 anywhere runs none of them and a Fin's step draws that Fin's row
 (`test-apex-overview.ts`; `apex-overview-screenshots.mjs` draws it). One
 reading surface opens in the right rail at a fixed, draggable width (the
-divider writes the width in a frame and the pref on release); the independent Terminal dock can remain open below it
+divider writes the width in a frame and the pref on release); the independent Output dock can remain open below it
 at a fixed, draggable height. Neither uses percentage splits. The central workbench
 stays mounted under a covering sidebar so transcripts and file tabs keep their state.
 

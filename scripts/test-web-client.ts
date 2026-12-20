@@ -22,7 +22,7 @@ import { renewAtMs } from "@mako/protocol"
 import { deviceOf, errorReading, note, openingThread, readingsStore, readingWords } from "../src/web-client/probe"
 import { rowDetail } from "../src/web-client/rows"
 import { awakeMacs, CLOUD_PLACE, defaultPlace, draftProject, macOfFolder, macProjects, orderedHarnesses, placeKey, places, projectPlace, readStartMemory, rememberStart, startable } from "../src/web-client/places"
-import { DeviceProjects, projectLocations } from "../src/web-client/device-projects"
+import { DeviceProjects, projectLocations, setUpChoice, setUpOf } from "../src/web-client/device-projects"
 import { placeLine } from "@mako/host/contracts/run-places"
 import { addSession, checkStart, startInCloud, startOnDevice, startTuning, withInstead, type OfferedHarness } from "../src/web-client/start"
 import { ROW, rubberband, SETTLE, springPath } from "../src/web-client/motion"
@@ -460,6 +460,26 @@ test("New lists each device root, joins only matching origins and removes stale 
   assert.equal(index.read([{ ...twin, generation: 2 }])[0]?.source.generation, 2, "unchanged activity does not retain an old owner generation")
   assert.deepEqual(index.read([{ ...twin, state: "moving" }]), [])
   assert.deepEqual(index.read([]), [])
+})
+
+test("New lists one project folder of several repositories as one project on every device, and offers to set it up on a device without it", () => {
+  const pc = uuid(903)
+  const identity = "github.com/example/api/.."
+  const rows = [
+    row(1, { runsOn: { kind: "device", deviceId: STUDIO }, folder: "/Users/someone/monorepo/api", project: { folder: "/Users/someone/monorepo", identity } }),
+    row(2, { runsOn: { kind: "device", deviceId: pc }, folder: "C:\\Users\\someone\\mako\\api", project: { folder: "C:\\Users\\someone\\mako", identity } }),
+    row(3, { runsOn: { kind: "device", deviceId: pc }, folder: "C:\\Users\\someone\\notes", project: { folder: "C:\\Users\\someone\\notes" } }),
+  ]
+  const projects = new DeviceProjects().read(rows)
+  const groups = projectLocations(projects, new Set([STUDIO, pc])).sort((a, b) => b.length - a.length)
+  assert.deepEqual(groups.map((group) => group.map(({ device, name }) => `${device === pc ? "pc" : "studio"} ${name}`).sort()), [["pc mako", "studio monorepo"], ["pc notes"]], "named differently on each device, one project")
+  // Set up on the Studio, which lacks notes: the choice names notes' owner and folder there, which a start asks.
+  const notes = groups[1]![0]!
+  const choice = setUpChoice(notes)
+  assert.deepEqual(setUpOf(choice), { device: pc, folder: "C:\\Users\\someone\\notes", name: "notes" })
+  assert.equal(draftProject(projects.filter((each) => each.device === STUDIO), choice), choice, "a set-up choice stands though the device has no such project yet")
+  assert.equal(setUpOf("/Users/someone/notes"), undefined)
+  assert.equal(setUpOf("set-up:not json"), undefined)
 })
 
 test("opening beside a Thread keeps its own worktree and refuses a change during placement", async (t) => {

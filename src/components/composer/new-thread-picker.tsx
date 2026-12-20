@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useState } from "react"
-import { CLOUD_PLACE, choosable, HERE_PLACE, noRemoteLine, placeList } from "@mako/host/contracts/run-places"
+import { CLOUD_PLACE, choosable, HERE_PLACE, placeList } from "@mako/host/contracts/run-places"
+import { setUpLine, unclonableLine, type FolderSource } from "@mako/host/contracts/place-checkout"
 import { localWords } from "@mako/protocol/computer-words"
 import { deviceEvidence, placeCounts } from "@/lib/device-places"
 import { useRailAcp } from "@/state/acp-state"
-import { availableProject } from "@/state/synced-project"
+import { availableProject, identityOwners, type ProjectDevice } from "@/state/synced-project"
 import { DeviceHarnessLine } from "./device-harness-picker"
 import { ProjectCheckout } from "./project-checkout"
 import { useAcp } from "@/state/acp"
 import { cloudAccount, useCloudAccount } from "@/state/cloud-account"
 import { CLOUD_WHERE } from "@/state/cloud-moves"
-import { chooseRunPlace, folderRemote, runPlaceKey } from "@/state/place-choice"
+import { chooseRunPlace, folderPlaces, runPlaceKey } from "@/state/place-choice"
 import { useRunPlace } from "@/state/run-place"
 import { shallowEqual } from "@/state/store"
 import { usePlaceFixes } from "./place-fixes"
@@ -33,9 +34,11 @@ function usedElsewhere(conversations: Iterable<{ kind: string; elsewhere?: strin
  * The place picker for a new Thread in `folder` (`PlacePicker`): this Mac first, the account's other devices that run
  * Threads (online ones first, then the most recently used), then the cloud when the account has it, each read by the
  * rules every client reads (`placeList`). A device asleep, off or behind on Mako is listed and can't be chosen, its
- * line saying why and its row offering what brings it back (`usePlaceFixes`); so is every device for a project with
- * no remote it can clone. `away`: why no cloud machine can clone the folder, said on the cloud's row, which then can't
- * be chosen. `blocked`: the composer's harness doesn't run in the cloud, said on its row and, once it's chosen, beside
+ * line saying why and its row offering what brings it back (`usePlaceFixes`). An online device with its own folder of
+ * the project, as its listed Threads say (`identityOwners`), offers that folder; one without offers to find or clone
+ * the project's repositories there (`setUpLine`), or, where one has no remote it can clone, says so and can't be
+ * chosen (`unclonableLine`), never in words that read as the device being away. `away`: why no cloud machine can
+ * clone the folder, said on the cloud's row, which then can't be chosen. `blocked`: the composer's harness doesn't run in the cloud, said on its row and, once it's chosen, beside
  * it with the switch that fixes it.
  */
 export function NewThreadPicker({ folder, cloud, away, blocked }: { folder: string | undefined; cloud: boolean; away?: string | undefined; blocked?: string | undefined }) {
@@ -49,12 +52,12 @@ export function NewThreadPicker({ folder, cloud, away, blocked }: { folder: stri
   const fixes = usePlaceFixes()
   const [open, setOpen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
-  // The folder's remote, which another device clones: null where it has none, undefined until it's read.
-  const [remote, setRemote] = useState<{ folder: string; remote: string | null }>()
+  // What another device would clone of the folder, and its project's identity: undefined until they're read.
+  const [read, setRead] = useState<{ folder: string; source: FolderSource; identity: string | undefined }>()
   useEffect(() => {
     if (!folder) return
     let current = true
-    void folderRemote(folder).then((found) => current && found !== undefined && setRemote({ folder, remote: found }))
+    void folderPlaces(folder).then((found) => current && found && setRead({ folder, ...found }))
     return () => {
       current = false
     }
@@ -67,11 +70,21 @@ export function NewThreadPicker({ folder, cloud, away, blocked }: { folder: stri
     const used = new Map(list.map((device) => [device.id, usedByName.get(device.name) ?? 0]))
     return placeList({ devices: list, current, hereName: localWords("This Mac"), quiet: evidence.quiet, why: evidence.why, heard: evidence.heard, used, cloud, now })
   }, [devices, account, counts, usedLines, cloud, now])
-  const noRemote = remote?.folder === folder && remote?.remote === null
-  const owners = project?.devices
+  const source = read && read.folder === folder ? read.source : undefined
+  const identity = read && read.folder === folder ? read.identity : undefined
+  // Each other device's own folder of this folder's project, for a folder of this device's (a listed project names its own).
+  const ownedLine = useRailAcp((state) => !project && identity ? JSON.stringify(identityOwners(identity, state, account)) : "")
+  const owned = useMemo((): ProjectDevice[] => ownedLine ? JSON.parse(ownedLine) : [], [ownedLine])
+  const owners = project?.devices ?? (owned.length ? owned : undefined)
+  // The chosen device's own folder goes with the choice (`runPlaceStore.owner`), kept as its listing changes.
+  const storedOwner = useRunPlace((place) => JSON.stringify(place.owner ?? null))
+  const ownedChoice = project ? undefined : owned.find((each) => each.source.device === chosen)
+  useEffect(() => {
+    if (!project && chosen && chosen !== HERE_PLACE && chosen !== CLOUD_PLACE && storedOwner !== JSON.stringify(ownedChoice ?? null)) chooseRunPlace(chosen, ownedChoice)
+  }, [project, chosen, storedOwner, ownedChoice])
   const available = useRailAcp(state => owners?.map(choice => availableProject(choice, state, account)), shallowEqual)
   const listed = owners?.map((choice, index): PlaceRow => ({
-    key: choice.source.device, name: choice.name, mark: "device", disabled: !available?.[index],
+    key: choice.source.device, name: choice.name, mark: places.find((place) => place.key === choice.source.device)?.mark ?? "device", disabled: !available?.[index],
     line: available?.[index] ? choice.folder : "Offline or project changed. Reopen when connected.",
   })) ?? []
   const choice = owners?.find(place => place.source.device === chosen)
@@ -79,10 +92,13 @@ export function NewThreadPicker({ folder, cloud, away, blocked }: { folder: stri
   const rows = places.filter(place => folder || (project?.local && place.kind === "here")).map((place): PlaceRow => {
     if (place.kind === "here") return { key: place.key, name: place.name, mark: place.mark }
     if (place.kind === "cloud") return { key: place.key, name: place.name, mark: place.mark, line: away ?? blocked ?? "On a machine of Mako's, in a clone of its GitHub repository", disabled: away !== undefined }
-    const unclonable = !place.stop && noRemote ? noRemoteLine(place.name) : undefined
+    // Online without the project: what a start there clones, or why it can't.
+    const unclonable = !place.stop && source ? unclonableLine(place.name, source) : undefined
     if (unclonable) return { key: place.key, name: place.name, mark: place.mark, line: unclonable, disabled: true }
+    if (!place.stop && source?.kind === "project") return { key: place.key, name: place.name, mark: place.mark, line: setUpLine(source) }
     return { key: place.key, name: place.name, mark: place.mark, ...fixes(place, now), disabled: !choosable(place) }
   })
+  // A device's own folder of the project replaces its row; one listed for a project that's away says so.
   for (const owner of listed) {
     const index = rows.findIndex(row => row.key === owner.key)
     if (index < 0) rows.push(owner)
@@ -103,7 +119,7 @@ export function NewThreadPicker({ folder, cloud, away, blocked }: { folder: stri
     : !chosen ? "Choose a device before sending" : inCloud
     ? blocked ?? "Runs in the cloud, in a clone of this project's GitHub repository"
     : onDevice
-      ? `Runs on ${onDevice.name}, in its checkout of this project`
+      ? source?.kind === "project" ? `Runs on ${onDevice.name}, in its folder of this project, cloned there if it has none` : `Runs on ${onDevice.name}, in its checkout of this project`
       : localWords("Runs on this Mac")
   return (
     <>
@@ -132,7 +148,7 @@ export function NewThreadPicker({ folder, cloud, away, blocked }: { folder: stri
         chosen={selected?.key ?? shown?.key}
         onChoose={(key) => {
           setOpen(false)
-          if (key !== chosen) chooseRunPlace(key)
+          if (key !== chosen) chooseRunPlace(key, project ? undefined : owned.find((each) => each.source.device === key))
         }}
       />
       {selected ? !selected.disabled && <DeviceHarnessLine device={selected.key} projectOnly />

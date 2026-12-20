@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { appendFile, mkdir } from "node:fs/promises"
+import { appendFile, mkdir, rename, rm, stat } from "node:fs/promises"
 import { createReadStream } from "node:fs"
 import { createInterface } from "node:readline"
 import { BorrowingSnapshot } from "./borrowing-snapshot.js"
@@ -12,12 +12,14 @@ import {
   liveLeases,
   standingGrants,
   step,
+  stepAll,
   type Actor,
   type BorrowAnswer,
   type BorrowPush,
   type Borrower,
   type Borrowing,
   type BrokerInput,
+  type BrokerStepResult,
   type Capability,
   type Grant,
   type Kind,
@@ -62,6 +64,15 @@ type Kept = BorrowingState
 
 /** How long an operation waits for the folder's lock before it fails, saying so. */
 const LOCK_WAIT_MS = 30_000
+
+/**
+ * How large the lease log grows before it's set aside as `events.1.jsonl`, replacing the one set aside before: the log
+ * keeps at most about twice this. Unbounded, a device renewing its worktrees' leases every hour grew it past 250 MB,
+ * read whole by every Setup view. An earlier build reads `events.jsonl` alone and sees the newer part.
+ */
+export const EVENTS_ROTATE_BYTES = 16 * 1024 * 1024
+const EVENTS = "events.jsonl"
+const EVENTS_BEFORE = "events.1.jsonl"
 
 
 export class BorrowingLockTimeout extends Error {
@@ -116,8 +127,29 @@ export class LocalBorrowing implements Borrowing {
     return this.#change(async (kept) => (await this.#step(kept, { type: "renew", lease, at: this.#now() })).answer ?? { refusal: { refused: "unavailable", reason: "error" } })
   }
 
+  /**
+   * Renews every lease named, in one change: the state is read and written once however many there are. A device's
+   * worktrees hold thousands; renewed one change each, a pass held the host's thread for minutes.
+   */
+  renewAll(leases: readonly string[]): Promise<Map<string, BorrowAnswer>> {
+    return this.#change(async (kept) => {
+      const at = this.#now()
+      const results = await this.#stepAll(kept, leases.map((lease) => ({ type: "renew", lease, at })))
+      return new Map(leases.map((lease, index) => [lease, results[index]?.answer ?? { refusal: { refused: "unavailable", reason: "error" } }]))
+    })
+  }
+
   release(lease: string): Promise<void> {
     return this.#change(async (kept) => void (await this.#step(kept, { type: "release", lease, at: this.#now() })))
+  }
+
+  /** Releases every lease named, in one change. */
+  releaseAll(leases: readonly string[]): Promise<void> {
+    if (!leases.length) return Promise.resolve()
+    return this.#change(async (kept) => {
+      const at = this.#now()
+      await this.#stepAll(kept, leases.map((lease) => ({ type: "release", lease, at })))
+    })
   }
 
   revoke(grant: string, by: Actor, signal?: AbortSignal): Promise<void> {
@@ -178,16 +210,19 @@ export class LocalBorrowing implements Borrowing {
   async *events(since = 0): AsyncIterable<LeaseEvent> {
     const folder = this.folder
     if (!folder) { for (const event of this.#log) if (event.at >= since) yield event; return }
-    const stream = createReadStream(join(folder, "events.jsonl"), { encoding: "utf8" })
-    const lines = createInterface({ input: stream, crlfDelay: Infinity })
-    try {
-      for await (const line of lines) if (line) {
-        const event = LeaseEventSchema.parse(JSON.parse(line))
-        if (event.at >= since) yield event
-      }
-    } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error
-    } finally { lines.close(); stream.destroy() }
+    // Read without the lock: a log set aside while this reads it can show a stretch twice or not at all.
+    for (const name of [EVENTS_BEFORE, EVENTS]) {
+      const stream = createReadStream(join(folder, name), { encoding: "utf8" })
+      const lines = createInterface({ input: stream, crlfDelay: Infinity })
+      try {
+        for await (const line of lines) if (line) {
+          const event = LeaseEventSchema.parse(JSON.parse(line))
+          if (event.at >= since) yield event
+        }
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error
+      } finally { lines.close(); stream.destroy() }
+    }
   }
 
   /**
@@ -258,11 +293,17 @@ export class LocalBorrowing implements Borrowing {
     return this.locked(() => this.#load(), signal)
   }
 
-  /** One change: under the lock, the state as it is on disk, the change, asks waiting for this broker's sources, and the state written back. */
+  /**
+   * One change: under the lock, the state as it is on disk, the change, asks waiting for this broker's sources, and
+   * the state written back. The change works on a copy of the lists it edits and shares everything else with the state
+   * as loaded: a step never edits a record in place, it makes the new state beside the old, so the loaded state stays
+   * as it was until the change is written. Copying the whole state took longer than the step.
+   */
   #change<T>(work: (kept: Kept) => Promise<T>, signal?: AbortSignal): Promise<T> {
     const pushes: Array<[Borrower, BorrowPush]> = []
     const done = this.locked(async () => {
-      const kept = structuredClone(await this.#load())
+      const loaded = await this.#load()
+      const kept: Kept = { state: { ...loaded.state, grants: { ...loaded.state.grants } }, waiting: [...loaded.waiting], unanswered: [...loaded.unanswered] }
       const events: LeaseEvent[] = []
       this.#effects = { events, pushes }
       try {
@@ -286,6 +327,19 @@ export class LocalBorrowing implements Borrowing {
     if (input.type === "borrow" && !kept.state.devices[this.device]?.online) kept.state = step(kept.state, { type: "device", device: this.device, online: true, at: input.at }).state
     const result = step(kept.state, input)
     kept.state = result.state
+    return this.#follow(kept, input, result)
+  }
+
+  /** Inputs decided in one step, each result followed as `#step` follows its one. */
+  async #stepAll(kept: Kept, inputs: readonly BrokerInput[]): Promise<BrokerStepResult[]> {
+    const { state, results } = stepAll(kept.state, inputs)
+    kept.state = state
+    for (const [index, result] of results.entries()) await this.#follow(kept, inputs[index]!, result)
+    return results
+  }
+
+  /** A step's effects: its log lines and pushes kept for the change, and its asks to this broker's sources answered. */
+  async #follow<R extends BrokerStepResult>(kept: Kept, input: BrokerInput, result: R): Promise<R> {
     const asks: SourceAsk[] = []
     this.#collect(result.effects, asks)
     for (const ask of asks) {
@@ -336,7 +390,14 @@ export class LocalBorrowing implements Borrowing {
       this.#log.push(...events)
       return
     }
-    if (events.length) await appendFile(join(folder, "events.jsonl"), events.map((event) => `${JSON.stringify(event)}\n`).join(""), { mode: 0o600 })
+    if (events.length) {
+      const log = join(folder, EVENTS)
+      await appendFile(log, events.map((event) => `${JSON.stringify(event)}\n`).join(""), { mode: 0o600 })
+      const { size } = await stat(log)
+      // A log from before there was a limit is let go rather than set aside: kept, every read would parse it whole.
+      if (size > 2 * EVENTS_ROTATE_BYTES) await rm(log, { force: true })
+      else if (size > EVENTS_ROTATE_BYTES) await rename(log, join(folder, EVENTS_BEFORE))
+    }
     await this.#store!.write(kept)
   }
 }

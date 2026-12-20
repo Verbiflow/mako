@@ -120,7 +120,7 @@ test("the bridge asks a host once how it takes the call: an older one's refusal 
         // SAFETY: the fake answers this one channel with the shapes the bridge names for it.
         return await invoke(channel, words) as Result
       },
-      onEvent: () => () => {}, onTerminalEvent: () => () => {},
+      onEvent: () => () => {},
       pathForFile: () => null, resolveFileUrl: (url) => url,
     })
     return { bridge, seen }

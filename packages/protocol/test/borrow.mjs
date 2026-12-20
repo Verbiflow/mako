@@ -24,6 +24,7 @@ import {
   selects,
   standingGrants,
   step,
+  stepAll,
   route,
   freeSlots,
   satisfies,
@@ -114,7 +115,7 @@ function canary(random) {
   return `VALUE-${random.int(2 ** 31).toString(16)}-${random.int(2 ** 31).toString(16)}`
 }
 
-function walk(seed, steps, tally) {
+function walk(seed, steps, tally, record = []) {
   const random = lcg(seed)
   let state = emptyBroker(ACCOUNT)
   let at = 1_800_000_000_000
@@ -170,6 +171,7 @@ function walk(seed, steps, tally) {
       input = { type: "source-version", grant: `g${random.int(grants)}`, version: sha(value), at }
     } else input = { type: "tick", at }
 
+    record.push(input)
     const result = step(before, input)
     state = result.state
     tally[input.type] = (tally[input.type] ?? 0) + 1
@@ -330,7 +332,7 @@ function capableGrant(random, id, at) {
   }
 }
 
-function walkCapable(seed, steps, tally) {
+function walkCapable(seed, steps, tally, record = []) {
   const random = lcg(seed)
   let state = emptyBroker(ACCOUNT)
   let at = 1_800_000_000_000
@@ -387,6 +389,7 @@ function walkCapable(seed, steps, tally) {
     } else if (roll < 0.9) input = { type: "thread-ended", account: ACCOUNT, thread: random.pick(THREADS).thread, at }
     else input = { type: "tick", at }
 
+    record.push(input)
     const result = step(before, input)
     state = result.state
     const where = `capable seed ${seed}, step ${index}, ${input.type}`
@@ -510,6 +513,57 @@ const base = (overrides) =>
     ...overrides,
   })
 const need = (overrides = {}) => ({ kind: "file", ref: ".env", for: mac, why: "the dev server reads it", correlationId: "c1", ...overrides })
+
+describe("borrowing: many inputs in one step", () => {
+  /** Each input's step, one after another from the state the last one left. */
+  const oneByOne = (inputs) => {
+    let state = emptyBroker(ACCOUNT)
+    const results = inputs.map((input) => {
+      const { state: next, ...result } = step(state, input)
+      state = next
+      return result
+    })
+    return { state, results }
+  }
+  /** The same inputs, a run of them at each time, as a pass of renewals gives them. */
+  const bunched = (inputs) => inputs.map((input) => ({ ...input, at: input.at - (input.at % (10 * 60_000)) }))
+  const same = (inputs, where) => {
+    const each = oneByOne(inputs)
+    const all = stepAll(emptyBroker(ACCOUNT), inputs)
+    for (const [index, result] of each.results.entries()) assert.deepEqual(all.results[index], result, `${where}, input ${index} (${inputs[index].type})`)
+    // Read again, the state is the same: reading derives each lease's answer from the lease.
+    const at = inputs.at(-1).at
+    assert.deepEqual(step(all.state, { type: "tick", at }).state, step(each.state, { type: "tick", at }).state, where)
+  }
+
+  test("decides every generated walk as its steps one by one do, at the times given and bunched at one time", () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const plain = [], capable = []
+      walk(seed, 300, {}, plain)
+      walkCapable(seed, 300, {}, capable)
+      for (const [name, inputs] of [["walk", plain], ["capable walk", capable]]) {
+        same(inputs, `${name} ${seed}`)
+        same(bunched(inputs), `${name} ${seed}, bunched`)
+      }
+    }
+  })
+
+  test("renews thousands of leases in one step, each answered as its own renew would be", () => {
+    let state = step(emptyBroker(ACCOUNT), { type: "grant", grant: base(), at: 1 }).state
+    const taken = stepAll(state, Array.from({ length: 3000 }, (_, index) => ({ type: "borrow", need: need({ correlationId: `c${index}` }), at: 10, lease: `l${index}`, ask: `a${index}`, content: { version: sha("x"), size: 1 } })))
+    state = taken.state
+    const renewals = [...Array.from({ length: 3000 }, (_, index) => ({ type: "renew", lease: `l${index}`, at: HOUR })), { type: "renew", lease: "unknown", at: HOUR }]
+    const started = performance.now()
+    const renewed = stepAll(state, renewals)
+    const took = performance.now() - started
+    assert.ok(took < 1000, `3,000 renewals took ${took.toFixed(0)} ms`)
+    assert.ok(renewed.results.slice(0, 3000).every((result) => "lease" in result.answer && result.answer.lease.expiresAt > HOUR))
+    assert.equal(renewed.results.at(-1).rejected, "No such lease")
+    // A need asked again after its lease was renewed in the same step gets the lease as renewed.
+    const again = stepAll(state, [renewals[0], { type: "borrow", need: need({ correlationId: "c0" }), at: HOUR, lease: "x", ask: "y" }])
+    assert.deepEqual(again.results[1].answer, again.results[0].answer)
+  })
+})
 
 describe("borrowing: exact cases", () => {
   test("selectors: globs stay in a folder, ** crosses, trees cover what's under them, .. never matches", () => {

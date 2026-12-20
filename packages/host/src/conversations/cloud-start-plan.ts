@@ -1,8 +1,10 @@
+import { relative, sep } from "node:path"
 import type { Git } from "@mako/git"
 import { MOVE_CHECKPOINT_MAX_BYTES, type MoveCheckpoint } from "@mako/protocol/moves"
 import { localWords } from "@mako/protocol/computer-words"
 import { startAccess, type CloudStartAccess, type CloudStartPlan } from "../contracts/cloud-start.js"
 import { githubRepositoryUrl, type GitHubAccessAnswer } from "../contracts/cloud-threads.js"
+import { discoverRepositories, MAX_PROJECT_REPOSITORIES } from "../git/index.js"
 import { publicOnGitHub } from "./move-access.js"
 import { captureLeaving, checkoutWork, SecretScan, unpushedSecret } from "./cloud-checkpoints.js"
 
@@ -37,7 +39,12 @@ export class CloudStartPlans {
   async plan(folder: string): Promise<CloudStartPlan> {
     const read = (args: readonly string[]) => this.#deps.git.output(folder, args).then((out) => out.trim(), () => undefined)
     const root = await read(["rev-parse", "--show-toplevel"])
-    if (!root) return { kind: "away", why: "not-git" }
+    if (!root) {
+      // A project folder of several repositories: a cloud start clones one, so it says which the folder holds.
+      const found = await discoverRepositories(folder, { maxRepositories: MAX_PROJECT_REPOSITORIES + 1 }).catch(() => undefined)
+      const repositories = found && !found.limited && found.roots.length <= MAX_PROJECT_REPOSITORIES ? found.roots.map((at) => relative(folder, at).split(sep).join("/")).sort() : []
+      return repositories.length ? { kind: "away", why: "project-folder", repositories } : { kind: "away", why: "not-git" }
+    }
     const remote = await read(["remote", "get-url", "origin"])
     if (!remote) return { kind: "away", why: "no-remote" }
     const url = githubRepositoryUrl(remote)

@@ -256,10 +256,10 @@ test("the agent's link makes the host the machine's runtime: the Thread's operat
   cloud.drop()
   await agent.until("the drop noticed", () => agent.state()?.link !== "connected" || (agent.state()?.enrolls ?? 0) > 1, 30_000)
   agent.runtime.event("event", hostEvent(2))
-  agent.runtime.event("terminal", hostEvent(3))
+  agent.runtime.event("event", hostEvent(3))
   await agent.until("enrolled again, and everything acknowledged", () => agent.state()?.enrolls === 2 && agent.state()?.threads[0]?.waiting === 0, 15_000)
   const events = await hostEvents(cloud.gateway, 3)
-  assert.deepEqual(events.map((event) => [event.channel, event.payload.n]), [["event", 1], ["event", 2], ["terminal", 3]])
+  assert.deepEqual(events.map((event) => [event.channel, event.payload.n]), [["event", 1], ["event", 2], ["event", 3]])
   assert.equal(agent.state()?.threads[0]?.lost, 0)
 
   // Too large for a gateway message: a live batch becomes the notice that its history changed; anything else is dropped and counted.

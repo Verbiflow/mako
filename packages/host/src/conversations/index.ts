@@ -37,7 +37,7 @@ import type { Git } from "@mako/git"
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { isFolder, localFolderPath } from "../base/folder-return.js"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import type { Admission } from "../base/admission.js"
 import { readPull, RequiredChecks } from "../git/index.js"
 import type { SessionSettings } from "@mako/sessions/settings"
@@ -93,7 +93,8 @@ export { JournalBackups } from "./journal-backups.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
 import { PlacedCheckouts } from "./placed-checkouts.js"
-import { cloneableRemote, PlaceCheckoutInputSchema, type PlaceCheckout, type PlaceCheckoutInput } from "../contracts/place-checkout.js"
+import { cloneableRemote, PlaceCheckoutInputSchema, type FolderSource, type PlaceCheckout, type PlaceCheckoutInput } from "../contracts/place-checkout.js"
+import { folderSource } from "./folder-source.js"
 import { PlaceReachInputSchema, type DeviceMoveCheck, type PlaceReach, type PlaceReachInput } from "../contracts/device-move-check.js"
 import { captureFinSource, instructionEdits, verifyFinSource } from "./fin-source.js"
 import type { AgentCaller, AgentRefused, AgentsDirectInput, AgentsRespondInput, AgentsRedirectInput } from "../contracts/agents.js"
@@ -249,8 +250,8 @@ export interface Conversations {
    */
   checkouts: PlacedCheckouts
   projectLinks: ProjectLinks
-  /** A folder's `origin` remote, undefined outside a repository or where it has none. */
-  folderRemote(folder: string): Promise<string | undefined>
+  /** What another device clones to start a Thread of a folder there (`FolderSource`). */
+  folderSource(folder: string): Promise<FolderSource>
   /** Each folder's project identity on every device (`project-identities.ts`): the rail, the listing and the index's. */
   projectIdentities: ProjectIdentities
   /** What credits Mako, and no harness, on each agent commit and pull request (`commit-attribution.ts`). */
@@ -328,7 +329,6 @@ export interface ConversationsDeps {
   /** Since when a conversation of this Mac's waits to hear its account before it runs a turn (`Dependencies.ownerCheck`). */
   ownerCheck?: LiveDependencies["ownerCheck"]
   watchedElsewhere?: LiveDependencies["watchedElsewhere"]
-  terminalActiveUntil?: LiveDependencies["terminalActiveUntil"]
   workspaceBusy?: LiveDependencies["workspaceBusy"]
   emit(event: HostEvent): void
   /** What each agent can call: Mako's tools and Local Control. */
@@ -391,7 +391,7 @@ export interface ConversationsDeps {
   /** This machine's build slots now, for a heavy suite's note (`build-slots-full`). */
   builds?(): { slots: number; holders: string[] }
   /** This device's Fins at once (`FinCapacity`); without it, `FIN_LIMIT`. */
-  finCapacity?: Pick<FinCapacity, "atOnce" | "observe" | "subscribe"> & Partial<Pick<FinCapacity, "warm" | "look" | "subscribeMemoryPressure">>
+  finCapacity?: Pick<FinCapacity, "atOnce" | "observe" | "subscribe"> & Partial<Pick<FinCapacity, "warm" | "look" | "subscribeMemoryPressure" | "lowered">>
   /** Operations this device runs for another place's Threads (`LentHere`): each takes a Fin's place here. */
   lent?: () => number
   /**
@@ -553,7 +553,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     opened: deps.opened,
     ownerCheck: deps.ownerCheck,
     watchedElsewhere: deps.watchedElsewhere,
-    terminalActiveUntil: deps.terminalActiveUntil,
     workspaceBusy: deps.workspaceBusy,
     dispatchHost: deps.dispatchHost,
     memory: memory ?? undefined,
@@ -707,13 +706,20 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   const machineFins = deps.machineNotices && !deps.cloudFinProof ? new MachineCloudFins(deps.machineNotices) : undefined
   void machineFins?.read()
   const folderRemote = (folder: string) => deps.git.output(folder, ["remote", "get-url", "origin"]).then((text) => text.trim() || undefined, () => undefined)
+  // The project folder a folder stands for: a Thread's worktree of a project folder stands for that folder.
+  const projectFolder = (folder: string) => {
+    const made = threads.store?.worktrees() ?? []
+    const found = worktreeIn(made, folder)
+    const named = found ? projectFolderOf(found, folder, made) : folder
+    return threads.origins.projectFolder(named) ?? named
+  }
+  // What another device clones for a folder, a project folder named as the person named it rather than its worktree's branch.
+  const sourceOf = async (folder: string): Promise<FolderSource> => {
+    const source = await folderSource(deps.git, folder)
+    return source.kind === "project" ? { ...source, name: basename(projectFolder(folder)) } : source
+  }
   const projectIdentities = new ProjectIdentities({
-    project: (folder) => {
-      const made = threads.store?.worktrees() ?? []
-      const found = worktreeIn(made, folder)
-      const named = found ? projectFolderOf(found, folder, made) : folder
-      return threads.origins.projectFolder(named) ?? named
-    },
+    project: projectFolder,
     // A worktree of a project folder holds one checkout of each of its repositories, each with the folder as its project.
     projectFolders: () => (threads.store?.worktrees() ?? []).flatMap((worktree) => pathInside(worktree.project, worktree.repoRoot) && checkoutKey(worktree.project) !== checkoutKey(worktree.repoRoot) ? [worktree.project] : []),
     ...deps.recordedProjectFolders && { recorded: deps.recordedProjectFolders },
@@ -725,6 +731,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     projects: join(environment.userRoot, "projects"),
     worktrees: () => threads.store?.worktrees() ?? [],
     known: () => live.summaries().flatMap(summary => summary.session.cwd ?? []),
+    identity: (folder) => projectIdentities.identity(folder),
   })
   // The checks each repository's branches require, read once and kept: a pull request wait settles only once they ran.
   const requiredChecks = new RequiredChecks()
@@ -802,6 +809,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.lent && { lent: deps.lent }),
       ...(deps.finCapacity && {
         finLimit: () => deps.finCapacity!.atOnce(),
+        finLowered: () => deps.finCapacity!.lowered?.(),
         observeCapacity: (working: number, mix: Readonly<Record<string, number>>, fins?: readonly { conversation: string; harness: string }[]) => deps.finCapacity!.observe(working, mix, fins),
       }),
       cloudLimits: () => cloudFinLimits(deps.account?.()?.heldCloudFinLimits?.() ?? machineFins?.held()),
@@ -869,6 +877,10 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.relayedTrust && { relayedTrust: deps.relayedTrust }),
       remoteOf: folderRemote,
       checkoutOf: (remote) => checkouts.find(remote),
+      // A Fin started elsewhere from a project folder: this device's own folder of the project, or its repositories cloned.
+      folderSource: sourceOf,
+      projectIdentity: (folder) => projectIdentities.identity(folder),
+      projectCheckoutOf: (project) => checkouts.findSameProject(project),
       verifySource: (folder, source) => verifyFinSource(deps.git, folder, source),
       // A device takes a Thread moved from another (`DeviceArrivals`); a cloud machine takes them from its cloud Thread alone.
       ...(deps.account && !deps.machineNotices && { deviceMoves: DEVICE_MOVES_VERSION }),
@@ -1084,7 +1096,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     route: (channel, args) => shared ? shared.route(channel, args) : Promise.resolve({ handled: false }),
     checkouts,
     projectLinks: new ProjectLinks(environment.userRoot),
-    folderRemote,
+    folderSource: sourceOf,
     projectIdentities,
     harnessLabel: (harness) => harnessLabel(host, harness),
     nativeRouting: () => nativeRoutingReadings(host),
@@ -1638,9 +1650,13 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
    */
   methods.handle("mako:place-checkout", async (input: PlaceCheckoutInput): Promise<PlaceCheckout> => {
     if (machineCall()) throw new Error(NOT_THE_PERSON)
-    const { remote } = PlaceCheckoutInputSchema.parse(input)
-    if (!cloneableRemote(remote)) return { refused: "That project's remote is a folder on another computer, so it can't be cloned here." }
-    return conversations.checkouts.find(remote)
+    const asked = PlaceCheckoutInputSchema.parse(input)
+    if ("project" in asked) {
+      if (!asked.project.members.every((member) => cloneableRemote(member.remote))) return { refused: "A repository of that project has a remote that's a folder on another computer, so it can't be cloned here." }
+      return conversations.checkouts.findSameProject(asked.project)
+    }
+    if (!cloneableRemote(asked.remote)) return { refused: "That project's remote is a folder on another computer, so it can't be cloned here." }
+    return conversations.checkouts.find(asked.remote)
   })
   /**
    * Whether this device could work in a project's remote, asked by another of the person's devices before it moves a
@@ -1693,8 +1709,13 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     if (!project || !sync || !desktopOnly()) throw new Error("Reconnect the project’s device to check its repositories.")
     return sync.here(request, approved)
   })
-  /** A folder's Git remote, for what a new Thread's place picker says of starting it on another device. */
-  methods.handle("mako:folder-remote", async (folder: string): Promise<string | null> => (await conversations.folderRemote(folder)) ?? null)
+  /** What another device would clone of a folder: what a new Thread's place picker says of starting it there, and what the
+   * web app and the phone ask before setting this device's project up on another. */
+  methods.handle("mako:folder-source", async (folder: string): Promise<FolderSource> => {
+    // The person's, from their own windows or devices: a cloud Thread's agent reads no folder of theirs this way.
+    if (machineCall()) throw new Error(NOT_THE_PERSON)
+    return conversations.folderSource(folder)
+  })
   /** Folders' project identities, null where one has none: what the rail groups by and the account keeps choices by. */
   methods.handle("mako:project-identities", async (folders: string[]): Promise<Record<string, string | null>> => conversations.projectIdentities.identities(folders))
   /**

@@ -1,7 +1,6 @@
 import type { Json } from "@mako/protocol"
 import { COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, WHOLE_LIVE_FORM, readsLiveForm, type LiveForm, type WindowLiveForm } from "@mako/protocol/live-form"
 import type { HostEvent } from "./host-events-boot.js"
-import type { TerminalEvent } from "./terminal.js"
 
 /**
  * A host call's value as the host encoded it: JSON text, or `undefined` for a
@@ -68,14 +67,14 @@ export function payloadFor(event: RuntimeEvent, reads: WindowLiveForm): string |
   return readsLiveForm(reads, event.form) ? event.payload : undefined
 }
 
-export type RuntimeEventChannel = "event" | "terminal"
+export type RuntimeEventChannel = "event"
 
 /**
  * An event encoded once, for every subscriber of every host and window it reaches. A batch has up to three forms and
  * each reader takes one, so each is written when the first reader of it asks and kept: with every window on the
  * newest form, writing all three for every batch was twice the encoding any of them read.
  */
-export function encodeRuntimeEvent(event: HostEvent | TerminalEvent): RuntimeEvent {
+export function encodeRuntimeEvent(event: HostEvent): RuntimeEvent {
   if (event.type !== "live-batch") return { type: event.type, conversation: undefined, payload: JSON.stringify(event) }
   const { compact, rostered, ...whole } = event
   const encoded: RuntimeEvent = { type: event.type, conversation: event.batch.id, ...(event.batch.trace && { trace: event.batch.trace }), payload: "" }
@@ -100,7 +99,7 @@ function writtenWhenRead(event: RuntimeEvent, form: "payload" | "compact" | "ros
 }
 
 /** An event for its window, decoded once; only the host and the desktop's main process write what reaches it. */
-export function decodeRuntimeEvent<Event extends HostEvent | TerminalEvent>(payload: string): Event {
+export function decodeRuntimeEvent<Event extends HostEvent>(payload: string): Event {
   return JSON.parse(payload)
 }
 
@@ -137,7 +136,8 @@ export function runtimeSuccessValue(body: string): EncodedValue | null {
 }
 
 const PAYLOAD_FIELD = ',"payload":'
-const EVENT_LINES = ['{"channel":"event",', '{"channel":"terminal",']
+/** Any channel's line: one this build doesn't read (an earlier build's `terminal`) is split like the rest and passed over. */
+const EVENT_LINE_START = '{"channel":"'
 
 /**
  * An event's line on `/events`: its header, then its payload's text, last.
@@ -156,7 +156,7 @@ export function runtimeEventLine(channel: RuntimeEventChannel, event: RuntimeEve
  * string never holds a bare `"`, so the header's first `,"payload":` ends it.
  */
 export function splitRuntimeEventLine(line: string): { head: string; payload: string } | null {
-  if (!EVENT_LINES.some((start) => line.startsWith(start)) || !line.endsWith("}")) return null
+  if (!line.startsWith(EVENT_LINE_START) || !line.endsWith("}")) return null
   const at = line.indexOf(PAYLOAD_FIELD)
   if (at < 0) return null
   return { head: `${line.slice(0, at)}}`, payload: line.slice(at + PAYLOAD_FIELD.length, -1) }

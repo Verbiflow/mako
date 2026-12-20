@@ -11,6 +11,7 @@ import { ActorSchema, SessionIdSchema, ThreadIdSchema, type SessionId, type Thre
 import { FIN_RULE_ROLES, FinRuleSchema, FinTuningSourceSchema, ROLE_RULES_CHARS, type FinRule, type FinTuningWords } from "./fin-tuning.js"
 import type { FallbackStep } from "./fin-fallback.js"
 import { CommittedFinSourceSchema, type CommittedFinSource } from "./fin-source.js"
+import type { PlaceProject } from "./place-checkout.js"
 
 export { CHILDREN_BINDING, WAITING_ON_LIMIT, WaitingOnSchema, type WaitingOn }
 
@@ -1117,7 +1118,18 @@ export function childEntryId(child: ThreadId): string {
  * hold. What it reads moves the time along with it.
  */
 export function sameChildEntry(before: NativeAgent, entry: NativeAgent): boolean {
-  return JSON.stringify({ ...before, observedAt: 0 }) === JSON.stringify({ ...entry, observedAt: 0 })
+  return before === entry || childEntryKey(before) === childEntryKey(entry)
+}
+
+/** Each entry's words for `sameChildEntry`, made once: an entry is made whole and never changed after (`childEntry`). */
+const childEntryKeys = new WeakMap<NativeAgent, string>()
+function childEntryKey(entry: NativeAgent): string {
+  let key = childEntryKeys.get(entry)
+  if (key === undefined) {
+    key = JSON.stringify({ ...entry, observedAt: 0 })
+    childEntryKeys.set(entry, key)
+  }
+  return key
 }
 
 /**
@@ -1450,6 +1462,8 @@ export interface AgentsCapabilities {
    * each prepared beside the first, which the caller has it clone first (`mako:move-ready`'s `repositories`).
    */
   projectSource?: 1
+  /** This host takes a Fin from a project folder of several repositories (`PlaceWorkspace.project`). */
+  projectCheckout?: 1
   /** How many Fins this device runs at once, and how many are at work or on their way now, as `advertise` says them. */
   slots: { used: number; of: number }
   /** The harnesses a Fin can run on here. */
@@ -1464,9 +1478,14 @@ export interface AgentsCapabilities {
   moves?: number
 }
 
-/** The checkout a placed Fin works in: a Git remote this device has, or clones; `folder` instead when it's there already (a cloud Thread's clone). */
+/**
+ * The checkout a placed Fin works in: a Git remote this device has, or clones; `project` for a project folder of several
+ * repositories, which the device finds its own folder of or clones whole (`PlaceProject`, sent only to
+ * a host that says `projectCheckout`); `folder` instead when it's there already (a cloud Thread's clone).
+ */
 export interface PlaceWorkspace {
   remote?: string
+  project?: PlaceProject
   branch?: string
   base?: string
   folder?: string

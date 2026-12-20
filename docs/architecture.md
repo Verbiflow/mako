@@ -150,7 +150,7 @@ IPC children through `hostFork`. These runners and provider launches own isolate
 process groups on macOS and Linux. They keep their stop registration until
 cleanup confirms no live group member remains, even after the parent exits.
 On Linux each child they start, and the named launches that run agents' work
-(a Thread's apps and checks, the terminal daemon, update builds), asks the
+(a Thread's apps and checks, update builds), asks the
 kernel to end it before the host when memory runs out (`CHILD_OOM_SCORE`,
 `base/memory-kills.ts`), while the service keeps the host's own score low
 (`mako-host.service`, docs/linux-device.md). A provider process the kernel
@@ -201,8 +201,23 @@ conversations?.live`) rather than a domain importing another's files.
   `setInterval`: each job is named, runs on an unreferenced timer that varies
   by a tenth either way, skips a run while the last is still going, logs a
   failure as `jobs <name> failed`, and stops with the host.
+- **A person's calls go before background work.** Each run of a job, and the
+  journals' sweep, runs as background work (`asBackground`). Between two of
+  its slices (`inSlices`, `sliceTurn`) it waits while a call is open: a
+  window's live read, any other desk call, an agent's tool call
+  (`InteractiveGate`). A call stops holding work back once it has been open a
+  second, and one wait ends after a second, so a stream of calls slows
+  background work but never stops it. A call that background work makes for
+  itself holds nothing back. Before this, an hourly job ran 95% of the host's
+  thread for two minutes while windows' reads queued behind its slices.
 - **A held loop says what held it.** `loop event loop held` names every piece
-  of work open at a hold, most of it waiting on a process or a reply; a hold
+  of work open at a hold, most of it waiting on a process or a reply. Its
+  `utilization` is how busy the loop was over the last 10 to 20 seconds
+  (`utilizationOverMs`): most of a busy host's time goes in tasks too short
+  to be holds, about 80% on one Mac. Lines come at most one a second; the
+  holds kept out are counted in the next line (`alsoHeldSinceLastLine`,
+  `alsoHeldMs`), or in `loop more holds since the last line` once the watch
+  stops. A hold
   of five seconds or more (one second with `MAKO_HELD_LOOP_PROFILE=1`) starts
   a 10-second profile of the host's own thread once the loop turns freely
   (`HeldLoopProfiler`, at most one per 10 minutes; its start is itself a
@@ -458,11 +473,11 @@ Planning and audit docs under `docs/` that are gitignored (`docs/audits/`, `docs
 
 ## Wire versions
 
-Five surfaces cross between builds that update apart, each gated by its own version: the link (`LINK_VERSION`, with
+Four surfaces cross between builds that update apart, each gated by its own version: the link (`LINK_VERSION`, with
 `PROTOCOL_VERSION` for envelopes, `packages/protocol/src/version.ts`, every module of `@mako/protocol` but the two
 below), the public API (`PUBLIC_API_VERSION`) and its events (`RUN_EVENTS_VERSION`), the sync daemon's requests and
-answers (`PROTOCOL_VERSION` in `packages/sessions/src/daemon.ts`, `daemonWireSurface`) and the terminal daemon's frames
-(`TERMINAL_PROTOCOL_VERSION`, `terminalWireSurface`). `packages/protocol/protocol-fingerprint.json` holds a hash of
+answers (`PROTOCOL_VERSION` in `packages/sessions/src/daemon.ts`, `daemonWireSurface`).
+`packages/protocol/protocol-fingerprint.json` holds a hash of
 each surface's exported zod schemas (as JSON Schema, so a field, a type or a `.max()` shows) and constants, key by
 key, against its versions (`scripts/lib/protocol-fingerprint.ts`). `scripts/test-protocol-fingerprint.ts`, in
 `npm run test:protocol`, fails when a key changed or went while its surface's version stayed: raise the version, or,

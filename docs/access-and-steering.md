@@ -362,7 +362,7 @@ desk starts in Mako's default look until the host sends the current settings.
 The previous window store (`mako.prefs.v1`) has no account identity. Desktop
 reads only local settings from it and saves those in `mako.prefs.v2`. The
 previous look, model choices and permissions cannot appear on first paint.
-Whatever draws colours of its own (the terminals) hears `mako:theme-painted` and recolours in place.
+Whatever draws colours of its own (the Output dock) hears `mako:theme-painted` and recolours in place.
 
 Settings › Appearance has one model. **Theme** is a row of cards (`LOOKS`,
 `theme-picker.tsx`), each a palette with the background that suits it and glass
@@ -526,8 +526,26 @@ This works even when the latest changes push that action out of the reminder. Fo
 `agents_list` gives pending counts. For each Fin, `agents_read` returns questions and actions.
 Page with `pending.next` as `afterAsk` or `actions.next` as `afterAction`. Use the exact question ID as
 `ask` with `agents_answer`. A custodian reads its assignments with its own Thread ID as `child` and
-`view: actions`. Only the source can settle the exact report, version and target with `agents_settle`.
+`view: actions`; given a Fin's name there, the refusal names the caller's own ID and sends it to that Fin's report.
+Only the source can settle the exact report, version and target with `agents_settle`. A disposition that doesn't
+match says which part: a stale version names the current one, a settled action says how it was settled, a
+`supersede` whose successor isn't a newer pending follow-up of the same Fin says to resolve or dismiss, and a
+`dispatch` whose request isn't a message the Fin holds says to send it with `agents_send` first and pass the ID
+that returned (`ReportActionMismatchError`, `test-report-custody.ts`). Only a clientKey reused for a different
+disposition is refused as one. A `followUp` on a report that isn't done or failed, or without `action`, says which.
 Dispatch, handoff, deferral and a custodian's result all leave the action pending.
+
+`wait` leaves a Fin that isn't at work out of a wait on other things and waits on the rest, naming the Fin it left
+out (`notWaitedOn`); a wait on such Fins alone is refused, as one that could never end. Its `clientKey` is optional:
+without one, each start is a wait of its own (`test-turn-waits-engine.ts`).
+
+A start that names no place, on a device with no room, never goes to a place that would refuse it: another device
+works in its own checkout of the project's Git remote, or, for a project folder of several repositories with no origin
+of its own, in its own folder of that project when every member can be cloned and the device says it sets project
+folders up (`projectCheckout`). A device that can't is left out with why, and a place chosen that refuses the project
+anyway becomes a fact of the "here is full" answer instead of the answer (`test-fins-device-notices.ts`,
+`test-fins-placed.ts` `project-folder`). A message or read for a Fin placed elsewhere that its place no longer holds names
+the Fin and its place, not the Thread ID the place was asked about.
 
 ### When a question stops waiting
 
@@ -1034,6 +1052,14 @@ most however slow one gets, and the waiting report goes on the rest's own
 deadline. A loaded conversation's listing line is kept until what it is read
 from changes (`LiveRecords.summaryOf`), and a few rows' report looks its
 conversations up by ID (`listingOf`).
+The report's list is the one list of this Mac's Sessions every reader shares
+(`SessionPublisher.inventory`): cloud checkpoints and the Apex a Thread
+belongs to read it rather than making their own. A reader between changes
+gets the list as it stands; after a change to one Thread, that Thread's rows
+alone are worked out again (`rowsOf`), and the whole list only once anything
+else moved. What a reader works out, the next report sends as it is. Each
+reader once made its own: 21 s of the host's thread in 425 s of a Mac's
+profiles on 2026-12-20.
 `scripts/test-session-report-deadlines.ts` and
 `scripts/test-live-conversations.ts` (`listingIsKept`) hold these.
 A Thread renamed or a Session archived here goes the same way: no batch says
@@ -1329,6 +1355,15 @@ project folder works, it's kept ready like one in its own worktree
 make, named ahead from the same names a move tries and with nothing made
 (`ThreadWorktreeService.plannedCheckout`), so a handoff takes a machine
 already up rather than one it boots.
+Each round reuses its Thread's last plan while its conversation's revision
+and this device's worktrees (`ThreadStore.worktreesRevision`) stand. A plan
+checks the Thread's place against every worktree row (`assertMovePlace`),
+and each row's folder is resolved once until this host writes a worktree
+(`worktreeFolders`): another process's commit changes no folder on disk. It once resolved every row for each check, missing
+folders walking up through throwing `realpath` calls: 75 to 254 ms a check
+of about 300 rows, for each Thread at work every 30 s, with holds of 2.85 s.
+`npm run bench:move-place` measures it and `scripts/test-move-place.ts`
+holds it.
 `test-handoff-going-off.ts` runs it on the host's own parts with scripted
 harnesses and a stand-in cloud, a tree of agents among them;
 `test-cloud-moves.ts`, `test-continues.ts` and `test-thread-move-tool.ts`

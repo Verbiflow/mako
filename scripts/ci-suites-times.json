@@ -44,8 +44,6 @@
     "test:queued-edit-ui": 14,
     "test:recipe-approval-ui": 28,
     "test:recovery-notice-ui": 7,
-    "test:shell-run-ui": 20,
-    "test:terminal-ui": 13,
     "test:ui-failure-evidence": 1,
     "test:window-cover": 22,
     "test:workspace-ui": 45
@@ -71,7 +69,6 @@
     "test:queued-edit-ui": 94,
     "test:recipe-approval-ui": 28,
     "test:recovery-notice-ui": 4,
-    "test:shell-run-ui": 29,
     "test:ui-failure-evidence": 1
   }
 }

@@ -231,12 +231,12 @@ export interface TurnWaitInput {
   returnWhen?: "any" | "all"
   /** The person's own call only (a shell outside any Thread): the conversation that waits. An agent waits in its own. */
   conversation?: string
-  /** The caller's own key for this: a repeat with it is the same wait. */
-  clientKey: string
+  /** The caller's own key for this: a repeat with it is the same wait. Absent, each start is a wait of its own; list and cancel need none. */
+  clientKey?: string
 }
 
 export type TurnWaitResult =
-  | { outcome: "armed"; wait: string; waitsOn: string[]; endsBy?: string; replaced?: string[]; next: string }
+  | { outcome: "armed"; wait: string; waitsOn: string[]; endsBy?: string; replaced?: string[]; notWaitedOn?: string[]; next: string }
   | { outcome: "already-done"; met: string[]; next: string }
   | { outcome: "cancelled"; wait?: string }
   | { outcome: "listed"; wait?: { id: string; description: string; waitsOn: { what: string; met: boolean }[]; returnWhen: "any" | "all"; endsBy?: string } }
@@ -451,7 +451,7 @@ export const WAIT_TOOL: ThreadToolDefinition = {
       "Wait for Fins, pull requests, app checks, device answers or a time. Only start requires a description. Supply events in on, a deadline or both.",
       "Set seconds or at (ISO time) for a deadline within 7 days. Replaces any prior wait. Defaults to the first event unless returnWhen is all.",
       "If armed, end your turn. Mako wakes you. If already done, continue now. Never poll or sleep.",
-      "Pass clientKey even for list and cancel. For a finished Fin use agents_read. For a report due in seconds use agents_wait.",
+      "A Fin not at work is left out of a wait on other things. For a finished Fin use agents_read. For a report due in seconds use agents_wait.",
     ].join(" "),
     fields: {
       action: "start (the default), cancel or list.",
@@ -460,7 +460,7 @@ export const WAIT_TOOL: ThreadToolDefinition = {
       seconds: "start: how long to wait, at most 604800 (7 days); with on, the longest. Or at, as an ISO time.",
       at: "start: an ISO time to wake at, within 7 days; not with seconds.",
       returnWhen: "start: any (the default) or all.",
-      clientKey: "Required for every action. Reuse only for the same request.",
+      clientKey: "start: your key, so a retried call is the same wait; reuse it only for the same request. Optional; list and cancel ignore it.",
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   },

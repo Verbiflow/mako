@@ -393,7 +393,13 @@ slot goes out, and a read of it that fails holds them all (`recoverSlots`). The 
 can fix a number per device instead of Auto (Settings › Models), and
 `FinCapacity` reads the machine on the engine's 10 s tick, which runs only
 while a Fin here holds a place or a start waits (`roomNeeded`, a `HostJobs`
-demand): an idle host reads no load and no process table. The one other
+demand): an idle host reads no load and no process table. A start refused because
+this device is full says its usual number and why it's lower now, and how it comes back
+(`FinCapacity.lowered`, `placeFull`): "6 Fins are at work here, and this device takes 1
+at once for now, not its usual 7: memory pressure; it takes one more every 10 seconds
+once that clears". A memory, swap or disk shortage drops the number to 1 on the first
+reading and gives back one place per healthy 10 s look; the slower governor only lowers it
+to half (`test-fin-capacity.ts`). The one other
 reader is the warm providers' watch, which reads memory pressure alone while
 more than two idle providers are warm (`FinCapacity.look`). The cloud, a
 machine per Fin, is bounded by the plan and the daily spend ceiling only
@@ -2569,6 +2575,14 @@ so the turn can name them without writing them all at once. A native refresh
 that needs a new copy does the same and checks that the conversation
 hasn't changed during the write. Existing rows stay available while the
 journal is open. Compaction drops the ones no longer named once it closes.
+The base row's header (its page's fields, its size, how many rows it names) is
+kept as columns in `base_header`, written by triggers with the row whichever
+build writes it, so the sweep and the inspector never parse a copy an earlier
+build kept whole in the row: `json_extract` parsed all of one of 140 MB at each
+read, 1.3 s cold. A journal from before the table gets it at its first writable
+opening, with the header of a page's row; a whole copy's header comes with its
+next write, and until then it is measured by its size alone (`octet_length`,
+which reads the record without loading the row).
 `npm run bench:live-read` fails if reading a huge conversation holds the
 event loop. A journal read in a slice at a time (`LiveRecords.loadSliced`, as a
 window or a notice reads a conversation not in memory) has its rows read

@@ -1,5 +1,5 @@
 import { cloudAccountStore, useCloudAccount } from "./cloud-account"
-import type { SyncedProject } from "./synced-project"
+import type { ProjectDevice, SyncedProject } from "./synced-project"
 import { newDraftKey, type ProjectDraft } from "./project-draft"
 import { bindProjectDraft, projectDraftKey } from "./drafts"
 import { createHook, createStore } from "@/state/store"
@@ -19,9 +19,14 @@ interface Place {
   device?: string | undefined
   bring: boolean
   project?: (SyncedProject & { tab: string; workspace: string; key: string; account: string | null }) | undefined
+  /**
+   * The chosen device's own folder of this folder's project (`identityOwners`), when it has one: the start goes there,
+   * as a listed project's does, rather than to a checkout found or cloned there.
+   */
+  owner?: ProjectDevice | undefined
 }
 
-const here: Place = { cloud: false, device: undefined, bring: false, project: undefined }
+const here: Place = { cloud: false, device: undefined, bring: false, project: undefined, owner: undefined }
 export const runPlaceStore = createStore<Place>(here)
 export const useRunPlace = createHook(runPlaceStore)
 

@@ -6,6 +6,7 @@ import type { WakeFacts, WakeWaited } from "@mako/protocol/wake"
 import type { BackupEntry, BackupRestore } from "./backup-history.js"
 import type { DeviceAccessView } from "./device-access.js"
 import type { CloudStartPlan } from "./cloud-start.js"
+import type { FolderSource } from "./place-checkout.js"
 import type { PlaceHarnesses, PlaceInstall } from "./place-harnesses.js"
 import type { DeviceFollowState, PlaceUpdate } from "./place-update.js"
 import type { PlaceSignInInput, PlaceSignInStarted, PlaceSignInWaited } from "./place-sign-in.js"
@@ -150,7 +151,6 @@ import type { ContinuationPlan, ContinuationResolution } from "./thread-continua
 import type { RestorePlan } from "./restore-plan.js"
 import type { UnreadReport } from "./unread-records.js"
 import type { StoreFormats } from "./store-formats.js"
-import type { TerminalCreateOptions, TerminalEvent, TerminalSession, TerminalSnapshot } from "./terminal.js"
 
 import type { CrashReport } from "./crash-report.js"
 import type { TranscriptDepth, TranscriptDocument, TranscriptSource } from "./transcript-document.js"
@@ -169,7 +169,6 @@ export interface BridgeTransport {
   nativeWindowVideo?: boolean
   invoke<Result>(channel: string, ...args: unknown[]): Promise<Result>
   onEvent(listener: (event: HostEvent) => void): () => void
-  onTerminalEvent(listener: (event: TerminalEvent) => void): () => void
   pathForFile(file: File): string | null
   resolveFileUrl(url: string): string
 }
@@ -690,7 +689,7 @@ export function createMakoBridge(transport: BridgeTransport) {
     projectSync: (scope: ProjectSyncScope, enabled?: boolean) => invokeTrustedHost<boolean>("mako:project-sync", scope, enabled),
     projectLink: (request: ProjectRequest, local: string) => invokeTrustedHost<string | null>("mako:project-link", request, local),
     projectHere: (request: ProjectRequest, approved?: ProjectPreview) => invokeTrustedHost<ProjectHere>("mako:project-here", request, approved),
-    folderRemote: (folder: string) => invokeTrustedHost<string | null>("mako:folder-remote", folder),
+    folderSource: (folder: string) => invokeTrustedHost<FolderSource>("mako:folder-source", folder),
     projectIdentities: (folders: string[]) => invokeTrustedHost<Record<string, string | null>>("mako:project-identities", folders),
     deviceHarnesses: (device: string) => invokeTrustedHost<PlaceHarnesses>("mako:device-harnesses", device),
     deviceHarnessInstall: (device: string, harness: string) => invokeTrustedHost<PlaceInstall>("mako:device-harness-install", device, harness),
@@ -1379,24 +1378,6 @@ export function createMakoBridge(transport: BridgeTransport) {
     automationRunOf: (conversation: string) => invokeTrustedHost<AutomationRunOf | null>("mako:automations-run-of", conversation),
     /** A webhook for an automation's trigger, made in the account or its secret rotated: the secret is shown this once. */
     automationHook: (name: string, provider?: AutomationHook["provider"], rotate?: boolean, secret?: string) => invokeTrustedHost<AutomationHook>("mako:automations-hook", name, provider, rotate, secret),
-
-    terminalList: () =>
-      invokeTrustedHost<TerminalSession[]>("mako:terminal-list"),
-    terminalCreate: (options: TerminalCreateOptions) =>
-      invokeTrustedHost<TerminalSession>("mako:terminal-create", options),
-    terminalAttach: (sessionId: string) =>
-      invokeTrustedHost<TerminalSnapshot>("mako:terminal-attach", sessionId),
-    terminalDetach: (sessionId: string) =>
-      invokeTrustedHost<void>("mako:terminal-detach", sessionId),
-    terminalWrite: (sessionId: string, data: string) =>
-      invokeTrustedHost<void>("mako:terminal-write", sessionId, data),
-    terminalAcknowledge: (sessionId: string, sequence: number) =>
-      invokeTrustedHost<void>("mako:terminal-acknowledge", sessionId, sequence),
-    terminalResize: (sessionId: string, cols: number, rows: number) =>
-      invokeTrustedHost<void>("mako:terminal-resize", sessionId, cols, rows),
-    terminalKill: (sessionId: string) =>
-      invokeTrustedHost<void>("mako:terminal-kill", sessionId),
-    onTerminalEvent: transport.onTerminalEvent,
 
     lifecycleState: () =>
       invokeTrustedHost<LifecycleState>("mako:lifecycle-state"),

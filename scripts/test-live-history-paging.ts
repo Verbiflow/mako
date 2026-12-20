@@ -4,6 +4,7 @@ import { mock } from "node:test"
 import { z } from "zod"
 import { setImmediate as tick } from "node:timers/promises"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
+import { ContentWeights } from "@mako/host/contracts/residency"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { historyJsonChunks } from "@mako/host/contracts/history-pages"
 import type { Entry } from "@mako/sessions/entries"
@@ -429,11 +430,60 @@ console.log("PASS: conditional refresh owner/epoch and eviction fences")
   small.epoch = "weights"
   const reader = new LiveHistoryReader(undefined, undefined, undefined, (id) => id === held.session.id ? held : undefined)
   const views = [held, first, second, small].map((snapshot) => reader.capture(snapshot).history!.token)
+  // The views are weighed on a turn of their own once a new one takes them over budget, never by a read.
+  await tick()
   const detail = (snapshot: LiveSnapshot, token: string) => reader.read(snapshot.session.id, { kind: "detail", token, at: { kind: "live", index: 0 } }, async () => snapshot)
   await detail(held, views[0]!)
   await assert.rejects(detail(first, views[1]!), /history view expired/, "an unheld view past the budget goes")
   await detail(second, views[2]!)
   console.log("PASS: views weigh what they keep beyond memory; a held conversation's newest view stays")
+}
+
+{
+  // Reads never weigh every view: each capture weighs only its own view, by what it shares with memory. A held
+  // conversation streaming revision after revision stays under budget, so nothing walks every block of every view.
+  const live = auditSnapshot(40)
+  live.session = { ...live.session, id: auditId(7100) }
+  live.epoch = "streaming"
+  let current = live
+  const reader = new LiveHistoryReader(undefined, undefined, undefined, (id) => id === live.session.id ? current : undefined)
+  const share = mock.method(ContentWeights.prototype, "share")
+  try {
+    for (let revision = 1; revision <= 50; revision++) {
+      const blocks = current.blocks.slice()
+      blocks[blocks.length - 1] = { type: "text", id: "streamed", text: `streamed ${revision}` }
+      current = { ...current, revision: current.revision + 1, blocks }
+      const token = reader.capture(current).history!.token
+      await reader.read(live.session.id, { kind: "detail", token, at: { kind: "live", index: 0 } }, async () => current)
+      await tick()
+    }
+    assert.equal(share.mock.callCount(), 0, "no capture or read of a conversation under budget weighs every view")
+    assert.equal(reader.viewsOf(live.session.id).length, 4, "its views past VIEWS_PER_CONVERSATION still go as each is captured")
+  } finally {
+    share.mock.restore()
+  }
+  console.log("PASS: reads and captures under budget never weigh every view")
+}
+
+{
+  // Memory stays bounded: views added past VIEW_BYTES go, least recently used first, once the capture that took the
+  // total over has gone out, without waiting for a read or the timer.
+  const heavy = (n: number): LiveSnapshot => {
+    const snapshot = auditSnapshot(0)
+    snapshot.session = { ...snapshot.session, id: auditId(7200 + n) }
+    snapshot.epoch = "bounded"
+    snapshot.blocks = [{ type: "text", text: `${n}`.padEnd(20_000_000, "x") }]
+    return snapshot
+  }
+  const reader = new LiveHistoryReader()
+  const snapshots = Array.from({ length: 8 }, (_, n) => heavy(n))
+  const tokens = snapshots.map((snapshot) => reader.capture(snapshot).history!.token)
+  await tick()
+  // About 40MB each against 128MB: the three read last stay, and the five before them go.
+  const kept = await Promise.all(snapshots.map((snapshot, n) => reader.read(snapshot.session.id,
+    { kind: "detail", token: tokens[n]!, at: { kind: "live", index: 0 } }, async () => snapshot).then(() => true, () => false)))
+  assert.deepEqual(kept, [false, false, false, false, false, true, true, true], "views past the budget go, oldest first")
+  console.log("PASS: views added past VIEW_BYTES are let go")
 }
 
 {

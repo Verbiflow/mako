@@ -353,8 +353,8 @@ const reads = [
   "mako:github-access",
   /** What a cloud start of a folder starts from and leaves here: Git read locally, access read from the cloud. */
   "mako:cloud-start-plan",
-  /** A folder's `origin`, read with Git; changes nothing. */
-  "mako:folder-remote",
+  /** What another device would clone of a folder: its repositories' folders and remotes, read with Git; changes nothing. */
+  "mako:folder-source",
   /** Folders' project identities, read from their Git files; changes nothing. */
   "mako:project-identities",
   /** A device's harnesses as held there, read there or relayed to it; changes nothing. */
@@ -412,9 +412,6 @@ const reads = [
   "mako:external-editors",
   "mako:default-commit-prompt",
   "mako:native-requests",
-  "mako:terminal-list",
-  /** Reads a shell's output after a sequence; a repeat reads the same or more. */
-  "mako:terminal-read",
   "mako:browser-control-status",
   "mako:element-pick-targets",
   "mako:element-pick-source",

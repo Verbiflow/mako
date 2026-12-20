@@ -4,7 +4,8 @@ import { onWindows } from "./base/platform.js"
 import { ExecutableTrust } from "./base/executable-trust.js"
 import { pathExtensions, windowsFolders } from "./base/executable.js"
 import { Foreground } from "./base/foreground.js"
-import { lstat, mkdir, unlink } from "node:fs/promises"
+import { InteractiveGate } from "./base/interactive-gate.js"
+import { lstat, mkdir, rm, unlink } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import type { HostConfig } from "./host-config.js"
@@ -24,7 +25,6 @@ import { hostSecretStore, secretKeyFile, type SecretKeyHandover } from "./base/h
 import { SessionProofs, sessionProofKeyFile } from "./base/session-proof.js"
 import type { CrashReports } from "./base/crash.js"
 import { IdleShutdown, PROFILE_HOST_IDLE_MS, activeHostLeases, removeRuntimeDirectory } from "./base/host-idle.js"
-import type { TerminalClients } from "./terminals/index.js"
 import type { Core } from "./core.js"
 import type { Control } from "./control/index.js"
 import { runtimeBuild } from "./base/build-identity.js"
@@ -126,6 +126,8 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
   // hold of a second, as it did, for a host being looked into. Every hold still logs the work open at it.
   const loop = new EventLoopWatch({ heldLong: () => profiler.held(), longMs: process.env.MAKO_HELD_LOOP_PROFILE === "1" ? 1_000 : 5_000 })
   const foreground = new Foreground()
+  // A person's calls go before background work, which waits between its slices while one is open.
+  const interactive = new InteractiveGate()
   const jobs = new HostJobs(loop, foreground)
   // A cloud machine is made for its Thread's first start, which its routine work waits for.
   if (config.machineAgentFd !== undefined) foreground.awaitFirstStart(MACHINE_FIRST_START_CAP_MS)
@@ -143,6 +145,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
   let stopped: Promise<void> | undefined
 
   const stopping = new HostStopping()
+  stopping.interactive = interactive
   jobs.within((work) => stopping.run(work))
   if (onWindows()) {
     // The programs on the folders Windows' launches search, asked about off the thread now, so a launch finds its
@@ -163,23 +166,16 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
     nothingShownHere: () => core.current() !== undefined && control.started() === undefined,
     knownUnloaded: (channel, args) => (control.started() === undefined ? core.current()?.knownWithoutControl(channel, args) : undefined),
     work: loop,
+    interactive,
     held: (channel, args) => machine?.held(channel, args, readOnlyHostCalls),
     cloudMachine: config.machineAgentFd !== undefined,
     // A Session's proof stops proving it once its Thread is archived or gone; before the core loads, no Session runs here.
     proofs: { verify: (session, proof) => sessionProofs.verify(session, proof), live: (session) => core.current()?.sessionLive(session) ?? false },
   })
-  const terminals: Domain<TerminalClients> = domains.declare("terminals", {
-    load: "on-demand",
-    covers: ["terminals"],
-    open: async () => {
-      const { declareTerminalMethods, openTerminals } = await import("./terminals/index.js")
-      const clients = openTerminals(environment, (event, client) => web?.terminal(event, client))
-      // A cloud machine's shells are the person's work while a command runs in one, read as the machine decides to pause.
-      if (config.machineAgentFd !== undefined) clients.reads.watchForeground()
-      declareTerminalMethods(methods, clients)
-      return declared(clients, ["terminals"])
-    },
-  })
+  // Mako no longer has a terminal. A terminal daemon an earlier build left running stops once its state folder is gone,
+  // and ends the shells it held, so removing the folder retires it and the scrollback it kept.
+  void rm(join(environment.dataRoot, "terminal"), { recursive: true, force: true })
+    .catch((error: Error) => hostWarn("host", "an earlier build's terminal state wasn't removed", { error: error.message }))
   const core: Domain<Core> = domains.declare("core", {
     load: "after-listen",
     covers: CORE,
@@ -203,7 +199,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
       stillStarting()
       const { openCore } = await import("./core.js")
       const opened = await stopping.run(() => openCore({
-        config, owner, methods, jobs, foreground, subscribed, secrets, sessionProofs, terminals, control, stopping, journals,
+        config, owner, methods, jobs, foreground, subscribed, secrets, sessionProofs, control, stopping, journals,
         retryMachineWorkspace: () => machine?.retryWorkspace() ?? false,
         refreshMachineCarried: async () => {
           await machine?.refreshCarried()
@@ -297,13 +293,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
         refresh: async (path, why) => (await core.load("refresh the workspace")).refreshMachine(path, why),
         prefetchStart: async (harness) => (await core.load("run a start ahead")).prefetchStart(harness),
         prefetchSignedIn: async (harness) => (await core.load("run a start's sign-in stage ahead")).prefetchSignedIn(harness),
-        // A shell running a command, or one the person uses through the account, is work too: the machine doesn't pause
-        // under a silent build or their typing.
-        work: () => {
-          const work = core.current()?.work() ?? []
-          const shells = terminals.current()?.reads.work()
-          return shells ? [...work, shells] : work
-        },
+        work: () => core.current()?.work() ?? [],
         // The core's publisher, once it's loaded: events reach it through the core's own tap.
         sessions: {
           report: (current) => core.current()?.sessions.report(current),
@@ -351,7 +341,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
           done()
         }
       },
-      disconnected: (client) => core.current()?.disconnected(client) ?? terminals.current()?.release(client),
+      disconnected: (client) => core.current()?.disconnected(client),
       desktop: (request, response) => {
         void core.load("the desktop channel").then((loaded) => loaded.desktop(request, response), () => {
           if (!response.headersSent) response.writeHead(503).end()
@@ -394,7 +384,6 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
       jobs.stop()
       const drained = methods.close()
       closeSocket()
-      terminals.current()?.dispose()
       await stopping.stop()
       await drained
       hostLog("lifecycle", "stopped")
@@ -482,7 +471,7 @@ interface ListenParts {
 /**
  * The private socket every client reaches this host on, once a stale one is
  * cleared away. Each event it sends keeps the event loop watched a moment,
- * since that's when an agent's output is decoded and a terminal's drawn.
+ * since that's when an agent's output is decoded and drawn.
  */
 async function listen(config: HostConfig, methods: HostMethods, handover: SecretKeyHandover | undefined, { domains, jobs, subscribed, loop }: ListenParts, handlers: ListenHandlers) {
   const { socket, environment, pipe } = config
@@ -545,10 +534,6 @@ async function listen(config: HostConfig, methods: HostMethods, handover: Secret
     conversationEvent: (...args: Parameters<typeof web.conversationEvent>) => {
       loop.touch()
       web.conversationEvent(...args)
-    },
-    terminal: (...args: Parameters<typeof web.terminal>) => {
-      loop.touch()
-      web.terminal(...args)
     },
   }
 }

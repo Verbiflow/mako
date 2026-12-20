@@ -70,7 +70,7 @@ export function readStageLayout(stage: HTMLElement): LayoutReading | undefined {
   const reach = split === "down" ? Math.max(...rects.map((rect) => rect.bottom)) - box.top : Math.max(...rects.map((rect) => rect.right)) - box.left
   const span = split === "down" ? box.height : box.width
   const why = layoutOffWhy(rects.length ? { reach, span } : undefined, readings)
-  const dock = stage.querySelector<HTMLElement>(".terminal-panel")
+  const dock = stage.querySelector<HTMLElement>(".dock-panel")
   return {
     window: { width: innerWidth, height: innerHeight },
     workbench: { width: Math.round(box.width), height: Math.round(box.height) },
@@ -145,7 +145,7 @@ function layoutBoxes(stage: HTMLElement): LayoutBoxes {
         }
     }
   }
-  const dock = stage.querySelector(".terminal-panel")
+  const dock = stage.querySelector(".dock-panel")
   if (dock) sized.add(dock)
   return { sized, lists }
 }

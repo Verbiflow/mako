@@ -64,11 +64,10 @@ export async function startHost({ dataRoot, output, env = process.env }) {
 }
 
 /**
- * Mako's shared daemons outlive a host by design: terminals survive its
- * restart, and the catalog reader serves the next host. Each leaves on its
- * own, the terminal daemon once its data root is gone, the reader once idle.
+ * Mako's shared daemon outlives a host by design: the catalog reader serves
+ * the next host, and leaves on its own once idle.
  */
-export const SHARED_DAEMONS = ["mako-terminal-daemon", "mako-syncd"]
+export const SHARED_DAEMONS = ["mako-syncd"]
 
 /**
  * Whether a process is one of them: by the title each sets, or, where an
@@ -76,7 +75,7 @@ export const SHARED_DAEMONS = ["mako-terminal-daemon", "mako-syncd"]
  * line in place of the title, by the program it runs.
  */
 export function sharedDaemon(args) {
-  return SHARED_DAEMONS.includes(args) || /\/(?:@mako\/sessions\/dist\/daemon-main|packages\/host\/dist\/terminals\/daemon)\.js(?: |$)/.test(args)
+  return SHARED_DAEMONS.includes(args) || /\/@mako\/sessions\/dist\/daemon-main\.js(?: |$)/.test(args)
 }
 
 /** Every other process in this container: all but this one, its parent and its own children such as ps. */

@@ -631,6 +631,11 @@ export type BrokerResult = {
   rejected?: string
 }
 
+/** One input's result within `stepAll`, whose state is the last one's. */
+export type BrokerStepResult = Omit<BrokerResult, "state">
+/** What `stepAll` gives: the state after every input, and each input's result in order. */
+export type BrokerSteps = { state: BrokerState; results: BrokerStepResult[] }
+
 /**
  * A need's key: its whole borrower (account, repository, Thread and place) and its correlation ID. The same Thread asking
  * from another repository or place is another borrower, decided afresh, never handed the first one's answer.
@@ -650,6 +655,38 @@ function borrowerKey(borrower: Borrower): string {
 }
 
 /**
+ * What `clone` makes of a held lease or a need, by the object it read: a step replaces a record it changes and never
+ * edits one in place, so a record seen once is the same record, already checked, in every later state. Checking each
+ * one on every step parsed every lease the broker held, thousands of times in one pass of renewals.
+ */
+const leaseChecks = new WeakMap<object, { lease: Lease; key: string } | null>()
+const needChecks = new WeakMap<object, Need | null>()
+
+function checkedLease(held: LeaseState | undefined): { lease: Lease; key: string } | undefined {
+  // Read from disk, a held lease may be anything: only an object can be remembered, and anything else is no lease.
+  if (!(held instanceof Object)) return undefined
+  let checked = leaseChecks.get(held)
+  if (checked === undefined) {
+    const lease = LeaseSchema.safeParse(held.lease)
+    const correlation = Id.safeParse(held.correlation)
+    checked = lease.success && correlation.success ? { lease: lease.data, key: needKey(lease.data.borrower, correlation.data) } : null
+    leaseChecks.set(held, checked)
+  }
+  return checked ?? undefined
+}
+
+function checkedNeed(need: Need): Need | undefined {
+  if (!(need instanceof Object)) return undefined
+  let checked = needChecks.get(need)
+  if (checked === undefined) {
+    const parsed = NeedSchema.safeParse(need)
+    checked = parsed.success ? parsed.data : null
+    needChecks.set(need, checked)
+  }
+  return checked ?? undefined
+}
+
+/**
  * Keep current answers, recover old lease answers only from their structured lease/correlation, and rebuild pending
  * work from its validated Need. Unattributed old refusals miss once. No legacy key is decoded. Canonical work wins
  * a duplicate from an old writer; leases and the winning ask/wait's IDs and queue times are never rewritten.
@@ -659,11 +696,9 @@ function clone(state: BrokerState): BrokerState {
   const answers: BrokerState["answers"] = {}
   const leaseAnswer = (answer: BorrowAnswer) => {
     if (!("lease" in answer)) return undefined
-    const held = state.leases[answer.lease.id]
-    const lease = LeaseSchema.safeParse(held?.lease)
-    const correlation = Id.safeParse(held?.correlation)
-    if (!lease.success || !correlation.success || lease.data.borrower.account !== state.account) return undefined
-    return { key: needKey(lease.data.borrower, correlation.data), answer: { lease: lease.data } }
+    const checked = checkedLease(state.leases[answer.lease.id])
+    if (!checked || checked.lease.borrower.account !== state.account) return undefined
+    return { key: checked.key, answer: { lease: checked.lease } }
   }
   for (const [key, answer] of Object.entries(state.answers)) {
     if (!currentNeedKey(key)) continue
@@ -673,12 +708,12 @@ function clone(state: BrokerState): BrokerState {
     // A pending answer is valid only while its retained ask below still exists.
   }
   const pending = Object.entries(state.asks).flatMap(([id, ask]) => {
-    const need = NeedSchema.safeParse(ask.need)
-    if (!need.success || need.data.for.account !== state.account || ask.ask !== id) return []
-    const key = needKey(need.data.for, need.data.correlationId)
+    const need = checkedNeed(ask.need)
+    if (!need || need.for.account !== state.account || ask.ask !== id) return []
+    const key = needKey(need.for, need.correlationId)
     const known = state.answers[key]
     const preferred = known && "pending" in known && known.pending === "source" && known.ask === id ? 0 : 1
-    return [{ id, ask: { ...ask, need: need.data }, key, preferred }]
+    return [{ id, ask: { ...ask, need }, key, preferred }]
   }).sort((a, b) => a.preferred - b.preferred || a.ask.at - b.ask.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   const currentPendingKeys = new Set(pending.filter((item) => item.preferred === 0).map((item) => item.key))
   for (const [key, answer] of Object.entries(state.answers)) {
@@ -702,10 +737,10 @@ function clone(state: BrokerState): BrokerState {
 
   const waiting: BrokerState["waiting"] = {}
   const line = Object.entries(state.waiting).flatMap(([oldKey, wait]) => {
-    const need = NeedSchema.safeParse(wait.need)
-    if (!need.success || need.data.for.account !== state.account) return []
-    const key = needKey(need.data.for, need.data.correlationId)
-    return [{ wait: { ...wait, need: need.data }, key, preferred: oldKey === key ? 0 : 1 }]
+    const need = checkedNeed(wait.need)
+    if (!need || need.for.account !== state.account) return []
+    const key = needKey(need.for, need.correlationId)
+    return [{ wait: { ...wait, need }, key, preferred: oldKey === key ? 0 : 1 }]
   }).sort((a, b) => a.preferred - b.preferred || a.wait.since - b.wait.since || (a.wait.ask < b.wait.ask ? -1 : a.wait.ask > b.wait.ask ? 1 : 0))
   for (const { wait, key } of line) if (!answers[key] && !waiting[key]) waiting[key] = wait
 
@@ -733,8 +768,15 @@ function threadKey(account: string, thread: string): string {
 export const RETIRE_MS = 7 * 24 * 60 * 60_000
 
 function retire(state: BrokerState, at: number): void {
-  for (const [id, held] of Object.entries(state.leases)) if (held.ended && at - held.ended.at >= RETIRE_MS) delete state.leases[id]
-  for (const [key, answer] of Object.entries(state.answers)) if ("lease" in answer && !state.leases[answer.lease.id]) delete state.answers[key]
+  // In place, as `anyLease` looks: every step runs this over every lease.
+  for (const id in state.leases) {
+    const ended = state.leases[id]!.ended
+    if (ended && at - ended.at >= RETIRE_MS) delete state.leases[id]
+  }
+  for (const key in state.answers) {
+    const answer = state.answers[key]!
+    if ("lease" in answer && !state.leases[answer.lease.id]) delete state.answers[key]
+  }
 }
 
 /** The grant that decides a need, by the narrowest scope and then the newest; or why none does. */
@@ -822,8 +864,14 @@ function endLease(state: BrokerState, effects: BrokerEffect[], id: string, why: 
     for (const artifact of artifacts) if (!named(artifact.hash)) effects.push({ effect: "unreferenced", grant: held.lease.grant, version: artifact.hash })
   }
   const { grant, version } = held.lease
-  if (held.lease.mode === "copy" && !Object.values(state.leases).some((other) => !other.ended && other.lease.grant === grant && other.lease.version === version))
+  if (held.lease.mode === "copy" && !anyLease(state, (other) => !other.ended && other.lease.grant === grant && other.lease.version === version))
     effects.push({ effect: "unreferenced", grant, version })
+}
+
+/** Whether a lease held matches, looked at in place: ending each of a pass's leases copied the whole list once each. */
+function anyLease(state: BrokerState, matches: (held: LeaseState) => boolean): boolean {
+  for (const id in state.leases) if (matches(state.leases[id]!)) return true
+  return false
 }
 
 function endGrant(state: BrokerState, effects: BrokerEffect[], id: string, end: GrantEnd): void {
@@ -886,17 +934,47 @@ function endSpent(state: BrokerState, held: GrantState, at: number): void {
 /** The broker's one decision function. It never throws on what a caller sends: an input it won't take comes back as `rejected`. */
 export function step(previous: BrokerState, input: BrokerInput): BrokerResult {
   const state = clone(previous)
+  return { state, ...advance(state, input, true) }
+}
+
+/**
+ * Several inputs, each decided as `step` would decide it from the state the one before left: the same effects and
+ * answers, and the same state once read again (reading derives each lease's answer from the lease), for the cost of
+ * one. The state is read once, and again only while asks or needs wait, since reading puts them in the order a step
+ * takes them. Expiry and retirement run once for inputs at the same time: what one input leaves never lapses at that
+ * same time, so a second pass at it would end nothing. A pass renewing every lease a device holds is one step, not
+ * one copy of the whole state per lease.
+ */
+export function stepAll(previous: BrokerState, inputs: readonly BrokerInput[]): BrokerSteps {
+  let state = clone(previous)
+  const results: BrokerStepResult[] = []
+  for (const [index, input] of inputs.entries()) {
+    if (index && (hasAny(state.asks) || hasAny(state.waiting))) state = clone(state)
+    results.push(advance(state, input, index === 0 || input.at !== inputs[index - 1]!.at))
+  }
+  return { state, results }
+}
+
+function hasAny<T>(record: Record<string, T>): boolean {
+  for (const _ in record) return true
+  return false
+}
+
+/** One input, decided by changing `state`, a broker's own copy, in place. */
+function advance(state: BrokerState, input: BrokerInput, lapsing: boolean): BrokerStepResult {
   const effects: BrokerEffect[] = []
-  const done = (extra: Omit<BrokerResult, "state" | "effects"> = {}): BrokerResult => {
+  const done = (extra: Omit<BrokerResult, "state" | "effects"> = {}): BrokerStepResult => {
     wake(state, effects, input.at)
     if (extra.answer && "pending" in extra.answer && extra.answer.pending === "capacity" && input.type === "borrow") {
       const key = needKey(input.need.for, input.need.correlationId)
       extra.answer = state.waiting[key] ? waitingAnswer(state, key) : (state.answers[key] ?? extra.answer)
     }
-    return { state, effects, ...extra }
+    return { effects, ...extra }
   }
-  expire(state, effects, input.at)
-  retire(state, input.at)
+  if (lapsing) {
+    expire(state, effects, input.at)
+    retire(state, input.at)
+  }
   switch (input.type) {
     case "grant": {
       const parsed = GrantSchema.safeParse(input.grant)
@@ -946,7 +1024,9 @@ export function step(previous: BrokerState, input: BrokerInput): BrokerResult {
       const need = parsed.data
       if (need.for.account !== state.account) return done({ rejected: "A need of another account" })
       if (state.endedThreads[threadKey(need.for.account, need.for.thread)] !== undefined) return done({ answer: decide(state, effects, need, { refusal: { refused: "thread-ended" } }, input.at, false) })
-      const answered = state.answers[needKey(need.for, need.correlationId)]
+      const known = state.answers[needKey(need.for, need.correlationId)]
+      // A lease's answer is the lease as it stands: a renewal earlier in the same `stepAll` changed the lease, not its answer.
+      const answered = known && "lease" in known ? { lease: state.leases[known.lease.id]?.lease ?? known.lease } : known
       if (answered && "lease" in answered) {
         const ended = state.leases[answered.lease.id]?.ended
         if (ended) return done({ answer: { refusal: { refused: ended.why === "expired" ? "expired" : "revoked" } } })
@@ -1134,9 +1214,15 @@ function sameReach(left: Grant, right: Grant): boolean {
 
 function expire(state: BrokerState, effects: BrokerEffect[], at: number): void {
   for (const held of Object.values(state.grants)) if (!held.ended && lapsed(held.grant, at)) endGrant(state, effects, held.grant.id, { at, why: "expired", by: { kind: "mako" } })
-  for (const held of Object.values(state.leases)) if (!held.ended && at >= held.lease.expiresAt) endLease(state, effects, held.lease.id, "expired", at)
-  for (const held of Object.values(state.leases))
+  // Each lease is read in place, and ending one changes only its own entry.
+  for (const id in state.leases) {
+    const held = state.leases[id]!
+    if (!held.ended && at >= held.lease.expiresAt) endLease(state, effects, held.lease.id, "expired", at)
+  }
+  for (const id in state.leases) {
+    const held = state.leases[id]!
     if (!held.ended && held.lease.session && at - held.lease.session.lastBeat > SESSION_LOST_BEATS * held.lease.session.heartbeatMs) endLease(state, effects, held.lease.id, "lost", at)
+  }
 }
 
 // ---- Capable devices: routing, waiting and waking ----

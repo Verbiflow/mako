@@ -34,7 +34,7 @@ const recordOf = (versions: Versions, promised: Record<string, string>): Recorde
 
   // Recording: refused without a bump or a reason; taken with either, and a bump starts the compatible list again.
   const one = (name: SurfaceName, promised: Record<string, string> = { [name]: "1" }, versions: Versions = { V: 1 }): LiveSurface => surfaceOf(versions, promisesOf(promised))
-  const live = { link: one("link"), "public-api": one("public-api"), "run-events": one("run-events"), syncd: one("syncd"), terminal: one("terminal") } satisfies Record<SurfaceName, LiveSurface>
+  const live = { link: one("link"), "public-api": one("public-api"), "run-events": one("run-events"), syncd: one("syncd") } satisfies Record<SurfaceName, LiveSurface>
   const first = nextRecord({}, live, undefined)
   assert.deepEqual(first.refused, [])
   const grown = nextRecord(first.record, { ...live, syncd: one("syncd", { syncd: "1", more: "1" }) }, undefined)
