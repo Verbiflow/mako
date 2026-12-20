@@ -3,7 +3,8 @@
 // (`antigravityAcp.launch` with `routesCalls`), its address and grant in agy's environment from Mako's real conversation
 // server (`routeAgyCalls`), and the gate answering as the host's does (`namedHookAnswer`). agy runs against the
 // scripted Gemini endpoint in a scratch home, so no account is used. Its model calls `gh pr merge` in its shell: the
-// hook must refuse it with Mako's words, which the model reads in its next request, and nothing runs.
+// hook must refuse it with Mako's words, which the model reads in its next request, and nothing runs. Then it runs a
+// build on a machine the build lane finds no room on: the hook holds it past agy's old 8 s, and it runs once room frees.
 //
 //   npx tsx --tsconfig tsconfig.scripts.json scripts/prove-antigravity-hooks-live.ts [--agy <agy>]
 //
@@ -11,13 +12,14 @@
 // against its sha256.
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 import { createInterface } from "node:readline"
 import { parseArgs } from "node:util"
 import { z } from "zod"
+import { BuildLane } from "@mako/host/conversations/build-lane"
 import { namedHookAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
 import { CallNotes } from "@mako/host/harnesses/call-notes"
 import { WriteHolds } from "@mako/host/harnesses/write-holds"
@@ -33,6 +35,9 @@ const root = await mkdtemp(join(tmpdir(), "mako agy hooks live "))
 /** The refusal as agy hands it to the model: its words for a hook's deny, then Mako's. */
 const DENIED = "denied by pre-tool hook: Call pull_request_merge instead"
 const MERGE = "gh pr merge 1 --squash"
+const BUILD = "npm run build"
+/** How long the lane finds no room for the build: past the 8 s a hook of agy's once had. */
+const NO_ROOM_MS = 15_000
 
 /** The agy to run, and the folder of Mako's copies it's in, which the launch finds it by as a host does (`MAKO_HARNESS_BUILDS`). */
 async function agyBuild(): Promise<{ executable: string; builds?: string }> {
@@ -67,18 +72,39 @@ try {
     reply: (body): ScriptedReply => {
       heard.push(body)
       calls += 1
-      return calls === 1
-        ? { call: { id: "call_merge", name: "run_command", arguments: { CommandLine: MERGE, WaitMsBeforeAsync: 5000, toolSummary: "Merge" } } }
-        : { text: "Done." }
+      if (calls === 1) return { call: { id: "call_merge", name: "run_command", arguments: { CommandLine: MERGE, WaitMsBeforeAsync: 5000, toolSummary: "Merge" } } }
+      if (calls === 2) return { call: { id: "call_build", name: "run_command", arguments: { CommandLine: BUILD, WaitMsBeforeAsync: 5000, toolSummary: "Build" } } }
+      return { text: "Done." }
     },
     aside: "A title",
   })
+  // The build writes when it ran; a machine with no room for it until `roomAt`, as the lane reads it.
+  writeFileSync(join(project, "package.json"), JSON.stringify({ name: "proof", private: true, scripts: { build: "node -e \"require('fs').writeFileSync('built.txt', String(Date.now()))\"" } }))
+  let roomAt = Number.POSITIVE_INFINITY
+  const room = () => Date.now() >= roomAt
+  const lane = new BuildLane({
+    room: async (holders) => ({ freeBytes: room() ? 64 * 1024 ** 3 : 0, peakBytes: 4 * 1024 ** 3, leaveBytes: 1024 ** 3, pressed: false, slots: 1, running: [...holders.map(() => ({})), ...room() ? [] : [{}]] }),
+    others: () => room() ? 0 : 1,
+  })
+  const laneHeard: string[] = []
   const thread = { folder: project, recipe: { kind: "none" as const } }
-  const servers = await startConversationMcp({ authorizeAgent() {} }, async () => null, [() => {}], async (conversation, event, body, binding) => {
+  const servers = await startConversationMcp({ authorizeAgent() {} }, async () => null, [() => {}], async (conversation, event, body, binding, waitMs) => {
     if (event !== "hook") return {}
     const run = HookHeard.safeParse(body).data
     gateHeard.push(`${run?.hookEventName}${run?.toolCall ? `:${run.toolCall.name}${run.toolCall.args?.CommandLine ? ` ${run.toolCall.args.CommandLine}` : ""}` : ""}`)
-    return namedHookAnswer(body, { thread, conversation, binding, notes: new CallNotes(), pending: new PendingNotes(), holds: new WriteHolds() })
+    const gate = {
+      enter: async (id: string, command: string, budgetMs: number, signal?: AbortSignal) => {
+        if (command.includes(BUILD) && roomAt === Number.POSITIVE_INFINITY) roomAt = Date.now() + NO_ROOM_MS
+        const pass = await lane.enter(id, command, budgetMs, signal)
+        laneHeard.push(`${command} ${budgetMs} ${pass.kind}${"waitedMs" in pass ? ` ${pass.waitedMs}` : ""}`)
+        return pass
+      },
+      ended: (id: string, command: string) => {
+        laneHeard.push(`ended ${command}`)
+        lane.ended(id, command)
+      },
+    }
+    return namedHookAnswer(body, { thread, conversation, binding, notes: new CallNotes(), pending: new PendingNotes(), holds: new WriteHolds(), builds: { gate, waitMs } })
   })
   const grant = servers.mint("proof", "proof")
   const env: NodeJS.ProcessEnv = {
@@ -134,6 +160,15 @@ try {
     console.log(`  turn ended ${reply.stopReason} after ${heard.length} model requests; the gate heard ${gateHeard.join(", ")}`)
     assert.ok(gateHeard.includes(`PreToolUse:run_command ${MERGE}`), `Mako's hook ran before the merge; agy said: ${stderr.slice(-2_000)}`)
     assert.ok(refused, `the model read Mako's refusal in its next request; the call's result: ${JSON.stringify(heard.at(-1)?.match(/"functionResponse".{0,1500}/)?.[0])}`)
+    const built = join(project, "built.txt")
+    assert.ok(existsSync(built), `the build ran once the lane let it; the lane heard ${laneHeard.join(", ")}; agy said: ${stderr.slice(-2_000)}`)
+    const ranAt = Number(readFileSync(built, "utf8"))
+    assert.ok(ranAt >= roomAt, `the build ran ${roomAt - ranAt} ms before the lane found room`)
+    const waited = laneHeard.find((line) => line.startsWith(BUILD))
+    assert.match(waited ?? "", /^npm run build 180000 room (\d+)$/, `agy's hook asked for the lane's whole wait and was let through by room: ${laneHeard.join(", ")}`)
+    assert.ok(Number(waited?.split(" ").at(-1)) >= NO_ROOM_MS - 2_500, "it was held about as long as there was no room")
+    assert.ok(laneHeard.includes(`ended ${BUILD}`), `agy's post hook freed the slot: ${laneHeard.join(", ")}`)
+    console.log(`PASS (${process.platform}): agy's hook held \`${BUILD}\` ${waited?.split(" ").at(-1)} ms while the lane had no room, past the 8 s its hooks once had, and the build ran ${ranAt - roomAt} ms after room freed`)
     console.log(`PASS (${process.platform}): agy ran Mako's hook${process.platform === "win32" ? " (its batch file, through cmd /c)" : ""} and refused \`${MERGE}\` with Mako's words, read by the model next`)
   } finally {
     child.stdin.end()

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 import { z } from "zod"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
@@ -45,9 +45,12 @@ const checkout = join(root, "checkout")
 await mkdir(checkout)
 const conversation = "11111111-1111-4111-8111-111111111111"
 let forwarded = 0
+/** The login shell's PATH as the host reads it (`LoginPath`), which an app opened from the Finder doesn't have. */
+const loginBin = join(root, "login-bin")
 const proxy = new McpProxy({
   list,
   cwd: (id) => (id === conversation ? checkout : undefined),
+  path: async () => `${loginBin}${delimiter}${process.env.PATH ?? ""}`,
   fetch: (url, init) => {
     forwarded++
     assert.equal(url, `http://127.0.0.1:${port}/mcp`)
@@ -90,9 +93,9 @@ try {
 
   const local = await client(grant.servers!.find((server) => server.name === "local")!.url, grant.token)
   const said = text(await local.callTool({ name: "whoami", arguments: {} }))
-  assert.equal(said, `KEYED:ok ${JSON.stringify({ cwd: checkout, keys: [] })}`, "started in the Thread's checkout with its own variable and none of Mako's")
+  assert.equal(said, `KEYED:ok ${JSON.stringify({ cwd: checkout, keys: [], path: loginBin })}`, "started in the Thread's checkout on the login PATH, with its own variable and none of Mako's")
   await local.close()
-  console.log("ok  a stdio server is started by the host in the Thread's checkout with only its own variables")
+  console.log("ok  a stdio server is started by the host in the Thread's checkout on the login PATH, with only its own variables")
 
   // Each value went to the Thread under the device's grant: one lease per value for this grant, recorded by name.
   const leased = await secrets.broker.leases({ borrower: { thread: conversation } })

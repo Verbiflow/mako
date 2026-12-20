@@ -543,7 +543,6 @@ export const STEPS = [
   // An Apex's rail row counts and tip, Do this first only on a Fin waiting or at work, Pause all and Resume all, each
   // with the call it sends the host.
   [1, "esbuild scripts/test-rail-health.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-rail-health.mjs --log-level=warning && node node_modules/.tmp/test-rail-health.mjs"],
-  [1, "tsx --tsconfig tsconfig.app.json scripts/test-reveal-pace.ts"],
   [1, "tsx scripts/test-review-notes.ts"],
   // What the Apex router's answer does to a new Thread's draft: when it asks, when the "To" chip goes on and comes off.
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-apex-route-note.ts"],

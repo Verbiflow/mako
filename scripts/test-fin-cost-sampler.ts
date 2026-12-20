@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { buildProcess, FinCostSampler } from "@mako/host/conversations/fin-cost-sampler"
+import { buildBytes, buildProcess, FinCostSampler } from "@mako/host/conversations/fin-cost-sampler"
 import { readProcessTable, type ProcessRow } from "@mako/host/usage/mako-footprint"
 
 const row = (pid: number, ppid: number, rssMb: number, cpuSeconds: number, command: string): ProcessRow =>
@@ -71,6 +71,16 @@ for (const [command, expected] of [
   ["node /repo/scripts/serve.mjs", false],
   ["mako-cursor-sdk", false],
 ] as const) assert.equal(buildProcess(command), expected, command)
+
+// What each conversation's running builds hold: the build and all it started, not its provider or a dev server's shell.
+assert.deepEqual(buildBytes([
+  row(10, 1, 80, 0, "mako-cursor-sdk"),
+  row(11, 10, 4, 0, "/bin/zsh -c npm run typecheck"),
+  row(12, 11, 60, 0, "npm run typecheck"),
+  row(13, 12, 3000, 0, "/repo/node_modules/.bin/tsgo -b"),
+  row(14, 10, 50, 0, "node /repo/scripts/serve.mjs"),
+  row(20, 1, 160, 0, "/opt/codex/bin/codex app-server"),
+], owned, ["cursor-fin", "codex-fin"]), new Map([["cursor-fin", 3060 * 1024 * 1024], ["codex-fin", 0]]))
 
 // With footprints, a tree's memory is what it holds once: resident size counts the shared binary in each process.
 {

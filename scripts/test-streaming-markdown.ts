@@ -181,7 +181,8 @@ if (process.env.MAKO_STREAM_CORPUS) {
   frames.next("I")
   advance(0)
   assert.deepEqual(painted, [[0, "I"]], "the first token paints at once, not a frame later")
-  // A steady stream, a token every 4 ms: a paint every frame (two of the display's, for a piece this small), each the latest text.
+  // A steady stream, a token every 4 ms: a paint every frame (three of the frames text is said ahead on, for a piece this
+  // small), each the latest text.
   let text = "I"
   for (let at = 4; at <= 128; at += 4) {
     advance(at)
@@ -189,7 +190,8 @@ if (process.env.MAKO_STREAM_CORPUS) {
     frames.next(text)
   }
   advance(400)
-  assert.deepEqual(painted.map(([at]) => at), [0, 32, 64, 96, 128, 160], "at most once a frame under a steady stream")
+  const steady = Array.from({ length: Math.floor(128 / STREAM_FRAME_MIN_MS) + 2 }, (_, index) => index * STREAM_FRAME_MIN_MS)
+  assert.deepEqual(painted.map(([at]) => at), steady, "at most once a frame under a steady stream")
   assert.equal(painted.at(-1)?.[1], text, "and the last paint is the latest text")
   assert.equal(frames.pending, false)
   // A paint that parses a big piece waits by that piece's size, whatever the text's own length.
@@ -217,12 +219,12 @@ if (process.env.MAKO_STREAM_CORPUS) {
   frames.stop()
   advance(1_000)
   assert.notEqual(painted.at(-1)?.[1], "settled", "a stopped paint never comes")
-  // A piece is parsed again on every paint: a small one paints each frame of the display, a long one less often, never
+  // A piece is parsed again on every paint: a small one paints every STREAM_FRAME_MIN_MS, a long one less often, never
   // less than every STREAM_FRAME_MAX_MS.
   assert.equal(streamFrameMs(500), STREAM_FRAME_MIN_MS)
   assert.equal(streamFrameMs(900), STREAM_FRAME_MIN_MS)
   assert.equal(streamFrameMs(1_500), STREAM_FRAME_MS)
-  assert.equal(STREAM_FRAME_MIN_MS, 2 * LIVE_AHEAD_MS, "two of the frames text is said ahead on")
+  assert.equal(STREAM_FRAME_MIN_MS, 3 * LIVE_AHEAD_MS, "three of the frames text is said ahead on")
   assert.ok(streamFrameMs(5_000) > 80 && streamFrameMs(5_000) <= STREAM_FRAME_MAX_MS)
   assert.equal(streamFrameMs(1_000_000), STREAM_FRAME_MAX_MS)
   // The host sends a stream's batches on this frame (`LIVE_FRAME_MS`): each one paints as it lands, none waits on a paint.
