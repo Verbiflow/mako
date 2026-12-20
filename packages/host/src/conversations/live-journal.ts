@@ -34,6 +34,7 @@ import {
 import { createHash, randomUUID } from "node:crypto"
 import { openReadOnly } from "@mako/sessions/read-only-sqlite"
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync } from "node:fs"
+import { readdir, stat } from "node:fs/promises"
 import { basename, join, resolve } from "node:path"
 import { DatabaseSync, type StatementSync } from "node:sqlite"
 import { z } from "zod"
@@ -2974,9 +2975,42 @@ export class SnapshotSettlementReader {
     this.#elsewhere = elsewhere
     this.#atWork = atWork
   }
-  read(): Promise<SnapshotSettlement> {
-    return inSlices(snapshotSettlementSteps(this.#root, this.#elsewhere, this.#known, this.#atWork))
+  /** Each journal's files are stamped off the host's thread first (`journalStamps`), then read a slice at a time. */
+  async read(): Promise<SnapshotSettlement> {
+    const listed = await journalStamps(this.#root)
+    return inSlices(snapshotSettlementSteps(this.#root, this.#elsewhere, this.#known, this.#atWork, listed))
   }
+}
+
+/** How many journals' files are stamped at once (`journalStamps`). */
+const STAMPS_AT_ONCE = 32
+
+/**
+ * Every journal under `root` and its files' stamp (`journalStamp`), read with the file system's own threads: two
+ * `statSync` calls a journal, 2,343 journals a pass, had held the host's (2026-12-20). Undefined when `root` is gone;
+ * a journal whose stamp couldn't be read is stamped where it's read instead. A stamp read before its journal is, and
+ * changed since, only reads it again at the next pass.
+ */
+async function journalStamps(root: string): Promise<{ names: string[]; stamps: Map<string, string> } | undefined> {
+  let names: string[]
+  try {
+    names = (await readdir(root)).filter((name) => name.endsWith(".sqlite"))
+  } catch {
+    return undefined
+  }
+  const part = async (file: string) => {
+    const info = await stat(file, { bigint: true }).catch(() => undefined)
+    return info ? `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` : "-"
+  }
+  const stamps = new Map<string, string>()
+  for (let from = 0; from < names.length; from += STAMPS_AT_ONCE) {
+    await Promise.all(names.slice(from, from + STAMPS_AT_ONCE).map(async (name) => {
+      const path = join(root, name)
+      const [database, log] = await Promise.all([part(path), part(`${path}-wal`)])
+      stamps.set(name, `${database}/${log}`)
+    }))
+  }
+  return { names, stamps }
 }
 
 /** A journal's files as they stand: any write changes its write-ahead log, a checkpoint its database. */
@@ -3029,12 +3063,15 @@ function settlementScope(cwd: string): string {
   }
 }
 
-function* snapshotSettlementSteps(root: string, elsewhere: (id: string) => boolean, known: Map<string, JournalSettlement>, atWork: (id: string) => boolean = () => false): Steps<SnapshotSettlement> {
+/** `listed`: the journals and their stamps as `journalStamps` read them; read here, on the thread, when absent. */
+function* snapshotSettlementSteps(root: string, elsewhere: (id: string) => boolean, known: Map<string, JournalSettlement>, atWork: (id: string) => boolean = () => false,
+  listed?: { names: string[]; stamps: Map<string, string> }): Steps<SnapshotSettlement> {
   const result: SnapshotSettlement = { valid: true, settledIds: [], blockedScopes: [] }
   try {
-    if (!existsSync(root)) { known.clear(); return result }
-    const names = readdirSync(root).filter((name) => name.endsWith(".sqlite"))
-    for (const name of known.keys()) if (!names.includes(name)) known.delete(name)
+    if (listed === undefined && !existsSync(root)) { known.clear(); return result }
+    const names = listed?.names ?? readdirSync(root).filter((name) => name.endsWith(".sqlite"))
+    const present = new Set(names)
+    for (const name of known.keys()) if (!present.has(name)) known.delete(name)
     for (const name of names) {
       const id = name.slice(0, -7), path = join(root, name)
       let journal: JournalSettlement | undefined
@@ -3043,7 +3080,7 @@ function* snapshotSettlementSteps(root: string, elsewhere: (id: string) => boole
         // At work: busy, as its journal would say once read, in the scope it was read in before.
         if (read?.cwd !== undefined && !read.failed && atWork(id)) journal = { ...read, busy: true }
         else {
-          const stamp = journalStamp(path)
+          const stamp = listed?.stamps.get(name) ?? journalStamp(path)
           journal = read
           if (journal?.stamp !== stamp) {
             known.delete(name)
