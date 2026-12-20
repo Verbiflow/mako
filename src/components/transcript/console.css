@@ -695,6 +695,14 @@
 [data-chat-style="console"] [data-report-line] > :first-child {
   display: none;
 }
+/* What it said stays on its line, cut with "…"; a click opens it in place, wrapping under its own first word. */
+[data-chat-style="console"] [data-report-line] > .flex-wrap {
+  flex-wrap: nowrap;
+  column-gap: 1ch;
+}
+[data-chat-style="console"] [data-report-line-words] {
+  flex-basis: 0;
+}
 [data-chat-style="console"] [data-report-line]::before {
   content: "◆";
   position: absolute;
