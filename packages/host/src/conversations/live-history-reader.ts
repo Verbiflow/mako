@@ -616,7 +616,7 @@ export class LiveHistoryReader {
   private pruneViews(): void {
     const now = Date.now()
     this.pruned = now
-    const shared = new WeakSet<object>()
+    const shared = new Set<object>()
     const newer = new Map<string, number>()
     let bytes = 0
     let first = true

@@ -112,7 +112,7 @@ export class ContentWeights {
    * A capture cache supplies `shared` to count immutable payload once across
    * views; `share` adds a view's objects to it once it decides to keep it.
    */
-  of(content: LiveContent, shared?: WeakSet<object>): number {
+  of(content: LiveContent, shared?: Set<object>): number {
     let bytes = overhead(content)
     const weight = (value: Measured) => (shared?.has(value) ? 0 : this.#measure(value))
     for (const block of content.blocks) bytes += weight(block)
@@ -124,7 +124,7 @@ export class ContentWeights {
   }
 
   /** Counts `content` in `shared` without measuring it: what a view shares with it then weighs nothing. */
-  share(content: LiveContent, shared: WeakSet<object>): void {
+  share(content: LiveContent, shared: Set<object>): void {
     for (const block of content.blocks) shared.add(block)
     for (const entry of content.base?.entries ?? []) shared.add(entry)
     for (const request of content.requests ?? []) shared.add(request)
