@@ -1207,9 +1207,15 @@ function sameReach(left: Grant, right: Grant): boolean {
 
 function expire(state: BrokerState, effects: BrokerEffect[], at: number): void {
   for (const held of Object.values(state.grants)) if (!held.ended && lapsed(held.grant, at)) endGrant(state, effects, held.grant.id, { at, why: "expired", by: { kind: "mako" } })
-  for (const held of Object.values(state.leases)) if (!held.ended && at >= held.lease.expiresAt) endLease(state, effects, held.lease.id, "expired", at)
-  for (const held of Object.values(state.leases))
+  // Each lease is read in place, and ending one changes only its own entry.
+  for (const id in state.leases) {
+    const held = state.leases[id]!
+    if (!held.ended && at >= held.lease.expiresAt) endLease(state, effects, held.lease.id, "expired", at)
+  }
+  for (const id in state.leases) {
+    const held = state.leases[id]!
     if (!held.ended && held.lease.session && at - held.lease.session.lastBeat > SESSION_LOST_BEATS * held.lease.session.heartbeatMs) endLease(state, effects, held.lease.id, "lost", at)
+  }
 }
 
 // ---- Capable devices: routing, waiting and waking ----
