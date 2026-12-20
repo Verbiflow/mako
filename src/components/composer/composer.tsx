@@ -1630,6 +1630,8 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
     node?.focus()
     requestAnimationFrame(() => node?.setSelectionRange(suggested.text.length, suggested.text.length))
   }
+  // Console's resting prompt names who it asks and the two keys that open a menu, as a terminal's prompt line does.
+  const askAnything = (title: string) => (chatStyle === "console" ? `Ask ${title} — / commands · @ files` : "Ask anything")
   const placeholder = queuedEdit
     ? "The queued message's new words"
     : apexAddressee
@@ -1657,7 +1659,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
           ? composerRunningPlaceholder(harnessTitle(liveHarness), enterAction, canSteer)
           : newHarness !== liveHarness
             ? `Reply — moves this conversation to ${harnessTitle(newHarness)}`
-            : finsHere ? `Ask anything, or @ a ${FIN_WORD}` : "Ask anything"
+            : finsHere ? `Ask anything, or @ a ${FIN_WORD}` : askAnything(harnessTitle(liveHarness))
       : routedHarness
         ? savedSessionPlaceholder({
             routed: routedHarness,
@@ -1671,7 +1673,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
           })
         : newSessionKey
           ? draftOnApex ? `Start a new conversation of this Apex with ${harnessTitle(newHarness)}` : `Start a new Thread here with ${harnessTitle(newHarness)}`
-          : "Ask anything"
+          : askAnything(harnessTitle(newHarness))
 
   /** The field's text as an edit of the draft: typed, deleted, pasted or composed. */
   const editFromField = (node: HTMLTextAreaElement) => {
@@ -1946,6 +1948,9 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
               {wordsOnly ? null : <StillComposerRouting plan={plan} onPlanning={setPlanning} />}
             </div>
 
+            {/* Console has one status bar: where the work runs goes on the model's line instead of a line of its own. */}
+            {chatStyle === "console" ? <ComposerStatus>{wordsOnly ? null : <StillComposerPlace />}</ComposerStatus> : null}
+
             <div className="ml-2 flex shrink-0 items-center gap-1">
               <Slot
                 name="composer.trailing"
@@ -1988,7 +1993,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
             </div>
           </div>
         </div>
-        <ComposerStatus>{wordsOnly ? null : <StillComposerPlace />}</ComposerStatus>
+        {chatStyle === "console" ? null : <ComposerStatus>{wordsOnly ? null : <StillComposerPlace />}</ComposerStatus>}
       </div>
     </div>
   )

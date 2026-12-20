@@ -872,6 +872,8 @@
 
 /* It lines up with the column: its ❯ in the transcript's gutter, its words where the transcript's start. */
 [data-composer][data-chat-style="console"] {
+  /* Two lines, the prompt and its status bar, at a steady height of their own: the rest height is Reader's three. */
+  min-height: 0;
   font-family: var(--font-mono);
   font-variant-ligatures: none;
 }
@@ -932,10 +934,25 @@
   font-size: var(--text-label);
   letter-spacing: 0;
 }
-[data-composer][data-chat-style="console"] [data-composer-status] {
-  height: 24px;
+/* One status bar, as a terminal agent's is: the model, then where the work runs (access, folder, branch) after a dot,
+   the send at its end. The model takes the room it needs and the place the rest. */
+[data-composer][data-chat-style="console"] .composer-controls {
   margin-bottom: 4px;
+}
+[data-composer][data-chat-style="console"] .composer-routing {
+  flex: 0 1 auto;
+}
+[data-composer][data-chat-style="console"] .composer-controls > [data-composer-status] {
+  flex: 1 1 0;
+  min-width: 0;
+  height: auto;
+  margin: 0;
   padding-left: 0;
+  gap: 1ch;
+}
+[data-composer][data-chat-style="console"] .composer-controls > [data-composer-status]::before {
+  content: "·";
+  color: var(--cn-ink-3);
 }
 [data-composer][data-chat-style="console"] :is(.composer-controls, [data-composer-status]) :is(button, [role="button"]) {
   font-family: var(--font-mono);
