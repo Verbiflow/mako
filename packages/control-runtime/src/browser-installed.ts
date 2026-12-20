@@ -34,7 +34,7 @@ async function directories(root: string): Promise<string[]> {
 }
 
 /** A web URL handler with Chromium's browser resources, not an Electron app. */
-export async function installedChromiumApplication(
+async function installedChromiumApplication(
   path: string
 ): Promise<LocalBrowser | undefined> {
   try {
