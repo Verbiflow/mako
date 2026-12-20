@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { present } from "../base/present.js"
 import { cp, readdir, readFile, rename } from "node:fs/promises"
 import { basename, dirname, join, relative, sep } from "node:path"
 import { BACKUPS_LISTED, type BackupEntry, type BackupRestore } from "../contracts/backup-history.js"
@@ -76,7 +76,7 @@ export class BackupHistory {
       if (entry.kind === "skill") {
         const kept = join(this.#deps.skills, relative("skills", entry.id))
         const root = dirname(entry.target)
-        if (existsSync(entry.target)) await rename(entry.target, await skillBackupFolder(this.#deps.skills, root, entry.name))
+        if (await present(entry.target)) await rename(entry.target, await skillBackupFolder(this.#deps.skills, root, entry.name))
         await cp(kept, entry.target, { recursive: true, errorOnExist: true, force: false })
         this.#deps.skillsChanged()
       } else {

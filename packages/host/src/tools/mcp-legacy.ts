@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { presentOnly } from "../base/present.js"
 import { readFile, rm } from "node:fs/promises"
 import { z } from "zod"
 import { logOutcome } from "../base/host-log.js"
@@ -59,7 +59,9 @@ export async function retireLegacyMcpServers(deps: LegacyMcpDeps): Promise<Legac
     return outcome
   }
   // A command outside this home that isn't here proves the list was written on another device.
-  const foreign = [...servers.values()].filter((server) => server.transport === "stdio" && deviceLocal(server, deps.home) && !existsSync(server.command ?? ""))
+  const local = [...servers.values()].filter((server) => server.transport === "stdio" && deviceLocal(server, deps.home))
+  const here = await presentOnly(local, (server) => server.command ?? "")
+  const foreign = local.filter((server) => !here.includes(server))
   const elsewhere = foreign.length > 0
   const removable = new Map<string, AccountMcpServer>()
   for (const server of servers.values()) {

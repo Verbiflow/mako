@@ -1,6 +1,6 @@
 import { hostCommand } from "../base/host-command.js"
 import { createHash } from "node:crypto"
-import { existsSync } from "node:fs"
+import { present, presentOnly } from "../base/present.js"
 import { readFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import { z } from "zod"
@@ -29,17 +29,17 @@ function hash(contents: string): string {
 }
 
 async function readExisting(path: string): Promise<string> {
-  return existsSync(path) ? readFile(path, "utf8") : ""
+  return await present(path) ? readFile(path, "utf8") : ""
 }
 
 /** The file a sync writes: the first of the harness's files for the scope that exists, else the first. */
-function directPath(
+async function directPath(
   route: McpDiscoveryRoute,
   scope: "user" | "workspace"
-): string | null {
+): Promise<string | null> {
   if (route.write.kind !== "file") return null
   const files = scope === "user" ? route.userFiles : route.workspaceFiles
-  return files.find((file) => existsSync(file)) ?? files[0] ?? null
+  return (await presentOnly(files, (file) => file))[0] ?? files[0] ?? null
 }
 
 /** Two definitions are the same server when they serialize alike in the format that keeps every transport field. */
@@ -217,7 +217,7 @@ export function mcpSync(harnesses: ToolHarnesses, registry: McpRegistry, files: 
         ? "unchanged"
         : "replace"
       : "add"
-    const path = directPath(route, target.scope)
+    const path = await directPath(route, target.scope)
     const contents = path ? await readExisting(path) : ""
     const cached: CachedPreview = { hash: hash(contents) }
     if (path) cached.path = path

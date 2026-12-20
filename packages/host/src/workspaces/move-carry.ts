@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto"
 import { createReadStream } from "node:fs"
-import { existsSync } from "node:fs"
+import { present } from "../base/present.js"
 import { chmod, link, lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises"
 import { dirname, join, relative, sep } from "node:path"
 import { z } from "zod"
@@ -556,7 +556,7 @@ export function cloneFailureSaid(stderr: string): string {
 }
 
 export async function cloneRepository(git: Git, repository: { path: string; url: string; branch?: string }): Promise<void> {
-  if (existsSync(join(repository.path, ".git"))) return
+  if (await present(join(repository.path, ".git"))) return
   await mkdir(dirname(repository.path), { recursive: true })
   const beside = `${repository.path}.cloning-${randomBytes(4).toString("hex")}`
   try {

@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { present } from "../base/present.js"
 import { lstat, realpath, rename, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, sep } from "node:path"
@@ -80,7 +80,7 @@ export async function makeChatProject(
     const code = error instanceof Error && "code" in error ? String(error.code) : ""
     throw new Error(code === "EXDEV" ? "Pick a place on the same disk as your home folder; the chat moves, it isn't copied." : `The folder didn't move: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
   }
-  if (!existsSync(join(target, ".git"))) {
+  if (!(await present(join(target, ".git")))) {
     const git = (await findExecutable("git")) ?? "git"
     await hostCommand(git, ["init", "--quiet"], { cwd: target, timeout: 20_000 }).catch((error: Error) => hostWarn("projects", "a chat's new project wasn't made a repository", { error: error.message }))
   }
