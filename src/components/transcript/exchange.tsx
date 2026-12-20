@@ -1065,7 +1065,8 @@ function thoughtLine(text: string): string {
   const lastLine = trimmed
     .slice(trimmed.lastIndexOf("\n") + 1)
     .replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "")
-    .replace(/[*_`#>]+/g, "")
+    // Markdown's marks, but not the underscores inside a name (`MAX_ATTEMPTS`).
+    .replace(/[*`#>]+|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, "")
     .trim()
   return lastLine.length > 120 ? `…${lastLine.slice(-119)}` : lastLine
 }
