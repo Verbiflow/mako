@@ -211,7 +211,13 @@ conversations?.live`) rather than a domain importing another's files.
   itself holds nothing back. Before this, an hourly job ran 95% of the host's
   thread for two minutes while windows' reads queued behind its slices.
 - **A held loop says what held it.** `loop event loop held` names every piece
-  of work open at a hold, most of it waiting on a process or a reply; a hold
+  of work open at a hold, most of it waiting on a process or a reply. Its
+  `utilization` is how busy the loop was over the last 10 to 20 seconds
+  (`utilizationOverMs`): most of a busy host's time goes in tasks too short
+  to be holds, about 80% on one Mac. Lines come at most one a second; the
+  holds kept out are counted in the next line (`alsoHeldSinceLastLine`,
+  `alsoHeldMs`), or in `loop more holds since the last line` once the watch
+  stops. A hold
   of five seconds or more (one second with `MAKO_HELD_LOOP_PROFILE=1`) starts
   a 10-second profile of the host's own thread once the loop turns freely
   (`HeldLoopProfiler`, at most one per 10 minutes; its start is itself a
