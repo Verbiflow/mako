@@ -367,7 +367,7 @@ export function openControl(
   // Tabs and windows are encoded where their pixels are: the desktop app's tab or window capture into WebCodecs, the
   // machine browser's own, or the video helper's.
   const videoHelper = videoHelperExecutable()
-  const deskPage = (id: string, tab: string) => (id === deskBrowser.definition.id && deskBrowser.hasPage(tab) ? tab : undefined)
+  const deskPage = (id: string, tab: string) => (id === deskBrowser.definition.id ? deskBrowser.pageId(tab) : undefined)
   const desktopCapture = desktopPreviewCapture(desktop, deskPage)
   // Started at a preview's first tapped tab: windows take those frames from it, apart from this thread.
   const framesSocket = previewFramesSocket(config.socket)
