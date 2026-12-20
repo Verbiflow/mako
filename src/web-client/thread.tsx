@@ -583,7 +583,7 @@ function SessionList({ thread, current, now, onPick, onAdd }: { thread: WebThrea
   return (
     <>
       <h3 className="web-sheet-title">Sessions in this Thread</h3>
-      <SheetScroll className="flex flex-col px-2 pb-[calc(env(safe-area-inset-bottom)+12px)]">
+      <SheetScroll className="flex flex-col px-2 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+12px)]">
         <ul role="list" aria-label="Sessions in this Thread" className="flex flex-col">
           {shown.map((session) => {
             const selected = session === current

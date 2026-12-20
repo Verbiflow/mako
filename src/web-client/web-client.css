@@ -459,14 +459,14 @@
   /* The list's foot: the install offer, when it shows, across the bottom above the Home indicator. */
   .web-list-foot {
     @apply pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-end gap-3;
-    padding: 0 calc(env(safe-area-inset-right) + 12px) calc(env(safe-area-inset-bottom) + 12px) calc(env(safe-area-inset-left) + 12px);
+    padding: 0 calc(env(safe-area-inset-right) + 12px) calc(var(--safe-bottom,env(safe-area-inset-bottom)) + 12px) calc(env(safe-area-inset-left) + 12px);
   }
   [data-list="rail"] .web-list-foot {
     bottom: 57px;
   }
   /* On a phone, New and the offer keep 16px off the corner, above the Home indicator. */
   [data-list="screen"] .web-list-foot {
-    padding: 0 calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 16px) calc(env(safe-area-inset-left) + 16px);
+    padding: 0 calc(env(safe-area-inset-right) + 16px) calc(var(--safe-bottom,env(safe-area-inset-bottom)) + 16px) calc(env(safe-area-inset-left) + 16px);
   }
   /*
    * New on a phone: a 50px disc at the bottom right, in thumb's reach. It floats, so it alone of the list wears a
@@ -494,7 +494,7 @@
     transition-duration: 220ms, 180ms, 40ms;
   }
   .web-fab[data-away] {
-    transform: translate3d(0, calc(100% + env(safe-area-inset-bottom) + 24px), 0);
+    transform: translate3d(0, calc(100% + var(--safe-bottom,env(safe-area-inset-bottom)) + 24px), 0);
     opacity: 0;
     pointer-events: none;
     transition:
@@ -717,7 +717,7 @@
   .web-dock {
     @apply bg-surface;
     /* The home indicator's room, not taken twice while the keyboard covers it. */
-    padding-bottom: max(0px, calc(env(safe-area-inset-bottom) - var(--keyboard, 0px)));
+    padding-bottom: max(0px, calc(var(--safe-bottom,env(safe-area-inset-bottom)) - var(--keyboard, 0px)));
   }
 
   /*
@@ -834,7 +834,7 @@
     @apply mx-auto w-full max-w-content px-4 pb-1.5;
   }
   .web-start-sheet .web-start-form {
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-bottom: var(--safe-bottom,env(safe-area-inset-bottom));
   }
 
   .web-attachments {
@@ -1326,7 +1326,7 @@
   animation: web-rise 220ms var(--ease-out) both;
 }
 .web-steps-sheet {
-  @apply flex-1 px-4 pb-[calc(env(safe-area-inset-bottom)+16px)];
+  @apply flex-1 px-4 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+16px)];
   mask-image: linear-gradient(to bottom, transparent, #000 12px, #000 calc(100% - 20px), transparent);
 }
 /* An opened step's output stays a part of the sheet: capped, scrolling inside, fading at its edges. */
@@ -1367,7 +1367,7 @@
 }
 .web-settings-foot {
   @apply flex shrink-0 flex-col border-t border-hairline px-2 pt-3;
-  padding-bottom: calc(env(safe-area-inset-bottom) + 14px);
+  padding-bottom: calc(var(--safe-bottom,env(safe-area-inset-bottom)) + 14px);
 }
 .web-settings-effort {
   @apply flex flex-col gap-2 px-3 pb-3;
@@ -1651,7 +1651,7 @@
     @apply -ml-3;
   }
   .web-move-ask {
-    @apply px-5 pt-1 pb-[calc(env(safe-area-inset-bottom)+16px)];
+    @apply px-5 pt-1 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+16px)];
   }
   .web-sheet[data-form="dialog"] .web-move-ask,
   .web-sheet[data-form="pop"] .web-move-ask {
