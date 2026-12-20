@@ -166,3 +166,10 @@ export function statusForModel(answer: AgentAnswer, detail: boolean): AgentAnswe
   }
   return { ...result, list, spend, ...(unconfirmedWhy && { unconfirmedWhy }) }
 }
+
+/** A note's first sentence on one line, clipped to `max`. */
+export function noteLine(text: string, max: number): string {
+  const flat = text.replace(/\s+/g, " ").trim()
+  const sentence = /^(.+?[.!?])(?:\s|$)/.exec(flat)?.[1] ?? flat
+  return sentence.length > max ? `${sentence.slice(0, max - 1).trimEnd()}…` : sentence
+}
