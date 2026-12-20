@@ -4,7 +4,8 @@ import { spawn } from "node:child_process"
 import { getEventListeners } from "node:events"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { hostProbe, isProbe } from "@mako/host/base/host-command"
+import { hostProbe } from "@mako/host/base/host-command"
+import { isProbe } from "@mako/host/base/probe-programs"
 import { HostStopping } from "@mako/host/base/host-stopping"
 import { processIdentityMatches, processStartedAt } from "@mako/host/base/process-liveness"
 import { claudeProcessProbeFor } from "@mako/host/harnesses/claude/process-probe"
@@ -39,6 +40,10 @@ try {
     assert.ok(isProbe("ps", []) && isProbe("/usr/sbin/lsof", []) && isProbe("/usr/bin/nice", ["-n", "19", "/usr/bin/footprint"]), "the probes are known")
     assert.ok(!isProbe("git", []) && !isProbe("/usr/bin/nice", ["-n", "19", "git"]), "nothing else is")
     assert.ok(isProbe("docker", ["context", "inspect", "--format", "{{.Name}}"]) && !isProbe("docker", ["run", "alpine"]) && !isProbe("docker", []), "of a program that can write, only its reading command is")
+
+    // The child refuses what isn't a probe by the same list the host routes by: docker's reading command reaches it.
+    const docker = await hostProbe("docker", ["context", "inspect", "--format", "{{.Name}}"]).catch((error: Error) => error)
+    assert.ok(!(docker instanceof Error && docker.message.startsWith("Not a probe")), "the child runs what the host sends it")
 
     // A probe runs in the child, and answers as hostCommand does.
     const { stdout } = await hostProbe("ps", ["-o", "pid=", "-p", String(process.pid)])
