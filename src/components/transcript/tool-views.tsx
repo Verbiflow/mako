@@ -147,6 +147,7 @@ function DiffLines({ lines }: { lines: readonly DiffLine[] }) {
   return lines.map((line, index) => (
     <div
       key={index}
+      data-diff-line={line.kind}
       className={cn(
         "flex gap-2 px-2",
         line.kind === "add" && "bg-added/10 text-added",
@@ -159,7 +160,7 @@ function DiffLines({ lines }: { lines: readonly DiffLine[] }) {
       <span className="w-2 shrink-0 opacity-60 select-none">
         {line.kind === "add" ? "+" : line.kind === "remove" ? "−" : " "}
       </span>
-      <span className="whitespace-pre">{line.text || " "}</span>
+      <span data-diff-text className="whitespace-pre">{line.text || " "}</span>
     </div>
   ))
 }
@@ -181,7 +182,7 @@ function DiffBlock({ lines }: { lines: DiffLine[] }) {
   const parts: DiffLine[][] = []
   if (lineHeight !== null) for (let from = FIRST_LINES; from < lines.length; from += PART_LINES) parts.push(lines.slice(from, from + PART_LINES))
   return (
-    <div className="overflow-x-auto font-mono text-label leading-[1.6]">
+    <div data-diff className="overflow-x-auto font-mono text-label leading-[1.6]">
       <DiffLines lines={rest > 0 ? lines.slice(0, FIRST_LINES) : lines} />
       {lineHeight !== null ? parts.map((part, index) => <RestOfLines key={index} lines={part} lineHeight={lineHeight} />) : null}
       {rest > 0 && lineHeight === null ? (

@@ -402,6 +402,34 @@
   overflow: hidden;
 }
 
+/* A diff on the text's grid: its numbers and sign a cell each, a long line wrapping inside the measure, never past. */
+[data-chat-style="console"] [data-diff] {
+  overflow-x: hidden;
+  line-height: var(--cn-lh);
+}
+[data-chat-style="console"] [data-diff-line] {
+  gap: 1ch;
+  padding: 0 1ch 0 0;
+}
+[data-chat-style="console"] [data-diff-line] > span:not([data-diff-text]) {
+  width: 4ch;
+  font-size: inherit;
+  line-height: inherit;
+}
+[data-chat-style="console"] [data-diff-line] > span:nth-child(3) {
+  width: 1ch;
+}
+[data-chat-style="console"] [data-diff-text] {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* The row already names the file, and opens it. */
+[data-chat-style="console"] [data-diff-path] {
+  display: none;
+}
+
 /* ---------- a thought: ✻ in the gutter; opened, its words on the column a step down */
 
 [data-chat-style="console"] [data-thinking] > button {
