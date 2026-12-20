@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { appendFile, mkdir } from "node:fs/promises"
+import { appendFile, mkdir, rename, rm, stat } from "node:fs/promises"
 import { createReadStream } from "node:fs"
 import { createInterface } from "node:readline"
 import { BorrowingSnapshot } from "./borrowing-snapshot.js"
@@ -64,6 +64,15 @@ type Kept = BorrowingState
 
 /** How long an operation waits for the folder's lock before it fails, saying so. */
 const LOCK_WAIT_MS = 30_000
+
+/**
+ * How large the lease log grows before it's set aside as `events.1.jsonl`, replacing the one set aside before: the log
+ * keeps at most about twice this. Unbounded, a device renewing its worktrees' leases every hour grew it past 250 MB,
+ * read whole by every Setup view. An earlier build reads `events.jsonl` alone and sees the newer part.
+ */
+export const EVENTS_ROTATE_BYTES = 16 * 1024 * 1024
+const EVENTS = "events.jsonl"
+const EVENTS_BEFORE = "events.1.jsonl"
 
 
 export class BorrowingLockTimeout extends Error {
@@ -201,16 +210,19 @@ export class LocalBorrowing implements Borrowing {
   async *events(since = 0): AsyncIterable<LeaseEvent> {
     const folder = this.folder
     if (!folder) { for (const event of this.#log) if (event.at >= since) yield event; return }
-    const stream = createReadStream(join(folder, "events.jsonl"), { encoding: "utf8" })
-    const lines = createInterface({ input: stream, crlfDelay: Infinity })
-    try {
-      for await (const line of lines) if (line) {
-        const event = LeaseEventSchema.parse(JSON.parse(line))
-        if (event.at >= since) yield event
-      }
-    } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error
-    } finally { lines.close(); stream.destroy() }
+    // Read without the lock: a log set aside while this reads it can show a stretch twice or not at all.
+    for (const name of [EVENTS_BEFORE, EVENTS]) {
+      const stream = createReadStream(join(folder, name), { encoding: "utf8" })
+      const lines = createInterface({ input: stream, crlfDelay: Infinity })
+      try {
+        for await (const line of lines) if (line) {
+          const event = LeaseEventSchema.parse(JSON.parse(line))
+          if (event.at >= since) yield event
+        }
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error
+      } finally { lines.close(); stream.destroy() }
+    }
   }
 
   /**
@@ -378,7 +390,14 @@ export class LocalBorrowing implements Borrowing {
       this.#log.push(...events)
       return
     }
-    if (events.length) await appendFile(join(folder, "events.jsonl"), events.map((event) => `${JSON.stringify(event)}\n`).join(""), { mode: 0o600 })
+    if (events.length) {
+      const log = join(folder, EVENTS)
+      await appendFile(log, events.map((event) => `${JSON.stringify(event)}\n`).join(""), { mode: 0o600 })
+      const { size } = await stat(log)
+      // A log from before there was a limit is let go rather than set aside: kept, every read would parse it whole.
+      if (size > 2 * EVENTS_ROTATE_BYTES) await rm(log, { force: true })
+      else if (size > EVENTS_ROTATE_BYTES) await rename(log, join(folder, EVENTS_BEFORE))
+    }
     await this.#store!.write(kept)
   }
 }
