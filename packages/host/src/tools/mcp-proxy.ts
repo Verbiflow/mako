@@ -42,6 +42,11 @@ export interface McpProxyDeps {
   signInNeeded?(conversationId: string, server: string, thread: boolean): void
   /** A cloud machine's host: what a server waits on (a value, a sign-in) lives on the person's device, and a client hears so. */
   onMachine?: boolean
+  /**
+   * The PATH a stdio server starts on: the login shell's, so it finds the `node` or `uvx` a harness's launch would. An
+   * app opened from the Finder has launchd's otherwise.
+   */
+  path?(): Promise<string | undefined>
 }
 
 /** One grant's running stdio server, and the requests it hasn't answered yet. */
@@ -245,7 +250,8 @@ export class McpProxy {
       if ("missing" in values) throw new MissingValues(values.missing)
       const { StdioClientTransport, getDefaultEnvironment } = await heavy.mcpStdioClient.load("a stdio server on Mako's list")
       const cwd = this.#deps.cwd(conversationId)
-      const transport = new StdioClientTransport({ command: server.command, args: server.args, env: { ...getDefaultEnvironment(), ...values.values }, stderr: "ignore", ...(cwd && { cwd }) })
+      const path = await this.#deps.path?.()
+      const transport = new StdioClientTransport({ command: server.command, args: server.args, env: { ...getDefaultEnvironment(), ...(path && { PATH: path }), ...values.values }, stderr: "ignore", ...(cwd && { cwd }) })
       const running: Running = { transport, answers: new Map(), initialized: false }
       transport.onmessage = (message) => {
         if ("id" in message && message.id !== undefined && !("method" in message)) {
