@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, open, readFile, type FileHandle } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { open, readFile, type FileHandle } from "node:fs/promises"
 import { join } from "node:path"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
@@ -9,8 +8,9 @@ import sharp from "sharp"
 import { ControlRecording } from "../packages/control-runtime/src/control-recording.js"
 import { readMp4 } from "../packages/control-runtime/src/mp4.js"
 import { GLIDE_MAX_MS } from "../packages/control-runtime/src/recording-motion.js"
+import { testScratch } from "./lib/test-scratch.mjs"
 
-const directory = await mkdtemp(join(tmpdir(), "mako-recording-test-"))
+const directory = testScratch("mako-recording-test-")
 const target = {
   kind: "page" as const,
   browser: "fixture",

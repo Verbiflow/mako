@@ -1,7 +1,5 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtempSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import type { ListedContinue } from "@mako/protocol/continues"
@@ -9,6 +7,7 @@ import type { OwnerAnswer, OwnerAsk } from "@mako/protocol/handoff"
 import { AwayNotes, GOING_LAPSES_MS } from "@mako/host/conversations/away-notes"
 import { ownerHold } from "@mako/host/conversations/owner-check"
 import { CloudHandOffs } from "@mako/host/conversations/cloud-handoffs"
+import { testScratch } from "./lib/test-scratch.mjs"
 
 /*
  * The Sessions a going-away's note named that the account took (`AwayNotes`): they wait for the account's word with no
@@ -19,7 +18,7 @@ import { CloudHandOffs } from "@mako/host/conversations/cloud-handoffs"
 
 const sessions = { a: randomUUID(), b: randomUUID(), c: randomUUID() }
 
-function notes(answer: () => Promise<OwnerAnswer | "unserved">, file = join(mkdtempSync(join(tmpdir(), "mako-away-")), "away.json")) {
+function notes(answer: () => Promise<OwnerAnswer | "unserved">, file = join(testScratch("mako-away-"), "away.json")) {
   const joined: Array<{ session: string; listed: ListedContinue }> = []
   const asked: OwnerAsk[] = []
   let released = 0
@@ -128,7 +127,7 @@ test("a going-away that didn't happen lapses two minutes after its note settled,
   let now = 1_000_000
   const asked: OwnerAsk[] = []
   const away = new AwayNotes({
-    file: join(mkdtempSync(join(tmpdir(), "mako-away-")), "away.json"),
+    file: join(testScratch("mako-away-"), "away.json"),
     owner: () => async (ask) => {
       asked.push(ask)
       return { sessions: [{ session: sessions.c, answer: "yours", generation: 1 }] }
@@ -161,7 +160,7 @@ test("a going-away that didn't happen lapses two minutes after its note settled,
 test("a going-away cut short after parking (its flush throws) still settles: two minutes on it lapses and asks", async () => {
   let now = 1_000_000
   const asked: OwnerAsk[] = []
-  const folder = mkdtempSync(join(tmpdir(), "mako-away-"))
+  const folder = testScratch("mako-away-")
   const away = new AwayNotes({
     file: join(folder, "away.json"),
     owner: () => async (ask) => {
