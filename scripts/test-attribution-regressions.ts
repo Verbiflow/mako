@@ -26,7 +26,6 @@ import { LaptopTracker } from "@mako/host/attribution/tracker"
 import { JournalStore } from "@mako/host/attribution/journal-store"
 import { JournalReader } from "@mako/host/attribution/journal-reader"
 import { contentRef } from "@mako/host/attribution/content"
-import type { StatCache } from "@mako/host/attribution/stat-cache"
 import { attribute, Evidence, reaches } from "@mako/host/attribution/evidence"
 import { removeScratch } from "./lib/remove-scratch.mjs"
 
@@ -867,25 +866,28 @@ test("a file back at its commit keeps no copy in the stat cache, and a root goin
   await w.tracker.settled()
   assert.equal(row("src/a.ts")?.ref, null, "back at its commit, Git keeps its content")
   assert.equal(stored("src/a.ts")?.ref, null)
-  // A row an earlier build pinned to HEAD's content.
-  const pinned = { ...row("src/b.ts")!, ref: contentRef(new TextEncoder().encode("export const b = 1\n")) }
-  w.tracker.store.saveStat("repo", "src/b.ts", pinned)
-  ;(w.tracker.rootStates().get("repo")!.stats as StatCache).set("src/b.ts", pinned)
+  // A row an earlier build pinned to HEAD's content, as the next start reads it back.
+  w.tracker.store.saveStat("repo", "src/b.ts", { ...row("src/b.ts")!, ref: contentRef(new TextEncoder().encode("export const b = 1\n")) })
+  await w.tracker.close()
+  const again = await w.open()
+  await again.track({ id: "repo", path: w.repo, kind: "workspace" })
+  await again.settled()
+  assert.ok(again.store.stats("repo").get("src/b.ts")?.ref, "the pinned row came back")
   w.clock.advance(2 * HOUR)
-  assert.deepEqual(await w.tracker.sleepIdle(), [w.repo])
-  assert.equal(stored("src/b.ts")?.ref, null, "a root going to sleep lets go of a copy of HEAD's content")
+  assert.deepEqual(await again.sleepIdle(), [w.repo])
+  assert.equal(again.store.stats("repo").get("src/b.ts")?.ref, null, "a root going to sleep lets go of a copy of HEAD's content")
   // What changes next is still measured from HEAD's content.
   w.clock.advance(1_000)
-  await w.tracker.track({ id: "repo", path: w.repo, kind: "workspace" })
-  await w.tracker.settled()
+  await again.track({ id: "repo", path: w.repo, kind: "workspace" })
+  await again.settled()
   w.clock.advance(1_000)
   w.write("src/b.ts", "export const b = 2\n")
-  await w.tracker.settled()
-  const last = w.last()
+  await again.settled()
+  const last = again.changes(0).at(-1)!
   assert.equal(last.path, "src/b.ts")
   assert.equal(last.kind, "modify", "a change to a clean file reads its before from HEAD")
   assert.deepEqual(last.lines, { added: 1, removed: 1 })
-  await w.tracker.close()
+  await again.close()
 })
 
 test("a quiet root sleeps, and what changed while it slept is attributed when a turn wakes it, as after a restart", async () => {

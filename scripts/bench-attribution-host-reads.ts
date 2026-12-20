@@ -11,6 +11,8 @@
 import { parseArgs } from "node:util"
 import { performance } from "node:perf_hooks"
 import { DatabaseSync } from "node:sqlite"
+import { z } from "zod"
+import { ContentRefSchema } from "@mako/protocol"
 import { JournalStore } from "@mako/host/attribution/journal-store"
 import { storedView } from "@mako/host/attribution/queries"
 import { runningIn } from "@mako/host/attribution/turn-lines"
@@ -23,12 +25,14 @@ const runs = Number(values.runs)
 
 // The busiest Thread, root and a large kept version, chosen from the copy itself.
 const probe = new DatabaseSync(values.journal, { readOnly: true })
-const one = <T>(sql: string): T => probe.prepare(sql).get() as T
-const thread = one<{ thread: string }>("SELECT thread FROM entries WHERE thread IS NOT NULL GROUP BY thread ORDER BY count(*) DESC LIMIT 1").thread
-const root = one<{ id: string; path: string }>("SELECT r.id, r.path FROM entries e JOIN roots r ON r.id = e.root WHERE r.active = 1 GROUP BY e.root ORDER BY count(*) DESC LIMIT 1")
-const paths = (probe.prepare("SELECT DISTINCT path FROM entries WHERE root = ? ORDER BY seq DESC LIMIT 50").all(root.id) as { path: string }[]).map((row) => `${root.path}/${row.path}`)
-const ref = one<{ ref: string }>("SELECT ref FROM blobs ORDER BY size DESC LIMIT 1").ref
-const newest = one<{ at: number }>("SELECT max(at) AS at FROM entries").at
+const one = <T extends z.ZodType>(schema: T, sql: string, ...args: string[]): z.infer<T> => schema.parse(probe.prepare(sql).get(...args))
+const thread = one(z.object({ thread: z.string() }), "SELECT thread FROM entries WHERE thread IS NOT NULL GROUP BY thread ORDER BY count(*) DESC LIMIT 1").thread
+const root = one(z.object({ id: z.string(), path: z.string() }), "SELECT r.id, r.path FROM entries e JOIN roots r ON r.id = e.root WHERE r.active = 1 GROUP BY e.root ORDER BY count(*) DESC LIMIT 1")
+const paths = z.array(z.object({ path: z.string() })).parse(probe.prepare("SELECT DISTINCT path FROM entries WHERE root = ? ORDER BY seq DESC LIMIT 50").all(root.id)).map((row) => `${root.path}/${row.path}`)
+const ref = one(z.object({ ref: ContentRefSchema }), "SELECT ref FROM blobs ORDER BY size DESC LIMIT 1").ref
+const newest = one(z.object({ at: z.number() }), "SELECT max(at) AS at FROM entries").at
+// What the Changes panel and a move ask the reader worker: the turn of the busiest Thread with the most entries.
+const turn = one(z.object({ turn: z.string() }), "SELECT turn FROM entries WHERE thread = ? AND turn IS NOT NULL GROUP BY turn ORDER BY count(*) DESC LIMIT 1", thread).turn
 probe.close()
 
 const store = JournalStore.open(values.journal, { device: "bench", readOnly: true })
@@ -54,21 +58,13 @@ for (let run = 0; run < runs; run++) {
   time("head (per checkpoint, per move)", () => [...storedView(store).roots()].find((state) => state.root.path === root.path)?.root.head)
   time("outside (per move, per handoff)", () => store.footprint("thread", thread))
   time("rewindWriters, 50 files (per rewind preview)", () => writersSince(view, paths, 0))
-  time("blob, the largest kept (per turn review)", () => store.blob(ref as never))
+  time("blob, the largest kept (per turn review)", () => store.blob(ref))
 }
 store.close()
 
-// What the Changes panel and a move ask the reader worker: the host's thread only posts the question and takes the answer.
-const turn = (() => {
-  const db = new DatabaseSync(values.journal!, { readOnly: true })
-  try {
-    return (db.prepare("SELECT turn FROM entries WHERE thread = ? AND turn IS NOT NULL GROUP BY turn ORDER BY count(*) DESC LIMIT 1").get(thread) as { turn: string }).turn
-  } finally {
-    db.close()
-  }
-})()
+// The reader worker's reads: the host's thread only posts the question and takes the answer.
 const reader = new JournalReader(values.journal)
-const timeAsync = async (name: string, read: () => Promise<unknown>) => {
+const timeAsync = async (name: string, read: () => Promise<object | undefined>) => {
   const began = performance.now()
   await read()
   timings.set(name, [...(timings.get(name) ?? []), performance.now() - began])
