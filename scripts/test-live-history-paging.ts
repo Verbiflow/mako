@@ -4,6 +4,7 @@ import { mock } from "node:test"
 import { z } from "zod"
 import { setImmediate as tick } from "node:timers/promises"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
+import { ContentWeights } from "@mako/host/contracts/residency"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { historyJsonChunks } from "@mako/host/contracts/history-pages"
 import type { Entry } from "@mako/sessions/entries"
@@ -437,6 +438,33 @@ console.log("PASS: conditional refresh owner/epoch and eviction fences")
   await detail(second, views[2]!)
   console.log("PASS: views weigh what they keep beyond memory; a held conversation's newest view stays")
 }
+
+{
+  // Reads never weigh every view: each capture weighs only its own view, by what it shares with memory. A held
+  // conversation streaming revision after revision stays under budget, so nothing walks every block of every view.
+  const live = auditSnapshot(40)
+  live.session = { ...live.session, id: auditId(7100) }
+  live.epoch = "streaming"
+  let current = live
+  const reader = new LiveHistoryReader(undefined, undefined, undefined, (id) => id === live.session.id ? current : undefined)
+  const share = mock.method(ContentWeights.prototype, "share")
+  try {
+    for (let revision = 1; revision <= 50; revision++) {
+      const blocks = current.blocks.slice()
+      blocks[blocks.length - 1] = { type: "text", id: "streamed", text: `streamed ${revision}` }
+      current = { ...current, revision: current.revision + 1, blocks }
+      const token = reader.capture(current).history!.token
+      await reader.read(live.session.id, { kind: "detail", token, at: { kind: "live", index: 0 } }, async () => current)
+      await tick()
+    }
+    assert.equal(share.mock.callCount(), 0, "no capture or read of a conversation under budget weighs every view")
+    assert.equal(reader.viewsOf(live.session.id).length, 4, "its views past VIEWS_PER_CONVERSATION still go as each is captured")
+  } finally {
+    share.mock.restore()
+  }
+  console.log("PASS: reads and captures under budget never weigh every view")
+}
+
 
 {
   // A call too large to send whole keeps what the turn made, live and saved: the shelf under its answer reads the preview.
