@@ -578,6 +578,17 @@
 [data-chat-style="console"] .mako-prose :is(button, [role="button"]) svg {
   display: none;
 }
+[data-chat-style="console"] .mako-prose table {
+  font-size: inherit;
+}
+[data-chat-style="console"] .mako-prose th {
+  background: none;
+  font-weight: var(--font-weight-semibold);
+}
+[data-chat-style="console"] .mako-prose :is(th, td) {
+  padding: 0 1ch;
+  border-color: var(--hairline);
+}
 [data-chat-style="console"] .mako-prose blockquote {
   border-inline-start: 1px solid var(--hairline);
   padding-inline-start: 2ch;
