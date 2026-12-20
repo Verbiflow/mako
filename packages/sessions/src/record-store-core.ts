@@ -509,4 +509,10 @@ export class RecordStoreCore {
     for (const version of versions) if (version.kind !== "delete") size = version.size
     return size
   }
+
+  /** The roots a session's units are named under (`codex:sessions/…` is under `codex`). */
+  protected unitRoots(session: number): string[] {
+    const rows = z.object({ root: z.string() }).array().parse(this.prepared("SELECT DISTINCT substr(u.key, 1, instr(u.key, ':') - 1) AS root FROM session_units s JOIN units u ON u.id = s.unit WHERE s.session = ? AND instr(u.key, ':') > 1").all(session))
+    return rows.map((row) => row.root)
+  }
 }
