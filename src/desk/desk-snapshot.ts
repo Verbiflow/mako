@@ -12,6 +12,8 @@
  * drawn with rules it wasn't made for. Only the desktop keeps one, where a window's storage is its profile's own.
  */
 
+import { z } from "zod"
+
 const KEY = "mako:desk-snapshot"
 /** The layer the copy is drawn in, over the page. */
 export const SNAPSHOT_LAYER = "desk-snapshot"
@@ -22,12 +24,8 @@ const MAX_CHARS = 2_000_000
 /** What the copy never holds: what plays, paints by script or loads another page shows nothing from markup alone. */
 const DROPPED = "script,iframe,webview,video,audio,canvas,object,embed"
 
-interface DeskSnapshot {
-  sheet: string
-  html: string
-  rootClass: string
-  rootStyle: string
-}
+const DeskSnapshotSchema = z.object({ sheet: z.string(), html: z.string(), rootClass: z.string(), rootStyle: z.string() })
+type DeskSnapshot = z.infer<typeof DeskSnapshotSchema>
 
 /** The stylesheet this build draws with: its file name changes with every build. None while Vite serves the desk. */
 function stylesheet(): string | undefined {
@@ -55,11 +53,12 @@ export function keepDeskSnapshot(): void {
       scrolled.push(element)
     }
   }
-  const copy = root.cloneNode(true) as HTMLElement
+  const copy = document.createElement("div")
+  for (const child of root.childNodes) copy.append(child.cloneNode(true))
   for (const element of scrolled) element.removeAttribute(SCROLLED)
   for (const element of copy.querySelectorAll(DROPPED)) element.remove()
   for (const element of copy.querySelectorAll("*")) {
-    for (const { name } of [...element.attributes]) if (name.startsWith("on")) element.removeAttribute(name)
+    for (const name of element.getAttributeNames()) if (name.startsWith("on")) element.removeAttribute(name)
     // A blob's address dies with the page that made it.
     if (element.getAttribute("src")?.startsWith("blob:")) element.removeAttribute("src")
   }
@@ -87,11 +86,8 @@ function readSnapshot(): DeskSnapshot | undefined {
   const sheet = stylesheet()
   if (!store || !sheet) return undefined
   try {
-    const parsed: unknown = JSON.parse(store.getItem(KEY) ?? "null")
-    if (!parsed || typeof parsed !== "object") return undefined
-    const { html, rootClass, rootStyle } = parsed as Partial<DeskSnapshot>
-    if ((parsed as Partial<DeskSnapshot>).sheet !== sheet || typeof html !== "string" || typeof rootClass !== "string" || typeof rootStyle !== "string") return undefined
-    return { sheet, html, rootClass, rootStyle }
+    const kept = DeskSnapshotSchema.safeParse(JSON.parse(store.getItem(KEY) ?? "null"))
+    return kept.success && kept.data.sheet === sheet ? kept.data : undefined
   } catch {
     return undefined
   }

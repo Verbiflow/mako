@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { navigate } from "./lib/test-window.mjs"
 
 // The last desk's copy (src/desk/desk-snapshot.ts, docs/renderer-loading.md "The last desk, drawn first"), in a real
 // Chromium page: what the copy keeps and leaves out, that another build's stylesheet draws nothing, and that a scrolled
@@ -64,7 +65,7 @@ async function check() {
     await settled()
   }
   const open = async (name) => {
-    await page.loadURL(pathToFileURL(join(root, name)).href)
+    await navigate(window, pathToFileURL(join(root, name)).href)
     await settled()
   }
 
