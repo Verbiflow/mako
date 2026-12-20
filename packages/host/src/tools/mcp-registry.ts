@@ -1,7 +1,7 @@
 import { hostCommand } from "../base/host-command.js"
 import { hostWarn } from "../base/host-log.js"
 import { createHash } from "node:crypto"
-import { readFile, stat } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import { z } from "zod"
 import { cliListingCache, type CliListingCache } from "./mcp-cli-cache.js"
 import { mcpListingStore, type CliListing } from "./mcp-listing-store.js"
@@ -17,6 +17,7 @@ import {
   retiredMakoMcp,
 } from "./retired-mcp.js"
 import type { McpProvider, McpRegistryProviderStatus, McpRegistrySnapshot, McpServerDefinition, McpServerOrigin, McpServerRecord, McpTransport } from "../contracts/mcp-skills-integrations.js"
+import { presentOnly } from "../base/present.js"
 
 const run = hostCommand
 const SECRET_KEY =
@@ -440,8 +441,7 @@ type CliRead =
 
 /** Whether any of `files` is there: a harness with none of them declares no server of the person's or a project's. */
 async function anyThere(files: readonly string[]): Promise<boolean> {
-  const found = await Promise.all(files.map((file) => stat(file).then(() => true, () => false)))
-  return found.includes(true)
+  return (await presentOnly(files, (file) => file)).length > 0
 }
 
 async function readCliDefinitions(

@@ -4,6 +4,8 @@ import { homedir } from "node:os"
 import { dirname, join, relative, resolve, sep } from "node:path"
 import { hostCommand } from "../base/host-command.js"
 import { hostWarn } from "../base/host-log.js"
+import { present } from "../base/present.js"
+import { gitRoot } from "../tools/index.js"
 import {
   FOLDER_FILES, instructionReach, LOCAL_FILES, NO_REACH, QUOTE_LIMIT, RULE_FOLDERS,
   type InstructionFile, type InstructionPlace, type InstructionReach, type ProjectInstructionsCapability, type ProjectInstructions,
@@ -58,7 +60,7 @@ export class InstructionFiles {
 
   async around(cwd: string): Promise<ProjectInstructions> {
     const at = await realpath(cwd)
-    const root = await repositoryRoot(at)
+    const root = await gitRoot(at) ?? undefined
     const files: InstructionFile[] = []
     const add = async (folder: string, place: InstructionPlace, names: readonly string[], kind: InstructionFile["kind"]) => {
       const found = await Promise.all(names.map((name) => this.file(join(folder, name))))
@@ -177,14 +179,6 @@ export class InstructionFiles {
   }
 }
 
-/** The nearest folder from `at` up holding `.git` (a folder, or a worktree's file). */
-async function repositoryRoot(at: string): Promise<string | undefined> {
-  for (let folder = at; ; folder = dirname(folder)) {
-    if (await stat(join(folder, ".git")).then(() => true, () => false)) return folder
-    if (dirname(folder) === folder) return undefined
-  }
-}
-
 /** The folder of a repository's Git data: `.git`, or where a worktree's `.git` file points. */
 async function gitDir(root: string): Promise<string> {
   const dotGit = join(root, ".git")
@@ -218,7 +212,7 @@ function downTo(root: string, at: string): string[] {
 async function members(folder: string): Promise<string[]> {
   const entries = await readdir(folder, { withFileTypes: true }).catch(() => [])
   const repositories = await Promise.all(entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith(".")).slice(0, ENTRIES)
-    .map(async (entry) => (await stat(join(folder, entry.name, ".git")).then(() => true, () => false)) ? join(folder, entry.name) : undefined))
+    .map(async (entry) => (await present(join(folder, entry.name, ".git"))) ? join(folder, entry.name) : undefined))
   return repositories.filter((path) => path !== undefined)
 }
 

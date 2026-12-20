@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -10,6 +10,7 @@ import { hostCommand } from "../base/host-command.js"
 import { hostFetch } from "../base/host-stopping.js"
 import { hostLog } from "../base/host-log.js"
 import type { GitHubCliInstall } from "../contracts/github-sign-in.js"
+import { present } from "../base/present.js"
 
 /**
  * Installs the GitHub CLI for the person, so Connect GitHub never stops at a command to run: with Homebrew where it's
@@ -56,7 +57,7 @@ export async function installGitHubCli(deps: GitHubCliInstallDeps = {}): Promise
   const version = ReleaseSchema.parse(await latest.json()).tag_name.slice(1)
   const asset = assetFor(version, platform, arch)
   const target = join(home, ".local", "bin", "gh")
-  if (await stat(target).then(() => true, () => false)) throw new Error(`${target} is there already; Mako leaves it as it is`)
+  if (await present(target)) throw new Error(`${target} is there already; Mako leaves it as it is`)
   const work = await mkdtemp(join(tmpdir(), "mako-gh-"))
   try {
     const [archive, sums] = await Promise.all([fetch(download(version, asset.file)), fetch(download(version, `gh_${version}_checksums.txt`))])

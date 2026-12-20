@@ -1,6 +1,6 @@
 import { hostCommand } from "../base/host-command.js"
 import { hostFetch, hostStopping, type HostStopping } from "../base/host-stopping.js"
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { GitHubCliMissing, GitHubReads, GitHubRateLimitError, GitHubRepositoryLookupError, GitHubSignInLocked, githubAnonymous, githubRateLimit, githubResource } from "./github-reads.js"
@@ -18,6 +18,7 @@ import { MERGE_METHODS, type MergeMethod } from "../contracts/git-actions.js"
 import type { BranchPull } from "./pull-request-credit.js"
 import { commonDirOf, type Git } from "@mako/git"
 import { z } from "zod"
+import { present } from "../base/present.js"
 
 const run = hostCommand
 
@@ -105,7 +106,7 @@ function gh(cwd: string, args: string[], env?: Readonly<Record<string, string>>,
       run: directGh,
       common: async cwd => commonDirOf(cwd),
       branch: async cwd => (await run("git", ["symbolic-ref", "--short", "HEAD"], { cwd, timeout: TIMEOUT })).stdout.trim(),
-      exists: cwd => stat(cwd).then(() => true, () => false),
+      exists: present,
       now: Date.now,
       trace: (event, kind, detail) => { if (event !== "cached") hostLog("github", event, { kind, ...detail }) },
     })

@@ -59,6 +59,7 @@ import {
 import { copyGitIndex } from "./index-copy.js"
 import type { FileHistory, HistoryRead } from "./watch-backend.js"
 import type { HistoryMark } from "../contracts/watcher-child.js"
+import { gitRoot } from "../tools/index.js"
 const OperationSchema = z.lazy(() => z.object({
   plan: RewindPlanSchema,
   backupId: z.string().uuid(),
@@ -150,14 +151,6 @@ interface Taken {
   excludes: string
   /** The copy no longer reads the checkout's shared index: it was written whole while the real index was reserved. */
   whole: boolean
-}
-
-/** The nearest folder at or above `folder` that holds a `.git`: where Git puts a working tree's top. */
-async function checkoutAbove(folder: string): Promise<string | undefined> {
-  for (let dir = folder; ; dir = dirname(dir)) {
-    if (await present(join(dir, ".git"))) return dir
-    if (dirname(dir) === dir) return undefined
-  }
 }
 
 /**
@@ -809,7 +802,7 @@ export class WorkspaceSnapshots {
    */
   private async toplevel(cwd: string): Promise<string> {
     const known = this.tops.get(cwd)
-    if (known && await checkoutAbove(await realpath(cwd).catch(() => cwd)) === known) return known
+    if (known && await gitRoot(await realpath(cwd).catch(() => cwd)) === known) return known
     const top = await realpath((await this.snapshotGit(cwd, ["rev-parse", "--show-toplevel"])).trim())
     this.tops.delete(cwd)
     this.tops.set(cwd, top)
