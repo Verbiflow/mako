@@ -906,7 +906,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
           live.providerTurn = true
           update(live, { status: "running", nativeRunId: undefined, error: undefined, lastStop: undefined })
           // The observer read the cause from several notifications and timed it by the host's clock, which a replay can't.
-          const frame = live.stream?.prompted({ turn: JSON.parse(JSON.stringify(cause)) })
+          const frame = live.stream?.prompted({ turn: cause })
           withFrame(frame, () => engine.emitUpdate(live, { kind: "provider-turn", ...cause }))
           live.providerTurnCause = undefined
           live.heldCause = undefined
@@ -1011,7 +1011,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       if (providerTurns?.midTurn !== "marker") return
       // Taken into the running turn, where saved history draws it. The observer timed it by the host's clock, which a replay can't.
       const marker = midTurnMarker(cause)
-      const frame = live.stream?.drawn(JSON.parse(JSON.stringify({ kind: "event", ...marker })))
+      const frame = live.stream?.drawn({ kind: "event", ...marker })
       withFrame(frame, () => engine.event(live, marker))
     }
     /** Whether the notification is one the provider-turn observer knows. */
@@ -1196,7 +1196,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
         if (reading.activity !== undefined) engine.activity(live, reading.activity)
         for (const { id: call, output } of reading.outputs) {
           const drawn: LiveUpdate = { kind: "tool-update", id: call, output }
-          withFrame(live.stream?.drawn(JSON.parse(JSON.stringify(drawn))), () => engine.emitUpdate(live, drawn))
+          withFrame(live.stream?.drawn(drawn), () => engine.emitUpdate(live, drawn))
         }
       })
       const recovery = source.stallRecovery
@@ -1497,7 +1497,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
 
   /** Draws a marker Mako says of the turn, recorded where it was drawn so a replay draws it there too. */
   function drawMarker(live: Live, marker: TranscriptEvent): void {
-    const frame = live.stream?.drawn(JSON.parse(JSON.stringify({ kind: "event", ...marker })))
+    const frame = live.stream?.drawn({ kind: "event", ...marker })
     withFrame(frame, () => engine.event(live, marker))
   }
 

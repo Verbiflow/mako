@@ -327,7 +327,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       // no frame says: the stream keeps what it draws of it (`drawn`), so a replay
       // ends the calls as the view did.
       if (outcome.kind === "failed" && outcome.exited)
-        for (const update of settled) live.nativeStream?.drawn(JSON.parse(JSON.stringify(update)))
+        for (const update of settled) live.nativeStream?.drawn(update)
       engine.emitUpdates(live, settled)
     }
     if (turn.kind === "compaction" && turn.actionId) {
@@ -424,7 +424,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
     engine.patch(live, { status: "running", nativeRunId: undefined, lastStop: undefined, error: undefined })
     const cause = live.providerTurnCause ?? UNNAMED_TURN
     // Bound by what the driver read before (the notice, and that no turn Mako sent runs), which a replay of this message alone can't.
-    const frame = live.nativeStream?.prompted({ turn: JSON.parse(JSON.stringify(cause)) })
+    const frame = live.nativeStream?.prompted({ turn: cause })
     withFrame(frame, () => engine.emitUpdate(live, { kind: "provider-turn", ...cause }))
     live.providerTurnCause = undefined
   }

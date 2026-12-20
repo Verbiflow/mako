@@ -227,7 +227,7 @@ function settleTurn(engine: Engine, live: Live, outcome: CursorTurnOutcome, erro
   live.turn = null
   const decoded = live.decoder.finish(outcome, error, settled)
   if (observed)
-    for (const item of decoded) if (item.kind === "update") live.stream?.drawn(JSON.parse(JSON.stringify(item.update)))
+    for (const item of decoded) if (item.kind === "update") live.stream?.drawn(item.update)
   deliver(engine, live, decoded)
 }
 
@@ -656,7 +656,7 @@ export function createCursorSdkDriver(dependencies: CursorSdkDriverDependencies)
         if (live.state.status === "running") {
           settleTurn(engine, live, "error", ended, undefined, true)
           const failed = messageEvent(TURN_FAILED, ended, "error")
-          live.stream?.drawn(JSON.parse(JSON.stringify({ kind: "event", ...failed })))
+          live.stream?.drawn({ kind: "event", ...failed })
           engine.event(live, failed)
         }
         stop(engine, live)

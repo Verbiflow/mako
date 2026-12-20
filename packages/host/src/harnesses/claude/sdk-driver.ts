@@ -490,7 +490,7 @@ async function openProviderTurn(engine: Engine, live: Live): Promise<void> {
   const [told] = live.told
   if (told) live.told.delete(told[0])
   const turn = told?.[1] ?? UNNAMED_TURN
-  const frame = live.stream?.prompted({ turn: JSON.parse(JSON.stringify(turn)) })
+  const frame = live.stream?.prompted({ turn })
   withFrame(frame, () => engine.emitUpdate(live, { kind: "provider-turn", ...turn, at }))
 }
 
