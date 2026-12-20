@@ -134,7 +134,7 @@ function noteLiveOutcome(
   previousStatus: LiveSessionState["status"],
   quiet: boolean
 ): void {
-  const { session, permission, queued } = conversation
+  const { session, permission } = conversation
   const subject = liveSubject(conversation)
   const busy = session.status === "running" || session.status === "starting"
   const wasBusy = previousStatus === "running" || previousStatus === "starting"
@@ -194,14 +194,7 @@ function noteLiveOutcome(
       detail: failureDetail(conversation) ?? session.error,
       quiet,
     })
-  if (
-    previousStatus === "running" &&
-    session.status === "ready" &&
-    queued.length === 0 &&
-    !/(?:cancel|interrupt|abort)/i.test(session.lastStop ?? "") &&
-    !quietWake(conversation) &&
-    !quietRun(conversation.key)
-  )
+  if (answeredTurn(conversation, previousStatus))
     noteOutcome({
       kind: "finished",
       subject,
@@ -209,6 +202,27 @@ function noteLiveOutcome(
       detail: lastReplyText(conversation.blocks),
       quiet,
     })
+}
+
+/** A turn that ended because someone stopped it, here or on another device: what it said so far is no answer. */
+export function stoppedTurn(lastStop: string | undefined): boolean {
+  return /(?:cancel|interrupt|abort)/i.test(lastStop ?? "")
+}
+
+/**
+ * Whether this change ended a turn with something for the person to read. The "finished" notice and the rail's unread
+ * dot both go by it, so a row never wears "Answer ready to review" for a turn nothing announced: a stop the person made
+ * on another device, while this window wasn't showing the Thread, once left an old Apex's dot lit for days.
+ */
+function answeredTurn(conversation: LiveAcpConversation, previousStatus: LiveSessionState["status"]): boolean {
+  return (
+    previousStatus === "running" &&
+    conversation.session.status === "ready" &&
+    conversation.queued.length === 0 &&
+    !stoppedTurn(conversation.session.lastStop) &&
+    !quietWake(conversation) &&
+    !quietRun(conversation.key)
+  )
 }
 
 /**
@@ -314,7 +328,7 @@ export function syncThreadStatus(
   previousPath?: string,
   origin: "event" | "hydrate" = "event"
 ): void {
-  const { session, threadPath, queued } = conversation
+  const { session, threadPath } = conversation
   const pause = signInPause(conversation.requests ?? [])
   const resuming = session.status !== "closed" && signInResuming(pause, conversation.requests ?? [])
   noteLiveOutcome(conversation, previousStatus, origin === "hydrate")
@@ -374,11 +388,7 @@ export function syncThreadStatus(
   // the next, and a row finished behind your back showed only its time.
   const current = threadsStore.get().attention[threadPath]
   if (current && current.kind !== "review") setThreadAttention(threadPath, null)
-  if (
-    previousStatus === "running" &&
-    session.status === "ready" &&
-    queued.length === 0
-  ) {
+  if (answeredTurn(conversation, previousStatus)) {
     setThreadAttention(
       threadPath,
       activeIs(session.id)
