@@ -165,37 +165,6 @@ export function grokProposedPlan(id: string, text: string): LiveUpdate[] {
   return text.trim() ? [{ kind: "proposed-plan", id, text, status: "proposed", replace: true }] : []
 }
 
-/** What Grok's updates mean beyond ACP's own fields, read the same live and from `updates.jsonl`. */
-/**
- * Grok records the start of the turn it runs after a background command as a
- * user chunk it wrote itself, then closes it with `turn_completed` whose
- * prompt id is `task-completed-<task>` (grok 1.0.41):
- *
- *   <system-reminder>
- *   Background task "<id>" completed (exit code: 0).
- *   Description: <description> | Duration: 8.2s
- *   …
- *
- * A background subagent that finishes while Grok is idle wakes it the same
- * way (grok 1.0.44):
- *
- *   <system-reminder>
- *   While you were idle, 1 background subagent completed:
- *   - [general-purpose] "<description>" — completed successfully (32.9s, 2 tool calls)
- *   …
- *
- * and so does a watch the agent left running that ends after the turn it
- * reported in (grok 1.0.70):
- *
- *   <system-reminder>
- *   Monitor "<task>" ended: [monitor ended: exited (code 0)].
- *   Description: <description> | Duration: 2.0s
- *   Use get_command_or_subagent_output("<task>") for full output.
- */
-export function backgroundReminderLabel(text: string): string | undefined {
-  return backgroundReminderTurn(text)?.reason
-}
-
 const GrokInstant = z.lazy(() => z.object({ secs_since_epoch: z.number(), nanos_since_epoch: z.number().optional() }))
 
 /**
@@ -269,9 +238,34 @@ function reminderSeconds(text: string | undefined): number | undefined {
 }
 
 /**
- * `backgroundReminderLabel` with what settled. `snapshots` are the task
- * snapshots read earlier in the same store, by task id: the reminder names
- * its task, and its snapshot holds the output the reminder leaves out.
+ * Grok records the start of the turn it runs after a background command as a
+ * user chunk it wrote itself, then closes it with `turn_completed` whose
+ * prompt id is `task-completed-<task>` (grok 1.0.41):
+ *
+ *   <system-reminder>
+ *   Background task "<id>" completed (exit code: 0).
+ *   Description: <description> | Duration: 8.2s
+ *   …
+ *
+ * A background subagent that finishes while Grok is idle wakes it the same
+ * way (grok 1.0.44):
+ *
+ *   <system-reminder>
+ *   While you were idle, 1 background subagent completed:
+ *   - [general-purpose] "<description>" — completed successfully (32.9s, 2 tool calls)
+ *   …
+ *
+ * and so does a watch the agent left running that ends after the turn it
+ * reported in (grok 1.0.70):
+ *
+ *   <system-reminder>
+ *   Monitor "<task>" ended: [monitor ended: exited (code 0)].
+ *   Description: <description> | Duration: 2.0s
+ *   Use get_command_or_subagent_output("<task>") for full output.
+ *
+ * What settled, as the turn it opens. `snapshots` are the task snapshots read
+ * earlier in the same store, by task id: the reminder names its task, and its
+ * snapshot holds the output the reminder leaves out.
  */
 export function backgroundReminderTurn(text: string, snapshots?: ReadonlyMap<string, GrokTaskSnapshot>): ProviderTurnCause | undefined {
   const body = /^\s*<system-reminder>\s*([\s\S]*?)<\/system-reminder>\s*$/.exec(text)?.[1]
@@ -424,8 +418,9 @@ const GrokDisplayText = z.lazy(() => z.looseObject({ displayText: z.string() }))
  * - `ignored`: Grok's own bookkeeping and streaming detail, already shown
  *   through ACP's updates or not about the conversation.
  */
-export type GrokUpdateReading = "marker" | "activity" | "observed" | "ignored"
+type GrokUpdateReading = "marker" | "activity" | "observed" | "ignored"
 
+/** What Grok's updates mean beyond ACP's own fields, read the same live and from `updates.jsonl`. */
 export const GROK_UPDATES = {
   auto_compact_completed: "marker",
   auto_compact_failed: "marker",
