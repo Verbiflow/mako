@@ -100,7 +100,6 @@ const reads = [
   /** Reads the bytes one saved entry was read from, by the entry's id; the renderer never names a file. */
   "mako:thread-original",
   /** Lists a session's child agents from the stores and the archive; reads no transcript. */
-  "mako:thread-children",
   "mako:transcript-document",
   "mako:thread-archives",
   "mako:thread-groups",

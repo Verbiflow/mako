@@ -2,7 +2,6 @@ import type { ProposedPlan } from "@mako/sessions/content"
 import type { TranscriptEvent } from "@mako/sessions/events"
 import type { ToolIdentity } from "@mako/sessions/tool-identity"
 import type { MediaCandidate } from "@mako/sessions/turn-media"
-import type { ChildTranscript } from "@mako/sessions/children"
 import type { ReplyPhase } from "@mako/sessions/entries"
 import type {
   AttachmentContent,
@@ -28,26 +27,6 @@ export type {
   TurnUsage,
 } from "@mako/sessions"
 
-/** How referenced conversations cross the host boundary. */
-export interface ThreadContextOptions {
-  /**
-   * Bring the session's child agents too, each as a context of its own linked
-   * to the session and the call that started it (`ThreadChildContext`).
-   */
-  children?: boolean
-}
-
-/**
- * One child agent of a referenced session: its link (the session, the tool
- * call that started it, its own native id) and how much of it this Mac
- * holds, with its transcript prepared the way the session's is. A missing
- * child carries no context, so it reads as unavailable, never as empty.
- */
-export interface ThreadChildContext {
-  child: ChildTranscript
-  context?: ThreadFileContext
-}
-
 /** A conversation written down as a transcript file (`buildTranscript` in `@mako/sessions`). */
 export interface ThreadFileContext {
   kind: "file"
@@ -63,8 +42,6 @@ export interface ThreadFileContext {
   digest: string
   /** What the history itself is missing; the transcript leaves nothing out. */
   losses: string[]
-  /** With `children`: the session's child agents, in the order they started. */
-  children?: ThreadChildContext[]
 }
 
 /** One headless run of a thread's own CLI, keyed by the thread's path. */

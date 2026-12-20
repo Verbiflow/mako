@@ -414,13 +414,6 @@ export interface ThreadCatalog {
    * `children` lists them, opened without taking the viewer's follow.
    */
   childSource: ChildSource
-  /**
-   * Live entries for one child agent's transcript, beside the viewer's own
-   * follow: they go out as `thread-entries` under the child's path. One at a
-   * time; another call replaces it.
-   */
-  followChild(path: string, fromByte: number): void
-  unfollowChild(): void
   open(path: string): Promise<Thread | null>
   /**
    * Live entries for the thread open in the viewer.
@@ -1802,16 +1795,10 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
   }
 
   let unfollow: (() => void) | null = null
-  /** The child transcript the Agents panel follows, on whichever reader serves it. */
-  let childFollow: { path: string; reader: SessionCatalog | DaemonClient; stop: () => void } | null = null
   let followedReader: SessionCatalog | DaemonClient | null = null
   let followedPath: string | null = null
 
   function refreshFollowForReader(source: SessionCatalog | DaemonClient): void {
-    if (childFollow && childFollow.reader !== source) {
-      emit({ type: "thread-reader-reset", path: childFollow.path })
-      childFollow = null
-    }
     if (followedPath && followedReader && followedReader !== source)
       emit({ type: "thread-reader-reset", path: followedPath })
   }
@@ -1858,29 +1845,6 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
         },
         () => emit({ type: "thread-reader-reset", path })
       ) ?? null
-  }
-
-  function followChild(path: string, fromByte: number): void {
-    unfollowChild()
-    const client = daemon
-    if (client) {
-      void client.follow(path, fromByte).catch(() => {})
-      childFollow = { path, reader: client, stop: () => void client.unfollow(path).catch(() => {}) }
-      return
-    }
-    if (!catalog) throw new Error("The session history reader has not started")
-    const stop = catalog.follow(
-      path,
-      fromByte,
-      (entries: Entry[], replace: boolean, replaceFrom?: number) => emit({ type: "thread-entries", path, entries, replace, replaceFrom }),
-      () => emit({ type: "thread-reader-reset", path })
-    )
-    childFollow = { path, reader: catalog, stop }
-  }
-
-  function unfollowChild(): void {
-    childFollow?.stop()
-    childFollow = null
   }
 
   function unfollowThread(): void {
@@ -2048,8 +2012,6 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     original: threadOriginal,
     children: threadChildren,
     childSource,
-    followChild,
-    unfollowChild,
     open: openThread,
     follow: followThread,
     unfollow: unfollowThread,
