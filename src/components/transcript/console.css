@@ -26,7 +26,8 @@
 
 [data-chat-style="console"] {
   --cn-fs: var(--text-row);
-  --cn-lh: 20px;
+  /* A line is 1.3 of the face: a log's density, and still a gap between descenders and the next line's caps. */
+  --cn-lh: 17px;
   --cn-gut: 3ch;
   --cn-gap: 10px;
   /* The column: the whole pane on a laptop, a bounded line on a wide screen. Its 24px sides are inside it. */
