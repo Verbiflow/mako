@@ -494,6 +494,13 @@ with status 409. The local host socket preserves that status as an optional fiel
 and see an ordinary outage, and a missing status still decodes as an ordinary outage. This needs no link version
 change. The cloud conversations and preload tests exercise both outcomes through the existing envelopes.
 
+A history read's kinds (`LiveHistoryReadSchema`) go from a window to the host that owns its conversation, across a
+peer or the cloud, and the two can be different builds. Adding the `prompts` and `prompt` kinds raised no version: an
+owner from before them refuses the read when it parses it, and the window then marks that conversation's index
+refused for its epoch and draws the questions it has loaded, as it did before; a window from before them never asks.
+The gateway relays a read without reading its kind. `scripts/test-live-history-transport.ts` reads both kinds through
+an owner's socket and a peer forwarding to it.
+
 The video helper's stdin commands (`mako-video`, `native/video-composite/composite.h`) aren't one of the five. A
 helper ships inside the same build as the host that drives it (the Mac app's `Contents/MacOS`, the Linux image), but
 a host can still meet a helper from another build (`MAKO_VIDEO_HELPER`, a helper on PATH), so a command a helper may

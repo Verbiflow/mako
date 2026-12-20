@@ -78,6 +78,48 @@ name and a prompt with a file shows the words above it. A released turn keeps
 this label separately because its placeholder loses line breaks and may cut a
 message short.
 
+### The prompt index
+
+A long Thread's window holds its newest pages, so the navigator once drew only the questions on them. It now draws
+every question the person sent, from the conversation's prompt index: a read (`{kind: "prompts"}`,
+`contracts/prompt-index.ts`) its owner answers with each question before the window's first loaded turn, oldest
+first. Each entry is the key the loaded turn will have (`acp-request-…`, `native-user-…`), its place in the native
+history or the journal, when it was sent, its first 640 characters and whole length, its files' names, and the
+cursor a window reads back to (`from`) to load the page it's on. Steers, Mako's continuations and resume accounts
+aren't questions, by the same rules the projection uses (`opensQuestion`); a goal prompt is marked, since only its
+whole words say it's one.
+
+The owner builds the index from what it already keeps, without walking a transcript to answer a read:
+- a resident conversation's blocks, held in memory, and a cold one's journal through its `turn_index` table, which
+  each block's write keeps in the same transaction (`ColdJournal.promptRows`), so a closed Thread's index reads
+  only its prompt rows;
+- a native history the snapshot holds only the newest of, read backward a page at a time once and kept by path and
+  revision;
+- an account's copy (`CopyHistory`), when the device that owns the Thread is off, paged backward from its saved
+  pages.
+
+`PromptIndexes` (`conversations/prompt-index.ts`) keeps each conversation's index between reads and checks the
+prompts it holds still stand (an edit, a rewind or a fork changes them) before it adds only the blocks written
+since, yielding the host loop every 256. On 2,600 turns the first read took 6.5 ms, a read after 40 more turns
+4.7 ms, and a cold journal's 15 ms (`scripts/test-prompt-index.ts`, which also covers steers, queued requests,
+forks and long prompts). The answer is serialized once (`boundedJson`), not walked value by value.
+
+A window reads the index when its window has earlier history (`wantPromptIndex`, `src/state/prompt-index.ts`) and
+reads it again when its start moves past what it holds or its conversation's epoch changes. The index's whole words
+come on demand (`{kind: "prompt", at}`), for Copy. A Thread on another device or in the cloud answers both reads
+through the same forwarding as its pages (`scripts/test-live-history-transport.ts` reads them through a peer host,
+`scripts/test-peer-history-progress.ts` from an offline device's copy).
+
+The navigator draws a tick per question, and past one row a question (a row is at least 4 px), neighbouring
+questions share a row whose flyout lists them, with the days they span once at its head. Hovering a tick reads its
+question back without moving the view: its first lines, when it was sent, its files, and a Copy of its whole words
+(read from the owner when only the head is held). The arrow keys, Home, End and Page keys move along the ticks, C
+copies the question under focus and Escape closes the flyout. Clicking a question that isn't loaded reads history
+back to it in one read (`loadLiveHistoryTo`), the tick pulsing while it loads, and lands on it as any jump does; a
+jump closes the flyout, and the question it lands on is outlined for a moment (`data-landed`, a still outline with
+reduced motion). `?mock&app=long-thread` is a 2,400-question Thread read a page at a time through the same contract
+functions, `&questions=24` a short one.
+
 Words written for the agent never reach the person as markup. Harnesses and
 Mako wrap what they tell a model in tags (`<system-reminder>`, OpenCode's
 `<fork-notice>`, Mako's `<mako-…>`) and head Mako's messages to agents with
