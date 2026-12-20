@@ -9,7 +9,9 @@ import assert from "node:assert/strict"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { Entry } from "@mako/sessions/entries"
 import { installBuiltins } from "../src/desk/builtins"
-import { ToolRow } from "../src/components/transcript/tool-row"
+import { Output, ToolRow } from "../src/components/transcript/tool-row"
+import { ChatStyleContext } from "../src/components/transcript/chat-style"
+import { toolArgumentLines } from "../src/lib/tools"
 import { HarnessContext, TranscriptSourceContext, TurnRunningContext } from "../src/components/transcript/source-context"
 import { entriesToMessages } from "../src/lib/entry-messages"
 import { pairTools, summarizeToolWork } from "../src/lib/tools"
@@ -145,3 +147,38 @@ console.log("Tool row words: the fixture's Mako tools and row facts each say wha
     }
 }
 console.log("Tool row words: a computer call the person paused or stopped says so in calm colours for every harness; one that broke still fails")
+
+// Console (Settings › Appearance › Chat style) draws the same row with two facts more: how the call stands, for its
+// gutter glyph, and how long it took, at the end of its leader. Reader draws neither. An output is one row per line,
+// for the tree it hangs from; an input is name and value lines, never JSON.
+{
+  const entry: Entry = { type: "tool", id: "timed", name: "Bash", input: JSON.stringify({ command: "npm test" }), output: "ok", status: "completed" }
+  const settled = pairTools(entriesToMessages([entry], { kind: "live", running: false, provider: "claude" }).messages[0]!.blocks)[0]!
+  const timed = { ...settled, startedAt: 1_000, endedAt: 7_400 }
+  const row = (style: "reader" | "console", call: typeof settled = timed) =>
+    renderToStaticMarkup(
+      <TranscriptSourceContext value={{ threadPath: "/fixture/thread" }}>
+        <ChatStyleContext value={style}>
+          <ToolRow call={call} />
+        </ChatStyleContext>
+      </TranscriptSourceContext>
+    )
+  assert.match(row("console"), /data-tool-took[^>]*>6s</, "Console says how long the call took")
+  assert.doesNotMatch(row("reader"), /data-tool-took/, "Reader doesn't")
+  assert.match(row("console"), /data-tool-state="done"/, "a call that ended well stands done")
+  assert.match(row("console", { ...timed, isError: true }), /data-tool-state="failed"/, "one that broke stands failed")
+  const running = { ...settled, startedAt: 1_000, pending: true }
+  assert.match(row("console", running), /data-tool-state="running"/, "one still going stands running")
+  assert.doesNotMatch(row("console", running), /data-tool-took/, "and has no time yet")
+
+  const output = (style: "reader" | "console") =>
+    renderToStaticMarkup(<ChatStyleContext value={style}><Output text={"PASS a.test.ts\n\nTests: 3 passed\n"} /></ChatStyleContext>)
+  assert.equal(output("console").match(/data-tree-row/g)?.length, 3, "an output's lines are rows, a blank one kept, the last newline not")
+  assert.doesNotMatch(output("reader"), /data-tree-row/, "Reader's output is one block of text")
+  assert.deepEqual(
+    toolArgumentLines(JSON.stringify({ title: "Retry the sync", labels: ["sync", "server"], count: 2 })),
+    [["title", "Retry the sync"], ["labels", '["sync","server"]'], ["count", "2"]],
+    "an input is its names and values, a string as itself"
+  )
+}
+console.log("Tool row words: Console adds a call's state and its time, draws an output as rows and an input as name and value lines; Reader adds none")
