@@ -26,6 +26,11 @@ import type { declareGitMethods, UtilityRunWhen } from "./git/index.js"
 import type { RunArtifacts } from "./media/index.js"
 import type { DeviceFollow, Updates, Application } from "./application/index.js"
 import type { HostOwner } from "./create-host.js"
+import type { AccountApex, placeLink } from "./conversations/index.js"
+import type { LiveSummary } from "./contracts/live-conversations.js"
+import type { MachineGatewayLink } from "./usage/index.js"
+import type { RecordsLink } from "@mako/sessions/record-sync"
+import type { ListedSession } from "@mako/protocol/thread-listing"
 
 export type WebHost = Awaited<ReturnType<typeof startWebHost>>
 
@@ -74,6 +79,8 @@ export interface CoreShell {
 
 /** Parts of the core built further down `openCore`; reached before then only through `?.`, by a caller that came early. */
 export interface LateParts {
+  /** The person's other devices over the account, once control opened it (`placeLink`): "Run cloud Threads here" goes there. */
+  machineThreadsLink?: ReturnType<typeof placeLink>
   conversations?: Conversations
   /** Every Thread at any age, which every search surface asks (`ThreadIndex`). */
   threadIndex?: ThreadIndex
@@ -167,4 +174,31 @@ export interface LateParts {
   /** The file system's history, for fseventsd's restart to end reads across it. */
   fileHistory?: FileHistory
   checkpointHistory?: FileHistory
+}
+
+/** Where a cloud machine's Thread's session records are kept at the gateway, as the machine reaches them. */
+export function machineRecords(link: MachineGatewayLink | null): RecordsLink | undefined {
+  if (!link) return undefined
+  const records = new URL(`/v1/machines/${encodeURIComponent(link.machine)}/records`, link.gatewayUrl).toString()
+  return { id: records, base: records, authorization: `Bearer ${link.credential}` }
+}
+
+export function accountApexesOf(cloud: { listedRows(): Iterable<ListedSession>; summaries(): LiveSummary[] } | undefined): AccountApex[] {
+  if (!cloud) return []
+  const summaries = new Map(cloud.summaries().map((summary) => [summary.session.id, summary]))
+  return [...cloud.listedRows()].flatMap((row): AccountApex[] => {
+    if (!row.apex) return []
+    const summary = summaries.get(row.session)
+    const description = row.apex.description ?? row.apex.purpose
+    return [{
+      session: row.session,
+      thread: row.thread,
+      name: row.apex.name,
+      ...(description && { description }),
+      place: row.runsOn.kind === "cloud" ? { kind: "cloud" } : { kind: "device", device: row.runsOn.deviceId, ...(summary?.elsewhere && { name: summary.elsewhere }) },
+      ...(summary?.quietSince !== undefined && { quietSince: summary.quietSince }),
+      working: row.state === "working",
+      ...(row.project?.folder && { folder: row.project.folder }),
+    }]
+  })
 }

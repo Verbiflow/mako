@@ -1,6 +1,5 @@
-import { recentWorktree, worktreeActivity } from "./contracts/sync-window.js"
 import type { PeerAgent } from "./transport/index.js"
-import { ApiRunStarts, RunLogs, RunLogStore, boundTreeOf, cloudFinLimits, declareApiRunMethods, turnKey, type AccountApex } from "./conversations/index.js"
+import { ApiRunStarts, RunLogs, RunLogStore, boundTreeOf, cloudFinLimits, declareApiRunMethods, turnKey } from "./conversations/index.js"
 import { apiRunUnreachable } from "@mako/protocol/device-runs"
 import { cloneableRemote } from "./contracts/place-checkout.js"
 import { untilStopped } from "./base/host-stopping.js"
@@ -12,7 +11,6 @@ import { ProposalCards, RemovalHold, type ConfigProposalsDeps } from "./base/con
 import { ProseGuard } from "./base/prose-guard.js"
 import { skillsBlock, unloadedSkills } from "./contracts/skill-reach.js"
 import { machineUsagePath } from "@mako/protocol/account-usage"
-import type { RecordsLink } from "@mako/sessions/record-sync"
 import { z } from "zod"
 import { decodeRuntimeValue, encodeRuntimeValue, type EncodedValue } from "./contracts/runtime-value.js"
 import { sessionAccessTier } from "./contracts/access.js"
@@ -44,9 +42,7 @@ import { readPower, type PowerReading } from "./base/power.js"
 import { readNetworkCost, type NetworkCost } from "./base/network-cost.js"
 import { SessionIdSchema, ThreadIdSchema, type ThreadId } from "./contracts/thread-identity.js"
 import { threadArchiveKey, type ArchiveCommand, type CloudArchiveOutcome } from "./contracts/thread-lifecycle.js"
-import type { ArchivedThread, ListedSession } from "@mako/protocol/thread-listing"
-import type { LiveSummary } from "./contracts/live-conversations.js"
-import { workspaceLog } from "./base/workspace-log.js"
+import type { ArchivedThread } from "@mako/protocol/thread-listing"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
 import { SyncAreas, syncArea } from "./base/sync-areas.js"
 import { ToolRefusals } from "./base/tool-refusals.js"
@@ -60,7 +56,6 @@ import { StreamMismatches } from "./base/stream-mismatches.js"
 import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets } from "./base/host-secrets.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths } from "./attribution/index.js"
-import { PEER_FILES_DENIED } from "./contracts/host-connection.js"
 import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, reserveStanding, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, ElsewhereBoards, type HostPool, type AgentHost, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, threadNow, reportOf, pullRepository, readLooseEndsGate, readFriction, readMemoryTidy, automationUsageOf } from "./workspaces/index.js"
 import { chatsRoot } from "./base/chats.js"
 import { isUserAutomations, USER_AUTOMATIONS } from "./contracts/automations.js"
@@ -82,7 +77,7 @@ import { deviceProbe, probeCapabilities, type SimulatorFacts } from "./base/capa
 import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { setupStep } from "./contracts/simulator-setup.js"
-import { declareTelemetryMethods, declareCloudAccountMethods, DesktopHistory, HistoryIndex, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, digestFollowsReadings, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, declareMachineSetupMethods, DeviceSlots, declareDeviceSlotMethods, declareMachineThreadsChoice, DeviceWake, declareDeviceWakeMethods, systemStirUp, systemTurnOn, WAKE_FACTS_EVERY_MS, wakePortsOf, macIdleSeconds, readMacBanners } from "./usage/index.js"
+import { declareTelemetryMethods, declareCloudAccountMethods, DesktopHistory, HistoryIndex, type MachineGatewayLink, MachineWorkspace, declareUsageMethods, declareStorageMethods, declareFootprintMethods, readProcessTable, HelperRuns, helperRunsRoot, LeftoverFiles, MakoStorage, ColdRecords, RecordRepacks, UpdateBuildCopies, spendWatch, describeThisDevice, UsageDigestUpload, digestFollowsReadings, Lending, LEND_BEAT_MS, MachineSetups, hostBuildCheckout, machineSetupCache, DeviceSlots, DeviceWake, declareDeviceWakeMethods, systemStirUp, systemTurnOn, WAKE_FACTS_EVERY_MS, wakePortsOf, macIdleSeconds, readMacBanners } from "./usage/index.js"
 import { createHarnessHost, machinePreferences, MachineRules, CliReadings, threadHarnesses, openHarnesses, declareHarnessMethods, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, CloudSignInSync, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, FinDefaultsStore, declareFinDefaultMethods, CallNotes, conversationGateAnswer, ToolDelivery, PendingNotes, WriteHolds, harnessCloud, harnessLabel, type CloudSignInPlace, type PrefetchOutcome, type ProjectTrust } from "./harnesses/index.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
@@ -96,14 +91,13 @@ import type { Control } from "./control/index.js"
 import type { SimulatorAgent, SimulatorCaller, SimulatorsListed } from "./contracts/simulators.js"
 import type { JsonObject } from "./contracts/json.js"
 import type { ApexFinCall } from "@mako/protocol/apex-cloud"
-import type { Json } from "@mako/protocol"
-import { agentCallTrust, MachineRunner, openDeviceTrust, relayedTrust, declareDeviceTrustMethods, remoteCallDigest, type AccountDevice, type RemoteCaller } from "./control/load.js"
+import { MachineRunner, openDeviceTrust, relayedTrust, declareDeviceTrustMethods, remoteCallDigest, type AccountDevice, type RemoteCaller } from "./control/load.js"
 import { accountBorrowing, BorrowedSimulators, ControlResidency, ControlSessions, SimulatorTools, controlLine, controlLoad, controlVideoMedia, machineDeviceReach, reconcileDeviceCalls, Vault, type RemoteControlDeps } from "./control/load.js"
 import type { MediaHandler } from "@mako/protocol"
 import { workspaceWrites } from "./base/workspace-writes.js"
 import { SyncRecorder } from "./contracts/sync-readings.js"
-import { RuleProposals, MemoryMerges, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, declareAppearanceMethods, declareAutomationToolMethods, declareHarnessToolMethods, declareMachineToolMethods, declareSettingsMethods, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, declareAgentAskMethods, declareThreadActMethods, finSlots, openConversations, openMachineTracker, type MoveArrivalDeps, openArriving, declareConversationMethods, ProjectSync, ProjectAnswers, publishedProject, publicationMismatch, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, ReadingPublisher, declareReadingSettings, QuietSessions, historyAccess, conversationShown, finAsking, ownedSessions, type ArchiveSource, ReportWindow, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSessionReview, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, SlotFolders, sameClone, type SlotFolder, keptSessions, DeviceArrivals, deviceNamed, JournalBackups, CloudThreadIndex, declareThreadIndexMethods, searchThreadIndex } from "./conversations/index.js"
-import { openTools, startConversationMcp, declareToolMethods, McpSignIns, declareMcpSignInMethods, retireLegacyMcpServers, type LegacyMcpOutcome, McpProxy, SkillAccount, SkillTool, declareSkillToolMethods, skillBackups, RulesAccount, accountRulesRoot, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, declareMcpToolMethods, HookTool, declareHookToolMethods, declareConfigProposalMethods, CREDENTIAL_TEXT, type MakoTools } from "./tools/index.js"
+import { RuleProposals, MemoryMerges, AgentAskGate, AutomationTool, HarnessTool, MachineTool, SettingsTool, AppearanceTool, FinCapacity, FinCostModel, FinCostSampler, MacCapacity, ThreadActTool, finSlots, openConversations, openMachineTracker, type MoveArrivalDeps, openArriving, ProjectSync, ProjectAnswers, publishedProject, publicationMismatch, declareCloudControlPreviewMethods, CloudArchives, CloudContinues, CloudConversations, CloudFollow, CloudHandOffs, SHUTDOWN_HOLD_MS, CloudWorktrees, CloudMoves, CloudReadiness, CloudStartPlans, checkpointAccount, CloudCheckpoints, checkpointThreads, SWEEP_EVERY_MS, type ReadinessLedger, AwayNotes, CloudReturns, HarnessSkewLog, skewText, READY_EVERY_MS, folderRepository, namedUuid, SleepHandOff, sleepWatchHelper, KeepAwake, windowsKeepAwakeHelper, recountsWork, WorkingSet, ReadingPublisher, declareReadingSettings, QuietSessions, historyAccess, conversationShown, finAsking, ownedSessions, type ArchiveSource, ReportWindow, SessionPublisher, MovesUnderWay, SessionUploads, SessionUploadLooks, declareSessionReview, declareSyncMethods, CloudTurnOnFollower, OwnerFiles, declareTurnOnMethods, CheckoutRepositories, ListedRepositories, TURN_ON_POLL_MS, ownerHold, readBackfill, windowStart, installedReading, registerThreadHistoryTools, threadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveTool, ThreadMoveAnswerSchema, registerThreadTools, makoNote, type Conversations, sessionOrderIn, placeLink, deviceCallArgs, MachinePeers, machineLand, withThreadNames, belongingThreadsOf, sameClone, keptSessions, DeviceArrivals, deviceNamed, JournalBackups, CloudThreadIndex, declareThreadIndexMethods, searchThreadIndex } from "./conversations/index.js"
+import { openTools, startConversationMcp, declareToolMethods, McpSignIns, declareMcpSignInMethods, retireLegacyMcpServers, type LegacyMcpOutcome, McpProxy, SkillAccount, SkillTool, skillBackups, RulesAccount, accountRulesRoot, McpProposals, McpListAccount, followedServers, McpTool, McpOAuth, ThreadServers, HookTool, CREDENTIAL_TEXT, type MakoTools } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, readPull, registerIssueTools, RequiredChecks, UtilityRunWhen } from "./git/index.js"
 import { ARTIFACTS_WORK, branchDiff, ConversationMedia, declareConversationMediaMethods, declareMediaMethods, declareRunArtifactMethods, deviceArtifactAccount, MachineArtifacts, machineArtifactAccount, machineArtifactPlaces, registerShowTool, RunArtifacts, TurnMedia, turnChanges, turnOf, turnWrites, unsavedPaths } from "./media/index.js"
@@ -116,8 +110,9 @@ import { projectKeyOf, type ProjectFolderRecord, type ProjectIdentity } from "./
 import { PREFERENCE_SCHEMAS } from "./contracts/preferences.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { hostRoute } from "./core-route.js"
-import type { CoreShell, LateParts } from "./core-parts.js"
+import { accountApexesOf, machineRecords, type CoreShell, type LateParts } from "./core-parts.js"
 import { openApplication } from "./core-application.js"
+import { declareCoreConversationMethods } from "./core-conversation-methods.js"
 
 /** How long after start the held messages the last host left are first looked at for their time. */
 const HELD_WAKES_AFTER_START_MS = 2_000
@@ -3862,8 +3857,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }, (conversationId, steps) => emit({ type: "tool-steps", conversationId, steps }), (conversationId) => workspaces.environments?.launchedWith(conversationId)?.scratchDir,
   mcpProxy, { heard: (call) => toolRefusals.heard(call), harnessOf: (conversationId) => live.session(conversationId)?.harness })
   trace("conversation tools ready")
-  /** The person's other devices over the account, once control opened it (`placeLink`): "Run cloud Threads here" goes there. */
-  let machineThreadsLink: ReturnType<typeof placeLink> | undefined
   /**
    * The control domain's load: the modules a turn at a time, as the core's own load (`CORE_IMPORTS`), then control
    * built, its service listening for agents' browser access, and its methods declared. Control starts reading the
@@ -3889,7 +3882,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     // The person's other devices, from a Thread's control session: listed from the account, each call to that
     // device's host over the account's link (`RemoteControl`, `mako:control-remote`).
     const deviceLink = config.machineAgentFd === undefined && !fixtureDesk ? placeLink(() => late.cloud) : undefined
-    machineThreadsLink = deviceLink
+    late.machineThreadsLink = deviceLink
     // A cloud Thread's machine reaches them through the account, on its own credential (`@mako/protocol/device-control`).
     const reach: Pick<RemoteControlDeps, "devices" | "call"> | undefined = deviceLink ? {
       devices: async () => {
@@ -4602,136 +4595,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     sync.refresh()
     shell.stopping.signal.addEventListener("abort", () => { delete late.projectSync; sync.close() }, { once: true })
   }
-  declareConversationMethods(methods, {
-    toolRefusals,
-    ...late.projectSync && { projectSync: late.projectSync },
-    ...cloudConversations && { savedWorktree: request => cloudConversations.readSavedWorktree(request) },
-    ...deviceInventory && { peerHistory },
-    ...journalBackups && { journalRestore: (id: string) => journalBackups.restore(id) },
-    workspacePermission: async (device, thread, digest, proof, snapshot) => {
-      const denied = PEER_FILES_DENIED
-      if (!deviceTrust || !(await deviceTrust.access.setting()).elsewhere) throw new Error(denied)
-      for (const signed of [proof?.auth, proof?.hybrid]) {
-        if (signed && (signed.cert.issuer.kind !== "device" || signed.cert.issuer.device !== device)) throw new Error(denied)
-      }
-      const result = await deviceTrust.trust.check({
-        via: "desktop:" + device, thread, action: "mako:peer-workspace", label: "Read this Thread’s files",
-        needs: "files", carried: proof, digest: async () => digest, existingOnly: !!snapshot,
-      })
-      if (!result.run || result.refusal === "grant-revoked") throw new Error(denied)
-      const caller = (proof?.hybrid ?? proof?.auth)?.cert.issuer
-      if (caller?.kind !== "device") throw new Error(denied)
-      const grant = result.trust === "granted" || result.trust === "issued" ? result.grant : undefined
-      if (snapshot) {
-        const { request: { source, folder }, grant: id, branch, activity } = snapshot
-        if (result.trust !== "granted" || !grant || grant.id !== id || grant.account !== source.account ||
-            grant.device !== source.device || grant.scope.kind !== "thread" || grant.scope.thread !== thread) throw new Error(denied)
-        const enabled = await cloudConversations?.worktreePermission(snapshot.request)
-        const allowed = async () => {
-          if (!enabled?.() || await cloudHandOffs?.checkpointsOff(folder)) {
-            workspaceLog(git).note("worktree-snapshot", "source", "skipped", enabled ? "opt-out" : "unavailable")
-            return false
-          }
-          if (!deviceTrust.trust.deviceToolCaller(device, caller.key, thread)) return false
-          const now = Date.now()
-          return recentWorktree(activity, now) && deviceTrust.access.elsewhere() &&
-            deviceTrust.trust.operationAllowed(grant) && sessions.listed()?.some(row =>
-              row.session === source.session && row.worktree?.branch === branch && worktreeActivity(row) === activity) === true
-        }
-        return Object.assign(allowed, { history: late.checkpointHistory, holds: (bytes: Buffer) => (variableValues.redaction()?.mask(bytes) ?? bytes) !== bytes })
-      }
-      return async () => (await deviceTrust.access.setting()).elsewhere &&
-        (grant ? deviceTrust.trust.operationAllowed(grant) : await deviceTrust.access.protection() !== "enforce") &&
-        deviceTrust.trust.pairedCaller(device, caller.key)
-    },
-    heldRedaction: () => variableValues.redaction(),
-    // An Apex on another of the person's devices on its Fins here: held to this device's grant first.
-    ...(deviceTrust && {
-      agentCallTrust: (via: string, channel: string, args: Json[]) => agentCallTrust(deviceTrust, via, channel, args, (apex) => {
-        const named = accountApexesOf(late.cloudConversations).find((each) => each.thread === apex)?.name
-        return named ? `Apex ${named}` : "a Thread on another of your devices"
-      }),
-    }),
-    shownFile: (conversation, path) => turnMedia.shownFile(conversation, path),
-    keptMedia: (conversation, real) => conversationMedia.kept(conversation, real),
-    conversations: opened,
-    profiles: harnesses.profiles,
-    ownCopyReady: (harness) => harnesses.updates.ready(harness),
-    threads,
-    workspaces,
-    movers: workspaceMovers,
-    lifecycle,
-    telemetry,
-    files: conversationFiles,
-    invoke: (channel, args, client, history, correlationId) => methods.invoke(channel, args, client, history, correlationId),
-    workspace,
-    emit,
-    accessMode: (harness) => accessChoices.mode(harness),
-    used: (harness, settings) => {
-      try {
-        finDefaults.use(harness, settings)
-      } catch (error) {
-        hostWarn("agents", "the model the person used couldn't be kept for their Fins", { harness, error: error instanceof Error ? error.message : String(error) })
-      }
-    },
-    ...(deviceArrivals && { deviceArrivals }),
-    ...(arrival && {
-      arrival,
-      // A slot on a person's own machine (its agent says so as it starts the host): moves name the device's folder,
-      // and its clone is the slot's own.
-      ...(process.env.MAKO_MACHINE_SLOT === "1" && {
-        slotFolders: new SlotFolders(
-          () => slotFolderOf(machineWorkspace.made),
-          async () => {
-            const settled = await machineWorkspace.settled()
-            return "path" in settled ? slotFolderOf(settled) : undefined
-          },
-          (harness) => {
-            const resume = harnesses.host.liveDrivers.get(harness)?.resume
-            return resume?.kind === "native" && resume.elsewhere !== undefined
-          },
-        ),
-      }),
-      departure: {
-        git,
-        records: () => machineRecords(machineLink()),
-        workspace: () => workspaceClients.homePath(),
-        workspaceProblem: () => machineWorkspace.problem,
-        blockers: (thread) => live.moves.settledBlockers(thread),
-        threads: () => threads.store ?? undefined,
-        moves: live.moves,
-        native: (conversationId) => {
-          const session = live.snapshot(conversationId)?.session
-          return session?.harness && session.nativeId && session.nativePath ? { harness: session.harness, nativeId: session.nativeId, path: session.nativePath } : undefined
-        },
-        send: (link, paths) => catalog.sendRecords(link, paths),
-        scratch: join(environment.dataRoot, "moves"),
-        outside: threadOutside,
-        history: threadHistory,
-        tree: threadTree,
-        notes: threadNotes,
-      },
-    }),
-  })
-  // A hand-over from another device that a stopped host left under way goes on where it stood.
-  void deviceArrivals?.resume().catch((error: Error) => hostWarn("moves", "hand-overs from other devices couldn't be taken up again", { error: error.message }))
-  declareThreadMoveMethods(methods, () => late.threadMoves)
-  declareThreadActMethods(methods, () => late.threadActs)
-  declareSettingsMethods(methods, () => late.settingsTool)
-  declareAppearanceMethods(methods, () => late.appearanceTool)
-  declareHarnessToolMethods(methods, () => late.harnessTool)
-  declareMachineToolMethods(methods, () => late.machineTool)
-  declareMachineSetupMethods(methods, () => late.machineSetups)
-  declareDeviceSlotMethods(methods, () => late.deviceSlots, () => late.advertiser?.again())
-  // Settings › Devices' "Run cloud Threads here", for another of the person's machines, said to its host; declared on
-  // every host, answered where it reaches the person's other devices.
-  declareMachineThreadsChoice(methods, () => machineThreadsLink && ((device, channel, args) => machineThreadsLink!.call({ kind: "device", device, name: device }, channel, args)))
-  declareAutomationToolMethods(methods, () => late.automationTool)
-  declareSkillToolMethods(methods, () => late.skillTool)
-  declareHookToolMethods(methods, () => late.hookTool)
-  declareMcpToolMethods(methods, () => late.mcpTool)
-  declareConfigProposalMethods(methods, () => late.proposalCards)
-  declareAgentAskMethods(methods, () => late.agentAsks)
+  declareCoreConversationMethods({ methods, toolRefusals, late, cloudConversations, deviceInventory, peerHistory, journalBackups, deviceTrust, cloudHandOffs, git, sessions, variableValues, turnMedia, conversationMedia, opened, harnesses, threads, workspaces, workspaceMovers, lifecycle, telemetry, conversationFiles, workspace, emit, accessChoices, finDefaults, deviceArrivals, arrival, machineWorkspace, machineLink, workspaceClients, live, catalog, environment, threadOutside, threadHistory, threadTree, threadNotes })
   const { application, builds } = openApplication({ methods, owner, late, devicesLink, deviceTrust, syncAreas, shell, live, native, runs, admission, appUpdates, wake, cloudHandOffs, handOffUnavailable, emit, web, crashes, config, fixtureDesk, environment, opened, sessions, watchBackend })
   appUpdates.start()
   linuxUpdates?.start((name, everyMs, run, firstAfterMs) => shell.jobs.every(name, everyMs, run, { firstAfterMs }))
@@ -4996,44 +4860,14 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   }
 }
 
-/** Where a cloud machine's Thread's session records are kept at the gateway, as the machine reaches them. */
-function machineRecords(link: MachineGatewayLink | null): RecordsLink | undefined {
-  if (!link) return undefined
-  const records = new URL(`/v1/machines/${encodeURIComponent(link.machine)}/records`, link.gatewayUrl).toString()
-  return { id: records, base: records, authorization: `Bearer ${link.credential}` }
-}
 
 /**
  * The deliberate Apexes the account lists (`ListedSession.apex`), each with where it runs as the list says it: a
  * device by its name where this host knows it, or the cloud, and since when its device has been quiet.
  */
-function accountApexesOf(cloud: { listedRows(): Iterable<ListedSession>; summaries(): LiveSummary[] } | undefined): AccountApex[] {
-  if (!cloud) return []
-  const summaries = new Map(cloud.summaries().map((summary) => [summary.session.id, summary]))
-  return [...cloud.listedRows()].flatMap((row): AccountApex[] => {
-    if (!row.apex) return []
-    const summary = summaries.get(row.session)
-    const description = row.apex.description ?? row.apex.purpose
-    return [{
-      session: row.session,
-      thread: row.thread,
-      name: row.apex.name,
-      ...(description && { description }),
-      place: row.runsOn.kind === "cloud" ? { kind: "cloud" } : { kind: "device", device: row.runsOn.deviceId, ...(summary?.elsewhere && { name: summary.elsewhere }) },
-      ...(summary?.quietSince !== undefined && { quietSince: summary.quietSince }),
-      working: row.state === "working",
-      ...(row.project?.folder && { folder: row.project.folder }),
-    }]
-  })
-}
 
 /** Each harness's installed version as `mako:harness-updates` reads it, for a machine set up from here. */
 const InstalledHarnessesSchema = z.lazy(() => z.record(z.string(), z.object({ installed: z.string().optional() }).loose()))
-
-/** The slot's folder from the agent's word: where the clone is, and the folder moves name for it, when it said one. */
-function slotFolderOf(made: { path: string; asked?: string } | undefined): SlotFolder | undefined {
-  return made?.asked === undefined ? undefined : { asked: made.asked, path: made.path }
-}
 
 
 /**
