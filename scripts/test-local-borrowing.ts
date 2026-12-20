@@ -3,7 +3,7 @@ import { createHook } from "node:async_hooks"
 import { mkdtemp, writeFile, readFile, stat, rm, readdir, mkdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { emptyBroker, chooseGrant, type Grant, type Need } from "@mako/protocol/borrow"
+import { emptyBroker, chooseGrant, RETIRE_MS, stepAll, type BorrowAnswer, type Grant, type Need } from "@mako/protocol/borrow"
 import { atOnce } from "@mako/sessions/slices"
 import { LocalBorrowing } from "@mako/host/base/local-borrowing"
 import { BorrowingSnapshot } from "@mako/host/base/borrowing-snapshot"
@@ -161,7 +161,57 @@ try {
     assert.equal(result, "closed", "closing a connection never waits for another broker's lock")
     await assert.rejects(closing.grants(), /closed/)
   } finally { clearTimeout(timer); release(); await blocking }
-  console.log("local borrowing: compact legacy snapshots, unchanged cache, old-reader/writer compatibility, durable revocation IDs, foreign invalidation, failed save and interrupted append")
+  // A device's pass renews every lease it holds in one change: the state is encoded and written once, and the pass
+  // costs well under a second of the host's thread for thousands of leases.
+  {
+    const many = join(root, "many")
+    await mkdir(many)
+    const ids = Array.from({ length: 3000 }, (_, index) => `lease-${index}`)
+    // A vault grant serves a cloud machine without asking a device, so the fixture is one step.
+    const vault: Grant = { ...grant("many", "items"), source: { kind: "vault" } }
+    delete vault.within
+    const machine = { ...need().for, place: { kind: "machine" as const, machine: "m1" } }
+    const given = stepAll(emptyBroker("local"), [
+      { type: "grant", grant: vault, at: clock },
+      ...ids.map((id, index) => ({ type: "borrow" as const, need: { ...need(`items/f${index}`, `n${index}`), for: machine }, at: clock, lease: id, ask: `ask-${index}`, content: { version: "a".repeat(64), size: 1 } })),
+    ])
+    assert.ok(given.results.slice(1).every((result) => result.answer && "lease" in result.answer))
+    await writeFile(join(many, "state.json"), JSON.stringify({ state: given.state, waiting: [], unanswered: [] }))
+    let now = clock + 60 * 60_000
+    const renewing = new LocalBorrowing({ ...options, folder: many, now: () => now }); brokers.push(renewing)
+    await renewing.leases()
+    const stringify = JSON.stringify
+    let wholeWrites = 0
+    // SAFETY: this intrinsic observer forwards the original argument tuple after counting a whole-state encode.
+    JSON.stringify = ((...args: Parameters<typeof stringify>) => {
+      if (args[0] && Object.hasOwn(args[0], "state") && Object.hasOwn(args[0], "unanswered")) wholeWrites++
+      return stringify.apply(JSON, args)
+    }) as typeof JSON.stringify
+    const cpu = process.cpuUsage()
+    let renewed: Map<string, BorrowAnswer>
+    try { renewed = await renewing.renewAll([...ids, "unknown"]) } finally { JSON.stringify = stringify }
+    const used = process.cpuUsage(cpu)
+    const cpuMs = (used.user + used.system) / 1000
+    assert.equal(wholeWrites, 1, "one change, one write")
+    assert.ok(ids.every((id) => { const answer = renewed.get(id); return answer && "lease" in answer }))
+    assert.deepEqual(renewed.get("unknown"), { refusal: { refused: "unavailable", reason: "error" } })
+    assert.ok(cpuMs < 1500, `renewing ${ids.length} leases took ${cpuMs.toFixed(0)} ms of CPU`)
+    console.log(JSON.stringify({ renewAllLeases: ids.length, renewAllCpuMs: Math.round(cpuMs) }))
+
+    // Ended leases and their answers leave the state once they've been ended a week; the log keeps their history.
+    await renewing.releaseAll(ids.slice(0, 1000))
+    // SAFETY: the broker writes this snapshot whole, by rename, as a `BorrowingState`.
+    const held = async () => (JSON.parse(await readFile(join(many, "state.json"), "utf8")) as BorrowingState).state
+    assert.equal(Object.keys((await held()).leases).length, 3000, "a released lease is kept a while, so a replayed need gets its answer")
+    for (const until = now + RETIRE_MS; now < until;) { now += 12 * 60 * 60_000; await renewing.renewAll(ids.slice(1000)) }
+    const after = await held()
+    assert.equal(Object.keys(after.leases).length, 2000, "ended leases are let go")
+    assert.equal(Object.keys(after.answers).length, 2000, "and the answers naming them")
+    assert.ok(ids.slice(1000).every((id) => after.leases[id] && !after.leases[id]!.ended), "the live ones stay")
+
+  }
+
+  console.log("local borrowing: compact legacy snapshots, unchanged cache, old-reader/writer compatibility, durable revocation IDs, foreign invalidation, failed save and interrupted append, thousands renewed in one write, ended leases let go")
 } finally {
   await Promise.allSettled(brokers.map(b => b.close()))
   await rm(root, { recursive: true, force: true })
