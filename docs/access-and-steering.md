@@ -1034,6 +1034,14 @@ most however slow one gets, and the waiting report goes on the rest's own
 deadline. A loaded conversation's listing line is kept until what it is read
 from changes (`LiveRecords.summaryOf`), and a few rows' report looks its
 conversations up by ID (`listingOf`).
+The report's list is the one list of this Mac's Sessions every reader shares
+(`SessionPublisher.inventory`): cloud checkpoints and the Apex a Thread
+belongs to read it rather than making their own. A reader between changes
+gets the list as it stands; after a change to one Thread, that Thread's rows
+alone are worked out again (`rowsOf`), and the whole list only once anything
+else moved. What a reader works out, the next report sends as it is. Each
+reader once made its own: 21 s of the host's thread in 425 s of a Mac's
+profiles on 2026-12-20.
 `scripts/test-session-report-deadlines.ts` and
 `scripts/test-live-conversations.ts` (`listingIsKept`) hold these.
 A Thread renamed or a Session archived here goes the same way: no batch says
@@ -1329,6 +1337,15 @@ project folder works, it's kept ready like one in its own worktree
 make, named ahead from the same names a move tries and with nothing made
 (`ThreadWorktreeService.plannedCheckout`), so a handoff takes a machine
 already up rather than one it boots.
+Each round reuses its Thread's last plan while its conversation's revision
+and this device's worktrees (`ThreadStore.worktreesRevision`) stand. A plan
+checks the Thread's place against every worktree row (`assertMovePlace`),
+and each row's folder is resolved once until this host writes a worktree
+(`worktreeFolders`): another process's commit changes no folder on disk. It once resolved every row for each check, missing
+folders walking up through throwing `realpath` calls: 75 to 254 ms a check
+of about 300 rows, for each Thread at work every 30 s, with holds of 2.85 s.
+`npm run bench:move-place` measures it and `scripts/test-move-place.ts`
+holds it.
 `test-handoff-going-off.ts` runs it on the host's own parts with scripted
 harnesses and a stand-in cloud, a tree of agents among them;
 `test-cloud-moves.ts`, `test-continues.ts` and `test-thread-move-tool.ts`

@@ -2212,7 +2212,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       record: (run) => late.recordHelperRun?.(run),
     },
     // What a Thread's Apex is judged from: the list as it last went to the account, or made now on a Mac with none.
-    belongingThreads: () => belongingThreadsOf(late.sessions?.named() ?? withThreadNames(reportedRows()?.rows ?? [], (harness) => harnessLabel(providerHost, harness))),
+    belongingThreads: () => belongingThreadsOf(late.sessions?.named() ?? withThreadNames(sessions.inventory() ?? [], (harness) => harnessLabel(providerHost, harness))),
     elsewhere: (id) => late.cloudConversations?.has(id) ?? false,
     watchCheck: (conversation, tier, onEnd) => late.movers?.appTools?.watchCheck(conversation, tier, onEnd) ?? Promise.resolve(false),
     watchDeviceAsk: (conversation, device, ask, onEnd) => late.remoteControl?.watchAsk(conversation, device, ask, onEnd) ?? Promise.resolve(false),
@@ -3246,6 +3246,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       working: () => working.threads(),
       workingOf: (conversationId) => working.of(conversationId),
       revision: (conversationId) => live.held(conversationId)?.revision,
+      places: () => threads.store?.worktreesRevision(),
       leaving: (thread) => cloudMoves.leaving(thread),
       plan: (conversationId) => cloudMoves.readyPlan(conversationId),
       sendRecords: (link, paths) => catalog.sendRecords(link, paths),
@@ -3267,7 +3268,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       scratch: join(environment.dataRoot, "cloud", "checkpoints"),
       account: () => checkpointAccount(late.cloud),
       off: () => cloudHandOffs.checkpointsOffBecause(),
-      threads: () => checkpointThreads(reportedRows()?.rows ?? [], (conversation) => live.activeRequest(conversation)),
+      // The list the account's report keeps (`inventory`), not one made again for each checkpoint.
+      threads: () => checkpointThreads(sessions.inventory() ?? [], (conversation) => live.activeRequest(conversation)),
       threadOf: (conversation) => threads.store?.journalPlacement(conversation)?.thread,
       plan: (conversation) => cloudMoves.readyPlan(conversation),
       ledger: readinessLedger,
