@@ -1,0 +1,88 @@
+/*
+ * Chat style: Console (`Prefs.chatStyle`, docs/transcript.md "Chat style").
+ *
+ * The same transcript the desk always draws, read as a terminal log. Nothing here adds or removes a row: every rule
+ * restyles the DOM the transcript already draws, keyed off the column's and the composer's `data-chat-style` and the
+ * transcript's own data attributes, so virtualization, measured rows, the prose and highlight workers and the answer
+ * that never loses a paragraph work as they do in Mako's own look.
+ *
+ * The language:
+ * - one face, the code font, at one size on a cell grid: a line is `--cn-lh`, a cell `1ch`;
+ * - a three-cell gutter left of the column holds what a line is: ❯ the person, ● a call (its colour how it ended,
+ *   a turning star while it runs), ✻ a thought or a stretch of work, ◆ a Fin's report, ▤ a plan, ▸ a fold;
+ * - a call's words run on a dotted leader to its facts at the right edge;
+ * - what a call returned hangs under it on a tree (├─ each line, └─ the last); a command is a ```sh fence;
+ * - Markdown reads as Markdown: `## ` headings, `- ` lists, fenced code, [x] to-dos;
+ * - colour is the only hierarchy: the person's words and the answer in the text colour, work a step down, its facts a
+ *   step further; hue only where it means something (a failure, a diff);
+ * - a wide measure, and the composer as one prompt line in a hairline box, its controls a flat strip under it.
+ *
+ * The accent stays punctuation (docs/design-rules.md): ❯ is the text's colour, the sea only the caret and the send.
+ *
+ * Specificity: each rule starts at an element carrying `data-chat-style`, so it outranks the utility classes it
+ * replaces without !important, and nothing here matches outside a Console column or composer.
+ */
+
+[data-chat-style="console"] {
+  --cn-fs: var(--text-row);
+  --cn-lh: 20px;
+  --cn-gut: 3ch;
+  --cn-gap: 10px;
+  --cn-measure: 1040px;
+  --cn-ink: var(--foreground);
+  --cn-ink-2: var(--muted-foreground);
+  --cn-ink-3: var(--faint);
+  --cn-lead: repeating-linear-gradient(90deg, var(--hairline) 0 1px, transparent 1px 5px);
+}
+
+/* ---------- the column: the gutter is inside it, left of the text */
+
+[data-transcript-column][data-chat-style="console"] {
+  --container-content: calc(var(--cn-measure) + var(--cn-gut));
+  font-family: var(--font-mono);
+  font-size: var(--cn-fs);
+  line-height: var(--cn-lh);
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  font-variant-ligatures: none;
+  color: var(--cn-ink);
+}
+
+/*
+ * Each turn holds its own gutter: a turn skips painting what lies outside its box while it's off screen
+ * (`.contain-turn`), so a gutter outside the turn would be clipped away.
+ */
+[data-chat-style="console"] :is([data-exchange], [data-earlier]) {
+  padding-left: var(--cn-gut);
+}
+
+/* A fold's body and a running list clip what overflows them: they reach over the gutter, so the glyphs inside show. */
+[data-chat-style="console"] :is([data-collapse] > div, [data-live-list]) {
+  margin-left: calc(0px - var(--cn-gut));
+  padding-left: var(--cn-gut);
+}
+
+/* One size: every type size the transcript names is the grid's. */
+[data-chat-style="console"] :is(.text-ui, .text-label, .text-row, .text-title, .text-prose, .mako-prose, .prompt-prose) {
+  font-size: var(--cn-fs);
+  line-height: var(--cn-lh);
+  letter-spacing: 0;
+}
+[data-chat-style="console"] :is(.font-sans) {
+  font-family: var(--font-mono);
+}
+
+/* Every row is a line of the grid. */
+[data-chat-style="console"] :is(.h-7, .min-h-7, .min-h-6) {
+  height: auto;
+  min-height: var(--cn-lh);
+}
+[data-chat-style="console"] .size-7 {
+  width: 2ch;
+  height: var(--cn-lh);
+}
+
+/* What a glyph in the gutter hangs from. */
+[data-chat-style="console"] :is([data-prompt], [data-fold-line], [data-work-summary], [data-transcript-tool], [data-thinking], [data-fin-report], [data-report-line], [data-byline], [data-live-step] > div, [data-live-thought], [data-proposed-plan]) {
+  position: relative;
+}

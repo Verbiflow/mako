@@ -27,6 +27,7 @@ import {
 import { Exchange } from "@/components/transcript/exchange"
 import { usePrefs, type ChatStyle } from "@/state/prefs"
 import { ChatStyleContext } from "./chat-style"
+import "@/components/transcript/console.css"
 import { ReportRun } from "@/components/transcript/report-run"
 import { FailedRequestsContext } from "@/components/transcript/failed-requests"
 import { foldReportRuns } from "@/lib/report-runs"
