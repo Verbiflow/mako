@@ -465,6 +465,26 @@ console.log("PASS: conditional refresh owner/epoch and eviction fences")
   console.log("PASS: reads and captures under budget never weigh every view")
 }
 
+{
+  // Memory stays bounded: views added past VIEW_BYTES go, least recently used first, once the capture that took the
+  // total over has gone out, without waiting for a read or the timer.
+  const heavy = (n: number): LiveSnapshot => {
+    const snapshot = auditSnapshot(0)
+    snapshot.session = { ...snapshot.session, id: auditId(7200 + n) }
+    snapshot.epoch = "bounded"
+    snapshot.blocks = [{ type: "text", text: `${n}`.padEnd(20_000_000, "x") }]
+    return snapshot
+  }
+  const reader = new LiveHistoryReader()
+  const snapshots = Array.from({ length: 8 }, (_, n) => heavy(n))
+  const tokens = snapshots.map((snapshot) => reader.capture(snapshot).history!.token)
+  await tick()
+  // About 40MB each against 128MB: the three read last stay, and the five before them go.
+  const kept = await Promise.all(snapshots.map((snapshot, n) => reader.read(snapshot.session.id,
+    { kind: "detail", token: tokens[n]!, at: { kind: "live", index: 0 } }, async () => snapshot).then(() => true, () => false)))
+  assert.deepEqual(kept, [false, false, false, false, false, true, true, true], "views past the budget go, oldest first")
+  console.log("PASS: views added past VIEW_BYTES are let go")
+}
 
 {
   // A call too large to send whole keeps what the turn made, live and saved: the shelf under its answer reads the preview.
