@@ -30,7 +30,7 @@ export interface HubConnection {
   headers: Record<string, string>
 }
 
-export interface SimulatorHubOptions {
+interface SimulatorHubOptions {
   /** `electron/simulator-hub-entry`, built or as source. */
   entry: string
   /** Node's flags for it: none for the built file, `--import tsx` for its source. */
@@ -53,11 +53,11 @@ const AxElementSchema = z.lazy(() => z.object({
   enabled: z.boolean().optional(),
   frame: z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }),
 }))
-export const AxSnapshotSchema = z.lazy(() => z.object({ screen: z.object({ width: z.number(), height: z.number() }).optional(), elements: z.array(AxElementSchema) }))
+const AxSnapshotSchema = z.lazy(() => z.object({ screen: z.object({ width: z.number(), height: z.number() }).optional(), elements: z.array(AxElementSchema) }))
 export type AxSnapshot = z.infer<typeof AxSnapshotSchema>
 export type AxElement = z.infer<typeof AxElementSchema>
 
-export const InspectorTargetSchema = z.lazy(() => z.object({
+const InspectorTargetSchema = z.lazy(() => z.object({
   id: z.string(),
   pid: z.number(),
   app: z.string().optional(),

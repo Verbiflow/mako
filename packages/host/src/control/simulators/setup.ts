@@ -76,7 +76,7 @@ const XCODE_QUERY = "kMDItemCFBundleIdentifier == 'com.apple.dt.Xcode'"
  * its `xcodebuild` is there, which an App Store download's isn't until it's done. Whichever folder `xcode-select` names,
  * Mako runs a found Xcode's tools through its own developer folder (`DEVELOPER_DIR`).
  */
-export async function findXcodes(run: Run, folders: readonly string[]): Promise<XcodeFound[]> {
+async function findXcodes(run: Run, folders: readonly string[]): Promise<XcodeFound[]> {
   const [listed, spotlight] = await Promise.all([
     Promise.all(folders.map(async (folder) => (await readdir(folder).catch(() => [])).filter((name) => /^Xcode.*\.app$/.test(name)).map((name) => join(folder, name)))),
     run("/usr/bin/mdfind", [XCODE_QUERY], { timeoutMs: 5_000 }).then(

@@ -20,7 +20,7 @@ export interface DeskPage {
   onDestroyed(listener: () => void): () => void
   destroy(): void
 }
-export interface DeskBrowserOptions {
+interface DeskBrowserOptions {
   /** Create a hidden desk window for the given preview id. */
   createPage: (previewId: string) => Promise<DeskPage>
   /** Whether a navigation target stays inside Mako's own interface. */

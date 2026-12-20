@@ -11,7 +11,7 @@ import { DeviceTrustHost, type TrustAccount, type TrustFacts, type TrustPrompt }
 import { pinnedPlatformKeys } from "./platform-keys.js"
 
 /** What device grants read of this host's account (usage's `CloudAccount`): who it is, and the account's device trust. */
-export interface TrustCloud {
+interface TrustCloud {
   deviceId(): Promise<string | undefined>
   accountId?(): string | undefined
   cloudOrigin?(): string | undefined

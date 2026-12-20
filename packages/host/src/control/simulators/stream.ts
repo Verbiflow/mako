@@ -3,15 +3,15 @@ import { hostLog, hostWarn } from "../../base/host-log.js"
 import type { SimulatorFrameSink, SimulatorFrameSource } from "./host.js"
 
 /** What a viewer is sent and hasn't read, at most: past it the viewer skips to the next key frame. */
-export const VIEWER_QUEUE_BYTES = 4 * 1024 * 1024
+const VIEWER_QUEUE_BYTES = 4 * 1024 * 1024
 /** The most one read hands a viewer: within a host call's answer once it's base64. */
-export const READ_BATCH_BYTES = 384 * 1024
+const READ_BATCH_BYTES = 384 * 1024
 /** A viewer that hasn't read for this long has gone. */
-export const VIEWER_IDLE_MS = 10_000
+const VIEWER_IDLE_MS = 10_000
 /** How long a screen keeps streaming once its last viewer has gone, for one that comes straight back. */
-export const SCREEN_LINGER_MS = 5_000
+const SCREEN_LINGER_MS = 5_000
 /** The most viewers one screen streams to: the panel and the phone, with room for every device. */
-export const VIEWERS_PER_SCREEN = 8
+const VIEWERS_PER_SCREEN = 8
 /** The most of a group of pictures kept for a late joiner; a longer one waits for the next key frame. */
 const GOP_BYTES = 8 * 1024 * 1024
 

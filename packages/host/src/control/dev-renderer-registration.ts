@@ -39,7 +39,7 @@ export type DevRendererRegistration = z.infer<
   typeof DevRendererRegistrationSchema
 >
 
-export function devRendererRegistrationRoot(): string {
+function devRendererRegistrationRoot(): string {
   return join(homedir(), ".mako", "dev-renderers")
 }
 

@@ -142,7 +142,7 @@ export interface Control {
 export type ControlService = Awaited<ReturnType<typeof startControlService>>
 
 /** `mako:computer-driver-connections`: the broker's readout, and the worker process serving each task. */
-export interface DriverConnections extends DriverBrokerStatus {
+interface DriverConnections extends DriverBrokerStatus {
   host: number
   workers: { bindings: Record<string, number | undefined>; spare: number | undefined }
 }

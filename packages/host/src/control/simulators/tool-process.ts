@@ -16,7 +16,7 @@ const RESTART_MAX_MS = 30_000
 const Recorded = z.lazy(() => z.object({ pid: z.number().int(), port: z.number().int(), entry: z.string() }))
 
 /** As much of a spawned child as a tool's server needs. */
-export interface ToolChild {
+interface ToolChild {
   readonly pid?: number | undefined
   readonly exitCode: number | null
   readonly signalCode: NodeJS.Signals | null
@@ -27,9 +27,9 @@ export interface ToolChild {
   once(event: "error", listener: (error: Error) => void): void
 }
 
-export type ToolSpawn = (command: string, args: string[], options: SpawnOptions) => ToolChild
+type ToolSpawn = (command: string, args: string[], options: SpawnOptions) => ToolChild
 
-export interface ToolProcessOptions {
+interface ToolProcessOptions {
   /** `serve-sim`, `inspect-webkit`: for host.log and errors. */
   name: string
   /** The tool's script, run by this process's own Node. */
@@ -198,7 +198,7 @@ async function waitReady(origin: string, ready: (origin: string) => Promise<bool
 }
 
 /** A port free on loopback now; the tool binds it a moment later, and a race lost is a start that fails and retries. */
-export function freeLoopbackPort(): Promise<number> {
+function freeLoopbackPort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = createServer()
     server.once("error", reject)

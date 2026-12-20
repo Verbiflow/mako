@@ -44,7 +44,7 @@ export const RemoteCallerSchema = z.lazy(() => z.object({ thread: z.string().min
 export type RemoteCaller = z.infer<typeof RemoteCallerSchema>
 
 /** At most what one file, recording or screenshot carries between devices, inline. */
-export const REMOTE_FILE_BYTES = 12 * 1024 * 1024
+const REMOTE_FILE_BYTES = 12 * 1024 * 1024
 /** How long one remote operation may take before the caller hears it timed out. */
 export const REMOTE_CONTROL_MS = 60_000
 /**
@@ -90,7 +90,7 @@ const SCRATCH_STEPS = ["xfer-range", "xfer-verify", "xfer-estimate", "xfer-stage
 const STEPS = new Set(["exec-read", "exec-write", "exec-stop", "xfer-page", "xfer-get", "xfer-entries", "xfer-put", ...SCRATCH_STEPS, "xfer-commit", "net-read", "net-write", "net-close"])
 
 /** What a call of `action` does here: look, take a step of what its Thread started, or act anew. */
-export function remoteKind(action: string, command: JsonObject): "look" | "step" | "act" {
+function remoteKind(action: string, command: JsonObject): "look" | "step" | "act" {
   if (action === "files") return command.op === "get" ? "look" : "act"
   return LOOKS.has(action) ? "look" : STEPS.has(action) ? "step" : "act"
 }
@@ -100,7 +100,7 @@ function deviceEffect(command: JsonObject): boolean {
 }
 
 /** Why a call that acts goes no further without the person, from a Thread below full access on a device that can't ask. */
-export function remoteRefusal(caller: RemoteCaller, device: string): string {
+function remoteRefusal(caller: RemoteCaller, device: string): string {
   return `${device} lets a Thread on another device look at it, and act only with full access: ${caller.label} runs at ${caller.tier}. Ask the person to give it full access, or start a Fin there (place: device:${device}).`
 }
 
@@ -117,7 +117,7 @@ function withoutReason(command: JsonObject): JsonObject {
 const ApprovalLookSchema = z.lazy(() => z.object({ action: z.literal("approval"), ask: z.string().min(1).max(200) }).strict())
 
 /** A file carried between devices whole: its name, its size and its bytes as base64. */
-export type InlineFile = {
+type InlineFile = {
   name: string
   bytes: number
   data: string

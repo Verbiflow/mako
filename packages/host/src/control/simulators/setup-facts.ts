@@ -49,7 +49,7 @@ export interface SetupFacts {
   checkedAt: number
 }
 
-export interface SimDevice {
+interface SimDevice {
   udid: string
   name: string
   runtime: string
@@ -67,11 +67,11 @@ export interface SimDeviceType {
 }
 
 /** Room to ask for before each download: Xcode expands its App Store download to about 12 GB, and an iOS runtime is about 8 GB. */
-export const XCODE_NEEDS_BYTES = 30e9
+const XCODE_NEEDS_BYTES = 30e9
 export const RUNTIME_NEEDS_BYTES = 10e9
 
 /** Mako's own simulators are named for it, so the person's own are never changed. */
-export const MAKO_SIMULATOR_PREFIX = "Mako "
+const MAKO_SIMULATOR_PREFIX = "Mako "
 
 /** `xcode-select -p`: the active developer folder, or null. */
 export function parseDeveloperDir(stdout: string): string | null {
@@ -133,7 +133,7 @@ const SimctlListing = z.lazy(() => z.object({
 
 const ShowSdks = entries(z.object({ platform: z.string().optional(), sdkVersion: z.string().optional() }))
 
-export interface SimctlList {
+interface SimctlList {
   runtimes: RuntimeFound[]
   devices: SimDevice[]
   deviceTypes: SimDeviceType[]
@@ -175,7 +175,7 @@ export function parseWantedRuntime(stdout: string): string | undefined {
   return versions.sort(compareVersions).at(-1)
 }
 
-export interface DownloadLine {
+interface DownloadLine {
   fraction: number
   doneBytes?: number
   totalBytes?: number
@@ -207,7 +207,7 @@ function bytes(amount: string, unit: string): number {
 }
 
 /** The device type each form is made as, when this Xcode has one. */
-export interface FormTypes {
+interface FormTypes {
   phone?: SimDeviceType
   tablet?: SimDeviceType
 }

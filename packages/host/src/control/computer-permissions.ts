@@ -11,7 +11,7 @@ import { linuxDesktop, type LinuxDesktop } from "@mako/control-runtime/desktop"
 
 const execute = hostCommand
 
-export type TccService = (typeof MAKO_GRANT_SERVICES)[number]
+type TccService = (typeof MAKO_GRANT_SERVICES)[number]
 
 /**
  * What macOS's privacy settings say about this app. Electron's

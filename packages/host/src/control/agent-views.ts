@@ -11,7 +11,7 @@ const ATTACH_TIMEOUT_MS = 30_000
 export const NO_DESKTOP_WINDOWS = "Open Mako's desktop app to let agents open Mako's own windows."
 
 /** How to start Mako's desktop executable for this host, or nothing on a machine without one. */
-export interface AgentViewsLaunch {
+interface AgentViewsLaunch {
   executable: string
   args: string[]
   env: NodeJS.ProcessEnv
@@ -19,7 +19,7 @@ export interface AgentViewsLaunch {
   log: string
 }
 
-export interface AgentViewsOptions {
+interface AgentViewsOptions {
   channel: DesktopChannel
   launch(): AgentViewsLaunch | undefined
 }
