@@ -114,7 +114,7 @@ function canary(random) {
   return `VALUE-${random.int(2 ** 31).toString(16)}-${random.int(2 ** 31).toString(16)}`
 }
 
-function walk(seed, steps, tally) {
+function walk(seed, steps, tally, record = []) {
   const random = lcg(seed)
   let state = emptyBroker(ACCOUNT)
   let at = 1_800_000_000_000
@@ -170,6 +170,7 @@ function walk(seed, steps, tally) {
       input = { type: "source-version", grant: `g${random.int(grants)}`, version: sha(value), at }
     } else input = { type: "tick", at }
 
+    record.push(input)
     const result = step(before, input)
     state = result.state
     tally[input.type] = (tally[input.type] ?? 0) + 1
@@ -330,7 +331,7 @@ function capableGrant(random, id, at) {
   }
 }
 
-function walkCapable(seed, steps, tally) {
+function walkCapable(seed, steps, tally, record = []) {
   const random = lcg(seed)
   let state = emptyBroker(ACCOUNT)
   let at = 1_800_000_000_000
@@ -387,6 +388,7 @@ function walkCapable(seed, steps, tally) {
     } else if (roll < 0.9) input = { type: "thread-ended", account: ACCOUNT, thread: random.pick(THREADS).thread, at }
     else input = { type: "tick", at }
 
+    record.push(input)
     const result = step(before, input)
     state = result.state
     const where = `capable seed ${seed}, step ${index}, ${input.type}`
