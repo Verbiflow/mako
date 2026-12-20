@@ -143,6 +143,15 @@ export class NativeStores {
     return new DatabaseSync(path, options.timeout === undefined ? { readOnly: true } : { readOnly: true, timeout: options.timeout })
   }
 
+  /** `open`, or null when the database can't be opened (missing, locked past the timeout, not SQLite). */
+  openIfReadable(path: string, options: ReadOnlyOpenOptions = {}): DatabaseSync | null {
+    try {
+      return this.open(path, options)
+    } catch {
+      return null
+    }
+  }
+
   /** Throws `ReadOnlyStoreError` for `store` when strict. */
   refuseWrite(store: string): void {
     if (this.strict) throw new ReadOnlyStoreError(store)

@@ -99,13 +99,6 @@ export interface CursorSdkRun {
 /** The key under which the import record sits in the agent's `metadata_json`. */
 export const CURSOR_SDK_IMPORT_METADATA_KEY = "makoImport"
 
-function openReadOnly(stores: NativeStores, path: string): DatabaseSync | null {
-  try {
-    return stores.open(path, { timeout: READ_BUSY_TIMEOUT_MS })
-  } catch {
-    return null
-  }
-}
 
 function count(value: SQLOutputValue | undefined): number {
   return Object.prototype.toString.call(value) === "[object Number]"
@@ -163,7 +156,7 @@ export function cursorSdkDirectoryName(agentId: string): string {
  * which is why the directory rather than the store answers.
  */
 export function cursorSdkAgentIdForDirectory(stores: NativeStores, indexPath: string, directoryName: string): string | null {
-  const database = openReadOnly(stores, indexPath)
+  const database = stores.openIfReadable(indexPath, { timeout: READ_BUSY_TIMEOUT_MS })
   if (!database) return null
   try {
     const rows = database.prepare("SELECT agent_id FROM agents").all()
@@ -261,7 +254,7 @@ const RUN_EVENTS_A_PAGE = 256
  * Fin replays its run, and its thousands of events read in one stretch held the sync daemon's loop for seconds.
  */
 export function* cursorSdkRunEventSteps(stores: NativeStores, indexPath: string, runId: string): Steps<CursorSdkRunEvent[]> {
-  const database = openReadOnly(stores, indexPath)
+  const database = stores.openIfReadable(indexPath, { timeout: READ_BUSY_TIMEOUT_MS })
   if (!database) return []
   const events: CursorSdkRunEvent[] = []
   try {
@@ -345,7 +338,7 @@ export class CursorSdkRunCheckpoints {
     const latest = refs.latest
     const wanted = new Set([...callIds].filter((id) => this.looked.get(id)?.ref !== latest))
     if (!wanted.size) return new Map()
-    const store = openReadOnly(this.stores, cursorSdkStorePath(this.stateRoot, this.agentId))
+    const store = this.stores.openIfReadable(cursorSdkStorePath(this.stateRoot, this.agentId), { timeout: READ_BUSY_TIMEOUT_MS })
     if (!store) return new Map()
     try {
       const blobs = store.prepare("SELECT data FROM blobs WHERE id = ?")
@@ -376,7 +369,7 @@ export class CursorSdkRunCheckpoints {
   }
 
   private refs(): { start: string | undefined; latest: string | undefined } | undefined {
-    const index = openReadOnly(this.stores, cursorSdkIndexPath(this.stateRoot))
+    const index = this.stores.openIfReadable(cursorSdkIndexPath(this.stateRoot), { timeout: READ_BUSY_TIMEOUT_MS })
     if (!index) return undefined
     try {
       const row = index.prepare("SELECT start_checkpoint_ref_json AS start, latest_checkpoint_ref_json AS latest FROM runs WHERE run_id = ?").get(this.runId)
@@ -396,7 +389,7 @@ export class CursorSdkRunCheckpoints {
  * reading, or the stores can't be read.
  */
 export function readCursorSdkContext(stores: NativeStores, stateRoot: string, agentId: string): CursorRootContext | undefined {
-  const index = openReadOnly(stores, cursorSdkIndexPath(stateRoot))
+  const index = stores.openIfReadable(cursorSdkIndexPath(stateRoot), { timeout: READ_BUSY_TIMEOUT_MS })
   if (!index) return undefined
   let rootId: string | undefined
   try {
@@ -407,7 +400,7 @@ export function readCursorSdkContext(stores: NativeStores, stateRoot: string, ag
     index.close()
   }
   if (!rootId) return undefined
-  const store = openReadOnly(stores, cursorSdkStorePath(stateRoot, agentId))
+  const store = stores.openIfReadable(cursorSdkStorePath(stateRoot, agentId), { timeout: READ_BUSY_TIMEOUT_MS })
   if (!store) return undefined
   try {
     const row = parseBlobDataRow(store.prepare("SELECT data FROM blobs WHERE id = ?").get(rootId))
@@ -430,7 +423,7 @@ export function readCursorSdkAgent(
   indexPath: string,
   agentId: string
 ): CursorSdkAgentRecord | null {
-  const database = openReadOnly(stores, indexPath)
+  const database = stores.openIfReadable(indexPath, { timeout: READ_BUSY_TIMEOUT_MS })
   if (!database) return null
   try {
     const agent = database
@@ -483,7 +476,7 @@ export function readCursorSdkAgent(
  * turn's end on the host's thread can't afford on an index of millions of events.
  */
 export function readCursorSdkAgentRoot(stores: NativeStores, indexPath: string, agentId: string): { rootId?: string } | null {
-  const database = openReadOnly(stores, indexPath)
+  const database = stores.openIfReadable(indexPath, { timeout: READ_BUSY_TIMEOUT_MS })
   if (!database) return null
   try {
     const agent = database.prepare("SELECT latest_checkpoint_ref_json FROM agents WHERE agent_id = ?").get(agentId)
@@ -511,7 +504,7 @@ export interface CursorSdkAgentStamp {
  * its runs move only when that agent does.
  */
 export function readCursorSdkAgentStamps(stores: NativeStores, indexPath: string): Map<string, CursorSdkAgentStamp> | null {
-  const database = openReadOnly(stores, indexPath)
+  const database = stores.openIfReadable(indexPath, { timeout: READ_BUSY_TIMEOUT_MS })
   if (!database) return null
   try {
     const runs = new Map<string, { count: number; updatedAt?: string }>()
@@ -557,7 +550,7 @@ export function readCursorSdkAgentStamps(stores: NativeStores, indexPath: string
  * and this is the cheapest honest guess at which one.
  */
 export function newestCursorSdkAgentId(stores: NativeStores, indexPath: string): string | null {
-  const database = openReadOnly(stores, indexPath)
+  const database = stores.openIfReadable(indexPath, { timeout: READ_BUSY_TIMEOUT_MS })
   if (!database) return null
   try {
     const row = database

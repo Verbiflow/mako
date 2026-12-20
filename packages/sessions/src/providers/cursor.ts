@@ -295,13 +295,6 @@ interface MetaValueRow {
 }
 
 /** The store at `path`, or null when it can't be opened. */
-function openDatabase(stores: NativeStores, path: string): DatabaseSync | null {
-  try {
-    return stores.open(path, { timeout: READ_BUSY_TIMEOUT_MS })
-  } catch {
-    return null
-  }
-}
 
 function numberValue(value: JsonValue | undefined): number | undefined {
   return isNumberValue(value) && Number.isFinite(value) ? value : undefined
@@ -902,7 +895,7 @@ export class CursorProvider implements SessionProvider {
     const chat = dirname(parent) === this.chatRoot
     if ((!chat && parent !== this.acpRoot && parent !== this.sdkRoot) || basename(path) !== "store.db") return false
     if (parent === this.sdkRoot) {
-      const database = openDatabase(this.stores, path)
+      const database = this.stores.openIfReadable(path, { timeout: READ_BUSY_TIMEOUT_MS })
       let agentId: string | undefined
       if (database) {
         try {
@@ -921,7 +914,7 @@ export class CursorProvider implements SessionProvider {
 
   async peek(file: NativeFile): Promise<ThreadRef | null> {
     if (this.desktop.owns(file.path)) return this.desktop.peek(file)
-    const database = openDatabase(this.stores, file.path)
+    const database = this.stores.openIfReadable(file.path, { timeout: READ_BUSY_TIMEOUT_MS })
     if (!database) return null
     try {
       const meta = this.readMeta(database, file.path)
@@ -1059,7 +1052,7 @@ export class CursorProvider implements SessionProvider {
         const [file] = await this.nativeStores([path])
         if (!file) return unchanged()
         if (!fold && wholeLimit !== undefined && file.bytes >= wholeLimit) return { ...unchanged(), reload: true }
-        const database = openDatabase(this.stores, path)
+        const database = this.stores.openIfReadable(path, { timeout: READ_BUSY_TIMEOUT_MS })
         if (!database) return unchanged()
         try {
           const input = this.foldInput(database, path)
@@ -1095,7 +1088,7 @@ export class CursorProvider implements SessionProvider {
     if (!file) return null
     const ref = (await this.peek(file)) ?? (await this.childLinks.ref(path, file.bytes, file.mtimeMs))
     if (!ref) return null
-    const database = openDatabase(this.stores, path)
+    const database = this.stores.openIfReadable(path, { timeout: READ_BUSY_TIMEOUT_MS })
     if (!database) return null
     try {
       const input = this.foldInput(database, path)
@@ -1122,7 +1115,7 @@ export class CursorProvider implements SessionProvider {
    */
   async recent(path: string, bytes: number): Promise<Entry[] | null> {
     if (this.desktop.owns(path) || !this.storeOf(path)) return null
-    const database = openDatabase(this.stores, path)
+    const database = this.stores.openIfReadable(path, { timeout: READ_BUSY_TIMEOUT_MS })
     if (!database) return null
     try {
       const input = this.foldInput(database, path)

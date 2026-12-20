@@ -96,13 +96,6 @@ function digestOf(entry: Entry): string {
 
 const MAX_SESSIONS = 20_000
 
-function openDatabase(stores: NativeStores, path: string): DatabaseSync | null {
-  try {
-    return stores.open(path)
-  } catch {
-    return null
-  }
-}
 
 /** OpenCode states the version that wrote a session in its row: `version` of `session`, or of `session_v2` in the second generation. Messages state none. */
 const OPENCODE_WRITER: RecordWriterRule = {
@@ -232,7 +225,7 @@ export class OpenCodeProvider implements SessionProvider {
     const held = this.held.get(path)
     if (held?.identity === identity) return { database: held.database, info }
     this.drop(path)
-    const database = openDatabase(this.stores, path)
+    const database = this.stores.openIfReadable(path)
     if (!database) return null
     this.held.set(path, { database, identity })
     return { database, info }

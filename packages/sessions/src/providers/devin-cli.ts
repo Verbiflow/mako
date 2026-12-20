@@ -122,13 +122,6 @@ interface MessageTranslator {
   unread(): UnreadRecord[] | undefined
 }
 
-function openDatabase(stores: NativeStores, path: string): DatabaseSync | null {
-  try {
-    return stores.open(path)
-  } catch {
-    return null
-  }
-}
 
 /** Epoch seconds or millis — the store has carried both readings. */
 function isoOf(value: StoredTimestamp): string | undefined {
@@ -209,7 +202,7 @@ export class DevinCliProvider implements SessionProvider {
     const identity = `${info.dev}:${info.ino}:${this.stores.version(this.dbPath())}`
     if (this.db && this.dbIdentity === identity) return this.db
     this.db?.close()
-    this.db = openDatabase(this.stores, this.dbPath())
+    this.db = this.stores.openIfReadable(this.dbPath())
     this.dbIdentity = this.db ? identity : null
     return this.db
   }

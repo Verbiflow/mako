@@ -17,7 +17,7 @@ import { existsSync } from "node:fs"
 import { readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
-import type { DatabaseSync, StatementSync } from "node:sqlite"
+import type { StatementSync } from "node:sqlite"
 import { openReadOnly, type NativeStores } from "../read-only-sqlite.js"
 import type { WriterEvidenceLookups } from "../record-evidence.js"
 import type { WriterEvidence } from "../record-writers.js"
@@ -99,13 +99,6 @@ interface StateValueRow {
   value: string
 }
 
-function openDatabase(stores: NativeStores, path: string): DatabaseSync | null {
-  try {
-    return stores.open(path)
-  } catch {
-    return null
-  }
-}
 
 interface SessionMeta {
   sessionId: string
@@ -332,7 +325,7 @@ export class DevinLocalProvider implements SessionProvider {
    */
   async children(path: string): Promise<ChildTranscript[] | null> {
     if (!path.endsWith(".db") || journalChild(path) || !this.roots().includes(dirname(path))) return null
-    const db = openDatabase(this.stores, path)
+    const db = this.stores.openIfReadable(path)
     if (!db) return null
     try {
       const kept = new Map<string, z.infer<typeof JournalSubagent>>()
@@ -384,7 +377,7 @@ export class DevinLocalProvider implements SessionProvider {
     if (!info) return null
     const parent = await this.peek({ path: journal, bytes: info.size, mtimeMs: info.mtimeMs })
     if (!parent) return null
-    const db = openDatabase(this.stores, journal)
+    const db = this.stores.openIfReadable(journal)
     if (!db) throw new SessionUnreadable(journal)
     try {
       const rows = db.prepare("SELECT payload FROM messages WHERE kind = 'subagent' AND instr(payload, ?) > 0").all(agentId)
@@ -431,7 +424,7 @@ export class DevinLocalProvider implements SessionProvider {
     unavailable?: DevinTranslator["unavailable"],
     reading?: DevinTranslator["reading"]
   ): Promise<number> {
-    const db = openDatabase(this.stores, path)
+    const db = this.stores.openIfReadable(path)
     if (!db) throw new SessionUnreadable(path)
     try {
       const version = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()?.value
@@ -485,7 +478,7 @@ export class DevinLocalProvider implements SessionProvider {
     const wal = await stat(`${dbPath}-wal`).catch(() => null)
     const changedAt = Math.max(info?.mtimeMs ?? 0, wal?.mtimeMs ?? 0)
     if (!info || changedAt === this.metaLoadedAtMs) return
-    const db = openDatabase(this.stores, dbPath)
+    const db = this.stores.openIfReadable(dbPath)
     if (!db) return
     try {
       const statement = db.prepare("SELECT value FROM ItemTable WHERE key = ?")
