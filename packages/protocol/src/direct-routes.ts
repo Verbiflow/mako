@@ -355,7 +355,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       key: Symbol(),
       state: { via: "direct", kind: route.kind, since },
       users: 0,
-      wake() {
+      wake(_onPong, answerMs) {
         // Only confirm a slowdown on wake. A healthy wake costs its ordinary single ping.
         connected.wake((firstMs) => {
           if (device.session !== session || device.draining || device.pending || !faster(initialMs, firstMs)) return
@@ -363,7 +363,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
             if (device.session === session && !device.draining && faster(initialMs, secondMs))
               void reach(device, Math.min(firstMs, secondMs))
           })
-        })
+        }, answerMs)
       },
       close() {
         // The session only takes the probed socket on its first call or subscription.
@@ -443,11 +443,11 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       const session = direct ?? gateway
       session.probe(stream, answerMs)
     },
-    wake() {
-      gateway.wake()
+    wake(_onPong, answerMs) {
+      gateway.wake(undefined, answerMs)
       for (const device of devices.values()) {
-        device.draining?.wake()
-        if (device.session) device.session.wake()
+        device.draining?.wake(undefined, answerMs)
+        if (device.session) device.session.wake(undefined, answerMs)
         // A wake or a network change may have brought a route back, or taken it away: ask again now.
         else if (!device.draining) {
           device.failures = 0

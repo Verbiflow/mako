@@ -82,6 +82,35 @@ test("any incoming frame answers only this socket and a fresh check can fail in 
   assert.deepEqual(sockets[0].closes, [4000])
 })
 
+test("a wake after a long absence gives a silent socket only its shorter answer time, and a later ordinary wake can't lengthen it", async (t) => {
+  const tick = clock(t)
+  const socket = new Socket()
+  const session = clientSessionOverSockets(() => socket, { wakeProbeMs: 3_000 })
+  const followed = session.subscribe({ stream, after: 0 })
+  await tick(1)
+  session.wake(undefined, 700)
+  session.wake()
+  await tick(699)
+  assert.equal(socket.pings, 1)
+  assert.deepEqual(socket.closes, [])
+  await tick(1)
+  assert.deepEqual(socket.closes, [4000])
+  await assert.rejects(followed.next(), { name: "LinkClosedError" })
+})
+
+test("a socket that answers within the shorter time after a long absence stays", async (t) => {
+  const tick = clock(t)
+  const socket = new Socket()
+  const session = clientSessionOverSockets(() => socket, { wakeProbeMs: 3_000 })
+  session.subscribe({ stream, after: 0 })
+  await tick(1)
+  session.wake(undefined, 700)
+  await tick(300)
+  socket.hear(PONG)
+  await tick(3_000)
+  assert.deepEqual(socket.closes, [])
+})
+
 test("the quiet check tightens a wake deadline and the heartbeat sends no competing ping", async (t) => {
   const tick = clock(t)
   const socket = new Socket()

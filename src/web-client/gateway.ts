@@ -215,9 +215,12 @@ export class Gateway {
     return answer
   }
 
-  /** After a sleep or a network change: sockets that went quiet end now rather than whenever TCP notices. */
-  wake(): void {
-    this.session.wake()
+  /**
+   * After a sleep or a network change: sockets that went quiet end now rather than whenever TCP notices, and one that
+   * doesn't answer its ping within `answerMs` (three seconds unless given) is replaced.
+   */
+  wake(answerMs?: number): void {
+    this.session.wake(undefined, answerMs)
   }
 
   close(): void {

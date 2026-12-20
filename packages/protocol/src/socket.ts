@@ -253,9 +253,11 @@ export type ClientSessionOverSockets = ClientSession & SshClient & {
   /**
    * After a sleep or a network change: a connection not heard from within a heartbeat ends now, and one heard just
    * before is pinged and ends unless the gateway answers soon, rather than when its socket finally fails, which on a
-   * network the wake didn't keep can take minutes.
+   * network the wake didn't keep can take minutes. `answerMs`: how soon it must answer, shorter than `wakeProbeMs` after
+   * a long absence, where a socket a phone left asleep is more likely dead than slow, and one ended early costs only a
+   * new connection whose subscriptions resume after their last number.
    */
-  wake(onPong?: (ms: number) => void): void
+  wake(onPong?: (ms: number) => void, answerMs?: number): void
   /** The passive route lookup reaches the device itself. A gateway ping stops at the gateway. */
   discoveryRtt?(runtimeId: string): number | undefined
   /**
@@ -638,7 +640,7 @@ export function clientSessionOverSockets(
     discoveryRtt(runtimeId) {
       return connections.get(endpointKey({ kind: "runtime", runtimeId }))?.discoveryRtt
     },
-    wake(onPong) {
+    wake(onPong, answerMs) {
       const asked = Date.now()
       const quietMs = (heartbeatMs ?? 25_000) + 5_000
       for (const connection of connections.values()) {
@@ -647,7 +649,7 @@ export function clientSessionOverSockets(
           connection.drop()
           continue
         }
-        checkConnection(connection, options.wakeProbeMs ?? 3_000, onPong)
+        checkConnection(connection, answerMs ?? options.wakeProbeMs ?? 3_000, onPong)
       }
     },
   }

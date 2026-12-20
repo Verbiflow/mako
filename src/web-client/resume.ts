@@ -9,6 +9,12 @@ import { z } from "zod"
 
 /** Away at least this long, what the page shows is taken as stale: read again, not only checked (T3's long background). */
 export const LONG_AWAY_MS = 10_000
+/**
+ * Back after a long absence, how soon each socket must answer its ping before it's replaced: a phone's sleep often
+ * leaves a socket dead without closing it, and waiting the usual three seconds on one held up the first fresh read
+ * (T3's mobile resume races a replacement at 700 ms). A slow 4G round trip answers well within it.
+ */
+export const LONG_RETURN_ANSWER_MS = 700
 /** Several signs of one return (focus, pageshow, visibilitychange) arrive together: they count once within this. */
 const ONE_RETURN_MS = 1_000
 

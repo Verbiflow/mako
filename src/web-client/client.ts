@@ -7,7 +7,7 @@ import type { WebConversations } from "./conversations"
 import { ARCHIVE_PLANS, Gateway, type WebAccount, type WebConnection } from "./gateway"
 import { WebPush } from "./push"
 import { loadReadState } from "./read-state"
-import { RETURNED_EVENT, watchReturns, type Returned, type ReturnKind } from "./resume"
+import { LONG_RETURN_ANSWER_MS, RETURNED_EVENT, watchReturns, type Returned, type ReturnKind } from "./resume"
 import { setWakeDriver } from "@/lib/wake-device"
 import { setShareBridge } from "@/state/thread-shares"
 import { setVariablesWriter } from "@/state/project-variables"
@@ -117,14 +117,15 @@ export class WebClient {
   }
 
   /**
-   * Back in front. Every socket is asked whether it's alive, and one that stays silent for three seconds (or was already
-   * quiet past its heartbeat, as a frozen page's is) is ended and opened again, while the list's next follow starts
-   * now rather than after its backoff. The list, which followed nothing while hidden, is followed again. Away ten seconds
+   * Back in front. Every socket is asked whether it's alive, and one that stays silent for three seconds (700 ms after
+   * a long absence), or was already quiet past its heartbeat as a frozen page's is, is ended and opened again, while the
+   * list's next follow starts now rather than after its backoff. The list, which followed nothing while hidden, is followed again. Away ten seconds
    * or more, what's shown is stale: the list and the open conversation are read again over HTTP at once, which answers
    * even while a dead socket is being replaced.
    */
   #returned(kind: ReturnKind, away: number): void {
-    this.gateway.wake()
+    // Long away, a socket the phone left asleep is more likely dead than slow: it has less time to answer.
+    this.gateway.wake(kind === "long" ? LONG_RETURN_ANSWER_MS : undefined)
     // The list let its stream go while hidden; shown again it's read and followed again.
     this.list.unpark()
     this.list.wake()
