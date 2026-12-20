@@ -1,7 +1,5 @@
-import type { GitDiff } from "@mako/host/contracts/git-workspace-search"
-import type { TurnFileHunks, TurnFileWriters } from "@mako/host/contracts/turn-review"
+import type { TurnFileHunks } from "@mako/host/contracts/turn-review"
 import { getMako } from "@/lib/bridge"
-import { hunksFromParsed } from "./review-model"
 import { databaseOpener } from "./indexed-db"
 
 /*
@@ -70,17 +68,11 @@ export interface DeviceStore {
 
 /** Where a file's stretches come from: its Session's owner, through the gateway. */
 export interface HunksSource {
-  /** The bounded read; an owner from before it says it has no such call. */
   hunks(key: HunksKey): Promise<TurnFileHunks>
-  /** The older way: both versions whole, and the writers apart. */
-  diff(key: HunksKey): Promise<GitDiff>
-  writers(key: HunksKey): Promise<TurnFileWriters | null>
 }
 
 const ownerSource: HunksSource = {
   hunks: (key) => getMako().liveTurnHunks(key.conversation, key.requestId, key.path),
-  diff: (key) => getMako().liveTurnDiff(key.conversation, key.requestId, key.path),
-  writers: (key) => getMako().liveTurnWriters(key.conversation, key.requestId, key.path),
 }
 
 /** IndexedDB, opened once; a browser that refuses it (a private window) just keeps nothing past the page. */
@@ -160,8 +152,6 @@ export class HunksReader {
   /** Each read's place in the queue: lower first, the files on screen before those read ahead. */
   readonly #priorities = new Map<string, number>()
   #running = 0
-  /** Owners that answered "no such call": asked the older way from then on. */
-  readonly #older = new Set<string>()
 
   constructor(source: HunksSource = ownerSource, device: DeviceStore = new DeviceCache()) {
     this.#source = source
@@ -206,7 +196,7 @@ export class HunksReader {
       if (kept) return kept
       await this.#turn(id)
       try {
-        const value = await this.#fetch(key)
+        const value = await this.#source.hunks(key)
         this.#remember(id, value)
         if (key.settled) void this.#device.put(id, value)
         return value
@@ -243,30 +233,6 @@ export class HunksReader {
     const next = this.#queue.shift()!
     this.#running++
     next.run()
-  }
-
-  async #fetch(key: HunksKey): Promise<TurnFileHunks> {
-    if (!this.#older.has(key.conversation)) {
-      try {
-        return await this.#source.hunks(key)
-      } catch (error) {
-        if (!(error instanceof Error && /no such call|live-turn-hunks/iu.test(error.message))) throw error
-        this.#older.add(key.conversation)
-      }
-    }
-    // A host from before the bounded read: both versions whole, and the writers apart, made into the same stretches.
-    const [diff, writers, { fileDiffOf }] = await Promise.all([
-      this.#source.diff(key),
-      this.#source.writers(key).catch(() => null),
-      import("@/lib/git-file-diff"),
-    ])
-    if (diff.binary) return { kind: "binary", path: key.path, before: diff.before?.bytes ?? null, after: diff.after?.bytes ?? null }
-    if (diff.preview?.kind === "unavailable") return { kind: "unavailable", path: key.path, reason: diff.preview.reason }
-    if (diff.preview?.kind === "patch") {
-      const { getSingularPatch } = await import("@pierre/diffs")
-      return { ...hunksFromParsed(key.path, getSingularPatch(diff.preview.contents), writers?.runs, writers?.body ?? "checkpoints"), limited: diff.preview.limited }
-    }
-    return hunksFromParsed(key.path, fileDiffOf(diff), writers?.runs, writers?.body ?? "journal")
   }
 
   #remember(key: string, value: TurnFileHunks): void {
