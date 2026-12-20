@@ -129,7 +129,7 @@ export type ReportSources = {
 }
 
 /** A Fin's ask on its Apex's row: what the row waits on, and the ask a phone answers in a tap. */
-export type FinAsking = { waiting: Waiting; asking: Omit<ListedAsking, "under"> }
+type FinAsking = { waiting: Waiting; asking: Omit<ListedAsking, "under"> }
 
 /** What the person's row says of a Fin's ask that's theirs (`Agents.personAsk`): the Fin's name before its line. */
 export function finAsking(found: { fin: ThreadId; name: string; line: string; ask: FinAsk; more: number } | undefined): FinAsking | undefined {

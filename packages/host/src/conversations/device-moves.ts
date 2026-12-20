@@ -132,7 +132,7 @@ const ANSWER_LOOK_MS = 200
 /** How many times an operation after the claim is tried before the hand-over says it failed. */
 const OPERATION_TRIES = 4
 
-export type DeviceArrivalsDeps = {
+type DeviceArrivalsDeps = {
   files?: {
     recordsRoot: string
     capacity?: TransferCapacity

@@ -268,7 +268,7 @@ export class CloudThreadIndex {
 }
 
 /** A page of the account's Threads, for the desk: words or a project narrow it, `before` follows the last page. */
-export type ThreadIndexSearch = Omit<ThreadIndexQuery, "account" | "limit">
+type ThreadIndexSearch = Omit<ThreadIndexQuery, "account" | "limit">
 
 type IndexReader = Pick<CloudAccount, "accountId" | "threadIndexPage">
 

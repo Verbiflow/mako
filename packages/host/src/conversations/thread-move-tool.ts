@@ -283,7 +283,7 @@ export function threadToolSchema(tool: ThreadToolDefinition): z.ZodType {
 export const ThreadMoveAnswerSchema = z.lazy(() => z.looseObject({ refused: z.string().optional(), outcome: z.string().optional() }))
 type ThreadMoveAnswer = z.infer<typeof ThreadMoveAnswerSchema>
 
-export interface ThreadToolDoor {
+interface ThreadToolDoor {
   /** Calls the host as a client would, its answer parsed (`ThreadMoveAnswerSchema`). */
   invoke(channel: ThreadToolDefinition["channel"], args: unknown[]): Promise<ThreadMoveAnswer>
   caller(): AgentCaller

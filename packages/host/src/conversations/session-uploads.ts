@@ -27,7 +27,7 @@ export type UploadLinks = { state: "on"; copies: RecordsLink; originals: Records
 type FinLookup = (parent: string, harness: string, nativeId: string) => { threadId: string; sessionId?: string; path: string } | undefined
 
 /** What uploads read of the host: the Sessions the account lists of it, where they go, its power, and the catalog's sync. */
-export type UploadSources = {
+type UploadSources = {
   /** The Sessions the account lists of this host (`SessionPublisher.listed`); undefined until they're known. */
   rows(): readonly ReportedSession[] | undefined
   unlisted?(): readonly ReportedSession[]
