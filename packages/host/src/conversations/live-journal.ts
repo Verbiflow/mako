@@ -889,9 +889,8 @@ export function reviewLaunch(root: string, summary: LiveSummary, session: string
       const original = reviewedBindings(control, summary, records, tab, split, Boolean(forkParent))
       if (!original || (baseSource && (baseSource.path !== original.path || baseSource.nativeId !== original.nativeId ||
         baseSource.harness !== original.provider))) return
-      const base = database.prepare(`SELECT json_extract(value,'$.ref.harness') AS harness,
-        json_extract(value,'$.ref.nativeId') AS native, json_extract(value,'$.ref.path') AS path
-        FROM base WHERE id=1 AND json_type(value)<>'null'`).get()
+      const header = storedBaseHeader(database, true)
+      const base = header?.bytes != null && header.bytes > "null".length ? { harness: header.harness, native: header.nativeId, path: header.path } : undefined
       if (forkParent && !base) return
       if (base && (!baseSource || base.path !== original.path || base.native !== original.nativeId || base.harness !== original.provider)) return
       return createHash("sha256").update(text).update(JSON.stringify(base ?? null)).digest("hex")
@@ -2303,7 +2302,10 @@ function dropRowsAhead(path: string): void {
     const db = new DatabaseSync(path)
     try {
       db.exec("PRAGMA busy_timeout=5000")
-      db.exec("DELETE FROM base_entries WHERE NOT EXISTS (SELECT 1 FROM base WHERE id=1 AND json_extract(value, '$.entryRows') IS NOT NULL)")
+      // The saved header says whether the row names its rows; only a row without one is parsed (`base_header`).
+      db.exec(`DELETE FROM base_entries WHERE NOT EXISTS (SELECT 1 FROM base WHERE id=1 AND coalesce(
+        (SELECT entry_rows IS NOT NULL FROM base_header h WHERE h.id=1 AND h.bytes=octet_length(base.value)),
+        json_extract(value, '$.entryRows') IS NOT NULL))`)
     } finally {
       db.close()
     }
