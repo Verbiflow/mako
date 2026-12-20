@@ -15,7 +15,7 @@ import { fuzzy } from "@/lib/fuzzy"
 import { cn } from "@/lib/utils"
 import { CheckIcon, ChevronDownIcon, SearchIcon } from "lucide-react"
 
-export interface SearchSelectOption {
+interface SearchSelectOption {
   value: string
   label: string
   detail?: string

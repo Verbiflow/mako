@@ -273,7 +273,7 @@ export function useCatalogItems(open: boolean): PaletteItem[] {
 }
 
 /** A Thread from the index, for a query: its name, then the words of it that matched, which it's found by too. */
-export function indexedThreadItem(hit: ThreadIndexHit): PaletteItem {
+function indexedThreadItem(hit: ThreadIndexHit): PaletteItem {
   const title = hit.title ?? "Untitled Thread"
   const where = hit.state === "remote" ? "another device" : hit.folder ? workspaceName(hit.folder) : undefined
   return {

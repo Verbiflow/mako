@@ -6,7 +6,7 @@ import { Registry, useRegistry } from "@/extend/registry"
  * it reachable three ways, and an extension gets the same reach as core.
  */
 
-export type CommandSection = "Session" | "Model" | "View" | "Workspace" | "Agent" | "Extension"
+type CommandSection = "Session" | "Model" | "View" | "Workspace" | "Agent" | "Extension"
 
 export interface DeskCommand {
   id: string

@@ -18,7 +18,7 @@ import { threadAsking } from "@/state/fin-rollup"
 import { usePrefs } from "@/state/prefs"
 
 /** An Apex as the rail's Apexes list it: its Thread, when it was last worked and began, and its row. */
-export interface ApexSlotRow {
+interface ApexSlotRow {
   key: string
   thread: string
   at: string

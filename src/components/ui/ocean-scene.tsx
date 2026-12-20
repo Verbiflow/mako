@@ -17,7 +17,7 @@ const SCROLL_REST_MS = 600
 const LOW_BATTERY = 0.2
 
 /** The engraving's inks: the warm one Mako shows, a silver study, and one in the palette's accent. */
-export type OceanTone = "ink" | "moon" | "tide"
+type OceanTone = "ink" | "moon" | "tide"
 
 interface Battery extends EventTarget {
   charging: boolean

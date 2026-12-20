@@ -25,7 +25,7 @@ function reasonWords(reason: ThreadMachineNotice["reason"]): string {
  * the Thread was interrupted, and the step its save says was under way, which didn't finish. Older clouds say neither,
  * and the words say what they can.
  */
-export function lossWords(notice: ThreadMachineNotice, agent: string) {
+function lossWords(notice: ThreadMachineNotice, agent: string) {
   const unfinished = notice.running ? `${notice.running} didn't finish` : undefined
   if (notice.savedAt === undefined)
     return {

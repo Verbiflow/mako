@@ -408,7 +408,7 @@ const FINS_NAMED = 6
  * the whole by model. From what the host holding them has in memory: a Fin it holds no spend of is counted as not yet
  * counted, never read in for this.
  */
-export function WithFins({ conversationId, spend: given }: { conversationId: string; spend?: ThreadSpend }) {
+function WithFins({ conversationId, spend: given }: { conversationId: string; spend?: ThreadSpend }) {
   const read = useThreadSpend(conversationId, !given)
   const spend = given ?? read
   return spend ? <FinsSpend spend={spend} /> : null

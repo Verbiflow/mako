@@ -148,7 +148,7 @@ export function Chip({
   )
 }
 
-export type ConnectionState = "connected" | "connecting" | "offline"
+type ConnectionState = "connected" | "connecting" | "offline"
 
 const CONNECTION_TONES = { connected: "positive", connecting: "neutral", offline: "caution" } as const
 
@@ -383,7 +383,7 @@ export function ListCardRow({ className, children, ...props }: ComponentProps<"d
 /* Structure                                                           */
 /* ------------------------------------------------------------------ */
 
-export interface BlankHint {
+interface BlankHint {
   label: string
   keys?: string[]
   onSelect: () => void
