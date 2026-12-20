@@ -50,9 +50,11 @@ for (const file of kept)
  * policy, and the banner helper's answer read by main and the host from one contract; the permission card loads with
  * import() at the first ask for the grants. 916,000 and 125 files: `agent-drive` and the `drive` frame, the glow and
  * Stop around a window an agent drives and the person's pause, whose params and frames main parses, with the drive's
- * small contract (`native-drive.ts`) beside the preview's; its overlay loads with import() at the first drive.
+ * small contract (`native-drive.ts`) beside the preview's; its overlay loads with import() at the first drive. 126
+ * files: `base/crash.ts` reads a report with `base/json-values.ts` (1.5 KB) rather than its own copy of the same four
+ * helpers, so the bytes fell as the count rose by one.
  */
-const BUDGET = { files: 125, bytes: 916_000 }
+const BUDGET = { files: 126, bytes: 916_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)
