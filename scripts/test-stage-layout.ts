@@ -135,7 +135,9 @@ const stateFeedback = new Map<string, { animation: string; reduced: RegExp | "gl
   ['[data-push-state="pushing"] > svg', { animation: "git-upload", reduced: /\[data-push-state="pushing"\] > svg[^{]*\{\s*animation:\s*none;/ }],
   [".skeleton::after", { animation: "mako-skeleton-glint", reduced: "global" }],
   // A loading label sweeps, and a spinner turns, only while it is on screen (`observeVisibleAnimation`) and motion is allowed.
-  [".shimmer-text", { animation: "shimmer-sweep", reduced: "global" }],
+  // The sweep is its crest's window and the copy of its words in it, each a transform.
+  [".shimmer-text .shimmer-crest", { animation: "shimmer-crest", reduced: "global" }],
+  [".shimmer-text .shimmer-crest-words", { animation: "shimmer-crest-words", reduced: "global" }],
   [".spinner", { animation: "spinner-turn", reduced: "global" }],
   [".control-preview-rim > span", { animation: "control-preview-sweep", reduced: /\.control-preview-rim\s*\{\s*display:\s*none;/ }],
   ['.cloud-wire[data-state="waiting"]::before', { animation: "cloud-wire-flow", reduced: /\.cloud-wire::before\s*\{\s*animation:\s*none\s*!important;/ }],
