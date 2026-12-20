@@ -40,6 +40,7 @@ import { homedir } from "node:os"
 import { acpPromptBlocks } from "./acp-prompt.js"
 import { acpReadable, acpWritable, inWireOrder, screenSessionUpdates } from "./acp-stream.js"
 import type {
+  ClientSideConnection,
   LoadSessionRequest,
   LoadSessionResponse,
   McpServer,
@@ -79,7 +80,7 @@ import type { JsonObject } from "../contracts/json.js"
 import { environmentForExecutable } from "../base/executable.js"
 import { acpMcpServers } from "../tools/index.js"
 import type { McpTransport } from "../contracts/mcp-skills-integrations.js"
-import type { LivePermissionRequest, LivePermissionResponse, PromptAttachment, LiveSessionState } from "../contracts/providers-acp.js"
+import type { LivePermissionRequest, LivePermissionResponse, PromptAttachment, LiveSessionMode, LiveSessionState } from "../contracts/providers-acp.js"
 import { childInput } from "@mako/sessions/child-input"
 import type { AcpEngineDependencies, AcpLive as Live } from "./acp-live.js"
 import { acpClient } from "./acp-client.js"
@@ -91,6 +92,12 @@ interface OpenedAcpSession {
   configOptions: SessionConfigOption[]
   /** The reply itself, for what a source reads from it beyond ACP's fields (`modelWindow`). */
   reply: JsonObject
+}
+
+/** The modes a session that just opened offers, and the one it shows as current. */
+interface OpeningMode {
+  modes: LiveSessionMode[]
+  currentMode: string | null
 }
 
 interface LegacySessionModelRequest {
@@ -253,8 +260,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     const delivery = dependencies.toolDelivery?.get(options.conversationId) ?? new ToolDelivery(options.conversationTools)
     const { ClientSideConnection, ndJsonStream, PROTOCOL_VERSION, RequestError } =
       await trace.step("sdk-load", () => heavy.acpSdk.load(`${harness} session`))
-    const policy = source.access
-    const launchAccess = acpLaunchAccess(policy, [options.modeId, options.launchModeId])
+    const launchAccess = acpLaunchAccess(source.access, [options.modeId, options.launchModeId])
     const { env, account } = options.accountLaunch
     const workingDir = cwd || homedir()
     const launchOptions: AcpLaunchOptions = {
@@ -565,35 +571,14 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       live.configOptions = session.configOptions
       live.state.settings = acpObservedSettings(live.configOptions, session.model)
       const applied = await trace.step("settings", () => applyTuning(live, options.tuning, true))
-      // Providers that moved their mode vocabulary to a config option send no
-      // session.modes; the option is the same fact in another field.
-      const sessionModes = session.modes ?? acpNativeModes(live.configOptions)
-      const modes = acpSessionModes(policy, sessionModes)
-      const requestedModeId =
-        options.modeId && modes.some((mode) => mode.id === options.modeId)
-          ? options.modeId
-          : acpDefaultMode(policy)
-      if (requestedModeId) {
-        // Grok 1.0.46 lists no modes on load; the mode it restored arrives only in the replay.
-        const restored = sessionModes?.currentModeId ?? live.nativeMode ?? null
-        const change = acpModeChange(policy, modes, requestedModeId, launchAccess, harness, restored)
-        if (change.kind === "native" && change.nativeModeId !== restored) {
-          await trace.step("settings", () => watch.step("session/set_mode", providerCall(connection.setSessionMode({ sessionId: session.sessionId, modeId: change.nativeModeId }))))
-          if (sessionModes) sessionModes.currentModeId = change.nativeModeId
-          live.nativeMode = change.nativeModeId
-          live.configOptions = live.configOptions.map(option =>
-            option.type === "select" && (option.category === "mode" || option.id === "mode")
-              ? { ...option, currentValue: change.nativeModeId } : option)
-        }
-      }
-      const selection = acpInitialSelection(policy, modes, sessionModes, requestedModeId)
+      const { modes, currentMode } = await openingMode(live, connection, session, options.modeId, { trace, watch })
       update(live, {
         nativeId: session.sessionId,
         nativePath: located(),
         status: "ready",
         connection: "connected",
         modes,
-        currentMode: selection.currentMode,
+        currentMode,
         launchMode: launchAccess ? accessModeId(launchAccess) : undefined,
         configOptions: normalizeAcpOptions(live.configOptions),
         settings: { ...applied.settings, options: { ...applied.settings.options, ...acpObservedSettings(live.configOptions).options } },
@@ -607,7 +592,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
         nativeId: session.sessionId,
         steps: watch.summary(),
         model: applied.settings.model,
-        mode: selection.currentMode,
+        mode: currentMode,
       })
       return live.state
     } catch (error) {
@@ -635,6 +620,39 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       await liveClose(id).catch(() => undefined)
       throw new ProviderFailureError(surfaced, error instanceof HostFailureError || surfaced === message ? failureEvidenceOf({ error }) : providerTextEvidence(surfaced), { cause: error })
     }
+  }
+
+  /**
+   * Puts a session that just opened in the mode its start asked for, or the policy's default, and says which modes it
+   * offers and which one it shows as current.
+   */
+  async function openingMode(live: Live, connection: ClientSideConnection, session: OpenedAcpSession, requested: string | undefined, launch: {
+    trace: AdmittedStartOptions["trace"]
+    watch: ProviderStartupWatch
+  }): Promise<OpeningMode> {
+    const policy = source.access
+    // Providers that moved their mode vocabulary to a config option send no
+    // session.modes; the option is the same fact in another field.
+    const sessionModes = session.modes ?? acpNativeModes(live.configOptions)
+    const modes = acpSessionModes(policy, sessionModes)
+    const requestedModeId =
+      requested && modes.some((mode) => mode.id === requested)
+        ? requested
+        : acpDefaultMode(policy)
+    if (requestedModeId) {
+      // Grok 1.0.46 lists no modes on load; the mode it restored arrives only in the replay.
+      const restored = sessionModes?.currentModeId ?? live.nativeMode ?? null
+      const change = acpModeChange(policy, modes, requestedModeId, live.launchAccess, harness, restored)
+      if (change.kind === "native" && change.nativeModeId !== restored) {
+        await launch.trace.step("settings", () => launch.watch.step("session/set_mode", providerCall(connection.setSessionMode({ sessionId: session.sessionId, modeId: change.nativeModeId }))))
+        if (sessionModes) sessionModes.currentModeId = change.nativeModeId
+        live.nativeMode = change.nativeModeId
+        live.configOptions = live.configOptions.map(option =>
+          option.type === "select" && (option.category === "mode" || option.id === "mode")
+            ? { ...option, currentValue: change.nativeModeId } : option)
+      }
+    }
+    return { modes, currentMode: acpInitialSelection(policy, modes, sessionModes, requestedModeId).currentMode }
   }
 
   async function applyTuning(live: Live, tuning?: AcpTuning, initial = false) {
