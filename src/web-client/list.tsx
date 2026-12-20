@@ -38,6 +38,7 @@ import { ApexGlance } from "./apex-glance"
 import { NewApexSheet } from "./new-apex"
 import { useDelayedStatus } from "./delayed-status"
 import { InstallCard } from "./install-card"
+import { holdKeyboard } from "./keyboard"
 import { usePullToRefresh } from "./pull"
 import { PullIndicator } from "./pull-indicator"
 import { archiveWithUndo, useArchiving } from "./archive-thread"
@@ -172,7 +173,13 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
   const working = wide ? NO_THREADS : threads.filter((thread) => thread.standing === "working")
   const listed = threads.length > 0 || archived.length > 0
   const inboxCount = listed ? webInboxCount(threads, fins, placed, planAsks, dismissed, askClock) : 0
-  const openSearch = listed ? () => setSearchAsked((asked) => asked + 1) : undefined
+  // The keyboard comes up with the tap, as a phone's search does, before the palette's code has loaded (`holdKeyboard`).
+  const openSearch = listed
+    ? () => {
+        holdKeyboard()
+        setSearchAsked((asked) => asked + 1)
+      }
+    : undefined
   const [showArchived, setShowArchived] = useState(false)
   const [newApex, setNewApex] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
