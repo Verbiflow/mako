@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { join, resolve } from "node:path"
-import { promisify } from "node:util"
+import { parseArgs, promisify } from "node:util"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
@@ -10,9 +10,12 @@ import { testScratch } from "./lib/test-scratch.mjs"
  * `scheduler.postTask`; called bare, they threw on the first frame and the desk drew "Something in the interface
  * broke" instead of a Thread (`src/lib/idle.ts`). macOS only: elsewhere there's no WKWebView, and it says so and passes.
  *
- *   node scripts/test-desk-webkit.mjs
+ * `--shot <file>` also writes a PNG of what WebKit drew.
+ *
+ *   node scripts/test-desk-webkit.mjs [--shot <file>]
  */
 const run = promisify(execFile)
+const { values } = parseArgs({ options: { shot: { type: "string" } } })
 if (process.platform !== "darwin") {
   console.log("test-desk-webkit: skipped, WKWebView is macOS only")
   process.exit(0)
@@ -33,7 +36,7 @@ await build(config)
 const server = await preview(config)
 try {
   const url = new URL("scripts/desk-performance.html?mock&plugins=working", server.resolvedUrls.local[0]).href
-  const { stdout } = await run(shell, [url, "60"], { timeout: 90_000 })
+  const { stdout } = await run(shell, [url, "60", ...(values.shot ? [resolve(values.shot)] : [])], { timeout: 90_000 })
   const state = JSON.parse(stdout.trim().split("\n").at(-1))
   console.log(`WebKit: requestIdleCallback ${state.idleCallback}, scheduler.postTask ${state.postTask}`)
   assert.equal(state.broke, false, `the desk drew its error screen in WebKit: ${state.errors.join("; ")}`)
