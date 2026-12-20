@@ -668,8 +668,9 @@ export function installMockBridge() {
     boot.live.push(summary)
   }
   // `?remote=same`: build-box lists a Thread in its own folder of this desk's `/Users/you/mako` project, which it keeps
-  // under another name, so a new Thread there starts in that folder (`identityOwners`).
-  if (new URLSearchParams(window.location.search).get("remote") === "same") {
+  // under another name, so a new Thread there starts in that folder (`identityOwners`). Tests under Node load the
+  // mock with no location, as the other scenes read it.
+  if (new URLSearchParams(globalThis.location?.search).get("remote") === "same") {
     const snapshot = cloudThreadSnapshot()
     const summary = cloudThreadSummary()
     if (summary.threadId && summary.sessionId) {
