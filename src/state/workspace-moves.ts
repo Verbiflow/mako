@@ -113,7 +113,7 @@ export function splitLine(split: MoveShares["split"]): string | undefined {
 }
 
 /** What a finished move did, for its toast: what came, and what stayed. */
-export function movedDescription(outcome: MoveOutcome): string {
+function movedDescription(outcome: MoveOutcome): string {
   const timing = outcome.likely?.files ? `, ${outcome.likely.files === outcome.came.files ? (outcome.came.files === 1 ? "on a best guess" : "all on a best guess") : `${outcome.likely.files} on a best guess`}` : ""
   const came = outcome.came.files ? `Its changes in ${files(outcome.came.files)} came along${timing}.` : "None of the project folder's changes were its own, so none came."
   const stayed = stayingLine(outcome.stayed)
@@ -138,7 +138,7 @@ export const moveReviewsStore = createStore<{ reviews: Record<string, MoveReview
 export const useMoveReviews = createHook(moveReviewsStore)
 
 /** Whether a move left anything to adjust: files taken on timing alone, or files that stayed and might be the Thread's. */
-export function needsReview(outcome: MoveOutcome): boolean {
+function needsReview(outcome: MoveOutcome): boolean {
   return Boolean(outcome.likely?.files) || unsure(outcome.stayed) > 0
 }
 

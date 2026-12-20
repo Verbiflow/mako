@@ -46,7 +46,7 @@ const SessionDraftSchema = z.object({
   access: z.object({ harness: z.string(), mode: z.string() }).optional(),
 })
 
-export interface ThreadGroupsState {
+interface ThreadGroupsState {
   /** Threads with two or more Sessions, by Thread ID. */
   groups: Readonly<Record<string, ThreadGroup>>
   /** The Thread of every Session in `groups`. */

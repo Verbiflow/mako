@@ -67,7 +67,7 @@ export type FileTreeRow =
   /** A folder listed to its limit: the rest are a click away. */
   | { kind: "more"; key: string; path: string; depth: number; count: number }
 
-export interface FileTreeState {
+interface FileTreeState {
   /** The index the held listings came from (`FileFolders.epoch`): its versions mean nothing to another. */
   epoch?: string
   version: number

@@ -30,7 +30,7 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
  * (`automations-changed`) and a run as it moves (`automation-run`), so the view, the rail's count and a Thread's line
  * all read from here.
  */
-export interface AutomationsState {
+interface AutomationsState {
   loaded: boolean
   /** Why the host couldn't read them, while it can't. */
   failed?: string
@@ -52,7 +52,7 @@ export interface AutomationsState {
  * What turning on, Run now or a save would approve, against what the person approved before (absent: never approved),
  * shown before it's approved: nothing runs a definition they haven't seen.
  */
-export interface AutomationReview {
+interface AutomationReview {
   project: string
   id: string
   name: string

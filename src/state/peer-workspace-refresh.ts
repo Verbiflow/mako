@@ -6,7 +6,7 @@
  */
 export const PEER_REFRESH_MS = 8_000
 
-export interface PeerRefreshPorts {
+interface PeerRefreshPorts {
   /** Reads the owner's status again; refused, failed for good or already under way, it changes nothing. */
   read: () => void
   /** Calls `listener` when a read ended: the status or its failure changed. Returns how to stop. */

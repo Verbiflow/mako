@@ -121,7 +121,7 @@ export type ForkAnswer =
 /** What a conversation starts with in place of a first message. */
 export type StartFirst = { goal: StartGoal } | { review: ReviewTarget }
 /** Where a new conversation starts in a Thread (a `+` tab's Session), and the mode it starts under when one was carried. */
-export interface StartPlacement {
+interface StartPlacement {
   thread: string
   session: string
   modeId?: string

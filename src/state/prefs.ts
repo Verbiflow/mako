@@ -20,7 +20,7 @@ import { paintAppearance, themePainted, withoutTransitions } from "@/state/appea
 export type Theme = "dark" | "light" | "system"
 
 /** What the left rail is showing: your conversations, or the project. */
-export type RailMode = "threads" | "agents" | "files"
+type RailMode = "threads" | "agents" | "files"
 
 export { RAIL_DENSITIES, RAIL_GROUPINGS, type RailDensity, type RailGrouping, type RailScope, type RailSortBy }
 

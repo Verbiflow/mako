@@ -12,7 +12,7 @@ import { getMako, hasBridge } from "@/lib/bridge"
  * file may not exist yet, so its "not yet" is asked again as the call
  * moves on (its check changes when it ends) or after a few seconds.
  */
-export type MediaAnswer = MediaConfirmation | undefined
+type MediaAnswer = MediaConfirmation | undefined
 
 const PENDING_MS = 3_000
 const MAX_KEPT = 20_000

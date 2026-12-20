@@ -7,7 +7,7 @@ import { createStore } from "@/state/store"
  * them with no window open (`LiveRestarts`): whether Mako continues the turns
  * its own quit, restart or update cut short. Null until read.
  */
-export const conversationSettingsStore = createStore<{ settings: ConversationSettings | null }>({ settings: null })
+const conversationSettingsStore = createStore<{ settings: ConversationSettings | null }>({ settings: null })
 
 export const conversationSettings = {
   async load(): Promise<void> {

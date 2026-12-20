@@ -75,7 +75,7 @@ function kept(agents: NativeAgent[]): readonly NativeAgent[] {
 }
 
 /** One section's Fins of a roster, divided once per roster however many sections and rows ask. */
-export function overviewFins(children: readonly NativeAgent[], section: OverviewSection): readonly NativeAgent[] {
+function overviewFins(children: readonly NativeAgent[], section: OverviewSection): readonly NativeAgent[] {
   let held = sectionsOf.get(children)
   if (!held) {
     held = divided(children)
@@ -223,7 +223,7 @@ interface FoldKeys {
   readonly [key: string]: true
 }
 
-export const overviewFoldsStore = createStore<OverviewFolds>({ folded: {}, opened: {} })
+const overviewFoldsStore = createStore<OverviewFolds>({ folded: {}, opened: {} })
 export const useOverviewFolds = createHook(overviewFoldsStore)
 
 export function foldKey(thread: string | undefined, section: string): string {

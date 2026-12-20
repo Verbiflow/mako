@@ -15,7 +15,7 @@ import { getMako, hasBridge } from "@/lib/bridge"
  * flickers; a finished answer asked as of its time shows what it showed
  * while streaming until then.
  */
-export type FileAnswer = FileResolution | null | undefined
+type FileAnswer = FileResolution | null | undefined
 
 type Source = FileReferenceSource & TranscriptFileSource
 

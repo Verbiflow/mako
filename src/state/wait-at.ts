@@ -6,7 +6,7 @@ import { createHook, createStore } from "@/state/store"
  * row that asked, mounted once beside the confirmation (`WaitAtHost`). `earliest` is the limit's reset when it named one: a wait never ends before
  * it, so the picker starts there and refuses anything sooner.
  */
-export interface WaitAtRequest {
+interface WaitAtRequest {
   /** What waits, as the line says it: "personal is out until 5:00 PM". */
   title: string
   earliest?: number
@@ -21,7 +21,7 @@ interface WaitAtState {
   request: WaitAtRequest | null
 }
 
-export const waitAtStore = createStore<WaitAtState>({ request: null })
+const waitAtStore = createStore<WaitAtState>({ request: null })
 export const useWaitAt = createHook(waitAtStore)
 
 /** Asks for a time; null when the person closed the popover. A second ask answers the first with null. */

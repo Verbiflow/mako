@@ -27,7 +27,7 @@ interface Look {
 let chosen: Look = { theme: undefined, background: appearanceBackground(undefined), sidebar: sidebarInEffect(undefined) }
 let previewing: Partial<Look> | undefined
 /** The background on the page, and whether the chrome is glass, so its still counterpart lies behind the whole window. */
-export const backgroundStore = createStore<{ background: BackgroundId; glass: boolean }>({ background: chosen.background, glass: false })
+const backgroundStore = createStore<{ background: BackgroundId; glass: boolean }>({ background: chosen.background, glass: false })
 
 /**
  * Whether glass holds for `theme` (Mako's own for none): the palette's text reads on the chrome at the background's

@@ -24,7 +24,7 @@ function waitedOn(agent: NativeAgent): boolean {
 }
 
 /** `work` as what is waited on: its Fins first, as the roster orders them, then what the provider holds. */
-export function waitingOfWork(work: BackgroundWork | null): Waiting {
+function waitingOfWork(work: BackgroundWork | null): Waiting {
   if (!work) return NOTHING
   const fins = work.named.filter((agent) => agent.child && waitedOn(agent))
   const rest = work.named.filter((agent) => !agent.child)
@@ -90,7 +90,7 @@ export function queuedSince(conversation: Pick<LiveAcpConversation, "requests"> 
 }
 
 /** The line's words in parts: whom it names (at most three; past that the first two) and what it says of the rest. */
-export interface WaitingWords {
+interface WaitingWords {
   named: readonly NativeAgent[]
   /** "4 other Fins", "2 others", or with nobody named "3 background tasks". */
   rest?: string

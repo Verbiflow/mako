@@ -7,7 +7,7 @@ export interface TranscriptPreviewIdentity {
   index: number
 }
 
-export type TranscriptBlockBookmark =
+type TranscriptBlockBookmark =
   | { kind?: "text"; index: number; text: string; offset: number }
   | ({ kind: "preview"; offset: number } & TranscriptPreviewIdentity)
 

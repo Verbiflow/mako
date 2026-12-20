@@ -3,7 +3,7 @@ import { onWindowShown, windowShown } from "@/lib/window-shown"
 import { drawUndrawn } from "@/state/live-recovery"
 
 /** What following needs of the bridge; a bridge from before `windowShown` (the web's, an older preload) has none. */
-export type WindowShownBridge = Partial<Pick<MakoBridge, "windowShown">>
+type WindowShownBridge = Partial<Pick<MakoBridge, "windowShown">>
 
 /** The follower: `renewed` when the window's stream was opened anew, `stop` when the window is done with it. */
 export interface WindowShownFollower {

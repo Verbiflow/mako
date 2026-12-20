@@ -10,7 +10,7 @@ import { usePrefs } from "@/state/prefs"
  * Apex, `q` queued, `i` idle, `f` failed, `d` done. A string, so a row's selector compares it by value and repaints only when a
  * pip changes.
  */
-export type Pips = string
+type Pips = string
 
 const byChildren = new WeakMap<readonly NativeAgent[], Pips>()
 
@@ -63,7 +63,7 @@ export interface ApexAsk {
   more: number
 }
 
-export function useApexAsk(thread: string | undefined): ApexAsk | undefined {
+function useApexAsk(thread: string | undefined): ApexAsk | undefined {
   return apexAskOf(useNeedsYouFins(thread))
 }
 

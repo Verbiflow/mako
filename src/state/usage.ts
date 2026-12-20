@@ -10,7 +10,7 @@ import { getMako, hasBridge } from "@/lib/bridge"
 import type { UsageSummary } from "@/lib/types"
 
 /** A host from before usage was read by window answers in the old shape; the page says so instead of drawing nothing. */
-export class UsageFromOlderHostError extends Error {
+class UsageFromOlderHostError extends Error {
   constructor() {
     super("This host reads usage the way an earlier Mako did. Restart Mako to see it by day and by harness.")
     this.name = "UsageFromOlderHostError"

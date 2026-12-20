@@ -124,7 +124,7 @@ const DAY_MS = 86_400_000
 const dayFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" })
 
 /** A day as a row says it: "Mar 3, 2027". */
-export const dayWords = (at: string) => dayFormat.format(new Date(at))
+const dayWords = (at: string) => dayFormat.format(new Date(at))
 
 /** How long ago, in words: "just now", "4 minutes ago", "yesterday", "12 days ago", then the day. */
 export function agoWords(at: string, now = Date.now()): string {
@@ -203,7 +203,7 @@ export const madeKey = {
   id: () => madeStore.get().made?.key.id,
 }
 
-export type ApiKeysPhase =
+type ApiKeysPhase =
   | { kind: "loading" }
   | { kind: "ready"; keys: ApiKey[] }
   | { kind: "failed"; message: string; keys?: ApiKey[] }

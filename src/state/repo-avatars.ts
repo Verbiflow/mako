@@ -56,7 +56,7 @@ async function resolve(folder: string): Promise<void> {
 }
 
 /** Asks for `folder`'s pictures once in this window. A window that routes holds no project of its own to ask about. */
-export function askRepoAvatar(folder: string): void {
+function askRepoAvatar(folder: string): void {
   if (asked.has(folder) || !hasBridge() || windowRoutesStore.get().routes) return
   asked.add(folder)
   void resolve(folder)

@@ -64,7 +64,7 @@ export function steppedTurn<T>(turns: readonly T[], at: number, by: 1 | -1): T |
 }
 
 /** "Turn 3 of 7", and whether Earlier and Later have a turn to go to. */
-export interface TurnStepping {
+interface TurnStepping {
   words: string
   earlier: boolean
   later: boolean

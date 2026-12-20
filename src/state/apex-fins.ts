@@ -26,7 +26,7 @@ const NO_CHILDREN: readonly NativeAgent[] = []
 export { threadAsking, threadChildren, threadRollup }
 
 /** A Fin on its parent's host can open through that parent even when only the roster is listed here. */
-export type FinOpening = { kind: "conversation"; key: string } | { kind: "remote"; parent: string } | { kind: "saved"; ref: ThreadRef } | { kind: "native"; ref: ThreadRef }
+type FinOpening = { kind: "conversation"; key: string } | { kind: "remote"; parent: string } | { kind: "saved"; ref: ThreadRef } | { kind: "native"; ref: ThreadRef }
 
 export function finOpening(state: AcpState, child: NativeAgent): FinOpening | undefined {
   const target = child.child
@@ -71,7 +71,7 @@ export function useThreadAsks(thread: string | undefined): readonly PersonAsk[] 
 const stoppableOf = new WeakMap<readonly NativeAgent[], readonly NativeAgent[]>()
 
 /** The Fins an Apex's Stop all stops: any a stop can reach, queued and asking included, so none starts after its Apex stops. */
-export function stoppableChildren(children: readonly NativeAgent[]): readonly NativeAgent[] {
+function stoppableChildren(children: readonly NativeAgent[]): readonly NativeAgent[] {
   let held = stoppableOf.get(children)
   if (!held) {
     held = children.some((child) => child.stoppable) ? children.filter((child) => child.stoppable) : NO_CHILDREN
@@ -81,7 +81,7 @@ export function stoppableChildren(children: readonly NativeAgent[]): readonly Na
 }
 
 /** How many of an Apex's Fins work, and how many its Stop all reaches: what the Apex's Stop asks about. */
-export interface StopCounts {
+interface StopCounts {
   working: number
   reached: number
 }

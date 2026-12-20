@@ -12,7 +12,7 @@ import type { PullRequestSearchRequest } from "@mako/host/contracts/pull-request
  * in, narrowed, while the next answer comes.
  */
 
-export type PullRequestSearchStatus = GitHubSearchStatus
+type PullRequestSearchStatus = GitHubSearchStatus
 
 export interface PullRequestSearchView {
   status: PullRequestSearchStatus
@@ -26,9 +26,9 @@ export interface PullRequestSearchView {
 
 export const PULL_SEARCH_DEBOUNCE_MS = GITHUB_SEARCH_DEBOUNCE_MS
 
-export const IDLE_PULL_SEARCH: PullRequestSearchView = { status: "idle", pulls: [] }
+const IDLE_PULL_SEARCH: PullRequestSearchView = { status: "idle", pulls: [] }
 
-export interface PullSearchWatch {
+interface PullSearchWatch {
   /** The workspace's Git root; none means there is no repository to ask about. */
   root: string | undefined
   /** What follows `#`; null when no menu is asking. */

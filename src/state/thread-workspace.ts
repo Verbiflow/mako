@@ -20,7 +20,7 @@ import { movedToast, stayingLine, workspaceMoveFor } from "@/state/workspace-mov
  * an answer to go on from, and while one is being written (`running`) its
  * move can only be queued.
  */
-export type MoveReadiness = "ready" | "running" | "unanswered" | "loading" | "unsupported"
+type MoveReadiness = "ready" | "running" | "unanswered" | "loading" | "unsupported"
 
 type Source =
   | { kind: "live"; live: NonNullable<ReturnType<typeof activeLiveAcp>> }
@@ -72,7 +72,7 @@ function along(hold: WorkspaceMoveHold | undefined): { named: string; many: bool
 }
 
 /** The composer's offer to move the Thread on screen onto its own branch: what it says, and whether it can be chosen now. */
-export interface MoveOffer {
+interface MoveOffer {
   detail: string
   disabled: boolean
 }

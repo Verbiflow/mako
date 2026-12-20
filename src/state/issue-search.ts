@@ -11,12 +11,12 @@ import { matchIssues, type IssueListing } from "@mako/host/contracts/issue-searc
  * issue search that can't answer just lists none.
  */
 
-export type IssueSearchView = GitHubSearchView<IssueListing>
+type IssueSearchView = GitHubSearchView<IssueListing>
 
-export const IDLE_ISSUE_SEARCH: IssueSearchView = { status: "idle", rows: [] }
+const IDLE_ISSUE_SEARCH: IssueSearchView = { status: "idle", rows: [] }
 
 /** Search once for `query`, as `watchPullRequestSearch` does; React-free, `useIssueSearch` is its hook. */
-export function watchIssueSearch({ root, query, previous }: { root: string | undefined; query: string | null; previous?: IssueSearchView }, listener: (view: IssueSearchView) => void): () => void {
+function watchIssueSearch({ root, query, previous }: { root: string | undefined; query: string | null; previous?: IssueSearchView }, listener: (view: IssueSearchView) => void): () => void {
   return watchGitHubSearch<IssueListing>({
     root,
     query,

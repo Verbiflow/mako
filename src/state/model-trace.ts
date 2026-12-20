@@ -10,7 +10,7 @@ export interface TraceSource {
 }
 
 /** The turn its prompt opened, by every id the window holds for it, its time and its first words. */
-export function traceTurn(prompt: ChatMessage): ModelTraceTurn {
+function traceTurn(prompt: ChatMessage): ModelTraceTurn {
   const ids = [prompt.requestId, prompt.id, ...prompt.origin?.entries.map((entry) => entry.id) ?? [], prompt.anchor?.id]
     .filter((id): id is string => Boolean(id))
   const words = prompt.blocks.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n").slice(0, 400)

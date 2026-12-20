@@ -25,7 +25,7 @@ export const desktopGitHubTokens: GitHubTokens = {
   openUrl: (url) => void getMako().openUrl(url),
 }
 
-export type GitHubTokenPhase =
+type GitHubTokenPhase =
   | { kind: "loading" }
   | { kind: "ready"; listing: GitHubTokenListing | null }
   | { kind: "failed"; message: string }
@@ -86,7 +86,7 @@ export function useGitHubToken(tokens: GitHubTokens) {
 const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" })
 
 /** When a token lapses, as Settings says it, and whether it has. */
-export type ExpiryWords = { text: string; lapsed: boolean }
+type ExpiryWords = { text: string; lapsed: boolean }
 
 /** When the token lapses, in words: "Expires Nov 29, 2026", "Expired Oct 1, 2026", or that it doesn't. */
 export function expiryWords(expiresAt: string | null, now = Date.now()): ExpiryWords {

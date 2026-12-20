@@ -33,7 +33,7 @@ export type {
 } from "@mako/host/contracts/thread-app"
 
 /** Starts, restarts and full checks run the folder's picked target (`targetOf`), for a recipe with targets. */
-export interface ThreadAppDriver {
+interface ThreadAppDriver {
   start(cwd: string): void
   stop(cwd: string): void
   restart(cwd: string): void
@@ -64,7 +64,7 @@ export interface ThreadAppDriver {
 }
 
 /** A folder's last look outside its checkout, kept while another look is under way. */
-export interface AppProbeState {
+interface AppProbeState {
   looking: boolean
   view?: AppProbeView
   error?: string

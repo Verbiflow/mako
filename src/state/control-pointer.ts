@@ -6,7 +6,7 @@ import type { PointerSample } from "@mako/control-runtime/pointer"
  * React store: the pointer moves at the display's rate, so its drawing reads this directly in an animation frame and
  * only hears that something new came.
  */
-export interface PointerTrail {
+interface PointerTrail {
   readonly sourceId?: string
   readonly samples: readonly PointerSample[]
   /** The page's size in the samples' units. */

@@ -28,12 +28,12 @@ export interface GitHubSearchView<Row> {
 export const GITHUB_SEARCH_DEBOUNCE_MS = 150
 
 /** A folder outside Git has no GitHub remote either, and is fixed the same way. */
-export const NO_REMOTE = "Add a GitHub remote to mention pull requests"
+const NO_REMOTE = "Add a GitHub remote to mention pull requests"
 
 /** The host's answer: the rows and their repository, or why there are none in a sentence. */
-export type GitHubSearchAnswer<Row> = { rows: Row[]; repository: string } | { reason: string }
+type GitHubSearchAnswer<Row> = { rows: Row[]; repository: string } | { reason: string }
 
-export interface GitHubSearchWatch<Row> {
+interface GitHubSearchWatch<Row> {
   /** The workspace's Git root; none means there is no repository to ask about. */
   root: string | undefined
   /** What follows `#`; null when no menu is asking. */

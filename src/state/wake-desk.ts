@@ -15,7 +15,7 @@ let held: { list: unknown; devices: WakeDevice[] } | undefined
  * there by its link as the account holds it; a wake asked of this Mac's own host, which sends the packet itself when
  * it's on the sleeper's network, or asks the device that is, then waits for it to answer (`mako:wake-device`).
  */
-export const deskWakeDriver: WakeDriver = {
+const deskWakeDriver: WakeDriver = {
   subscribe: (listener) => cloudAccountStore.subscribe(listener),
   need: () => {
     if (!hasBridge() || Date.now() - readAt < DEVICES_FRESH_MS) return
