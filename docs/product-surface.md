@@ -794,7 +794,7 @@ A merged pull request of a Thread's worktree marks it Done once per pull request
 issues all closing do once per closing (`issueRead`), and a Done
 Thread folds into its project's "N done" after three days. Work that starts in a Done Thread ends its Done
 (`doneEndsAtWork`): its status clears, not back to the one before, so it reads as at work on every surface. It's heard
-at each turn's start and each steer here (`core.ts`'s `turnStarted` and `steered`), and for a Thread running on the
+at each turn's start and each steer here (`core-conversations.ts`'s `turnStarted` and `steered`), and for a Thread running on the
 cloud or another device, from its batches as they reach this Mac (`CloudConversations`' `workStarted`: once a turn,
 and at each message or steer of the person's, `promptedAt`). Any turn or steer does it (the person's, an automation's
 or the API's, an agent's, one its harness started by itself) but Mako's own note of what happened (`isMakoNote`: a pull request's outcome, a wait that
