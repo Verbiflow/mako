@@ -11,9 +11,9 @@ import { AcpCompaction, STORE_COMPACTED } from "./acp-compaction.js"
 import { durationText, MODEL_STALL_PROMPT, MODEL_STALLED, modelRequestFailedEvent, modelStalledEvent, retriesEvent, TURN_RESUME_PROMPT, type TranscriptEvent } from "@mako/sessions/events"
 import { turnVerdict } from "./acp-turn-verdict.js"
 import { openAuthenticatedSession } from "./acp-authentication.js"
-import { acpDefaultMode, acpInitialSelection, acpModeChange, acpNativeModes, acpReportedMode, acpSessionModes } from "./acp-access.js"
+import { acpDefaultMode, acpInitialSelection, acpLaunchAccess, acpModeChange, acpNativeModes, acpReportedMode, acpSessionModes } from "./acp-access.js"
 import { acpClientCapabilities, inertPromptCommands, type AcpLaunchOptions } from "./acp-source.js"
-import { accessModeId, accessTierOfModeId, carriedPlanReturn } from "../contracts/access.js"
+import { accessModeId, carriedPlanReturn } from "../contracts/access.js"
 import { heavy } from "../base/heavy-packages.js"
 /**
  * Interactive foreign agents, over ACP.
@@ -97,8 +97,6 @@ interface LegacySessionModelRequest {
   sessionId: string
   modelId: string
 }
-
-
 
 /**
  * A session request's `_meta`: the source's own for the launch's settings, Mako's call hooks where the launch routes
@@ -256,16 +254,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     const { ClientSideConnection, ndJsonStream, PROTOCOL_VERSION, RequestError } =
       await trace.step("sdk-load", () => heavy.acpSdk.load(`${harness} session`))
     const policy = source.access
-    // A chosen launch tier wins, from the mode or, when the mode is a native one
-    // such as Plan, from the level beside it; a stale one falls back to the
-    // provider's declared default so the process always launches at the level
-    // the desk will report, never at a leftover configuration the user cannot see.
-    const requestedAccess = [options.modeId, options.launchModeId]
-      .map((modeId) => (modeId ? accessTierOfModeId(modeId) : null))
-      .find((tier) => tier && policy?.launch?.includes(tier))
-    const launchTier = requestedAccess ?? policy?.default
-    const launchAccess =
-      launchTier && policy?.launch?.includes(launchTier) ? launchTier : null
+    const launchAccess = acpLaunchAccess(policy, [options.modeId, options.launchModeId])
     const { env, account } = options.accountLaunch
     const workingDir = cwd || homedir()
     const launchOptions: AcpLaunchOptions = {

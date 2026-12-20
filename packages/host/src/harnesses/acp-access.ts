@@ -120,6 +120,19 @@ export function acpSessionModes(
   return modes
 }
 
+/**
+ * The tier a launch starts at. A chosen tier wins, from the mode or, when the mode is a native one such as Plan, from
+ * the level beside it; a stale one falls back to the policy's default, so the process always launches at the level the
+ * desk will report, never at a leftover configuration the person can't see.
+ */
+export function acpLaunchAccess(policy: AcpAccessPolicy | undefined, modeIds: readonly (string | undefined)[]): AccessTier | null {
+  const requested = modeIds
+    .map((modeId) => (modeId ? accessTierOfModeId(modeId) : null))
+    .find((tier) => tier && policy?.launch?.includes(tier))
+  const tier = requested ?? policy?.default
+  return tier && policy?.launch?.includes(tier) ? tier : null
+}
+
 /** The mode a fresh session shows, given what was requested before launch. */
 export function acpInitialSelection(
   policy: AcpAccessPolicy | undefined,
