@@ -115,18 +115,18 @@ function named<Value>(what: string, work: Promise<Value>): Promise<Value> {
   })
 }
 
-/**
- * What a machine answers when it's ready for a move: `carry`, that it takes one (`MoveCarry`). `runtimes`: the build of
- * each harness an older machine chose for the Thread, accepted from an older machine, read by nothing.
- */
 /** What a device says of itself (`mako:agents-capabilities`), read for the moves it takes alone. */
 const MovesSpokenSchema = z.lazy(() => z.object({ moves: z.number().optional() }).loose())
 
 /** How a device that took a move's hand-over says it stands (`mako:move-hand-over`), read for its phase alone. */
 const DeviceHandOverStateSchema = z.lazy(() => z.object({ phase: z.string() }).loose())
 
-/** `owner`: a device's answer, the owner its Thread store is, which the release names as its target. */
 const CarriedFinSchema = z.json()
+/**
+ * What a machine answers when it's ready for a move: `carry`, that it takes one (`MoveCarry`). `runtimes`: the build of
+ * each harness an older machine chose for the Thread, accepted from an older machine, read by nothing.
+ * `owner`: a device's answer, the owner its Thread store is, which the release names as its target.
+ */
 const ReadyAnswerSchema = z.lazy(() => z.object({ bases: MoveBases.optional(), folder: z.string(), carry: z.boolean().optional(), tree: z.boolean().optional(), following: z.boolean().optional(), nativeGroup: z.record(z.string(), z.string()).optional(), promptActor: z.boolean().optional(), promptHold: z.boolean().optional(), account: z.boolean().optional(), missingSignIns: z.array(z.string()).optional(), runtimes: z.record(z.string(), z.unknown()).optional(), owner: ExecutionOwnerSchema.optional() }).loose())
 
 /**

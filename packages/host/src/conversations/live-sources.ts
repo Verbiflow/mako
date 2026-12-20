@@ -568,7 +568,6 @@ export class LiveSources {
     }
   }
 
-  /** Where `source`'s session is now, by its identity; its harness may have moved it, as Codex compresses an idle rollout in place. */
   /**
    * The newest page of a conversation's history as its session's record holds it, for a window's cold view: as
    * `readBaseNow` reads it (an earlier build's view of the unchanged record first), but one page, not every one. Null
@@ -657,6 +656,7 @@ export class LiveSources {
     for (const wait of this.windowsQuiet.splice(0)) wait()
   }
 
+  /** Where `source`'s session is now, by its identity; its harness may have moved it, as Codex compresses an idle rollout in place. */
   private located(source: BaseSource): string {
     return bindingPath(this.access.dependencies, { harness: source.harness, nativeId: source.nativeId }, source.path) ?? source.path
   }

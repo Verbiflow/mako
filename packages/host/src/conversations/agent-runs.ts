@@ -1031,7 +1031,6 @@ function signalable(pid: number): boolean {
   }
 }
 
-/** Whether any process of the tree `pid` leads still runs; false for one that leads none. */
 /** A run's recorded start as milliseconds, however it was recorded. */
 function startedMs(startedAt: number | string | undefined): number | undefined {
   if (startedAt === undefined) return undefined
@@ -1039,6 +1038,7 @@ function startedMs(startedAt: number | string | undefined): number | undefined {
   return Number.isFinite(ms) ? (ms < 1_000_000_000_000 ? ms * 1_000 : ms) : undefined
 }
 
+/** Whether any process of the tree `pid` leads still runs; false for one that leads none. */
 function groupRuns(pid: number): boolean {
   return processTreeAlive(pid)
 }

@@ -180,13 +180,13 @@ function readyOf(steps: TurnOnStep[]): boolean {
   return agents.state === "stuck" && agents.agents.some((agent) => agent.state === "in-cloud")
 }
 
+/** The line as read, and what to keep of it. */
+type TurnOnRead = { turnOn: CloudTurnOn; kept: Kept | undefined }
+
 /**
  * The line as it stands: each step from `reading`, with when it was first seen done laid over it from `kept` (and
  * kept done, for the steps that stay so), and the phase. Returns what to keep next, unchanged when nothing new is done.
  */
-/** The line as read, and what to keep of it. */
-type TurnOnRead = { turnOn: CloudTurnOn; kept: Kept | undefined }
-
 export function turnOnOf(reading: TurnOnReading, kept: Kept | undefined, now: number): TurnOnRead {
   const { state } = reading.account
   const fresh = stepsOf(reading)

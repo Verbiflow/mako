@@ -600,8 +600,6 @@ export class LiveRecords {
    * it's in memory, being read in or let go, or when its last host wrote it running or sending; then the window's read
    * makes it resident as before. One the last host left is shown as reading it in would leave it (`afterRestart`); one
    * this host let go, exactly as it went (`reload`).
-   */
-  /**
    * `releasing`: read one whose closed journal is still being let go of, as a search does. Its file is kept for the
    * read (a cold journal's opening is `journalOpened`, which keeps a releasing journal from tidying it); a window's
    * view waits for the release instead.
@@ -956,12 +954,12 @@ export class LiveRecords {
     return true
   }
 
-  /** Nothing is swept from here on; the host is stopping. */
   /** Whether the host has begun to stop, these conversations or the host while it still starts. */
   stopping(): boolean {
     return this.stopped || Boolean(this.dependencies.stopping?.())
   }
 
+  /** Nothing is swept from here on; the host is stopping. */
   stop(): Promise<void> {
     this.stopped = true
     // Old unloaded journals can still be waiting on pages or checkpoint connections. None may start tidying after

@@ -49,7 +49,6 @@ function arrival(requests: readonly LiveRequest[], arrived: LiveRequest, ahead: 
   return at < 0 ? admittedInPlace(requests, arrived) : [...requests.slice(0, at), arrived, ...requests.slice(at)]
 }
 
-/** Why a reconnect could not go on from the saved session; the reason is the verdict's own. */
 /** The refusal a resume that can't go raises: `SessionBusyError` while a process has the session open. */
 export function reconnectError(verdict: ResumeVerdict | undefined): Error {
   return verdict?.kind === "held" ? new SessionBusyError(verdict.by)
@@ -57,6 +56,7 @@ export function reconnectError(verdict: ResumeVerdict | undefined): Error {
       : new HostFailureError("resume-failed", reconnectRefusal(verdict))
 }
 
+/** Why a reconnect could not go on from the saved session; the reason is the verdict's own. */
 export function reconnectRefusal(verdict: ResumeVerdict | undefined): string {
   if (verdict?.kind === "held") return heldReason(verdict.by)
   if (verdict?.kind === "closed") return `${verdict.reason} Send the message again to continue.`

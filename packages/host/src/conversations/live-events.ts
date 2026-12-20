@@ -40,7 +40,6 @@ interface EventParts {
   assets: LiveAssets
 }
 
-/** What drivers report, taken into the conversation each binding belongs to. */
 /** What only a model taking its turn produces, unlike a harness's own failure. */
 function modelAnswered(update: LiveBatch["updates"][number]): boolean {
   return update.kind === "tool" || update.kind === "thinking" || update.kind === "proposed-plan" || (update.kind === "text" && update.text.trim().length > 0)
@@ -57,6 +56,7 @@ function unheardFolded(request: LiveRequest, requests: readonly LiveRequest[]): 
     requests.some((carrier) => carrier.id === request.joinedInto && carrier.status === "dispatching")
 }
 
+/** What drivers report, taken into the conversation each binding belongs to. */
 export class LiveEvents {
   private readonly access: EventsAccess
   private readonly parts: EventParts

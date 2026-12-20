@@ -855,7 +855,6 @@ export function residentOf(snapshot: LiveSnapshot, journal: LiveJournal, state: 
   }
 }
 
-/** Withdraw what a binding's agent could call in Mako; a failure is logged and never blocks the close. */
 /**
  * Lets go of the conversation's processes whose close failed (`AdmittedLiveDriver.lingering`), and answers the bindings
  * it let go. Execution admission keeps closing such a process until it's gone and takes no input for it meanwhile, so a
@@ -896,6 +895,7 @@ export async function ownProcessesGone(dependencies: Pick<Dependencies, "driver"
     hostWarn("residency", "Mako's own process for a session hadn't exited in time; who has it open is read anyway", { conversation, harness: binding.provider })
 }
 
+/** Withdraw what a binding's agent could call in Mako; a failure is logged and never blocks the close. */
 export async function revokeTools(dependencies: Pick<Dependencies, "revokeTools" | "suspendTools">, bindingId: string, conversationId: string, suspend = false): Promise<void> {
   try {
     await (suspend && dependencies.suspendTools ? dependencies.suspendTools(bindingId, conversationId) : dependencies.revokeTools?.(bindingId, conversationId))

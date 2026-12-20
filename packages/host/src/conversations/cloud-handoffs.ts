@@ -64,8 +64,8 @@ type CloudHandOffsOptions = {
      * Records the note as it goes (`CloudReadiness.noted`): which checkpoints each Thread's carried, after the account
      * left out what its gateway doesn't take. The way back takes a Thread's changes out of the project folder only where
      * the note carried them. Without it, nothing is recorded, and nothing leaves.
+     * A going-away starts: the held Sessions' owner isn't asked until this Mac is back (`AwayNotes.going`).
      */
-    /** A going-away starts: the held Sessions' owner isn't asked until this Mac is back (`AwayNotes.going`). */
     going?(): void
     /** The going-away's note was answered, or won't be: from now the account's link checked again is this Mac back (`AwayNotes.answered`). */
     answered?(): void

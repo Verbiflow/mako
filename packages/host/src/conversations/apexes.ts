@@ -1459,7 +1459,6 @@ export class Apexes {
     return { id, replaced: before !== undefined, ...(older && { superseded: older.topic }) }
   }
 
-  /** Every lesson kept on this device, replaced ones too: what a merge proposal checks its lessons against. */
   /**
    * What a conversation reads that the prose guard weighs (`ProseGuard`): the person's own rules, which are theirs to
    * set, and the live lessons kept for it, which anyone's agent may have written.
@@ -1472,6 +1471,7 @@ export class Apexes {
     }
   }
 
+  /** Every lesson kept on this device, replaced ones too: what a merge proposal checks its lessons against. */
   keptMemories(): Memory[] {
     return this.layers().memories.flatMap((raw) => MemorySchema.safeParse(raw).data ?? [])
   }

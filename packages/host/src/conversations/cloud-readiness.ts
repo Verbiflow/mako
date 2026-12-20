@@ -113,7 +113,6 @@ const sameRepository = (left: CloudRepository, right: CloudRepository) => left.u
 /** A cloud Thread kept ready, as a move takes it: and the checkpoint the cloud keeps for it, by its hash. */
 export type TakenReady = { cloudThread: string; checkpoint?: string }
 
-/** What a move of a Thread would carry, read as its plan reads it: refused when it couldn't move. */
 /** A linked project and the source each of its slots was made from, in primary-first order. */
 export type ReadyProject = {
   owner?: string
@@ -121,8 +120,10 @@ export type ReadyProject = {
   members: { path: string; repoRoot: string; url: string; branch?: string }[]
 }
 
-/** `planned`: a Thread in the main checkout, kept ready at the worktree its move would make, which isn't there yet. */
-/** `repositories`: with `planned`, the main checkout's repositories it works in and the branch its move would make. */
+/**
+ * `planned`: a Thread in the main checkout, kept ready at the worktree its move would make, which isn't there yet.
+ * `repositories`: with `planned`, the main checkout's repositories it works in and the branch its move would make.
+ */
 export type ReadyPlan = {
   /** Recheck a managed checkout after Git packs it, before any bytes leave. */
   checkPlace?(): void

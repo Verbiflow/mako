@@ -316,7 +316,6 @@ export class AgentWakes {
     return this.deps.unsent(conversation).length > 0
   }
 
-  /** How many digests wait unsent, every Apex's, and steers unanswered: Diagnostics shows it. */
   /**
    * A notice for an Apex whose conversation is being read in first (`Agents.noticeOf`): it's under way until `ready`
    * settles, and is noticed then if it says the conversation was read. Counted as pending meanwhile, so nothing that
@@ -330,6 +329,7 @@ export class AgentWakes {
       .finally(() => { this.reading -= 1 })
   }
 
+  /** How many digests wait unsent, every Apex's, and steers unanswered: Diagnostics shows it. */
   pending(): number {
     let count = this.steering.size + this.reading
     for (const conversation of this.digests) {

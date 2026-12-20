@@ -654,10 +654,10 @@ export function sessionOrderIn(sessions: readonly string[] | undefined, session:
   return at >= 0 ? at : undefined
 }
 
-/** Whether two rows show the same but for when they last moved. */
 /** What `sameShown` compares by its JSON: a row's Fins and its ask. */
 type ShownJson = ReportedSession["fins"] | ReportedSession["asking"]
 
+/** Whether two rows show the same but for when they last moved. */
 function sameShown(left: ReportedSession, right: ReportedSession, json: (value: ShownJson) => string = (value) => JSON.stringify(value) ?? ""): boolean {
   // A row no report reworked is the one the link holds: nothing of it is compared, and its Fins aren't written out.
   if (left === right) return true

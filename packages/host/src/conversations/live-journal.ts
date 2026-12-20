@@ -121,11 +121,6 @@ const TurnSpendSchema = z.lazy(() => z.object({
 /** A turn Mako didn't send, or what was spent after the last; see `HarnessTurn`. */
 export const HarnessTurnSchema = z.lazy(() => z.object({ id: z.string(), kind: z.enum(["turn", "after"]), spend: TurnSpendSchema }))
 
-/**
- * A request as its row keeps it: a reason older builds don't know saved as the
- * one they read it as, with the exact one beside it (`OLDER_READING`), so a
- * journal this build writes still opens in a build before it.
- */
 /** Only owned slots (failure evidence and kind, a retry's cause) are encoded; native permission/tool payloads remain opaque. */
 const RequestEvidenceFieldsSchema = z.lazy(() => z.looseObject({ ...StoredFailureFields, failureEvidence: ProviderFailureEvidenceSchema.optional(), retry: RequestRetrySchema.optional() }).overwrite(readStoredFailure))
 const RequestEvidencePatchSchema = z.lazy(() => z.looseObject({ set: RequestEvidenceFieldsSchema.optional() }))
@@ -159,6 +154,11 @@ function readLogValue(kind: string, value: MakoLogEvent["value"]): MakoLogEvent[
   return value
 }
 
+/**
+ * A request as its row keeps it: a reason older builds don't know saved as the
+ * one they read it as, with the exact one beside it (`OLDER_READING`), so a
+ * journal this build writes still opens in a build before it.
+ */
 function requestRow(request: LiveRequest): string {
   const { interruption, continues } = request
   const stored = storedRequestFields(request)
@@ -2597,13 +2597,6 @@ const BlockCountSchema = z.lazy(() => z.object({ count: z.number().int().nonnega
 const TURN_ROWS_WHERE = "WHERE json_extract(value,'$.type') IN ('user','provider-turn') ORDER BY id"
 
 /**
- * What a cold journal's opening reads of every block: how many there are, which have appends, and the ones that begin
- * a turn or name a request, with the revision they were read at. Each is a walk of the whole `blocks` table, most of a
- * 158 MB journal's file: read where the file had left the disk's cache, the count alone held the host's thread 8.6 s.
- * A reader thread makes it (`JournalReaders.scan`), and the opening uses it when the journal still stands at its
- * revision.
- */
-/**
  * The turn index: one line for each block that begins a turn or names a request (what `TURN_ROWS` reads of it),
  * written in the transaction that writes the block, so a cold open reads these few lines and the newest blocks and
  * never walks `blocks`. Walked, a 158 MB journal's first read was 2.3 s with its pages in the disk's cache and 8 to
@@ -2688,6 +2681,13 @@ export function buildTurnIndex(db: DatabaseSync, scan: ColdScan): boolean {
   }
 }
 
+/**
+ * What a cold journal's opening reads of every block: how many there are, which have appends, and the ones that begin
+ * a turn or name a request, with the revision they were read at. Each is a walk of the whole `blocks` table, most of a
+ * 158 MB journal's file: read where the file had left the disk's cache, the count alone held the host's thread 8.6 s.
+ * A reader thread makes it (`JournalReaders.scan`), and the opening uses it when the journal still stands at its
+ * revision.
+ */
 export const ColdScanSchema = z.lazy(() => z.object({
   revision: z.number().int().nonnegative(),
   count: z.number().int().nonnegative(),

@@ -71,7 +71,6 @@ export function mayChangeWork(batch: WorkBatch): boolean {
   return batch.sessionCleared?.includes("backgroundTasks") === true
 }
 
-/** The assertion's name in `pmset -g assertions`. */
 /**
  * Whether a host event can change who works, so it's counted now and not at the minute's recount: a batch that says
  * so, or a sign-out, of the account or of an agent. A sign-out ends no hold itself: a local agent it didn't stop still
@@ -85,6 +84,7 @@ export function recountsWork(event: { type: "live-batch"; batch: WorkBatch } | {
 /** The assertion's name while it holds for a device that woke this one, with no agent at work. */
 export const WOKEN_ASSERTION = "Mako: woken from another device"
 
+/** The assertion's name in `pmset -g assertions`. */
 export function assertionName(agents: number): string {
   return `Mako: ${agents} ${agents === 1 ? "agent" : "agents"} working`
 }

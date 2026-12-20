@@ -216,8 +216,8 @@ export type CloudReturnsOptions = {
   }
   /** The mode a session ran in, remembered here as the session's (`SessionMemory.remember`), so it resumes in it. */
   rememberMode?(harness: string, nativeId: string, modeId: string): void
-  /** A journal here for a conversation begun in the cloud, from its records written back at `path`. */
   /**
+   * A journal here for a conversation begun in the cloud, from its records written back at `path`.
    * `within`: the Thread's folder here. A conversation begun on a machine whose folder isn't this Mac's (a slot on one
    * of the person's own machines) names that machine's folder in its records: it goes on here in the Thread's.
    */
