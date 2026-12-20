@@ -3246,6 +3246,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       working: () => working.threads(),
       workingOf: (conversationId) => working.of(conversationId),
       revision: (conversationId) => live.held(conversationId)?.revision,
+      places: () => threads.store?.worktreesRevision(),
       leaving: (thread) => cloudMoves.leaving(thread),
       plan: (conversationId) => cloudMoves.readyPlan(conversationId),
       sendRecords: (link, paths) => catalog.sendRecords(link, paths),
