@@ -183,6 +183,19 @@ export function isTurnStart(block: Entry | undefined): boolean {
 const changes = new WeakMap<Entry[], { source: object; from: number }>()
 const sources = new WeakMap<Entry[], object>()
 
+/** Where a reduction left its turn's blocks found by id and by name, for the next batch reduced onto what it made. */
+interface TurnIndex {
+  turnStart: number
+  tools: Map<string, number>
+  named: Map<string, number>
+}
+/**
+ * Each reduction's index of its result's current turn, taken by the next reduction onto that result. A long turn's
+ * scan of every block on each flush was most of a streaming conversation's reduce. Taken once: a second reduction onto
+ * the same blocks indexes the turn again.
+ */
+const turnIndexes = new WeakMap<Entry[], TurnIndex>()
+
 export function changedEntryStart(
   previous: Entry[],
   next: Entry[]
@@ -697,7 +710,11 @@ function reduce(
   // The current turn's blocks an update finds by name, where they sit: a
   // replayed run reduces as one batch of hundreds of thousands of updates,
   // so a scan of the turn per update was quadratic.
-  const named = new Map<string, number>()
+  const carried = turnIndexes.get(blocks)
+  turnIndexes.delete(blocks)
+  const named = carried?.named ?? new Map<string, number>()
+  // A block replaced before the turn (a completed event found by a scan) joins `named` here but not in a fresh index.
+  let reusable = true
   const replace = (index: number, block: Entry) => {
     const at = index < 0 ? next.length : index
     from = Math.min(from, at)
@@ -708,6 +725,7 @@ function reduce(
     placed?.(block, previous, current)
     next[at] = block
     const key = nameOf(block)
+    if (key !== undefined && at <= turnStart) reusable = false
     if (key !== undefined && !named.has(key)) named.set(key, at)
   }
   const rewrite = (index: number) => {
@@ -715,9 +733,9 @@ function reduce(
     delivering.rewritten.add(index)
     delivering.delivery.grown.delete(index)
   }
-  const tools = new Map<string, number>()
-  let turnStart = next.length - 1
-  while (turnStart >= 0 && !isTurnStart(next[turnStart])) turnStart--
+  const tools = carried?.tools ?? new Map<string, number>()
+  let turnStart = carried?.turnStart ?? next.length - 1
+  if (!carried) while (turnStart >= 0 && !isTurnStart(next[turnStart])) turnStart--
   const reindex = () => {
     tools.clear()
     named.clear()
@@ -731,7 +749,7 @@ function reduce(
   // The turn's blocks are indexed at the first update that may look one up. A batch that opens a turn (a prompt sent on,
   // a provider's turn) empties the index before it reads it, and indexing first cost a scan of the whole turn before:
   // 1 ms for a turn of 12,000 blocks, for each conversation a starting host sends on.
-  let indexed = false
+  let indexed = carried !== undefined
   const findCurrent = (key: string) => named.get(key) ?? -1
   for (; current < updates.length; current++) {
     const update = updates[current]!
@@ -951,6 +969,7 @@ function reduce(
       }
     }
   }
+  if (reusable) turnIndexes.set(from === blocks.length && next.length === blocks.length ? blocks : next, { turnStart, tools, named })
   if (from === blocks.length && next.length === blocks.length) return blocks
   let source = sources.get(blocks)
   if (source === undefined) sources.set(blocks, (source = {}))
