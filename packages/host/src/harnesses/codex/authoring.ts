@@ -14,7 +14,6 @@ import {
   hookFileEdit,
   mainCheckout,
   parseHookEntryId,
-  parseMcpEntryId,
   parseTomlText,
   readHooks,
   readOnly,
@@ -38,6 +37,7 @@ import {
   type ProviderMcpEditing,
   type ReadSource,
 } from "../../tools/index.js"
+import { hookChangeSource, mcpChangeSource } from "../authoring-sources.js"
 
 /**
  * Codex's hooks and MCP servers, as 0.159.3 reads them.
@@ -265,9 +265,7 @@ export function createCodexHooks(): ProviderAuthoringCapability {
       return { entries, off: [], problems }
     },
     change(sources, change) {
-      const sourceId = change.kind === "create" ? change.sourceId : parseHookEntryId(change.entryId).sourceId
-      const source = sources.find((entry) => entry.spec.id === sourceId)
-      if (!source) throw new Error("That file is no longer one Codex reads here. Reload and try again.")
+      const source = hookChangeSource(sources, change, "Codex")
       if (change.kind === "create" || change.kind === "edit") return hookFileEdit(CODEX_HOOKS, source, change)
       const address = parseHookEntryId(change.entryId)
       if (change.kind === "remove") return removal(source, address, change)
@@ -330,11 +328,8 @@ export function createCodexMcpEditing(): ProviderMcpEditing {
       return { entries, off: [], problems }
     },
     change(sources, change) {
-      if (change.kind !== "enable" && change.kind !== "remove") throw new Error("Codex's servers can be turned off and on, or removed, here.")
-      const { sourceId, name } = parseMcpEntryId(change.entryId)
-      const source = sources.find((entry) => entry.spec.id === sourceId)
-      if (!source) throw new Error("That file is no longer one Codex reads here. Reload and try again.")
-      return change.kind === "remove" ? tomlMcpRemove(source, table, name) : tomlMcpSwitch(source, table, name, change.enabled)
+      const { server, name, source } = mcpChangeSource(sources, change, "Codex")
+      return server.kind === "remove" ? tomlMcpRemove(source, table, name) : tomlMcpSwitch(source, table, name, server.enabled)
     },
   }
 }

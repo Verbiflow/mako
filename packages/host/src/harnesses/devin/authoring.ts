@@ -1,17 +1,12 @@
 import { join, relative } from "node:path"
 import { DEVIN_VOCABULARY } from "@mako/sessions/harnesses"
-import type { AuthoringEntry } from "../../contracts/native-authoring.js"
 import {
   foldersDown,
   gitRoot,
-  hookDocument,
   hookFileEdit,
   jsonDocument,
   jsonMcpRemove,
   jsonMcpSwitch,
-  parseHookEntryId,
-  parseMcpEntryId,
-  readHooks,
   readMcpServers,
   readOnly,
   WRITABLE,
@@ -21,6 +16,7 @@ import {
   type ProviderMcpEditing,
   type ReadSource,
 } from "../../tools/index.js"
+import { hookChangeSource, mcpChangeSource, readHookFiles } from "../authoring-sources.js"
 
 /**
  * Devin's hooks and MCP servers, as 3000.10.23 reads them.
@@ -101,17 +97,10 @@ export function createDevinHooks(): ProviderAuthoringCapability {
       ]
     },
     read(sources) {
-      const problems: { sourceId: string; problem: string }[] = []
-      const entries = sources.flatMap((source): AuthoringEntry[] => {
-        try { return readHooks(dialect(source), source, hookDocument(source), () => true) }
-        catch (error) { problems.push({ sourceId: source.spec.id, problem: error instanceof Error ? error.message : "Unreadable" }); return [] }
-      })
-      return { entries, off: [], problems }
+      return readHookFiles(sources, dialect)
     },
     change(sources, change) {
-      const sourceId = change.kind === "create" ? change.sourceId : parseHookEntryId(change.entryId).sourceId
-      const source = sources.find((entry) => entry.spec.id === sourceId)
-      if (!source) throw new Error("That file is no longer one Devin reads here. Reload and try again.")
+      const source = hookChangeSource(sources, change, "Devin")
       return hookFileEdit(dialect(source), source, change)
     },
   }
@@ -150,11 +139,8 @@ export function createDevinMcpEditing(): ProviderMcpEditing {
       return { entries, off: [], problems }
     },
     change(sources, change) {
-      if (change.kind !== "enable" && change.kind !== "remove") throw new Error("Devin's servers can be turned off and on, or removed, here.")
-      const { sourceId, name } = parseMcpEntryId(change.entryId)
-      const source = sources.find((entry) => entry.spec.id === sourceId)
-      if (!source) throw new Error("That file is no longer one Devin reads here. Reload and try again.")
-      return change.kind === "remove" ? jsonMcpRemove(source, ["mcpServers"], name) : jsonMcpSwitch(source, ["mcpServers"], name, switchKey, change.enabled)
+      const { server, name, source } = mcpChangeSource(sources, change, "Devin")
+      return server.kind === "remove" ? jsonMcpRemove(source, ["mcpServers"], name) : jsonMcpSwitch(source, ["mcpServers"], name, switchKey, server.enabled)
     },
   }
 }

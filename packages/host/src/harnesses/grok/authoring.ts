@@ -14,7 +14,6 @@ import {
   jsonDocument,
   listFiles,
   parseHookEntryId,
-  parseMcpEntryId,
   parseTomlText,
   readCommandFolder,
   readHooks,
@@ -36,6 +35,7 @@ import {
   type ProviderMcpEditing,
   type ReadSource,
 } from "../../tools/index.js"
+import { hookChangeSource, mcpChangeSource } from "../authoring-sources.js"
 import { grokTrustsProject } from "./permission-policy.js"
 
 /**
@@ -181,9 +181,7 @@ export function createGrokHooks(): ProviderAuthoringCapability {
       return { entries, off: imports, problems }
     },
     change(sources, change) {
-      const sourceId = change.kind === "create" ? change.sourceId : parseHookEntryId(change.entryId).sourceId
-      const source = sources.find((entry) => entry.spec.id === sourceId)
-      if (!source) throw new Error("That file is no longer one Grok reads here. Reload and try again.")
+      const source = hookChangeSource(sources, change, "Grok")
       if (change.kind !== "enable") return hookFileEdit(GROK_HOOKS, source, change)
       const list = disabledHooks(sources)
       if (!list) throw new Error("Grok keeps hook switches in ~/.grok/disabled-hooks, which Mako couldn't place.")
@@ -288,17 +286,14 @@ export function createGrokMcpEditing(): ProviderMcpEditing {
       return { entries, off: imports, problems }
     },
     change(sources, change) {
-      if (change.kind !== "enable" && change.kind !== "remove") throw new Error("Grok's servers can be turned off and on, or removed, here.")
-      const { sourceId, name } = parseMcpEntryId(change.entryId)
-      const source = sources.find((entry) => entry.spec.id === sourceId)
-      if (!source) throw new Error("That file is no longer one Grok reads here. Reload and try again.")
-      if (change.kind === "remove") {
+      const { server, name, source } = mcpChangeSource(sources, change, "Grok")
+      if (server.kind === "remove") {
         if (source.spec.format !== "toml") throw new Error(source.spec.writable.supported ? "Remove it where it's declared." : source.spec.writable.reason)
         return tomlMcpRemove(source, TABLE, name)
       }
       const config = userConfig(sources)
       if (!config) throw new Error("Grok keeps its switches in ~/.grok/config.toml, which Mako couldn't place.")
-      return grokSwitch(config, name, change.enabled, source === config)
+      return grokSwitch(config, name, server.enabled, source === config)
     },
   }
 }
