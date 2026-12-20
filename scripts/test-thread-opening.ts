@@ -38,7 +38,7 @@ const bridge = createMakoBridge({
     return overWire(null)
   },
   onEvent: () => () => {},
-  onTerminalEvent: () => () => {},
+ 
   pathForFile: () => null,
   resolveFileUrl: (url) => url,
 })

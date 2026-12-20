@@ -216,23 +216,17 @@ The first message always goes through the ordinary outbox.
 
 ## 3. A cloud Thread on the desk does what a local one does
 
-**Today.** Files, Changes and Git are routed to the machine (`ELSEWHERE_CALLS`). The Terminal panel opens a shell on
-this Mac at the machine's path; pull requests run `gh` on this Mac; Open in editor and the drafted commit message are
-refused with a notice.
+**Today.** Files, Changes and Git are routed to the machine (`ELSEWHERE_CALLS`). Pull requests run `gh` on this Mac;
+Open in editor and the drafted commit message are refused with a notice.
 
-- **Terminal**: `mako:terminal-*` go to the machine's host, the PTY on the machine. Calls carry the conversation, so
-  a window that switches between a local and a cloud Thread keeps each shell where it runs. Output comes back by a
-  cursor read held open (the way `thread-app-output` reaches the app tab), at most 64 KB a read. A sleeping machine
-  wakes for a new shell and for typing, not for a read.
 - **Pull requests**: `mako:pull-request`, `create-pull`, `merge-pull`, `github-status` and `git-generate-message` are
   routed the same way and run on the machine, with the person's GitHub access there (`actingAs`). The Pull requests
   tab lists a cloud Thread's repository (`pulls-offered.ts` by repository, not by folder).
 - **Open in editor** opens the local follow worktree when one follows the Thread and the person hasn't edited it,
   and says it is this Mac's copy as of the last turn. Otherwise the action reads **Bring back to edit**.
-- **Until each piece is routed it says where it runs**: "Shell on this Mac" in the Terminal tab of a cloud Thread,
-  and no Open in editor where it would fail. No surface acts on this Mac for a cloud Thread without saying so.
+- **Until each piece is routed it says where it runs**: no Open in editor where it would fail. No surface acts on this Mac for a cloud Thread without saying so.
 
-**Built:** mako#1622, mako#1674. Shells, pull requests, the Pull requests tab's board and commit drafts run on the machine
+**Built:** mako#1622, mako#1674. Pull requests, the Pull requests tab's board and commit drafts run on the machine
 (the board by folder, routed there, rather than by repository); Open in editor opens the followed copy or offers Bring
 back to edit; a machine from before them says so beside Bring back to this Mac. Machines answer them once their image
 runs this Mako. Then: a command running in a cloud shell, silent or not, keeps its machine awake and its tab says so; a
@@ -602,7 +596,7 @@ sets:
 
 1. This page, and the service's half.
 2. Cloud checkpoints for every Thread, Continue from them, and the offline switch (protocol, host, service).
-3. Desk parity: terminal, pull requests, editor.
+3. Desk parity: pull requests, editor.
 4. The chip's machine controls and the cost line.
 5. A cloud start that brings what stays, one-tap setup, private repositories.
 6. Loss words, and the wake.

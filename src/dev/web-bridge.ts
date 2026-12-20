@@ -3,7 +3,6 @@ import { CONTROL_VIDEO_BATCH_TYPE, PREVIEW_MEDIA_TYPE, collectPreviewMedia, deco
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import { RuntimeInfoSchema, type RuntimeInfo, CORRELATION_HEADER, RuntimeReplySchema, encodeRuntimeCall, runtimeReplyValue } from "@mako/host/contracts/runtime"
 import { type HostEvent } from "@mako/host/contracts/host-events-boot"
-import { type TerminalEvent } from "@mako/host/contracts/terminal"
 import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
 import { answerClientCall, isClientCall, openableLink, UNOPENABLE_LINK, type ClientAnswers } from "@mako/host/contracts/client-calls"
 import { invokeWithRecovery } from "@mako/host/contracts/host-call-recovery"
@@ -16,7 +15,6 @@ import { createWebNotificationChannels } from "./web-notifications.ts"
 type WebEvent =
   | { channel: "ready"; runtime?: RuntimeInfo }
   | { channel: "event"; payload: HostEvent }
-  | { channel: "terminal"; payload: TerminalEvent }
 
 /** Vite forwards only same-origin requests to the actual host's private socket. */
 export async function installWebBridge(): Promise<void> {
@@ -26,7 +24,6 @@ export async function installWebBridge(): Promise<void> {
     history.replaceState(null, "", url)
   }
   const events = new Set<(event: HostEvent) => void>()
-  const terminals = new Set<(event: TerminalEvent) => void>()
   let stopped = false
   let supported: ReadonlySet<string> | null = null
   const clientId = crypto.randomUUID()
@@ -141,8 +138,6 @@ export async function installWebBridge(): Promise<void> {
       stream.ready()
     } else if (event.channel === "event") {
       for (const listener of events) listener(event.payload)
-    } else {
-      for (const listener of terminals) listener(event.payload)
     }
   }
   // Each chunk is scanned once; pieces of an unfinished line are joined only
@@ -233,12 +228,6 @@ export async function installWebBridge(): Promise<void> {
       events.add(listener)
       return () => {
         events.delete(listener)
-      }
-    },
-    onTerminalEvent: (listener) => {
-      terminals.add(listener)
-      return () => {
-        terminals.delete(listener)
       }
     },
     pathForFile: () => null,

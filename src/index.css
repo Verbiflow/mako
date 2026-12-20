@@ -148,8 +148,7 @@
    * Geist for the interface, the platform's own monospace for code. Shipping
    * a webfont for code is a mistake on a desktop app: SF Mono is already
    * installed, already hinted for this display, and is what every other
-   * native tool renders code in. The terminal adds a symbols-only font after
-   * it for prompt icons (`src/lib/terminal-symbols.ts`), and nothing else.
+   * native tool renders code in.
    */
   --font-sans:
     "Geist Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text",
@@ -3224,12 +3223,12 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 }
 
 .companion-panel { animation: companion-arrive 180ms var(--ease-out); }
-.terminal-panel { animation: terminal-arrive 180ms var(--ease-out); }
+.dock-panel { animation: dock-arrive 180ms var(--ease-out); }
 @keyframes companion-arrive {
   from { opacity: 0; transform: translateX(6px); }
   to { opacity: 1; transform: translateX(0); }
 }
-@keyframes terminal-arrive {
+@keyframes dock-arrive {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
 }
@@ -3245,7 +3244,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   to { opacity: 1; transform: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .changing-label, .companion-panel, .terminal-panel, .dock-alert, .app-mark[data-changed]:not(.spinner) { animation: none; }
+  .changing-label, .companion-panel, .dock-panel, .dock-alert, .app-mark[data-changed]:not(.spinner) { animation: none; }
   [data-sonner-toaster] [data-sonner-toast] { transition: none; }
 }
 

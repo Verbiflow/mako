@@ -5736,24 +5736,6 @@ const inputs = {
         errors: z.boolean().optional(),
       }),
     ]),
-  "mako:terminal-acknowledge": () => z.tuple([z.string(), z.number()]),
-  "mako:terminal-attach": () => z.tuple([z.string()]),
-  "mako:terminal-create": () =>
-    z.tuple([
-      z.object({
-        cwd: z.string(),
-        title: z.string().optional(),
-        cols: z.number(),
-        rows: z.number(),
-        conversation: z.string().optional(),
-      }),
-    ]),
-  "mako:terminal-detach": () => z.tuple([z.string()]),
-  "mako:terminal-kill": () => z.tuple([z.string()]),
-  "mako:terminal-list": () => z.tuple([]),
-  "mako:terminal-read": () => z.tuple([z.string(), z.number(), z.number()]),
-  "mako:terminal-resize": () => z.tuple([z.string(), z.number(), z.number()]),
-  "mako:terminal-write": () => z.tuple([z.string(), z.string()]),
   "mako:thread-abort-run": () => z.tuple([z.string()]),
   "mako:thread-app": () => z.tuple([z.string(), z.string().optional()]),
   "mako:thread-app-check": () =>
@@ -6290,7 +6272,6 @@ export type HostMethodDomain =
   | "git"
   | "harnesses"
   | "media"
-  | "terminals"
   | "threads"
   | "tools"
   | "usage"
@@ -6884,15 +6865,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:sync-status", "conversations"],
   ["mako:telemetry", "usage"],
   ["mako:telemetry-choose", "usage"],
-  ["mako:terminal-acknowledge", "terminals"],
-  ["mako:terminal-attach", "terminals"],
-  ["mako:terminal-create", "terminals"],
-  ["mako:terminal-detach", "terminals"],
-  ["mako:terminal-kill", "terminals"],
-  ["mako:terminal-list", "terminals"],
-  ["mako:terminal-read", "terminals"],
-  ["mako:terminal-resize", "terminals"],
-  ["mako:terminal-write", "terminals"],
   ["mako:thread-abort-run", "conversations"],
   ["mako:thread-app", "workspaces"],
   ["mako:thread-app-check", "workspaces"],

@@ -69,12 +69,6 @@ try {
   assert.equal(await host.call("mako:host-log-path"), host.log)
   passed("boot, capabilities, availability, accounts, log path", { availability, providers: accounts.providers.map((provider) => provider.provider) })
 
-  const terminal = await host.call("mako:terminal-create", { cwd: homedir(), title: "proof", cols: 80, rows: 24 })
-  await host.call("mako:terminal-write", terminal.id, "echo proof-$((6*7)) on $(uname -sm)\n")
-  const shell = await until(() => host.call("mako:terminal-attach", terminal.id), (attached) => JSON.stringify(attached).includes("proof-42 on Linux"), "the terminal's echo", 10_000)
-  await host.call("mako:terminal-kill", terminal.id)
-  passed("a login shell through the terminal daemon", { note: JSON.stringify(shell).match(/proof-42 on Linux \w+/)?.[0] })
-
   const project = join(homedir(), "proof-project")
   await mkdir(project, { recursive: true })
   await run("git", ["init", "-q", project])

@@ -200,7 +200,7 @@ export class LiveHibernation {
   private attentionUntil(resident: Resident): number {
     const { dependencies } = this.access
     const { id } = resident.snapshot.session
-    return Math.max(dependencies.agents?.()?.watchedUntil?.(id) ?? 0, dependencies.terminalActiveUntil?.(id) ?? 0)
+    return dependencies.agents?.()?.watchedUntil?.(id) ?? 0
   }
 
   private idleOwner(resident: Resident): number | undefined {

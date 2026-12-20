@@ -1,5 +1,4 @@
-import type { Capabilities, TerminalSession } from "@/lib/types"
-import { META } from "./mock-fixtures"
+import type { Capabilities } from "@/lib/types"
 
 export function createCapabilities(): Capabilities {
   return {
@@ -51,22 +50,6 @@ export function createCapabilities(): Capabilities {
       },
     ],
   }
-}
-
-export function initialTerminalSessions(): TerminalSession[] {
-  return [
-    {
-      id: "mock-terminal-1",
-      title: "mako",
-      cwd: META.cwd,
-      createdAt: Date.now() - 240_000,
-      updatedAt: Date.now(),
-      status: "running",
-      cols: 80,
-      rows: 24,
-      sequence: 1,
-    },
-  ]
 }
 
 export function mockThreads() {

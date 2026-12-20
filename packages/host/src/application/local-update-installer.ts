@@ -175,6 +175,8 @@ export async function replacePreparedApplication(
  * replaces any daemon from another build on first contact, so leaving them
  * running across an install is safe. The title is trusted only to *exclude* a
  * process; nothing that renames itself can evade the executable-name check.
+ * `mako-terminal-daemon` is an earlier build's terminal daemon: Mako has no
+ * terminal now, and the next host removes its state, which ends it.
  */
 export const MAKO_DAEMON_TITLES: ReadonlySet<string> = new Set([
   "mako-terminal-daemon",
@@ -470,9 +472,9 @@ const RETAINED_CONTENTS = new Set(["Previous Mako.app", "installer.mjs", "local-
  * Only the newest backup survives. A staging directory is removed only when
  * it holds nothing but a retained app and its installer script: one that
  * still contains a candidate, or a `failed-*` directory from a rollback, is
- * evidence and stays. So does a backup a process still runs from: the
- * terminal daemon outlives installs by design, and its shells need the
- * bundle it started from. The install lock is held throughout so no
+ * evidence and stays. So does a backup a process still runs from: a daemon
+ * outlives an install until the next host replaces it, and needs the bundle
+ * it started from meanwhile. The install lock is held throughout so no
  * concurrent installer is between renames with a backup it may still need.
  */
 export async function pruneRetainedApplications(
