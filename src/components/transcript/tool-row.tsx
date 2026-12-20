@@ -9,6 +9,7 @@ import {
   bodyIsResult,
   formatToolArguments,
   hasToolArguments,
+  toolArgumentLines,
   makoCallRefusal,
   personHold,
   personHoldWords,
@@ -52,6 +53,8 @@ import { useBackgroundLinks, type BackgroundLinks } from "@/lib/background-links
 import { workKit } from "./work-kit"
 import { backgroundWorkCode } from "@/desk/pieces"
 import { Shimmer } from "@/components/ui/shimmer"
+import { formatDuration } from "@/lib/format"
+import { ChatStyleContext } from "./chat-style"
 
 /**
  * One tool invocation, collapsed to a single line by default. The row is the
@@ -69,6 +72,9 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
   const dense = usePrefs((prefs) => prefs.denseTools)
   const source = useTranscriptSource()
   const view = useToolView(call)
+  const links = useBackgroundLinks()
+  const consoleLook = useContext(ChatStyleContext) === "console"
+  const state = toolState(call, links)
 
   const openPath = view?.openPath?.(call)
   // A pull request a Mako tool opened, read or reported opens from its row, as a file a call touched does.
@@ -97,6 +103,8 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
 
   // A row opens only onto what its line can't say (`toolOpens`), or onto a body a view gives it.
   const opens = Boolean(Body) || toolOpens(call)
+  // A diff is what an edit did; in Console it's the whole body, never the call's input or its "Applied" line under it.
+  const diff = call.details?.some((detail) => detail.type === "diff")
   const line = (
     <>
       <LeadSlot open={open} opens={opens} glyph={<CallGlyph call={call} icon={view?.icon} />} />
@@ -104,10 +112,11 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
       <span className="flex-1" />
       {server ? <span className="shrink-0 text-label text-faint/70">{server}</span> : null}
       <CallEnd call={call} />
+      {consoleLook ? <CallTook call={call} /> : null}
     </>
   )
   return (
-    <div data-transcript-tool={call.id}>
+    <div data-transcript-tool={call.id} data-tool-state={state}>
       <div className="group/row -mx-1.5 flex min-w-0 items-center transition-colors duration-100 hover:bg-fill-hover">
         {opens ? (
           <button
@@ -161,9 +170,9 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
       {open && opens ? (
         <div data-tool-body className="ml-1.75 space-y-2 border-l border-hairline py-1.5 pl-3.75">
           {!rest && call.details?.length ? <ToolDetails details={call.details} /> : null}
-          {!rest && (Body && !call.details?.some((detail) => detail.type === "diff") ? (
+          {!rest && (Body && !diff ? (
             <Body call={call} expanded />
-          ) : (
+          ) : consoleLook && diff && !call.isError ? null : (
             <DefaultBody call={call} dense={dense} />
           ))}
           {!rest && call.attachments?.length ? (
@@ -176,6 +185,7 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
               ))}
             </div>
           ) : null}
+          {consoleLook && state === "failed" && !rest ? <FailedFoot call={call} /> : null}
           {rest ? (
             <p className="text-label">
               {readError ? <><span role="alert">{readError}</span>{" "}<button type="button" className="pressable underline" onClick={() => { setReadError(null); setReadAttempt(value => value + 1) }}>Try again</button></>
@@ -187,6 +197,23 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
     </div>
   )
 })
+
+/** Console's fact at the end of a row's leader: how long a finished call took ("2s", "1m 4s"). */
+function CallTook({ call }: { call: ToolCall }) {
+  if (call.pending || call.startedAt === undefined || call.endedAt === undefined || call.endedAt < call.startedAt) return null
+  return <span data-tool-took className="shrink-0 tabular">{formatDuration(call.endedAt - call.startedAt)}</span>
+}
+
+/** Console's last line under a failed call, inside its frame: that it failed, its exit code and how long it ran. */
+export function FailedFoot({ call }: { call: ToolCall }) {
+  const exit = failedExitCode(call, useContext(HarnessContext))
+  const took = call.startedAt !== undefined && call.endedAt !== undefined && call.endedAt >= call.startedAt ? formatDuration(call.endedAt - call.startedAt) : undefined
+  return (
+    <p data-tool-failed>
+      <span aria-hidden>✗ </span>Failed{exit === undefined ? null : ` · exit ${exit}`}{took ? <span data-tool-failed-took>{` · ${took}`}</span> : null}
+    </p>
+  )
+}
 
 /** The server an MCP call came from, at the row's end; Mako's own tools speak as Mako, so theirs isn't named. */
 function toolServer(tool: ToolIdentity): string | undefined {
@@ -314,7 +341,7 @@ function useTranscriptCwd(): string | undefined {
 export function LeadSlot({ glyph, open = false, opens = true }: { glyph: ReactNode; open?: boolean; opens?: boolean }) {
   const layer = "absolute inset-0 m-auto flex size-3.5 items-center justify-center [transition:opacity_150ms_var(--ease-out),transform_150ms_var(--ease-out)]"
   return (
-    <span className="relative size-3.5 shrink-0">
+    <span data-lead className="relative size-3.5 shrink-0">
       <span className={cn(layer, opens && (open ? "opacity-0" : "group-hover/row:opacity-0"))}>{glyph}</span>
       {opens ? (
         <ChevronRightIcon aria-hidden className={cn(layer, "text-faint", open ? "rotate-90 opacity-100" : "opacity-0 group-hover/row:opacity-100")} />
@@ -330,10 +357,20 @@ export function LeadSlot({ glyph, open = false, opens = true }: { glyph: ReactNo
  */
 export function CallGlyph({ call, icon }: { call: ToolCall; icon?: ComponentType<{ className?: string }> }) {
   const links = useBackgroundLinks()
-  const tone = call.isError && !makoCallRefusal(call) && !personHold(call) && !links.refused.has(call.id) && !stoppedByAct(links, call) && !links.over.has(call.id) ? "text-negative" : call.pending ? "text-foreground/80" : "text-faint"
+  const state = toolState(call, links)
+  const tone = state === "failed" ? "text-negative" : call.pending ? "text-foreground/80" : "text-faint"
   if (call.tool.kind === "agent" && !icon) return <AgentMark callId={call.id} className={cn("size-3.5", tone)} />
   const mako = call.tool.server === "mako" && call.tool.tool ? makoToolGroup(call.tool.tool) : undefined
   return <ToolGlyph kind={call.tool.kind} override={icon} mako={mako} className={cn("size-3.5", tone)} />
+}
+
+/**
+ * How a call stands, as its glyph's tone says it and the console style's gutter mark (`data-tool-state`): an error is
+ * a failure only when nothing made it a calm end (a refusal, the person's hold, a stop asked for, work handed on).
+ */
+function toolState(call: ToolCall, links: BackgroundLinks): "running" | "failed" | "done" {
+  if (call.isError && !makoCallRefusal(call) && !personHold(call) && !links.refused.has(call.id) && !stoppedByAct(links, call) && !links.over.has(call.id)) return "failed"
+  return call.pending ? "running" : "done"
 }
 
 /**
@@ -384,6 +421,7 @@ export function Ending({ call }: { call: ToolCall }) {
 function DefaultBody({ call, dense }: { call: ToolCall; dense: boolean }) {
   const steps = useRunningSteps(call)
   const links = useBackgroundLinks()
+  const consoleLook = useContext(ChatStyleContext) === "console"
   // A refusal opens onto its reasons in words: what was asked is its row's, and its JSON says nothing more.
   const refused = makoCallRefusal(call)
   if (refused) return <p data-tool-refusal className="max-w-prose text-ui text-muted-foreground">{refused}</p>
@@ -395,7 +433,11 @@ function DefaultBody({ call, dense }: { call: ToolCall; dense: boolean }) {
   return (
     <div className="space-y-2">
       {said.length ? <SaidList said={said} /> : null}
-      {args ? (
+      {args && consoleLook ? (
+        <CopyableBlock label="input" text={input}>
+          <ArgumentLines call={call} />
+        </CopyableBlock>
+      ) : args ? (
         <CopyableBlock label="input" text={input}>
           <pre className="bg-raised px-2 py-1.5 font-mono text-label leading-relaxed break-words whitespace-pre-wrap text-muted-foreground">
             {input}
@@ -413,6 +455,20 @@ function DefaultBody({ call, dense }: { call: ToolCall; dense: boolean }) {
       ) : null}
       <Ending call={call} />
     </div>
+  )
+}
+
+/** Console's input: each argument on its own line, its name then its value, never the JSON they came in. */
+function ArgumentLines({ call }: { call: ToolCall }) {
+  return (
+    <dl data-tool-args>
+      {toolArgumentLines(call.arguments).map(([name, value]) => (
+        <div key={name} data-tool-arg>
+          <dt>{name}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
   )
 }
 
@@ -435,11 +491,13 @@ export function Output({
   running?: boolean
 }) {
   const [view, setView] = useState<"start" | "end" | "full">("start")
+  const consoleLook = useContext(ChatStyleContext) === "console"
   // Streamed output is plain text, and a running command's can grow without end.
   const normalized = running ? text : normalizeToolOutput(text)
   const long = normalized.length > CLAMP
   const clipped = view !== "full" && long
   const end = running || view === "end"
+  const shown = !clipped ? normalized : end ? `…\n${normalized.slice(-CLAMP).replace(/^[\uDC00-\uDFFF]/, "")}` : `${normalized.slice(0, CLAMP).replace(/[\uD800-\uDBFF]$/, "")}\n…`
 
   return (
     <CopyableBlock label="output" text={normalized}>
@@ -449,10 +507,11 @@ export function Output({
         className={cn(
           "font-mono text-label leading-[1.6] break-words whitespace-pre-wrap",
           dense ? "max-h-40 overflow-y-auto" : "max-h-[26rem] overflow-y-auto",
-          isError ? "text-negative/90" : "text-muted-foreground"
+          // Console frames a failed call in red instead: its output reads in the text's own colour.
+          isError ? (consoleLook ? "text-foreground" : "text-negative/90") : "text-muted-foreground"
         )}
       >
-        {!clipped ? normalized : end ? `…\n${normalized.slice(-CLAMP).replace(/^[\uDC00-\uDFFF]/, "")}` : `${normalized.slice(0, CLAMP).replace(/[\uD800-\uDBFF]$/, "")}\n…`}
+        {consoleLook ? <TreeRows text={shown} /> : shown}
       </pre>
       {long ? (
         <div className="mt-1 flex flex-wrap gap-x-3 text-label text-muted-foreground">
@@ -468,6 +527,16 @@ export function Output({
       ) : null}
     </CopyableBlock>
   )
+}
+
+/** Console's output: one row per line, hung on the call's tree (├─, └─ on the last), a long line wrapping under itself. */
+function TreeRows({ text }: { text: string }) {
+  const lines = text.replace(/\n$/, "").split("\n")
+  return lines.map((line, index) => (
+    <span key={index} data-tree-row>
+      {line || " "}
+    </span>
+  ))
 }
 
 /**

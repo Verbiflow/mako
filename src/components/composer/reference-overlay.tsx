@@ -59,6 +59,7 @@ export const ReferenceOverlay = memo(function ReferenceOverlay({
       // textarea's own text is transparent, it simply disappeared as you
       // typed past the fold. Letting the height come from the content makes it
       // match the textarea's scroll height, which is the whole contract.
+      data-reference-overlay
       className="pointer-events-none absolute inset-x-0 top-0 px-4 pt-4 pb-2 font-sans text-prose leading-[1.6] break-words whitespace-pre-wrap text-foreground"
     >
       {segments.map((segment, index) => {

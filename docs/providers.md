@@ -345,7 +345,13 @@ person (a seventh of the cores and a fifth of memory where they work at it,
 less on a headless box), less room for a few builds, divided by what a Fin
 costs there, its light cores and memory outside builds, learned per harness
 on that machine (`FinCostModel`, 75th percentiles moving over days, priors
-from 2026-11-03: 0.35 core, 0.8 GB, builds 6 cores and 3 GB). That is 17 on
+from 2026-11-03: 0.35 core, 0.8 GB, builds 6 cores and 3 GB). Memory is the
+physical footprint of the Fin's process tree (`physicalFootprints`:
+`ri_phys_footprint` on macOS, `Pss` on Linux), which counts a shared binary
+once; summed resident sizes, which version 1 of `fin-cost.json` stored, read
+two to three times higher (a Claude Fin about 0.3 GB against 0.13 GB). A
+version 1 file's memory estimates are scaled once, per harness, by its first
+reading's footprint over its resident sum; its cores are kept. That is 17 on
 a 14-core, 36 GB Mac, 2 on a 2 vCPU 8 GB box, and at most `DEVICE_CEILING`
 (64). When memory or swap runs short or disk falls below the worktree
 reserve, admission immediately limits this device to one Fin and one
@@ -3231,6 +3237,31 @@ its open files are listed under `node`. Store writes are seeded from
 `updatedAt` at boot so the first paint after a restart is right.
 `scripts/test-thread-activity.ts` covers the promotion, settle, and identity
 rules.
+
+## Processes a conversation runs
+
+Each harness's own process is most of what a conversation costs in memory, so a launch starts no more of them than
+the harness needs. `npx tsx scripts/bench-harness-sessions.ts <harness> <N>` measures N conversations of one harness
+at once through its live driver, each in a sealed home against the scripted model: the process tree's footprint
+(macOS's `phys_footprint`, which counts a binary's shared text once where RSS counts it in every process) and CPU at
+rest, its peak during a turn, where it rests after ten turns, and how long opening, a turn and a resume take.
+
+**Antigravity** runs one `agy acp --app-data-dir <folder>` per conversation and nothing beside it. Until 2026-12-20
+it also passed `--process-per-session`, with which agy started two `acp --worker` processes for each session beside
+the one Mako runs anyway. Measured on agy 1.5.32, 2026-12-20, on a loaded machine (load average 25–40 on 14 cores):
+
+| Conversations | Footprint at rest | After 10 turns | Processes | CPU seconds to open | Open, median | Resume |
+|---|---|---|---|---|---|---|
+| 4, with the flag | 1,182 MB | 1,408 MB | 12 | | 949 ms | 466 ms |
+| 4, without | 447 MB | 648 MB | 4 | | 481 ms | 217 ms |
+| 8, with the flag | 2,349–2,367 MB | 2,810–2,830 MB | 24 | 4.8 | 0.87–1.30 s | 384–438 ms |
+| 8, without | 880–889 MB | 1,311–1,382 MB | 8 | 1.6–2.4 | 0.47–1.50 s | 193–837 ms |
+
+Turn medians were 0.40 s at 4 either way and 0.46–0.55 s with the flag against 0.60–1.24 s without at 8, with
+the run-to-run spread larger than the difference. The work agy does is the same: a session's log is the server's
+(`AgyLiveFiles` reads it when no worker log names the session), its commands lead their own process groups under
+`agy acp` instead of under a worker, and a process's life is still its conversation's, so the Agent Platform
+process-age limit (`AGENT_PLATFORM_LIFETIME`) is unchanged.
 
 ## Starting a Fin only with evidence
 

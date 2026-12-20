@@ -22,7 +22,7 @@ import { ContainerEngine, containersBy, type Container, type ContainerLook } fro
 import { onLinux, onMac, onWindows } from "../base/platform.js"
 import { childInput } from "@mako/sessions/child-input"
 import { parseTable, parseWindowsTable, PS_ARGS, TableIndex, WINDOWS_TABLE_SCRIPT, type Row, type RunLeader } from "../base/process-table.js"
-import { mapLimit } from "@mako/protocol/map-limit"
+import { physicalFootprints } from "../base/process-footprint.js"
 import { preferKilledForMemory } from "../base/memory-kills.js"
 
 
@@ -64,9 +64,6 @@ const PEAK_RUNS = 20
 const PEAK_STEADY_MS = 60_000
 /** A peak is written again only once it grows by this much, so a slow climb doesn't rewrite the file on every look. */
 const PEAK_GROWTH = 1.05
-/** Reading one process's footprint takes about 40 ms, 30 ms of it CPU; a few run at once. */
-const FOOTPRINT_MS = 5_000
-const FOOTPRINT_PARALLEL = 4
 /** Footprints read in one look; the rest wait for the next, and count their resident size meanwhile. */
 const FOOTPRINT_MAX_PIDS = 48
 /** A footprint is read again once its process's resident size has moved this much, or once it's this old. */
@@ -265,8 +262,8 @@ export interface Leftover {
 }
 
 /**
- * What an app held at one look: its processes' physical footprint on macOS,
- * as Activity Monitor counts it, else resident memory, and what its
+ * What an app held at one look: its processes' physical footprint
+ * (`physicalFootprints`), else resident memory, and what its
  * containers hold in the container runtime.
  */
 export interface AppMemory {
@@ -1513,28 +1510,6 @@ function processExists(pid: number): boolean {
 /** Whether any process is left in a run's group: a signal to the group reaches its members after the leader has gone. */
 function groupAlive(pid: number): boolean {
   return processExists(-pid) || processExists(pid)
-}
-
-/**
- * Each process's physical footprint, as Activity Monitor counts it, and the
- * most it has held since it started; resident sizes count shared framework
- * pages in every process, so an Electron app reads high. One `footprint` per
- * process, since one given several measures what they share, which takes
- * seconds. macOS only, and below the agents; a process it can't read is
- * left out.
- */
-async function physicalFootprints(pids: number[]): Promise<Map<number, { bytes: number; peakBytes: number }>> {
-  const found = new Map<number, { bytes: number; peakBytes: number }>()
-  if (!onMac()) return found
-  const readOne = async (pid: number) => {
-    const [command, args] = belowAgents("/usr/bin/footprint", ["--noCategories", "-f", "bytes", "-p", String(pid)])
-    const stdout = await hostProbe(command, args, { timeout: FOOTPRINT_MS }).then((result) => result.stdout, () => "")
-    const bytes = Number(/\]: [^\n]*Footprint: (\d+) B/.exec(stdout)?.[1] ?? Number.NaN)
-    const peak = Number(/phys_footprint_peak: (\d+) B/.exec(stdout)?.[1] ?? Number.NaN)
-    if (Number.isFinite(bytes)) found.set(pid, { bytes, peakBytes: Number.isFinite(peak) ? Math.max(peak, bytes) : bytes })
-  }
-  await mapLimit(pids, FOOTPRINT_PARALLEL, readOne)
-  return found
 }
 
 /** Memory the system could give apps now, and all it has. */

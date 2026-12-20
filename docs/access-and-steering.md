@@ -1563,8 +1563,8 @@ go at the time its driver names (`renewBy`), its window or not, and one whose
 turn ends past it at once (`test:warm-wakes`). The number is `warmLimit`
 (`warm-limit.ts`): an eighth of the memory left after the person's reserve and
 the Fins at work, and never more than 3 GB, divided by what a provider holds
-there (a Fin's light memory from `FinCostModel`, 0.8 GB before it has measured
-any), never fewer than two nor more than eight. That is 2 on an 8 or 16 GB
+there (a Fin's light memory from `FinCostModel`, its processes' physical
+footprint, 0.8 GB before it has measured any), never fewer than two nor more than eight. That is 2 on an 8 or 16 GB
 machine and 3 on a 36 GB Mac or anything larger. A reading that finds memory
 short (the system's pressure level, or swap nearly gone) makes it two for five
 minutes and hibernates the excess at that reading, not at the next turn's end

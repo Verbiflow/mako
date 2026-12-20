@@ -34,7 +34,7 @@ export function SetupScreenView({ project, onBack, desk }: { project: string; on
         </button>
         <h1 className="flex-1 text-ui font-semibold">Setup</h1>
       </header>
-      <div className="web-scroll min-h-0 flex-1 overflow-y-auto pb-[calc(env(safe-area-inset-bottom)+24px)]">
+      <div className="web-scroll min-h-0 flex-1 overflow-y-auto pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+24px)]">
         {desk ? (
           <div className="mx-auto max-w-[50rem] px-10 pt-9">
             <SetupPage folder={project} />

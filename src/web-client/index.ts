@@ -7,6 +7,7 @@ import { WebClient, WebClientContext, type WebClientOptions } from "./client"
 import { startProbe } from "./probe"
 import { SignedOutError } from "./gateway"
 import { holdInstallPrompt } from "./install"
+import { fillOldIcon } from "./old-icon"
 import { followSystemTheme } from "./theme"
 import { webPreferencesStore } from "./account-preferences"
 import { applyProjectIcons } from "@/state/repo-avatars"
@@ -20,6 +21,8 @@ export type { WebClientOptions } from "./client"
  */
 export async function startWebApp(element: HTMLElement, options: WebClientOptions): Promise<void> {
   let client: WebClient | undefined
+  // Before the first paint: a Home Screen icon added under the old status bar style is given the whole screen.
+  fillOldIcon()
   followSystemTheme(() => client?.preferences)
   // The icons the person chose for projects follow the account, as on the desk (`rail.projectIcons`).
   webPreferencesStore.subscribe(() => applyProjectIcons(webPreferencesStore.get().values["rail.projectIcons"]))
