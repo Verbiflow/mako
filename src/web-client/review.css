@@ -1,6 +1,6 @@
 /*
  * Changes on the web: a turn's files as cards, their diffs with both line numbers pinned on the left while the code
- * scrolls sideways, on solid colours so nothing shows through the numbers. The desk's tokens and its diff colours
+ * scrolls sideways (on a phone it wraps instead), on solid colours so nothing shows through the numbers. The desk's tokens and its diff colours
  * (`--added`, `--removed` mixed into the surface, as its own diffs are); hue only for added and removed lines.
  */
 @layer components {
@@ -256,6 +256,20 @@
   .rv-text {
     @apply flex-1 pr-4 pl-1.5 whitespace-pre text-foreground;
     tab-size: 4;
+  }
+  /*
+   * A phone's width holds about forty characters of code past the numbers, and sliding each line sideways to read its
+   * end hid most of every change. There the lines wrap under themselves, as a phone's code review apps show them; the
+   * numbers stay on the line's first row.
+   */
+  @media (max-width: 639px) {
+    .rv-rows {
+      width: 100%;
+    }
+    .rv-text {
+      @apply min-w-0 whitespace-pre-wrap;
+      overflow-wrap: anywhere;
+    }
   }
   .rv-row[data-kind="add"] mark {
     @apply text-inherit;
