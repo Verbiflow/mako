@@ -10,7 +10,7 @@ import { githubApi, githubPullSource } from "./github.js"
  */
 
 /** A REST GET's body, run in `cwd`: `githubApi`, or a stub in a test. */
-export type GitHubApi = (cwd: string, path: string) => Promise<string>
+type GitHubApi = (cwd: string, path: string) => Promise<string>
 
 const User = z.lazy(() => z.looseObject({ login: z.string() }).nullable().optional())
 const Label = z.lazy(() => z.union([z.string(), z.looseObject({ name: z.string().optional() }).transform((label) => label.name)]))
@@ -35,7 +35,7 @@ const RestIssuesSchema = z.lazy(() => z.array(RestIssueSchema))
 const IssueSearchAnswerSchema = z.lazy(() => z.looseObject({ items: z.array(RestIssueSchema) }))
 
 /** An issue as a list row; a pull request (the issues API lists both) is none. */
-export function issueListing(raw: RestIssue): IssueListing | null {
+function issueListing(raw: RestIssue): IssueListing | null {
   if (raw.pull_request !== undefined) return null
   return {
     number: raw.number,

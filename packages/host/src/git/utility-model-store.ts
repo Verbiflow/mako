@@ -80,7 +80,7 @@ export function utilityLegacyFiles(directory: string): LegacyFiles {
   }
 }
 
-export interface UtilityModelStoreOptions {
+interface UtilityModelStoreOptions {
   /**
    * Work the directory needs before it is read, such as moving a profile's
    * files into the shared store. Every read and write waits for it; a failure

@@ -2,7 +2,7 @@ import { hostFetch } from "../base/host-stopping.js"
 import { z } from "zod"
 import type { UtilityConnection } from "../contracts/utility-models.js"
 
-export interface UtilityTokenInput {
+interface UtilityTokenInput {
   instructions: string
   prompt: string
   signal: AbortSignal

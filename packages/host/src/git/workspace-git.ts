@@ -57,7 +57,7 @@ function diffBytes(diff: GitDiff): number {
 const PREVIEW_SET = { files: 25, bytes: 512 * 1024, ms: 5_000, concurrency: 4 }
 
 /** A path to preview, and where it was before a rename. */
-export interface PreviewPath {
+interface PreviewPath {
   path: string
   from?: string
 }

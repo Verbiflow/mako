@@ -118,7 +118,7 @@ function gh(cwd: string, args: string[], env?: Readonly<Record<string, string>>,
  * Until when GitHub holds the pools a pull request needs (REST `core` and `graphql`) for the person's login on this
  * host, or undefined. What was last heard, never a request.
  */
-export function githubLimitedUntil(resources?: readonly string[]): number | undefined {
+function githubLimitedUntil(resources?: readonly string[]): number | undefined {
   const host = hostStopping()
   return host ? readers.get(host)?.limitedUntil(resources) : undefined
 }
@@ -505,7 +505,7 @@ function parseJsonArray<TResult>(
  * so (`toCheck`). Every other run stays as GitHub lists it: gh's rollup doesn't say which event started a run, so a
  * workflow run on both push and pull_request reads as two runs of one check, and neither's outcome may hide the other's.
  */
-export function withoutSuperseded<Check extends { name?: string; workflowName?: string; context?: string; conclusion?: string; startedAt?: string; completedAt?: string }>(checks: readonly Check[]): Check[] {
+function withoutSuperseded<Check extends { name?: string; workflowName?: string; context?: string; conclusion?: string; startedAt?: string; completedAt?: string }>(checks: readonly Check[]): Check[] {
   const key = (check: Check) => `${check.workflowName ?? ""}\0${check.name ?? check.context ?? ""}`
   const cancelled = (check: Check) => check.conclusion?.toUpperCase() === "CANCELLED"
   const at = (check: Check) => timeOf(check.startedAt ?? check.completedAt) ?? Number.NEGATIVE_INFINITY
@@ -669,7 +669,7 @@ function pullRefRepository(url: string): string | undefined {
 }
 
 /** How long a repository branch's required checks are kept once read; a failed read is tried again sooner. */
-export const REQUIRED_FRESH_MS = 60 * 60_000
+const REQUIRED_FRESH_MS = 60 * 60_000
 const REQUIRED_RETRY_MS = 10 * 60_000
 
 /** A ruleset rule as REST lists it for a branch; only `required_status_checks` names checks. */
@@ -971,7 +971,7 @@ async function readQueueEvents(cwd: string, repository: string, number: number, 
 }
 
 /** What `mergeBlockers` reads of a pull request: its base, GitHub's merge facts, its head's checks and what the base requires. */
-export interface MergeFacts {
+interface MergeFacts {
   base: string
   mergeable?: string
   reviewDecision?: string
@@ -1355,7 +1355,7 @@ export async function mergeMethods(cwd: string): Promise<MergeMethod[] | null> {
 }
 
 /** A GitHub Actions run that failed on a commit. */
-export interface FailedRun {
+interface FailedRun {
   id: number
   workflow: string
   url: string

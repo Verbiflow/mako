@@ -33,7 +33,7 @@ export function utilityModelDirectory(input: {
 }
 
 /** The connections' directory in a user root (`HostEnvironment.userRoot`). */
-export function utilityModelsIn(userRoot: string): string {
+function utilityModelsIn(userRoot: string): string {
   return join(userRoot, "utility-models")
 }
 
@@ -42,7 +42,7 @@ export function legacyUtilityModelDirectory(dataRoot: string): string {
   return join(dataRoot, "utility-models")
 }
 
-export interface UtilityModelMigration {
+interface UtilityModelMigration {
   /** Provider files the shared store did not have yet. */
   moved: string[]
   /** Provider files that replaced an older shared copy. */

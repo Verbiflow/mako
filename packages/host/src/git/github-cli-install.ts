@@ -17,7 +17,7 @@ import type { GitHubCliInstall } from "../contracts/github-sign-in.js"
  * against the release's checksums, its `gh` put in `~/.local/bin`, where Mako and a terminal both look. Nothing that's
  * already there is replaced.
  */
-export type GitHubCliInstallDeps = {
+type GitHubCliInstallDeps = {
   home?: string
   platform?: NodeJS.Platform
   arch?: string

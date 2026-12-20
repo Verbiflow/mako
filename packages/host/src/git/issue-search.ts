@@ -8,7 +8,7 @@ const LIST_TTL_MS = 30_000
 /** A folder's repository changes only with its remote; asked again after five minutes. */
 const REPOSITORY_TTL_MS = 5 * 60_000
 
-export interface IssueSearchOptions {
+interface IssueSearchOptions {
   source?: IssueSource
   now?: () => number
   listTtlMs?: number

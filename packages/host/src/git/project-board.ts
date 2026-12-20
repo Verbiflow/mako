@@ -48,8 +48,8 @@ import { GitHubCliMissing, GitHubRateLimitError, GitHubRepositoryLookupError } f
  * One instance belongs to a host; a test makes its own with stub reads and a clock.
  */
 
-export const OPEN_FRESH_MS = 60_000
-export const CLOSED_FRESH_MS = 10 * 60_000
+const OPEN_FRESH_MS = 60_000
+const CLOSED_FRESH_MS = 10 * 60_000
 const VIEWER_FRESH_MS = 5 * 60_000
 /** A pull request's merge state is asked again this often while nothing else moves: its base can move on without it. */
 const MERGE_FRESH_MS = 10 * 60_000
@@ -64,7 +64,7 @@ const OPEN_LIMIT = 50
 const CLOSED_LIMIT = 20
 const MAX_HELD = 2048
 
-export interface ProjectBoardDeps {
+interface ProjectBoardDeps {
   /** A plain REST GET's body (`repos/o/n/pulls?…`), run in `cwd`; throws what `gh` threw. */
   api(cwd: string, path: string): Promise<string>
   /** Who is signed in, null when nobody is; throws `GitHubCliMissing` without `gh`. */

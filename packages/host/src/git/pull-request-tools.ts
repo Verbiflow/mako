@@ -95,7 +95,7 @@ export async function machinePullRequestsAs(dir = MACHINE_IDENTITY_DIR): Promise
 }
 
 /** What `pull_request_status` reads: this branch's pull request, or another of its repository by number, or one job's or run's log. */
-export interface StatusOptions {
+interface StatusOptions {
   logs?: boolean
   repository?: string
   checks?: "all"

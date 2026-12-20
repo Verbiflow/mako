@@ -40,11 +40,11 @@ export interface UtilityModel {
   complete(request: UtilityRequest, signal: AbortSignal): Promise<string>
 }
 
-export type UtilityResolution =
+type UtilityResolution =
   | { kind: "ready"; model: UtilityModel }
   | { kind: "unavailable"; reason: string }
 
-export interface UtilityWorkOptions {
+interface UtilityWorkOptions {
   models: Pick<UtilityModelStore, "choices" | "choose" | "settings" | "load">
 }
 

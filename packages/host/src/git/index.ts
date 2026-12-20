@@ -40,7 +40,7 @@ export { registerIssueTools, type IssueToolDeps } from "./issue-tools.js"
 
 export { UtilityRunWhen } from "./automation-run-when.js"
 
-export interface GitMethodsDeps {
+interface GitMethodsDeps {
   /** Thread worktrees remember each branch's pull request; a new or merged one makes them read it again. */
   worktrees: { forgetPulls(): void } | null
   withHost<T>(run: (host: GitTab) => T | Promise<T>): Promise<T>
