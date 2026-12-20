@@ -768,8 +768,15 @@ function threadKey(account: string, thread: string): string {
 export const RETIRE_MS = 7 * 24 * 60 * 60_000
 
 function retire(state: BrokerState, at: number): void {
-  for (const [id, held] of Object.entries(state.leases)) if (held.ended && at - held.ended.at >= RETIRE_MS) delete state.leases[id]
-  for (const [key, answer] of Object.entries(state.answers)) if ("lease" in answer && !state.leases[answer.lease.id]) delete state.answers[key]
+  // In place, as `anyLease` looks: every step runs this over every lease.
+  for (const id in state.leases) {
+    const ended = state.leases[id]!.ended
+    if (ended && at - ended.at >= RETIRE_MS) delete state.leases[id]
+  }
+  for (const key in state.answers) {
+    const answer = state.answers[key]!
+    if ("lease" in answer && !state.leases[answer.lease.id]) delete state.answers[key]
+  }
 }
 
 /** The grant that decides a need, by the narrowest scope and then the newest; or why none does. */
