@@ -8,7 +8,7 @@
  *
  * The language:
  * - one face, the code font, at one size on a cell grid: a line is `--cn-lh`, a cell `1ch`;
- * - a three-cell gutter left of the column holds what a line is: ❯ the person, ● a call (its colour how it ended,
+ * - a three-cell gutter left of the column holds what a line is: ❯ the person, ● a call (grey, red when it failed,
  *   a turning star while it runs), ✻ a thought or a stretch of work, ◆ a Fin's report, ▤ a plan, ▸ a fold;
  * - a call's words run on a dotted leader to its facts at the right edge;
  * - what a call returned hangs under it on a tree (├─ each line, └─ the last); a command is a ```sh fence;
@@ -279,8 +279,9 @@
 [data-chat-style="console"] [data-transcript-tool] [data-lead]::before {
   content: "●";
 }
+/* A call that ended well is the common case and says nothing: a quiet dot. Only a failure takes a hue. */
 [data-chat-style="console"] [data-transcript-tool][data-tool-state="done"] [data-lead]::before {
-  color: var(--positive);
+  color: var(--cn-ink-3);
 }
 [data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] [data-lead]::before {
   color: var(--negative);
