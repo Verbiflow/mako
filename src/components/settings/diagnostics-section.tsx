@@ -4,9 +4,9 @@ import { AppshotShortcutReadout } from "@/components/settings/appshots-section"
 import { desktop } from "@/state/desktop"
 import { IfCanReveal } from "@/components/ui/machine-gate"
 import { diagnostics } from "@/state/diagnostics"
-import { copyAge, formatBytes, formatRelative, formatTime } from "@/lib/format"
+import { copyAge, formatBytes, formatDuration, formatRelative, formatTime } from "@/lib/format"
 import type { CrashReport } from "@mako/host/contracts/crash-report"
-import type { ProviderResidencySnapshot } from "@mako/host/contracts/provider-residency"
+import type { ProviderHold, ProviderResidencyEntry, ProviderResidencySnapshot } from "@mako/host/contracts/provider-residency"
 import { FIN_WORD, finsWord, type AgentsDiagnostics } from "@mako/host/contracts/agents"
 import type { NativeRoutingReading } from "@mako/host/contracts/native-routing"
 import { harnessLabel } from "@/lib/harness-label"
@@ -222,6 +222,7 @@ export function DiagnosticsSection() {
               or waiting) of a {formatBytes(residency.memory.budget)} budget.{" "}
               {residency.memory.unloaded} more were unloaded and load again when opened.
             </p>
+            <HoldsReadout entries={residency.entries} />
             {residency.memory.held.length > 0 ? (
               <p className="mt-1 text-label leading-relaxed text-faint">
                 Largest in memory:{" "}
@@ -251,7 +252,7 @@ export function DiagnosticsSection() {
                         {entry.provider}: {entry.title}
                       </span>
                       <span className="shrink-0 text-label text-faint">
-                        {entry.state}
+                        {entryState(entry)}
                       </span>
                     </span>
                     {entry.work ? <BackgroundWorkReadout work={entry.work} /> : null}
@@ -360,6 +361,55 @@ function SessionReaderRow({ history }: { history: SessionReaderHistory }) {
  * was read from, so a session that looks done but wakes later can be read
  * without a debugger.
  */
+/** Why a provider stays up, in words (`ProviderHold`). */
+const HOLD_WORDS = {
+  "turn": "a turn runs",
+  "background-tasks": "its background tasks run",
+  "native-agents": "its own agents run",
+  "goal": "it works toward a goal",
+  "queued": "a message waits",
+  "changing": "it is starting, closing or changing",
+  "no-record": "no turn has finished to resume from",
+  "not-resumable": "it can't be resumed",
+  "continuing": "it continues on its own",
+  "waiting-on-person": "it waits on an answer",
+  "approval-answer": "an approval is on its way",
+  "action": "an action is pending",
+  "watcher": "a watcher it armed runs",
+  "composing": "someone is writing to it",
+  "fins-at-work": "its Fins are at work",
+  "watched": "a window shows it",
+  "watched-elsewhere": "another device follows it",
+  "workspace-busy": "its checkout is busy",
+  "owner-check": "its owner is being checked",
+  "storage-fault": "its record couldn't be saved",
+  "cannot-resume": "the session ledger can't take it back",
+  "host-stopping": "the host is stopping",
+  "idle": "resting",
+} satisfies Record<ProviderHold, string>
+
+/** An entry's state, why it holds, and how long it has rested: "protected, its Fins are at work, idle 2h 5m". */
+function entryState(entry: ProviderResidencyEntry): string {
+  const parts: string[] = [entry.state]
+  if (entry.hold && entry.hold !== "idle") parts.push(HOLD_WORDS[entry.hold])
+  if (entry.idleSince !== undefined) parts.push(`idle ${formatDuration(Date.now() - entry.idleSince)}`)
+  if (entry.hibernatesAt !== undefined) parts.push(`hibernates in ${formatDuration(entry.hibernatesAt - Date.now())}`)
+  return parts.join(", ")
+}
+
+/** How many providers each hold keeps up outside the warm limit, most first: why so many are alive. */
+function HoldsReadout({ entries }: { entries: ProviderResidencyEntry[] }) {
+  const counts = new Map<ProviderHold, number>()
+  for (const entry of entries) if (entry.state === "protected" && entry.hold) counts.set(entry.hold, (counts.get(entry.hold) ?? 0) + 1)
+  if (!counts.size) return null
+  return (
+    <p className="mt-1 text-label leading-relaxed text-faint">
+      Kept up outside the warm limit because{" "}
+      {[...counts].sort((left, right) => right[1] - left[1]).map(([hold, count]) => `${HOLD_WORDS[hold]} (${count})`).join(" · ")}
+    </p>
+  )
+}
+
 function BackgroundWorkReadout({ work }: { work: NonNullable<ProviderResidencySnapshot["entries"][number]["work"]> }) {
   return (
     <div data-background-readout className="flex flex-col gap-0.5 pl-2 text-label text-faint">

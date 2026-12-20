@@ -799,6 +799,16 @@ async function expectRefusesWhatWontGo(): Promise<void> {
   }
 }
 
+/** Why a conversation's provider stays up, as Diagnostics reads it. */
+function holdOf(w: AgentsWorld, conversation: string): string | undefined {
+  return w.live.residency().entries.find((entry) => entry.conversationId === conversation)?.hold
+}
+
+function entryOf(w: AgentsWorld, conversation: string): { state: string; hold?: string } | undefined {
+  const entry = w.live.residency().entries.find((each) => each.conversationId === conversation)
+  return entry && { state: entry.state, ...(entry.hold && { hold: entry.hold }) }
+}
+
 /** A world whose Apex has one Fin at rest, and a record of each `expect` and `submit` the engine makes, in order. */
 async function family(options: { providerIdleMs?: number } = {}) {
   const gate = { open: () => {} }
@@ -871,6 +881,8 @@ async function sendWakesASleepingFin(): Promise<void> {
   assert.ok(!("refused" in busy), JSON.stringify(busy))
   await until("the Fin to be at work", () => w.prompts.some((prompt) => prompt.conversation === f.fin && prompt.text.includes("Take your time")))
   assert.equal(w.live.hibernateIfIdle(f.apex.conversation), false, "a working Fin holds its Apex")
+  assert.equal(holdOf(w, f.apex.conversation), "fins-at-work", "and Diagnostics says why")
+  assert.equal(holdOf(w, f.fin), "turn", "the Fin itself is active for its turn")
   f.calls.length = 0
   const behind = await w.agents.send(f.apex.caller, { to: "labels", text: "Then this", clientKey: randomUUID(), reply: "none" })
   assert.ok(!("refused" in behind), JSON.stringify(behind))
@@ -967,9 +979,11 @@ async function readersAndQuestions(): Promise<void> {
     assert.equal(w.live.session(id)?.connection, "connected")
     const warm = w.live.warmProviders()
     assert.ok(warm >= 1)
+    assert.equal(holdOf(w, id), "idle", "a resting Apex is warm")
     w.agents.threadWatched("desk", id, true)
     w.agents.threadWatched("phone", id, true)
     assert.equal(w.live.warmProviders(), warm - 1)
+    assert.deepEqual(entryOf(w, id), { state: "protected", hold: "watched" }, "a watched one is held, and says so")
     w.agents.threadWatched("desk", id, false)
     assert.equal(w.live.hibernateIfIdle(id), false)
     w.agents.threadWatched("phone", id, false)
@@ -979,6 +993,7 @@ async function readersAndQuestions(): Promise<void> {
     await w.settle()
     assert.equal(w.live.session(id)?.status, "ready")
     assert.equal(w.live.hibernateIfIdle(id), false, "the Fin ended but its question still needs an answer")
+    assert.equal(holdOf(w, id), "fins-at-work")
     console.log("attention: the last viewer leaving restores eligibility, an ended Fin with an unanswered question protects its Apex")
   } finally {
     await w.close()
