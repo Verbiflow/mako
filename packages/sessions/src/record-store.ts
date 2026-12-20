@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { createReadStream, existsSync, mkdirSync } from "node:fs"
 import { mkdir, open, rename, rm, stat, writeFile } from "node:fs/promises"
-import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises"
+import { setImmediate as nextTurn } from "node:timers/promises"
 import { dirname, isAbsolute, join, relative } from "node:path"
 import { DatabaseSync as DatabaseSyncConstructor, type DatabaseSync, type StatementSync } from "node:sqlite"
 import { stageFile } from "@mako/lazy/atomic-file"
@@ -28,7 +28,7 @@ import { planSupersede, supersededPage, supersededTable, type SupersedePlan } fr
 import { EVIDENCE_RULES, givenVersion, mergeWriters, outdatedOf, restoreGate, STREAM_RUNTIME_SCAN, writersOf, type InstalledReading, type OutdatedRuntime, type RecordWriter, type RecordWriterRule, type SessionWriters, SessionWritersSchema, type WriterEvidence, type WriterScan, type WriterSource } from "./record-writers.js"
 import type { RecordRef } from "./entries.js"
 import { namesBuild } from "./runtime-version.js"
-import { SqliteBusy } from "./providers/sqlite-busy.js"
+import { beginWriting } from "./providers/sqlite-busy.js"
 import { atOnce, inSlices, SLICE_MS as TURN_MS, type Steps } from "./slices.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { HeldPrints, type HeldRedaction } from "./held-redaction.js"
@@ -210,8 +210,6 @@ const STAGED_BYTES = 4 * 1024 * 1024
  * until its next commit, and a repack while it drops chunks.
  */
 const STORE_WRITE_WAIT_MS = 60_000
-/** The longest a write sleeps between tries for a write lock another connection holds. */
-const STORE_WRITE_RETRY_MS = 20
 /** How long a restore waits for a running harness to release its database's write lock. */
 const WRITE_BUSY_TIMEOUT_MS = 30_000
 /** How far back from an append cursor a capture checks that nothing before it was rewritten. */
@@ -868,27 +866,6 @@ class Turns {
 
   get waiting(): boolean {
     return this.queue.length > 0
-  }
-}
-
-/**
- * Begins a write transaction (`BEGIN IMMEDIATE`) on `db`, waiting up to `waitMs` for another connection's write lock.
- * SQLite would wait for it on this thread, holding the loop, so each try waits for nothing and the loop turns between
- * tries; the connection's own busy timeout is `waitMs` again after.
- */
-async function beginWriting(db: DatabaseSync, waitMs: number): Promise<void> {
-  const since = Date.now()
-  for (let wait = 1; ; wait = Math.min(wait * 2, STORE_WRITE_RETRY_MS)) {
-    db.exec("PRAGMA busy_timeout = 0")
-    try {
-      db.exec("BEGIN IMMEDIATE")
-      return
-    } catch (error) {
-      if (!SqliteBusy.safeParse(error).success || Date.now() - since >= waitMs) throw error
-    } finally {
-      db.exec(`PRAGMA busy_timeout = ${waitMs}`)
-    }
-    await delay(wait)
   }
 }
 
