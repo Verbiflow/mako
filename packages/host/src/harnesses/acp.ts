@@ -4,7 +4,7 @@ import type { ApprovalSubmission } from "../contracts/approval-response.js"
 import { handOff, preparePrompt, preparePromptAsync, TurnInProgressError, type PromptDispatch } from "./prompt-dispatch.js"
 import { z } from "zod"
 import { randomUUID } from "node:crypto"
-import { SHUTDOWN_GRACE_MS, type AdmittedStartOptions, type DriverSideQuestion, type ProviderSteerInput, type ProviderSteerResult } from "./live-driver.js"
+import { SHUTDOWN_GRACE_MS, type AdmittedStartOptions, type ConversationTools, type DriverSideQuestion, type ProviderSteerInput, type ProviderSteerResult } from "./live-driver.js"
 import { createLiveEngine } from "./live-engine.js"
 import { AcpPromptTurn, type AcpTurnEnding } from "./acp-prompt-turn.js"
 import { AcpCompaction, STORE_COMPACTED } from "./acp-compaction.js"
@@ -42,6 +42,7 @@ import { acpReadable, acpWritable, inWireOrder, screenSessionUpdates } from "./a
 import type {
   ClientSideConnection,
   LoadSessionRequest,
+  McpCapabilities,
   LoadSessionResponse,
   McpServer,
   NewSessionRequest,
@@ -79,7 +80,7 @@ import { AcpModelWindow } from "./acp-usage.js"
 import type { JsonObject } from "../contracts/json.js"
 import { environmentForExecutable } from "../base/executable.js"
 import { acpMcpServers } from "../tools/index.js"
-import type { McpTransport } from "../contracts/mcp-skills-integrations.js"
+import type { McpRegistrySnapshot, McpTransport } from "../contracts/mcp-skills-integrations.js"
 import type { LivePermissionRequest, LivePermissionResponse, PromptAttachment, LiveSessionMode, LiveSessionState } from "../contracts/providers-acp.js"
 import { childInput } from "@mako/sessions/child-input"
 import type { AcpEngineDependencies, AcpLive as Live } from "./acp-live.js"
@@ -473,32 +474,9 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       const advertised = initialized.agentCapabilities?.promptCapabilities ?? {}
       live.promptCapabilities = source.readsUnadvertised?.image ? { ...advertised, image: true } : advertised
       live.closesSession = Boolean(initialized.agentCapabilities?.sessionCapabilities?.close)
-      const mcpCapabilities = initialized.agentCapabilities?.mcpCapabilities
-      const transports: McpTransport[] = ["stdio"]
-      if (mcpCapabilities?.http) transports.push("http")
-      if (mcpCapabilities?.sse) transports.push("sse")
-      live.mcpServers = dependencies.servesMcp()
-        ? acpMcpServers(
-            mcpSnapshot,
-            harness,
-            transports
-          )
-        : []
-      const inConfig = spec.prepareMcp && dependencies.serversVia === "launch"
-      if (mcpCapabilities?.http) live.mcpServers.push(...makoMcp)
-      // An agent that takes HTTP servers neither in its session nor in a config of the launch's own never sees Mako's tools.
-      else if (makoMcp.length && !inConfig) hostWarn("acp", "Mako's servers not delivered: the agent takes no HTTP MCP servers", { harness, conversation: id })
-      // An agent that keeps only what fits its tool budget is handed what fits, Mako's own first, then the servers added
-      // to Mako, then the rest; what doesn't fit is reached through `mako`'s `more_tools` (`tools/tool-overflow.ts`).
-      const budget = source.layer.toolBudget
-      const fit = options.conversationTools?.fitTools
-      if (budget && fit && live.mcpServers.some((server) => !makoMcp.includes(server))) {
-        const offered = live.mcpServers
-        const priority = [...offered.filter((server) => makoMcp.includes(server)), ...offered.filter((server) => !makoMcp.includes(server))]
-        const handed = new Set(await trace.step("mcp-preparation", () => fit(priority, budget.bytes, { cwd: workingDir, env: environmentForExecutable(executable, env) })))
-        live.mcpServers = offered.filter((server) => handed.has(server))
-      }
-      acpDelivery(delivery, makoMcp, inConfig ? preparedServers : live.mcpServers)
+      await handServers(live, initialized.agentCapabilities?.mcpCapabilities, {
+        snapshot: mcpSnapshot, mako: makoMcp, prepared: preparedServers, configured: spec.prepareMcp !== undefined,
+      }, { delivery, fit: options.conversationTools?.fitTools, trace, executable, env })
       // Mako's blocks go into the agent's own system prompt where it offers that, and Mako's note leaves them out: with
       // them, what the agent's reach leaves Mako to say, as the note would carry it (`carriedBlocks`): on a launch with
       // no hook to answer its calls (`callsUnchecked`), the refused routes as rules too; and the project's instruction
@@ -620,6 +598,45 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       await liveClose(id).catch(() => undefined)
       throw new ProviderFailureError(surfaced, error instanceof HostFailureError || surfaced === message ? failureEvidenceOf({ error }) : providerTextEvidence(surfaced), { cause: error })
     }
+  }
+
+  /**
+   * Which MCP servers a session is handed (`live.mcpServers`), from what `initialize` says the agent takes: the
+   * person's servers where Mako serves MCP, and Mako's own where it takes HTTP ones. The conversation's tool delivery
+   * learns which servers the agent reaches, in its session or in the config its launch wrote (`configured`).
+   */
+  async function handServers(live: Live, capabilities: McpCapabilities | undefined, servers: {
+    snapshot: McpRegistrySnapshot
+    mako: McpServer[]
+    prepared: McpServer[]
+    configured: boolean
+  }, launch: {
+    delivery: ToolDelivery
+    fit: ConversationTools["fitTools"]
+    trace: AdmittedStartOptions["trace"]
+    executable: string
+    env: NodeJS.ProcessEnv
+  }): Promise<void> {
+    const { mako } = servers
+    const transports: McpTransport[] = ["stdio"]
+    if (capabilities?.http) transports.push("http")
+    if (capabilities?.sse) transports.push("sse")
+    live.mcpServers = dependencies.servesMcp() ? acpMcpServers(servers.snapshot, harness, transports) : []
+    const inConfig = servers.configured && dependencies.serversVia === "launch"
+    if (capabilities?.http) live.mcpServers.push(...mako)
+    // An agent that takes HTTP servers neither in its session nor in a config of the launch's own never sees Mako's tools.
+    else if (mako.length && !inConfig) hostWarn("acp", "Mako's servers not delivered: the agent takes no HTTP MCP servers", { harness, conversation: live.id })
+    // An agent that keeps only what fits its tool budget is handed what fits, Mako's own first, then the servers added
+    // to Mako, then the rest; what doesn't fit is reached through `mako`'s `more_tools` (`tools/tool-overflow.ts`).
+    const budget = source.layer.toolBudget
+    const { fit } = launch
+    if (budget && fit && live.mcpServers.some((server) => !mako.includes(server))) {
+      const offered = live.mcpServers
+      const priority = [...offered.filter((server) => mako.includes(server)), ...offered.filter((server) => !mako.includes(server))]
+      const handed = new Set(await launch.trace.step("mcp-preparation", () => fit(priority, budget.bytes, { cwd: live.cwd, env: environmentForExecutable(launch.executable, launch.env) })))
+      live.mcpServers = offered.filter((server) => handed.has(server))
+    }
+    acpDelivery(launch.delivery, mako, inConfig ? servers.prepared : live.mcpServers)
   }
 
   /**
