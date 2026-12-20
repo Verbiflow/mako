@@ -254,8 +254,11 @@ export interface DeviceRoom {
   why?: string
 }
 
-/** What `working` holds besides the asker's own tree's Fins: " (2 of them other Threads', 1 another place's work it runs)". */
-function deviceParts(parts: { others?: number; lent?: number }): string {
+/** What a device's `working` holds besides the asker's own tree's Fins. */
+export type DeviceParts = Pick<DeviceRoom, "others" | "lent">
+
+/** `DeviceParts` in words: " (2 of them other Threads', 1 another place's work it runs)". */
+function deviceParts(parts: DeviceParts): string {
   const said = [...parts.others ? [`${parts.others} of them other Threads'`] : [], ...parts.lent ? [`${parts.lent} another place's work it runs`] : []]
   return said.length ? ` (${said.join(", ")})` : ""
 }
@@ -268,7 +271,7 @@ const FINS_PAST = "Fins already at work keep going when the number drops, and a 
  * now and why, and Fins past it and why they run. A count lowered for now reads like a bug as "4 of the 1", and one
  * past its number as "8 of the 7".
  */
-export function deviceRoomWords(working: number, limit: Extract<FinPlaceLimit, { place: "device" }>, parts: { others?: number; lent?: number } = {}): string {
+export function deviceRoomWords(working: number, limit: Extract<FinPlaceLimit, { place: "device" }>, parts: DeviceParts = {}): string {
   const of = limit.atOnce
   const past = working - of
   const pastWords = past > 0 ? `${past} past it: ${FINS_PAST}` : ""
@@ -279,12 +282,12 @@ export function deviceRoomWords(working: number, limit: Extract<FinPlaceLimit, {
 }
 
 /** `DeviceRoom.why`: said only while the number is lowered or passed, so a plain count carries no words. */
-export function deviceRoomWhy(working: number, limit: Extract<FinPlaceLimit, { place: "device" }>, parts: { others?: number; lent?: number } = {}): string | undefined {
+export function deviceRoomWhy(working: number, limit: Extract<FinPlaceLimit, { place: "device" }>, parts: DeviceParts = {}): string | undefined {
   return limit.lowered || working > limit.atOnce ? deviceRoomWords(working, limit, parts) : undefined
 }
 
 /** Why a place takes no more Fins now, in the words a refused start or a queued one says; undefined while it has room. */
-export function placeFull(limit: FinPlaceLimit, working: number, parts: { others?: number; lent?: number } = {}): string | undefined {
+export function placeFull(limit: FinPlaceLimit, working: number, parts: DeviceParts = {}): string | undefined {
   if (limit.place === "device") return working < limit.atOnce ? undefined : deviceRoomWords(working, limit, parts)
   if (limit.unavailable) return "the account's cloud limits could not be confirmed"
   if (limit.atOnce !== undefined && working >= limit.atOnce) return `${working} of the ${limit.atOnce} cloud Fins the person's plan runs at once are at work`
