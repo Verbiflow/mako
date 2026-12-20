@@ -107,7 +107,14 @@ ids or shares a stdin stream. Fourteen sessions' copies of one small Node server
   `mcp_list_tools` and `mcp_call_tool`. Cursor has no sealed run.
 
 A harness's own server of the same name as a shared one is still started by that harness; moving it onto Mako's
-list is what lets it share.
+list is what lets it share. An agent proposes that with the `mcp` tool's `move`, which `list` offers for a harness's
+local server for every folder (`movable`). It's always the person's to approve, whatever "Agents may add servers"
+says, because it changes a harness's own file. The card shows where it's taken from and the values it will need by
+name, never a value: Mako reads only the names of a harness's variables. Once approved, the server goes on Mako's
+list, where it runs once for every Thread. Each harness's copy that runs the same command, arguments and variables
+comes off through that harness's authoring path, which keeps the file as it was in Mako's backups, but only once the
+person has given the server's values, so no harness goes without it meanwhile (`McpProposals.valuesGiven`). A copy
+that changed since the card was shown stays as it is. A command that holds what looks like a key can't move.
 
 An agent changes these servers with the `mcp` tool on the `mako` server
 (`tools/mcp-tool.ts`, `contracts/mcp-tool.ts`): `list` names every server its
