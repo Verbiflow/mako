@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 43
     },
-    "sha256": "31c231ed9f3670506a1c1cf4d31b7b9752c83403be89758c3b68a96b9ee25618",
+    "sha256": "7f0a6f1d7612b2e6920f88f17f4e8d04ed33f938d345e21278397654ea5e2d50",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -175,7 +175,6 @@
       "automations-cloud:CloudRunSchema": "8a0dabbbf391b4ea",
       "automations-cloud:CloudRunStartSchema": "4b7d321f591886d0",
       "automations-cloud:CloudRunStartedSchema": "7eafb236bc528d9c",
-      "automations-cloud:CloudRunsSchema": "7ce178fdea4a1f9e",
       "automations-cloud:CloudTriggerSchema": "bf1fe2bd1fb3d1c2",
       "automations-cloud:DEFAULT_AWAY_ORDER[0]": "b4e2330b0476ebe4",
       "automations-cloud:DEFAULT_AWAY_ORDER[1]": "bf99c34ab6beaa66",
@@ -1005,7 +1004,6 @@
       "version:GRANTS_PUSH_LINK_VERSION": "c6f3ac57944a5314",
       "version:LEND_LINK_VERSION": "c2356069e9d1e79c",
       "version:LINK_VERSION": "44cb730c420480a0",
-      "version:LISTING_VERSION": "4b227777d4dd1fc6",
       "version:LOST_TURN_LINK_VERSION": "0b918943df0962bc",
       "version:MEDIA_VERSION": "4e07408562bedb8b",
       "version:MOVES_VERSION": "4fc82b26aecb47d2",
@@ -1060,6 +1058,10 @@
       {
         "sha256": "31c231ed9f3670506a1c1cf4d31b7b9752c83403be89758c3b68a96b9ee25618",
         "reason": "Removed the inactive project-preparation schemas (manifest, slot requests, receipts, GitHub roles): no host, gateway or desk build sends or reads them since their only user, the source-project publisher, was deleted on 2026-12-04; packages/protocol/test/handoff-project.mjs keeps the slot and copier checks."
+      },
+      {
+        "sha256": "7f0a6f1d7612b2e6920f88f17f4e8d04ed33f938d345e21278397654ea5e2d50",
+        "reason": "Removed exports no build reads: CloudRunsSchema (hosts read the runs page run by run with their own lenient schema, and the gateway builds the page without it) and LISTING_VERSION (the listing frame is still decoded and dropped by its schema in runtime-frames.ts, which is unchanged). No shape on the wire changed; npm run test:protocol passes."
       }
     ]
   },

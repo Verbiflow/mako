@@ -882,11 +882,3 @@ export async function pairingCode(parts: { newSpki: string; trustedSpki: string;
   const number = ((digest[0]! << 24) | (digest[1]! << 16) | (digest[2]! << 8) | digest[3]!) >>> 0
   return String(number % 1_000_000).padStart(6, "0")
 }
-
-/** A grant's or a pairing's time left, as Settings says it. */
-export function timeLeftWords(ms: number): string {
-  if (ms <= 0) return "expired"
-  if (ms < 3_600_000) return `${Math.max(1, Math.round(ms / 60_000))} min left`
-  if (ms < DAY_MS) return `${Math.round(ms / 3_600_000)} h left`
-  return `${Math.round(ms / DAY_MS)} days left`
-}
