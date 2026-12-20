@@ -69,8 +69,9 @@ function PlanLead({ state, folded, onFold }: { state: PlanState; folded: boolean
   const lead = (
     <>
       <ClipboardListIcon className="size-3.5 shrink-0" />
-      <span className="shrink-0">{state.complete ? "Plan" : state.label}</span>
-      {state.superseded ? <span className="min-w-0 truncate text-faint">· Earlier revision · {state.title}</span> : null}
+      {/* A plan a later one replaced is "Earlier plan", named by its heading when it has one. */}
+      <span className="shrink-0">{state.superseded ? "Earlier plan" : state.complete ? "Plan" : state.label}</span>
+      {state.superseded && state.heading ? <span className="min-w-0 truncate text-faint">· {state.heading}</span> : null}
     </>
   )
   return (

@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react"
 import type { ProposedPlan } from "@mako/sessions/content"
 import { toast } from "sonner"
-import { proposedPlanTitle } from "@/lib/proposed-plan"
+import { proposedPlanHeading, proposedPlanTitle } from "@/lib/proposed-plan"
 import { useAcp } from "@/state/acp"
 import { PlanBuiltElsewhereError, usePlanBuild } from "@/state/plan-builds"
 import {
@@ -16,6 +16,8 @@ import { viewer } from "@/state/viewer"
 /** Where a plan stands, as its card, its tab and the composer show it. */
 export interface PlanState {
   title: string
+  /** The plan's own heading, when it has one: an earlier plan's row names it by that alone. */
+  heading?: string
   complete: boolean
   superseded: boolean
   awaiting: boolean
@@ -39,6 +41,7 @@ export function usePlanState(source: PlanSource, plan: ProposedPlan, streaming =
   const elsewhere = build && !builtHere ? build.conversation : undefined
   const openBuild = useAcp((state) => (elsewhere && state.conversations[elsewhere] ? elsewhere : undefined))
   const complete = plan.status === "proposed"
+  const heading = proposedPlanHeading(plan.text)
   // A turn waiting on its plan approval is still running, but its plan is complete.
   const ready = complete && (!streaming || awaiting) && !plan.truncated && Boolean(source.liveId || source.threadPath)
   const label = !complete
@@ -52,6 +55,7 @@ export function usePlanState(source: PlanSource, plan: ProposedPlan, streaming =
           : "Proposed plan"
   return {
     title: proposedPlanTitle(plan.text),
+    ...(heading && { heading }),
     complete,
     superseded,
     awaiting,
