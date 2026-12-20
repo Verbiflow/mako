@@ -650,6 +650,38 @@ function borrowerKey(borrower: Borrower): string {
 }
 
 /**
+ * What `clone` makes of a held lease or a need, by the object it read: a step replaces a record it changes and never
+ * edits one in place, so a record seen once is the same record, already checked, in every later state. Checking each
+ * one on every step parsed every lease the broker held, thousands of times in one pass of renewals.
+ */
+const leaseChecks = new WeakMap<object, { lease: Lease; key: string } | null>()
+const needChecks = new WeakMap<object, Need | null>()
+
+function checkedLease(held: LeaseState | undefined): { lease: Lease; key: string } | undefined {
+  // Read from disk, a held lease may be anything: only an object can be remembered, and anything else is no lease.
+  if (!(held instanceof Object)) return undefined
+  let checked = leaseChecks.get(held)
+  if (checked === undefined) {
+    const lease = LeaseSchema.safeParse(held.lease)
+    const correlation = Id.safeParse(held.correlation)
+    checked = lease.success && correlation.success ? { lease: lease.data, key: needKey(lease.data.borrower, correlation.data) } : null
+    leaseChecks.set(held, checked)
+  }
+  return checked ?? undefined
+}
+
+function checkedNeed(need: Need): Need | undefined {
+  if (!(need instanceof Object)) return undefined
+  let checked = needChecks.get(need)
+  if (checked === undefined) {
+    const parsed = NeedSchema.safeParse(need)
+    checked = parsed.success ? parsed.data : null
+    needChecks.set(need, checked)
+  }
+  return checked ?? undefined
+}
+
+/**
  * Keep current answers, recover old lease answers only from their structured lease/correlation, and rebuild pending
  * work from its validated Need. Unattributed old refusals miss once. No legacy key is decoded. Canonical work wins
  * a duplicate from an old writer; leases and the winning ask/wait's IDs and queue times are never rewritten.
@@ -659,11 +691,9 @@ function clone(state: BrokerState): BrokerState {
   const answers: BrokerState["answers"] = {}
   const leaseAnswer = (answer: BorrowAnswer) => {
     if (!("lease" in answer)) return undefined
-    const held = state.leases[answer.lease.id]
-    const lease = LeaseSchema.safeParse(held?.lease)
-    const correlation = Id.safeParse(held?.correlation)
-    if (!lease.success || !correlation.success || lease.data.borrower.account !== state.account) return undefined
-    return { key: needKey(lease.data.borrower, correlation.data), answer: { lease: lease.data } }
+    const checked = checkedLease(state.leases[answer.lease.id])
+    if (!checked || checked.lease.borrower.account !== state.account) return undefined
+    return { key: checked.key, answer: { lease: checked.lease } }
   }
   for (const [key, answer] of Object.entries(state.answers)) {
     if (!currentNeedKey(key)) continue
@@ -673,12 +703,12 @@ function clone(state: BrokerState): BrokerState {
     // A pending answer is valid only while its retained ask below still exists.
   }
   const pending = Object.entries(state.asks).flatMap(([id, ask]) => {
-    const need = NeedSchema.safeParse(ask.need)
-    if (!need.success || need.data.for.account !== state.account || ask.ask !== id) return []
-    const key = needKey(need.data.for, need.data.correlationId)
+    const need = checkedNeed(ask.need)
+    if (!need || need.for.account !== state.account || ask.ask !== id) return []
+    const key = needKey(need.for, need.correlationId)
     const known = state.answers[key]
     const preferred = known && "pending" in known && known.pending === "source" && known.ask === id ? 0 : 1
-    return [{ id, ask: { ...ask, need: need.data }, key, preferred }]
+    return [{ id, ask: { ...ask, need }, key, preferred }]
   }).sort((a, b) => a.preferred - b.preferred || a.ask.at - b.ask.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   const currentPendingKeys = new Set(pending.filter((item) => item.preferred === 0).map((item) => item.key))
   for (const [key, answer] of Object.entries(state.answers)) {
@@ -702,10 +732,10 @@ function clone(state: BrokerState): BrokerState {
 
   const waiting: BrokerState["waiting"] = {}
   const line = Object.entries(state.waiting).flatMap(([oldKey, wait]) => {
-    const need = NeedSchema.safeParse(wait.need)
-    if (!need.success || need.data.for.account !== state.account) return []
-    const key = needKey(need.data.for, need.data.correlationId)
-    return [{ wait: { ...wait, need: need.data }, key, preferred: oldKey === key ? 0 : 1 }]
+    const need = checkedNeed(wait.need)
+    if (!need || need.for.account !== state.account) return []
+    const key = needKey(need.for, need.correlationId)
+    return [{ wait: { ...wait, need }, key, preferred: oldKey === key ? 0 : 1 }]
   }).sort((a, b) => a.preferred - b.preferred || a.wait.since - b.wait.since || (a.wait.ask < b.wait.ask ? -1 : a.wait.ask > b.wait.ask ? 1 : 0))
   for (const { wait, key } of line) if (!answers[key] && !waiting[key]) waiting[key] = wait
 
