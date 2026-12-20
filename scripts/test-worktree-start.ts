@@ -361,6 +361,13 @@ await assert.rejects(service.switchBranch(switchId, { branch: "fin/third", base:
 writeFileSync(join(switching.path, "app", "app.txt"), "changed\n")
 await assert.rejects(service.switchBranch(switchId, { branch: "fin/third" }), /app has uncommitted changes, which would ride onto fin\/third\. Commit them on fin\/second first/)
 git(join(switching.path, "app"), "checkout", "--", "app.txt")
+// app refuses fin/fourth only at the switch (a branch fin/fourth/x holds its name as a folder): api, switched first,
+// goes back to fin/second and drops the branch it made, so the worktree is never on two branches.
+git(join(switching.path, "app"), "branch", "fin/fourth/x")
+await assert.rejects(service.switchBranch(switchId, { branch: "fin/fourth" }))
+for (const { name } of repositories) assert.equal(git(join(switching.path, name), "branch", "--show-current"), "fin/second", `${name} is back on its branch`)
+assert.equal(git(join(switching.path, "api"), "branch", "--list", "fin/fourth"), "", "api's new branch is gone")
+assert.equal(service.threadCheckout(switchId)?.branch, "fin/second", "the Thread's record didn't move")
 await service.abandon(switchId)
 await service.settled()
 
