@@ -34,7 +34,6 @@ const IdSchema = z.string().min(1).max(64)
 const BodySchema = z.string().trim().min(1).max(DIFF_COMMENT_CHARS)
 
 export const DiffCommentReplySchema = z.lazy(() => z.object({ id: IdSchema, body: BodySchema, by: AuthorSchema, at: z.number() }))
-export type DiffCommentReply = z.infer<typeof DiffCommentReplySchema>
 
 /** Where a comment is: the same anchor a line comment in the Changes pane has always had. */
 export const DiffCommentAnchorSchema = z.object({

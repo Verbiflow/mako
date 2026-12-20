@@ -11,7 +11,6 @@ export const SignInHolderSchema = z.lazy(() => z.object({
   devices: z.array(z.string()),
   state: z.string(),
 }))
-export type SignInHolder = z.infer<typeof SignInHolderSchema>
 
 export const SignInEventSchema = z.lazy(() => z.object({
   deviceId: z.string().nullable(),
@@ -25,7 +24,6 @@ export const SignInEventSchema = z.lazy(() => z.object({
   machine: z.string().nullable().optional(),
   threadId: z.string().nullable().optional(),
 }))
-export type SignInEvent = z.infer<typeof SignInEventSchema>
 
 export const SignInHoldersSchema = z.lazy(() => z.object({ holders: z.array(SignInHolderSchema), events: z.array(SignInEventSchema).default([]) }))
 export type SignInHolders = z.infer<typeof SignInHoldersSchema>

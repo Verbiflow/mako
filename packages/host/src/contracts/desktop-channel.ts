@@ -127,9 +127,6 @@ export const DESKTOP_METHODS = [
 ] as const
 export type DesktopMethod = (typeof DESKTOP_METHODS)[number]
 
-/** What the agent views app answers: the desk windows, nothing about the person's Mac. */
-export const DESK_PAGE_METHODS = ["desk-page-create", "desk-page-send", "desk-page-destroy"] as const satisfies readonly DesktopMethod[]
-
 /** Each method's parameters and answer. */
 export const DESKTOP_CALLS = {
   /** macOS's privacy settings for Mako, as the desktop's Electron reads them. */

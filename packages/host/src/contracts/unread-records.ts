@@ -16,7 +16,6 @@ export const UnreadExampleSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("stream"), frame: RecordRefSchema }),
   z.object({ kind: z.literal("none") }),
 ]))
-export type UnreadExample = z.infer<typeof UnreadExampleSchema>
 
 export const UnreadRowSchema = z.lazy(() => z.object({
   harness: z.string(),

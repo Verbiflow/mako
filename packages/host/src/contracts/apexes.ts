@@ -479,7 +479,6 @@ export const PLAN_CHARS = 24_000
 /** What of it the Apex reads at the start of each turn; the rest it reads with `apex plan`. */
 export const PLAN_TURN_CHARS = 6_000
 export const PLAN_FILE = "PLAN.md"
-export const PLAN_LINE = "apex-plan"
 
 /**
  * A deliberate Apex as its row lists it for every other device (`ListedApex`, link version 31 on): its name, its
@@ -773,8 +772,6 @@ export function needsChanged(before: readonly string[] | undefined, digest: Pick
   const was = new Set(before ?? [])
   return now.size !== was.size || [...now].some((key) => !was.has(key))
 }
-
-export const DIGEST_LINE = "apex-digest"
 
 /**
  * What the Apex hears at a turn's start of its digest: what needs the person now, and whether that changed since its

@@ -103,8 +103,6 @@ export interface WorktreeBranchPull {
   checks: "passed" | "failed" | "running" | null
 }
 
-export type WorktreeBranchProof = Pick<WorktreeBranchPull, "branch" | "head" | "state">
-
 /** How a worktree's branch stands, for the rail's mark and its tip. */
 export interface WorktreeSummary {
   path: string

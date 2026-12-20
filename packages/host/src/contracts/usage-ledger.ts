@@ -129,9 +129,6 @@ export interface ChangeCounts {
   maybe?: number
 }
 
-/** What change counts are asked for: a turn by its request id, a session, or a thread. */
-export type ChangeScope = { turn: string } | { session: string } | { thread: string }
-
 /** What answering one request spent, as the journal keeps it. */
 export interface TurnSpend {
   provider: string

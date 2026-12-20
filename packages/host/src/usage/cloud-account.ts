@@ -359,9 +359,6 @@ export function cloudLegacyFiles(dataRoot: string): LegacyFiles {
   }
 }
 
-/** A Thread this Mac's runtime runs, and under which generation: claimed again when its link comes back. */
-export type RuntimeClaim = { threadId: string; generation: number }
-
 /**
  * Where this Mac's runtime keeps the numbers and owed events of the API run logs it writes (`RunLogStore`), and which
  * of them it owes anything as it starts, so they go at its first enrolment.

@@ -31,7 +31,6 @@ export const LiveVideoOpenSchema = z.lazy(() => z.object({
   /** The largest picture its viewers draw; none for the source's own size. */
   box: ControlVideoBoxSchema.nullable(),
 }).strict())
-export type LiveVideoOpen = z.infer<typeof LiveVideoOpenSchema>
 
 /** One picture of a `frames` session: a JPEG, base64, and its place in the capture. */
 export const LiveVideoFrameSchema = z.lazy(() => z.object({

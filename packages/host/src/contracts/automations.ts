@@ -242,7 +242,6 @@ export const AutomationGateSchema = z.lazy(() => z.object({
   command: z.string().trim().min(1).max(2000),
   timeoutS: z.number().int().min(1).max(900).default(60),
 }))
-export type AutomationGate = z.infer<typeof AutomationGateSchema>
 
 export const AutomationLimitsSchema = z.lazy(() => z.object({
   /** What a trigger does while a run is still going: `skip` records it skipped, `queue` starts it when that run ends. */
@@ -271,7 +270,6 @@ export const AutomationThreadSchema = z.enum(["new", "standing"])
  * anywhere in a repository, a Sentry project), never for a schedule that does the same work each run.
  */
 export const AutomationToSchema = z.string().regex(/^(new|route|apex:[A-Za-z0-9][A-Za-z0-9._-]{0,119})$/, "to is new, route, or apex:<handle>.")
-export type AutomationTo = z.infer<typeof AutomationToSchema>
 
 /** The Apex an automation names as its owner (`to: apex:<handle>`): its handle, or undefined. */
 export function automationOwner(definition: Pick<AutomationDefinition, "to">): string | undefined {
@@ -347,7 +345,6 @@ export const AutomationPauseSchema = z.lazy(() => z.object({
   reason: z.string().max(1000),
   at: z.number(),
 }))
-export type AutomationPause = z.infer<typeof AutomationPauseSchema>
 
 /**
  * An automation's one switch, as this device last knew it (`@mako/protocol/automations-cloud`, `SWITCHES_PATH`): the
@@ -410,11 +407,6 @@ export type AutomationLocal = z.infer<typeof AutomationLocalSchema>
 
 /** Turns on after three failed runs in a row. */
 export const AUTOMATION_PAUSE_AFTER_FAILURES = 3
-/**
- * A daily schedule's grace: one missed while the Mac slept or Mako was closed runs once on waking, if it was due within
- * this long. Each automation's own is `automationGrace`, by its cadence.
- */
-export const AUTOMATION_CATCH_UP_GRACE_MS = 12 * 60 * 60_000
 /** Queued runs past this many are recorded skipped. */
 export const AUTOMATION_QUEUE_LIMIT = 3
 /** Run records kept for each automation. */
@@ -827,66 +819,6 @@ export interface AutomationDraft {
   project: string
   definition: AutomationDefinitionInput
 }
-
-/* ------------------------------------------------------------------ */
-/* host calls and events                                                */
-/* ------------------------------------------------------------------ */
-
-/**
- * The host calls, each `mako:automations-<verb>`:
- *
- * | call | arguments | answer |
- * | --- | --- | --- |
- * | `read` | `(project?: string)` | `AutomationsReading`: one project, or every one |
- * | `runs` | `(project: string, id?: string, limit?: number)` | `AutomationRun[]`, newest first |
- * | `save` | `(project: string, definition: JsonValue, replaces?: string, approve?: string)` | `AutomationProjectReading`: the person's edit, applied at once; `replaces` renames; `approve` (its fingerprint) approves it where the file had changed since their approval |
- * | `delete` | `(project: string, id: string)` | `AutomationProjectReading` |
- * | `enabled` | `(project: string, id: string, enabled: boolean, approve?: string)` | `AutomationProjectReading`; on again after a change needs `approve`, the current fingerprint, once the person saw the change |
- * | `elsewhere` | `(key: string, id: string, enabled: boolean)` | `AutomationElsewhere[]`: the switch of one whose definition is on another device, set in the account |
- * | `run-now` | `(project: string, id: string, clientKey: string, approve?: string)` | `AutomationRunNowResult`; a repeat of `clientKey` is the same run; an unapproved definition runs only with `approve`, which approves it |
- * | `run-waiting` | `(project: string, id: string, occurrence: string, place: "here" \| "cloud")` | `AutomationRunNowResult`: an occurrence the account keeps waiting for its preferred device, claimed and run on this one or in the cloud |
- * | `decide` | `(proposal: string, approve: boolean)` | `AutomationProposal` as decided |
- * | `draft` | `(conversationId: string)` | `AutomationDraft` |
- * | `templates` | `()` | `AutomationTemplate[]` |
- * | `run-of` | `(conversation: string)` | `AutomationRunOf \| null`: the run a Thread is, however old |
- * | `forwarded` | `()` | `AutomationProposal[]`: on a cloud machine's host, its agents' proposals the person's Mac takes |
- * | `forward-settle` | `(proposal: string, outcome: ForwardedOutcome)` | `AutomationProposal`: how one went on the Mac |
- * | `cloud-start` | `(launch: JsonValue)`, a `CloudRunStart` | `{ harness, modeId }`: on a cloud Thread's host, a cloud run started as one on the Mac |
- * | `hook` | `(name: string, provider?: "webhook" \| "linear" \| "sentry", rotate?: boolean, secret?: string)` | `AutomationHook`: made, or its secret rotated |
- *
- * and `mako:automations-act`, the agent's `automation` tool, and `mako:automations-run`, a run's `automation_run` tool
- * (`contracts/thread-tools.ts`).
- */
-export const AUTOMATION_CALLS = {
-  read: "mako:automations-read",
-  runs: "mako:automations-runs",
-  save: "mako:automations-save",
-  delete: "mako:automations-delete",
-  enabled: "mako:automations-enabled",
-  elsewhere: "mako:automations-elsewhere",
-  runNow: "mako:automations-run-now",
-  runWaiting: "mako:automations-run-waiting",
-  decide: "mako:automations-decide",
-  draft: "mako:automations-draft",
-  templates: "mako:automations-templates",
-  runOf: "mako:automations-run-of",
-  hook: "mako:automations-hook",
-  forwarded: "mako:automations-forwarded",
-  forwardSettle: "mako:automations-forward-settle",
-  cloudStart: "mako:automations-cloud-start",
-  act: "mako:automations-act",
-  run: "mako:automations-run",
-} as const
-
-/**
- * The events, window-wide:
- *
- *   * `{ type: "automations-changed", reading }`: a project's automations, local state or proposals changed; `reading`
- *     replaces that project's whole reading.
- *   * `{ type: "automations-elsewhere", elsewhere }`: the account's automations on other devices changed; all of them.
- *   * `{ type: "automation-run", run }`: a run was recorded or moved; the newest record of its occurrence.
- */
-export type AutomationEvent = { type: "automations-changed"; reading: AutomationProjectReading } | { type: "automations-elsewhere"; elsewhere: AutomationElsewhere[] } | { type: "automation-run"; run: AutomationRun }
 
 /* ------------------------------------------------------------------ */
 /* helpers both sides share                                             */

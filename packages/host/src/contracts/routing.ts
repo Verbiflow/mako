@@ -68,7 +68,6 @@ export const RouteVerdictSchema = z.lazy(() => z.object({
   why: z.string(),
   cluster: z.string(),
 }))
-export type RouteVerdict = z.infer<typeof RouteVerdictSchema>
 
 export const ROUTE_VERDICT_JSON_SCHEMA = {
   type: "object",
@@ -265,22 +264,6 @@ export interface RoutedSend {
 export type RouteMove = { to: string } | { to: typeof ROUTED_TO_THREAD }
 
 export type RouteMoved = { record: RoutingRecord } | { refused: string }
-
-/** The routing host calls, each `mako:routing-<verb>`. */
-export const ROUTING_CALLS = {
-  /** `(conversation)`: the records whose task is in that conversation, oldest first. */
-  of: "mako:routing-of",
-  /** `(send: RoutedSend)`: the composer's routed send, or its chip taken off. */
-  sent: "mako:routing-sent",
-  /** `(key, move: RouteMove)`: the person sends a routed task elsewhere; the record keeps the correction. */
-  move: "mako:routing-move",
-  /** `()`: clusters of unowned work that propose a new Apex. */
-  clusters: "mako:routing-clusters",
-  /** `(key)`: the person waved a cluster's proposal off, for 30 days. */
-  mute: "mako:routing-mute",
-  /** `(key)`: a description drafted for the new Apex a cluster proposes; null without a utility model. */
-  draft: "mako:routing-cluster-draft",
-} as const
 
 /** Whether a record's task is, or was before a move, the message `request` in `conversation`. */
 export function routedAt(record: Pick<RoutingRecord, "conversation" | "request" | "was">, conversation: string, request?: string): boolean {

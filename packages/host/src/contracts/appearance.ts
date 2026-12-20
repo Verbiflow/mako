@@ -170,7 +170,6 @@ export const AppearanceBySchema = z.lazy(() => z.object({
   title: z.string().max(120),
   previous: ChoiceSchema.nullable(),
 }).strict())
-export type AppearanceBy = z.infer<typeof AppearanceBySchema>
 
 /**
  * The `appearance` preference: the palette in effect, by name, with its tokens when it isn't a built-in one, and the

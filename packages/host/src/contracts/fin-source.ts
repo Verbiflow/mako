@@ -22,7 +22,6 @@ export const FinProjectSchema = z.lazy(() => z.object({
   const urls = project.others.map(other => other.repository.url.toLowerCase())
   if (new Set(urls).size !== urls.length) context.addIssue({ code: "custom", message: "a project holds each repository once" })
 }))
-export type FinProject = z.infer<typeof FinProjectSchema>
 
 /** Committed input for a Fin, independent of the branch it will write on. No local paths or credentials cross. */
 export const CommittedFinSourceSchema = z.lazy(() => z.object({

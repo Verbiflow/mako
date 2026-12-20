@@ -125,11 +125,3 @@ function isJsonObject(value: JsonValue | undefined): value is JsonObject {
 function isString(value: JsonValue | undefined): value is string {
   return Object.prototype.toString.call(value) === "[object String]"
 }
-
-/**
- * The chain a continuation of `ref` would carry: everywhere the conversation
- * has been, ending with the ref's own life.
- */
-export function chainOf(ref: ThreadRef): ThreadOrigin[] {
-  return [...(ref.lineage ?? []), { harness: ref.harness, title: ref.title }]
-}

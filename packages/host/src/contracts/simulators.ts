@@ -51,11 +51,6 @@ export function macHostId(device: string): string {
   return `${MAC_HOST}${device}`
 }
 
-/** The device a `mac:<device>` host names, or undefined for this Mac's own and anything else. */
-export function macHostDevice(host: string): string | undefined {
-  return host.startsWith(MAC_HOST) && host.length > MAC_HOST.length ? host.slice(MAC_HOST.length) : undefined
-}
-
 export interface SimulatorHostSummary {
   /**
    * `local`, `stand-in`, or `mac:<device>` for another of the person's Macs. A simulator's ID is its host's own
@@ -220,13 +215,11 @@ export interface SimulatorRefused {
   holder?: SimulatorClaim
 }
 
-export type SimulatorsListInput = Record<string, never>
 export interface SimulatorsListed {
   hosts: SimulatorHostSummary[]
   simulators: ListedSimulator[]
   consent: SimulatorConsent
 }
-export type SimulatorsListResult = SimulatorsListed | SimulatorRefused
 
 export interface SimulatorsOpenInput {
   /** Its ID from `simulator_list`. */

@@ -29,7 +29,6 @@ export const ProposerSchema = z.lazy(() => z.object({
   title: z.string().max(200).optional(),
   harness: z.string().max(40).optional(),
 }))
-export type Proposer = z.infer<typeof ProposerSchema>
 
 /**
  * What every kind's proposal holds besides what it changes: the lifecycle `ConfigProposals` keeps. A kind's schema

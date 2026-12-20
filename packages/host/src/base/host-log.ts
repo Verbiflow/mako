@@ -6,7 +6,6 @@ import {
   openProcessLog,
   type ProcessLogOptions,
   type LogFields,
-  type LogFieldValue,
   type LogLevel,
 } from "@mako/sessions/process-log"
 import { hostCorrelation } from "./host-client.js"
@@ -44,7 +43,6 @@ export { scrubSecrets } from "@mako/sessions/process-log"
  * (`maskWritten`).
  */
 export type HostLogLevel = LogLevel
-export type HostLogFieldValue = LogFieldValue
 export type HostLogFields = LogFields
 
 export interface HostLog {
