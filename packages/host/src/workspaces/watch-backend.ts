@@ -9,6 +9,7 @@ import { readdir, readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { SLOW_DELIVERY_MS, WatcherReplySchema, type DropReason, type HistoryMark, type WatchEvent, type WatcherReply, type WatcherRequest, type NativeWatch } from "../contracts/watcher-child.js"
 import { headlessNodeExecutable } from "../base/headless-node.js"
+import { helperExecArgv } from "../base/process-warnings.js"
 import { onLinux, onMac } from "../base/platform.js"
 import { WatchReadings, type ChildStart } from "./watch-readings.js"
 import type { Row, RunLeader } from "../base/process-table.js"
@@ -114,7 +115,7 @@ export class SharedWatcherChild {
     const next = hostFork(this.script, ["watch"], {
       execPath: headlessNodeExecutable(),
       // Under tsx (tests, development scripts) the child needs its loader to run TypeScript.
-      execArgv: this.script.endsWith(".ts") ? process.execArgv : [],
+      execArgv: helperExecArgv(this.script),
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
       stdio: ["ignore", "ignore", "inherit", "ipc"],
     })
@@ -515,7 +516,7 @@ export function childHistory(script = defaultChildScript(), readings = new Watch
     if (child) return child
     const next = hostFork(script, [role], {
       execPath: headlessNodeExecutable(),
-      execArgv: script.endsWith(".ts") ? process.execArgv : [],
+      execArgv: helperExecArgv(script),
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
       stdio: ["ignore", "ignore", "inherit", "ipc"],
     })
@@ -880,7 +881,7 @@ export function probeDelivery(script = defaultChildScript(), beats = 5): Promise
   return new Promise((settle) => {
     const child = hostFork(script, ["delivery"], {
       execPath: headlessNodeExecutable(),
-      execArgv: script.endsWith(".ts") ? process.execArgv : [],
+      execArgv: helperExecArgv(script),
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
       stdio: ["ignore", "ignore", "inherit", "ipc"],
     })

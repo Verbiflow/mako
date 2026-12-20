@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process"
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { z } from "zod"
-import { HOST_NODE_OPTIONS } from "@mako/host/base/process-warnings"
+import { HOST_NODE_OPTIONS, helperExecArgv } from "@mako/host/base/process-warnings"
 import { WORKER_YOUNG_MB } from "@mako/host/base/worker-stop"
 
 /**
@@ -12,6 +12,10 @@ import { WORKER_YOUNG_MB } from "@mako/host/base/worker-stop"
  * `StoppableWorker` gets `WORKER_YOUNG_MB` and one naming 16 MB gets that. Before, V8 gave every worker the host's
  * 32 MB, and fourteen workers held 505 MB of heap with 225 MB of it in use. And every worker the host's process starts
  * names its size, since one naming none would get V8's own, up to 128 MB.
+ *
+ * A helper process the host forks (the watcher child, the git helper) has `HELPER_YOUNG_GENERATION`, after whatever
+ * options it shares with the host under tsx: at V8's own sizes the watcher child's grew to 160 MB holding next to
+ * nothing.
  */
 const probe = `
 import { getHeapSpaceStatistics } from "node:v8"
@@ -35,6 +39,12 @@ assert.ok(measured.host! >= 16 && measured.host! <= 32, `the host keeps the youn
 assert.ok(measured.plain! <= WORKER_YOUNG_MB + 1, `a worker naming no size gets ${WORKER_YOUNG_MB} MB, not the host's (${measured.plain} MB)`)
 assert.ok(measured.old! <= WORKER_YOUNG_MB + 1, `as does one naming only its old generation (${measured.old} MB)`)
 assert.ok(measured.named! > WORKER_YOUNG_MB + 1 && measured.named! <= 16, `a worker naming its size gets that (${measured.named} MB)`)
+
+// A helper the host forks, given the host's options as tsx would pass them on, takes its own young generation.
+const helperProbe = "let keep = []; for (let i = 0; i < 3e6; i++) { keep.push({ i, s: 'x' + i }); if (keep.length > 3e5) keep = [] }; " +
+  "console.log(process.getBuiltinModule('node:v8').getHeapSpaceStatistics().find((space) => space.space_name === 'new_space').space_size / 1048576)"
+const helper = z.coerce.number().parse(execFileSync(process.execPath, [...HOST_NODE_OPTIONS, ...helperExecArgv("helper.ts"), "-e", helperProbe], { encoding: "utf8" }).trim())
+assert.ok(helper < 16, `a helper the host forks keeps a small young generation, not the host's (${helper} MB)`)
 
 // Every worker started in the host's process names its young generation, through `workerLimits` or outright.
 const roots = ["packages/host/src", "packages/sessions/src"]
@@ -64,4 +74,19 @@ const walk = (folder: string): void => {
 }
 for (const root of roots) walk(root)
 assert.deepEqual(unnamed, [], "a worker in the host names its young generation (workerLimits)")
-console.log(`worker limits: host ${measured.host} MB, a worker ${measured.plain} MB, one naming 16 MB ${measured.named} MB`)
+// And every helper the host forks is given its options (`helperExecArgv`).
+const helperForks: string[] = []
+const forks = (folder: string): void => {
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    const path = join(folder, entry.name)
+    if (entry.isDirectory()) forks(path)
+    else if (path.endsWith(".ts") && !path.endsWith(".d.ts")) {
+      const text = readFileSync(path, "utf8")
+      for (const found of text.matchAll(/\bhostFork\(/g))
+        if (!callText(text, found.index + found[0].length).includes("helperExecArgv(")) helperForks.push(`${path}:${text.slice(0, found.index).split("\n").length}`)
+    }
+  }
+}
+forks("packages/host/src")
+assert.deepEqual(helperForks, [], "a helper the host forks has its young generation (helperExecArgv)")
+console.log(`worker limits: host ${measured.host} MB, a worker ${measured.plain} MB, one naming 16 MB ${measured.named} MB, a helper ${helper} MB`)

@@ -9,6 +9,7 @@ import type { ProcessRunner } from "@mako/git/process-runner"
 import { sendToChild } from "@mako/sessions/child-input"
 import { errorMessage } from "../base/error-message.js"
 import { headlessNodeExecutable } from "../base/headless-node.js"
+import { helperExecArgv } from "../base/process-warnings.js"
 import { hostFork } from "../base/host-command.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { processTreeAlive, signalProcessTree } from "../base/process-tree.js"
@@ -276,7 +277,7 @@ export class GitHelper {
       child = hostFork(this.#entry, [], {
         execPath: headlessNodeExecutable(),
         // Under tsx (tests, development scripts) the child needs its loader to run TypeScript.
-        execArgv: this.#entry.endsWith(".ts") ? process.execArgv : [],
+        execArgv: helperExecArgv(this.#entry),
         env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
         stdio: ["ignore", "ignore", "inherit", "ipc"],
         serialization: "advanced",
